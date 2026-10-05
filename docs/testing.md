@@ -1,0 +1,219 @@
+# HTTP Tests
+
+- [Introduction](#introduction)
+- [Making Requests](#making-requests)
+    - [Customizing Request Headers](#customizing-request-headers)
+    - [Sending Input](#sending-input)
+    - [Cookies and Sessions](#cookies-and-sessions)
+- [Testing JSON APIs](#testing-json-apis)
+- [Testing Inertia Pages](#testing-inertia-pages)
+- [Testing Views](#testing-views)
+- [Available Assertions](#available-assertions)
+- [Testing Errors](#testing-errors)
+- [Testing Without Requests](#testing-without-requests)
+- [Configuring Your Tests](#configuring-your-tests)
+
+<a name="introduction"></a>
+## Introduction
+
+Laravel Omega provides a very fluent API for making HTTP requests to your application and examining the responses. For example, take a look at the test defined below:
+
+```rust
+use laravel::testing::MakesHttpRequests;
+
+#[tokio::test]
+async fn the_application_returns_a_successful_response() {
+    app::create().get("/").await.assert_ok();
+}
+```
+
+The `get` method makes a `GET` request into the application, while `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application (its middleware, routing and error handling) without opening a socket, so they're fast, and they test exactly what your users will see.
+
+The request methods come from the `MakesHttpRequests` trait, so they aren't part of your application's own API. Import it in your tests, as above.
+
+<a name="making-requests"></a>
+## Making Requests
+
+To make a request to your application, you may use the `get`, `post`, `put`, `patch` or `delete` methods, or `request` with any `Method`. Await the request to send it, and you'll get a `TestResponse` with a variety of helpful assertions.
+
+The first request boots your application, building its services and booting its providers, so your tests exercise those too. If booting fails, the test fails with the reason.
+
+<a name="customizing-request-headers"></a>
+### Customizing Request Headers
+
+You may use the `header` method to customize the request's headers before it is sent to the application:
+
+```rust
+app.get("/users")
+    .header("accept", "application/json")
+    .header("x-header", "Value")
+    .await
+    .assert_ok();
+```
+
+The test client sends requests to the host in your `APP_URL`, and with `Sec-Fetch-Site: same-origin`, like a browser on your application's own pages, so [CSRF protection](csrf.md) lets your test requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+
+<a name="sending-input"></a>
+### Sending Input
+
+Send a JSON body with `json`, which also asks for a JSON response, or a form body with `form`:
+
+```rust
+app.post("/users")
+    .json(&json!({ "name": "Taylor" }))
+    .await
+    .assert_redirect_to_route(users::show, 1);
+
+app.post("/login")
+    .form(&[("email", "taylor@laravel.com"), ("password", "secret")])
+    .await
+    .assert_redirect_to("/dashboard");
+```
+
+<a name="cookies-and-sessions"></a>
+### Cookies and Sessions
+
+A real browser sends back the cookies a response set, and with them, the user's session. Your tests can do the same with `with_cookies_from`:
+
+```rust
+let first = app.post("/cart").json(&json!({ "item": 1 })).await;
+
+app.get("/cart")
+    .with_cookies_from(&first)
+    .await
+    .assert_see("1 item");
+```
+
+To send a cookie of your own, use `cookie`. To read a cookie a response set, use the response's `cookie` method, which returns its value as the browser receives it: encrypted, unless the cookie is [excluded from encryption](cookies.md#excluding-cookies-from-encryption).
+
+<a name="testing-json-apis"></a>
+## Testing JSON APIs
+
+`assert_json` asserts that the response's JSON contains the given JSON. The response may contain more than you asserted, so your tests only need to mention what they care about:
+
+```rust
+app.get("/api/users/1")
+    .await
+    .assert_ok()
+    .assert_json(json!({ "name": "Taylor" }));
+```
+
+To assert on a single value, use `assert_json_path` with a "dot" notation path:
+
+```rust
+app.get("/api/users")
+    .await
+    .assert_json_path("0.name", "Taylor");
+```
+
+For anything else, the response's `json` method returns its body as a `serde_json::Value`.
+
+<a name="testing-inertia-pages"></a>
+## Testing Inertia Pages
+
+To test an [Inertia](inertia.md) page, use `assert_inertia`, then assert on the page's component and props:
+
+```rust
+app.get("/users/1")
+    .await
+    .assert_inertia()
+    .component("Users/Show")
+    .has("user")
+    .equals("user.name", "Taylor")
+    .missing("user.password");
+```
+
+<a name="testing-views"></a>
+## Testing Views
+
+A response that rendered a [view](views.md) knows which one, and the data it was given:
+
+```rust
+app.get("/users")
+    .await
+    .assert_view_is("users.index")
+    .assert_view_has("users", ["Taylor", "Abigail"])
+    .assert_view_missing("errors");
+```
+
+<a name="available-assertions"></a>
+## Available Assertions
+
+`TestResponse` has a variety of assertions you may use when testing your application. Each returns the response, so assertions chain, and each failure explains itself, showing the start of the response's body.
+
+| Assertion | Asserts |
+| --- | --- |
+| `assert_status(code)` | The status code, as a number or a `StatusCode`. |
+| `assert_ok()` | A `200 OK`. |
+| `assert_created()` | A `201 Created`. |
+| `assert_no_content()` | A `204 No Content`. |
+| `assert_unauthorized()` | A `401 Unauthorized`. |
+| `assert_forbidden()` | A `403 Forbidden`. |
+| `assert_not_found()` | A `404 Not Found`. |
+| `assert_method_not_allowed()` | A `405 Method Not Allowed`. |
+| `assert_unprocessable()` | A `422 Unprocessable Content`. |
+| `assert_server_error()` | A `500 Internal Server Error`. |
+| `assert_redirect()` | A redirect. |
+| `assert_redirect_to(path)` | A redirect to the given path or URL. |
+| `assert_redirect_to_route(handler, params)` | A redirect to the route a handler handles. |
+| `assert_header(name, value)` | A header's value. |
+| `assert_header_missing(name)` | That a header is missing. |
+| `assert_see(text)` | That the body contains the text. |
+| `assert_dont_see(text)` | That the body doesn't contain the text. |
+| `assert_json(json)` | That the JSON body contains the given JSON. |
+| `assert_json_path(path, value)` | The value at a path of the JSON body. |
+| `assert_inertia()` | That the response is an Inertia page, for assertions on it. |
+| `assert_view_is(name)` | That the response rendered the view. |
+| `assert_view_has(name, value)` | That the view was given the value, compared as it serializes. |
+| `assert_view_missing(name)` | That the view wasn't given a value with the name. |
+
+The response also has `status`, `header`, `headers`, `cookie`, `cookies`, `text`, `json` and `view_data`, for anything the assertions don't cover.
+
+<a name="testing-errors"></a>
+## Testing Errors
+
+A response that was rendered for an error keeps the error, so your tests can check the error itself, rather than reading its page:
+
+```rust
+let response = app.post("/checkout").await;
+
+assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+```
+
+`assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
+
+<a name="testing-without-requests"></a>
+## Testing Without Requests
+
+Not everything worth testing is a request. To test code that uses Laravel Omega's helpers, such as `laravel::service` or `laravel::once`, run it inside your application with `scope`:
+
+```rust
+#[tokio::test]
+async fn the_current_team_is_found() {
+    let team = app::create().scope(current_team()).await;
+
+    assert_eq!(team.map(|team| team.name), Some("Laravel".to_owned()));
+}
+```
+
+See [The Context](context.md#working-outside-a-request) for what's available there.
+
+<a name="configuring-your-tests"></a>
+## Configuring Your Tests
+
+To give a test specific configuration, configure the application in the test, and give it an environment of its own, so it never depends on your shell's:
+
+```rust
+let app = app::configure()
+    .with_env(Env::from_iter([("APP_DEBUG", "true")]))
+    .create();
+```
+
+To test that the application *refuses* to start, such as with an invalid route or environment variable, use `try_create`, which returns the reason as a `StartupError`:
+
+```rust
+let error = app::configure()
+    .with_env(Env::from_iter([("APP_DEBUG", "maybe")]))
+    .try_create()
+    .expect_err("the application should refuse to start");
+```

@@ -1,0 +1,84 @@
+//! Cross-origin resource sharing: PHP Laravel's `HandleCors`.
+
+use std::convert::Infallible;
+use std::sync::OnceLock;
+
+use tower::{Layer as _, ServiceExt};
+use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
+
+use super::{Middleware, Next};
+use crate::config::cors::{Allowed, Cors};
+use crate::error::Result;
+use crate::http::{Request, Response};
+
+/// Answers cross-origin requests to the paths in the `cors` [config
+/// section](crate::config::cors::Cors), `api/*` by default, including
+/// preflight `OPTIONS` requests. Other paths are left alone.
+///
+/// It runs on every request, before routing, so preflight requests are
+/// answered even though no route handles `OPTIONS`.
+#[derive(Debug, Default)]
+pub struct HandleCors {
+    /// Built from the application's configuration on the first request.
+    layer: OnceLock<CorsLayer>,
+}
+
+impl HandleCors {
+    fn layer(&self, config: &Cors) -> &CorsLayer {
+        self.layer.get_or_init(|| layer(config))
+    }
+}
+
+impl Middleware for HandleCors {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
+        let config = &request.config().cors;
+        if !config.paths.iter().any(|path| request.is(path)) {
+            return Ok(next.run(request).await);
+        }
+
+        // A preflight is answered without calling the application at all.
+        let mut next = Some(next);
+        let application = tower::service_fn(move |request| {
+            let next = next.take().expect("CORS calls the application at most once");
+            async move { Ok::<_, Infallible>(next.run(Request::from_http(request)).await) }
+        });
+
+        let response = self.layer(config).layer(application).oneshot(request.into_http()).await;
+
+        Ok(response.unwrap_or_else(|never| match never {}))
+    }
+}
+
+/// The CORS layer for the configuration. Browsers refuse a wildcard
+/// alongside credentials, so "any" mirrors the request instead.
+fn layer(config: &Cors) -> CorsLayer {
+    let mirror = config.credentials;
+
+    let origins = match &config.origins {
+        Allowed::Any if mirror => AllowOrigin::mirror_request(),
+        Allowed::Any => AllowOrigin::any(),
+        Allowed::Only(origins) => AllowOrigin::list(origins.iter().cloned()),
+    };
+    let methods = match &config.methods {
+        Allowed::Any if mirror => AllowMethods::mirror_request(),
+        Allowed::Any => AllowMethods::any(),
+        Allowed::Only(methods) => AllowMethods::list(methods.iter().cloned()),
+    };
+    let headers = match &config.headers {
+        Allowed::Any if mirror => AllowHeaders::mirror_request(),
+        Allowed::Any => AllowHeaders::any(),
+        Allowed::Only(headers) => AllowHeaders::list(headers.iter().cloned()),
+    };
+
+    let layer = CorsLayer::new()
+        .allow_origin(origins)
+        .allow_methods(methods)
+        .allow_headers(headers)
+        .expose_headers(config.exposed_headers.clone())
+        .allow_credentials(config.credentials);
+
+    match config.max_age {
+        Some(max_age) => layer.max_age(max_age),
+        None => layer,
+    }
+}

@@ -1,0 +1,252 @@
+//! Template engines: what renders a view's file, chosen by its extension.
+
+use std::borrow::Cow;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde_json::{Map, Value};
+
+use super::{Html, ViewFile, ViewFinder};
+use crate::config::Config;
+use crate::error::Result;
+
+/// Renders the templates with one file extension, such as MiniJinja's
+/// `.html`: PHP Laravel's view engines.
+///
+/// Register one for its extension, in a service provider's `views` hook
+/// or with `with_views`, and views with that extension render through it:
+///
+/// ```
+/// use laravel::view::{Engine, Html, Template, ViewConfig};
+/// # fn markdown_to_html(markdown: &str) -> String { markdown.to_owned() }
+///
+/// /// Renders Markdown views, such as `resources/views/about.md`.
+/// struct Markdown;
+///
+/// impl Engine for Markdown {
+///     fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
+///         let markdown = template.source()?;
+///         Ok(Html::raw(markdown_to_html(&markdown)))
+///     }
+/// }
+///
+/// fn views(views: &mut ViewConfig) {
+///     views.engine("md", Markdown);
+/// }
+/// ```
+///
+/// Engines read templates with [`Template::source`] and
+/// [`ViewFile::contents`], never from their path, since a package's views
+/// are embedded in the binary.
+///
+/// An engine is built once per registration, and may serve several
+/// applications, such as in tests, so anything it caches should be keyed by
+/// the application's [`ViewFinder`]. In debug mode ([`Template::debug`]),
+/// edited templates should show on the next render, without a restart.
+///
+/// Errors in a template should be [`TemplateError`]s, so the debug page
+/// shows the file and line. Engines should offer templates Laravel Omega's helpers,
+/// in their own syntax: [`vite`](super::vite), [`js`](super::js),
+/// [`url`](crate::url), [`vendor_asset`](crate::vendor_asset), [`csrf_token`](crate::csrf_token),
+/// [`csrf_field`](crate::csrf_field), and the session's values.
+pub trait Engine: Send + Sync + 'static {
+    /// Render the template, or only its [block](Template::block), if one is
+    /// asked for. An engine without blocks should fail when one is.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the template can't be read, isn't valid, or fails to
+    /// render: a server error.
+    fn render(&self, template: &Template<'_>) -> Result<Html>;
+}
+
+impl<E: Engine + ?Sized> Engine for Arc<E> {
+    fn render(&self, template: &Template<'_>) -> Result<Html> {
+        (**self).render(template)
+    }
+}
+
+/// A view for an [`Engine`] to render: its file, its data, and the
+/// application's views.
+#[derive(Debug)]
+pub struct Template<'a> {
+    pub(super) name: &'a str,
+    pub(super) file: &'a ViewFile,
+    pub(super) extension: &'a str,
+    pub(super) shared: &'a Arc<Map<String, Value>>,
+    pub(super) request: &'a Map<String, Value>,
+    pub(super) data: &'a Map<String, Value>,
+    pub(super) markup: &'a [(String, Html)],
+    pub(super) block: Option<&'a str>,
+    pub(super) finder: &'a Arc<ViewFinder>,
+    pub(super) config: &'a Config,
+}
+
+impl Template<'_> {
+    /// The view's name, as it was given, such as `users.index`.
+    pub fn name(&self) -> &str {
+        self.name
+    }
+
+    /// The template's file, or where it was embedded from: for messages.
+    /// Read the template with [`source`](Self::source).
+    pub fn path(&self) -> &Path {
+        &self.file.path
+    }
+
+    /// The template's source: read from its file, or from the binary when
+    /// it's embedded, as a package's views are.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file can't be read, or isn't UTF-8.
+    pub fn source(&self) -> Result<Cow<'static, str>> {
+        Ok(self.file.contents()?)
+    }
+
+    /// The extension the file was found by, which chose this engine.
+    pub fn extension(&self) -> &str {
+        self.extension
+    }
+
+    /// The view's data, with the data shared with every view merged under
+    /// it: a copy, built for engines that take one map. Engines that can
+    /// layer maps should use [`data_layers`](Self::data_layers) instead.
+    ///
+    /// [Markup](Self::markup) is in it too, as strings: an engine that
+    /// escapes values must display those as they are.
+    pub fn data(&self) -> Map<String, Value> {
+        let mut data = (**self.shared).clone();
+        for layer in [self.request, self.data] {
+            data.extend(layer.iter().map(|(key, value)| (key.clone(), value.clone())));
+        }
+        for (name, markup) in self.markup {
+            data.insert(name.clone(), Value::String(markup.as_str().to_owned()));
+        }
+        data
+    }
+
+    /// Markup to display as it is, without escaping, by name, as given with
+    /// [`View::with_html`](super::View::with_html). It takes the place of
+    /// data with the same names.
+    pub fn markup(&self) -> &[(String, Html)] {
+        self.markup
+    }
+
+    /// The view's data in its three layers, each taking the place of the
+    /// ones before it where names collide. The application's layer is the
+    /// same map on every render, so an engine may convert it once and keep
+    /// it.
+    pub fn data_layers(&self) -> DataLayers<'_> {
+        DataLayers {
+            shared: self.shared,
+            request: self.request,
+            view: self.data,
+            markup: self.markup,
+        }
+    }
+
+    /// The one block to render instead of the whole template, as with
+    /// [`View::fragment`](super::View::fragment).
+    pub fn block(&self) -> Option<&str> {
+        self.block
+    }
+
+    /// Finds the templates this one refers to, such as its layout.
+    pub fn finder(&self) -> &Arc<ViewFinder> {
+        self.finder
+    }
+
+    /// Whether the application is in debug mode, when templates should be
+    /// read again on every render.
+    pub fn debug(&self) -> bool {
+        self.config.app.debug
+    }
+
+    /// The application's configuration.
+    pub fn config(&self) -> &Config {
+        self.config
+    }
+}
+
+/// A view's data, in layers: what [`Template::data_layers`] gives.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct DataLayers<'a> {
+    /// The data the application shares with every view.
+    pub shared: &'a Arc<Map<String, Value>>,
+    /// The data shared with the views of this request.
+    pub request: &'a Map<String, Value>,
+    /// The view's own data.
+    pub view: &'a Map<String, Value>,
+    /// Markup to display as it is, taking the place of all of the above.
+    pub markup: &'a [(String, Html)],
+}
+
+/// An error in a template, at a file and line: what engines report, so the
+/// debug page can show the template's source around it.
+#[derive(Debug)]
+pub struct TemplateError {
+    message: String,
+    path: PathBuf,
+    line: Option<usize>,
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
+}
+
+impl TemplateError {
+    /// An error in the template at the path.
+    pub fn new(message: impl Into<String>, path: impl Into<PathBuf>) -> Self {
+        Self {
+            message: message.into(),
+            path: path.into(),
+            line: None,
+            source: None,
+        }
+    }
+
+    /// The line it's at, counting from one.
+    #[must_use]
+    pub fn line(mut self, line: usize) -> Self {
+        self.line = Some(line);
+        self
+    }
+
+    /// The error that caused it.
+    #[must_use]
+    pub fn caused_by(mut self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    /// The message, without the location.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The template's file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The line, if it's known.
+    pub fn line_number(&self) -> Option<usize> {
+        self.line
+    }
+}
+
+impl fmt::Display for TemplateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({}", self.message, self.path.display())?;
+        if let Some(line) = self.line {
+            write!(f, ":{line}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+impl std::error::Error for TemplateError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source.as_deref().map(|source| source as _)
+    }
+}

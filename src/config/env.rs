@@ -1,0 +1,226 @@
+//! The environment that configuration is read from.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::str::FromStr;
+use std::sync::{Mutex, PoisonError};
+
+/// The environment variables configuration is read from: the process's,
+/// after loading `.env`, or a fixed set, for tests.
+///
+/// ```
+/// use laravel::config::Env;
+///
+/// let env = Env::from_iter([("SESSION_LIFETIME", "60"), ("APP_DEBUG", "maybe")]);
+///
+/// assert_eq!(env.get::<u64>("SESSION_LIFETIME"), Some(60));
+/// assert_eq!(env.get::<bool>("APP_DEBUG"), None);
+/// assert!(env.validate().is_err());
+/// ```
+///
+/// A value that's set but invalid doesn't fail where it's read: the read
+/// returns `None`, so a default can follow, and the problem is recorded.
+/// [`Env::validate`] then reports every problem at once. Applications
+/// validate once their config files have run, so a typo stops the
+/// application at startup instead of quietly using the default.
+#[derive(Default)]
+pub struct Env {
+    vars: HashMap<String, String>,
+    problems: Mutex<Vec<Problem>>,
+}
+
+/// A variable whose value isn't valid for the type it was read as.
+struct Problem {
+    key: String,
+    message: String,
+}
+
+impl Env {
+    /// The process's environment, after loading `.env` into it. Variables
+    /// already set in the process take precedence over `.env`.
+    pub fn from_process() -> Self {
+        // A missing `.env` is fine: the environment may be configured directly.
+        // It's loaded into the process, as in PHP Laravel, so whatever reads the
+        // process environment directly, such as `RUST_LOG`, sees it too.
+        let _ = dotenvy::dotenv();
+
+        std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+            .collect()
+    }
+
+    /// A variable, parsed into a type. Missing and empty values are `None`,
+    /// so a default can follow:
+    ///
+    /// ```
+    /// # let env = laravel::config::Env::default();
+    /// let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
+    /// ```
+    ///
+    /// Booleans also accept `1`, `on` and `yes`, and `0`, `off` and `no`.
+    /// A value that isn't valid for the type is `None` too, and recorded
+    /// for [`Env::validate`].
+    pub fn get<T>(&self, key: &str) -> Option<T>
+    where
+        T: FromStr,
+        T::Err: fmt::Display,
+    {
+        let value = self.vars.get(key).filter(|value| !value.is_empty())?;
+
+        match parse(value) {
+            Ok(parsed) => Some(parsed),
+            Err(error) => {
+                self.record(key, format!("`{key}` is set to `{value}`, which is invalid: {error}"));
+                None
+            }
+        }
+    }
+
+    /// Check that every variable read so far was valid.
+    ///
+    /// # Errors
+    ///
+    /// Lists every variable that was set to a value that isn't valid for
+    /// the type it was read as.
+    pub fn validate(&self) -> Result<(), InvalidEnv> {
+        let problems = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(InvalidEnv {
+                problems: problems.iter().map(|problem| problem.message.clone()).collect(),
+            })
+        }
+    }
+
+    fn record(&self, key: &str, message: String) {
+        let mut problems = self.problems.lock().unwrap_or_else(PoisonError::into_inner);
+
+        // Sections and config files often read the same variable.
+        if !problems.iter().any(|problem| problem.key == key) {
+            problems.push(Problem {
+                key: key.to_owned(),
+                message,
+            });
+        }
+    }
+}
+
+impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for Env {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(vars: I) -> Self {
+        Self {
+            vars: vars
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+            problems: Mutex::default(),
+        }
+    }
+}
+
+/// Values are secrets as often as not, so only the names are shown.
+impl fmt::Debug for Env {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut keys: Vec<_> = self.vars.keys().collect();
+        keys.sort_unstable();
+
+        f.debug_struct("Env").field("vars", &keys).finish_non_exhaustive()
+    }
+}
+
+/// The environment variables that were set to invalid values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidEnv {
+    problems: Vec<String>,
+}
+
+impl fmt::Display for InvalidEnv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The environment is invalid:")?;
+
+        for problem in &self.problems {
+            write!(f, "\n  - {problem}")?;
+        }
+
+        Ok(())
+    }
+}
+
+impl std::error::Error for InvalidEnv {}
+
+/// Parse a value, retrying the words people use for booleans as `true` or `false`.
+fn parse<T: FromStr>(value: &str) -> Result<T, T::Err> {
+    value.parse().or_else(|error| match boolean(value) {
+        Some(boolean) => boolean.parse().map_err(|_| error),
+        None => Err(error),
+    })
+}
+
+fn boolean(value: &str) -> Option<&'static str> {
+    match value.to_ascii_lowercase().as_str() {
+        "1" | "on" | "yes" | "(true)" => Some("true"),
+        "0" | "off" | "no" | "(false)" => Some("false"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::one("1", true)]
+    #[case::on("on", true)]
+    #[case::yes("YES", true)]
+    #[case::zero("0", false)]
+    #[case::off("off", false)]
+    #[case::no("no", false)]
+    fn booleans_accept_common_words(#[case] value: &str, #[case] expected: bool) {
+        assert_eq!(Env::from_iter([("FLAG", value)]).get("FLAG"), Some(expected));
+    }
+
+    #[test]
+    fn numbers_are_not_mistaken_for_booleans() {
+        assert_eq!(Env::from_iter([("COUNT", "1")]).get::<u64>("COUNT"), Some(1));
+    }
+
+    #[test]
+    fn missing_and_empty_variables_are_none() {
+        let env = Env::from_iter([("EMPTY", "")]);
+
+        assert_eq!(env.get::<String>("MISSING"), None);
+        assert_eq!(env.get::<String>("EMPTY"), None);
+        assert!(env.validate().is_ok());
+    }
+
+    #[test]
+    fn invalid_values_are_none() {
+        assert_eq!(Env::from_iter([("APP_DEBUG", "maybe")]).get::<bool>("APP_DEBUG"), None);
+    }
+
+    #[test]
+    fn validating_lists_every_invalid_variable_once() {
+        let env = Env::from_iter([("APP_DEBUG", "maybe"), ("SESSION_LIFETIME", "forever")]);
+        env.get::<bool>("APP_DEBUG");
+        env.get::<bool>("APP_DEBUG");
+        env.get::<u64>("SESSION_LIFETIME");
+
+        assert_eq!(
+            env.validate().unwrap_err().to_string(),
+            "The environment is invalid:\n  \
+             - `APP_DEBUG` is set to `maybe`, which is invalid: provided string was not `true` or `false`\n  \
+             - `SESSION_LIFETIME` is set to `forever`, which is invalid: invalid digit found in string"
+        );
+    }
+
+    #[test]
+    fn debug_output_hides_values() {
+        let output = format!("{:?}", Env::from_iter([("APP_KEY", "base64:secret")]));
+
+        assert!(output.contains("APP_KEY"));
+        assert!(!output.contains("secret"));
+    }
+}

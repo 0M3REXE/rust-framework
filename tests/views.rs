@@ -1,0 +1,1057 @@
+//! Views rendered with the built-in engine, MiniJinja.
+
+#![cfg(feature = "minijinja")]
+
+use std::path::{Path, PathBuf};
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::view::{Html, View, data, view};
+
+/// A temporary application root holding the given files.
+fn root(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("laravel-views-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    for (path, contents) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+
+    root
+}
+
+fn app(root: &Path, debug: bool) -> Application {
+    Application::configure()
+        .with_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_DEBUG", if debug { "true" } else { "false" }),
+        ]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/users", || async {
+                    view("users.index", data! { users => ["Taylor", "Abigail"] })
+                });
+                route.get("/missing", || async { view("missing", ()) });
+                route.get("/raw", || async { Html::raw("<h1>Raw</h1>") });
+            });
+        })
+        .create()
+}
+
+/// Render a view inside the application.
+async fn render(root: &Path, view: View) -> laravel::Result<String> {
+    app(root, false)
+        .scope(async move { view.render().map(Html::into_string) })
+        .await
+}
+
+const LAYOUT: (&str, &str) = (
+    "resources/views/layouts/app.html",
+    "<title>{% block title %}Laravel{% endblock %}</title><main>{% block content %}{% endblock %}</main>",
+);
+
+const INDEX: (&str, &str) = (
+    "resources/views/users/index.html",
+    r#"{% extends "layouts.app" %}{% block title %}Users{% endblock %}{% block content %}{% include "users.nav" %}<ul>{% block list %}{% for user in users %}<li>{{ user }}</li>{% endfor %}{% endblock %}</ul>{% endblock %}"#,
+);
+
+const NAV: (&str, &str) = ("resources/views/users/nav.html", "<nav>Users</nav>");
+
+#[tokio::test]
+async fn views_render_their_data() {
+    let root = root(
+        "data",
+        &[("resources/views/greeting.html", "<h1>Hello, {{ name }}!</h1>")],
+    );
+
+    let html = render(&root, view("greeting", data! { name => "Taylor" }))
+        .await
+        .unwrap();
+
+    assert_eq!(html, "<h1>Hello, Taylor!</h1>");
+}
+
+#[tokio::test]
+async fn data_can_be_any_serialize_value() {
+    #[derive(serde::Serialize)]
+    struct Greeting {
+        name: &'static str,
+    }
+    let root = root(
+        "struct",
+        &[("resources/views/greeting.html", "<h1>Hello, {{ name }}!</h1>")],
+    );
+
+    let html = render(&root, view("greeting", Greeting { name: "Abigail" }))
+        .await
+        .unwrap();
+
+    assert_eq!(html, "<h1>Hello, Abigail!</h1>");
+}
+
+#[tokio::test]
+async fn displayed_values_are_escaped() {
+    let root = root(
+        "escape",
+        &[("resources/views/note.html", "<p title=\"{{ note }}\">{{ note }}</p>")],
+    );
+
+    let html = render(&root, view("note", data! { note => r#"<script>alert("hi")</script>"# }))
+        .await
+        .unwrap();
+
+    let escaped = "&lt;script&gt;alert(&quot;hi&quot;)&lt;/script&gt;";
+    assert_eq!(html, format!(r#"<p title="{escaped}">{escaped}</p>"#));
+}
+
+#[tokio::test]
+async fn names_use_dots_for_directories_in_views_and_templates() {
+    let root = root("layouts", &[LAYOUT, INDEX, NAV]);
+
+    let html = render(&root, view("users.index", data! { users => ["Taylor", "Abigail"] }))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        html,
+        "<title>Users</title><main><nav>Users</nav><ul><li>Taylor</li><li>Abigail</li></ul></main>"
+    );
+}
+
+#[tokio::test]
+async fn names_may_be_paths() {
+    let root = root("paths", &[NAV]);
+
+    let html = render(&root, view("users/nav.html", ())).await.unwrap();
+
+    assert_eq!(html, "<nav>Users</nav>");
+}
+
+#[tokio::test]
+async fn fragments_render_one_block() {
+    let root = root("fragments", &[LAYOUT, INDEX, NAV]);
+
+    let html = render(
+        &root,
+        view("users.index", data! { users => ["Taylor"] }).fragment("list"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(html, "<li>Taylor</li>");
+}
+
+#[tokio::test]
+async fn misspelled_variables_are_errors_but_may_be_checked() {
+    let root = root(
+        "undefined",
+        &[
+            ("resources/views/typo.html", "{{ nmae }}"),
+            (
+                "resources/views/check.html",
+                "{% if user %}{{ user }}{% else %}Guest{% endif %}",
+            ),
+        ],
+    );
+
+    let error = render(&root, view("typo", data! { name => "Taylor" }))
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("undefined"), "{error}");
+
+    assert_eq!(render(&root, view("check", ())).await.unwrap(), "Guest");
+}
+
+#[tokio::test]
+async fn missing_views_say_where_they_were_looked_for() {
+    let root = root("missing", &[]);
+
+    let error = render(&root, view("users.show", ())).await.unwrap_err();
+
+    assert!(
+        error.to_string().contains("the view `users.show` doesn't exist"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("users/show.html"), "{error}");
+}
+
+#[tokio::test]
+async fn views_cant_reach_outside_the_views_directory() {
+    let root = root("outside", &[("secret.html", "secret"), NAV]);
+
+    let error = render(&root, view("../../secret.html", ())).await.unwrap_err();
+
+    assert!(error.to_string().contains("isn't a view name"), "{error}");
+}
+
+#[tokio::test]
+async fn data_for_scripts_is_json() {
+    let root = root(
+        "json",
+        &[(
+            "resources/views/chart.html",
+            "<div data-points='{{ points|tojson }}'></div>",
+        )],
+    );
+
+    let html = render(&root, view("chart", data! { points => [1, 2] })).await.unwrap();
+
+    assert_eq!(html, "<div data-points='[1,2]'></div>");
+}
+
+#[tokio::test]
+async fn views_build_urls() {
+    let root = root(
+        "urls",
+        &[(
+            "resources/views/link.html",
+            r#"<a href="{{ url("/about") }}">About</a>"#,
+        )],
+    );
+
+    let html = render(&root, view("link", ())).await.unwrap();
+
+    assert_eq!(html, r#"<a href="http://localhost/about">About</a>"#);
+}
+
+fn vite_files(hot: bool) -> Vec<(&'static str, &'static str)> {
+    let mut files = vec![
+        (
+            "public/build/.vite/manifest.json",
+            r#"{"resources/js/app.ts": {"file": "assets/app-1a2b.js", "css": ["assets/app-3c4d.css"]}}"#,
+        ),
+        (
+            "resources/views/head.html",
+            r#"{{ vite("resources/js/app.ts") }}|{{ vite(["resources/js/app.ts"]) }}"#,
+        ),
+    ];
+    if hot {
+        files.push(("public/hot", "http://localhost:5173"));
+    }
+    files
+}
+
+#[tokio::test]
+async fn vite_tags_come_from_the_build_manifest() {
+    let root = root("vite-build", &vite_files(false));
+
+    let html = render(&root, view("head", ())).await.unwrap();
+    let (strings, list) = html.split_once('|').unwrap();
+
+    assert_eq!(strings, list);
+    assert!(
+        strings.contains(r#"<link rel="stylesheet" href="/build/assets/app-3c4d.css">"#),
+        "{html}"
+    );
+    assert!(
+        strings.contains(r#"<script type="module" src="/build/assets/app-1a2b.js"></script>"#),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn vite_tags_point_at_the_dev_server_while_it_runs() {
+    let root = root("vite-hot", &vite_files(true));
+
+    let html = render(&root, view("head", ())).await.unwrap();
+
+    assert!(html.contains(r#"src="http://localhost:5173/@vite/client""#), "{html}");
+    assert!(
+        html.contains(r#"src="http://localhost:5173/resources/js/app.ts""#),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn views_are_html_responses() {
+    let root = root("responses", &[LAYOUT, INDEX, NAV]);
+    let app = app(&root, false);
+
+    app.get("/users")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "text/html; charset=utf-8")
+        .assert_see("<li>Abigail</li>");
+    app.get("/raw").await.assert_ok().assert_see("<h1>Raw</h1>");
+}
+
+#[tokio::test]
+async fn views_that_fail_to_render_are_server_errors() {
+    let root = root("failures", &[]);
+
+    let response = app(&root, false).get("/missing").await;
+
+    response.assert_server_error();
+    assert!(
+        response
+            .error()
+            .is_some_and(|error| error.to_string().contains("`missing`"))
+    );
+}
+
+#[tokio::test]
+async fn templates_reload_in_debug_mode_only() {
+    for (debug, expected) in [(true, "After"), (false, "Before")] {
+        let root = root(&format!("reload-{debug}"), &[("resources/views/page.html", "Before")]);
+        let app = app(&root, debug);
+        let render = || app.scope(async { view("page", ()).render().unwrap().into_string() });
+
+        assert_eq!(render().await, "Before");
+        std::fs::write(root.join("resources/views/page.html"), "After").unwrap();
+
+        assert_eq!(render().await, expected, "debug: {debug}");
+    }
+}
+
+#[tokio::test]
+async fn the_jinja_the_docs_show_works() {
+    let root = root(
+        "jinja",
+        &[
+            (
+                "resources/views/layouts/base.html",
+                "<title>{% block title %}Laravel{% endblock %}</title>{% block content %}{% endblock %}",
+            ),
+            (
+                "resources/views/components.html",
+                r#"{% macro button(label, type="button") %}<button type="{{ type }}">{{ label }}</button>{% endmacro %}{% macro card(title) %}<section><h2>{{ title }}</h2>{{ caller() }}</section>{% endmacro %}"#,
+            ),
+            (
+                "resources/views/page.html",
+                concat!(
+                    r#"{% extends "layouts.base" %}{% import "components" as ui %}"#,
+                    r#"{% block title %}Orders - {{ super() }}{% endblock %}"#,
+                    r#"{% block content %}"#,
+                    r#"{% set total = orders|map(attribute="total")|sum %}"#,
+                    r#"{% for order in orders %}<i class="{{ loop.cycle("odd", "even") }}">{{ loop.index }}</i>{% if loop.index == 2 %}{% break %}{% endif %}{% endfor %}"#,
+                    r#"{% for missing in [] %}x{% else %}<p>None</p>{% endfor %}"#,
+                    r#"{{ ui.button("Save", type="submit") }}"#,
+                    r#"{% call ui.card("Total") %}{{ total }}{% endcall %}"#,
+                    r#"{# a comment #}{% endblock %}"#,
+                ),
+            ),
+        ],
+    );
+    let orders = [data! { total => 5 }, data! { total => 7 }, data! { total => 9 }];
+
+    let html = render(&root, view("page", data! { orders })).await.unwrap();
+
+    assert_eq!(
+        html,
+        concat!(
+            "<title>Orders - Laravel</title>",
+            r#"<i class="odd">1</i><i class="even">2</i>"#,
+            "<p>None</p>",
+            r#"<button type="submit">Save</button>"#,
+            "<section><h2>Total</h2>21</section>",
+        )
+    );
+}
+
+#[tokio::test]
+async fn templates_have_the_csrf_helpers() {
+    let root = root(
+        "csrf",
+        &[(
+            "resources/views/form.html",
+            r#"<meta name="csrf-token" content="{{ csrf_token() }}"><form>{{ csrf_field() }}</form>"#,
+        )],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/form", |session: laravel::session::Session| async move {
+                    Ok::<_, laravel::Error>(format!("{}{}", session.token(), view("form", ()).render()?))
+                });
+            });
+            routing.routes(|route: &mut Router| {
+                route.get("/sessionless", || async { view("form", ()) });
+            });
+        })
+        .create();
+
+    let response = app.get("/form").await;
+    let body = response.assert_ok().text();
+    let (token, html) = body.split_at(40);
+    assert_eq!(
+        html,
+        format!(
+            r#"<meta name="csrf-token" content="{token}"><form><input type="hidden" name="_token" value="{token}" autocomplete="off"></form>"#
+        )
+    );
+
+    let response = app.get("/sessionless").await;
+    response.assert_server_error();
+    assert!(
+        response
+            .error()
+            .is_some_and(|error| error.to_string().contains("needs a session")),
+        "{:?}",
+        response.error()
+    );
+}
+
+#[tokio::test]
+async fn the_js_filter_is_safe_in_any_attribute_and_script() {
+    let root = root(
+        "js",
+        &[(
+            "resources/views/alpine.html",
+            r#"<div x-data="{{ data|js }}"></div><script>const data = {{ data|js }};</script>"#,
+        )],
+    );
+    let attack = r#"x" onmouseover="alert(1)" y='</script><script>alert(2)</script>"#;
+
+    let html = render(&root, view("alpine", data! { data => [attack] })).await.unwrap();
+
+    let (attribute, script) = html.split_once("</div>").unwrap();
+    assert_eq!(attribute.matches('"').count(), 2, "{html}");
+    assert!(!script.contains("</script><script>"), "{html}");
+    assert!(
+        html.starts_with(r#"<div x-data="JSON.parse('[\u0022x\\\u0022 onmouseover="#),
+        "{html}"
+    );
+}
+
+#[tokio::test]
+async fn none_prints_nothing_and_booleans_print_as_in_html() {
+    let root = root(
+        "none",
+        &[(
+            "resources/views/input.html",
+            "[{{ nickname }}][{{ admin }}][{{ guest }}]",
+        )],
+    );
+
+    let html = render(
+        &root,
+        view(
+            "input",
+            data! { nickname => None::<String>, admin => true, guest => false },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(html, "[][true][false]");
+}
+
+#[tokio::test]
+async fn the_escape_filter_escapes_as_printing_does() {
+    let root = root(
+        "escape-filter",
+        &[("resources/views/note.html", "{{ note|e }}|{{ note }}")],
+    );
+
+    let html = render(&root, view("note", data! { note => "a/b's <c>" }))
+        .await
+        .unwrap();
+
+    assert_eq!(html, "a/b&#039;s &lt;c&gt;|a/b&#039;s &lt;c&gt;");
+}
+
+#[tokio::test]
+async fn view_data_may_share_a_helpers_name() {
+    let root = root(
+        "shadow",
+        &[
+            ("resources/views/link.html", r#"<a href="{{ url }}">Docs</a>"#),
+            ("resources/views/both.html", r#"{{ url }} {{ url("/") }}"#),
+        ],
+    );
+
+    let html = render(&root, view("link", data! { url => "https://example.com" }))
+        .await
+        .unwrap();
+    assert_eq!(html, r#"<a href="https://example.com">Docs</a>"#);
+
+    // Calling the helper the data hides says why it fails.
+    let error = render(&root, view("both", data! { url => "https://example.com" }))
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("`url` is view data here, which hides the `url()` helper"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn template_errors_name_the_file_and_line() {
+    let root = root(
+        "template-errors",
+        &[
+            (
+                "resources/views/layouts/base.html",
+                "<main>\n{% block content %}{% endblock %}\n{{ footer }}</main>",
+            ),
+            (
+                "resources/views/page.html",
+                "{% extends \"layouts.base\" %}{% block content %}Hi{% endblock %}",
+            ),
+        ],
+    );
+
+    let error = render(&root, view("page", ())).await.unwrap_err();
+
+    let layout = root.join("resources/views/layouts/base.html");
+    assert!(error.is::<laravel::view::TemplateError>(), "{error:?}");
+    assert!(
+        error.to_string().contains(&format!("{}:3", layout.display())),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn the_debug_page_shows_the_templates_source() {
+    let root = root(
+        "debug-page",
+        &[("resources/views/missing.html", "<p>\n{{ nmae }}\n</p>")],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/", || async { view("missing", ()) });
+            });
+        })
+        .create();
+
+    app.get("/")
+        .await
+        .assert_server_error()
+        .assert_see("<h2>Template</h2>")
+        .assert_see("&gt;    2 | {{ nmae }}");
+}
+
+#[tokio::test]
+async fn minijinja_renders_whichever_extension_its_registered_for() {
+    let root = root(
+        "extension",
+        &[
+            (
+                "resources/views/greeting.jinja",
+                "{% include \"partials.name\" %}Hi {{ name }}",
+            ),
+            ("resources/views/partials/name.jinja", "-- "),
+            ("resources/views/greeting.html", "<p>HTML</p>"),
+        ],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_views(|views, _| {
+            views.engine("jinja", laravel::view::MiniJinja::new());
+        })
+        .create();
+
+    let html = app
+        .scope(async { view("greeting", data! { name => "Taylor" }).render().unwrap() })
+        .await;
+
+    assert_eq!(html.as_str(), "-- Hi Taylor");
+}
+
+#[tokio::test]
+async fn minijinja_takes_filters_of_your_own() {
+    let root = root("filters", &[("resources/views/price.html", "{{ cents|money }}")]);
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_views(|views, _| {
+            views.engine(
+                "html",
+                laravel::view::MiniJinja::new().configure(|environment| {
+                    environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+                }),
+            );
+        })
+        .create();
+
+    let html = app
+        .scope(async { view("price", data! { cents => 1999 }).render().unwrap() })
+        .await;
+
+    assert_eq!(html.as_str(), "$19.99");
+}
+
+#[tokio::test]
+async fn templates_read_the_session() {
+    let root = root(
+        "session",
+        &[(
+            "resources/views/status.html",
+            r#"{{ session("status") }}{% if not session("missing") %}!{% endif %}"#,
+        )],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/", |session: laravel::session::Session| async move {
+                    session.put("status", "Saved");
+                    view("status", ())
+                });
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_ok().assert_see("Saved!");
+}
+
+#[tokio::test]
+async fn tests_see_which_view_rendered_with_what() {
+    let root = root("assertions", &[LAYOUT, INDEX, NAV]);
+
+    app(&root, false)
+        .get("/users")
+        .await
+        .assert_view_is("users.index")
+        .assert_view_has("users", ["Taylor", "Abigail"])
+        .assert_view_missing("title");
+}
+
+#[tokio::test]
+async fn missing_data_and_includes_work_as_the_docs_say() {
+    let root = root(
+        "docs-claims",
+        &[
+            ("resources/views/partials/header.html", "<h1>{{ heading }}</h1>"),
+            (
+                "resources/views/page.html",
+                r#"{% with heading = "Users" %}{% include "partials.header" %}{% endwith %}{% if user is defined %}{{ user.name }}{% else %}Guest{% endif %}"#,
+            ),
+            ("resources/views/reach.html", "{% if user.name %}x{% endif %}"),
+        ],
+    );
+
+    assert_eq!(render(&root, view("page", ())).await.unwrap(), "<h1>Users</h1>Guest");
+    assert_eq!(
+        render(&root, view("page", data! { user => data! { name => "Taylor" } }))
+            .await
+            .unwrap(),
+        "<h1>Users</h1>Taylor"
+    );
+    assert!(render(&root, view("reach", ())).await.is_err());
+}
+
+#[tokio::test]
+async fn markup_is_displayed_as_it_is() {
+    let root = root(
+        "markup",
+        &[("resources/views/post.html", "<h1>{{ title }}</h1>{{ body }}")],
+    );
+
+    let html = render(
+        &root,
+        view("post", data! { title => "<Hi>", body => "replaced" }).with_html("body", Html::raw("<p>Trusted</p>")),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(html, "<h1>&lt;Hi&gt;</h1><p>Trusted</p>");
+}
+
+#[tokio::test]
+async fn templates_have_react_refresh_while_vite_runs() {
+    let root = root(
+        "refresh",
+        &[("resources/views/head.html", "{{ vite_react_refresh() }}")],
+    );
+    let built = render(&root, view("head", ())).await.unwrap();
+
+    std::fs::create_dir_all(root.join("public")).unwrap();
+    std::fs::write(root.join("public/hot"), "http://localhost:5173").unwrap();
+    let hot = app(&root, true)
+        .scope(async { view("head", ()).render().unwrap().into_string() })
+        .await;
+
+    assert_eq!(built, "");
+    assert!(hot.contains("http://localhost:5173/@react-refresh"), "{hot}");
+}
+
+#[tokio::test]
+async fn the_views_data_takes_the_place_of_shared_data() {
+    let root = root(
+        "precedence",
+        &[("resources/views/who.html", "{{ app }}: {{ user }}, {{ role }}")],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_views(|views, _| {
+            views
+                .share("app", "Laravel")
+                .share("user", "nobody")
+                .share("role", "guest");
+        })
+        .create();
+
+    let html = app
+        .scope(async {
+            laravel::view::share("user", "Taylor");
+            laravel::view::share("role", "member");
+            view("who", data! { role => "admin" }).render().unwrap()
+        })
+        .await;
+
+    assert_eq!(html.as_str(), "Laravel: Taylor, admin");
+}
+
+/// The examples of `docs/templates.md`, rendered, so the guide stays true.
+#[tokio::test]
+async fn the_template_guide_is_accurate() {
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "brackets",
+            r#"{{ user["first-name"] }}|{{ orders[-1] }}|{{ items[1:3]|join(", ") }}"#,
+            "Taylor|3|b, c",
+        ),
+        (
+            "operators",
+            r#"{{ 10 / 4 }}|{{ 7 // 2 }}|{{ 2 ** 3 }}|{{ "Order #" ~ 7 }}|{{ "Active" if active else "Inactive" }}|{{ "b" in items }}"#,
+            "2.5|3|8|Order #7|Active|true",
+        ),
+        ("unless", "{% if not active %}no{% else %}yes{% endif %}", "yes"),
+        (
+            "items_loop",
+            "{% for name, score in scores|items %}{{ name }}={{ score }};{% endfor %}",
+            "a=1;b=2;",
+        ),
+        (
+            "break",
+            "{% for n in range(1, 6) if n is odd %}{% if loop.index > 2 %}{% break %}{% endif %}{{ n }}{% endfor %}",
+            "13",
+        ),
+        (
+            "depth",
+            "{% for c in tree recursive %}{{ loop.depth }}{{ c.name }}{% if c.children %}{{ loop(c.children) }}{% endif %}{% endfor %}",
+            "1a2b",
+        ),
+        (
+            "loopvars",
+            r#"{% for n in [1, 2, 3] %}{{ loop.revindex0 }}{{ loop.cycle("x", "y") }}{% if loop.nextitem is defined %}>{% endif %}{% endfor %}"#,
+            "2x>1y>0x",
+        ),
+        (
+            "with",
+            r#"{% with heading = "Users", count = items|length %}{{ heading }} ({{ count }}){% endwith %}"#,
+            "Users (4)",
+        ),
+        (
+            "namespace",
+            "{% set totals = namespace(paid=0) %}{% for o in orders if o > 1 %}{% set totals.paid = totals.paid + o %}{% endfor %}{{ totals.paid }}",
+            "5",
+        ),
+        (
+            "selectattr",
+            r#"{{ users|selectattr("role", "eq", "admin")|map(attribute="name")|join(",") }}|{{ users|selectattr("active")|map(attribute="name")|join(",") }}"#,
+            "Zed|Zed,Amy",
+        ),
+        (
+            "lists",
+            r#"{{ ["a", "b"]|map("upper")|join }}|{{ [1, 2]|zip(["x", "y"])|list|length }}|{{ [1, 2, 3]|slice(2)|list|length }}|{{ [1]|chain([2])|join }}"#,
+            "AB|2|2|12",
+        ),
+        (
+            "misc",
+            r#"{{ "%s of %s"|format(1, 2) }}|{{ user|attr("first-name") }}|{{ 0|bool }}|{{ 3.14159|round(2) }}|{{ -3|abs }}"#,
+            "1 of 2|Taylor|false|3.14|3",
+        ),
+        (
+            "tests",
+            r#"{{ nothing is not none }}|{{ "b" is in(items) }}|{{ "HI" is upper }}|{{ 9 is divisibleby(3) }}|{{ "x"|safe is safe }}"#,
+            "false|true|true|true|true",
+        ),
+        (
+            "functions",
+            r#"{{ range(1, 4)|join }}|{{ dict(size="large")["size"] }}"#,
+            "123|large",
+        ),
+        ("filter_block", "{% filter upper %}shout{% endfilter %}", "SHOUT"),
+        (
+            "whitespace",
+            "<ul>\n    {%- for item in [1] %}\n    <li>{{ item }}</li>\n    {%- endfor %}\n</ul>",
+            "<ul>\n    <li>1</li>\n</ul>",
+        ),
+        ("raw", "{% raw %}{{ kept }}{% endraw %}", "{{ kept }}"),
+        (
+            "ignore_missing",
+            r#"a{% include "partials.promo" ignore missing %}b"#,
+            "ab",
+        ),
+        (
+            "display",
+            r#"{{ "Hello" }} {{ 'world' }} {{ 42 }} {{ true }} [{{ none }}]"#,
+            "Hello world 42 true []",
+        ),
+    ];
+
+    let mut files: Vec<(String, String)> = cases
+        .iter()
+        .map(|(name, source, _)| (format!("resources/views/guide/{name}.html"), (*source).to_owned()))
+        .collect();
+    files.push((
+        "resources/views/guide/pprint.html".to_owned(),
+        "{{ [1]|pprint }}".to_owned(),
+    ));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, source)| (path.as_str(), source.as_str()))
+        .collect();
+    let root = root("guide", &files);
+
+    for (name, _, expected) in cases {
+        let data = data! {
+            "user" => data! { "first-name" => "Taylor" },
+            orders => [1, 2, 3], items => ["a", "b", "c", "d"], active => true, nothing => None::<u8>,
+            scores => data! { a => 1, b => 2 },
+            tree => [data! { name => "a", children => [data! { name => "b", children => Vec::<u8>::new() }] }],
+            users => [
+                data! { name => "Zed", role => "admin", active => true },
+                data! { name => "Amy", role => "member", active => true },
+                data! { name => "Bo", role => "member", active => false },
+            ]
+        };
+        let html = render(&root, view(format!("guide.{name}"), data)).await.unwrap();
+        assert_eq!(html, *expected, "{name}");
+    }
+    assert!(!render(&root, view("guide.pprint", ())).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn one_engine_serves_each_application_its_own_templates() {
+    let engine = std::sync::Arc::new(laravel::view::MiniJinja::new());
+    let render_in = |name: &str, greeting: &str| {
+        let root = root(name, &[("resources/views/hello.html", greeting)]);
+        let engine = std::sync::Arc::clone(&engine);
+        let app = Application::configure()
+            .with_env(Env::from_iter([
+                ("APP_BASE_PATH", root.to_str().unwrap()),
+                ("APP_DEBUG", "false"),
+            ]))
+            .with_views(move |views, _| {
+                views.engine("html", engine);
+            })
+            .create();
+        async move {
+            app.scope(async { view("hello", ()).render().unwrap().into_string() })
+                .await
+        }
+    };
+
+    assert_eq!(render_in("shared-engine-a", "Hello from A").await, "Hello from A");
+    assert_eq!(render_in("shared-engine-b", "Hello from B").await, "Hello from B");
+}
+
+const BUTTON: (&str, &str) = (
+    "resources/views/components/button.html",
+    concat!(
+        r#"{% macro button(variant="primary", attrs={}) -%}"#,
+        r#"<button {{ attributes(attrs).merge(type="button", class=["btn", {"btn-primary": variant == "primary", "btn-ghost": variant == "ghost"}]) }}>{{ caller() }}</button>"#,
+        r#"{%- endmacro %}"#,
+    ),
+);
+
+#[tokio::test]
+async fn components_merge_the_attributes_theyre_given() {
+    let root = root(
+        "attributes",
+        &[
+            BUTTON,
+            (
+                "resources/views/order.html",
+                concat!(
+                    r#"{% from "components.button" import button %}"#,
+                    r#"{% call button(variant="ghost", attrs={"class": "mr-2", "type": "submit", "data-order": order.id, "title": "Ship to " ~ order.customer, "disabled": not order.can_ship, "hx-post": "/orders/" ~ order.id ~ "/ship", "hidden": order.hidden}) %}Ship{% endcall %}"#,
+                    r#"|{% call button() %}Plain{% endcall %}"#,
+                ),
+            ),
+        ],
+    );
+    let order = data! { id => 42, customer => r#"O'Brien & "Sons""#, can_ship => false };
+
+    let html = render(&root, view("order", data! { order })).await.unwrap();
+
+    assert_eq!(
+        html,
+        concat!(
+            r#"<button type="submit" class="btn btn-ghost mr-2" data-order="42" title="Ship to O&#039;Brien &amp; &quot;Sons&quot;" disabled hx-post="/orders/42/ship">Ship</button>"#,
+            r#"|<button type="button" class="btn btn-primary">Plain</button>"#,
+        )
+    );
+}
+
+#[tokio::test]
+async fn safe_attributes_are_markup_that_cant_end_the_attribute() {
+    let root = root(
+        "attributes-safe",
+        &[(
+            "resources/views/link.html",
+            r#"<a {{ attributes({"title": title, "data-html": html|safe, "data-attack": attack|safe}) }}></a>"#,
+        )],
+    );
+
+    let html = render(
+        &root,
+        view(
+            "link",
+            data! { title => "<b>", html => "a&amp;b", attack => r#"x" onclick="alert(1)"# },
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        html,
+        r#"<a title="&lt;b&gt;" data-html="a&amp;b" data-attack="x&quot; onclick=&quot;alert(1)"></a>"#
+    );
+}
+
+#[tokio::test]
+async fn attributes_pass_through_components_and_can_be_picked() {
+    let root = root(
+        "attributes-methods",
+        &[
+            BUTTON,
+            (
+                "resources/views/components/icon_button.html",
+                concat!(
+                    r#"{% from "components.button" import button %}"#,
+                    r#"{% macro icon_button(icon, attrs={}) -%}"#,
+                    r#"{% set attrs = attributes(attrs).merge({"aria-label": icon}, class="icon-button") %}"#,
+                    r#"{% call button(attrs=attrs.except("id")) %}<i class="icon-{{ icon }}"></i>{% endcall %}"#,
+                    r#"<span {{ attrs.only(["id"]) }}></span>"#,
+                    r#"{%- endmacro %}"#,
+                ),
+            ),
+            (
+                "resources/views/page.html",
+                concat!(
+                    r#"{% from "components.icon_button" import icon_button %}"#,
+                    r#"{{ icon_button("trash", attrs={"id": "delete", "class": "ml-2"}) }}"#,
+                    r#"|{% set attrs = attributes({"id": "a", "hidden": true}) %}"#,
+                    r#"{{ attrs.has("id") }} {{ attrs.has("class") }} {{ attrs.get("id") }} {{ attrs.get("hidden") }} [{{ attrs.get("title") }}]"#,
+                    r#"|{% if attributes() %}some{% else %}none{% endif %} [{{ attributes(none) }}] [{{ attributes({"class": ["a", none, {"b": false}]})|e }}]"#,
+                ),
+            ),
+        ],
+    );
+
+    let html = render(&root, view("page", ())).await.unwrap();
+
+    assert_eq!(
+        html,
+        concat!(
+            r#"<button type="button" class="btn btn-primary icon-button ml-2" aria-label="trash"><i class="icon-trash"></i></button>"#,
+            r#"<span id="delete"></span>"#,
+            r#"|true false a true []"#,
+            r#"|none [] [class="a"]"#,
+        )
+    );
+}
+
+#[tokio::test]
+async fn attributes_that_cant_be_displayed_are_template_errors() {
+    let root = root(
+        "attributes-errors",
+        &[
+            (
+                "resources/views/name.html",
+                r#"<a {{ attributes({"x onclick": "1"}) }}>"#,
+            ),
+            ("resources/views/list.html", r#"<a {{ attributes({"title": ["a"]}) }}>"#),
+            ("resources/views/plain.html", r#"<a {{ attributes("title") }}>"#),
+        ],
+    );
+
+    for (name, message) in [
+        ("name", "`x onclick` isn't a valid attribute name"),
+        (
+            "list",
+            "the attribute `title` is a sequence: only `class` may be a list or map",
+        ),
+        ("plain", "attributes are a map of names and values, not string"),
+    ] {
+        let error = render(&root, view(name, ())).await.unwrap_err();
+        assert!(format!("{error:#}").contains(message), "{name}: {error:#}");
+    }
+}
+
+/// The component examples of `docs/templates.md`, rendered, so the guide
+/// stays true.
+#[tokio::test]
+async fn the_component_attribute_guide_is_accurate() {
+    let root = root(
+        "attributes-guide",
+        &[
+            (
+                "resources/views/components/button.html",
+                r#"{% macro button(variant="primary", attrs={}) -%}
+    <button {{ attributes(attrs).merge(type="button", class=["btn", {"btn-primary": variant == "primary", "btn-ghost": variant == "ghost"}]) }}>
+        {{ caller() }}
+    </button>
+{%- endmacro %}
+
+{% macro icon_button(icon, attrs={}) -%}
+    {% call button(attrs=attributes(attrs).merge({"aria-label": icon}, class="icon-button")) %}
+        <i class="icon-{{ icon }}"></i>
+    {% endcall %}
+{%- endmacro %}"#,
+            ),
+            (
+                "resources/views/order.html",
+                r#"{% from "components.button" import button, icon_button %}
+
+{% call button(variant="ghost", attrs={
+    "class": "mr-2",
+    "type": "submit",
+    "data-order": order.id,
+    "title": "Ship to " ~ order.customer,
+    "disabled": not order.can_ship,
+}) %}
+    Ship order
+{% endcall %}
+{{ icon_button("trash", attrs={"class": "ml-2"}) }}
+{% call button(attrs={
+    "title": "Tom &amp; Jerry"|safe,
+    "data-label": ("&times; " ~ label)|safe,
+    "data-unmarked": "&times; " ~ label|safe,
+}) %}
+    Close
+{% endcall %}"#,
+            ),
+        ],
+    );
+    let order = data! { id => 42, customer => "O'Brien & Sons", can_ship => false };
+
+    let html = render(&root, view("order", data! { order, label => "Close" }))
+        .await
+        .unwrap();
+
+    let html = html.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert_eq!(
+        html,
+        concat!(
+            r#"<button type="submit" class="btn btn-ghost mr-2" data-order="42" title="Ship to O&#039;Brien &amp; Sons" disabled> Ship order </button> "#,
+            r#"<button type="button" class="btn btn-primary icon-button ml-2" aria-label="trash"> <i class="icon-trash"></i> </button> "#,
+            r#"<button type="button" class="btn btn-primary" title="Tom &amp; Jerry" data-label="&times; Close" data-unmarked="&amp;times; Close"> Close </button>"#,
+        )
+    );
+}

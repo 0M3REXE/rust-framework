@@ -1,0 +1,538 @@
+//! The `web` group's middleware: encrypted cookies, sessions, forgery
+//! protection, and the global input and proxy middleware.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use laravel::config::Config;
+use laravel::config::session::Driver;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::http::middleware::{PreventRequestForgery, TrimStrings};
+use laravel::http::{HeaderValue, IntoResponse, Json, Response, header};
+use laravel::routing::Router;
+use laravel::session::{ArrayStore, Session, SessionStore, StartSession};
+use laravel::testing::MakesHttpRequests;
+use laravel::testing::{TestRequest, TestResponse};
+use laravel::{Application, Redirect, Request};
+use rstest::rstest;
+use serde_json::json;
+
+fn key() -> String {
+    Encrypter::generate_key(Cipher::Aes256Cbc)
+}
+
+fn configure(config: &mut Config, driver: Driver) {
+    config.app.key = Some(key());
+    config.session.driver = driver;
+    config.session.files = std::env::temp_dir().join(format!("laravel-sessions-{}", std::process::id()));
+}
+
+async fn remember(session: Session, request: Request) -> Redirect {
+    session.put("name", request.string("name").unwrap_or_default());
+    session.flash("status", "Saved!");
+
+    Redirect::to("/show")
+}
+
+async fn show(session: Session) -> Json<serde_json::Value> {
+    Json(json!({
+        "name": session.get::<String>("name"),
+        "status": session.get::<String>("status"),
+    }))
+}
+
+async fn set_cookie() -> Response {
+    (
+        [(header::SET_COOKIE, HeaderValue::from_static("theme=dark; Path=/"))],
+        "set",
+    )
+        .into_response()
+}
+
+async fn read_cookie(request: Request) -> String {
+    request.cookie("theme").unwrap_or_else(|| "none".to_owned())
+}
+
+async fn queue_cookie() -> &'static str {
+    laravel::cookies().queue(("theme", "dark"));
+    "queued"
+}
+
+async fn queue_cookie_then_fail() -> laravel::Result<()> {
+    laravel::cookies().queue(("theme", "dark"));
+    Err(laravel::abort(422))
+}
+
+async fn read_jar() -> String {
+    laravel::cookies().get("theme").unwrap_or_else(|| "none".to_owned())
+}
+
+async fn echo(request: Request) -> Json<serde_json::Value> {
+    Json(serde_json::Value::Object(request.all().clone()))
+}
+
+fn routes(route: &mut Router) {
+    route.post("/remember", remember);
+    route.get("/show", show);
+    route.get("/cookie", set_cookie);
+    route.get("/theme", read_cookie);
+    route.get("/queue", queue_cookie);
+    route.get("/queue-then-fail", queue_cookie_then_fail);
+    route.get("/jar", read_jar);
+    route.get("/queue-unusual", || async {
+        laravel::cookies().queue(("theme", "dark; café+"));
+        "queued"
+    });
+    route.get("/forget", || async { laravel::cookies().forget("theme") });
+    route.post("/echo", echo);
+    route.post("/webhooks/stripe", || async { "received" });
+    route.get("/url", || async { laravel::url("/home") });
+    route.post("/saved", || async {
+        Redirect::to("/show").with("status", "Saved with the redirect!")
+    });
+}
+
+fn app(driver: Driver) -> Application {
+    Application::configure()
+        .with_config(move |config, _| configure(config, driver))
+        .with_routing(|routing, _| {
+            routing.web(routes).api(|route| {
+                route.get("/queue", queue_cookie);
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));
+        })
+        .create()
+}
+
+/// Store a name and flash a status, as the first request of a session.
+async fn remember_taylor(app: &Application) -> TestResponse {
+    app.post("/remember").json(&json!({ "name": "Taylor" })).await
+}
+
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn sessions_persist_to_the_next_request(#[case] driver: Driver) {
+    let app = app(driver);
+    let first = remember_taylor(&app).await;
+
+    app.get("/show")
+        .with_cookies_from(&first)
+        .await
+        .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
+}
+
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn sessions_keep_values_with_semicolons_and_non_ascii_text(#[case] driver: Driver) {
+    let app = app(driver);
+    let first = app.post("/remember").json(&json!({ "name": "Café; ¿qué?" })).await;
+
+    app.get("/show")
+        .with_cookies_from(&first)
+        .await
+        .assert_json(json!({ "name": "Café; ¿qué?", "status": "Saved!" }));
+}
+
+#[tokio::test]
+async fn a_semicolon_in_the_url_doesnt_end_a_cookie_session() {
+    // The session remembers the URL as the previous one. A link to such a
+    // URL from another site mustn't be able to log a user out.
+    let app = app(Driver::Cookie);
+    let first = remember_taylor(&app).await;
+    let visit = app.get("/show?x;y").with_cookies_from(&first).await;
+
+    app.get("/show")
+        .with_cookies_from(&visit)
+        .await
+        .assert_json(json!({ "name": "Taylor", "status": null }));
+}
+
+#[tokio::test]
+async fn queued_cookies_keep_values_with_semicolons_and_non_ascii_text() {
+    let app = app(Driver::Array);
+    let response = app.get("/queue-unusual").await;
+
+    app.get("/jar")
+        .with_cookies_from(&response)
+        .await
+        .assert_see("dark; café+");
+}
+
+/// A store of the application's own: memory, counting its writes.
+#[derive(Clone, Default)]
+struct CountingStore {
+    sessions: ArrayStore,
+    writes: Arc<AtomicUsize>,
+}
+
+impl SessionStore for CountingStore {
+    async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
+        self.sessions.read(id, lifetime).await
+    }
+
+    async fn write(&self, id: &str, payload: String, lifetime: Duration) -> laravel::Result<()> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        self.sessions.write(id, payload, lifetime).await
+    }
+
+    async fn destroy(&self, id: &str) -> laravel::Result<()> {
+        self.sessions.destroy(id).await
+    }
+}
+
+#[tokio::test]
+async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
+    let store = CountingStore::default();
+    let app = Application::configure()
+        // The file driver is configured, but the app's store wins.
+        .with_config(|config, _| configure(config, Driver::File))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware({
+            let store = store.clone();
+            move |middleware, _| {
+                middleware.replace(StartSession::with_store(store));
+            }
+        })
+        .create();
+
+    let first = remember_taylor(&app).await;
+    app.get("/show")
+        .with_cookies_from(&first)
+        .await
+        .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
+
+    assert_eq!(store.writes.load(Ordering::SeqCst), 2);
+}
+
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn redirects_flash_data_to_the_next_request(#[case] driver: Driver) {
+    let app = app(driver);
+    let saved = app.post("/saved").await;
+    saved.assert_redirect_to("/show");
+
+    let next = app.get("/show").with_cookies_from(&saved).await;
+    next.assert_json(json!({ "status": "Saved with the redirect!" }));
+
+    app.get("/show")
+        .with_cookies_from(&next)
+        .await
+        .assert_json(json!({ "status": null }));
+}
+
+#[tokio::test]
+async fn redirects_flash_nothing_without_a_session() {
+    let app = Application::configure()
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/saved", || async { Redirect::to("/").with("status", "Lost") });
+            });
+        })
+        .create();
+
+    // The data has nowhere to go: the redirect still happens, and the kernel logs a warning.
+    app.get("/api/saved").await.assert_redirect_to("/");
+}
+
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn flash_data_is_gone_the_request_after(#[case] driver: Driver) {
+    let app = app(driver);
+    let first = remember_taylor(&app).await;
+    let second = app.get("/show").with_cookies_from(&first).await;
+
+    app.get("/show")
+        .with_cookies_from(&second)
+        .await
+        .assert_json(json!({ "name": "Taylor", "status": null }));
+}
+
+#[tokio::test]
+async fn the_browser_only_sees_encrypted_cookies() {
+    let response = app(Driver::Array).get("/cookie").await;
+
+    assert_ne!(response.cookie("theme").unwrap(), "dark");
+}
+
+#[tokio::test]
+async fn encrypted_cookies_are_decrypted() {
+    let app = app(Driver::Array);
+    let theme = app.get("/cookie").await.cookie("theme").unwrap();
+
+    app.get("/theme").cookie("theme", &theme).await.assert_see("dark");
+}
+
+#[tokio::test]
+async fn unencrypted_cookies_are_dropped() {
+    app(Driver::Array)
+        .get("/theme")
+        .cookie("theme", "dark")
+        .await
+        .assert_see("none");
+}
+
+#[tokio::test]
+async fn values_encrypted_for_another_cookie_are_dropped() {
+    let app = app(Driver::Array);
+    let session = app.get("/cookie").await.cookie("laravel_session").unwrap();
+
+    app.get("/theme").cookie("theme", &session).await.assert_see("none");
+}
+
+#[tokio::test]
+async fn queued_cookies_are_sent_encrypted() {
+    let app = app(Driver::Array);
+    let theme = app.get("/queue").await.cookie("theme").unwrap();
+
+    assert_ne!(theme, "dark");
+    app.get("/jar").cookie("theme", &theme).await.assert_see("dark");
+}
+
+#[tokio::test]
+async fn queued_cookies_are_sent_with_errors() {
+    let response = app(Driver::Array).get("/queue-then-fail").await;
+
+    response.assert_unprocessable();
+    assert!(response.cookie("theme").is_some());
+}
+
+#[tokio::test]
+async fn queued_cookies_are_sent_without_the_web_group() {
+    let response = app(Driver::Array).get("/api/queue").await;
+
+    assert_eq!(response.cookie("theme").as_deref(), Some("dark"));
+}
+
+#[tokio::test]
+async fn forgotten_cookies_expire() {
+    let response = app(Driver::Array).get("/forget").await;
+    let set_cookie = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("theme="))
+        .unwrap();
+
+    assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
+}
+
+/// A cross-site request: one without the browser's same-origin header.
+fn cross_site(app: &Application) -> TestRequest {
+    app.post("/echo").header("sec-fetch-site", "cross-site")
+}
+
+#[tokio::test]
+async fn same_origin_writes_are_allowed() {
+    app(Driver::Array).post("/echo").await.assert_ok();
+}
+
+#[tokio::test]
+async fn cross_site_writes_without_the_csrf_token_are_rejected() {
+    cross_site(&app(Driver::Array))
+        .await
+        .assert_status(419)
+        .assert_see("CSRF token mismatch.");
+}
+
+#[tokio::test]
+async fn cross_site_writes_with_the_xsrf_token_are_allowed() {
+    let app = app(Driver::Array);
+    let page = app.get("/show").await;
+    let xsrf = page.cookie("XSRF-TOKEN").unwrap();
+
+    cross_site(&app)
+        .with_cookies_from(&page)
+        .header("x-xsrf-token", &xsrf)
+        .await
+        .assert_ok();
+}
+
+#[tokio::test]
+async fn cross_site_writes_with_a_forged_xsrf_token_are_rejected() {
+    let app = app(Driver::Array);
+    let page = app.get("/show").await;
+
+    cross_site(&app)
+        .with_cookies_from(&page)
+        .header("x-xsrf-token", "forged")
+        .await
+        .assert_status(419);
+}
+
+#[tokio::test]
+async fn the_xsrf_header_only_accepts_the_xsrf_cookie() {
+    let app = app(Driver::Array);
+    let page = app.get("/show").await;
+    let session = page.cookie("laravel_session").unwrap();
+
+    cross_site(&app)
+        .with_cookies_from(&page)
+        .header("x-xsrf-token", &session)
+        .await
+        .assert_status(419);
+}
+
+#[tokio::test]
+async fn excepted_paths_skip_forgery_protection() {
+    app(Driver::Array)
+        .post("/webhooks/stripe")
+        .header("sec-fetch-site", "cross-site")
+        .await
+        .assert_ok();
+}
+
+fn origin_only_app() -> Application {
+    Application::configure()
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.replace(PreventRequestForgery::new().origin_only());
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn origin_only_protection_rejects_cross_site_requests_outright() {
+    cross_site(&origin_only_app()).await.assert_forbidden();
+}
+
+#[tokio::test]
+async fn origin_only_protection_allows_same_origin_requests() {
+    origin_only_app().post("/echo").await.assert_ok();
+}
+
+#[tokio::test]
+async fn origin_only_protection_sets_no_token_cookie() {
+    let page = origin_only_app().get("/show").await;
+
+    assert!(page.cookie("XSRF-TOKEN").is_none());
+}
+
+#[tokio::test]
+async fn input_is_trimmed_and_empty_strings_become_null() {
+    app(Driver::Array)
+        .post("/echo")
+        .json(&json!({ "name": "  Taylor ", "bio": "", "password": " secret " }))
+        .await
+        .assert_json(json!({ "name": "Taylor", "bio": null, "password": " secret " }));
+}
+
+#[tokio::test]
+async fn removed_middleware_doesnt_run() {
+    let untrimmed = Application::configure()
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.remove::<TrimStrings>();
+        })
+        .create();
+
+    untrimmed
+        .post("/echo")
+        .json(&json!({ "name": " Taylor " }))
+        .await
+        .assert_json(json!({ "name": " Taylor " }));
+}
+
+#[tokio::test]
+async fn forwarded_headers_are_ignored_without_trusted_proxies() {
+    app(Driver::Array)
+        .get("/url")
+        .header("x-forwarded-proto", "https")
+        .header("x-forwarded-host", "evil.example")
+        .await
+        .assert_see("http://localhost/home");
+}
+
+#[tokio::test]
+async fn web_routes_need_an_encryption_key() {
+    let app = Application::configure()
+        .with_config(|config, _| {
+            config.app.key = None;
+            config.app.debug = true;
+        })
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .create();
+
+    app.get("/show")
+        .header("accept", "application/json")
+        .await
+        .assert_server_error()
+        .assert_json(json!({ "message": "No application encryption key has been specified. Run `cargo run -- key:generate` to create one." }));
+}
+
+#[tokio::test]
+async fn routes_can_opt_out_of_group_middleware() {
+    let app = Application::configure()
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/protected", || async { "protected" });
+                route
+                    .post("/webhook", || async { "received" })
+                    .without_middleware::<PreventRequestForgery>();
+            });
+        })
+        .create();
+
+    app.post("/protected")
+        .header("sec-fetch-site", "cross-site")
+        .await
+        .assert_status(419);
+    app.post("/webhook")
+        .header("sec-fetch-site", "cross-site")
+        .await
+        .assert_ok();
+
+    let webhook = app.routes().iter().find(|route| route.uri == "/webhook").unwrap();
+    assert!(
+        !webhook
+            .middleware
+            .iter()
+            .any(|middleware| middleware.contains("PreventRequestForgery"))
+    );
+}
+
+#[tokio::test]
+async fn fallback_routes_run_their_groups_middleware() {
+    let app = Application::configure()
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.fallback(|| async { laravel::abort(404) });
+            });
+        })
+        .create();
+
+    let response = app.get("/nowhere").await;
+
+    response.assert_not_found();
+    assert!(
+        response.cookie("XSRF-TOKEN").is_some(),
+        "the web group should run for the fallback"
+    );
+}

@@ -1,0 +1,385 @@
+//! Registering routes.
+
+use std::any::{TypeId, type_name};
+
+use axum::handler::Handler;
+use axum::routing::{MethodFilter, MethodRouter};
+use http::{Method, StatusCode};
+
+use crate::http::middleware::{IntoMiddleware, MiddlewareGroup};
+use crate::http::redirect::Redirect;
+
+/// Registers routes, like PHP Laravel's `Route` facade.
+///
+/// Route files are functions that receive one:
+///
+/// ```
+/// use laravel::routing::Router;
+///
+/// async fn home() -> &'static str { "Welcome" }
+/// async fn show_user() -> &'static str { "A user" }
+/// async fn dashboard() -> &'static str { "Dashboard" }
+///
+/// pub fn routes(route: &mut Router) {
+///     route.get("/", home);
+///     route.get("/users/{user}", show_user);
+///
+///     route.prefix("/admin").group(|route| {
+///         route.get("/", dashboard);
+///     });
+/// }
+/// ```
+///
+/// Handlers are async functions whose arguments are extractors, such as
+/// [`Request`](crate::Request), and whose return value is a response.
+/// Routes are identified by their handler: [`route(show_user, 1)`](crate::route)
+/// is the URL of the route `show_user` handles.
+#[derive(Debug, Default)]
+pub struct Router {
+    routes: Vec<Route>,
+    fallback: Option<Route>,
+    attributes: Attributes,
+}
+
+/// The shared attributes of a group of routes.
+#[derive(Debug, Clone, Default)]
+struct Attributes {
+    prefix: String,
+    middleware: MiddlewareGroup,
+}
+
+impl Router {
+    /// Register a route for `GET` (and `HEAD`) requests.
+    pub fn get<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::GET], uri, handler)
+    }
+
+    /// Register a route for `POST` requests.
+    pub fn post<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::POST], uri, handler)
+    }
+
+    /// Register a route for `PUT` requests.
+    pub fn put<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::PUT], uri, handler)
+    }
+
+    /// Register a route for `PATCH` requests.
+    pub fn patch<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::PATCH], uri, handler)
+    }
+
+    /// Register a route for `DELETE` requests.
+    pub fn delete<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::DELETE], uri, handler)
+    }
+
+    /// Register a route for `OPTIONS` requests.
+    pub fn options<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(&[Method::OPTIONS], uri, handler)
+    }
+
+    /// Register a route for requests of any method.
+    pub fn any<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        self.on(ANY, uri, handler)
+    }
+
+    /// Register a route for the given methods, like PHP Laravel's `Route::match`.
+    ///
+    /// The methods must be ones the router supports: `GET`, `HEAD`, `POST`,
+    /// `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE` and `CONNECT`. Other
+    /// methods, or none, are reported when the application is created.
+    pub fn on<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> &mut Route
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        // An unroutable method gets no handler; validation reports it.
+        let handler = match method_filter(methods) {
+            Some(filter) => axum::routing::on(filter, handler),
+            None => MethodRouter::new(),
+        };
+        let mut route = self.route(methods, uri, handler, type_name::<H>());
+        route.handler_type = Some(TypeId::of::<H>());
+
+        let index = self.routes.len();
+        self.routes.push(route);
+        &mut self.routes[index]
+    }
+
+    /// Redirect one URI to another with a `302 Found`.
+    pub fn redirect(&mut self, from: &str, to: &str) -> &mut Route {
+        self.redirect_with(from, to, StatusCode::FOUND)
+    }
+
+    /// Redirect one URI to another with a `301 Moved Permanently`.
+    pub fn permanent_redirect(&mut self, from: &str, to: &str) -> &mut Route {
+        self.redirect_with(from, to, StatusCode::MOVED_PERMANENTLY)
+    }
+
+    fn redirect_with(&mut self, from: &str, to: &str, status: StatusCode) -> &mut Route {
+        let target = to.to_owned();
+        let handler = move || {
+            let target = target.clone();
+            async move { Redirect::to(target).status(status) }
+        };
+
+        let route = self.on(ANY, from, handler);
+        route.handler_name = format!("redirect {status} → {to}");
+        // Every redirect shares the closure's type, and has no handler to link to.
+        route.handler_type = None;
+        route
+    }
+
+    /// Handle requests that match no route (and no file in `public/`),
+    /// instead of responding with a `404`.
+    pub fn fallback<H, T>(&mut self, handler: H)
+    where
+        H: Handler<T, ()>,
+        T: 'static,
+    {
+        // Every method Laravel Omega routes, as with `any`: Axum's own `any` would
+        // be a method fallback, which route layers can't wrap.
+        let handler = axum::routing::on(ANY_FILTER, handler);
+        let mut fallback = self.route(ANY, "", handler, type_name::<H>());
+        // It handles any URI, so it's named as PHP Laravel names its own.
+        fallback.uri = "{fallback}".to_owned();
+        self.fallback = Some(fallback);
+    }
+
+    /// Start a group of routes whose URIs share a prefix.
+    pub fn prefix(&mut self, prefix: &str) -> RouteGroup<'_> {
+        RouteGroup::new(self).prefix(prefix)
+    }
+
+    /// Start a group of routes that share middleware.
+    pub fn middleware(&mut self, middleware: impl IntoMiddleware) -> RouteGroup<'_> {
+        RouteGroup::new(self).middleware(middleware)
+    }
+
+    /// Group routes, to share attributes set on the returned [`RouteGroup`].
+    pub fn group(&mut self, routes: impl FnOnce(&mut Router)) {
+        RouteGroup::new(self).group(routes);
+    }
+
+    fn route(&self, methods: &[Method], uri: &str, handler: MethodRouter, handler_name: &str) -> Route {
+        Route {
+            methods: methods.to_vec(),
+            uri: join(&self.attributes.prefix, uri),
+            middleware: self.attributes.middleware.clone(),
+            excluded: Vec::new(),
+            handler_name: handler_name.to_owned(),
+            handler_type: None,
+            handler,
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (Vec<Route>, Option<Route>) {
+        (self.routes, self.fallback)
+    }
+}
+
+/// A group of routes being configured. Finish it with [`RouteGroup::group`].
+#[derive(Debug)]
+#[must_use = "a route group does nothing until `.group(..)` is called"]
+pub struct RouteGroup<'a> {
+    router: &'a mut Router,
+    attributes: Attributes,
+}
+
+impl<'a> RouteGroup<'a> {
+    fn new(router: &'a mut Router) -> Self {
+        let attributes = router.attributes.clone();
+        Self { router, attributes }
+    }
+
+    /// Prefix the URIs of the group's routes.
+    pub fn prefix(mut self, prefix: &str) -> Self {
+        self.attributes.prefix = join(&self.attributes.prefix, prefix);
+        self
+    }
+
+    /// Add middleware to the group's routes.
+    pub fn middleware(mut self, middleware: impl IntoMiddleware) -> Self {
+        self.attributes.middleware.append(middleware);
+        self
+    }
+
+    /// Register the group's routes.
+    pub fn group(self, routes: impl FnOnce(&mut Router)) {
+        let mut group = Router {
+            routes: Vec::new(),
+            fallback: None,
+            attributes: self.attributes,
+        };
+
+        routes(&mut group);
+
+        self.router.routes.append(&mut group.routes);
+        if group.fallback.is_some() {
+            self.router.fallback = group.fallback;
+        }
+    }
+}
+
+/// A registered route.
+#[derive(Debug)]
+pub struct Route {
+    pub(crate) methods: Vec<Method>,
+    pub(crate) uri: String,
+    pub(crate) middleware: MiddlewareGroup,
+    /// Middleware the route opted out of, including its group's.
+    pub(crate) excluded: Vec<TypeId>,
+    pub(crate) handler_name: String,
+    /// The handler's type, which identifies the route, such as to link to
+    /// it with [`route`](crate::route).
+    pub(crate) handler_type: Option<TypeId>,
+    pub(crate) handler: MethodRouter,
+}
+
+impl Route {
+    /// Add middleware to the route.
+    pub fn middleware(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
+        self.middleware.append(middleware);
+        self
+    }
+
+    /// Opt the route out of middleware of the given type, even if it comes
+    /// from a group, such as `PreventRequestForgery` for a webhook.
+    pub fn without_middleware<M: 'static>(&mut self) -> &mut Self {
+        self.middleware.remove::<M>();
+        self.excluded.push(TypeId::of::<M>());
+        self
+    }
+}
+
+/// [`ANY`], as a filter.
+const ANY_FILTER: MethodFilter = MethodFilter::GET
+    .or(MethodFilter::HEAD)
+    .or(MethodFilter::POST)
+    .or(MethodFilter::PUT)
+    .or(MethodFilter::PATCH)
+    .or(MethodFilter::DELETE)
+    .or(MethodFilter::OPTIONS);
+
+pub(crate) const ANY: &[Method] = &[
+    Method::GET,
+    Method::HEAD,
+    Method::POST,
+    Method::PUT,
+    Method::PATCH,
+    Method::DELETE,
+    Method::OPTIONS,
+];
+
+/// The filter matching every method, or `None` when a method can't be
+/// routed or there are none.
+pub(crate) fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
+    methods
+        .iter()
+        .map(|method| MethodFilter::try_from(method.clone()).ok())
+        .reduce(|filter, next| Some(filter?.or(next?)))
+        .flatten()
+}
+
+/// Join a prefix and a URI, without trailing slashes: `/admin` and `/` make `/admin`.
+pub(crate) fn join(prefix: &str, uri: &str) -> String {
+    let joined = format!("{}/{}", prefix.trim_end_matches('/'), uri.trim_start_matches('/'));
+    let joined = joined.trim_end_matches('/');
+
+    if joined.is_empty() {
+        "/".to_owned()
+    } else {
+        format!("/{}", joined.trim_start_matches('/'))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::root("", "/", "/")]
+    #[case::adds_the_leading_slash("", "users", "/users")]
+    #[case::drops_the_trailing_slash_of_a_group_root("/admin", "/", "/admin")]
+    #[case::drops_doubled_slashes("/admin/", "/users/{user}/", "/admin/users/{user}")]
+    #[case::adds_slashes_between("admin", "users", "/admin/users")]
+    fn joins_prefixes_and_uris(#[case] prefix: &str, #[case] uri: &str, #[case] expected: &str) {
+        assert_eq!(join(prefix, uri), expected);
+    }
+
+    #[test]
+    fn the_any_filter_is_every_method_in_any() {
+        assert_eq!(method_filter(ANY), Some(ANY_FILTER));
+    }
+
+    #[test]
+    fn method_filters_combine_methods() {
+        assert_eq!(
+            method_filter(&[Method::GET, Method::POST]),
+            Some(MethodFilter::GET.or(MethodFilter::POST))
+        );
+    }
+
+    #[test]
+    fn nonstandard_methods_have_no_filter() {
+        assert_eq!(
+            method_filter(&[Method::GET, Method::from_bytes(b"PURGE").unwrap()]),
+            None
+        );
+    }
+
+    #[test]
+    fn no_methods_have_no_filter() {
+        assert_eq!(method_filter(&[]), None);
+    }
+
+    #[test]
+    fn groups_share_prefixes() {
+        async fn handler() {}
+
+        let mut router = Router::default();
+        router.get("/", handler);
+        router.prefix("/admin").group(|route| {
+            route.get("/users", handler);
+            route.prefix("/reports").group(|route| {
+                route.post("/", handler);
+            });
+        });
+
+        let (routes, _) = router.into_parts();
+        let uris: Vec<_> = routes.iter().map(|route| route.uri.as_str()).collect();
+
+        assert_eq!(uris, ["/", "/admin/users", "/admin/reports"]);
+    }
+}

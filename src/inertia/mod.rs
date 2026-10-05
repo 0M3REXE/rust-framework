@@ -1,0 +1,407 @@
+//! First-party [Inertia](https://inertiajs.com) support: single-page apps
+//! with React, Vue or Svelte, routed and rendered by Laravel Omega.
+//!
+//! Add a `HandleInertiaRequests` middleware to the `web` group, like a
+//! PHP Laravel app:
+//!
+//! ```
+//! use laravel::Request;
+//! use laravel::http::MiddlewareConfig;
+//! use laravel::inertia::{self, Props, props};
+//!
+//! pub struct HandleInertiaRequests;
+//!
+//! impl inertia::Middleware for HandleInertiaRequests {
+//!     fn share(&self, request: &Request) -> Props {
+//!         props! { "name" => request.config().app.name.clone() }
+//!     }
+//! }
+//!
+//! fn configure(middleware: &mut MiddlewareConfig) {
+//!     middleware.web(|web| {
+//!         web.append(inertia::middleware(HandleInertiaRequests));
+//!     });
+//! }
+//! ```
+//!
+//! Handlers then take [`Inertia`] as an argument and render pages:
+//!
+//! ```no_run
+//! use laravel::inertia::{Inertia, Response, props};
+//!
+//! pub async fn show(inertia: Inertia) -> Response {
+//!     inertia.render("Users/Show", props! { "name" => "Taylor" })
+//! }
+//! ```
+//!
+//! By convention, first visits render the [view](crate::view) `app`, at
+//! `resources/views/app.html`, as the root view, assets come from Vite, and
+//! the asset version is a hash of Vite's build manifest. Pages are
+//! server-side rendered when [`config::Inertia::ssr`](crate::config::Inertia::ssr)
+//! is on (`INERTIA_SSR=true`).
+
+use std::any::{TypeId, type_name};
+use std::convert::Infallible;
+use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use axum::response::IntoResponse;
+
+pub use ::inertia::axum::InertiaLayer;
+use ::inertia::ssr::HttpGateway;
+pub use ::inertia::testing::AssertablePage;
+pub use ::inertia::{
+    Config, HttpResponse, Inertia, IntoProp, IntoProps, Page, Paginator, Prop, Props, ProvidesScrollMetadata, Response,
+    ScrollMetadata, ValidationErrors, always, deep_merge, defer, lazy, merge, once, optional, props, scroll,
+    scroll_with, try_lazy,
+};
+pub use ::vite::Vite;
+
+use crate::error::{Error, Result};
+use crate::exceptions::ErrorPages;
+use crate::html::escape;
+use crate::http::{IntoMiddleware, MiddlewareGroup, Next, Request};
+use crate::view::{Html, View, ViewData};
+
+/// Handles Inertia requests: the equivalent of PHP Laravel's
+/// `HandleInertiaRequests` middleware, whose methods you override to share
+/// data with every page and customize how pages are rendered.
+///
+/// Append it to the `web` group with [`middleware`]:
+/// `web.append(inertia::middleware(HandleInertiaRequests))`.
+pub trait Middleware: Send + Sync + 'static {
+    /// Render the root view: the HTML document of a first visit, which the
+    /// page renders in. By default, it's the view `app`, rendered with
+    /// [`RootPage::view`], so `resources/views/app.html` with the default
+    /// engine.
+    ///
+    /// Render it however you like: another view, or HTML of your own.
+    ///
+    /// ```
+    /// use laravel::inertia::{self, RootPage};
+    /// use laravel::view::Html;
+    ///
+    /// struct HandleInertiaRequests;
+    ///
+    /// impl inertia::Middleware for HandleInertiaRequests {
+    ///     fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
+    ///         Ok(Html::raw(format!(
+    ///             "<!DOCTYPE html><html><head>{}</head><body>{}</body></html>",
+    ///             page.head(),
+    ///             page.body()
+    ///         )))
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when the root view can't be rendered: a server error, as with
+    /// any view.
+    fn root_view(&self, page: &RootPage<'_>) -> Result<Html> {
+        page.view("app").render()
+    }
+
+    /// The asset version. When a client runs another version, its next
+    /// visit is a full page load. Defaults to a hash of Vite's build manifest.
+    fn version(&self) -> Option<String> {
+        None
+    }
+
+    /// Props shared with every page.
+    fn share(&self, request: &Request) -> Props {
+        let _ = request;
+        Props::new()
+    }
+
+    /// Adjust anything else about how pages render, such as encrypting
+    /// the history of every page.
+    fn configure(&self, config: Config) -> Config {
+        config
+    }
+
+    /// The page component that renders errors, such as `Error`, with
+    /// `status` and `message` props and the shared props. `None`, the
+    /// default, renders a plain error page instead. Requests that expect
+    /// JSON still get JSON, and server errors in debug mode still get the
+    /// debug page.
+    fn error_page(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// Use an Inertia [`Middleware`] as middleware, as tower layers are used
+/// with [`layer`](crate::http::layer):
+///
+/// ```
+/// # use laravel::http::MiddlewareGroup;
+/// # use laravel::inertia;
+/// # struct HandleInertiaRequests;
+/// # impl inertia::Middleware for HandleInertiaRequests {}
+/// # fn configure(web: &mut MiddlewareGroup) {
+/// web.append(inertia::middleware(HandleInertiaRequests));
+/// # }
+/// ```
+///
+/// It's still known by its own type, so `web.remove::<HandleInertiaRequests>()`
+/// finds it, and `route:list` lists it as `HandleInertiaRequests`.
+pub fn middleware<M: Middleware>(middleware: M) -> Adapter<M> {
+    Adapter(middleware)
+}
+
+/// An Inertia [`Middleware`], adapted into middleware. Create one with
+/// [`middleware()`].
+//
+// A wrapper rather than a blanket `impl<T: Middleware> http::Middleware for T`,
+// which would be the only blanket impl `http::Middleware` could ever have:
+// none for closures, nor for another trait with the same idea.
+#[derive(Debug, Clone)]
+pub struct Adapter<M>(M);
+
+impl<M: Middleware> IntoMiddleware for Adapter<M> {
+    fn into_group(self) -> MiddlewareGroup {
+        MiddlewareGroup::of(
+            Handle(Arc::new(self.0)),
+            [TypeId::of::<M>(), TypeId::of::<Self>()],
+            type_name::<M>(),
+        )
+    }
+}
+
+/// Handles requests with an Inertia middleware's settings.
+struct Handle<M>(Arc<M>);
+
+impl<M: Middleware> crate::http::Middleware for Handle<M> {
+    async fn handle(&self, request: Request, next: Next) -> Result<crate::http::Response> {
+        let middleware = &self.0;
+        let root_view = AppRootView {
+            middleware: Arc::clone(middleware),
+            title: request.config().app.name.clone(),
+            failure: Arc::default(),
+        };
+        let failure = Arc::clone(&root_view.failure);
+
+        let layer = InertiaLayer::new(middleware.configure(config(middleware.as_ref(), root_view, &request)))
+            .session(|parts| parts.extensions.get::<crate::session::Session>().cloned());
+        let shared = middleware.share(&request);
+        let error_page = middleware.error_page().map(str::to_owned);
+
+        let response = layer
+            .handle(request.into_http(), |mut request| async move {
+                if let Some(inertia) = request.extensions().get::<Inertia>().cloned() {
+                    for (key, prop) in shared {
+                        inertia.share(key, prop);
+                    }
+
+                    if let Some(component) = error_page {
+                        request.extensions_mut().insert(error_pages(inertia, component));
+                    }
+                }
+
+                Ok::<_, Infallible>(next.run(Request::from_http(request)).await)
+            })
+            .await;
+
+        // The root view can't fail inside Inertia, so a failure waits here,
+        // to be rendered as Laravel Omega renders any error.
+        if let Some(error) = failure.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            return Err(error);
+        }
+
+        Ok(response.unwrap_or_else(|never| match never {}))
+    }
+}
+
+/// Renders the root view with the application's middleware, keeping a
+/// failure for [`Handle`] to return.
+struct AppRootView<M> {
+    middleware: Arc<M>,
+    title: String,
+    failure: Arc<Mutex<Option<Error>>>,
+}
+
+impl<M: Middleware> ::inertia::RootView for AppRootView<M> {
+    fn render(&self, view: &::inertia::View<'_>) -> String {
+        let page = RootPage {
+            view,
+            title: &self.title,
+        };
+        match self.middleware.root_view(&page) {
+            Ok(html) => html.into_string(),
+            Err(error) => {
+                *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                String::new()
+            }
+        }
+    }
+}
+
+/// A first visit's page, for its root view to render: what PHP Laravel's
+/// `@inertia` and `@inertiaHead` directives display, and the data for the
+/// root view.
+pub struct RootPage<'a> {
+    view: &'a ::inertia::View<'a>,
+    title: &'a str,
+}
+
+impl RootPage<'_> {
+    /// The page: its component, props, URL and asset version.
+    pub fn page(&self) -> &Page {
+        self.view.page
+    }
+
+    /// The page's `<head>` elements: those rendered by SSR, or else a
+    /// `<title>` with the application's name, for the client to replace.
+    pub fn head(&self) -> Html {
+        if self.view.ssr {
+            Html::raw(self.view.head)
+        } else {
+            Html::raw(format!("<title>{}</title>", escape(self.title)))
+        }
+    }
+
+    /// The page itself: its data, and the element the app mounts in,
+    /// server-side rendered when SSR is on.
+    pub fn body(&self) -> Html {
+        Html::raw(self.view.body)
+    }
+
+    /// Whether the page was server-side rendered.
+    pub fn ssr(&self) -> bool {
+        self.view.ssr
+    }
+
+    /// The data for the root view only, from
+    /// [`Response::with_view_data`].
+    pub fn view_data(&self) -> &serde_json::Map<String, serde_json::Value> {
+        self.view.data
+    }
+
+    /// A view to render as the root view, with the page as data:
+    ///
+    /// - `page`: the page, as in `{{ page.component }}`.
+    /// - `inertia`: the page itself, PHP Laravel's `@inertia`, as markup.
+    /// - `inertia_head`: its head, PHP Laravel's `@inertiaHead`, as markup.
+    /// - The response's [view data](Response::with_view_data).
+    ///
+    /// ```html
+    /// <head>
+    ///   {{ vite("resources/js/app.tsx", "resources/js/pages/" ~ page.component ~ ".tsx") }}
+    ///   {{ inertia_head }}
+    /// </head>
+    /// <body>
+    ///   {{ inertia }}
+    /// </body>
+    /// ```
+    pub fn view(&self, name: &str) -> View {
+        let mut data = ViewData::new();
+        for (key, value) in self.view.data {
+            data.insert(key.as_str(), value);
+        }
+        data.insert("page", self.view.page);
+
+        crate::view::view(name, data)
+            .with_html("inertia", self.body())
+            .with_html("inertia_head", self.head())
+    }
+}
+
+impl fmt::Debug for RootPage<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RootPage")
+            .field("component", &self.view.page.component)
+            .field("ssr", &self.view.ssr)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Errors rendered as the page component, through the request's Inertia.
+fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
+    ErrorPages(Arc::new(move |status, message| {
+        let props = props! { "status" => status.as_u16(), "message" => message };
+
+        (status, inertia.render(component.as_str(), props)).into_response()
+    }))
+}
+
+/// The conventional configuration: the application's root view, Vite's
+/// manifest as the asset version, and SSR when enabled.
+///
+/// The manifest, Vite's hot file and the SSR bundle are checked for changes
+/// only in debug mode. In production they change only with a deploy, which
+/// restarts the application, so each is read once instead of checked on
+/// every render.
+///
+/// PERF: built for every request, so the middleware's methods are called
+/// per request as in PHP Laravel. Measured at ~350 ns, ~1.5% of a `web` request.
+fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
+    let settings = request.config();
+    let vite = crate::view::assets(settings);
+
+    let config = Config::new().root_view(root_view);
+
+    let config = match middleware.version() {
+        Some(version) => config.version(version),
+        None => config.version_with(move || vite.manifest_hash().unwrap_or_default()),
+    };
+
+    if settings.inertia.ssr {
+        config.ssr(
+            HttpGateway::new()
+                .hot_file(settings.app.public_path("hot"))
+                .bundle(settings.app.base_path.join("bootstrap/ssr/app.js"))
+                .watch(settings.app.debug),
+        )
+    } else {
+        config
+    }
+}
+
+/// Inertia keeps its flash data and validation errors in Laravel Omega's session.
+impl ::inertia::Session for crate::session::Session {
+    async fn get(&self, key: &str) -> Option<serde_json::Value> {
+        crate::session::Session::get(self, key)
+    }
+
+    async fn put(&self, key: &str, value: serde_json::Value) {
+        crate::session::Session::put(self, key, value);
+    }
+
+    async fn pull(&self, key: &str) -> Option<serde_json::Value> {
+        crate::session::Session::pull(self, key)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct HandleInertiaRequests;
+
+    impl Middleware for HandleInertiaRequests {}
+
+    fn group() -> MiddlewareGroup {
+        MiddlewareGroup::new().with(middleware(HandleInertiaRequests))
+    }
+
+    #[test]
+    fn adapted_middleware_is_listed_by_its_own_type() {
+        assert!(group().names().eq([type_name::<HandleInertiaRequests>()]));
+    }
+
+    #[test]
+    fn adapted_middleware_is_removed_by_its_own_type() {
+        let mut group = group();
+        group.remove::<HandleInertiaRequests>();
+
+        assert!(group.is_empty());
+    }
+
+    #[test]
+    fn adapted_middleware_is_removed_by_the_adapter_type() {
+        let mut group = group();
+        group.remove::<Adapter<HandleInertiaRequests>>();
+
+        assert!(group.is_empty());
+    }
+}

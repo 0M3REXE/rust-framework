@@ -1,0 +1,291 @@
+//! Configuration: typed sections read from the environment.
+//!
+//! Each section's [`Default`] is PHP Laravel's defaults, and its `from_env`
+//! reads its variables from an [`Env`] over them. Applications override
+//! what they need in their own config files, which are plain functions:
+//!
+//! ```
+//! use laravel::config::session::{Driver, Session};
+//! use laravel::config::{Config, Env};
+//!
+//! pub fn session(env: &Env) -> Session {
+//!     Session {
+//!         driver: env.get("SESSION_DRIVER").unwrap_or(Driver::File),
+//!         ..Session::from_env(env)
+//!     }
+//! }
+//!
+//! pub fn configure(config: &mut Config, env: &Env) {
+//!     config.session = session(env);
+//! }
+//! ```
+//!
+//! Sections of the application's own, such as the credentials of
+//! third-party services, are types too: [set](Config::set) them in the same
+//! function, and read them with [`Config::section`] or as a [`Section`]
+//! handler argument.
+
+pub mod app;
+pub mod cors;
+mod env;
+#[cfg(feature = "inertia")]
+pub mod inertia;
+pub mod logging;
+mod section;
+pub mod server;
+pub mod session;
+
+pub use self::app::App;
+pub use self::cors::Cors;
+pub use self::env::{Env, InvalidEnv};
+#[cfg(feature = "inertia")]
+pub use self::inertia::Inertia;
+pub use self::logging::Logging;
+pub use self::section::Section;
+use self::section::Sections;
+pub use self::server::Server;
+pub use self::session::Session;
+
+/// The application's configuration, by section.
+#[derive(Debug, Clone, Default)]
+pub struct Config {
+    /// The application: name, environment, URL and encryption key.
+    pub app: App,
+    /// Sessions.
+    pub session: Session,
+    /// Cross-origin resource sharing, for the paths that allow it.
+    pub cors: Cors,
+    /// Inertia.
+    #[cfg(feature = "inertia")]
+    pub inertia: Inertia,
+    /// Logging.
+    pub logging: Logging,
+    /// Serving the application: its address, and how it shuts down.
+    pub server: Server,
+    /// The application's own sections, by type.
+    sections: Sections,
+}
+
+impl Config {
+    /// Read every section from the environment, over its defaults.
+    ///
+    /// Invalid values are recorded in `env`, for [`Env::validate`], and
+    /// the section keeps its default.
+    pub fn from_env(env: &Env) -> Self {
+        Self {
+            app: App::from_env(env),
+            session: Session::from_env(env),
+            cors: Cors::default(),
+            #[cfg(feature = "inertia")]
+            inertia: Inertia::from_env(env),
+            logging: Logging::from_env(env),
+            server: Server::from_env(env),
+            sections: Sections::default(),
+        }
+    }
+
+    /// Add a section of the application's own, replacing any section of
+    /// the same type.
+    ///
+    /// ```
+    /// use laravel::config::{Config, Env};
+    ///
+    /// pub struct Services {
+    ///     pub stripe_key: String,
+    ///     pub mailgun_domain: Option<String>,
+    /// }
+    ///
+    /// pub fn configure(config: &mut Config, env: &Env) {
+    ///     config.set(Services {
+    ///         stripe_key: env.get("STRIPE_KEY").unwrap_or_default(),
+    ///         mailgun_domain: env.get("MAILGUN_DOMAIN"),
+    ///     });
+    /// }
+    /// ```
+    pub fn set<T: Send + Sync + 'static>(&mut self, section: T) -> &mut Self {
+        self.sections.insert(section);
+        self
+    }
+
+    /// A section of the application's own, or `None` when it wasn't set.
+    pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.sections.get()
+    }
+
+    /// A section of the application's own.
+    ///
+    /// ```
+    /// # use laravel::config::Config;
+    /// # struct Services { stripe_key: String }
+    /// # fn charge(request: laravel::Request) {
+    /// let key = &request.config().section::<Services>().stripe_key;
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the section wasn't [set](Config::set).
+    #[track_caller]
+    pub fn section<T: Send + Sync + 'static>(&self) -> &T {
+        let Some(section) = self.get() else {
+            panic!("{}", section::missing::<T>())
+        };
+        section
+    }
+
+    /// A section of the application's own, to change, or `None` when it
+    /// wasn't set.
+    pub fn get_mut<T: Clone + Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        self.sections.make_mut()
+    }
+
+    /// A section of the application's own, to change, such as one setting of
+    /// a package's, leaving the rest as the package set them:
+    ///
+    /// ```
+    /// # use laravel::config::{Config, Env};
+    /// # #[derive(Clone, Default)]
+    /// # struct InspireConfig { header: bool }
+    /// pub fn configure(config: &mut Config, _env: &Env) {
+    ///     config.section_mut::<InspireConfig>().header = false;
+    /// }
+    /// # let mut config = Config::default();
+    /// # config.set(InspireConfig::default());
+    /// # configure(&mut config, &Env::default());
+    /// ```
+    ///
+    /// Sections are shared by a config's clones, so a section that's shared
+    /// is copied before it changes, and its other holders don't see the
+    /// change. While the application is being configured, nothing else holds
+    /// its config, and sections change in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the section wasn't [set](Config::set).
+    #[track_caller]
+    pub fn section_mut<T: Clone + Send + Sync + 'static>(&mut self) -> &mut T {
+        let Some(section) = self.get_mut() else {
+            panic!("{}", section::missing::<T>())
+        };
+        section
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Services {
+        stripe_key: &'static str,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Billing {
+        currency: &'static str,
+    }
+
+    #[test]
+    fn sections_are_found_by_type() {
+        let mut config = Config::default();
+        config
+            .set(Services { stripe_key: "sk_test" })
+            .set(Billing { currency: "usd" });
+
+        assert_eq!(config.section::<Services>().stripe_key, "sk_test");
+        assert_eq!(config.section::<Billing>().currency, "usd");
+    }
+
+    #[test]
+    fn setting_a_section_again_replaces_it() {
+        let mut config = Config::default();
+        config
+            .set(Services { stripe_key: "old" })
+            .set(Services { stripe_key: "new" });
+
+        assert_eq!(config.section::<Services>().stripe_key, "new");
+    }
+
+    #[test]
+    fn missing_sections_are_none() {
+        assert_eq!(Config::default().get::<Services>(), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "isn't set: add it in your config files with `config.set(..)`")]
+    fn reading_a_missing_section_panics() {
+        Config::default().section::<Services>();
+    }
+
+    #[test]
+    fn clones_share_sections() {
+        let mut config = Config::default();
+        config.set(Services { stripe_key: "sk_test" });
+
+        assert_eq!(
+            config.clone().get::<Services>(),
+            Some(&Services { stripe_key: "sk_test" })
+        );
+    }
+
+    #[test]
+    fn sections_change_in_place() {
+        let mut config = Config::default();
+        config.set(Services { stripe_key: "sk_test" });
+
+        config.section_mut::<Services>().stripe_key = "sk_live";
+
+        assert_eq!(config.section::<Services>().stripe_key, "sk_live");
+    }
+
+    #[test]
+    fn changing_a_shared_section_leaves_other_clones_alone() {
+        let mut config = Config::default();
+        config.set(Services { stripe_key: "sk_test" });
+        let original = config.clone();
+
+        config.section_mut::<Services>().stripe_key = "sk_live";
+
+        assert_eq!(config.section::<Services>().stripe_key, "sk_live");
+        assert_eq!(original.section::<Services>().stripe_key, "sk_test");
+    }
+
+    #[test]
+    fn missing_sections_cant_be_changed() {
+        assert_eq!(Config::default().get_mut::<Services>(), None);
+    }
+
+    #[test]
+    #[should_panic(expected = "isn't set: add it in your config files with `config.set(..)`")]
+    fn changing_a_missing_section_panics() {
+        Config::default().section_mut::<Services>();
+    }
+
+    #[test]
+    fn sections_are_read_from_the_environment() {
+        let env = Env::from_iter([("APP_NAME", "My App"), ("SESSION_LIFETIME", "60")]);
+        let config = Config::from_env(&env);
+
+        assert_eq!(config.app.name, "My App");
+        assert_eq!(config.session.lifetime, Duration::from_mins(60));
+        assert_eq!(config.session.cookie, "my_app_session");
+    }
+
+    #[test]
+    fn invalid_values_keep_the_default() {
+        let env = Env::from_iter([("SESSION_LIFETIME", "forever")]);
+
+        assert_eq!(Config::from_env(&env).session.lifetime, Duration::from_mins(120));
+        assert!(env.validate().is_err());
+    }
+
+    #[test]
+    fn debug_output_names_the_sections() {
+        let mut config = Config::default();
+        config.set(Services { stripe_key: "sk_test" });
+
+        assert!(format!("{config:?}").contains("Services"));
+    }
+}

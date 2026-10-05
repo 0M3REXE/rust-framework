@@ -1,0 +1,208 @@
+//! The HTTP kernel: what wraps every request.
+
+use std::any::Any;
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::Once;
+use std::time::Instant;
+
+use axum::extract::DefaultBodyLimit;
+use axum::middleware::Next;
+use axum::response::Html;
+use axum::response::{IntoResponse, Response};
+use http::{HeaderValue, Method, StatusCode, header};
+use tower_http::catch_panic::CatchPanicLayer;
+use tracing::Instrument;
+
+use crate::context::{Context, InContext, RequestState, Shared};
+use crate::cookie::Jar;
+use crate::error::Error;
+use crate::exceptions::ResponseBoundary;
+use crate::http::RequestId;
+use crate::http::middleware::TrustProxies;
+use crate::http::request::root;
+use crate::http::request_id;
+use crate::session::Flash;
+
+/// What the kernel gives every request.
+pub(super) struct Kernel {
+    pub(super) app: Arc<Shared>,
+    pub(super) proxies: TrustProxies,
+    /// The path health checks are answered at, if any.
+    pub(super) health: Option<String>,
+}
+
+/// Wrap the router in the kernel, from the inside out: requests get the
+/// application's services, panics become errors, errors are rendered, and
+/// every request first has its proxies checked, then gets the
+/// application's context (whose queued cookies are sent) and a log line.
+pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBoundary) -> axum::Router {
+    let kernel = Arc::new(kernel);
+    let app = Arc::clone(&kernel.app);
+
+    router
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: Next| with_services(request, next, Arc::clone(&app)),
+        ))
+        .layer(CatchPanicLayer::custom(panic_response))
+        // Laravel Omega enforces its own body limit, for its input and Axum's
+        // extractors alike: see `BodyLimit`.
+        .layer(DefaultBodyLimit::disable())
+        .layer(boundary)
+        .layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: Next| handle(request, next, Arc::clone(&kernel)),
+        ))
+}
+
+/// Give the request the application's services, booting it first if needed.
+async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc<Shared>) -> Response {
+    match app.boot.services().await {
+        Ok(services) => {
+            request.extensions_mut().insert(services);
+            next.run(request).await
+        }
+        Err(error) => error.into_response(),
+    }
+}
+
+async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Kernel>) -> Response {
+    kernel.proxies.apply(&mut request);
+    request.extensions_mut().insert(Arc::clone(&kernel.app.config));
+    request.extensions_mut().insert(kernel.app.encrypter.clone());
+
+    let started = Instant::now();
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+
+    let id = RequestId::of(request.headers());
+    request.extensions_mut().insert(id.clone());
+
+    // Every event while handling the request carries its ID, method and
+    // path, and its route once one matches.
+    let span = tracing::info_span!(
+        target: "laravel::request",
+        "request",
+        id = %id,
+        method = %method,
+        path = %path,
+        route = tracing::field::Empty,
+    );
+
+    let context = Context::new(
+        Arc::clone(&kernel.app),
+        Some(RequestState::new(
+            root(request.headers(), request.uri()),
+            request
+                .headers()
+                .get(header::REFERER)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+            Jar::new(&kernel.app.config, request.headers()),
+        )),
+    );
+
+    // Health checks are answered here, before any middleware: a load
+    // balancer probes by IP address, which `TrustHosts` would turn away.
+    let is_health_check = method == Method::GET && kernel.health.as_deref() == Some(path.as_str());
+
+    let mut response = if is_health_check {
+        health(&kernel.app).instrument(span.clone()).await
+    } else {
+        context.clone().scope(next.run(request)).instrument(span.clone()).await
+    };
+
+    if let Ok(value) = HeaderValue::try_from(id.as_str()) {
+        response.headers_mut().entry(request_id::HEADER).or_insert(value);
+    }
+
+    let _entered = span.enter();
+
+    // The `web` group sends queued cookies, encrypted. Routes without it
+    // still send theirs, as they are.
+    if let Some(cookies) = context.cookies() {
+        cookies.close(response.headers_mut());
+    }
+
+    if response.extensions_mut().remove::<Flash>().is_some() {
+        tracing::warn!(
+            target: "laravel::request",
+            "data flashed with a redirect was dropped, since the route has no session; \
+             flash data needs the `web` middleware group"
+        );
+    }
+
+    let status = response.status().as_u16();
+    let elapsed = started.elapsed();
+    let duration_ms = (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0;
+
+    // A probe every few seconds would drown out everything else.
+    if is_health_check {
+        tracing::debug!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+    } else {
+        tracing::info!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+    }
+
+    response.map(|body| InContext::wrap(body, context, span.clone()))
+}
+
+/// A health check's answer: up once the application has booted, as
+/// PHP Laravel's `/up` is.
+async fn health(app: &Shared) -> Response {
+    match app.boot.services().await {
+        Ok(_) => Html(HEALTHY).into_response(),
+        Err(error) => {
+            tracing::error!(target: "laravel::request", %error, "the health check failed: the application can't boot");
+            (StatusCode::SERVICE_UNAVAILABLE, Html(UNHEALTHY)).into_response()
+        }
+    }
+}
+
+/// A blank page, fading from Tailwind's `emerald-300` to white: the title
+/// says the application is up, for anyone who opens it in a browser.
+const HEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application up</title>
+<style>html{min-height:100%;background:linear-gradient(oklch(84.5% 0.143 164.978),#fff)}</style></head><body></body></html>"#;
+
+/// The same page, fading from Tailwind's `red-400`.
+const UNHEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application down</title>
+<style>html{min-height:100%;background:linear-gradient(oklch(70.4% 0.191 22.216),#fff)}</style></head><body></body></html>"#;
+
+thread_local! {
+    /// Where the latest panic on this thread happened, for the error that
+    /// reports it: `CatchPanicLayer` hands over the panic's message, but
+    /// not its location.
+    static PANIC_LOCATION: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Remember where panics happen, for [`panic_response`], keeping whatever
+/// the process already does with them, such as printing them.
+pub(super) fn capture_panic_locations() {
+    static INSTALLED: Once = Once::new();
+
+    INSTALLED.call_once(|| {
+        let previous = std::panic::take_hook();
+
+        std::panic::set_hook(Box::new(move |info| {
+            PANIC_LOCATION.set(info.location().map(ToString::to_string));
+            previous(info);
+        }));
+    });
+}
+
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "`CatchPanicLayer` hands over the panic by value"
+)]
+fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
+    let message = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("the handler panicked");
+
+    let message = match PANIC_LOCATION.take() {
+        Some(location) => format!("Panic at {location}: {message}"),
+        None => format!("Panic: {message}"),
+    };
+
+    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+}

@@ -1,0 +1,459 @@
+//! Reporting and rendering errors.
+
+mod page;
+
+use std::convert::Infallible;
+use std::error::Error as StdError;
+use std::fmt;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+use axum::body::Body;
+use axum::response::{Html, IntoResponse, Response};
+use futures_util::future::BoxFuture;
+use serde_json::{Value, json};
+use tower::{Layer, Service};
+
+use crate::error::{Error, abort};
+use crate::http::file::PendingFile;
+use crate::http::{IntoStatusCode, InvalidInput, Request, StatusCode};
+
+type Renderer = Arc<dyn Fn(&Error, &Request, StatusCode) -> Option<Response> + Send + Sync>;
+type Reporter = Arc<dyn Fn(&Error) + Send + Sync>;
+type Ignore = Arc<dyn Fn(&Error) -> bool + Send + Sync>;
+type Matches = Arc<dyn Fn(&Error) -> bool + Send + Sync>;
+type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Sync>;
+
+/// How the application reports and renders errors, configured with
+/// [`ApplicationBuilder::with_exceptions`](crate::foundation::ApplicationBuilder::with_exceptions)
+/// and service providers'
+/// [`exceptions`](crate::foundation::ServiceProvider::exceptions).
+///
+/// Later registrations take precedence: the application's, which run after
+/// every provider's, replace a package's status or renderer for a type.
+///
+/// By default, server errors are logged, and errors render as JSON for
+/// requests that expect JSON and as an HTML page otherwise, with full
+/// details when `APP_DEBUG` is on.
+///
+/// ```
+/// use laravel::exceptions::Exceptions;
+/// use laravel::http::{IntoResponse, StatusCode};
+///
+/// #[derive(Debug)]
+/// struct PaymentFailed;
+///
+/// impl std::fmt::Display for PaymentFailed {
+///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+///         f.write_str("The payment failed")
+///     }
+/// }
+///
+/// impl std::error::Error for PaymentFailed {}
+///
+/// fn configure(exceptions: &mut Exceptions) {
+///     exceptions
+///         .status::<PaymentFailed>(StatusCode::PAYMENT_REQUIRED)
+///         .render(|_: &PaymentFailed, _request, status| Some((status, "Please update your card")));
+/// }
+/// ```
+#[derive(Clone)]
+pub struct Exceptions {
+    /// Checked last first, so a later mapping for a type replaces an earlier one.
+    statuses: Vec<(Matches, StatusCode)>,
+    /// Checked last first, like `statuses`.
+    renderers: Vec<Renderer>,
+    reporters: Vec<Reporter>,
+    ignored: Vec<Ignore>,
+    responders: Vec<Responder>,
+}
+
+impl Default for Exceptions {
+    fn default() -> Self {
+        let mut exceptions = Self {
+            statuses: Vec::new(),
+            renderers: Vec::new(),
+            reporters: Vec::new(),
+            ignored: Vec::new(),
+            responders: Vec::new(),
+        };
+        exceptions.status::<InvalidInput>(StatusCode::UNPROCESSABLE_ENTITY);
+        exceptions
+    }
+}
+
+impl Exceptions {
+    /// Respond to errors of a type with a status, as a number or a
+    /// [`StatusCode`], when they're converted with `?` rather than created
+    /// with one. Errors with a client status, such as a `402`, are expected
+    /// outcomes: they aren't reported, and never get the debug page.
+    ///
+    /// ```
+    /// # use laravel::exceptions::Exceptions;
+    /// # #[derive(Debug)] struct PaymentFailed;
+    /// # impl std::fmt::Display for PaymentFailed {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("The payment failed") }
+    /// # }
+    /// # impl std::error::Error for PaymentFailed {}
+    /// fn configure(exceptions: &mut Exceptions) {
+    ///     exceptions.status::<PaymentFailed>(402);
+    /// }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the number isn't a status code.
+    #[track_caller]
+    pub fn status<E: StdError + Send + Sync + 'static>(&mut self, status: impl IntoStatusCode) -> &mut Self {
+        let status = status.into_status_code();
+        self.statuses.push((Arc::new(|error| error.is::<E>()), status));
+        self
+    }
+
+    /// Render errors of a type with the given function, instead of the
+    /// default rendering. It receives the error, the request and the
+    /// error's status, and returns a response, or `None` to fall back to
+    /// the next renderer for the type, then the default rendering.
+    ///
+    /// The response is used as it is, so give it the status, and render
+    /// JSON when the request [expects it](Request::expects_json). With
+    /// Inertia, render a page with `request.inertia()?.render(..)`.
+    ///
+    /// ```
+    /// # use laravel::exceptions::Exceptions;
+    /// # use laravel::http::{IntoResponse, Json};
+    /// # #[derive(Debug)] struct CardDeclined;
+    /// # impl std::fmt::Display for CardDeclined {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Your card was declined") }
+    /// # }
+    /// # impl std::error::Error for CardDeclined {}
+    /// fn configure(exceptions: &mut Exceptions) {
+    ///     exceptions.status::<CardDeclined>(402).render(|error: &CardDeclined, request, status| {
+    ///         if request.expects_json() {
+    ///             return Some((status, Json(serde_json::json!({ "message": error.to_string() }))).into_response());
+    ///         }
+    ///
+    ///         Some((status, "Please use another card").into_response())
+    ///     });
+    /// }
+    /// ```
+    ///
+    /// Renderers registered later are tried first, so the application's
+    /// replace a package's.
+    pub fn render<E, R>(
+        &mut self,
+        render: impl Fn(&E, &Request, StatusCode) -> Option<R> + Send + Sync + 'static,
+    ) -> &mut Self
+    where
+        E: StdError + Send + Sync + 'static,
+        R: IntoResponse,
+    {
+        self.renderers.push(Arc::new(move |error, request, status| {
+            render(error.downcast_ref::<E>()?, request, status).map(IntoResponse::into_response)
+        }));
+        self
+    }
+
+    /// Report errors of a type with the given function, such as to an error
+    /// tracker, in addition to logging them. Only failures are reported:
+    /// errors with a client status, such as a `404`, are expected outcomes.
+    pub fn report<E: StdError + Send + Sync + 'static>(
+        &mut self,
+        report: impl Fn(&E) + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.reporters.push(Arc::new(move |error| {
+            if let Some(error) = error.downcast_ref::<E>() {
+                report(error);
+            }
+        }));
+        self
+    }
+
+    /// Report every failure with the given function, whatever its type,
+    /// like PHP Laravel's `report(function (Throwable $e) { .. })`.
+    ///
+    /// Failures are logged at the `error` level too, with the request's
+    /// context, so a `tracing` layer added with
+    /// [`with_logging`](crate::foundation::ApplicationBuilder::with_logging),
+    /// such as Sentry's, receives them without a reporter.
+    pub fn report_all(&mut self, report: impl Fn(&Error) + Send + Sync + 'static) -> &mut Self {
+        self.reporters.push(Arc::new(report));
+        self
+    }
+
+    /// Never report errors of a type: they're neither logged nor passed to
+    /// the reporters.
+    pub fn dont_report<E: StdError + Send + Sync + 'static>(&mut self) -> &mut Self {
+        self.ignored.push(Arc::new(|error| error.is::<E>()));
+        self
+    }
+
+    /// Adjust every rendered error response, such as to render error pages
+    /// with Inertia.
+    pub fn respond(
+        &mut self,
+        respond: impl Fn(Response, &Error, &Request) -> Response + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.responders.push(Arc::new(respond));
+        self
+    }
+}
+
+impl fmt::Debug for Exceptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Exceptions")
+            .field("statuses", &self.statuses.len())
+            .field("renderers", &self.renderers.len())
+            .field("reporters", &self.reporters.len())
+            .field("responders", &self.responders.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Reports and renders errors with the application's [`Exceptions`].
+#[derive(Debug)]
+pub(crate) struct ExceptionHandler {
+    exceptions: Exceptions,
+    debug: bool,
+}
+
+impl ExceptionHandler {
+    pub(crate) fn new(exceptions: Exceptions, debug: bool) -> Self {
+        Self { exceptions, debug }
+    }
+
+    /// Report the error, then render it as a response. Returns whether it
+    /// was reported.
+    pub(crate) fn handle(&self, error: &Error, request: &Request) -> (Response, bool) {
+        let status = self.status_of(error);
+        let reported = self.report_with(error, status);
+
+        let mut response = self
+            .exceptions
+            .renderers
+            .iter()
+            .rev()
+            .find_map(|render| render(error, request, status))
+            .unwrap_or_else(|| self.render(error, status, request));
+
+        if let Some(headers) = error.headers() {
+            for name in headers.keys() {
+                if !response.headers().contains_key(name) {
+                    for value in headers.get_all(name) {
+                        response.headers_mut().append(name.clone(), value.clone());
+                    }
+                }
+            }
+        }
+
+        let response = self
+            .exceptions
+            .responders
+            .iter()
+            .fold(response, |response, respond| respond(response, error, request));
+
+        (response, reported)
+    }
+
+    /// The status the error was given, or else its type's, or else a `500`.
+    fn status_of(&self, error: &Error) -> StatusCode {
+        error
+            .given_status()
+            .or_else(|| {
+                self.exceptions
+                    .statuses
+                    .iter()
+                    .rev()
+                    .find_map(|(matches, status)| matches(error).then_some(*status))
+            })
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+    }
+
+    /// Report a failure: log it, and pass it to the reporters. Errors with
+    /// a client status, like a `404` or invalid input, are expected
+    /// outcomes rather than failures, so they aren't reported, as PHP Laravel
+    /// doesn't report its HTTP and validation exceptions.
+    fn report_with(&self, error: &Error, status: StatusCode) -> bool {
+        if status.is_client_error() || self.exceptions.ignored.iter().any(|ignored| ignored(error)) {
+            return false;
+        }
+
+        for report in &self.exceptions.reporters {
+            report(error);
+        }
+
+        let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+        tracing::error!(error = %error, r#type = error.type_name(), ?causes, "unhandled error");
+
+        true
+    }
+
+    /// Report the error, if it's a failure, without rendering it. Returns
+    /// whether it was reported.
+    pub(crate) fn report(&self, error: &Error) -> bool {
+        self.report_with(error, self.status_of(error))
+    }
+
+    fn render(&self, error: &Error, status: StatusCode, request: &Request) -> Response {
+        // Failures are for the logs; expected outcomes, such as a `404` or
+        // invalid input, are for the user.
+        let is_failure = status.is_server_error();
+        let message = if is_failure && !self.debug {
+            "Server Error".to_owned()
+        } else {
+            error.to_string()
+        };
+
+        if request.expects_json() {
+            let mut body = json!({ "message": message });
+
+            if let Some(invalid) = error.downcast_ref::<InvalidInput>() {
+                body["errors"] = json!(invalid);
+            }
+
+            if self.debug && is_failure {
+                body["exception"] = Value::from(error.type_name());
+                body["causes"] = error
+                    .chain()
+                    .skip(1)
+                    .map(|cause| Value::from(cause.to_string()))
+                    .collect();
+            }
+
+            return (status, axum::Json(body)).into_response();
+        }
+
+        if self.debug && is_failure {
+            return (status, Html(page::debug(error, status, request))).into_response();
+        }
+
+        // htmx swaps the HTML it gets into the page, so it gets Laravel Omega's own
+        // pages, rather than ones another frontend, such as Inertia, renders.
+        let pages = request
+            .extension::<ErrorPages>()
+            .filter(|_| !request.htmx().is_request());
+        match pages {
+            Some(pages) => (pages.0)(status, &message),
+            None => (status, Html(page::simple(status, &message))).into_response(),
+        }
+    }
+}
+
+/// Renders the error pages of the requests it's added to, such as Inertia
+/// pages: from a status and the message for the user.
+#[derive(Clone)]
+pub(crate) struct ErrorPages(pub(crate) Arc<RenderPage>);
+
+/// Renders an error page from its status and the message for the user.
+pub(crate) type RenderPage = dyn Fn(StatusCode, &str) -> Response + Send + Sync;
+
+/// An error the exception handler handled, kept on its response, so tests
+/// can see what went wrong, and whether it was reported.
+#[derive(Debug, Clone)]
+pub(crate) struct Handled {
+    pub(crate) error: Arc<Error>,
+    pub(crate) reported: bool,
+}
+
+/// An error waiting to be rendered by the nearest [`ResponseBoundary`].
+/// Response extensions must be `Clone`, hence the `Arc`.
+#[derive(Clone)]
+struct PendingError(Arc<Error>);
+
+/// Returning an error from a handler responds with its status; the error
+/// boundary around the handler then reports and renders it.
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = self.status();
+        response.extensions_mut().insert(PendingError(Arc::new(self)));
+        response
+    }
+}
+
+/// Finishes the responses the service it wraps leaves for it: it renders
+/// errors, and serves files, which both need the request.
+///
+/// Every route has one just inside its group's middleware, so errors are
+/// rendered with everything that middleware added to the request (such as
+/// the session), and the group's middleware see the finished response. The
+/// kernel has one too, for everything else.
+#[derive(Clone)]
+pub(crate) struct ResponseBoundary {
+    handler: Arc<ExceptionHandler>,
+}
+
+impl ResponseBoundary {
+    pub(crate) fn new(handler: Arc<ExceptionHandler>) -> Self {
+        Self { handler }
+    }
+}
+
+impl<S> Layer<S> for ResponseBoundary {
+    type Service = ResponseBoundaryService<S>;
+
+    fn layer(&self, inner: S) -> Self::Service {
+        ResponseBoundaryService {
+            inner,
+            handler: Arc::clone(&self.handler),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ResponseBoundaryService<S> {
+    inner: S,
+    handler: Arc<ExceptionHandler>,
+}
+
+impl<S> Service<axum::extract::Request> for ResponseBoundaryService<S>
+where
+    S: Service<axum::extract::Request, Response = Response, Error = Infallible> + Clone + Send + 'static,
+    S::Future: Send + 'static,
+{
+    type Response = Response;
+    type Error = Infallible;
+    type Future = BoxFuture<'static, Result<Response, Infallible>>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: axum::extract::Request) -> Self::Future {
+        let ready = self.inner.clone();
+        let mut inner = std::mem::replace(&mut self.inner, ready);
+        let handler = Arc::clone(&self.handler);
+
+        Box::pin(async move {
+            // PERF: the request is consumed by the handler, so errors and
+            // files are finished with a snapshot of its head. Measured at
+            // ~165 ns per boundary (12 browser headers), ~1.5% of a `web`
+            // request, so it isn't worth taking only when one might follow.
+            let (parts, body) = request.into_parts();
+            let snapshot = parts.clone();
+
+            let mut response = inner.call(axum::extract::Request::from_parts(parts, body)).await?;
+
+            if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
+                let request = axum::extract::Request::from_parts(snapshot.clone(), Body::empty());
+
+                match file.serve(request, response.headers()).await {
+                    Some(served) => return Ok(served),
+                    None => {
+                        response.extensions_mut().insert(PendingError(Arc::new(abort(404))));
+                    }
+                }
+            }
+
+            let Some(PendingError(error)) = response.extensions_mut().remove::<PendingError>() else {
+                return Ok(response);
+            };
+
+            let request = Request::from_http(axum::extract::Request::from_parts(snapshot, Body::empty()));
+            let (mut response, reported) = handler.handle(&error, &request);
+            response.extensions_mut().insert(Handled { error, reported });
+
+            Ok(response)
+        })
+    }
+}

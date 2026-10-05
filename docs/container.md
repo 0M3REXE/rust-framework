@@ -1,0 +1,198 @@
+# Service Container
+
+- [Introduction](#introduction)
+- [The Three Phases](#the-three-phases)
+- [Registering Services](#registering-services)
+    - [Instances](#instances)
+    - [Singletons](#singletons)
+    - [Depending on Other Services](#depending-on-other-services)
+    - [Replacing a Service](#replacing-a-service)
+    - [Choosing an Implementation](#choosing-an-implementation)
+- [Wiring Services Together](#wiring-services-together)
+- [Using Services](#using-services)
+    - [In Handlers](#in-handlers)
+    - [Anywhere Else](#anywhere-else)
+- [When Something Goes Wrong](#when-something-goes-wrong)
+
+<a name="introduction"></a>
+## Introduction
+
+The service container is where your application keeps its services: the clients, connection pools and other long-lived values that the rest of your application shares. You register a service once, in `src/app.rs` or a package's [service provider](providers.md), and every handler that needs it can simply ask for it:
+
+```rust
+use laravel::container::Inject;
+
+async fn checkout(stripe: Inject<Stripe>) -> laravel::Result<Redirect> {
+    stripe.charge(2_000).await?;
+
+    Ok(Redirect::back())
+}
+```
+
+Services are identified by their type, so there are no string keys to keep in sync, and asking for a service gives you exactly that type.
+
+<a name="the-three-phases"></a>
+## The Three Phases
+
+PHP Laravel's container lets you resolve anything at any time. Laravel Omega's works in three phases instead, and each phase gives you a different type, so a step that's wrong for its phase simply doesn't compile:
+
+1. **Register.** Your application and its providers declare services on a `Registrar`. Nothing is built yet, so nothing can be used yet.
+2. **Build.** When the application boots, every service is built once, in the order their dependencies need. A service's factory resolves what it needs from its `Resolver`.
+3. **Boot.** Providers, then your application, receive the `Container` of built services, with mutable access, to wire them together.
+
+After booting, services are frozen and shared with every request, read-only, with no locks to slow anything down.
+
+<a name="registering-services"></a>
+## Registering Services
+
+Your application registers its services in `src/app.rs`, with `with_services`. Packages register theirs in a service provider's `register` method. Both receive a `Registrar`, so registering looks the same in either place.
+
+<a name="instances"></a>
+### Instances
+
+If a service is ready to use right away, register the value itself with `instance`:
+
+```rust
+Application::configure()
+    .with_services(|app| {
+        app.instance(HttpClient::new());
+    })
+```
+
+<a name="singletons"></a>
+### Singletons
+
+Most services take some work to build, such as connecting to a database. Register those with `singleton`, giving it an async factory. The factory runs once, when the application boots, and can read the application's final configuration:
+
+```rust
+app.singleton(|app| async move {
+    let url = &app.config().section::<DatabaseConfig>().url;
+
+    Database::connect(url).await
+});
+```
+
+The factory returns a `laravel::Result`, so any error converts with `?`, and a failure stops the application from booting, with the service's name.
+
+Booting builds every service, even for a request or command that never uses one. So for services that connect to something, prefer a client that connects on first use, such as sqlx's `PgPoolOptions::connect_lazy`, as PHP Laravel's database connections do. Then commands that never query never connect, and the application can start while the database is still coming up.
+
+<a name="depending-on-other-services"></a>
+### Depending on Other Services
+
+A factory resolves the services it depends on with `get`. Services may be registered in any order: resolving one that isn't built yet builds it first.
+
+```rust
+app.singleton(|app| async move {
+    let database = app.get::<Database>().await?;
+
+    Ok(Mailer::new(database.clone()))
+});
+```
+
+<a name="replacing-a-service"></a>
+### Replacing a Service
+
+Registering the same type again replaces it. Your application's `with_services` runs after every provider's `register`, so your application can always swap a package's service for its own:
+
+```rust
+.with_services(|app| {
+    app.instance(Mailer::fake());
+})
+```
+
+<a name="choosing-an-implementation"></a>
+### Choosing an Implementation
+
+By the time services are registered, the configuration is final, so a provider can decide which services to register at all:
+
+```rust
+fn register(&self, app: &mut Registrar) {
+    if app.config().section::<TelescopeConfig>().enabled {
+        app.instance(Telescope::new());
+    }
+}
+```
+
+To choose between implementations of the same service, choose inside the factory. An enum is the idiomatic shape when the implementations are known; wrap a `Box<dyn Trait>` in a type of your own when they aren't:
+
+```rust
+pub enum Cache {
+    Redis(RedisStore),
+    File(FileStore),
+}
+
+app.singleton(|app| async move {
+    Ok(match app.config().section::<CacheConfig>().driver {
+        CacheDriver::Redis => Cache::Redis(RedisStore::connect().await?),
+        CacheDriver::File => Cache::File(FileStore::new("storage/cache")),
+    })
+});
+```
+
+<a name="wiring-services-together"></a>
+## Wiring Services Together
+
+Once every service is built, each provider's `boot` method receives the `Container`, then your application's `booted` callbacks do. This is the only time services can be changed, which makes it the place to wire them together:
+
+```rust
+Application::configure()
+    .booted(|app| {
+        app.service_mut::<Events>().listen(send_receipt);
+    })
+```
+
+A `booted` callback returns nothing, or a `laravel::Result` when it can fail, so it can use `?`. An error stops the application from booting.
+
+The container has `get` and `get_mut`, which return `None` when a service isn't registered, and `service` and `service_mut`, which panic with a helpful message instead.
+
+<a name="using-services"></a>
+## Using Services
+
+<a name="in-handlers"></a>
+### In Handlers
+
+Handlers take an `Inject<T>` argument, which dereferences to the service:
+
+```rust
+async fn index(users: Inject<UserRepository>) -> Json<Vec<User>> {
+    Json(users.all().await)
+}
+```
+
+<a name="anywhere-else"></a>
+### Anywhere Else
+
+Code that has no handler arguments, such as [middleware](middleware.md) or the closures given to [`once`](context.md#memoizing-with-once), uses `laravel::service`, PHP Laravel's `app()`:
+
+```rust
+pub async fn current_plan() -> Option<Plan> {
+    laravel::service::<Billing>().current_plan().await
+}
+```
+
+It returns an `Inject<T>`, like a handler's argument, which you may keep for as long as you need it. In middleware, that's before and after the request is handled:
+
+```rust
+impl Middleware for SignResponses {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let signer = laravel::service::<Signer>();
+
+        let mut response = next.run(request).await;
+        signer.sign(&mut response);
+
+        Ok(response)
+    }
+}
+```
+
+It works anywhere the application is running: while it handles a request, and in [`Application::scope`](context.md#working-outside-a-request).
+
+<a name="when-something-goes-wrong"></a>
+## When Something Goes Wrong
+
+The container tells you exactly what's wrong, and where. When the application boots, it stops with a clear message if:
+
+- **A service is missing.** "There's no `Database` service, which `Mailer` needs: register it with `app.singleton(..)` or `app.instance(..)`."
+- **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A."
+- **A factory fails**, naming the service and the provider that registered it, or your application.
+- **A provider's `boot` or your application's `booted` fails**, naming the provider or your application.

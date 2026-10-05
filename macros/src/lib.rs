@@ -1,0 +1,83 @@
+//! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
+//! re-exports them: `laravel::embed!`.
+
+use std::path::{Path, PathBuf};
+
+use proc_macro::TokenStream;
+use quote::quote;
+use syn::{LitStr, parse_macro_input};
+
+/// Embed a directory's files in the binary: `laravel::embed!("resources/views")`.
+///
+/// The path is relative to the crate's `Cargo.toml`. Files and directories
+/// whose names start with a dot, such as `.DS_Store`, are left out.
+///
+/// Each file is included with `include_bytes!`, so editing one rebuilds
+/// the crate. Adding a file doesn't, since Cargo can't watch a directory:
+/// touch a source file, or rebuild, after adding one.
+#[proc_macro]
+pub fn embed(input: TokenStream) -> TokenStream {
+    let literal = parse_macro_input!(input as LitStr);
+
+    match embed_directory(&literal.value()) {
+        Ok(tokens) => tokens.into(),
+        Err(message) => syn::Error::new(literal.span(), message).to_compile_error().into(),
+    }
+}
+
+fn embed_directory(relative: &str) -> Result<proc_macro2::TokenStream, String> {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| "`CARGO_MANIFEST_DIR` isn't set".to_owned())?;
+    let directory = Path::new(&manifest).join(relative);
+    if !directory.is_dir() {
+        return Err(format!("there's no directory {} to embed", directory.display()));
+    }
+
+    let mut files = Vec::new();
+    collect(&directory, "", &mut files).map_err(|error| format!("{} can't be read: {error}", directory.display()))?;
+    // Sorted, so the files can be found by binary search.
+    files.sort();
+
+    let directory = path_string(&directory)?;
+    let entries = files
+        .iter()
+        .map(|(name, path)| path_string(path).map(|path| quote! { (#name, include_bytes!(#path) as &[u8]) }))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(quote! {
+        {
+            static FILES: &[(&str, &[u8])] = &[#(#entries),*];
+            ::laravel::embed::Embedded::__new(#directory, FILES)
+        }
+    })
+}
+
+/// Every file under the directory, by its path relative to the directory,
+/// with `/` separators.
+fn collect(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+
+        let relative = if prefix.is_empty() {
+            name
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            collect(&path, &relative, files)?;
+        } else {
+            files.push((relative, path));
+        }
+    }
+    Ok(())
+}
+
+fn path_string(path: &Path) -> Result<String, String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{} isn't valid UTF-8", path.display()))
+}

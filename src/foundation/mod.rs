@@ -1,0 +1,615 @@
+//! The application: configuring, building and running it.
+
+mod boot;
+mod console;
+mod kernel;
+mod logging;
+mod provider;
+mod shutdown;
+
+use std::sync::Arc;
+
+pub(crate) use self::boot::Boot;
+pub use self::boot::BootResult;
+use self::kernel::Kernel;
+pub use self::logging::{LogGuard, LogLayers, LoggingError};
+pub use self::provider::{Providers, ServiceProvider};
+pub(crate) use self::shutdown::Shutdown;
+use crate::config::{Config, Env, InvalidEnv};
+use crate::container::{Container, Registrar};
+use crate::context::{Context, Shared};
+use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::embed::Embedded;
+use crate::error::Result;
+use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
+use crate::http::MiddlewareConfig;
+use crate::routing::assets::Assets;
+use crate::routing::{Group, RouteFiles, RouteTable, Router, join, table};
+use crate::view::ViewConfig;
+
+/// A Laravel Omega application.
+///
+/// ```no_run
+/// use laravel::Application;
+/// use laravel::routing::Router;
+///
+/// fn web(route: &mut Router) {
+///     route.get("/", || async { "Hello from Laravel Omega" });
+/// }
+///
+/// fn main() {
+///     Application::configure()
+///         .with_routing(|routing, _| {
+///             routing.web(web);
+///         })
+///         .create()
+///         .run();
+/// }
+/// ```
+///
+/// [`Application::run`] serves it, or runs a console command such as
+/// `route:list`. In tests, send requests to it directly with
+/// [`MakesHttpRequests`](crate::testing::MakesHttpRequests)'s `get` and
+/// friends.
+#[derive(Debug, Clone)]
+pub struct Application {
+    router: axum::Router,
+    shared: Arc<Shared>,
+    providers: Providers,
+    log_layers: Arc<logging::PendingLayers>,
+}
+
+impl Application {
+    /// Start configuring an application. Its configuration is read from
+    /// the environment and `.env` when it's created.
+    pub fn configure() -> ApplicationBuilder {
+        ApplicationBuilder {
+            env: None,
+            config_files: Vec::new(),
+            middleware: Vec::new(),
+            logging: Vec::new(),
+            views: Vec::new(),
+            services: Vec::new(),
+            booted: Vec::new(),
+            providers: Providers::default(),
+            routing: Vec::new(),
+            exceptions: Vec::new(),
+        }
+    }
+
+    /// Boot the application: build every service, then boot every provider.
+    /// Serving boots first, and so does the first test request; call this
+    /// to serve the application yourself, from [`Application::into_router`].
+    ///
+    /// Booting happens once: later calls return the first result.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a service is missing, depends on itself or fails to
+    /// build, or a provider fails to boot.
+    pub async fn boot(&self) -> Result<()> {
+        self.shared.boot.services().await.map(|_| ())
+    }
+
+    /// Run work inside the application, the way it runs a request:
+    /// helpers such as [`service`](crate::service), [`route`](crate::route)
+    /// and [`once`](crate::once) work inside it, and `once` keeps its
+    /// results until it ends. There's no request, so URLs start with
+    /// `APP_URL`, and request helpers such as [`cookies`](crate::cookies)
+    /// can't be used.
+    ///
+    /// ```no_run
+    /// # pub struct Teams;
+    /// # impl Teams { async fn current(&self) -> Option<String> { None } }
+    /// pub async fn current_team() -> Option<String> {
+    ///     laravel::once(|| async { laravel::service::<Teams>().current().await }).await
+    /// }
+    ///
+    /// # async fn test(app: laravel::Application) {
+    /// let team = app.scope(current_team()).await;
+    /// # }
+    /// ```
+    ///
+    /// Boots the application first, if it hasn't yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the application fails to boot. Call [`Application::boot`]
+    /// first to handle the error instead.
+    pub async fn scope<F: Future>(&self, future: F) -> F::Output {
+        if let Err(error) = self.boot().await {
+            panic!("The application failed to boot: {error}");
+        }
+
+        Context::new(Arc::clone(&self.shared), None).scope(future).await
+    }
+
+    /// The application's service providers, in the order they run.
+    pub fn providers(&self) -> &Providers {
+        &self.providers
+    }
+
+    /// The application's routes.
+    pub fn routes(&self) -> &RouteTable {
+        &self.shared.routes
+    }
+
+    /// The application's configuration.
+    pub fn config(&self) -> &Config {
+        &self.shared.config
+    }
+
+    /// Begin to stop, as the server does on a signal.
+    #[cfg(test)]
+    pub(crate) fn begin_shutdown(&self) {
+        self.shared.shutdown.begin();
+    }
+
+    /// The application's encrypter.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the application has no encryption key.
+    pub fn encrypter(&self) -> Result<&Encrypter, KeyError> {
+        self.shared.encrypter.get()
+    }
+
+    /// The underlying Axum router, to serve the application yourself.
+    pub fn into_router(self) -> axum::Router {
+        self.router
+    }
+
+    pub(crate) fn router(&self) -> &axum::Router {
+        &self.router
+    }
+
+    pub(crate) fn route_table(&self) -> Arc<RouteTable> {
+        Arc::clone(&self.shared.routes)
+    }
+}
+
+type ConfigFile = Box<dyn FnOnce(&mut Config, &Env)>;
+type RoutingFile = Box<dyn FnOnce(&mut Routing, &Config)>;
+type MiddlewareFile = Box<dyn FnOnce(&mut MiddlewareConfig, &Config)>;
+type LoggingFile = Box<dyn FnOnce(&mut LogLayers, &Config)>;
+type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
+type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
+type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
+
+/// Configures an [`Application`], like PHP Laravel's `bootstrap/app.php`.
+#[must_use = "an application builder does nothing until `.create()` is called"]
+pub struct ApplicationBuilder {
+    env: Option<Env>,
+    config_files: Vec<ConfigFile>,
+    middleware: Vec<MiddlewareFile>,
+    logging: Vec<LoggingFile>,
+    views: Vec<ViewsFile>,
+    services: Vec<ServicesFile>,
+    booted: Vec<boot::Booted>,
+    providers: Providers,
+    routing: Vec<RoutingFile>,
+    exceptions: Vec<ExceptionsFile>,
+}
+
+impl ApplicationBuilder {
+    /// Read configuration from this environment, instead of the process's
+    /// and `.env`: for tests that need specific variables.
+    pub fn with_env(mut self, env: Env) -> Self {
+        self.env = Some(env);
+        self
+    }
+
+    /// Adjust the configuration read from the environment. Config files
+    /// run after every service provider has set its config defaults, so
+    /// they can replace them, and before providers register services.
+    pub fn with_config(mut self, configure: impl FnOnce(&mut Config, &Env) + 'static) -> Self {
+        self.config_files.push(Box::new(configure));
+        self
+    }
+
+    /// Add service providers: packages' and the application's own, which
+    /// run in the order they're added.
+    pub fn with_providers(mut self, configure: impl FnOnce(&mut Providers)) -> Self {
+        configure(&mut self.providers);
+        self
+    }
+
+    /// Register the application's services, as a provider's `register`
+    /// does. Runs after every service provider has registered its own, so
+    /// registering a type again replaces a package's service.
+    ///
+    /// ```
+    /// use laravel::Application;
+    /// # pub struct Clock;
+    /// # impl Clock { fn system() -> Self { Clock } }
+    ///
+    /// Application::configure()
+    ///     .with_services(|app| {
+    ///         app.instance(Clock::system());
+    ///     })
+    ///     # ;
+    /// ```
+    pub fn with_services(mut self, register: impl FnOnce(&mut Registrar) + 'static) -> Self {
+        self.services.push(Box::new(register));
+        self
+    }
+
+    /// Wire services together once the application has booted: every
+    /// service is built and every service provider has booted, as PHP Laravel's
+    /// `booted` callbacks run. Callbacks run in the order they're added,
+    /// each once.
+    ///
+    /// A callback returns nothing, or an [`laravel::Result`](crate::Result)
+    /// when it can fail. An error stops the application from booting.
+    ///
+    /// ```
+    /// use laravel::Application;
+    /// # pub struct Events;
+    /// # impl Events { fn listen(&mut self, listener: fn()) {} }
+    /// # fn send_receipt() {}
+    ///
+    /// Application::configure()
+    ///     .booted(|app| {
+    ///         app.service_mut::<Events>().listen(send_receipt);
+    ///     })
+    ///     # ;
+    /// ```
+    pub fn booted<R: BootResult>(mut self, booted: impl FnOnce(&mut Container) -> R + Send + 'static) -> Self {
+        self.booted.push(Box::new(|app| booted(app).into_result()));
+        self
+    }
+
+    /// Register the route files, and the health check. Runs after every
+    /// service provider has added its routes, with the final config, so it
+    /// can decide which routes to add.
+    pub fn with_routing(mut self, configure: impl FnOnce(&mut Routing, &Config) + 'static) -> Self {
+        self.routing.push(Box::new(configure));
+        self
+    }
+
+    /// Configure global middleware and the `web` and `api` groups. This
+    /// runs after every service provider's middleware, so it can remove
+    /// what a provider added, with the final config, so it can decide which
+    /// middleware to add.
+    ///
+    /// ```
+    /// use laravel::Application;
+    /// # use laravel::http::{Middleware, Next, Response};
+    /// # struct Debugbar;
+    /// # impl Middleware for Debugbar {
+    /// #     async fn handle(&self, request: laravel::Request, next: Next) -> laravel::Result<Response> {
+    /// #         Ok(next.run(request).await)
+    /// #     }
+    /// # }
+    ///
+    /// Application::configure()
+    ///     .with_middleware(|middleware, config| {
+    ///         if config.app.debug {
+    ///             middleware.web(|web| {
+    ///                 web.append(Debugbar);
+    ///             });
+    ///         }
+    ///     })
+    ///     # ;
+    /// ```
+    pub fn with_middleware(mut self, configure: impl FnOnce(&mut MiddlewareConfig, &Config) + 'static) -> Self {
+        self.middleware.push(Box::new(configure));
+        self
+    }
+
+    /// Send log events to more places, alongside the configured channels:
+    /// any `tracing` layer, such as Sentry's. Runs after every service
+    /// provider has added its own, with the final config.
+    pub fn with_logging(mut self, configure: impl FnOnce(&mut LogLayers, &Config) + 'static) -> Self {
+        self.logging.push(Box::new(configure));
+        self
+    }
+
+    /// Configure views: template engines, namespaces, and data shared with
+    /// every view. Runs after every service provider's `views` hook.
+    pub fn with_views(mut self, configure: impl FnOnce(&mut ViewConfig, &Config) + 'static) -> Self {
+        self.views.push(Box::new(configure));
+        self
+    }
+
+    /// Configure how errors are reported and rendered. Runs after every
+    /// service provider's `exceptions`, with the final config, so its
+    /// statuses and renderers replace a package's.
+    pub fn with_exceptions(mut self, configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Self {
+        self.exceptions.push(Box::new(configure));
+        self
+    }
+
+    /// Build the application, for tests and anywhere a startup failure
+    /// may panic. A binary's `main` uses [`ApplicationBuilder::try_create`],
+    /// to print the failure instead.
+    ///
+    /// # Panics
+    ///
+    /// Panics with the [`StartupError`]. Like a compile error, it happens
+    /// on startup and in every test, never in the middle of a request.
+    #[track_caller]
+    pub fn create(self) -> Application {
+        match self.try_create() {
+            Ok(application) => application,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Build the application.
+    ///
+    /// ```no_run
+    /// use std::process::ExitCode;
+    ///
+    /// fn main() -> ExitCode {
+    ///     match laravel::Application::configure().try_create() {
+    ///         Ok(app) => app.run(),
+    ///         Err(error) => {
+    ///             eprintln!("{error}");
+    ///             ExitCode::FAILURE
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when environment variables are invalid for their settings,
+    /// such as `APP_DEBUG=maybe`, when the encryption key is invalid, or
+    /// when routes are invalid, such as two routes for the same method and
+    /// URI. Each lists every problem of its kind.
+    pub fn try_create(self) -> Result<Application, StartupError> {
+        kernel::capture_panic_locations();
+
+        // Providers set their config defaults first, so the application's
+        // config files have the last word on values. Then, with the config
+        // final, providers decide which services, routes and middleware to add.
+        let env = self.env.unwrap_or_else(Env::from_process);
+        let mut config = Config::from_env(&env);
+        for provider in self.providers.iter() {
+            provider.provider.config(&mut config, &env);
+        }
+        for configure in self.config_files {
+            configure(&mut config, &env);
+        }
+
+        // Every variable has been read by now, by the framework, providers
+        // and config files alike.
+        env.validate()?;
+
+        let config = Arc::new(config);
+        let mut registrar = Registrar::new(Arc::clone(&config));
+        for provider in self.providers.iter() {
+            registrar.provider(Some(provider.name));
+            provider.provider.register(&mut registrar);
+        }
+        registrar.provider(None);
+        for register in self.services {
+            register(&mut registrar);
+        }
+        let bindings = registrar.into_bindings();
+
+        let mut middleware = MiddlewareConfig::default();
+        for provider in self.providers.iter() {
+            provider.provider.middleware(&mut middleware, &config);
+        }
+        for configure in self.middleware {
+            configure(&mut middleware, &config);
+        }
+
+        let mut routing = Routing::default();
+        for provider in self.providers.iter() {
+            provider.provider.routes(&mut routing, &config);
+        }
+        for configure in self.routing {
+            configure(&mut routing, &config);
+        }
+
+        let mut views = ViewConfig::new(&config);
+        for provider in self.providers.iter() {
+            provider.provider.views(&mut views, &config);
+        }
+        for configure in self.views {
+            configure(&mut views, &config);
+        }
+        let views = views.build(&config);
+
+        let mut log_layers = LogLayers::default();
+        for provider in self.providers.iter() {
+            provider.provider.logging(&mut log_layers, &config);
+        }
+        for configure in self.logging {
+            configure(&mut log_layers, &config);
+        }
+
+        // A missing key only fails where encryption is used, with instructions
+        // to generate one; an invalid key is a configuration error.
+        let encrypter = Encrypter::from_config(&config.app);
+        if let Err(error) = &encrypter
+            && *error != KeyError::Missing
+        {
+            return Err(StartupError::Key(error.clone()));
+        }
+
+        let mut exceptions = Exceptions::default();
+        for provider in self.providers.iter() {
+            provider.provider.exceptions(&mut exceptions, &config);
+        }
+        for configure in self.exceptions {
+            configure(&mut exceptions, &config);
+        }
+
+        let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
+        let boundary = ResponseBoundary::new(Arc::clone(&handler));
+
+        let health_path = routing.health.clone();
+        let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
+        let files = routing.collect();
+        let (router, table) = table::compile(
+            files,
+            &middleware,
+            &boundary,
+            &config.app.public_path(""),
+            Arc::clone(&assets),
+        )
+        .map_err(StartupError::Routes)?;
+
+        let shared = Arc::new(Shared {
+            routes: Arc::new(table),
+            boot: Arc::new(Boot::new(
+                Arc::clone(&config),
+                bindings,
+                self.providers.clone(),
+                self.booted,
+            )),
+            encrypter: AppEncrypter::new(encrypter),
+            config,
+            views,
+            assets,
+            exceptions: handler,
+            shutdown: Shutdown::new(),
+        });
+        let router = middleware.global.apply_to_router(router);
+        let kernel = Kernel {
+            app: Arc::clone(&shared),
+            proxies: middleware.proxies,
+            health: health_path,
+        };
+        let router = kernel::wrap(router, kernel, boundary);
+
+        Ok(Application {
+            router,
+            shared,
+            providers: self.providers,
+            log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
+        })
+    }
+}
+
+/// Why an application couldn't be created.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StartupError {
+    /// Environment variables are set to values that are invalid for their settings.
+    #[error(transparent)]
+    Env(#[from] InvalidEnv),
+    /// The encryption key is invalid. A missing key isn't a startup error:
+    /// it fails where encryption is used.
+    #[error(transparent)]
+    Key(KeyError),
+    /// Routes are invalid, such as two for the same method and URI.
+    #[error("The application's routes are invalid:\n  - {}", .0.join("\n  - "))]
+    Routes(Vec<String>),
+}
+
+impl std::fmt::Debug for ApplicationBuilder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApplicationBuilder")
+            .field("env", &self.env)
+            .field("providers", &self.providers)
+            .finish_non_exhaustive()
+    }
+}
+
+type RouteFile = Box<dyn FnOnce(&mut Router)>;
+
+/// The application's route files.
+#[derive(Default)]
+pub struct Routing {
+    files: Vec<(Option<Group>, RouteFile)>,
+    api_prefix: Option<String>,
+    health: Option<String>,
+    assets: Vec<(String, Embedded)>,
+}
+
+impl Routing {
+    /// Register web routes: pages and forms, with the `web` middleware group.
+    pub fn web(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
+        self.files.push((Some(Group::Web), Box::new(routes)));
+        self
+    }
+
+    /// Register API routes, prefixed with `/api`, with the `api` middleware group.
+    pub fn api(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
+        self.files.push((Some(Group::Api), Box::new(routes)));
+        self
+    }
+
+    /// Register routes without a middleware group.
+    pub fn routes(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
+        self.files.push((None, Box::new(routes)));
+        self
+    }
+
+    /// Serve a package's assets, embedded with [`embed!`](crate::embed!),
+    /// at `/vendor/<namespace>/<path>`: what PHP Laravel's packages publish to
+    /// `public/vendor`. Link to them with [`vendor_asset`](crate::vendor_asset).
+    ///
+    /// A file in the application's `public/vendor/<namespace>` takes the
+    /// place of the package's, and registering a namespace again replaces
+    /// its assets.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the namespace isn't a plain name, such as `inspire`.
+    #[track_caller]
+    pub fn assets(&mut self, namespace: &str, files: Embedded) -> &mut Self {
+        assert!(
+            crate::embed::is_plain_path(namespace) && !namespace.contains('/'),
+            "`{namespace}` isn't an asset namespace: namespaces are plain names, like `inspire`"
+        );
+        self.assets.push((namespace.to_owned(), files));
+        self
+    }
+
+    /// Answer health checks, such as a load balancer's, at this path:
+    /// `200 OK` once the application has booted, and `503 Service
+    /// Unavailable` if it can't. Like PHP Laravel's `health: '/up'`.
+    ///
+    /// It's answered before any middleware, since load balancers often
+    /// probe by IP address, and logged at the `debug` level, so frequent
+    /// probes don't drown out other requests.
+    pub fn health(&mut self, path: &str) -> &mut Self {
+        self.health = Some(join("", path));
+        self
+    }
+
+    /// Change the prefix of API routes (`/api` by default).
+    pub fn api_prefix(&mut self, prefix: &str) -> &mut Self {
+        self.api_prefix = Some(prefix.to_owned());
+        self
+    }
+
+    fn collect(self) -> RouteFiles {
+        let api_prefix = self.api_prefix.unwrap_or_else(|| "/api".to_owned());
+        let mut files = RouteFiles {
+            routes: Vec::new(),
+            fallback: None,
+        };
+
+        for (group, register) in self.files {
+            let mut router = Router::default();
+
+            match group {
+                Some(Group::Api) => router.prefix(&api_prefix).group(register),
+                _ => register(&mut router),
+            }
+
+            let (routes, fallback) = router.into_parts();
+            files.routes.extend(routes.into_iter().map(|route| (group, route)));
+
+            if let Some(fallback) = fallback {
+                files.fallback = Some((group, fallback));
+            }
+        }
+
+        files
+    }
+}
+
+impl std::fmt::Debug for Routing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Routing")
+            .field("files", &self.files.len())
+            .finish_non_exhaustive()
+    }
+}

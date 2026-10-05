@@ -1,0 +1,19 @@
+[package]
+name = "laravel-omega-macros"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+description = "Laravel Omega's procedural macros, re-exported by `laravel-omega`"
+license = "MIT"
+repository = "https://github.com/laravel/omega-framework"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", default-features = false, features = ["parsing", "proc-macro", "printing"] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

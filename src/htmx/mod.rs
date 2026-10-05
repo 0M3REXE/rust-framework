@@ -1,0 +1,208 @@
+//! [htmx](https://htmx.org): reading its requests, answering them with
+//! fragments of views, and the response headers that steer it.
+//!
+//! ```no_run
+//! use laravel::htmx::Htmx;
+//! use laravel::view::{View, data, view};
+//!
+//! async fn index(htmx: Htmx) -> View {
+//!     let users = vec!["Taylor", "Abigail"];
+//!
+//!     // The search box's requests get the results; everything else, the
+//!     // whole page.
+//!     view("users.index", data! { users }).fragment_if(htmx.is_partial(), "results")
+//! }
+//! ```
+//!
+//! The `web` group's [`HandleHtmx`] middleware does the rest: it adds the
+//! `Vary` header that keeps caches from mixing fragments and pages up, and
+//! turns redirects into `HX-Redirect`, which htmx can see.
+
+mod headers;
+mod middleware;
+pub(crate) mod oob;
+mod response;
+
+use axum::extract::{FromRequestParts, OptionalFromRequestParts};
+use http::HeaderMap;
+use http::request::Parts;
+
+pub use self::middleware::HandleHtmx;
+pub use self::oob::Oob;
+pub use self::response::{
+    HxLocation, HxPushUrl, HxRedirect, HxRefresh, HxReplaceUrl, HxReselect, HxReswap, HxRetarget, HxTrigger,
+};
+use crate::context::Context;
+use crate::html::escape;
+use crate::view::Html;
+
+/// The request headers the response depends on, as flags for `Vary`.
+pub(crate) mod vary {
+    pub(crate) const REQUEST: u8 = 1;
+    pub(crate) const BOOSTED: u8 = 1 << 1;
+    pub(crate) const HISTORY_RESTORE: u8 = 1 << 2;
+    pub(crate) const TARGET: u8 = 1 << 3;
+    pub(crate) const TRIGGER: u8 = 1 << 4;
+    pub(crate) const TRIGGER_NAME: u8 = 1 << 5;
+
+    /// The headers, by flag.
+    pub(crate) const HEADERS: [(u8, &str); 6] = [
+        (REQUEST, "HX-Request"),
+        (BOOSTED, "HX-Boosted"),
+        (HISTORY_RESTORE, "HX-History-Restore-Request"),
+        (TARGET, "HX-Target"),
+        (TRIGGER, "HX-Trigger"),
+        (TRIGGER_NAME, "HX-Trigger-Name"),
+    ];
+}
+
+/// What htmx says about a request, from its `HX-*` headers: a handler
+/// argument, or [`Request::htmx`](crate::Request::htmx).
+///
+/// Reading something here notes that the response depends on it, so
+/// [`HandleHtmx`] adds the header to the response's `Vary`.
+#[derive(Debug, Clone, Default)]
+pub struct Htmx {
+    request: bool,
+    boosted: bool,
+    history_restore: bool,
+    target: Option<String>,
+    trigger: Option<String>,
+    trigger_name: Option<String>,
+    current_url: Option<String>,
+    prompt: Option<String>,
+}
+
+impl Htmx {
+    /// What the headers say.
+    pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
+        let text = |name: &str| {
+            headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned)
+        };
+        let flag = |name: &str| headers.get(name).is_some_and(|value| value == "true");
+
+        Self {
+            request: flag("hx-request"),
+            boosted: flag("hx-boosted"),
+            history_restore: flag("hx-history-restore-request"),
+            target: text("hx-target"),
+            trigger: text("hx-trigger"),
+            trigger_name: text("hx-trigger-name"),
+            current_url: text("hx-current-url"),
+            prompt: text("hx-prompt"),
+        }
+    }
+
+    /// Whether htmx made the request (`HX-Request`).
+    pub fn is_request(&self) -> bool {
+        varies(vary::REQUEST);
+        self.request
+    }
+
+    /// Whether htmx made the request, and wants a fragment: neither a
+    /// boosted link or form, nor a history restore, which want the whole
+    /// page. The usual question when choosing between a fragment and a page.
+    pub fn is_partial(&self) -> bool {
+        varies(vary::REQUEST | vary::BOOSTED | vary::HISTORY_RESTORE);
+        self.request && !self.boosted && !self.history_restore
+    }
+
+    /// Whether a boosted link or form made the request (`HX-Boosted`).
+    pub fn is_boosted(&self) -> bool {
+        varies(vary::BOOSTED);
+        self.boosted
+    }
+
+    /// Whether htmx is restoring a page missing from its history cache
+    /// (`HX-History-Restore-Request`), which wants the whole page.
+    pub fn is_history_restore(&self) -> bool {
+        varies(vary::HISTORY_RESTORE);
+        self.history_restore
+    }
+
+    /// The `id` of the element the response will be swapped into
+    /// (`HX-Target`).
+    pub fn target(&self) -> Option<&str> {
+        varies(vary::TARGET);
+        self.target.as_deref()
+    }
+
+    /// The `id` of the element that made the request (`HX-Trigger`).
+    pub fn trigger(&self) -> Option<&str> {
+        varies(vary::TRIGGER);
+        self.trigger.as_deref()
+    }
+
+    /// The `name` of the element that made the request (`HX-Trigger-Name`).
+    pub fn trigger_name(&self) -> Option<&str> {
+        varies(vary::TRIGGER_NAME);
+        self.trigger_name.as_deref()
+    }
+
+    /// The browser's URL when the request was made (`HX-Current-URL`).
+    pub fn current_url(&self) -> Option<&str> {
+        self.current_url.as_deref()
+    }
+
+    /// The answer to an `hx-prompt` (`HX-Prompt`).
+    pub fn prompt(&self) -> Option<&str> {
+        self.prompt.as_deref()
+    }
+}
+
+/// Note that the response depends on these headers.
+fn varies(headers: u8) {
+    if let Some(context) = Context::current() {
+        context.vary_on_htmx(headers);
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Htmx {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self::from_headers(&parts.headers))
+    }
+}
+
+/// `Some` when htmx made the request.
+impl<S: Send + Sync> OptionalFromRequestParts<S> for Htmx {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Option<Self>, Self::Rejection> {
+        let htmx = Self::from_headers(&parts.headers);
+        Ok(htmx.is_request().then_some(htmx))
+    }
+}
+
+/// htmx's configuration, and how pages answer its error responses: tags for a
+/// page's `<head>`, in templates `{{ htmx_config() }}`.
+///
+/// - `422 Unprocessable Content` responses are swapped like successful ones,
+///   so a form re-rendered with its errors replaces the form.
+/// - Other error pages open in a dialog over the page, which Escape or a
+///   click outside closes, since swapping them in would look like a new page
+///   without being one. After a boosted link or form, which is a visit, the
+///   error page replaces the page instead, at its URL.
+/// - Before either, a `laravel:error` event is dispatched, which a listener
+///   may cancel to handle the error itself.
+/// - History restores aren't htmx requests, so they get the whole page.
+pub fn config() -> Html {
+    const CONFIG: &str = concat!(
+        r#"{"historyRestoreAsHxRequest":false,"responseHandling":["#,
+        r#"{"code":"204","swap":false},"#,
+        r#"{"code":"[23]..","swap":true},"#,
+        r#"{"code":"422","swap":true},"#,
+        r#"{"code":"[45]..","swap":false,"error":true},"#,
+        r#"{"code":"...","swap":false}]}"#,
+    );
+
+    Html::raw(format!(
+        r#"<meta name="htmx-config" content="{}"><script>{}</script>"#,
+        escape(CONFIG),
+        include_str!("errors.js")
+    ))
+}

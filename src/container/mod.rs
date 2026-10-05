@@ -1,0 +1,505 @@
+//! The service container: how providers share services, such as clients
+//! and connection pools, with the rest of the application.
+//!
+//! Services go through three phases, each with its own type, so a step
+//! that's wrong for a phase doesn't compile:
+//!
+//! 1. **Register.** Providers declare services on a [`Registrar`]. Nothing
+//!    is built yet.
+//! 2. **Build.** When the application boots, every service is built once,
+//!    in dependency order: a factory resolves the services it needs from
+//!    its [`Resolver`]. A missing service or a cycle fails the boot.
+//! 3. **Boot.** Providers receive the [`Container`] of built services, with
+//!    mutable access, to wire them together.
+//!
+//! Then services are frozen and shared, read-only, with every request:
+//! handlers take an [`Inject`] argument, and middleware, and anything else
+//! running in the application, call [`service`].
+
+use std::any::{TypeId, type_name};
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::ops::Deref;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, OnceLock};
+
+use axum::extract::FromRequestParts;
+use http::StatusCode;
+use http::request::Parts;
+
+use crate::config::Config;
+use crate::context::Context;
+use crate::error::{Error, Result};
+use crate::type_map::{Owned as Value, Shared, TypeMap};
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+type Factory = Box<dyn FnOnce(Resolver) -> BoxFuture<'static, Result<Value>> + Send>;
+
+/// How a service comes to be.
+enum Source {
+    Instance(Value),
+    Factory(Factory),
+}
+
+/// A registered service.
+pub(crate) struct Binding {
+    type_id: TypeId,
+    name: &'static str,
+    /// The provider that registered it, or `None` for the application.
+    provider: Option<&'static str>,
+    source: Source,
+}
+
+/// Declares a provider's services, in
+/// [`ServiceProvider::register`](crate::foundation::ServiceProvider::register).
+///
+/// The config is final by then, so it can decide which services to
+/// register, or which implementation to build:
+///
+/// ```
+/// use laravel::container::Registrar;
+/// # #[derive(Clone)] pub struct Database;
+/// # impl Database { async fn connect(url: &str) -> laravel::Result<Self> { Ok(Database) } }
+/// # pub struct Mailer;
+/// # impl Mailer { fn new(database: Database) -> Self { Mailer } }
+/// # pub struct Telescope;
+/// pub struct DatabaseConfig { url: String }
+/// pub struct TelescopeConfig { enabled: bool }
+///
+/// fn register(app: &mut Registrar) {
+///     if app.config().section::<TelescopeConfig>().enabled {
+///         app.instance(Telescope);
+///     }
+///
+///     app.singleton(|app| async move {
+///         Database::connect(&app.config().section::<DatabaseConfig>().url).await
+///     });
+///
+///     app.singleton(|app| async move {
+///         let database = app.get::<Database>().await?;
+///         Ok(Mailer::new(database.clone()))
+///     });
+/// }
+/// ```
+pub struct Registrar {
+    config: Arc<Config>,
+    bindings: Vec<Binding>,
+    provider: Option<&'static str>,
+}
+
+impl Registrar {
+    pub(crate) fn new(config: Arc<Config>) -> Self {
+        Self {
+            config,
+            bindings: Vec::new(),
+            provider: None,
+        }
+    }
+
+    /// Attribute what's registered next to a provider, or to the
+    /// application with `None`, for error messages.
+    pub(crate) fn provider(&mut self, provider: Option<&'static str>) {
+        self.provider = provider;
+    }
+
+    pub(crate) fn into_bindings(self) -> Vec<Binding> {
+        self.bindings
+    }
+
+    /// The application's configuration, after every config file has run.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// Register a service that's already built.
+    pub fn instance<T: Send + Sync + 'static>(&mut self, service: T) -> &mut Self {
+        self.bind::<T>(Source::Instance(Box::new(service)))
+    }
+
+    /// Register a service built once, when the application boots, by an
+    /// async factory. The factory resolves the services it depends on from
+    /// the [`Resolver`] it's given, whatever order they were registered in.
+    ///
+    /// Registering the same type again replaces it, so a later provider,
+    /// such as the application's own, can swap a package's service.
+    pub fn singleton<T, F, Fut>(&mut self, factory: F) -> &mut Self
+    where
+        T: Send + Sync + 'static,
+        F: FnOnce(Resolver) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        let factory: Factory =
+            Box::new(move |resolver| Box::pin(async move { Ok(Box::new(factory(resolver).await?) as Value) }));
+
+        self.bind::<T>(Source::Factory(factory))
+    }
+
+    fn bind<T: 'static>(&mut self, source: Source) -> &mut Self {
+        let binding = Binding {
+            type_id: TypeId::of::<T>(),
+            name: type_name::<T>(),
+            provider: self.provider,
+            source,
+        };
+
+        match self
+            .bindings
+            .iter_mut()
+            .find(|existing| existing.type_id == binding.type_id)
+        {
+            Some(existing) => *existing = binding,
+            None => self.bindings.push(binding),
+        }
+
+        self
+    }
+}
+
+impl fmt::Debug for Registrar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Registrar")
+            .field(
+                "services",
+                &self.bindings.iter().map(|binding| binding.name).collect::<Vec<_>>(),
+            )
+            .finish_non_exhaustive()
+    }
+}
+
+/// A service being built: its value once built, and until then, how to build it.
+struct Slot {
+    type_id: TypeId,
+    name: &'static str,
+    provider: Option<&'static str>,
+    source: Mutex<Option<Source>>,
+    value: OnceLock<Value>,
+}
+
+struct Building {
+    config: Arc<Config>,
+    slots: Vec<Slot>,
+    index: HashMap<TypeId, usize>,
+    /// The services being built, outermost first, to explain cycles.
+    stack: Mutex<Vec<&'static str>>,
+}
+
+/// Resolves the services a factory depends on, while services are built.
+///
+/// Services are built in dependency order: resolving one that isn't built
+/// yet builds it first.
+#[derive(Clone)]
+pub struct Resolver(Arc<Building>);
+
+impl Resolver {
+    pub(crate) fn new(config: Arc<Config>, bindings: Vec<Binding>) -> Self {
+        let index = bindings
+            .iter()
+            .enumerate()
+            .map(|(index, binding)| (binding.type_id, index))
+            .collect();
+
+        let slots = bindings
+            .into_iter()
+            .map(|binding| Slot {
+                type_id: binding.type_id,
+                name: binding.name,
+                provider: binding.provider,
+                source: Mutex::new(Some(binding.source)),
+                value: OnceLock::new(),
+            })
+            .collect();
+
+        Self(Arc::new(Building {
+            config,
+            slots,
+            index,
+            stack: Mutex::new(Vec::new()),
+        }))
+    }
+
+    /// The application's configuration, after every config file has run.
+    pub fn config(&self) -> &Config {
+        &self.0.config
+    }
+
+    /// A service, built first if it isn't yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no provider registered the service, when building it
+    /// fails, or when it depends on itself.
+    pub async fn get<T: Send + Sync + 'static>(&self) -> Result<&T> {
+        let Some(&index) = self.0.index.get(&TypeId::of::<T>()) else {
+            return Err(self.missing(type_name::<T>()));
+        };
+
+        self.build(index).await?;
+
+        self.0.slots[index]
+            .value
+            .get()
+            .and_then(|value| value.downcast_ref())
+            .ok_or_else(|| self.missing(type_name::<T>()))
+    }
+
+    /// Build every service, then hand them over for booting.
+    pub(crate) async fn build_all(self) -> Result<Container> {
+        for index in 0..self.0.slots.len() {
+            self.build(index).await?;
+        }
+
+        let building = Arc::try_unwrap(self.0).map_err(|_| {
+            boot_error("A service kept the `Resolver` it was built with: resolve what it needs instead")
+        })?;
+
+        let services = building
+            .slots
+            .into_iter()
+            .map(|slot| {
+                let value = slot.value.into_inner().expect("every service was built");
+                (slot.type_id, slot.name, value)
+            })
+            .collect();
+
+        Ok(Container {
+            config: building.config,
+            services,
+        })
+    }
+
+    fn build(&self, index: usize) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let slot = &self.0.slots[index];
+            if slot.value.get().is_some() {
+                return Ok(());
+            }
+
+            let source = slot.source.lock().expect("the service lock").take();
+            let Some(source) = source else {
+                return Err(self.cycle(slot.name));
+            };
+
+            let value = match source {
+                Source::Instance(value) => value,
+                Source::Factory(factory) => {
+                    self.0.stack.lock().expect("the stack lock").push(slot.name);
+                    let built = factory(self.clone()).await;
+                    self.0.stack.lock().expect("the stack lock").pop();
+
+                    built.map_err(|error| {
+                        let registered_by = match slot.provider {
+                            Some(provider) => format!("`{provider}`"),
+                            None => "the application".to_owned(),
+                        };
+
+                        boot_error(format!(
+                            "Building `{}`, registered by {registered_by}, failed: {error}",
+                            slot.name
+                        ))
+                    })?
+                }
+            };
+
+            let _ = slot.value.set(value);
+            Ok(())
+        })
+    }
+
+    fn missing(&self, name: &str) -> Error {
+        let needed_by = match self.0.stack.lock().expect("the stack lock").last() {
+            Some(dependent) => format!(", which `{dependent}` needs"),
+            None => String::new(),
+        };
+
+        boot_error(format!(
+            "There's no `{name}` service{needed_by}: register it with `app.singleton(..)` or `app.instance(..)`"
+        ))
+    }
+
+    fn cycle(&self, name: &str) -> Error {
+        let stack = self.0.stack.lock().expect("the stack lock");
+        let start = stack.iter().position(|building| *building == name).unwrap_or(0);
+        let chain: Vec<&str> = stack[start..].iter().copied().chain([name]).collect();
+
+        boot_error(format!("`{name}` depends on itself: {}", chain.join(" → ")))
+    }
+}
+
+impl fmt::Debug for Resolver {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Resolver").finish_non_exhaustive()
+    }
+}
+
+pub(crate) fn boot_error(message: impl Into<String>) -> Error {
+    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message)
+}
+
+/// The built services, while providers boot: in
+/// [`ServiceProvider::boot`](crate::foundation::ServiceProvider::boot), they
+/// wire services together, with mutable access to every one of them.
+///
+/// ```
+/// use laravel::container::Container;
+/// # pub struct Events;
+/// # impl Events { fn listen(&mut self, event: &str) {} }
+///
+/// fn boot(app: &mut Container) -> laravel::Result<()> {
+///     app.service_mut::<Events>().listen("payment.succeeded");
+///     Ok(())
+/// }
+/// ```
+pub struct Container {
+    config: Arc<Config>,
+    services: TypeMap<Value>,
+}
+
+impl Container {
+    /// The application's configuration.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    /// A service, or `None` when no provider registered it.
+    pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.services.get()
+    }
+
+    /// A service, to change, or `None` when no provider registered it.
+    pub fn get_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+        self.services.get_mut()
+    }
+
+    /// A service.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no provider registered it.
+    #[track_caller]
+    pub fn service<T: Send + Sync + 'static>(&self) -> &T {
+        let Some(service) = self.get() else {
+            panic!("{}", missing::<T>())
+        };
+        service
+    }
+
+    /// A service, to change.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no provider registered it.
+    #[track_caller]
+    pub fn service_mut<T: Send + Sync + 'static>(&mut self) -> &mut T {
+        let Some(service) = self.get_mut() else {
+            panic!("{}", missing::<T>())
+        };
+        service
+    }
+
+    /// Share the services, read-only, with every request.
+    pub(crate) fn freeze(self) -> Services {
+        self.services.into_shared()
+    }
+}
+
+impl fmt::Debug for Container {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Container")
+            .field("services", &self.services)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The application's services, once booted, shared with every request.
+pub(crate) type Services = TypeMap<Shared>;
+
+/// A service from the container, from anywhere a request is handled:
+/// PHP Laravel's `app()` helper. Handlers usually take an [`Inject`] argument
+/// instead, but helpers, such as the closures given to
+/// [`once`](crate::once), have none.
+///
+/// ```no_run
+/// # #[derive(Clone)] pub struct Plan;
+/// pub struct Billing;
+/// impl Billing { async fn plan(&self) -> Option<Plan> { None } }
+///
+/// pub async fn plan() -> Option<Plan> {
+///     laravel::service::<Billing>().plan().await
+/// }
+/// ```
+///
+/// # Panics
+///
+/// Panics outside of the application (see [`Context`](crate::context::Context)),
+/// or when no service provider registered it.
+#[track_caller]
+pub fn service<T: Send + Sync + 'static>() -> Inject<T> {
+    let context = Context::expect("laravel::service()");
+
+    let Some(service) = context.services().and_then(Services::shared) else {
+        panic!("{}", missing::<T>())
+    };
+    Inject(service)
+}
+
+/// A service from the container, as a handler argument.
+///
+/// ```
+/// use laravel::container::Inject;
+///
+/// pub struct Stripe { key: String }
+/// impl Stripe { async fn charge(&self, cents: u64) {} }
+///
+/// async fn checkout(stripe: Inject<Stripe>) -> &'static str {
+///     stripe.charge(2_000).await;
+///     "Paid"
+/// }
+/// ```
+///
+/// Responds with a server error when no provider registered the service.
+pub struct Inject<T>(Arc<T>);
+
+impl<T> Deref for Inject<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T> Clone for Inject<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Inject<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<S, T> FromRequestParts<S> for Inject<T>
+where
+    S: Send + Sync,
+    T: Send + Sync + 'static,
+{
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
+        parts
+            .extensions
+            .get::<Arc<Services>>()
+            .and_then(|services| services.shared())
+            .map(Inject)
+            .ok_or_else(|| boot_error(missing::<T>()))
+    }
+}
+
+/// Why a service can't be found, and how to register it.
+pub(crate) fn missing<T>() -> String {
+    format!(
+        "There's no `{}` service: register it with `app.singleton(..)` or `app.instance(..)`",
+        type_name::<T>()
+    )
+}

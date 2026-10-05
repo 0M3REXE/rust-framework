@@ -1,0 +1,58 @@
+//! Reading the application's configuration from the environment.
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::foundation::{ApplicationBuilder, StartupError};
+
+struct Billing {
+    currency: String,
+}
+
+fn billing(env: Env) -> ApplicationBuilder {
+    Application::configure().with_env(env).with_config(|config, env| {
+        config.set(Billing {
+            currency: env.get("BILLING_CURRENCY").unwrap_or_else(|| "usd".to_owned()),
+        });
+    })
+}
+
+fn billing_app(env: Env) -> Application {
+    billing(env).create()
+}
+
+#[test]
+fn sections_are_read_from_the_given_environment() {
+    let app = billing_app(Env::from_iter([
+        ("APP_NAME", "Billing"),
+        ("APP_URL", "https://example.com/"),
+    ]));
+
+    assert_eq!(app.config().app.name, "Billing");
+    assert_eq!(app.config().app.url, "https://example.com");
+}
+
+#[test]
+fn a_given_environment_replaces_the_process_environment() {
+    assert_eq!(billing_app(Env::default()).config().app.name, "Laravel");
+}
+
+#[test]
+fn config_files_read_the_environment() {
+    let app = billing_app(Env::from_iter([("BILLING_CURRENCY", "eur")]));
+
+    assert_eq!(app.config().section::<Billing>().currency, "eur");
+}
+
+#[test]
+fn invalid_variables_stop_the_application_listing_every_one() {
+    let error = billing(Env::from_iter([("APP_DEBUG", "maybe"), ("SESSION_DRIVER", "reddis")]))
+        .try_create()
+        .expect_err("creating the application should fail");
+
+    assert!(matches!(error, StartupError::Env(_)), "{error:?}");
+
+    let message = error.to_string();
+    assert!(message.starts_with("The environment is invalid:"), "{message}");
+    assert!(message.contains("`APP_DEBUG` is set to `maybe`"), "{message}");
+    assert!(message.contains("`SESSION_DRIVER` is set to `reddis`"), "{message}");
+}

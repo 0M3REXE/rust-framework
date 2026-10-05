@@ -1,0 +1,280 @@
+//! The view layer, whatever the engine: engines, namespaces, shared data
+//! and the CSRF helpers.
+
+use std::path::{Path, PathBuf};
+
+use laravel::config::{Config, Env};
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::foundation::ServiceProvider;
+use laravel::http::{Middleware, Next};
+use laravel::routing::Router;
+use laravel::session::Session;
+use laravel::testing::MakesHttpRequests;
+use laravel::view::{Engine, Html, Template, ViewConfig, data, view};
+use laravel::{Application, Request, Response};
+
+/// Fills `{name}` placeholders with the view's data, as text.
+struct Placeholders;
+
+impl Engine for Placeholders {
+    fn render(&self, template: &Template<'_>) -> laravel::Result<Html> {
+        if template.block().is_some() {
+            return Err(laravel::abort_with(500, "placeholder views have no blocks"));
+        }
+
+        let mut text = std::fs::read_to_string(template.path())?;
+        for (key, value) in template.data() {
+            let value = value.as_str().map_or_else(|| value.to_string(), str::to_owned);
+            text = text.replace(&format!("{{{key}}}"), &value);
+        }
+        Ok(Html::raw(text))
+    }
+}
+
+/// A package with views of its own.
+struct BillingServiceProvider {
+    views: PathBuf,
+}
+
+impl ServiceProvider for BillingServiceProvider {
+    fn views(&self, views: &mut ViewConfig, _config: &Config) {
+        views.namespace("billing", &self.views).share("currency", "USD");
+    }
+}
+
+/// Shares the signed-in user with the views of the request.
+struct ShareUser;
+
+impl Middleware for ShareUser {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        laravel::view::share("user", "Taylor");
+        Ok(next.run(request).await)
+    }
+}
+
+/// A temporary application root holding the given files.
+fn root(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("laravel-view-engines-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    for (path, contents) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+
+    root
+}
+
+fn app(root: &Path) -> Application {
+    let package = root.join("vendor/billing/views");
+
+    Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+        })
+        .with_providers(|providers| {
+            providers.add(BillingServiceProvider { views: package });
+        })
+        .with_views(|views, _config| {
+            views
+                .engine("txt", Placeholders)
+                .engine("md", Placeholders)
+                .share("app", "Laravel")
+                .share("user", "nobody");
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route
+                    .get("/greeting", || async { view("greeting", ()) })
+                    .middleware(ShareUser);
+                route.get("/overridden", || async {
+                    view("greeting", data! { user => "Abigail" })
+                });
+                route.get("/token", |session: Session| async move {
+                    let token = laravel::csrf_token()?;
+                    let field = laravel::csrf_field()?;
+                    assert_eq!(token, session.token());
+                    Ok::<_, laravel::Error>(field)
+                });
+            });
+            routing.routes(|route: &mut Router| {
+                route.get("/sessionless", || async { laravel::csrf_token() });
+            });
+        })
+        .create()
+}
+
+/// Render a view inside the application.
+async fn render(root: &Path, view: laravel::view::View) -> laravel::Result<String> {
+    app(root)
+        .scope(async move { view.render().map(Html::into_string) })
+        .await
+}
+
+#[tokio::test]
+async fn engines_render_the_views_with_their_extension() {
+    let root = root("engines", &[("resources/views/notes/today.txt", "Notes for {day}")]);
+
+    let text = render(&root, view("notes.today", data! { day => "Monday" }))
+        .await
+        .unwrap();
+
+    assert_eq!(text, "Notes for Monday");
+}
+
+#[tokio::test]
+async fn the_latest_engines_extension_is_tried_first() {
+    let root = root(
+        "order",
+        &[
+            ("resources/views/readme.txt", "text"),
+            ("resources/views/readme.md", "markdown"),
+        ],
+    );
+
+    assert_eq!(render(&root, view("readme", ())).await.unwrap(), "markdown");
+    assert_eq!(render(&root, view("readme.txt", ())).await.unwrap(), "text");
+}
+
+#[tokio::test]
+async fn packages_have_views_of_their_own() {
+    let root = root(
+        "packages",
+        &[("vendor/billing/views/invoice.txt", "Total: 10 {currency}")],
+    );
+
+    let text = render(&root, view("billing::invoice", ())).await.unwrap();
+
+    assert_eq!(text, "Total: 10 USD");
+}
+
+#[tokio::test]
+async fn shared_data_is_replaced_by_the_requests_and_then_the_views() {
+    let root = root("shared", &[("resources/views/greeting.txt", "{app}: hello, {user}")]);
+    let app = app(&root);
+
+    assert_eq!(
+        render(&root, view("greeting", ())).await.unwrap(),
+        "Laravel: hello, nobody"
+    );
+    app.get("/greeting")
+        .await
+        .assert_ok()
+        .assert_see("Laravel: hello, Taylor");
+    app.get("/overridden")
+        .await
+        .assert_ok()
+        .assert_see("Laravel: hello, Abigail");
+}
+
+#[tokio::test]
+async fn engines_without_blocks_refuse_fragments() {
+    let root = root("fragments", &[("resources/views/notes.txt", "Notes")]);
+
+    let error = render(&root, view("notes", ()).fragment("list")).await.unwrap_err();
+
+    assert_eq!(error.to_string(), "placeholder views have no blocks");
+}
+
+#[tokio::test]
+async fn a_views_data_must_be_a_map() {
+    let root = root("data", &[("resources/views/notes.txt", "Notes")]);
+
+    let error = render(&root, view("notes", vec![1, 2])).await.unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "a view's data must be a struct or a map, not `[1,2]`"
+    );
+}
+
+#[tokio::test]
+async fn csrf_helpers_use_the_sessions_token() {
+    let root = root("csrf", &[]);
+
+    let response = app(&root).get("/token").await;
+
+    response
+        .assert_ok()
+        .assert_see(r#"<input type="hidden" name="_token" value=""#);
+}
+
+#[tokio::test]
+async fn csrf_tokens_need_a_session() {
+    let root = root("sessionless", &[]);
+
+    let response = app(&root).get("/sessionless").await;
+
+    response.assert_server_error();
+    assert!(
+        response
+            .error()
+            .is_some_and(|error| error.to_string().contains("needs a session"))
+    );
+}
+
+#[tokio::test]
+async fn views_can_be_checked_for() {
+    let root = root("exists", &[("resources/views/notes.txt", "Notes")]);
+
+    let (notes, missing) = app(&root)
+        .scope(async { (laravel::view::exists("notes"), laravel::view::exists("missing")) })
+        .await;
+
+    assert!(notes);
+    assert!(!missing);
+}
+
+#[tokio::test]
+async fn data_that_cant_be_serialized_fails_the_render_not_the_request() {
+    let root = root("unserializable", &[("resources/views/notes.txt", "{a}")]);
+    let tuple_keys = std::collections::HashMap::from([((1, 2), 3)]);
+
+    let own = render(&root, view("notes", data! { a => tuple_keys.clone() }))
+        .await
+        .unwrap_err();
+    let shared = app(&root)
+        .scope(async move {
+            laravel::view::share("b", tuple_keys);
+            view("notes", ()).render().unwrap_err()
+        })
+        .await;
+
+    assert!(
+        own.to_string().starts_with("the view data `a` can't be serialized"),
+        "{own}"
+    );
+    assert!(
+        shared.to_string().starts_with("the view data `b` can't be serialized"),
+        "{shared}"
+    );
+}
+
+#[test]
+fn context_takes_raw_identifiers_and_string_names() {
+    let r#type = "admin";
+    let data = data! { r#type, "data-id" => 7 };
+
+    assert_eq!(data.get("type").unwrap(), "admin");
+    assert_eq!(data.get("data-id").unwrap(), 7);
+}
+
+#[cfg(not(feature = "minijinja"))]
+#[tokio::test]
+async fn without_an_engine_views_say_how_to_get_one() {
+    let error = Application::configure()
+        .create()
+        .scope(async { view("app", ()).render().unwrap_err() })
+        .await;
+
+    assert!(
+        matches!(
+            error.downcast_ref::<laravel::view::ViewError>(),
+            Some(laravel::view::ViewError::NoEngines { .. })
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("no view engine is registered"), "{error}");
+}

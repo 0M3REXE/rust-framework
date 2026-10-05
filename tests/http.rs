@@ -1,0 +1,655 @@
+use std::fmt;
+use std::sync::{Arc, Mutex};
+
+use axum::extract::Path;
+use laravel::config::Section;
+use laravel::config::session::Driver;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::exceptions::Exceptions;
+use laravel::foundation::StartupError;
+use laravel::http::{IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Response, StatusCode};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, OrAbort, Redirect, Request};
+use rstest::rstest;
+use serde_json::json;
+
+/// Records the order middleware run in.
+#[derive(Clone, Default)]
+struct Trace(Arc<Mutex<Vec<String>>>);
+
+impl Trace {
+    fn layer(&self, name: &str) -> Traced {
+        Traced {
+            name: name.to_owned(),
+            trace: self.clone(),
+        }
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+struct Traced {
+    name: String,
+    trace: Trace,
+}
+
+impl Middleware for Traced {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let route = request.route().map_or("-", |route| route.uri()).to_owned();
+        self.trace.0.lock().unwrap().push(format!("{} ({route})", self.name));
+
+        Ok(next.run(request).await)
+    }
+}
+
+/// Short-circuits unless the `x-allowed` header is present.
+struct Guard;
+
+impl Middleware for Guard {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        laravel::abort_unless(request.header("x-allowed").is_some(), 403)?;
+
+        Ok(next.run(request).await)
+    }
+}
+
+#[derive(Debug)]
+struct PaymentFailed;
+
+impl fmt::Display for PaymentFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("The payment failed")
+    }
+}
+
+impl std::error::Error for PaymentFailed {}
+
+async fn home() -> &'static str {
+    "Welcome home"
+}
+
+async fn show_user(Path(user): Path<u64>) -> laravel::Result<String> {
+    let name = [(1, "Taylor"), (2, "Jess")]
+        .into_iter()
+        .find(|(id, _)| *id == user)
+        .map(|(_, name)| name);
+
+    Ok(format!("User {}", name.or_abort(404)?))
+}
+
+/// Lowercases the `name` input whenever it's read.
+struct LowercaseNames;
+
+impl Middleware for LowercaseNames {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        request.transform_input(|input| {
+            if let Some(serde_json::Value::String(name)) = input.get_mut("name") {
+                *name = name.to_lowercase();
+            }
+        });
+
+        Ok(next.run(request).await)
+    }
+}
+
+/// Tags every request's input, changing it right away.
+struct TagImported;
+
+impl Middleware for TagImported {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        request.merge(json!({ "tags": ["imported"] })).await?;
+
+        Ok(next.run(request).await)
+    }
+}
+
+async fn echo(request: Request) -> Json<serde_json::Value> {
+    Json(json!({
+        "name": request.string("name"),
+        "tags": request.input("tags"),
+        "admin": request.boolean("admin"),
+        "handler": request.route().map(|route| route.handler()),
+        "is_echo": request.route_is(echo),
+    }))
+}
+
+async fn store_user() -> laravel::Result<Redirect> {
+    Redirect::route(show_user, 2)
+}
+
+async fn urls() -> laravel::Result<Json<serde_json::Value>> {
+    Ok(Json(json!({
+        "show": laravel::route(show_user, 1)?,
+        "named": laravel::route(show_user, [("user", "2"), ("tab", "posts")])?,
+        "url": laravel::url("/about"),
+    })))
+}
+
+async fn dashboard() -> &'static str {
+    "Dashboard"
+}
+
+/// A handler no route uses.
+async fn unrouted() {}
+
+async fn broken() -> laravel::Result<()> {
+    Err(std::io::Error::other("the disk is full"))?
+}
+
+async fn payment() -> laravel::Result<()> {
+    Err(PaymentFailed.into())
+}
+
+async fn panics() -> &'static str {
+    panic!("something went very wrong")
+}
+
+fn app(debug: bool, trace: &Trace) -> Application {
+    let web_trace = trace.clone();
+    let route_trace = trace.clone();
+    let global_trace = trace.clone();
+
+    Application::configure()
+        .with_config(move |config, _| {
+            config.app.debug = debug;
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+            config.session.driver = Driver::Array;
+        })
+        .with_routing(move |routing, _| {
+            routing
+                .web(move |route: &mut Router| {
+                    route.get("/", home);
+                    route.get("/users/{user}", show_user);
+                    route.post("/users", store_user);
+                    route.post("/echo", echo);
+                    route.post("/echo/lowercase", echo).middleware(LowercaseNames);
+                    route.post("/echo/imported", echo).middleware(TagImported);
+                    route.get("/urls", urls);
+                    route.post("/back", || async { Redirect::back() });
+                    route.get("/broken", broken);
+                    route.get("/payment", payment);
+                    route.get("/panic", panics);
+                    route.redirect("/old", "/");
+                    route.get("/unrouted", || async { laravel::route(unrouted, ()) });
+                    route.get("/redirect-unrouted", || async { Redirect::route(unrouted, ()) });
+                    route.get("/ambiguous", || async { laravel::route(home, ()) });
+                    route.get("/missing-parameter", || async { laravel::route(show_user, ()) });
+
+                    route
+                        .prefix("/admin")
+                        .middleware(route_trace.layer("admin"))
+                        .group(|route| {
+                            route.get("/", dashboard).middleware(Guard);
+                            route.get("/open", home);
+                        });
+                })
+                .api(|route: &mut Router| {
+                    route.get("/status", || async { Json(json!({ "ok": true })) });
+                });
+        })
+        .with_middleware(move |middleware, _| {
+            middleware.append(global_trace.layer("global"));
+            middleware.web(|group| {
+                group.append(web_trace.layer("web"));
+            });
+        })
+        .with_exceptions(|exceptions: &mut Exceptions, _| {
+            exceptions.render(|_: &PaymentFailed, _request, _status| {
+                Some((StatusCode::PAYMENT_REQUIRED, "Please update your card"))
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn routes_requests_to_handlers() {
+    let app = app(false, &Trace::default());
+
+    app.get("/").await.assert_ok().assert_see("Welcome home");
+}
+
+#[tokio::test]
+async fn passes_route_parameters_to_handlers() {
+    let app = app(false, &Trace::default());
+
+    app.get("/users/1").await.assert_ok().assert_see("User Taylor");
+}
+
+#[tokio::test]
+async fn handlers_can_abort() {
+    let app = app(false, &Trace::default());
+
+    app.get("/users/9").await.assert_not_found();
+}
+
+#[tokio::test]
+async fn routes_api_requests_under_the_api_prefix() {
+    let app = app(false, &Trace::default());
+
+    app.get("/api/status")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "ok": true }));
+}
+
+#[tokio::test]
+async fn routes_redirects() {
+    let app = app(false, &Trace::default());
+
+    app.get("/old").await.assert_redirect_to("/");
+}
+
+#[tokio::test]
+async fn unmatched_requests_render_a_not_found_page() {
+    let app = app(false, &Trace::default());
+
+    app.get("/nope")
+        .await
+        .assert_not_found()
+        .assert_see("404")
+        .assert_see("Not Found");
+}
+
+#[tokio::test]
+async fn unmatched_methods_are_not_allowed() {
+    let app = app(false, &Trace::default());
+
+    app.delete("/").await.assert_method_not_allowed();
+}
+
+#[tokio::test]
+async fn unmatched_json_requests_get_a_json_error() {
+    let app = app(false, &Trace::default());
+
+    app.get("/nope")
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json(json!({ "message": "Not Found" }));
+}
+
+#[tokio::test]
+async fn middleware_runs_global_then_group_then_route() {
+    let trace = Trace::default();
+    let app = app(false, &trace);
+
+    app.get("/admin/open").await.assert_ok();
+
+    assert_eq!(trace.take(), ["global (-)", "web (/admin/open)", "admin (/admin/open)"]);
+}
+
+#[tokio::test]
+async fn api_routes_dont_get_the_web_group() {
+    let trace = Trace::default();
+    let app = app(false, &trace);
+
+    app.get("/api/status").await.assert_ok();
+
+    assert_eq!(trace.take(), ["global (-)"]);
+}
+
+#[tokio::test]
+async fn middleware_can_short_circuit() {
+    let app = app(false, &Trace::default());
+
+    app.get("/admin").await.assert_forbidden();
+}
+
+#[tokio::test]
+async fn middleware_can_pass_requests_on() {
+    let app = app(false, &Trace::default());
+
+    app.get("/admin").header("x-allowed", "1").await.assert_ok();
+}
+
+#[tokio::test]
+async fn requests_expose_json_input_and_the_route() {
+    let app = app(false, &Trace::default());
+
+    app.post("/echo?admin=1")
+        .json(&json!({ "name": "Taylor", "tags": ["a", "b"] }))
+        .await
+        .assert_ok()
+        .assert_json(
+            json!({ "name": "Taylor", "tags": ["a", "b"], "admin": true, "handler": "http::echo", "is_echo": true }),
+        );
+}
+
+#[tokio::test]
+async fn requests_expose_form_input() {
+    let app = app(false, &Trace::default());
+
+    app.post("/echo")
+        .form(&[("name", "Jess"), ("tags[]", "x"), ("tags[]", "y")])
+        .await
+        .assert_json(json!({ "name": "Jess", "tags": ["x", "y"], "admin": false }));
+}
+
+#[tokio::test]
+async fn middleware_transform_input_whenever_its_read() {
+    let app = app(false, &Trace::default());
+
+    // Trimmed by the global `TrimStrings`, then lowercased by the route's.
+    app.post("/echo/lowercase")
+        .json(&json!({ "name": "  TAYLOR  " }))
+        .await
+        .assert_json(json!({ "name": "taylor" }));
+}
+
+#[tokio::test]
+async fn middleware_change_input_for_the_handler() {
+    let app = app(false, &Trace::default());
+
+    app.post("/echo/imported")
+        .form(&[("name", "Jess"), ("tags[]", "x")])
+        .await
+        .assert_json(json!({ "name": "Jess", "tags": ["imported"] }));
+}
+
+#[tokio::test]
+async fn generates_urls() {
+    let app = app(false, &Trace::default());
+
+    app.get("/urls").await.assert_json(json!({
+        "show": "http://localhost/users/1",
+        "named": "http://localhost/users/2?tab=posts",
+        "url": "http://localhost/about",
+    }));
+}
+
+#[tokio::test]
+async fn redirects_to_routes() {
+    let app = app(false, &Trace::default());
+
+    app.post("/users").await.assert_redirect_to_route(show_user, 2);
+}
+
+#[rstest]
+#[case::no_route("/unrouted", "`http::unrouted` doesn't handle any route")]
+#[case::redirecting_to_no_route("/redirect-unrouted", "`http::unrouted` doesn't handle any route")]
+#[case::several_routes(
+    "/ambiguous",
+    "`http::home` handles more than one route (/, /admin/open): give each its own handler, or make the others \
+     redirects with `route.redirect(..)`"
+)]
+#[case::missing_parameter(
+    "/missing-parameter",
+    "Missing parameter `user` for `http::show_user` (/users/{user})"
+)]
+#[tokio::test]
+async fn urls_need_a_handler_of_one_route_and_its_parameters(#[case] uri: &str, #[case] message: &str) {
+    let app = app(true, &Trace::default());
+
+    app.get(uri)
+        .header("accept", "application/json")
+        .await
+        .assert_server_error()
+        .assert_json(json!({ "message": message }));
+}
+
+#[tokio::test]
+async fn redirects_back_to_the_referer() {
+    let app = app(false, &Trace::default());
+
+    app.post("/back")
+        .header("referer", "http://localhost/users/1")
+        .await
+        .assert_redirect_to("/users/1");
+}
+
+#[tokio::test]
+async fn redirects_back_home_without_a_referer() {
+    let app = app(false, &Trace::default());
+
+    app.post("/back").await.assert_redirect_to("/");
+}
+
+#[tokio::test]
+async fn errors_hide_their_details_in_production() {
+    let app = app(false, &Trace::default());
+
+    app.get("/broken")
+        .await
+        .assert_server_error()
+        .assert_see("Server Error")
+        .assert_dont_see("disk");
+}
+
+#[tokio::test]
+async fn json_errors_hide_their_details_in_production() {
+    let app = app(false, &Trace::default());
+
+    app.get("/broken")
+        .header("accept", "application/json")
+        .await
+        .assert_json(json!({ "message": "Server Error" }));
+}
+
+#[tokio::test]
+async fn errors_show_their_details_in_debug_mode() {
+    let app = app(true, &Trace::default());
+
+    app.get("/broken")
+        .await
+        .assert_server_error()
+        .assert_see("the disk is full")
+        .assert_see("std::io::error::Error");
+}
+
+#[tokio::test]
+async fn json_errors_show_their_details_in_debug_mode() {
+    let app = app(true, &Trace::default());
+
+    app.get("/broken")
+        .header("accept", "application/json")
+        .await
+        .assert_json(json!({ "message": "the disk is full", "exception": "std::io::error::Error" }));
+}
+
+#[tokio::test]
+async fn http_errors_get_the_plain_page_even_in_debug_mode() {
+    let app = app(true, &Trace::default());
+
+    app.get("/users/9")
+        .await
+        .assert_not_found()
+        .assert_see("Not Found")
+        .assert_dont_see("Headers");
+}
+
+#[tokio::test]
+async fn panics_become_server_errors() {
+    let app = app(true, &Trace::default());
+
+    app.get("/panic")
+        .await
+        .assert_server_error()
+        .assert_see("something went very wrong");
+}
+
+#[tokio::test]
+async fn errors_can_have_custom_renderers() {
+    let app = app(false, &Trace::default());
+
+    app.get("/payment")
+        .await
+        .assert_status(402)
+        .assert_see("Please update your card");
+}
+
+fn listed_routes(app: &Application) -> Vec<(String, String)> {
+    app.routes()
+        .iter()
+        .map(|route| (route.methods.join("|"), route.uri.clone()))
+        .collect()
+}
+
+#[rstest]
+#[case::get_routes_list_head("GET|HEAD", "/users/{user}")]
+#[case::redirects_list_any("ANY", "/old")]
+#[case::api_routes_list_their_prefix("GET|HEAD", "/api/status")]
+fn lists_routes(#[case] methods: &str, #[case] uri: &str) {
+    let app = app(false, &Trace::default());
+
+    assert!(listed_routes(&app).contains(&(methods.to_owned(), uri.to_owned())));
+}
+
+#[test]
+fn finds_the_routes_of_a_handler() {
+    let app = app(false, &Trace::default());
+    let uris: Vec<_> = app.routes().handled_by(home).map(|route| route.uri.as_str()).collect();
+
+    assert_eq!(uris, ["/", "/admin/open"]);
+}
+
+#[test]
+fn lists_route_middleware() {
+    let app = app(false, &Trace::default());
+    let dashboard = app.routes().handled_by(dashboard).next().unwrap();
+
+    assert!(
+        dashboard
+            .middleware
+            .iter()
+            .any(|middleware| middleware.ends_with("Guard"))
+    );
+}
+
+#[test]
+#[should_panic(expected = "uses `PURGE`, which the router doesn't support")]
+fn unroutable_methods_are_rejected() {
+    Application::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.on(&[Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
+            });
+        })
+        .create();
+}
+
+#[test]
+#[should_panic(expected = "has no HTTP methods")]
+fn routes_without_methods_are_rejected() {
+    Application::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.on(&[], "/nothing", home);
+            });
+        })
+        .create();
+}
+
+#[test]
+fn duplicate_routes_are_rejected() {
+    let error = Application::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/", home);
+                route.get("/", home);
+            });
+        })
+        .try_create()
+        .expect_err("creating the application should fail");
+
+    let StartupError::Routes(problems) = error else {
+        panic!("expected invalid routes, got {error:?}");
+    };
+    assert!(problems[0].starts_with("`GET /` is registered twice"), "{problems:?}");
+}
+
+#[test]
+#[should_panic(expected = "can't be registered")]
+fn conflicting_routes_are_rejected() {
+    Application::configure()
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/users/{id}", home);
+                route.get("/users/{name}", home);
+            });
+        })
+        .create();
+}
+
+#[tokio::test]
+async fn middleware_groups_are_values() {
+    let trace = Trace::default();
+    let group = MiddlewareGroup::new()
+        .with(trace.layer("first"))
+        .with(trace.layer("second"));
+
+    let app = Application::configure()
+        .with_routing(move |routing, _| {
+            routing.routes(move |route: &mut Router| {
+                route.get("/", home).middleware(group);
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_ok();
+    assert_eq!(trace.take(), ["first (/)", "second (/)"]);
+}
+
+#[tokio::test]
+async fn handlers_can_return_any_response() {
+    let app = Application::configure()
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/created", || async { (StatusCode::CREATED, "made").into_response() });
+            });
+        })
+        .create();
+
+    app.get("/created").await.assert_created().assert_see("made");
+}
+
+struct Services {
+    stripe_key: String,
+}
+
+struct Billing;
+
+fn configured() -> Application {
+    Application::configure()
+        .with_config(|config, _| {
+            // Debug mode shows server errors' messages.
+            config.app.debug = true;
+            config.set(Services {
+                stripe_key: "sk_test".to_owned(),
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/extractor", |services: Section<Services>| async move {
+                    services.stripe_key.clone()
+                });
+                route.get("/request", |request: Request| async move {
+                    request.config().section::<Services>().stripe_key.clone()
+                });
+                route.get("/missing", |_: Section<Billing>| async { "unreachable" });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn config_sections_are_handler_arguments() {
+    configured().get("/extractor").await.assert_ok().assert_see("sk_test");
+}
+
+#[tokio::test]
+async fn config_sections_are_read_from_the_request() {
+    configured().get("/request").await.assert_ok().assert_see("sk_test");
+}
+
+#[tokio::test]
+async fn missing_config_sections_are_server_errors() {
+    configured()
+        .get("/missing")
+        .header("accept", "application/json")
+        .await
+        .assert_server_error()
+        .assert_see("isn't set");
+}

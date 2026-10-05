@@ -1,0 +1,228 @@
+# Logging
+
+- [Introduction](#introduction)
+- [Configuration](#configuration)
+    - [Log Levels](#log-levels)
+    - [Formats](#formats)
+    - [Channels](#channels)
+    - [Channel Levels and Formats](#channel-levels-and-formats)
+- [Writing Log Messages](#writing-log-messages)
+    - [Structured Fields](#structured-fields)
+- [Request Context](#request-context)
+    - [Request IDs](#request-ids)
+- [Errors and Panics](#errors-and-panics)
+- [Sending Logs Elsewhere](#sending-logs-elsewhere)
+    - [Sentry](#sentry)
+    - [From Packages](#from-packages)
+- [Installing the Logger Yourself](#installing-the-logger-yourself)
+
+<a name="introduction"></a>
+## Introduction
+
+To help you learn more about what's happening within your application, Laravel Omega provides robust logging that writes messages to standard error, to files, or as JSON for your log aggregator.
+
+Laravel Omega logs with [`tracing`](https://docs.rs/tracing), the standard for logging in Rust's async ecosystem. That means there's nothing new to learn if you've used it, and every crate in your application that logs with `tracing` (Laravel Omega, your packages, your database driver) writes to the same place, in the same format.
+
+<a name="configuration"></a>
+## Configuration
+
+Logging is configured by the `logging` section of your [configuration](configuration.md), from these environment variables:
+
+| Field | Variable | Default |
+| --- | --- | --- |
+| `level` | `RUST_LOG`, or else `LOG_LEVEL` | `info` |
+| `format` | `LOG_FORMAT` | `text` |
+| `channels` | `LOG_CHANNEL`, such as `stderr,daily` | `stderr` |
+| a channel's level | `LOG_DAILY_LEVEL`, `LOG_STDERR_LEVEL`, `LOG_STDOUT_LEVEL` | `level` |
+| `path` | | `storage/logs` |
+| `days` | `LOG_DAILY_DAYS` | `14` |
+
+<a name="log-levels"></a>
+### Log Levels
+
+The level decides which messages are written: `trace`, `debug`, `info`, `warn` or `error`, or `off`. Messages at the given level and above are written, so `info` writes `info`, `warn` and `error` messages.
+
+You may also give each module a level of its own, with `tracing`'s filter syntax. This is handy for turning up the detail on your own code, while keeping a chatty dependency quiet:
+
+```ini
+LOG_LEVEL=info,app=debug,sqlx=warn
+```
+
+Rust developers often reach for `RUST_LOG` out of habit, so it works too, and wins over `LOG_LEVEL` when both are set. A level that isn't one, such as `LOG_LEVEL=verbose`, stops your application from starting, rather than quietly logging nothing.
+
+<a name="formats"></a>
+### Formats
+
+The `text` format writes one readable line per message, for people. In production, you'll likely want `json`, which writes one JSON object per line, for log aggregators to index:
+
+```ini
+LOG_FORMAT=json
+```
+
+<a name="channels"></a>
+### Channels
+
+Channels decide where log lines are written:
+
+| Channel | Where |
+| --- | --- |
+| `stderr` | Standard error, where process managers and containers collect logs. The default. |
+| `stdout` | Standard output. |
+| `daily` | A file per day in `storage/logs`, such as `laravel.2026-10-04.log`, keeping the last `LOG_DAILY_DAYS` days. |
+
+To write to more than one, list them. Every line goes to every channel, like PHP Laravel's `stack` channel. A new application writes to both your terminal and a daily file:
+
+```ini
+LOG_CHANNEL=stderr,daily
+```
+
+Lines are written on a background thread, so logging never slows down a request.
+
+<a name="channel-levels-and-formats"></a>
+### Channel Levels and Formats
+
+The level and format apply to every channel, unless a channel has its own. A new application keeps only warnings and errors in its files, while your terminal shows everything:
+
+```ini
+LOG_LEVEL=info
+LOG_DAILY_LEVEL=warn
+```
+
+A channel's level takes the same filters as `LOG_LEVEL`, such as `warn,app=info`. In production, you might keep only `stderr` for your platform to collect, or only `daily` on a server of your own, without changing any code.
+
+To give a channel a format of its own too, list the channels in a `src/config/logging.rs` [config file](configuration.md#config-files) of your own. Here, the files are written as JSON:
+
+```rust
+// src/config/logging.rs
+use laravel::config::Env;
+use laravel::config::logging::{LogChannel, LogFormat, Logging};
+
+pub fn config(env: &Env) -> Logging {
+    Logging {
+        channels: vec![
+            LogChannel::stderr(),
+            LogChannel::daily().level("warn").format(LogFormat::Json),
+        ],
+        ..Logging::from_env(env)
+    }
+}
+```
+
+Then gather it with your other config files, in `src/config/mod.rs`, as `config.logging = logging::config(env);`. If it's your first config file, see [Config Files](configuration.md#config-files) for setting that module up.
+
+<a name="writing-log-messages"></a>
+## Writing Log Messages
+
+Write log messages with `tracing`'s macros, one per level:
+
+```rust
+tracing::trace!("Exploring the details");
+tracing::debug!("Looking up the user");
+tracing::info!("The order was placed");
+tracing::warn!("The payment provider is slow");
+tracing::error!("The payment failed");
+```
+
+<a name="structured-fields"></a>
+### Structured Fields
+
+Rather than formatting values into the message, pass them as fields. They're written alongside the message, and in the `json` format, each is a field your log aggregator can search:
+
+```rust
+tracing::info!(order.id = order.id, total = order.total, "The order was placed");
+```
+
+Values that implement `Display` or `Debug` can be passed with `%` and `?`:
+
+```rust
+tracing::warn!(%user.email, ?retries, "The welcome email bounced");
+```
+
+<a name="request-context"></a>
+## Request Context
+
+Every request runs inside a `request` span with its ID, method and path, and its route once one matches. Every message written while handling the request carries them automatically, including messages from your own code and from packages, with nothing for you to pass along:
+
+```text
+INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
+```
+
+In the `json` format, they're the line's `span` object. Laravel Omega also writes a line for each request as it finishes, with its status and duration.
+
+<a name="request-ids"></a>
+### Request IDs
+
+Each response returns its request's ID in the `X-Request-Id` header. When a user reports that something went wrong, the ID leads straight to the request's log lines.
+
+A request that arrives with an `X-Request-Id` header, such as from a load balancer, keeps its ID, so one ID follows a request through each of your services. To use the ID yourself, take a `RequestId` argument in your handler, or call `request.id()`:
+
+```rust
+use laravel::http::RequestId;
+
+pub async fn show(id: RequestId) -> String {
+    format!("Your request was {id}")
+}
+```
+
+<a name="errors-and-panics"></a>
+## Errors and Panics
+
+Failures your handlers return are logged by the [error handler](errors.md), with their type and the errors that caused them, and with the request's context like every other message. A handler that panics is logged with the file and line it panicked at:
+
+```text
+ERROR request{id=… method=GET path=/reports}: unhandled error error=Panic at src/http/handlers/reports.rs:42:9: the disk is full
+```
+
+<a name="sending-logs-elsewhere"></a>
+## Sending Logs Elsewhere
+
+Since Laravel Omega logs with `tracing`, anything that receives `tracing` events can receive your logs: error trackers, OpenTelemetry exporters, or a layer of your own. These are `tracing` *layers*, and you add them alongside your channels with `with_logging`, in your application's `src/app.rs`:
+
+```rust
+Application::configure()
+    .with_logging(|logging, _| {
+        logging.layer(my_layer);
+    })
+```
+
+A layer receives every event, at every level, so filter it to choose what it gets, with `tracing_subscriber`'s `with_filter`.
+
+<a name="sentry"></a>
+### Sentry
+
+For example, to send errors to [Sentry](https://sentry.io), add its `sentry` and `sentry-tracing` crates, initialize Sentry in your `main`, and add its layer, filtered to errors:
+
+```rust
+use tracing_subscriber::Layer;
+use tracing_subscriber::filter::LevelFilter;
+
+Application::configure()
+    .with_logging(|logging, _| {
+        logging.layer(sentry_tracing::layer().with_filter(LevelFilter::ERROR));
+    })
+```
+
+That's all it takes to send your application's failures to Sentry: the [error handler](errors.md) logs every failure at the `error` level, with its causes and the request's context, so they arrive along with any errors you log yourself. Like PHP Laravel's log stack, your files keep everything, while only errors reach your error tracker. To send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors).
+
+<a name="from-packages"></a>
+### From Packages
+
+[Service providers](providers.md) may add layers too, from their `logging` method, so a package can bring its own integration. It receives your configuration, so the package can decide whether to add its layer at all:
+
+```rust
+impl ServiceProvider for TelemetryServiceProvider {
+    fn logging(&self, logging: &mut LogLayers, config: &Config) {
+        logging.layer(telemetry_layer());
+    }
+}
+```
+
+<a name="installing-the-logger-yourself"></a>
+## Installing the Logger Yourself
+
+Your application's binary installs the logger for every [console command](console.md), including `serve`. If you serve your application from code of your own, install it yourself, and hold on to the guard it returns: dropping it flushes the lines still waiting to be written.
+
+```rust
+let app = app::create();
+let _logs = app.init_logging()?;
+```

@@ -1,0 +1,48 @@
+# Directory Structure
+
+- [Introduction](#introduction)
+- [The Root Directory](#the-root-directory)
+- [The `src` Directory](#the-src-directory)
+- [The `resources` Directory](#the-resources-directory)
+
+<a name="introduction"></a>
+## Introduction
+
+The default Laravel Omega application structure is intended to provide a great starting point for both large and small applications. If you've used PHP Laravel, much of it will look familiar, and that's on purpose: each part of the skeleton maps to its PHP Laravel counterpart. But you are free to organize your application however you like; Laravel Omega imposes almost no restrictions on where any given module is located.
+
+<a name="the-root-directory"></a>
+## The Root Directory
+
+| Path | What it holds |
+| --- | --- |
+| `Cargo.toml` | Your project's name and dependencies. Its library is always named `app`, so your code never mentions the project's name. |
+| `.env` | Your [environment configuration](configuration.md#environment-configuration). |
+| `src/` | Your application's Rust code. |
+| `resources/` | Your frontend: page components, styles and the root view. |
+| `public/` | Static files, such as images and your built assets, served as-is when no route matches. |
+| `storage/framework/sessions/` | Session files, with the `file` session driver. |
+| `bootstrap/ssr/` | The server-side rendering bundle, built by `npm run build:ssr`. |
+| `tests/` | Your [HTTP tests](testing.md). |
+
+<a name="the-src-directory"></a>
+## The `src` Directory
+
+| Path | PHP Laravel's | What it holds |
+| --- | --- | --- |
+| `src/main.rs` | `artisan`, `public/index.php` | The binary, which serves your application or runs a [console command](console.md). |
+| `src/app.rs` | `bootstrap/app.php`, `bootstrap/providers.php`, `app/Providers` | Configures your application: its config, packages' [service providers](providers.md), services, routes, middleware and error handling. `app::configure()` returns the builder, and `app::create()` builds it, for tests. |
+| `src/config/` | `config/*.php` | Your [config files](configuration.md#config-files), once you need any: a new application has none, since `.env` and Laravel Omega's defaults cover it. |
+| `src/routes/web.rs` | `routes/web.php` | Web routes, with sessions, cookies and Inertia. |
+| `src/routes/api.rs` | `routes/api.php` | API routes, prefixed with `/api` and stateless. |
+| `src/http/handlers/` | `app/Http/Controllers` | Your [handlers](handlers.md): async functions, in a module per resource. |
+| `src/http/middleware/` | `app/Http/Middleware` | Your [middleware](middleware.md), including `HandleInertiaRequests`, which shares data with every page. |
+
+<a name="the-resources-directory"></a>
+## The `resources` Directory
+
+| Path | What it holds |
+| --- | --- |
+| `resources/views/app.html` | The [root view](inertia.md#the-root-view): the HTML document your pages render in. |
+| `resources/js/app.tsx` | Your frontend's entry point, which starts Inertia. |
+| `resources/js/pages/` | Your page components, such as `Welcome.tsx`, rendered by name from your handlers. |
+| `resources/css/` | Your styles. |

@@ -1,0 +1,223 @@
+//! Logging: request IDs, the request's fields on every line, panic
+//! locations, and the daily channel.
+
+use std::io;
+use std::sync::{Arc, Mutex};
+
+use laravel::config::Env;
+use laravel::config::logging::LogChannel;
+use laravel::http::RequestId;
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Request};
+use serde_json::Value;
+use tracing_subscriber::fmt::MakeWriter;
+
+/// Log lines, written to memory.
+#[derive(Clone, Default)]
+struct Lines(Arc<Mutex<Vec<u8>>>);
+
+impl Lines {
+    /// Capture this thread's log lines, as JSON, until the guard drops.
+    fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+        let lines = Self::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .json()
+            .with_current_span(true)
+            .with_writer(lines.clone())
+            .finish();
+
+        (lines, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn json(&self) -> Vec<Value> {
+        let bytes = self.0.lock().unwrap();
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    /// The line whose message starts with the given text.
+    fn find(&self, message: &str) -> Value {
+        self.json()
+            .into_iter()
+            .find(|line| {
+                line["fields"]["message"]
+                    .as_str()
+                    .is_some_and(|line| line.starts_with(message))
+            })
+            .unwrap_or_else(|| panic!("no line says `{message}`: {:#?}", self.json()))
+    }
+}
+
+impl io::Write for Lines {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Lines {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
+}
+
+fn app(env: Env) -> Application {
+    Application::configure()
+        .with_env(env)
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/users/{user}", |request: Request| async move {
+                    tracing::info!("looking up the user");
+                    request.id().unwrap_or_default().to_owned()
+                });
+                route.get("/id", |id: RequestId| async move { id.to_string() });
+                route.get("/panic", || async {
+                    panic!("the disk is full");
+                    #[expect(unreachable_code, reason = "the handler's response type")]
+                    ""
+                });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn responses_carry_their_request_id() {
+    let response = app(Env::default()).get("/users/1").await;
+    let id = response.header("x-request-id").expect("a request ID");
+
+    assert_eq!(id.len(), 32);
+    assert_eq!(response.text(), id, "the handler sees the same ID");
+}
+
+#[tokio::test]
+async fn request_ids_from_upstream_are_kept() {
+    app(Env::default())
+        .get("/id")
+        .header("x-request-id", "lb-42")
+        .await
+        .assert_header("x-request-id", "lb-42")
+        .assert_see("lb-42");
+}
+
+#[tokio::test]
+async fn log_lines_carry_the_requests_fields() {
+    let (lines, _guard) = Lines::capture();
+
+    let response = app(Env::default()).get("/users/1").await;
+    let id = response.header("x-request-id").unwrap();
+
+    let line = lines.find("looking up the user");
+    assert_eq!(line["span"]["id"], id);
+    assert_eq!(line["span"]["method"], "GET");
+    assert_eq!(line["span"]["path"], "/users/1");
+    assert_eq!(line["span"]["route"], "/users/{user}");
+}
+
+#[tokio::test]
+async fn every_request_is_logged_with_its_status() {
+    let (lines, _guard) = Lines::capture();
+
+    app(Env::default()).get("/missing").await.assert_not_found();
+
+    let line = lines.find("GET /missing 404");
+    assert_eq!(line["fields"]["status"], 404);
+}
+
+#[tokio::test]
+async fn panics_are_reported_with_where_they_happened() {
+    let (lines, _guard) = Lines::capture();
+
+    app(Env::from_iter([("APP_DEBUG", "true")]))
+        .get("/panic")
+        .header("accept", "application/json")
+        .await
+        .assert_server_error();
+
+    let report = lines.find("unhandled error");
+    let error = report["fields"]["error"].as_str().unwrap();
+    assert!(error.starts_with("Panic at tests/logging.rs:"), "{error}");
+    assert!(error.ends_with(": the disk is full"), "{error}");
+}
+
+/// A process has one global logger, so this is the one test that installs it.
+#[tokio::test]
+async fn the_logger_writes_to_every_channel_and_layer() {
+    let root = std::env::temp_dir().join(format!("laravel-logs-{}", std::process::id()));
+    let layer = Lines::default();
+    let writer = layer.clone();
+
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_config(|config, _| {
+            config.logging.channels = vec![LogChannel::daily().level("warn"), LogChannel::stderr()];
+        })
+        .with_logging(move |logging, _| {
+            logging.layer(tracing_subscriber::fmt::layer().json().with_writer(writer));
+        })
+        .create();
+
+    let guard = app.init_logging().expect("the logger should install");
+    tracing::info!("an info line");
+    tracing::warn!("a warning");
+    drop(guard);
+
+    let file = std::fs::read_dir(root.join("storage/logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "log"))
+        .expect("a log file");
+    let file = std::fs::read_to_string(file).unwrap();
+    assert!(file.contains("a warning"));
+    assert!(!file.contains("an info line"), "the daily channel only takes warnings");
+
+    // The extra layer has no filter of its own, so it gets both.
+    layer.find("an info line");
+    layer.find("a warning");
+}
+
+#[tokio::test]
+async fn fallback_requests_are_logged_as_the_fallback() {
+    let (lines, _guard) = Lines::capture();
+
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.fallback(|| async { "nothing here" });
+            });
+        })
+        .create()
+        .get("/anywhere")
+        .await
+        .assert_ok();
+
+    assert_eq!(lines.find("GET /anywhere 200")["span"]["route"], "{fallback}");
+}
+
+#[tokio::test]
+async fn health_checks_are_logged_quietly() {
+    let (lines, _guard) = Lines::capture();
+
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.health("/up");
+        })
+        .create()
+        .get("/up")
+        .await
+        .assert_ok();
+
+    assert_eq!(lines.find("GET /up 200")["level"], "DEBUG");
+}

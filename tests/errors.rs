@@ -1,0 +1,339 @@
+//! Errors: statuses by type, headers, invalid input, and what tests can
+//! see of them.
+
+use std::sync::{Arc, Mutex};
+
+use anyhow::Context;
+
+use laravel::config::{Config, Env};
+use laravel::exceptions::Exceptions;
+use laravel::foundation::ServiceProvider;
+use laravel::http::{InvalidInput, StatusCode, header};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Request};
+use serde::Deserialize;
+use serde_json::json;
+
+#[derive(Debug, thiserror::Error)]
+#[error("The card was declined")]
+struct PaymentFailed;
+
+#[derive(Debug, Deserialize)]
+#[expect(dead_code, reason = "only deserialized")]
+struct NewUser {
+    name: String,
+    email: String,
+}
+
+fn charge() -> Result<(), PaymentFailed> {
+    Err(PaymentFailed)
+}
+
+async fn checkout() -> laravel::Result<&'static str> {
+    charge()?;
+    Ok("paid")
+}
+
+async fn invite() -> laravel::Result<&'static str> {
+    Err(InvalidInput::new().with("email", "That email is already invited."))?
+}
+
+async fn disk() -> laravel::Result<&'static str> {
+    Err(std::io::Error::other("the disk is full"))?
+}
+
+async fn checkout_with_context() -> laravel::Result<&'static str> {
+    charge().context("The order can't be paid for")?;
+    Ok("paid")
+}
+
+async fn upload() -> laravel::Result<&'static str> {
+    Err(std::io::Error::other("the disk is full")).context("The upload can't be saved")?
+}
+
+/// Code that returns anyhow's errors, such as a library's.
+fn queue() -> anyhow::Result<()> {
+    anyhow::bail!("the queue is down")
+}
+
+async fn dispatch() -> laravel::Result<&'static str> {
+    queue()?;
+    Ok("dispatched")
+}
+
+fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
+    let reported = Arc::clone(reported);
+
+    Application::configure()
+        .with_env(Env::from_iter([("APP_DEBUG", if debug { "true" } else { "false" })]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.post("/checkout", checkout);
+                route.get("/limited", || async {
+                    Err::<(), _>(laravel::abort(429).with_header(header::RETRY_AFTER, "60"))
+                });
+                route.post("/users", |request: Request| async move {
+                    request.parse::<NewUser>()?;
+                    Ok::<_, laravel::Error>("created")
+                });
+                route.post("/invite", invite);
+                route.get("/disk", disk);
+                route.post("/checkout-with-context", checkout_with_context);
+                route.post("/upload", upload);
+                route.post("/dispatch", dispatch);
+            });
+        })
+        .with_exceptions(move |exceptions, _| {
+            let every = Arc::clone(&reported);
+
+            exceptions
+                .status::<PaymentFailed>(402)
+                .report(move |error: &std::io::Error| {
+                    reported.lock().unwrap().push(error.to_string());
+                })
+                .report_all(move |error| {
+                    every.lock().unwrap().push(format!("every: {}", error.type_name()));
+                });
+        })
+        .create()
+}
+
+fn quiet_app() -> Application {
+    app(false, &Arc::default())
+}
+
+#[tokio::test]
+async fn error_types_respond_with_their_status() {
+    let response = quiet_app().post("/checkout").header("accept", "application/json").await;
+
+    response
+        .assert_status(402)
+        .assert_json(json!({ "message": "The card was declined" }))
+        .assert_nothing_reported();
+    assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+}
+
+#[tokio::test]
+async fn errors_send_their_headers() {
+    quiet_app()
+        .get("/limited")
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .assert_header("retry-after", "60");
+}
+
+#[tokio::test]
+async fn invalid_input_names_the_field_in_laravels_shape() {
+    quiet_app()
+        .post("/users")
+        .json(&json!({ "name": "Taylor" }))
+        .await
+        .assert_unprocessable()
+        .assert_json(json!({
+            "message": "The email field is required.",
+            "errors": { "email": ["The email field is required."] },
+        }));
+}
+
+#[tokio::test]
+async fn invalid_input_of_your_own_is_unprocessable_too() {
+    quiet_app()
+        .post("/invite")
+        .json(&json!({}))
+        .await
+        .assert_unprocessable()
+        .assert_json_path("errors.email.0", "That email is already invited.");
+}
+
+#[tokio::test]
+async fn failures_are_reported() {
+    let reported = Arc::default();
+
+    app(false, &reported)
+        .get("/disk")
+        .await
+        .assert_server_error()
+        .assert_reported::<std::io::Error>();
+
+    assert_eq!(
+        *reported.lock().unwrap(),
+        ["the disk is full", "every: std::io::error::Error"]
+    );
+}
+
+#[tokio::test]
+async fn expected_outcomes_are_not_reported() {
+    let reported = Arc::default();
+
+    app(false, &reported)
+        .get("/missing")
+        .await
+        .assert_not_found()
+        .assert_nothing_reported();
+
+    assert!(reported.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn only_failures_get_the_debug_page() {
+    let app = app(true, &Arc::default());
+
+    app.get("/disk")
+        .await
+        .assert_server_error()
+        .assert_see("std::io::error::Error");
+    app.post("/users")
+        .form(&[("name", "Taylor")])
+        .await
+        .assert_unprocessable()
+        .assert_see("The email field is required.")
+        .assert_dont_see("Caused by");
+}
+
+#[tokio::test]
+async fn anyhow_errors_convert_with_the_question_mark() {
+    let response = quiet_app().post("/dispatch").await;
+
+    response.assert_server_error();
+    let error = response.error().expect("the error");
+    assert_eq!(error.to_string(), "the queue is down");
+    assert_eq!(error.type_name(), "anyhow::Error");
+}
+
+#[tokio::test]
+async fn context_doesnt_hide_an_errors_type() {
+    let response = quiet_app()
+        .post("/checkout-with-context")
+        .header("accept", "application/json")
+        .await;
+
+    response
+        .assert_status(402)
+        .assert_json(json!({ "message": "The order can't be paid for" }));
+    assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+}
+
+#[tokio::test]
+async fn context_is_reported_with_its_causes() {
+    let reported = Arc::default();
+    let app = app(true, &reported);
+
+    app.post("/upload")
+        .await
+        .assert_server_error()
+        .assert_reported::<std::io::Error>()
+        .assert_see("The upload can&#039;t be saved")
+        .assert_see("Caused by")
+        .assert_see("the disk is full");
+
+    assert_eq!(reported.lock().unwrap()[0], "the disk is full");
+}
+
+fn checkout_routes(routing: &mut laravel::foundation::Routing, _: &Config) {
+    routing.api(|route: &mut Router| {
+        route.post("/checkout", checkout);
+    });
+    routing.routes(|route: &mut Router| {
+        route.post("/checkout", checkout);
+    });
+}
+
+#[tokio::test]
+async fn errors_on_api_routes_render_as_json_whatever_the_client_accepts() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(checkout_routes)
+        .with_exceptions(|exceptions, _| {
+            exceptions.status::<PaymentFailed>(402);
+        })
+        .create();
+
+    app.post("/api/checkout")
+        .await
+        .assert_status(402)
+        .assert_json(json!({ "message": "The card was declined" }));
+
+    // Outside the `api` group, the client still decides.
+    app.post("/checkout")
+        .await
+        .assert_status(402)
+        .assert_header("content-type", "text/html; charset=utf-8");
+}
+
+/// A package that gives its error a status and a renderer.
+struct BillingProvider;
+
+impl ServiceProvider for BillingProvider {
+    fn exceptions(&self, exceptions: &mut Exceptions, _: &Config) {
+        exceptions
+            .status::<PaymentFailed>(409)
+            .render(|_: &PaymentFailed, _request, status| Some((status, "The package's page")));
+    }
+}
+
+fn billing_app(configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Application {
+    // The application's exceptions are configured before the provider is
+    // added, and still run last.
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(checkout_routes)
+        .with_exceptions(configure)
+        .with_providers(|providers| {
+            providers.add(BillingProvider);
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn providers_give_their_errors_a_status_and_a_renderer() {
+    billing_app(|_, _| {})
+        .post("/checkout")
+        .await
+        .assert_status(409)
+        .assert_see("The package's page");
+}
+
+#[tokio::test]
+async fn the_applications_statuses_and_renderers_replace_a_providers() {
+    billing_app(|exceptions, _| {
+        exceptions
+            .status::<PaymentFailed>(402)
+            .render(|_: &PaymentFailed, _request, status| Some((status, "The application's page")));
+    })
+    .post("/checkout")
+    .await
+    .assert_status(402)
+    .assert_see("The application's page");
+}
+
+#[tokio::test]
+async fn renderers_that_decline_fall_back_to_earlier_ones() {
+    billing_app(|exceptions, _| {
+        exceptions
+            .render(|_: &PaymentFailed, request, _status| request.expects_json().then_some("The application's JSON"));
+    })
+    .post("/checkout")
+    .await
+    .assert_status(409)
+    .assert_see("The package's page");
+}
+
+#[tokio::test]
+async fn the_application_configures_exceptions_with_the_final_config() {
+    Application::configure()
+        .with_env(Env::from_iter([("APP_NAME", "Billing")]))
+        .with_routing(checkout_routes)
+        .with_exceptions(|exceptions, config| {
+            let name = config.app.name.clone();
+
+            exceptions.render(move |_: &PaymentFailed, _request, status| {
+                Some((status, format!("{name} can't take payments right now")))
+            });
+        })
+        .create()
+        .post("/checkout")
+        .await
+        .assert_server_error()
+        .assert_see("Billing can't take payments right now");
+}

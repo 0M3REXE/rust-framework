@@ -1,0 +1,886 @@
+//! The incoming request.
+
+use std::error::Error as StdError;
+use std::net::SocketAddr;
+use std::sync::{Arc, LazyLock};
+use std::time::SystemTime;
+
+use axum::body::Body;
+use axum::extract::{ConnectInfo, FromRequest, OriginalUri};
+use bytes::Bytes;
+use http::request::Parts;
+use http::{HeaderMap, Method, StatusCode, Uri, header};
+use http_body_util::LengthLimitError;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value};
+
+use super::input::{self, Transforms};
+use crate::config::Config;
+use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::error::{Error, Result};
+use crate::http::middleware::{BodyLimit, TrustedClient};
+use crate::routing::{CurrentRoute, Group, InvalidSignature, RouteHandler, signed};
+
+/// The configuration of requests handled outside of an application, such
+/// as in unit tests: the defaults, without reading the environment.
+static DEFAULT_CONFIG: LazyLock<Arc<Config>> = LazyLock::new(Arc::default);
+
+/// The configuration of the application handling a request.
+pub(crate) fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
+    extensions.get::<Arc<Config>>().unwrap_or(&DEFAULT_CONFIG)
+}
+
+/// An incoming HTTP request, with PHP Laravel's request helpers.
+///
+/// As a handler argument it reads the body, so input is available right
+/// away: query string parameters merged with a JSON or form body. Being an
+/// extractor that reads the body, it must be the last argument.
+///
+/// ```no_run
+/// async fn store(request: laravel::Request) -> laravel::Result<String> {
+///     let name = request.string("name").unwrap_or("stranger");
+///     let subscribe = request.boolean("subscribe");
+///
+///     Ok(format!("Hello, {name}! Subscribed: {subscribe}"))
+/// }
+/// ```
+///
+/// Middleware receive one too. There, body input is only read once
+/// something needs it: [`Request::load_input`], or changing input with
+/// [`Request::input_mut`], [`merge`](Request::merge) or
+/// [`replace`](Request::replace). Changes made in a middleware are what
+/// later middleware and the handler see.
+///
+/// To change input whenever it's read, without reading the body to do it,
+/// use [`Request::transform_input`], as `TrimStrings` does.
+#[derive(Debug)]
+pub struct Request {
+    parts: Parts,
+    body: Body,
+    loaded: Option<Bytes>,
+    input: Map<String, Value>,
+}
+
+/// Body input that was already read, stashed for handlers further down.
+#[derive(Clone)]
+struct LoadedInput {
+    bytes: Bytes,
+    input: Map<String, Value>,
+}
+
+impl Request {
+    /// Wrap an HTTP request.
+    pub fn from_http(request: http::Request<Body>) -> Self {
+        let (parts, body) = request.into_parts();
+
+        let (input, loaded) = match parts.extensions.get::<LoadedInput>() {
+            Some(loaded) => (loaded.input.clone(), Some(loaded.bytes.clone())),
+            None => {
+                let mut input = parts.uri.query().map(input::parse_form).unwrap_or_default();
+                if let Some(transforms) = Transforms::of(&parts.extensions) {
+                    transforms.apply(&mut input);
+                }
+                (input, None)
+            }
+        };
+
+        Self {
+            parts,
+            body,
+            loaded,
+            input,
+        }
+    }
+
+    /// Turn back into an HTTP request, keeping any body input already read.
+    pub fn into_http(mut self) -> http::Request<Body> {
+        let body = match self.loaded.take() {
+            Some(bytes) => {
+                self.parts.extensions.insert(LoadedInput {
+                    bytes: bytes.clone(),
+                    input: self.input,
+                });
+                Body::from(bytes)
+            }
+            None => self.body,
+        };
+
+        http::Request::from_parts(self.parts, body)
+    }
+
+    /// Read the body and merge its JSON or form input with the query input.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `413 Payload Too Large` when the body is over its
+    /// [`BodyLimit`](crate::http::middleware::BodyLimit), 16 MB unless one
+    /// says otherwise, or `400 Bad Request` when it can't be read or isn't
+    /// valid for its content type.
+    pub async fn load_input(&mut self) -> Result<()> {
+        let limit = BodyLimit::of(&self.parts.extensions).max().unwrap_or(usize::MAX);
+
+        if let Some(bytes) = &self.loaded {
+            // Global middleware may have read the body under a larger limit
+            // than the route's.
+            if bytes.len() > limit {
+                return Err(Error::msg(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded"));
+            }
+            return Ok(());
+        }
+
+        let body = std::mem::take(&mut self.body);
+        let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
+            let too_large = std::iter::successors(Some(&error as &(dyn StdError + 'static)), |&error| error.source())
+                .any(|error| error.is::<LengthLimitError>());
+
+            if too_large {
+                Error::msg(StatusCode::PAYLOAD_TOO_LARGE, error.to_string())
+            } else {
+                Error::new(StatusCode::BAD_REQUEST, error)
+            }
+        })?;
+
+        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default();
+
+        let mut body = Map::new();
+
+        if content_type.starts_with("application/json") && !bytes.is_empty() {
+            match serde_json::from_slice(&bytes) {
+                Ok(Value::Object(object)) => body = object,
+                Ok(_) => {}
+                Err(error) => {
+                    return Err(Error::msg(
+                        StatusCode::BAD_REQUEST,
+                        format!("Invalid JSON body: {error}"),
+                    ));
+                }
+            }
+        } else if content_type.starts_with("application/x-www-form-urlencoded") {
+            body = input::parse_form(&String::from_utf8_lossy(&bytes));
+        }
+
+        if let Some(transforms) = Transforms::of(&self.parts.extensions) {
+            transforms.apply(&mut body);
+        }
+        self.input.extend(body);
+
+        self.loaded = Some(bytes);
+        Ok(())
+    }
+
+    /// Change input whenever it's read, for the rest of the request: the
+    /// input read so far now, and body input when it's read. Like PHP Laravel's
+    /// `TransformsRequest`, without reading the body to do it.
+    ///
+    /// ```
+    /// use laravel::http::{Middleware, Next, Request, Response};
+    /// use serde_json::Value;
+    ///
+    /// struct LowercaseEmails;
+    ///
+    /// impl Middleware for LowercaseEmails {
+    ///     async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+    ///         request.transform_input(|input| {
+    ///             if let Some(Value::String(email)) = input.get_mut("email") {
+    ///                 *email = email.to_lowercase();
+    ///             }
+    ///         });
+    ///
+    ///         Ok(next.run(request).await)
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Transforms run in the order they were added, so middleware that run
+    /// first transform first.
+    pub fn transform_input(&mut self, transform: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static) {
+        transform(&mut self.input);
+
+        self.parts
+            .extensions
+            .get_or_insert_default::<Transforms>()
+            .push(Arc::new(transform));
+    }
+
+    /// All input, to change for the rest of the request. Reads the body
+    /// first, if it hasn't been read.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Request::load_input`] does.
+    pub async fn input_mut(&mut self) -> Result<&mut Map<String, Value>> {
+        self.load_input().await?;
+        Ok(&mut self.input)
+    }
+
+    /// Add to the input, replacing values with the same top-level keys,
+    /// like PHP Laravel's `merge`. Reads the body first, if it hasn't been read.
+    ///
+    /// ```
+    /// # async fn handle(mut request: laravel::Request) -> laravel::Result<()> {
+    /// request.merge(serde_json::json!({ "source": "import" })).await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Request::load_input`] does, or with a server error when
+    /// the value doesn't serialize to a JSON object.
+    pub async fn merge(&mut self, input: impl Serialize) -> Result<()> {
+        let input = object(input)?;
+        self.input_mut().await?.extend(input);
+        Ok(())
+    }
+
+    /// Replace all input. Reads the body first, if it hasn't been read, so
+    /// it isn't read into the replaced input later.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Request::load_input`] does, or with a server error when
+    /// the value doesn't serialize to a JSON object.
+    pub async fn replace(&mut self, input: impl Serialize) -> Result<()> {
+        let input = object(input)?;
+        *self.input_mut().await? = input;
+        Ok(())
+    }
+
+    /// The request method.
+    pub fn method(&self) -> &Method {
+        &self.parts.method
+    }
+
+    /// The request method, to change before routing, as method spoofing does.
+    pub(crate) fn method_mut(&mut self) -> &mut Method {
+        &mut self.parts.method
+    }
+
+    /// The URI, as the client sent it.
+    pub fn uri(&self) -> &Uri {
+        self.parts
+            .extensions
+            .get::<OriginalUri>()
+            .map_or(&self.parts.uri, |original| &original.0)
+    }
+
+    /// The path, such as `/users/1`.
+    pub fn path(&self) -> &str {
+        self.uri().path()
+    }
+
+    /// The URL without the query string, such as `https://example.com/users`.
+    pub fn url(&self) -> String {
+        format!("{}{}", self.root(), self.path())
+    }
+
+    /// The URL with the query string.
+    pub fn full_url(&self) -> String {
+        let path_and_query = self.uri().path_and_query().map_or("/", |path| path.as_str());
+
+        format!("{}{path_and_query}", self.root())
+    }
+
+    /// The scheme and host, such as `https://example.com`.
+    pub fn root(&self) -> String {
+        root(self.headers(), self.uri())
+    }
+
+    /// Whether the path matches a pattern, where `*` is a wildcard:
+    /// `request.is("admin/*")`.
+    pub fn is(&self, pattern: &str) -> bool {
+        wildcard_match(pattern.trim_matches('/'), self.path().trim_matches('/'))
+    }
+
+    /// A request header.
+    pub fn header(&self, name: impl header::AsHeaderName) -> Option<&str> {
+        self.parts.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+
+    /// What htmx says about the request, from its `HX-*` headers.
+    pub fn htmx(&self) -> crate::htmx::Htmx {
+        crate::htmx::Htmx::from_headers(self.headers())
+    }
+
+    /// All request headers.
+    pub fn headers(&self) -> &HeaderMap {
+        &self.parts.headers
+    }
+
+    /// All request headers, to change them for the rest of the request.
+    pub fn headers_mut(&mut self) -> &mut HeaderMap {
+        &mut self.parts.headers
+    }
+
+    /// The token of a `Bearer` `Authorization` header.
+    pub fn bearer_token(&self) -> Option<&str> {
+        self.header(header::AUTHORIZATION)?.strip_prefix("Bearer ")
+    }
+
+    /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
+    /// or the peer the server is talking to.
+    pub fn ip(&self) -> Option<std::net::IpAddr> {
+        self.extension::<TrustedClient>()
+            .map(|client| client.0)
+            .or_else(|| self.extension::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip()))
+    }
+
+    /// A cookie's value, as the browser sent it. With the `web` group,
+    /// values are already decrypted. [`cookies`](crate::cookies) also sees
+    /// the cookies queued for the response.
+    pub fn cookie(&self, name: &str) -> Option<String> {
+        crate::cookie::parse(&self.parts.headers)
+            .find(|cookie| cookie.name() == name)
+            .map(|cookie| cookie.value().to_owned())
+    }
+
+    /// The application's encrypter.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the application has no valid encryption key.
+    pub fn encrypter(&self) -> Result<&Encrypter> {
+        let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
+
+        Ok(encrypter.get()?)
+    }
+
+    /// Whether this is an XMLHttpRequest (`X-Requested-With`).
+    pub fn ajax(&self) -> bool {
+        self.header("x-requested-with") == Some("XMLHttpRequest")
+    }
+
+    /// Whether the client asked for JSON in its `Accept` header.
+    pub fn wants_json(&self) -> bool {
+        self.header(header::ACCEPT)
+            .and_then(|accept| accept.split(',').next())
+            .is_some_and(|preferred| preferred.contains("/json") || preferred.contains("+json"))
+    }
+
+    /// Whether a JSON response is expected: the request is for a route in
+    /// the `api` group, the client asked for JSON, or it made an
+    /// XMLHttpRequest without preferring HTML.
+    pub fn expects_json(&self) -> bool {
+        // An improvement on PHP Laravel's `expectsJson`, which only reads headers:
+        // an API client that sends no `Accept` header, such as `curl`, still
+        // gets JSON errors, without `shouldRenderJsonWhen`.
+        if self.route().is_some_and(|route| route.group() == Some(Group::Api)) {
+            return true;
+        }
+
+        let accepts_anything = self.header(header::ACCEPT).is_none_or(|accept| accept.contains("*/*"));
+        let is_inertia = self.header("x-inertia").is_some();
+
+        self.wants_json() || (self.ajax() && !is_inertia && accepts_anything)
+    }
+
+    /// The request's [`Inertia`](crate::inertia::Inertia), on routes that
+    /// run Inertia's middleware, such as the `web` group's in the skeleton.
+    /// It's how an error renderer renders a page:
+    /// `request.inertia()?.render("Billing/CardDeclined", props)`.
+    #[cfg(feature = "inertia")]
+    pub fn inertia(&self) -> Option<crate::inertia::Inertia> {
+        self.extension::<crate::inertia::Inertia>().cloned()
+    }
+
+    /// The application's configuration.
+    pub fn config(&self) -> &Config {
+        config_of(&self.parts.extensions)
+    }
+
+    /// The application's configuration, to keep beyond the request.
+    pub(crate) fn shared_config(&self) -> Arc<Config> {
+        Arc::clone(config_of(&self.parts.extensions))
+    }
+
+    /// The request's ID, which every log line written while handling it
+    /// carries: see [`RequestId`](crate::http::RequestId).
+    pub fn id(&self) -> Option<&str> {
+        self.extension::<super::RequestId>().map(super::RequestId::as_str)
+    }
+
+    /// The matched route, once the request has been routed.
+    pub fn route(&self) -> Option<&CurrentRoute> {
+        self.extension::<CurrentRoute>()
+    }
+
+    /// Whether the matched route is handled by the given handler:
+    /// `route_is(users::show)`. To match several routes, match their paths
+    /// with [`is`](Self::is).
+    pub fn route_is<H, T>(&self, handler: H) -> bool
+    where
+        H: RouteHandler<T>,
+    {
+        self.route().is_some_and(|route| route.is(handler))
+    }
+
+    /// A parameter of the matched route, such as `user` in `/users/{user}`.
+    pub fn route_param(&self, name: &str) -> Option<&str> {
+        self.route()?.param(name)
+    }
+
+    /// A value from the request extensions, such as one added by middleware.
+    pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
+        self.parts.extensions.get()
+    }
+
+    /// The request extensions.
+    pub fn extensions_mut(&mut self) -> &mut http::Extensions {
+        &mut self.parts.extensions
+    }
+
+    /// All input: query string parameters, merged with the body's.
+    pub fn all(&self) -> &Map<String, Value> {
+        &self.input
+    }
+
+    /// An input value, by dot-notation path: `input("user.name")`.
+    pub fn input(&self, path: &str) -> Option<&Value> {
+        input::get(&self.input, path)
+    }
+
+    /// An input value as a string.
+    pub fn string(&self, path: &str) -> Option<&str> {
+        self.input(path)?.as_str()
+    }
+
+    /// An input value as an integer, parsing strings from forms.
+    pub fn integer(&self, path: &str) -> Option<i64> {
+        match self.input(path)? {
+            Value::Number(number) => number.as_i64(),
+            Value::String(string) => string.trim().parse().ok(),
+            _ => None,
+        }
+    }
+
+    /// An input value as a boolean: `true`, `1`, `"1"`, `"true"`, `"on"` and
+    /// `"yes"` are true, everything else (including missing input) is false.
+    pub fn boolean(&self, path: &str) -> bool {
+        match self.input(path) {
+            Some(Value::Bool(value)) => *value,
+            Some(Value::Number(number)) => number.as_i64() == Some(1),
+            Some(Value::String(string)) => ["1", "true", "on", "yes"]
+                .iter()
+                .any(|truthy| string.eq_ignore_ascii_case(truthy)),
+            _ => false,
+        }
+    }
+
+    /// Whether the input has a value at the path, even an empty one.
+    pub fn has(&self, path: &str) -> bool {
+        self.input(path).is_some()
+    }
+
+    /// Whether the input has a non-empty value at the path.
+    pub fn filled(&self, path: &str) -> bool {
+        match self.input(path) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(string)) => !string.trim().is_empty(),
+            Some(Value::Array(items)) => !items.is_empty(),
+            Some(_) => true,
+        }
+    }
+
+    /// Only the given top-level input keys.
+    pub fn only(&self, keys: &[&str]) -> Map<String, Value> {
+        self.input
+            .iter()
+            .filter(|(key, _)| keys.contains(&key.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// All input except the given top-level keys.
+    pub fn except(&self, keys: &[&str]) -> Map<String, Value> {
+        self.input
+            .iter()
+            .filter(|(key, _)| !keys.contains(&key.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// Whether the request's URL is [signed](crate::signed_route) by the
+    /// application, and hasn't expired: PHP Laravel's `hasValidSignature()`.
+    pub fn has_valid_signature(&self) -> bool {
+        self.validate_signature(&[]).is_ok()
+    }
+
+    pub(crate) fn validate_signature(&self, ignore: &[String]) -> std::result::Result<(), InvalidSignature> {
+        signed::verify(
+            &self.config().app,
+            &self.root(),
+            self.path(),
+            self.uri().query(),
+            ignore,
+            SystemTime::now(),
+        )
+    }
+
+    /// A query string parameter, ignoring body input.
+    pub fn query(&self, key: &str) -> Option<String> {
+        let query = self.uri().query()?;
+        input::get(&input::parse_form(query), key)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    }
+
+    /// Deserialize all input into a type.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`InvalidInput`](super::InvalidInput), a `422 Unprocessable
+    /// Content`, naming the field that doesn't match the type: a missing
+    /// `email` is "The email field is required."
+    pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
+        serde_path_to_error::deserialize(&self.input).map_err(|error| {
+            Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                super::invalid_input::from_deserialize(&error),
+            )
+        })
+    }
+}
+
+impl<S: Send + Sync> FromRequest<S> for Request {
+    type Rejection = Error;
+
+    async fn from_request(request: http::Request<Body>, _state: &S) -> Result<Self> {
+        let mut request = Self::from_http(request);
+        request.load_input().await?;
+        Ok(request)
+    }
+}
+
+/// A value as input: a JSON object, or nothing.
+fn object(value: impl Serialize) -> Result<Map<String, Value>> {
+    match serde_json::to_value(value)? {
+        Value::Object(object) => Ok(object),
+        Value::Null => Ok(Map::new()),
+        other => Err(Error::msg(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Input must be a JSON object, not `{other}`"),
+        )),
+    }
+}
+
+/// The scheme and host a request was made to, such as `https://example.com`.
+///
+/// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop;
+/// the first is the one the client used. Untrusted proxies' headers were
+/// already removed by [`TrustProxies`](crate::http::middleware::TrustProxies).
+///
+/// Malformed hosts are skipped, as Symfony's `getHost()` rejects them. A host
+/// such as `example.com:@evil.com` would otherwise pass for `example.com` in
+/// [`TrustHosts`](crate::http::middleware::TrustHosts) while every URL built
+/// from it pointed at `evil.com`.
+pub(crate) fn root(headers: &HeaderMap, uri: &Uri) -> String {
+    let forwarded = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+
+    let scheme = forwarded("x-forwarded-proto")
+        .filter(|scheme| scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        .or_else(|| uri.scheme_str())
+        .unwrap_or("http")
+        .to_ascii_lowercase();
+    let host = forwarded("x-forwarded-host")
+        .filter(|host| is_valid_host(host))
+        .or_else(|| {
+            headers
+                .get(header::HOST)
+                .and_then(|value| value.to_str().ok())
+                .filter(|host| is_valid_host(host))
+        })
+        .or_else(|| {
+            uri.authority()
+                .map(|authority| authority.as_str())
+                .filter(|host| is_valid_host(host))
+        })
+        .unwrap_or("localhost");
+
+    format!("{scheme}://{host}")
+}
+
+/// Whether a `Host` value is a name or IP address with an optional numeric
+/// port, and nothing else: no user info, path or stray punctuation.
+fn is_valid_host(value: &str) -> bool {
+    let (host, port) = match value.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((ip, port)) => {
+                if ip.parse::<std::net::Ipv6Addr>().is_err() {
+                    return false;
+                }
+                (None, port)
+            }
+            None => return false,
+        },
+        None => match value.rfind(':') {
+            Some(colon) => (Some(&value[..colon]), &value[colon..]),
+            None => (Some(value), ""),
+        },
+    };
+
+    let host_is_valid = host.is_none_or(|host| {
+        !host.is_empty()
+            && host
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+    });
+    let port_is_valid = port.is_empty()
+        || port.strip_prefix(':').is_some_and(|digits| {
+            !digits.is_empty() && digits.len() <= 5 && digits.bytes().all(|byte| byte.is_ascii_digit())
+        });
+
+    host_is_valid && port_is_valid
+}
+
+/// Match a value against a pattern where `*` matches anything.
+fn wildcard_match(pattern: &str, value: &str) -> bool {
+    let mut parts = pattern.split('*');
+    let first = parts.next().unwrap_or_default();
+
+    let Some(mut rest) = value.strip_prefix(first) else {
+        return false;
+    };
+
+    let parts: Vec<&str> = parts.collect();
+    let Some((last, middle)) = parts.split_last() else {
+        return rest.is_empty();
+    };
+
+    for part in middle {
+        match rest.find(part) {
+            Some(index) => rest = &rest[index + part.len()..],
+            None => return false,
+        }
+    }
+
+    rest.ends_with(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[rstest]
+    #[case::trailing_wildcard("users.*", "users.show")]
+    #[case::wildcard_across_segments("admin/*", "admin/users/1")]
+    #[case::leading_wildcard("*.edit", "users.edit")]
+    #[case::exact("users", "users")]
+    fn wildcard_patterns_match(#[case] pattern: &str, #[case] value: &str) {
+        assert!(wildcard_match(pattern, value));
+    }
+
+    #[rstest]
+    #[case::longer_value("users", "users.show")]
+    #[case::other_prefix("admin/*", "users")]
+    fn wildcard_patterns_reject(#[case] pattern: &str, #[case] value: &str) {
+        assert!(!wildcard_match(pattern, value));
+    }
+
+    #[rstest]
+    #[case::name("example.com", true)]
+    #[case::name_and_port("example.com:8443", true)]
+    #[case::ipv4("10.0.0.5:8000", true)]
+    #[case::ipv6("[::1]:8000", true)]
+    #[case::user_info("example.com:@evil.com", false)]
+    #[case::user_info_without_port("example.com@evil.com", false)]
+    #[case::path("example.com/evil", false)]
+    #[case::port_not_numeric("example.com:abc", false)]
+    #[case::empty_port("example.com:", false)]
+    #[case::empty("", false)]
+    #[case::bad_ipv6("[evil.com]", false)]
+    fn hosts_are_validated(#[case] host: &str, #[case] valid: bool) {
+        assert_eq!(is_valid_host(host), valid);
+    }
+
+    #[test]
+    fn the_root_skips_malformed_hosts_and_schemes() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "example.com:@evil.com".parse().unwrap());
+        headers.insert("x-forwarded-proto", "javascript".parse().unwrap());
+
+        assert_eq!(root(&headers, &Uri::from_static("/")), "http://localhost");
+    }
+
+    async fn json_request() -> Request {
+        let request = http::Request::post("/users?page=2")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"name":"Taylor","admin":true,"age":"40"}"#))
+            .unwrap();
+
+        Request::from_request(request, &()).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn reads_json_body_input() {
+        assert_eq!(json_request().await.string("name"), Some("Taylor"));
+    }
+
+    #[tokio::test]
+    async fn merges_query_input() {
+        assert_eq!(json_request().await.string("page"), Some("2"));
+    }
+
+    #[tokio::test]
+    async fn parses_integers_from_strings() {
+        assert_eq!(json_request().await.integer("age"), Some(40));
+    }
+
+    #[tokio::test]
+    async fn reads_booleans() {
+        assert!(json_request().await.boolean("admin"));
+    }
+
+    #[tokio::test]
+    async fn missing_booleans_are_false() {
+        assert!(!json_request().await.boolean("missing"));
+    }
+
+    #[tokio::test]
+    async fn query_ignores_body_input() {
+        assert_eq!(json_request().await.query("name"), None);
+    }
+
+    #[tokio::test]
+    async fn loaded_input_survives_a_round_trip() {
+        let request = Request::from_http(json_request().await.into_http());
+
+        assert_eq!(request.string("name"), Some("Taylor"));
+    }
+
+    #[tokio::test]
+    async fn parses_input_into_a_type() {
+        #[derive(Deserialize)]
+        struct User {
+            name: String,
+        }
+
+        assert_eq!(json_request().await.parse::<User>().unwrap().name, "Taylor");
+    }
+
+    #[tokio::test]
+    async fn bodies_over_the_limit_are_too_large() {
+        let request = http::Request::post("/")
+            .header("content-type", "application/json")
+            .body(Body::from(vec![b' '; BodyLimit::DEFAULT.max().unwrap() + 1]))
+            .unwrap();
+
+        let error = Request::from_request(request, &()).await.unwrap_err();
+
+        assert_eq!(error.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+
+    #[tokio::test]
+    async fn unreadable_bodies_are_bad_requests() {
+        let stream = futures_util::stream::iter([Err::<bytes::Bytes, _>(std::io::Error::other("connection reset"))]);
+        let request = http::Request::post("/").body(Body::from_stream(stream)).unwrap();
+
+        let error = Request::from_request(request, &()).await.unwrap_err();
+
+        assert_eq!(error.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// `?name=Taylor` with the JSON body `{"bio": "Hi"}`.
+    fn request_with_body() -> Request {
+        Request::from_http(
+            http::Request::post("/?name=Taylor")
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"bio":"Hi"}"#))
+                .unwrap(),
+        )
+    }
+
+    fn exclaim(input: &mut Map<String, Value>) {
+        for value in input.values_mut() {
+            if let Value::String(string) = value {
+                string.push('!');
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn transforms_apply_to_input_read_now_and_later() {
+        let mut request = request_with_body();
+        request.transform_input(exclaim);
+        assert_eq!(request.string("name"), Some("Taylor!"));
+
+        request.load_input().await.unwrap();
+        assert_eq!(request.string("bio"), Some("Hi!"));
+    }
+
+    #[tokio::test]
+    async fn transforms_apply_once_as_the_request_passes_through_middleware() {
+        let mut request = request_with_body();
+        request.transform_input(exclaim);
+
+        // The next middleware, then the handler, wrap the request again.
+        let mut request = Request::from_http(Request::from_http(request.into_http()).into_http());
+        request.load_input().await.unwrap();
+
+        assert_eq!(request.string("name"), Some("Taylor!"));
+        assert_eq!(request.string("bio"), Some("Hi!"));
+    }
+
+    #[tokio::test]
+    async fn merged_input_reaches_the_handler() {
+        let mut request = request_with_body();
+        request
+            .merge(serde_json::json!({ "name": "Abigail", "source": "import" }))
+            .await
+            .unwrap();
+
+        let request = Request::from_http(request.into_http());
+
+        assert_eq!(request.string("name"), Some("Abigail"));
+        assert_eq!(request.string("source"), Some("import"));
+        assert_eq!(request.string("bio"), Some("Hi"));
+    }
+
+    #[tokio::test]
+    async fn replaced_input_keeps_out_the_body() {
+        let mut request = request_with_body();
+        request.replace(serde_json::json!({ "only": true })).await.unwrap();
+
+        let mut request = Request::from_http(request.into_http());
+        request.load_input().await.unwrap();
+
+        assert_eq!(
+            Value::Object(request.all().clone()),
+            serde_json::json!({ "only": true })
+        );
+    }
+
+    #[tokio::test]
+    async fn merging_something_other_than_an_object_fails() {
+        let error = request_with_body().merge([1, 2]).await.unwrap_err();
+
+        assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn root_uses_the_host_header() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "example.com".parse().unwrap());
+
+        assert_eq!(root(&headers, &Uri::from_static("/")), "http://example.com");
+    }
+
+    #[test]
+    fn root_uses_the_first_forwarded_values() {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-proto", "https, http".parse().unwrap());
+        headers.insert("x-forwarded-host", "example.com, internal".parse().unwrap());
+
+        assert_eq!(root(&headers, &Uri::from_static("/")), "https://example.com");
+    }
+}

@@ -1,0 +1,308 @@
+# Middleware
+
+- [Introduction](#introduction)
+- [Defining Middleware](#defining-middleware)
+    - [Middleware and Responses](#middleware-and-responses)
+- [Registering Middleware](#registering-middleware)
+    - [Global Middleware](#global-middleware)
+    - [Assigning Middleware to Routes](#assigning-middleware-to-routes)
+    - [Middleware Groups](#middleware-groups)
+    - [Excluding Middleware](#excluding-middleware)
+    - [Ordering](#ordering)
+- [Middleware Parameters](#middleware-parameters)
+- [Tower Layers](#tower-layers)
+- [Laravel Omega's Default Middleware](#laravels-default-middleware)
+    - [Customizing the Defaults](#customizing-the-defaults)
+    - [Trusting Proxies](#trusting-proxies)
+    - [Trusting Hosts](#trusting-hosts)
+- [Limits](#limits)
+    - [Body Size](#body-size)
+    - [Timeouts](#timeouts)
+
+<a name="introduction"></a>
+## Introduction
+
+Middleware provide a convenient mechanism for inspecting and filtering HTTP requests entering your application. For example, a middleware might verify that the user of your application is authenticated, and turn them away if they aren't. Laravel Omega includes middleware for encrypted cookies, sessions and CSRF protection, among others.
+
+It's best to envision middleware as a series of "layers" HTTP requests must pass through before they hit your application. Each layer can examine the request and even reject it entirely.
+
+<a name="defining-middleware"></a>
+## Defining Middleware
+
+A middleware is a type that implements the `Middleware` trait, whose `handle` method has the same shape as a PHP Laravel middleware's:
+
+```rust
+use laravel::http::{Middleware, Next, Request, Response};
+
+pub struct EnsureTokenIsValid;
+
+impl Middleware for EnsureTokenIsValid {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        if request.string("token") != Some("my-secret-token") {
+            laravel::abort!(403);
+        }
+
+        Ok(next.run(request).await)
+    }
+}
+```
+
+As you can see, if the given `token` does not match our secret token, the middleware returns an error, which is [rendered](errors.md) as a `403` response; otherwise, the request is passed further into the application by calling `next.run(request)`.
+
+<a name="middleware-and-responses"></a>
+#### Middleware and Responses
+
+Of course, a middleware can perform tasks before or after passing the request deeper into the application. This middleware adds a header to every response, **after** the application handled the request:
+
+```rust
+impl Middleware for AddServerTiming {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let started = Instant::now();
+
+        let mut response = next.run(request).await;
+
+        let timing = format!("app;dur={}", started.elapsed().as_millis());
+        response.headers_mut().insert("server-timing", HeaderValue::try_from(timing)?);
+
+        Ok(response)
+    }
+}
+```
+
+<a name="registering-middleware"></a>
+## Registering Middleware
+
+<a name="global-middleware"></a>
+### Global Middleware
+
+If you want a middleware to run during every HTTP request to your application, append it to the global middleware in `src/app.rs`:
+
+```rust
+Application::configure()
+    .with_middleware(|middleware, _| {
+        middleware.append(EnsureTokenIsValid);
+    })
+```
+
+The `append` method adds the middleware to the end of the global middleware. To add it to the beginning instead, use `prepend`.
+
+The closure's second argument is your application's final configuration, so you may add middleware only when it's enabled:
+
+```rust
+.with_middleware(|middleware, config| {
+    if config.app.debug {
+        middleware.append(Debugbar);
+    }
+})
+```
+
+<a name="assigning-middleware-to-routes"></a>
+### Assigning Middleware to Routes
+
+To assign middleware to specific routes, call `middleware` on the route, or on a [route group](routing.md#route-groups):
+
+```rust
+route.get("/profile", profile::show).middleware(Authenticate);
+
+route.middleware(Authenticate).group(|route| {
+    route.get("/settings", settings::show);
+});
+```
+
+To assign several middleware at once, pass a tuple:
+
+```rust
+route.get("/admin", admin::dashboard).middleware((Authenticate, EnsureAdmin));
+```
+
+<a name="middleware-groups"></a>
+### Middleware Groups
+
+Sometimes you may want to group several middleware under a single value to make them easier to assign. In Laravel Omega, groups are just values, so build one wherever you like and attach it anywhere middleware go:
+
+```rust
+use laravel::http::MiddlewareGroup;
+
+pub fn admin() -> MiddlewareGroup {
+    MiddlewareGroup::new().with(Authenticate).with(EnsureAdmin)
+}
+
+route.prefix("/admin").middleware(admin()).group(|route| {
+    // ...
+});
+```
+
+Laravel Omega also has two groups of its own, `web` and `api`, which the routes of your web and API route files run. You may add to them in `src/app.rs`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.web(|web| {
+        web.append(inertia::middleware(HandleInertiaRequests));
+    });
+
+    middleware.api(|api| {
+        api.prepend(EnsureTokenIsValid);
+    });
+})
+```
+
+<a name="excluding-middleware"></a>
+### Excluding Middleware
+
+When assigning middleware to a group of routes, you may occasionally need to prevent a middleware from being applied to an individual route within the group. Use `without_middleware`, which works for middleware from the `web` and `api` groups, too:
+
+```rust
+use laravel::http::middleware::PreventRequestForgery;
+
+route
+    .post("/webhooks/stripe", webhooks::stripe)
+    .without_middleware::<PreventRequestForgery>();
+```
+
+<a name="ordering"></a>
+### Ordering
+
+Global middleware run first, then the route file's group (`web` or `api`), then the route's own middleware, in the order they were added. On the way back out, they see the response in reverse order.
+
+Global middleware run before the request is routed, so they may change what's routed, such as [spoofing](routing.md#form-method-spoofing) a form's method, and they run for requests that match no route, too.
+
+<a name="middleware-parameters"></a>
+## Middleware Parameters
+
+In PHP Laravel, middleware receive parameters as strings, such as `throttle:60,1`. In Laravel Omega, a middleware is a value, so its parameters are simply fields, and the compiler checks them:
+
+```rust
+pub struct EnsureUserHasRole {
+    role: Role,
+}
+
+impl EnsureUserHasRole {
+    pub fn new(role: Role) -> Self {
+        Self { role }
+    }
+}
+
+impl Middleware for EnsureUserHasRole {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        laravel::abort_unless(current_user(&request).has_role(self.role), 403)?;
+
+        Ok(next.run(request).await)
+    }
+}
+
+route.put("/posts/{post}", posts::update).middleware(EnsureUserHasRole::new(Role::Editor));
+```
+
+<a name="tower-layers"></a>
+## Tower Layers
+
+Laravel Omega is built on Axum, so the whole Tower ecosystem is available to you. Any Tower layer is middleware when wrapped with `layer`:
+
+```rust
+use laravel::http::layer;
+use tower_http::compression::CompressionLayer;
+
+middleware.append(layer(CompressionLayer::new()));
+```
+
+A wrapped layer is still known by its own type, so `middleware.remove::<CompressionLayer>()` removes it.
+
+<a name="laravels-default-middleware"></a>
+## Laravel Omega's Default Middleware
+
+Like PHP Laravel, Laravel Omega comes with middleware that most applications want:
+
+| Middleware | Where | What it does |
+| --- | --- | --- |
+| `TrustProxies` | First of all | Removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](#trusting-proxies). |
+| `TrustHosts` | Global | Rejects requests for hosts your application isn't served at. See [Trusting Hosts](#trusting-hosts). |
+| `HandleCors` | Global | Answers cross-origin requests to your API. See [CORS](routing.md#cors). |
+| `SpoofMethods` | Global | Lets HTML forms send `PUT`, `PATCH` and `DELETE`. See [Form Method Spoofing](routing.md#form-method-spoofing). |
+| `TrimStrings` | Global | Trims whitespace from string input, except passwords. |
+| `ConvertEmptyStringsToNull` | Global | Turns empty string input into `null`. |
+| `HandleHtmx` | `web` | Turns redirects into `HX-Redirect` after [htmx](htmx.md) requests, and adds the `Vary` header for the htmx headers a handler read. |
+| `EncryptCookies` | `web` | Encrypts the cookies you set, and decrypts them when they come back. See [Cookies](cookies.md). |
+| `StartSession` | `web` | Loads the [session](session.md) before the request, and saves it after. |
+| `PreventRequestForgery` | `web` | Rejects cross-site requests that change state. See [CSRF Protection](csrf.md). |
+
+`TrimStrings` and `ConvertEmptyStringsToNull` are ordinary input middleware, built on [`transform_input`](requests.md#transforming-input), so you can write your own just the same way.
+
+<a name="customizing-the-defaults"></a>
+### Customizing the Defaults
+
+You may replace a default middleware with one configured differently, or remove it entirely. Both look through the global middleware and the `web` and `api` groups, and a replacement keeps its position:
+
+```rust
+use laravel::http::middleware::{ConvertEmptyStringsToNull, PreventRequestForgery, TrimStrings};
+
+.with_middleware(|middleware, _| {
+    middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));
+    middleware.replace(TrimStrings::except(["password", "secret"]));
+    middleware.remove::<ConvertEmptyStringsToNull>();
+})
+```
+
+Your `with_middleware` runs after every [service provider](providers.md) has added its middleware, so it can remove what a package added, too.
+
+<a name="trusting-proxies"></a>
+### Trusting Proxies
+
+When your application runs behind a load balancer that terminates TLS, the load balancer tells your application about the original request through `X-Forwarded-*` headers. Since any client can send those headers, Laravel Omega ignores them unless the request came through a proxy you trust:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_proxies(["10.0.0.0/8"]);
+})
+```
+
+Proxies may be IP addresses or networks. If you don't know your load balancer's address, as with some cloud providers, you may trust every proxy with `"*"`.
+
+<a name="trusting-hosts"></a>
+### Trusting Hosts
+
+Laravel Omega builds absolute URLs, such as the links in a password reset email, from the host a request was made to. If your application answered requests for any host, someone could send it a request with a forged `Host` header, and have those links point at their own site.
+
+So in production, Laravel Omega only answers requests for the host in your `APP_URL`, and its subdomains. Other hosts get a `400 Bad Request`. In the `local` and `testing` environments, hosts aren't checked, so you can reach your application however is convenient.
+
+If your application is served at other hosts too, list them, where `*.example.com` means every subdomain of `example.com`:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware.trust_hosts(["example.com", "*.example.com", "example.org"]);
+})
+```
+
+<a name="limits"></a>
+## Limits
+
+Every route has two limits: how large a request's body may be, and how long handling it may take. Each is a middleware value you may set anywhere middleware go (on every request, a group, or a single route), and the one closest to the route wins.
+
+<a name="body-size"></a>
+### Body Size
+
+Request bodies may be up to 16 MB. A larger body is rejected with a `413 Payload Too Large`, whether it's read as [input](requests.md#input) or by an extractor such as `Json`. To allow larger bodies, such as uploads, set a `BodyLimit`:
+
+```rust
+use laravel::http::middleware::BodyLimit;
+
+route.post("/videos", videos::store).middleware(BodyLimit::megabytes(500));
+```
+
+`BodyLimit::bytes(..)` takes an exact size, and `BodyLimit::none()` removes the limit, for a route that streams a body itself. To change the limit for every route, append one to the global middleware.
+
+A route's limit applies to everything that reads its body, including its group's middleware, such as `PreventRequestForgery` reading a form's `_token`. The global middleware run before the request is routed, so they can't know it: `SpoofMethods` leaves a form body over the global limit unread, for the route to read under its own.
+
+<a name="timeouts"></a>
+### Timeouts
+
+Handling a request may take up to 30 seconds. A slower request is a `503 Service Unavailable`, and is reported as a `TimedOut` failure, so slow routes show up in your logs. To give a route more time, set a `Timeout`:
+
+```rust
+use std::time::Duration;
+
+use laravel::http::middleware::Timeout;
+
+route.get("/reports/export", reports::export).middleware(Timeout::after(Duration::from_secs(120)));
+```
+
+`Timeout::none()` removes the limit, for a long poll. The timeout covers your handler until it returns its response, so a [streamed response](responses.md#streamed-responses) keeps streaming after that.

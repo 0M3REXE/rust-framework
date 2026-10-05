@@ -1,0 +1,338 @@
+# htmx
+
+- [Introduction](#introduction)
+- [Installation](#installation)
+- [Reading htmx Requests](#reading-htmx-requests)
+- [Fragments](#fragments)
+- [Redirects](#redirects)
+- [Response Headers](#response-headers)
+    - [Triggering Events](#triggering-events)
+- [Out-of-Band Swaps](#out-of-band-swaps)
+- [Validation](#validation)
+- [Errors](#errors)
+- [Server-Sent Events](#server-sent-events)
+- [CSRF Protection](#csrf-protection)
+- [Caching](#caching)
+- [Testing](#testing)
+
+<a name="introduction"></a>
+## Introduction
+
+[htmx](https://htmx.org) gives HTML the power to make requests and swap the responses into the page, so a server-rendered application feels dynamic without a JavaScript framework. A button with `hx-post="/tasks"` sends a request, and htmx swaps the HTML that comes back into the page.
+
+Laravel Omega's [views](views.md) are built for it. A view renders a whole page, or just one of its blocks for htmx to swap in, and `laravel::htmx` covers the rest: what htmx says about a request, the headers that steer it, out-of-band swaps, form errors, and the details htmx needs from a server, such as how redirects and caching behave.
+
+<a name="installation"></a>
+## Installation
+
+Add htmx to your pages, from your bundle (`npm install htmx.org`) or a CDN, and configure it for Laravel Omega with `htmx_config()` in your layout's `<head>`:
+
+```html
+<head>
+    {{ htmx_config() }}
+    <script src="https://unpkg.com/htmx.org@2"></script>
+</head>
+```
+
+`htmx_config()` renders htmx's `<meta name="htmx-config">` tag, and a small script, setting htmx up to:
+
+- swap in `422 Unprocessable Content` responses, so a form re-rendered with its [errors](#validation) replaces the form;
+- show [error pages](#errors) in a dialog over the page, or, after a boosted link, as the page;
+- request whole pages to restore its history, rather than fragments.
+
+<a name="reading-htmx-requests"></a>
+## Reading htmx Requests
+
+htmx describes each of its requests in `HX-*` headers. Take `Htmx` as a handler argument to read them, or call `request.htmx()`:
+
+```rust
+use laravel::htmx::Htmx;
+
+pub async fn search(htmx: Htmx) -> View {
+    if htmx.is_partial() {
+        // ...
+    }
+}
+```
+
+| Method | |
+| --- | --- |
+| `is_request()` | Whether htmx made the request (`HX-Request`). |
+| `is_partial()` | Whether htmx made it and wants part of a page: neither a boosted link or form, nor a history restore, which want the whole page. Usually the question you're asking. |
+| `is_boosted()` | Whether a boosted link or form made it (`HX-Boosted`). |
+| `is_history_restore()` | Whether htmx is restoring a page missing from its history cache. |
+| `target()` | The `id` of the element the response will be swapped into (`HX-Target`). |
+| `trigger()`, `trigger_name()` | The `id` and `name` of the element that made the request. |
+| `current_url()` | The browser's URL (`HX-Current-URL`). |
+| `prompt()` | The answer to an `hx-prompt`. |
+
+To handle htmx's requests only, take `Option<Htmx>`, which is `None` for any other request.
+
+<a name="fragments"></a>
+## Fragments
+
+The same URL usually serves both the whole page, for a visit, and part of it, for htmx. Name the part with a `{% block %}`, and render just that block for htmx's requests with `fragment_if`:
+
+```html
+<!-- resources/views/users/index.html -->
+
+{% extends "layouts.app" %}
+
+{% block content %}
+    <input type="search" name="q" hx-get="/users" hx-target="#results" hx-trigger="input changed delay:300ms">
+
+    <ul id="results">
+        {% block results %}
+            {% for user in users %}
+                <li>{{ user.name }}</li>
+            {% endfor %}
+        {% endblock %}
+    </ul>
+{% endblock %}
+```
+
+```rust
+pub async fn index(htmx: Htmx, request: Request, users: Inject<Users>) -> View {
+    let users = users.search(request.query("q").unwrap_or_default()).await;
+
+    view("users.index", data! { users }).fragment_if(htmx.is_partial(), "results")
+}
+```
+
+A page whose requests target different parts can choose by `htmx.target()`, such as `fragment_if(htmx.target() == Some("results"), "results")`. A view may also render one block unconditionally, with `fragment("results")`.
+
+<a name="redirects"></a>
+## Redirects
+
+The browser follows a redirect before htmx sees it, so after an `hx-post`, htmx would swap the next page into the element that made the request. Laravel Omega's `HandleHtmx` middleware, in the `web` group, turns any redirect after an htmx request into htmx's `HX-Redirect` instead, and the browser navigates to it, as it would after a form. So redirects work as they always do:
+
+```rust
+pub async fn store(request: Request) -> laravel::Result<Redirect> {
+    // ...
+    Ok(Redirect::route(tasks::index, ())?.with("status", "Task created!"))
+}
+```
+
+Boosted links and forms, and history restores, follow redirects themselves, since they swap whole pages.
+
+To navigate like a boosted link instead, without a full page load, respond with `HxLocation`:
+
+```rust
+use laravel::htmx::HxLocation;
+
+(HxLocation::to("/tasks").target("#main"), "")
+```
+
+<a name="response-headers"></a>
+## Response Headers
+
+htmx's response headers steer what it does with a response. Each is a value that goes with any response, in a tuple:
+
+```rust
+use laravel::htmx::{HxRetarget, HxReswap};
+
+(HxRetarget::to("#errors"), HxReswap::to("outerHTML"), view("tasks.errors", data! { errors }))
+```
+
+| Value | Header | |
+| --- | --- | --- |
+| `HxRedirect::to(url)` | `HX-Redirect` | Navigates to the URL, with a full page load. |
+| `HxLocation::to(path)` | `HX-Location` | Navigates like a boosted link, without one. Takes a `target`, `swap`, `select` and `values`. |
+| `HxRefresh` | `HX-Refresh` | Reloads the page. |
+| `HxPushUrl::to(url)`, `HxPushUrl::prevent()` | `HX-Push-Url` | Pushes a URL onto the history, or doesn't. |
+| `HxReplaceUrl::to(url)`, `HxReplaceUrl::prevent()` | `HX-Replace-Url` | Replaces the browser's URL, or doesn't. |
+| `HxRetarget::to(selector)` | `HX-Retarget` | Swaps into another element. |
+| `HxReswap::to(swap)` | `HX-Reswap` | Swaps another way, such as `outerHTML` or `none`. |
+| `HxReselect::to(selector)` | `HX-Reselect` | Swaps in another part of the response. |
+| `HxTrigger::event(name)` | `HX-Trigger` | Triggers events in the browser. |
+
+<a name="triggering-events"></a>
+### Triggering Events
+
+`HxTrigger` triggers one or more events in the browser, with details any `Serialize` value can carry, which an `hx-trigger` or a script can listen for:
+
+```rust
+use laravel::htmx::HxTrigger;
+
+(HxTrigger::event("task-created").and_with("toast", "Task created!"), view("tasks.row", data! { task }))
+```
+
+```html
+<div hx-get="/tasks/count" hx-trigger="task-created from:body"></div>
+```
+
+By default, the events are triggered as the response arrives. `after_swap()` and `after_settle()` trigger them after the swap, or after it settles.
+
+htmx reads headers as Latin-1, so Laravel Omega escapes what it sends beyond ASCII, and details such as `"Tâche ajoutée"` arrive intact. A detail that can't be serialized fails the response, as view data does.
+
+<a name="out-of-band-swaps"></a>
+## Out-of-Band Swaps
+
+A response may update more than the element that asked, such as a counter beside a list, with htmx's out-of-band swaps. Add the other content to a view with `with_oob`, by the CSS selector of the element whose contents it replaces:
+
+```rust
+pub async fn store(request: Request, tasks: Inject<Tasks>) -> laravel::Result<View> {
+    let task = tasks.create(request.string("title").unwrap_or_default()).await?;
+    let count = tasks.count().await;
+
+    Ok(view("tasks.index", data! { tasks => [task] })
+        .fragment("list")
+        .with_oob("#task-count", view("tasks.index", data! { count }).fragment("count")))
+}
+```
+
+The content may be a view, such as another block, or `Html`. The target may also start with one of htmx's swap styles, such as `beforeend:#log` to add to the end of an element rather than replace what's in it.
+
+Each piece is wrapped in a `<div>`, which htmx removes as it swaps. Table rows can't be wrapped in a `<div>`: give them an `hx-swap-oob` of their own, in a `<template>`, as [htmx explains](https://htmx.org/attributes/hx-swap-oob/).
+
+<a name="validation"></a>
+## Validation
+
+With htmx, a form that fails validation is rendered again, with its errors, and swapped in where it was: the [recommended](https://htmx.org/docs/#response-handling) way. Answer with a `422 Unprocessable Content` and the form's block, given its errors with `with_errors`:
+
+```rust
+use laravel::http::{InvalidInput, StatusCode};
+
+pub async fn store(request: Request) -> (StatusCode, View) {
+    let email = request.string("email").unwrap_or_default().to_owned();
+
+    if !email.contains('@') {
+        let errors = InvalidInput::new().with("email", "The email must be an email address.");
+
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            view("signup", data! { email }).with_errors(&errors).fragment("form"),
+        );
+    }
+
+    // ...
+}
+```
+
+```html
+{% block form %}
+    <form hx-post="/signup" hx-swap="outerHTML">
+        <input name="email" value="{{ email }}">
+        {% if errors.email %}<p class="error">{{ errors.email[0] }}</p>{% endif %}
+        <button>Sign up</button>
+    </form>
+{% endblock %}
+```
+
+htmx doesn't swap error responses by default. [`htmx_config()`](#installation) tells it to swap `422`s, which is what lets the form show its errors. Every view has an `errors`, empty unless it's given one, so the template needs no guard for a form shown without any.
+
+<a name="errors"></a>
+## Errors
+
+htmx ignores error responses by default, so a request that fails seems to do nothing. [`htmx_config()`](#installation) shows them instead, as [Inertia](inertia.md) shows its own, depending on what made the request:
+
+- **A boosted link or form** is a visit, so its error page replaces the page, at its URL: a link to a missing page shows the `404` page, and the back button returns from it.
+- **Anything else**, such as a button with `hx-post`, leaves the page where it is, so the error page opens over it, in a dialog that Escape or a click outside closes. Swapping it into the page would look like a new page without being one, and the back button would skip past it.
+
+In [debug mode](errors.md#debug-mode), the error page is the debug page, so you see what went wrong, wherever on the page the request came from. Otherwise, it's the plain one, such as `403 | Forbidden`.
+
+To handle errors yourself, such as with a toast, listen for the `laravel:error` event, and cancel it, so the dialog doesn't open:
+
+```js
+document.addEventListener("laravel:error", (event) => {
+    if (event.detail.status === 403 && !event.detail.boosted) {
+        event.preventDefault();
+        toast("You're not allowed to do that.");
+    }
+});
+```
+
+Its `detail` has the response's `status` and HTML (`response`), whether the request was `boosted`, the `path` it was made to, the element that made it (`elt`) and the `xhr`. htmx's own `htmx:responseError` event still follows, for logging. `422`s aren't errors to either: they're [swapped in](#validation).
+
+An application that also renders [Inertia](inertia.md) pages, with an Inertia error page, still answers htmx's requests with Laravel Omega's own error pages: htmx shows HTML, and an Inertia page is rendered by JavaScript, so it would show nothing.
+
+<a name="server-sent-events"></a>
+## Server-Sent Events
+
+htmx's [SSE extension](https://htmx.org/extensions/sse/) keeps a page connected to an [event stream](responses.md#event-streams), and swaps each event's HTML into the page as it arrives, such as a task someone else just added. Add the extension beside htmx, connect an element to a stream, and name the events it swaps in:
+
+```html
+<script src="https://unpkg.com/htmx-ext-sse@2"></script>
+
+<div hx-ext="sse" sse-connect="/tasks/stream">
+    <ul sse-swap="task-added" hx-swap="beforeend"></ul>
+</div>
+```
+
+The stream sends each event's HTML from a view's block, like any fragment:
+
+```rust
+use laravel::http::sse::{Event, EventStream};
+use laravel::stream::StreamExt;
+
+pub async fn stream(tasks: Inject<Tasks>) -> EventStream {
+    EventStream::new(tasks.added().map(|task| {
+        Event::new("task-added", view("tasks.index", data! { task }).fragment("row"))
+    }))
+}
+```
+
+When the swap needs more than an event carries, an event may make an element send a request of its own instead, with `hx-trigger="sse:task-added"`.
+
+Browsers reconnect to a stream that ends, so one that finishes, such as an import's progress, should end with an event the page closes the stream on, with `sse-close`:
+
+```html
+<div hx-ext="sse" sse-connect="/imports/1/progress" sse-swap="progress" sse-close="done"></div>
+```
+
+```rust
+use laravel::stream;
+
+EventStream::new(progress.chain(stream::iter([Event::new("done", "")])))
+```
+
+When the server stops, for a deploy, its streams end, and the extension reconnects to the new one.
+
+Each page holds its stream's connection open. Over HTTP/1.1, browsers allow only about six connections to a site, so a user with several tabs open can run out, and the tabs stop loading. Over HTTP/2, which a TLS proxy in front of your application usually speaks to browsers, they share one connection.
+
+<a name="csrf-protection"></a>
+## CSRF Protection
+
+htmx's requests come from your own pages, so browsers mark them as `Sec-Fetch-Site: same-origin`, and Laravel Omega's [CSRF protection](csrf.md) lets them through. For browsers that don't, over plain HTTP, send the session's token with every request from the page:
+
+```html
+<body hx-headers='{"X-CSRF-TOKEN": "{{ csrf_token() }}"}'>
+```
+
+<a name="caching"></a>
+## Caching
+
+A URL that answers htmx with a fragment and a visit with the page is two responses, so caches, and the browser's history, must keep them apart, or a fragment shows up as a whole page. Responses say so with the `Vary` header, and Laravel Omega's `HandleHtmx` middleware adds it for you: reading `Htmx` notes which htmx headers the response depends on, such as `HX-Request` for `is_partial()`, and those are what it varies on.
+
+<a name="testing"></a>
+## Testing
+
+In [HTTP tests](testing.md), send requests as htmx does, and assert on what htmx is told:
+
+```rust
+app.get("/users?q=tay")
+    .htmx_target("results")
+    .await
+    .assert_fragment_is("results")
+    .assert_see("Taylor");
+
+app.post("/tasks")
+    .htmx()
+    .form(&[("title", "Write docs")])
+    .await
+    .assert_hx_redirect("/tasks");
+```
+
+| Request | |
+| --- | --- |
+| `htmx()` | Sends `HX-Request`, as htmx does. |
+| `htmx_target(id)` | Also sends `HX-Target`. |
+| `htmx_trigger(id)` | Also sends `HX-Trigger`. |
+| `htmx_boosted()` | Sends the request as a boosted link or form does. |
+
+| Assertion | |
+| --- | --- |
+| `assert_fragment_is(block)` | That the view rendered only the block. |
+| `assert_hx_redirect(url)` | That htmx is told to navigate, with `HX-Redirect`. |
+| `assert_hx_location(path)` | That htmx is told to load the path, with `HX-Location`. |
+| `assert_hx_trigger(event)` | That htmx is told to trigger the event. |

@@ -1,0 +1,79 @@
+//! # Laravel Omega
+//!
+//! A full-stack Rust web framework, inspired by PHP Laravel.
+//!
+//! ```no_run
+//! use laravel::prelude::*;
+//!
+//! async fn home() -> &'static str {
+//!     "Welcome to Laravel Omega"
+//! }
+//!
+//! async fn store(request: Request) -> laravel::Result<Redirect> {
+//!     let name = request.string("name").or_abort(422)?;
+//!     // ...
+//!     Redirect::route(home, ())
+//! }
+//!
+//! fn web(route: &mut Router) {
+//!     route.get("/", home);
+//!     route.post("/users", store);
+//! }
+//!
+//! fn main() {
+//!     Application::configure()
+//!         .with_routing(|routing, _| {
+//!             routing.web(web);
+//!         })
+//!         .create()
+//!         .run();
+//! }
+//! ```
+//!
+//! Laravel Omega is built on [Axum](https://docs.rs/axum), the way PHP Laravel is built
+//! on Symfony's HTTP components: handlers are Axum handlers, any Axum
+//! extractor or tower layer works, and [`axum`] is re-exported for when an
+//! application needs to reach underneath.
+
+#![warn(missing_docs)]
+
+pub mod config;
+pub mod container;
+pub mod context;
+pub mod cookie;
+pub mod crypt;
+pub mod embed;
+mod error;
+pub mod exceptions;
+pub mod foundation;
+mod html;
+pub mod htmx;
+pub mod http;
+#[cfg(feature = "inertia")]
+pub mod inertia;
+pub mod prelude;
+pub mod routing;
+pub mod session;
+pub mod stream;
+pub mod testing;
+mod type_map;
+pub mod view;
+
+pub use axum;
+/// Embed a directory's files in the binary, relative to the crate's
+/// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
+pub use laravel_omega_macros::embed;
+
+pub use crate::config::Config;
+pub use crate::container::service;
+pub use crate::context::{once, once_for};
+pub use crate::cookie::cookies;
+pub use crate::error::{Error, HttpError, OrAbort, Result, abort, abort_if, abort_unless, abort_with};
+pub use crate::foundation::Application;
+pub use crate::http::{IntoResponse, Redirect, Request, Response};
+pub use crate::routing::{route, signed_route, temporary_signed_route, url, vendor_asset};
+pub use crate::session::{csrf_field, csrf_token};
+pub use crate::view::view;
+
+/// The framework version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

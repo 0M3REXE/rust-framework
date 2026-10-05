@@ -1,0 +1,299 @@
+//! htmx: reading its requests, fragments, redirects, `Vary`, its response
+//! headers, out-of-band swaps and form errors.
+
+#![cfg(feature = "minijinja")]
+
+use std::path::PathBuf;
+
+use laravel::config::Env;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::htmx::{Htmx, HxLocation, HxPushUrl, HxRefresh, HxReswap, HxRetarget, HxTrigger};
+use laravel::http::{InvalidInput, StatusCode};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::view::{Html, View, data, view};
+use laravel::{Application, Redirect};
+
+const TASKS: &str = r#"<h1>Tasks</h1><ul id="list">{% block list %}{% for task in tasks %}<li>{{ task }}</li>{% endfor %}{% endblock %}</ul><span id="count">{% block count %}{{ tasks|length }}{% endblock %}</span>"#;
+
+const FORM: &str = r#"{% block form %}<form><input name="email" value="{{ email }}">{% if errors.email %}<p class="error">{{ errors.email[0] }}</p>{% endif %}</form>{% endblock %}"#;
+
+fn root(debug: bool) -> PathBuf {
+    let root = std::env::temp_dir().join(format!("laravel-htmx-{debug}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    for (path, contents) in [
+        ("resources/views/tasks.html", TASKS),
+        ("resources/views/form.html", FORM),
+        ("resources/views/head.html", "{{ htmx_config() }}"),
+    ] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+    root
+}
+
+fn tasks() -> Vec<&'static str> {
+    vec!["Write docs", "Ship it"]
+}
+
+async fn index(htmx: Htmx) -> View {
+    view("tasks", data! { tasks => tasks() }).fragment_if(htmx.is_partial(), "list")
+}
+
+async fn store() -> View {
+    view("tasks", data! { tasks => tasks() })
+        .fragment("list")
+        .with_oob("#count", view("tasks", data! { tasks => tasks() }).fragment("count"))
+        .with_oob("beforeend:#log", Html::raw("<li>Added</li>"))
+}
+
+async fn signup(request: laravel::Request) -> (StatusCode, View) {
+    let email = request.string("email").unwrap_or_default().to_owned();
+    if email.contains('@') {
+        return (StatusCode::OK, view("form", data! { email }).fragment("form"));
+    }
+
+    let errors = InvalidInput::new().with("email", "The email must be an email address.");
+    (
+        StatusCode::UNPROCESSABLE_ENTITY,
+        view("form", data! { email }).with_errors(&errors).fragment("form"),
+    )
+}
+
+fn app(debug: bool) -> Application {
+    let root = root(debug);
+    Application::configure()
+        .with_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_DEBUG", if debug { "true" } else { "false" }),
+        ]))
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/tasks", index);
+                route.get("/tasks/store", store);
+                route.get("/signup", signup);
+                route.get("/plain", || async { view("tasks", data! { tasks => tasks() }) });
+                route.get("/saved", || async { Redirect::to("/tasks") });
+                route.get("/head", || async { view("head", ()) });
+                route.get("/headers", || async {
+                    (
+                        HxTrigger::event("saved").and_with("toast", "Saved!"),
+                        HxRetarget::to("#main"),
+                        HxReswap::to("outerHTML"),
+                        HxPushUrl::prevent(),
+                        "ok",
+                    )
+                });
+                route.get("/location", || async { (HxLocation::to("/tasks"), "") });
+                route.get("/location-options", || async {
+                    (HxLocation::to("/tasks").target("#main").swap("outerHTML"), "")
+                });
+                route.get("/refresh", || async {
+                    (HxRefresh, HxTrigger::event("done").after_settle(), "")
+                });
+                route.get("/accents", || async {
+                    (
+                        HxTrigger::with("toast", "Tâche ajoutée — 🚀"),
+                        HxPushUrl::to("/tâches"),
+                        "",
+                    )
+                });
+                route.get("/accented-redirect", || async { Redirect::to("/tâches") });
+                route.get("/unserializable", || async {
+                    let detail = std::collections::HashMap::from([((1, 2), "a map with keys JSON can't have")]);
+                    (HxTrigger::with("toast", detail), "")
+                });
+                route.get("/selectors", || async {
+                    view("tasks", data! { tasks => tasks() })
+                        .fragment("list")
+                        .with_oob("#list li:first-child", Html::raw("First"))
+                });
+            });
+        })
+        .create()
+}
+
+fn vary(response: &laravel::testing::TestResponse) -> Vec<String> {
+    response
+        .headers()
+        .get_all("vary")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn htmx_requests_get_fragments_and_everything_else_the_page() {
+    let app = app(false);
+
+    app.get("/tasks")
+        .await
+        .assert_ok()
+        .assert_view_is("tasks")
+        .assert_see("<h1>Tasks</h1>");
+    app.get("/tasks")
+        .htmx_target("list")
+        .await
+        .assert_fragment_is("list")
+        .assert_dont_see("<h1>")
+        .assert_see("<li>Write docs</li>");
+    app.get("/tasks").htmx_boosted().await.assert_see("<h1>Tasks</h1>");
+    app.get("/tasks")
+        .htmx()
+        .header("hx-history-restore-request", "true")
+        .await
+        .assert_see("<h1>Tasks</h1>");
+}
+
+#[tokio::test]
+async fn responses_vary_on_the_htmx_headers_they_read() {
+    let app = app(false);
+
+    assert_eq!(
+        vary(&app.get("/tasks").await),
+        ["HX-Request", "HX-Boosted", "HX-History-Restore-Request"]
+    );
+    assert!(vary(&app.get("/plain").htmx().await).is_empty());
+}
+
+#[tokio::test]
+async fn redirects_after_htmx_requests_navigate_the_browser() {
+    let app = app(false);
+
+    let response = app.get("/saved").htmx().await;
+    response
+        .assert_ok()
+        .assert_hx_redirect("/tasks")
+        .assert_header_missing("location");
+
+    app.get("/saved")
+        .htmx_boosted()
+        .await
+        .assert_status(302)
+        .assert_header("location", "/tasks");
+    let response = app.get("/saved").await;
+    response.assert_status(302);
+    assert!(vary(&response).contains(&"HX-Request".to_owned()));
+}
+
+#[tokio::test]
+async fn response_headers_steer_htmx() {
+    let app = app(false);
+
+    app.get("/headers")
+        .await
+        .assert_header("hx-trigger", r#"{"saved":null,"toast":"Saved!"}"#)
+        .assert_hx_trigger("toast")
+        .assert_header("hx-retarget", "#main")
+        .assert_header("hx-reswap", "outerHTML")
+        .assert_header("hx-push-url", "false");
+    app.get("/location")
+        .await
+        .assert_header("hx-location", "/tasks")
+        .assert_hx_location("/tasks");
+    app.get("/location-options")
+        .await
+        .assert_header(
+            "hx-location",
+            r##"{"target":"#main","swap":"outerHTML","path":"/tasks"}"##,
+        )
+        .assert_hx_location("/tasks");
+    app.get("/refresh")
+        .await
+        .assert_header("hx-refresh", "true")
+        .assert_header("hx-trigger-after-settle", "done")
+        .assert_hx_trigger("done");
+}
+
+#[tokio::test]
+async fn text_beyond_ascii_reaches_htmx_intact() {
+    let app = app(false);
+
+    // htmx reads headers as Latin-1, so JSON is escaped and URLs encoded.
+    app.get("/accents")
+        .await
+        .assert_header(
+            "hx-trigger",
+            r#"{"toast":"T\u00e2che ajout\u00e9e \u2014 \ud83d\ude80"}"#,
+        )
+        .assert_header("hx-push-url", "/t%C3%A2ches");
+    app.get("/accented-redirect")
+        .htmx()
+        .await
+        .assert_hx_redirect("/t%C3%A2ches");
+}
+
+#[tokio::test]
+async fn header_values_that_cant_be_serialized_fail_the_response() {
+    app(false)
+        .get("/unserializable")
+        .await
+        .assert_status(500)
+        .assert_header_missing("hx-trigger");
+}
+
+#[tokio::test]
+async fn out_of_band_content_follows_the_fragment() {
+    let html = app(false).get("/tasks/store").htmx().await.assert_ok().text();
+
+    assert_eq!(
+        html,
+        concat!(
+            "<li>Write docs</li><li>Ship it</li>",
+            r##"<div hx-swap-oob="innerHTML:#count">2</div>"##,
+            r##"<div hx-swap-oob="beforeend:#log"><li>Added</li></div>"##,
+        )
+    );
+}
+
+#[tokio::test]
+async fn out_of_band_targets_may_be_selectors_with_colons() {
+    app(false)
+        .get("/selectors")
+        .await
+        .assert_see(r#"<div hx-swap-oob="innerHTML:#list li:first-child">First</div>"#);
+}
+
+#[tokio::test]
+async fn invalid_forms_are_rendered_with_their_errors() {
+    let app = app(false);
+
+    app.get("/signup?email=taylor")
+        .htmx()
+        .await
+        .assert_status(422)
+        .assert_see(r#"value="taylor""#)
+        .assert_see(r#"<p class="error">The email must be an email address.</p>"#);
+    // Every view has an `errors`, so checking a field's needs no guard.
+    app.get("/signup?email=taylor@example.com")
+        .htmx()
+        .await
+        .assert_ok()
+        .assert_dont_see("error");
+}
+
+#[tokio::test]
+async fn htmx_is_configured_to_swap_invalid_forms_and_show_error_pages() {
+    let production = app(false).get("/head").await.text();
+    let debug = app(true).get("/head").await.text();
+
+    assert!(
+        production.starts_with(r#"<meta name="htmx-config" content="{&quot;historyRestoreAsHxRequest&quot;:false"#),
+        "{production}"
+    );
+    assert!(
+        production.contains("{&quot;code&quot;:&quot;422&quot;,&quot;swap&quot;:true}"),
+        "{production}"
+    );
+    assert!(
+        production.contains("{&quot;code&quot;:&quot;[45]..&quot;,&quot;swap&quot;:false,&quot;error&quot;:true}"),
+        "{production}"
+    );
+    // Error pages open in a dialog, or replace the page after a boosted link.
+    assert!(production.contains(r#"<script>"#) && production.contains("laravel:error"));
+    assert_eq!(debug, production);
+}

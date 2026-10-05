@@ -1,0 +1,163 @@
+//! Signed URLs: generating them, and validating them with `ValidateSignature`.
+
+use std::time::{Duration, SystemTime};
+
+use laravel::config::Env;
+use laravel::config::session::Driver;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::http::middleware::ValidateSignature;
+use laravel::routing::{InvalidSignature, Router};
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Request};
+
+async fn unsubscribe(request: Request) -> String {
+    format!("Unsubscribed {}", request.route_param("user").unwrap_or_default())
+}
+
+async fn check(request: Request) -> &'static str {
+    if request.has_valid_signature() {
+        "valid"
+    } else {
+        "invalid"
+    }
+}
+
+fn app() -> Application {
+    app_with_key(Some(Encrypter::generate_key(Cipher::Aes256Cbc)))
+}
+
+fn app_with_key(key: Option<String>) -> Application {
+    Application::configure()
+        .with_env(Env::default())
+        .with_config(move |config, _| {
+            config.app.key = key;
+            config.session.driver = Driver::Array;
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions.render(|invalid: &InvalidSignature, _request, status| {
+                (*invalid == InvalidSignature::Expired)
+                    .then_some((status, "This link has expired: we've sent you a new one."))
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route
+                    .get("/unsubscribe/{user}", unsubscribe)
+                    .middleware(ValidateSignature::new().ignore(["utm_source"]));
+                route.get("/check", check);
+            });
+        })
+        .create()
+}
+
+/// The path and query of a URL, for the test client.
+fn path(url: &str) -> &str {
+    url.strip_prefix("http://localhost").unwrap()
+}
+
+#[tokio::test]
+async fn signed_urls_open_their_route() {
+    let app = app();
+    let url = app
+        .scope(async { laravel::signed_route(unsubscribe, 1) })
+        .await
+        .unwrap();
+
+    assert!(url.starts_with("http://localhost/unsubscribe/1?signature="), "{url}");
+    app.get(path(&url)).await.assert_ok().assert_see("Unsubscribed 1");
+}
+
+#[tokio::test]
+async fn changed_urls_are_forbidden() {
+    let app = app();
+    let url = app
+        .scope(async { laravel::signed_route(unsubscribe, 1) })
+        .await
+        .unwrap();
+
+    app.get(&path(&url).replace("/1?", "/2?"))
+        .await
+        .assert_forbidden()
+        .assert_see("Invalid signature.");
+    app.get("/unsubscribe/1").await.assert_forbidden();
+}
+
+#[tokio::test]
+async fn temporary_urls_expire() {
+    let app = app();
+    let (fresh, stale) = app
+        .scope(async {
+            (
+                laravel::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1).unwrap(),
+                laravel::temporary_signed_route(unsubscribe, SystemTime::now() - Duration::from_secs(60), 1).unwrap(),
+            )
+        })
+        .await;
+
+    assert!(fresh.contains("?expires="), "{fresh}");
+    app.get(path(&fresh)).await.assert_ok();
+    app.get(path(&stale))
+        .await
+        .assert_forbidden()
+        .assert_see("we've sent you a new one");
+}
+
+#[tokio::test]
+async fn ignored_parameters_may_be_added() {
+    let app = app();
+    let url = app
+        .scope(async { laravel::signed_route(unsubscribe, 1) })
+        .await
+        .unwrap();
+
+    app.get(&format!("{}&utm_source=newsletter", path(&url)))
+        .await
+        .assert_ok();
+    app.get(&format!("{}&utm_medium=email", path(&url)))
+        .await
+        .assert_forbidden();
+}
+
+#[tokio::test]
+async fn named_parameters_are_signed_too() {
+    let app = app();
+    let url = app
+        .scope(async { laravel::signed_route(unsubscribe, [("user", "1"), ("list", "news")]) })
+        .await
+        .unwrap();
+
+    app.get(path(&url)).await.assert_ok();
+    app.get(&path(&url).replace("list=news", "list=offers"))
+        .await
+        .assert_forbidden();
+}
+
+#[tokio::test]
+async fn handlers_can_check_signatures_themselves() {
+    let app = app();
+    let url = app.scope(async { laravel::signed_route(check, ()) }).await.unwrap();
+
+    app.get(path(&url)).await.assert_see("valid");
+    app.get("/check").await.assert_see("invalid");
+}
+
+#[tokio::test]
+async fn signatures_and_expiries_are_reserved_parameters() {
+    let app = app();
+    let error = app
+        .scope(async { laravel::signed_route(unsubscribe, [("user", "1"), ("expires", "never")]) })
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("`expires` is reserved"), "{error}");
+}
+
+#[tokio::test]
+async fn urls_cant_be_signed_without_a_key() {
+    let error = app_with_key(None)
+        .scope(async { laravel::signed_route(unsubscribe, 1) })
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("without an `APP_KEY`"), "{error}");
+}

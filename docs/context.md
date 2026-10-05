@@ -1,0 +1,111 @@
+# The Context
+
+- [Introduction](#introduction)
+- [What the Context Holds](#what-the-context-holds)
+- [Memoizing With Once](#memoizing-with-once)
+    - [Keyed Values](#keyed-values)
+- [Working Outside a Request](#working-outside-a-request)
+- [Spawned Tasks](#spawned-tasks)
+- [Outside the Application](#outside-the-application)
+
+<a name="introduction"></a>
+## Introduction
+
+Some of Laravel Omega's most convenient helpers, such as `laravel::route`, `laravel::service`, `laravel::cookies` and `laravel::once`, work without being passed anything. They can, because everything your application runs, runs inside a **context**: the application's routes, services and configuration, plus whatever belongs to the work at hand, such as the current request's cookies.
+
+```rust
+pub fn team_url(team: &Team) -> laravel::Result<String> {
+    laravel::route(teams::show, team.id)
+}
+```
+
+Each request runs in a context of its own. Work outside of HTTP, such as a test, can run in one too, with `app.scope(..)`.
+
+<a name="what-the-context-holds"></a>
+## What the Context Holds
+
+The context has three layers, and each helper needs only some of them:
+
+| Helper | Needs | Works in |
+| --- | --- | --- |
+| `laravel::service`, `laravel::crypt::*` | The application | Any context |
+| `laravel::route`, `laravel::url` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
+| `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
+| `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
+| `laravel::view::share` | A context | Any context, for the views it renders |
+| `laravel::cookies`, `Redirect::back` | A request | Requests only (without one, `back` goes to the home page) |
+| `laravel::csrf_token`, `laravel::csrf_field` | A request with a session | The `web` group's routes |
+
+<a name="memoizing-with-once"></a>
+## Memoizing With Once
+
+The `once` function computes a value once per context, so later calls from the same place in your code get a copy of the first result. It's perfect for values you need in several places while handling a request, such as the current team:
+
+```rust
+pub async fn current_team() -> Option<Team> {
+    laravel::once(|| async { laravel::service::<Teams>().current().await }).await
+}
+```
+
+Call `current_team()` from a middleware, a handler and three Inertia props, and the team is looked up just once. Calls that run at the same time, such as Inertia props resolving concurrently, share that one lookup instead of racing each other. The next request starts fresh.
+
+The value is cloned for every caller, so return an `Arc` if it's large.
+
+<a name="keyed-values"></a>
+### Keyed Values
+
+When the value depends on an argument, use `once_for`, passing the argument as the key:
+
+```rust
+pub async fn find_user(id: u64) -> Option<User> {
+    laravel::once_for(id, |id| async move { laravel::service::<Users>().find(id).await }).await
+}
+```
+
+> [!NOTE]
+> The closures given to `once` and `once_for` can't capture variables. If `find_user` captured `id` instead of receiving it as the key, `find_user(2)` would get user 1's result, so a closure that captures anything fails to compile. Pass what the value depends on as the key.
+
+<a name="working-outside-a-request"></a>
+## Working Outside a Request
+
+`app.scope(..)` runs a future inside the application, the way a request runs, without needing a request. It boots the application first, if it hasn't booted yet. That makes code that uses helpers easy to test directly:
+
+```rust
+#[tokio::test]
+async fn the_current_team_is_found() {
+    let team = app::create().scope(current_team()).await;
+
+    assert!(team.is_some());
+}
+```
+
+Inside a scope, `service`, `route`, `url`, the `crypt` helpers and `once` all work. There's no request, so URLs start with your `APP_URL`, and request helpers such as `laravel::cookies` aren't available. Each scope memoizes separately, just like each request. Queued jobs and console commands will run in scopes too, once Laravel Omega has them.
+
+<a name="spawned-tasks"></a>
+## Spawned Tasks
+
+The context belongs to the task doing the work, so a task you spawn with `tokio::spawn` doesn't have one. To take the context along, run the task's future in it with `Context::scope`:
+
+```rust
+use laravel::context::Context;
+
+let context = Context::current().expect("handling a request");
+
+tokio::spawn(context.scope(async {
+    let url = laravel::route(home, ());
+    // ...
+}));
+```
+
+The spawned task shares the context, including its memoized values, so `once` still computes each value just once.
+
+<a name="outside-the-application"></a>
+## Outside the Application
+
+Calling one of these helpers outside the application entirely, such as in a task you spawned without its context, is a mistake in the code rather than something that can go wrong at runtime, so the helper panics and names itself:
+
+```text
+`laravel::url()` can only be used inside the application: while it handles a request, or in `Application::scope`
+```
+
+Failures that *can* happen at runtime are errors instead: `laravel::route` returns an `Err` when a route parameter is missing, for example.

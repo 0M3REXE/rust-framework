@@ -1,0 +1,144 @@
+//! Cross-site request forgery protection: PHP Laravel's `PreventRequestForgery`.
+
+use http::{HeaderValue, Method, header};
+use subtle::ConstantTimeEq;
+
+use super::{Middleware, Next};
+use crate::cookie::validate_prefix;
+use crate::error::{Result, abort_with};
+use crate::http::{Request, Response};
+use crate::session::{Session, session_cookie};
+
+/// The cookie JavaScript clients read the CSRF token from.
+const XSRF_COOKIE: &str = "XSRF-TOKEN";
+
+/// Rejects cross-site requests that change state.
+///
+/// A `POST`, `PUT`, `PATCH` or `DELETE` is allowed when the browser says it
+/// comes from the same origin (`Sec-Fetch-Site: same-origin`). Otherwise it
+/// must carry the session's CSRF token: in a `_token` field, an
+/// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript
+/// clients (including Inertia's) send from the `XSRF-TOKEN` cookie.
+///
+/// ```
+/// use laravel::http::middleware::{MiddlewareConfig, PreventRequestForgery};
+///
+/// fn configure(middleware: &mut MiddlewareConfig) {
+///     middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));
+/// }
+/// ```
+#[derive(Debug, Clone, Default)]
+pub struct PreventRequestForgery {
+    except: Vec<String>,
+    origin_only: bool,
+    allow_same_site: bool,
+}
+
+impl PreventRequestForgery {
+    /// The default protection.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Don't protect these paths, where `*` is a wildcard: `webhooks/*`.
+    #[must_use]
+    pub fn except<I, S>(mut self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.except.extend(paths.into_iter().map(Into::into));
+        self
+    }
+
+    /// Only check the origin, without the CSRF token fallback. Browsers only
+    /// send `Sec-Fetch-Site` over HTTPS.
+    #[must_use]
+    pub fn origin_only(mut self) -> Self {
+        self.origin_only = true;
+        self
+    }
+
+    /// Also allow requests from the same site, such as other subdomains.
+    #[must_use]
+    pub fn allow_same_site(mut self) -> Self {
+        self.allow_same_site = true;
+        self
+    }
+
+    /// Whether the browser says the request comes from the same origin.
+    fn has_valid_origin(&self, request: &Request) -> Result<bool> {
+        match request.header("sec-fetch-site") {
+            Some("same-origin") => Ok(true),
+            Some("same-site") if self.allow_same_site => Ok(true),
+            _ if self.origin_only => Err(abort_with(403, "Origin mismatch.")),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether the request carries the session's CSRF token.
+    async fn tokens_match(request: &mut Request, session: &Session) -> Result<bool> {
+        let token = match request.header("x-csrf-token") {
+            Some(token) => Some(token.to_owned()),
+            None => match request.header("x-xsrf-token") {
+                // The XSRF-TOKEN cookie is encrypted, with its name's prefix.
+                // PHP Laravel strips the prefix without checking it; checking it
+                // means only the XSRF-TOKEN cookie's own value is accepted.
+                Some(encrypted) => {
+                    let encrypter = request.encrypter()?;
+                    encrypter
+                        .decrypt_string(encrypted)
+                        .ok()
+                        .and_then(|value| validate_prefix(XSRF_COOKIE, &value, encrypter).map(str::to_owned))
+                }
+                None => {
+                    request.load_input().await?;
+                    request.string("_token").map(str::to_owned)
+                }
+            },
+        };
+
+        Ok(token.is_some_and(|token| bool::from(token.as_bytes().ct_eq(session.token().as_bytes()))))
+    }
+}
+
+impl Middleware for PreventRequestForgery {
+    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
+        let session = request.extension::<Session>().cloned().ok_or_else(|| {
+            abort_with(
+                500,
+                "PreventRequestForgery needs a session: it must run after StartSession",
+            )
+        })?;
+
+        let is_reading = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+        let is_excepted = self.except.iter().any(|pattern| request.is(pattern));
+
+        let allowed = is_reading
+            || is_excepted
+            || self.has_valid_origin(&request)?
+            || Self::tokens_match(&mut request, &session).await?;
+
+        if !allowed {
+            crate::abort!(419, "CSRF token mismatch.");
+        }
+
+        let config = request.shared_config();
+        let secure = config.app.url.starts_with("https://");
+        let mut response = next.run(request).await;
+
+        // JavaScript clients read the token from this cookie, which isn't
+        // `HttpOnly`, and send it back in `X-XSRF-TOKEN`.
+        if !self.origin_only {
+            let cookie = session_cookie(&config.session, secure, XSRF_COOKIE, session.token())
+                .http_only(false)
+                .build();
+
+            if let Ok(value) = HeaderValue::try_from(cookie.to_string()) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+        }
+
+        Ok(response)
+    }
+}
