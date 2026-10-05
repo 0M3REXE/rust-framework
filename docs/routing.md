@@ -313,7 +313,8 @@ pub fn configure(config: &mut Config, env: &Env) {
 | Field | What it allows | Default |
 | --- | --- | --- |
 | `paths` | The paths that answer cross-origin requests, where `*` is a wildcard | `api/*` |
-| `origins` | The origins that may call your application | any |
+| `origins` | The origins that may call your application, where `*` is a wildcard: `https://*.example.com` | any |
+| `origin_patterns` | Regular expressions for other origins that may call it: `OriginPattern::new(r"https://pr-\d+\.preview\.dev")` | none |
 | `methods` | The methods they may use | any |
 | `headers` | The request headers they may send | any |
 | `exposed_headers` | The response headers their JavaScript may read | none |
@@ -321,6 +322,8 @@ pub fn configure(config: &mut Config, env: &Env) {
 | `credentials` | Whether requests may carry cookies | `false` |
 
 With `credentials` on, browsers refuse a wildcard, so "any" allows the requesting origin, method and headers instead.
+
+An origin pattern must match the whole origin, as if it began with `^` and ended with `$`. PHP Laravel's match anywhere unless they say otherwise, so there, one written as `example\.com` also allows `https://example.com.attacker.dev`.
 
 <a name="checking-your-routes"></a>
 ## Checking Your Routes

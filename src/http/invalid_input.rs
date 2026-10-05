@@ -13,7 +13,7 @@ use serde::Serialize;
 /// { "message": "The email field is required.", "errors": { "email": ["The email field is required."] } }
 /// ```
 ///
-/// [`Request::parse`](crate::Request::parse) fails with one, naming the
+/// [`Request::parse`](crate::Request::parse) fails with one, naming every
 /// field that didn't fit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
@@ -71,78 +71,9 @@ impl fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
-/// The input error for a value that didn't deserialize: the field it
-/// failed at, as a dot-notation path, and what was wrong with it.
-pub(crate) fn from_deserialize(error: &serde_path_to_error::Error<serde_json::Error>) -> InvalidInput {
-    let mut path: Vec<String> = error
-        .path()
-        .iter()
-        .filter_map(|segment| match segment {
-            serde_path_to_error::Segment::Seq { index } => Some(index.to_string()),
-            serde_path_to_error::Segment::Map { key } => Some(key.clone()),
-            serde_path_to_error::Segment::Enum { variant } => Some(variant.clone()),
-            serde_path_to_error::Segment::Unknown => None,
-        })
-        .collect();
-
-    let message = error.inner().to_string();
-
-    // serde reports a missing field at its parent, naming the field.
-    let message = match missing_field(&message) {
-        Some(field) => {
-            path.push(field.to_owned());
-            format!("The {} field is required.", field.replace('_', " "))
-        }
-        None => message,
-    };
-
-    let field = if path.is_empty() {
-        "input".to_owned()
-    } else {
-        path.join(".")
-    };
-
-    InvalidInput::new().with(field, message)
-}
-
-fn missing_field(message: &str) -> Option<&str> {
-    message.strip_prefix("missing field `")?.split('`').next()
-}
-
 #[cfg(test)]
 mod tests {
-    use serde::Deserialize;
-    use serde_json::json;
-
     use super::*;
-
-    #[derive(Debug, Deserialize)]
-    #[expect(dead_code, reason = "only deserialized")]
-    struct NewUser {
-        name: String,
-        email_address: String,
-        age: u8,
-    }
-
-    fn invalid(input: serde_json::Value) -> InvalidInput {
-        let error = serde_path_to_error::deserialize::<_, NewUser>(input).unwrap_err();
-        from_deserialize(&error)
-    }
-
-    #[test]
-    fn missing_fields_are_required() {
-        assert_eq!(
-            invalid(json!({ "name": "Taylor", "age": 40 })),
-            InvalidInput::new().with("email_address", "The email address field is required.")
-        );
-    }
-
-    #[test]
-    fn wrong_values_name_their_field() {
-        let input = invalid(json!({ "name": "Taylor", "email_address": "t@l.com", "age": "forty" }));
-
-        assert_eq!(input.errors().keys().collect::<Vec<_>>(), ["age"]);
-    }
 
     #[test]
     fn messages_say_how_many_more_there_are() {

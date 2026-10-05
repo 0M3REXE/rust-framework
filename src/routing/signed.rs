@@ -94,7 +94,7 @@ pub trait Expiration {
 /// That long from now.
 impl Expiration for Duration {
     fn expires_at(self) -> SystemTime {
-        SystemTime::now() + self
+        crate::now() + self
     }
 }
 

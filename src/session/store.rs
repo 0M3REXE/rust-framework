@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use crate::error::Result;
 
@@ -173,18 +173,18 @@ impl SessionStore for FileStore {
 }
 
 fn is_expired(modified: SystemTime, lifetime: Duration) -> bool {
-    SystemTime::now().duration_since(modified).unwrap_or_default() > lifetime
+    crate::now().duration_since(modified).unwrap_or_default() > lifetime
 }
 
 /// Keeps sessions in memory, for tests: the `array` driver. Clones share
 /// the sessions, which are lost when the process exits.
 #[derive(Debug, Clone, Default)]
 pub struct ArrayStore {
-    sessions: Arc<Mutex<HashMap<String, (String, Instant)>>>,
+    sessions: Arc<Mutex<HashMap<String, (String, SystemTime)>>>,
 }
 
 impl ArrayStore {
-    fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, Instant)>> {
+    fn sessions(&self) -> std::sync::MutexGuard<'_, HashMap<String, (String, SystemTime)>> {
         self.sessions.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -194,12 +194,12 @@ impl SessionStore for ArrayStore {
         Ok(self
             .sessions()
             .get(id)
-            .filter(|(_, written)| written.elapsed() <= lifetime)
+            .filter(|(_, written)| !is_expired(*written, lifetime))
             .map(|(payload, _)| payload.clone()))
     }
 
     async fn write(&self, id: &str, payload: String, _lifetime: Duration) -> Result<()> {
-        self.sessions().insert(id.to_owned(), (payload, Instant::now()));
+        self.sessions().insert(id.to_owned(), (payload, crate::now()));
         Ok(())
     }
 
@@ -209,7 +209,8 @@ impl SessionStore for ArrayStore {
     }
 
     async fn collect_garbage(&self, lifetime: Duration) -> Result<()> {
-        self.sessions().retain(|_, (_, written)| written.elapsed() <= lifetime);
+        self.sessions()
+            .retain(|_, (_, written)| !is_expired(*written, lifetime));
         Ok(())
     }
 }

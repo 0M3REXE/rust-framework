@@ -76,6 +76,55 @@ pub trait MakesHttpRequests {
     }
 }
 
+/// Time travel, for testing what happens later, such as a signed URL or a
+/// session expiring, without waiting: PHP Laravel's `travel` helpers.
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use laravel::testing::MakesHttpRequests;
+///
+/// # async fn test(app: laravel::Application, url: &str) {
+/// app.travel(Duration::from_secs(31 * 60));
+///
+/// app.get(url).await.assert_forbidden();
+/// # }
+/// ```
+///
+/// As in PHP Laravel, the application's time ([`laravel::now`](crate::now))
+/// then stays where it traveled to, until [`travel_back`](Application::travel_back).
+/// Each application has its own, so tests running at the same time don't
+/// move each other's.
+impl Application {
+    /// Move the application's time forward, and stop it there:
+    /// `app.travel(Duration::from_secs(5 * 60))` is PHP Laravel's
+    /// `$this->travel(5)->minutes()`.
+    pub fn travel(&self, duration: std::time::Duration) -> &Self {
+        self.travel_to(self.clock().now() + duration)
+    }
+
+    /// Move the application's time to the given time, and stop it there.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a time before 1970, or after 2554.
+    #[track_caller]
+    pub fn travel_to(&self, time: std::time::SystemTime) -> &Self {
+        self.clock().stop_at(Some(time));
+        self
+    }
+
+    /// Stop the application's time where it is.
+    pub fn freeze_time(&self) -> &Self {
+        self.travel_to(self.clock().now())
+    }
+
+    /// Return to the present: the application's time is the system's again.
+    pub fn travel_back(&self) -> &Self {
+        self.clock().stop_at(None);
+        self
+    }
+}
+
 impl MakesHttpRequests for Application {
     fn request(&self, method: Method, uri: &str) -> TestRequest {
         // The host the application is served at, as a browser would send it.

@@ -11,6 +11,7 @@ pub(crate) mod request_id;
 pub mod sse;
 mod status;
 mod streamed;
+mod typed;
 pub(crate) mod upload;
 
 pub use axum::Json;

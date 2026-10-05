@@ -291,11 +291,7 @@ Each page holds its stream's connection open. Over HTTP/1.1, browsers allow only
 <a name="csrf-protection"></a>
 ## CSRF Protection
 
-htmx's requests come from your own pages, so browsers mark them as `Sec-Fetch-Site: same-origin`, and Laravel Omega's [CSRF protection](csrf.md) lets them through. For browsers that don't, over plain HTTP, send the session's token with every request from the page:
-
-```html
-<body hx-headers='{"X-CSRF-TOKEN": "{{ csrf_token() }}"}'>
-```
+htmx's requests come from your own pages, so browsers mark them as `Sec-Fetch-Site: same-origin`, and Laravel Omega's [CSRF protection](csrf.md) lets them through. For browsers that don't, over plain HTTP, `{{ htmx_config() }}` sends the session's token with each request to your own origin, as Axios does: from the `XSRF-TOKEN` cookie, in an `X-XSRF-TOKEN` header. It's read for each request, so it's still right after a login regenerates it, which a token written into the page, such as with `hx-headers`, wouldn't be.
 
 <a name="caching"></a>
 ## Caching

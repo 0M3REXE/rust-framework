@@ -217,6 +217,16 @@ async fn middleware_see_uploads_once_they_read_the_body_and_so_does_the_handler(
 }
 
 #[tokio::test]
+async fn client_names_leave_out_directories() {
+    for (sent, kept) in [("../../.env", ".env"), ("C:\\Users\\taylor\\photo.png", "photo.png")] {
+        let response = app().post("/avatar").attach("avatar", sent, PNG).await;
+
+        response.assert_ok();
+        assert_eq!(response.json()["avatar"]["client_name"], kept);
+    }
+}
+
+#[tokio::test]
 async fn forms_with_files_spoof_their_method() {
     let response = app()
         .post("/avatar")

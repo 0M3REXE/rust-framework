@@ -125,6 +125,14 @@ inertia.render("Dashboard", props! {
 
 Sibling props resolve concurrently, so two deferred props that each take a second load in a second, not two. See the [Inertia library's documentation](../../inertia-omega/README.md#props) for every option.
 
+A prop that may fail is made with `inertia::try_lazy`, whose callback returns a `laravel::Result`. Its error is handled like one returned from the handler: it's reported if it's a failure and rendered as an [error page](#error-pages), so `abort` works inside it too. A prop marked `.rescue()` doesn't fail the page; Inertia's client learns it failed instead.
+
+```rust
+"invoice" => inertia::try_lazy(move || async move {
+    Invoice::find(id).await?.or_abort(404)
+}),
+```
+
 <a name="forms"></a>
 ## Forms
 

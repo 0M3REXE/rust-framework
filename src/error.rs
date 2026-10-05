@@ -220,6 +220,44 @@ where
     }
 }
 
+/// An error boxed for a library that takes any error, such as a fallible
+/// Inertia prop, which comes back out whole: its status, headers and
+/// location are kept.
+impl From<Error> for Box<dyn StdError + Send + Sync> {
+    fn from(error: Error) -> Self {
+        Box::new(Boxed(error))
+    }
+}
+
+#[cfg(feature = "inertia")]
+impl Error {
+    /// The error a boxed error was boxed from, or a new one.
+    pub(crate) fn from_boxed(error: Box<dyn StdError + Send + Sync>) -> Self {
+        match error.downcast::<Boxed>() {
+            Ok(boxed) => boxed.0,
+            // Where a library made the error says nothing about the app.
+            Err(error) => Self::from_error(anyhow::Error::from_boxed(error)).without_location(),
+        }
+    }
+}
+
+/// An [`Error`] as a standard error, which it can't be itself: its blanket
+/// `From` would then include `From<Error> for Error`.
+#[derive(Debug)]
+struct Boxed(Error);
+
+impl fmt::Display for Boxed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl StdError for Boxed {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        self.0.inner.source()
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.inner, f)

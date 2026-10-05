@@ -10,6 +10,7 @@
 - [Testing Views](#testing-views)
 - [Available Assertions](#available-assertions)
 - [Testing Errors](#testing-errors)
+- [Time Travel](#time-travel)
 - [Testing Without Requests](#testing-without-requests)
 - [Configuring Your Tests](#configuring-your-tests)
 
@@ -218,6 +219,29 @@ assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 ```
 
 `assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
+
+<a name="time-travel"></a>
+## Time Travel
+
+To test what happens later, such as a temporary signed URL or a session expiring, move your application's time forward rather than waiting:
+
+```rust
+use std::time::Duration;
+
+#[tokio::test]
+async fn invitations_expire_after_a_day() {
+    let app = app::create();
+    let url = app.scope(async { invitation_url() }).await;
+
+    app.travel(Duration::from_secs(25 * 60 * 60));
+
+    app.get(&url).await.assert_forbidden();
+}
+```
+
+As in PHP Laravel, time then stays where it traveled to: `travel_to(time)` travels to a `SystemTime`, `freeze_time()` stops time where it is, and `travel_back()` returns to the present. Each application has its own time, so tests running at the same time don't move each other's.
+
+Laravel Omega reads the time this way for signed URLs and sessions. Read it in your own code with `laravel::now()`, rather than `SystemTime::now()`, so your tests can move it too.
 
 <a name="testing-without-requests"></a>
 ## Testing Without Requests

@@ -15,6 +15,7 @@ use self::kernel::Kernel;
 pub use self::logging::{LogGuard, LogLayers, LoggingError};
 pub use self::provider::{Providers, ServiceProvider};
 pub(crate) use self::shutdown::Shutdown;
+use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::container::{Container, Registrar};
 use crate::context::{Context, Shared};
@@ -59,6 +60,9 @@ pub struct Application {
     shared: Arc<Shared>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
+    /// The `.env` file's contents, for [`run`](Self::run) to load into the
+    /// process's environment.
+    dotenv: Option<Arc<str>>,
 }
 
 impl Application {
@@ -139,6 +143,11 @@ impl Application {
     /// The application's configuration.
     pub fn config(&self) -> &Config {
         &self.shared.config
+    }
+
+    /// The application's clock, which tests may stop.
+    pub(crate) fn clock(&self) -> &Clock {
+        &self.shared.clock
     }
 
     /// Begin to stop, as the server does on a signal.
@@ -368,12 +377,12 @@ impl ApplicationBuilder {
     /// when routes are invalid, such as two routes for the same method and
     /// URI. Each lists every problem of its kind.
     pub fn try_create(self) -> Result<Application, StartupError> {
-        kernel::capture_panic_locations();
+        crate::exceptions::panic::capture_locations();
 
         // Providers set their config defaults first, so the application's
         // config files have the last word on values. Then, with the config
         // final, providers decide which services, routes and middleware to add.
-        let env = self.env.unwrap_or_else(Env::from_process);
+        let mut env = self.env.unwrap_or_else(Env::from_process);
         let mut config = Config::from_env(&env);
         for provider in self.providers.iter() {
             provider.provider.config(&mut config, &env);
@@ -385,6 +394,7 @@ impl ApplicationBuilder {
         // Every variable has been read by now, by the framework, providers
         // and config files alike.
         env.validate()?;
+        let dotenv = env.take_dotenv().map(Arc::from);
         if let Some(destination) = config.logging.duplicate_destination() {
             return Err(StartupError::DuplicateLogChannel(destination.name()));
         }
@@ -480,6 +490,7 @@ impl ApplicationBuilder {
             assets,
             exceptions: handler,
             shutdown: Shutdown::new(),
+            clock: Clock::default(),
         });
         let router = middleware.global.apply_to_router(router);
         let kernel = Kernel {
@@ -494,6 +505,7 @@ impl ApplicationBuilder {
             shared,
             providers: self.providers,
             log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
+            dotenv,
         })
     }
 }

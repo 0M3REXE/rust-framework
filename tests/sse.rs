@@ -48,6 +48,7 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> WithDir {
                         ),
                         Event::new("count", Html::raw("<b>1</b>")).id("1"),
                         Event::message("hello"),
+                        Event::new("lines", "one\r\ntwo"),
                         Event::new("done", ""),
                     ]))
                 });
@@ -106,6 +107,8 @@ async fn event_streams_send_named_events_with_rendered_views() {
             "event: task-added\ndata: <li>Write docs</li>\n\n",
             "event: count\ndata: <b>1</b>\nid: 1\n\n",
             "data: hello\n\n",
+            // One line break each, however the data wrote it.
+            "event: lines\ndata: one\ndata: two\n\n",
             // Browsers drop events without data.
             "event: done\ndata: \ndata: \n\n",
             "event: update\ndata: </stream>\n\n",

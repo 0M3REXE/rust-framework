@@ -28,6 +28,7 @@ base64 = "0.23"
 bytes = "1"
 cbc = { version = "0.2", features = ["alloc"] }
 cookie = { version = "0.18", features = ["percent-encode"] }
+deunicode = "1"
 dotenvy = "0.15"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
@@ -47,9 +48,9 @@ multer = "3"
 minijinja = { version = "2", optional = true, features = ["loader", "json", "urlencode", "loop_controls", "preserve_order"] }
 laravel-omega-macros = { path = "macros", version = "0.1.0" }
 percent-encoding = "2"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
-serde_path_to_error = "0.1"
 serde_urlencoded = "0.7"
 sha1 = "0.11"
 sha2 = "0.11"

@@ -1,7 +1,7 @@
 //! Starting and saving sessions: PHP Laravel's `StartSession`.
 
 use std::sync::OnceLock;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use http::{Method, header};
 use serde::{Deserialize, Serialize};
@@ -136,10 +136,8 @@ impl Middleware for StartSession {
         // Remember the page, for redirecting back to it. It's stored once
         // the page is handled, as PHP Laravel does, so the handler still
         // sees the page before it as the previous one.
-        let remember = *request.method() == Method::GET
-            && request.route().is_some()
-            && !request.ajax()
-            && request.header("purpose") != Some("prefetch");
+        let remember =
+            *request.method() == Method::GET && request.route().is_some() && !request.ajax() && !request.prefetch();
         let current_url = remember.then(|| request.full_url());
 
         let encrypter = config.encrypt.then(|| request.encrypter().cloned()).transpose()?;
@@ -239,10 +237,7 @@ fn is_valid_id(id: &str) -> bool {
 }
 
 fn now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    crate::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
 }
 
 #[cfg(test)]
@@ -261,7 +256,10 @@ mod tests {
 
     #[test]
     fn now_is_the_unix_time() {
-        let unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let unix = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
 
         assert!(now().abs_diff(unix) <= 1);
     }

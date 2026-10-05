@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use laravel::axum::Json;
 use laravel::config::Env;
-use laravel::config::cors::Allowed;
+use laravel::config::cors::{Allowed, OriginPattern};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::middleware::{BodyLimit, TimedOut, Timeout};
 use laravel::http::{Middleware, Next, Response};
@@ -139,6 +139,32 @@ async fn credentials_allow_only_the_requests_origin() {
         .await
         .assert_header("access-control-allow-origin", "https://spa.example.com")
         .assert_header("access-control-allow-credentials", "true");
+}
+
+#[tokio::test]
+async fn origins_may_be_wildcards_and_patterns() {
+    let app = app_with(&[], |config| {
+        config.cors.origins = Allowed::only(["https://spa.example.com", "https://*.example.org"]);
+        config.cors.origin_patterns = vec![OriginPattern::new(r"https://pr-\d+\.preview\.dev")];
+    });
+    let allowed = |origin: &'static str| {
+        let app = &app;
+        async move {
+            app.get("/api/users")
+                .header("origin", origin)
+                .await
+                .headers()
+                .get("access-control-allow-origin")
+                .is_some_and(|allowed| allowed == origin)
+        }
+    };
+
+    assert!(allowed("https://spa.example.com").await);
+    assert!(allowed("https://app.example.org").await);
+    assert!(allowed("https://pr-42.preview.dev").await);
+    assert!(!allowed("https://example.org.attacker.dev").await);
+    assert!(!allowed("https://pr-42.preview.dev.attacker.dev").await);
+    assert!(!allowed("https://other.example.com").await);
 }
 
 #[tokio::test]

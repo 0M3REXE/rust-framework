@@ -3,7 +3,6 @@
 use std::error::Error as StdError;
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
-use std::time::SystemTime;
 
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, OriginalUri};
@@ -415,11 +414,13 @@ impl Request {
     }
 
     /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
-    /// or the peer the server is talking to.
+    /// or the peer the server is talking to. An IPv4 address is IPv4, even
+    /// when a server listening on `::` sees it as IPv6 (`::ffff:203.0.113.5`).
     pub fn ip(&self) -> Option<std::net::IpAddr> {
-        self.extension::<TrustedClient>()
-            .map(|client| client.0)
-            .or_else(|| self.extension::<ConnectInfo<SocketAddr>>().map(|info| info.0.ip()))
+        self.extension::<TrustedClient>().map(|client| client.0).or_else(|| {
+            self.extension::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0.ip().to_canonical())
+        })
     }
 
     /// A cookie's value, as the browser sent it. With the `web` group,
@@ -445,6 +446,15 @@ impl Request {
     /// Whether this is an XMLHttpRequest (`X-Requested-With`).
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
+    }
+
+    /// Whether the browser is prefetching the page: `Purpose`, `Sec-Purpose`
+    /// or `X-Moz` is `prefetch`, in any case.
+    pub fn prefetch(&self) -> bool {
+        ["purpose", "sec-purpose", "x-moz"].iter().any(|name| {
+            self.header(*name)
+                .is_some_and(|value| value.eq_ignore_ascii_case("prefetch"))
+        })
     }
 
     /// Whether the client asked for JSON in its `Accept` header.
@@ -654,12 +664,7 @@ impl Request {
         let value: Value = serde_json::from_slice(bytes)
             .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
 
-        serde_path_to_error::deserialize(value).map_err(|error| {
-            Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                super::invalid_input::from_deserialize(&error),
-            )
-        })
+        super::typed::deserialize(&value, &[]).map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
 
     /// A file uploaded with a `multipart/form-data` form, by its input
@@ -773,7 +778,7 @@ impl Request {
             self.path(),
             self.uri().query(),
             ignore,
-            SystemTime::now(),
+            crate::now(),
         )
     }
 
@@ -815,38 +820,24 @@ impl Request {
             return Ok(None);
         };
 
-        match T::deserialize(value) {
-            Ok(parsed) => Ok(Some(parsed)),
-            Err(error) => {
-                if let Value::String(text) = value
-                    && let Ok(read) = serde_json::from_str::<Value>(text.trim())
-                    && let Ok(parsed) = T::deserialize(&read)
-                {
-                    return Ok(Some(parsed));
-                }
-
-                Err(Error::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    super::invalid_input::InvalidInput::new().with(path, error.to_string()),
-                ))
-            }
-        }
+        let path: Vec<String> = path.split('.').map(str::to_owned).collect();
+        super::typed::deserialize(value, &path)
+            .map(Some)
+            .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
 
-    /// Deserialize all input into a type.
+    /// Deserialize all input into a type. Forms send every value as text,
+    /// so numbers and booleans are read from it: `age=42` is a `u32`, and a
+    /// checkbox's `on` is `true`.
     ///
     /// # Errors
     ///
     /// Fails with [`InvalidInput`](super::InvalidInput), a `422 Unprocessable
-    /// Content`, naming the field that doesn't match the type: a missing
+    /// Content`, naming every field that doesn't match the type: a missing
     /// `email` is "The email field is required."
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
-        serde_path_to_error::deserialize(&self.input).map_err(|error| {
-            Error::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                super::invalid_input::from_deserialize(&error),
-            )
-        })
+        super::typed::deserialize_input(&self.input)
+            .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
 }
 

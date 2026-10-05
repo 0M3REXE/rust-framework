@@ -7,7 +7,7 @@ use tower::{Layer as _, ServiceExt};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer};
 
 use super::{Middleware, Next};
-use crate::config::cors::{Allowed, Cors};
+use crate::config::cors::{Allowed, Cors, OriginPattern};
 use crate::error::Result;
 use crate::http::{Request, Response};
 
@@ -58,7 +58,30 @@ fn layer(config: &Cors) -> CorsLayer {
     let origins = match &config.origins {
         Allowed::Any if config.credentials => AllowOrigin::mirror_request(),
         Allowed::Any => AllowOrigin::any(),
-        Allowed::Only(origins) => AllowOrigin::list(origins.iter().cloned()),
+        Allowed::Only(origins) => {
+            let (wildcards, exact): (Vec<_>, Vec<_>) = origins
+                .iter()
+                .cloned()
+                .partition(|origin| origin.as_bytes().contains(&b'*'));
+            let mut patterns = config.origin_patterns.clone();
+            patterns.extend(
+                wildcards
+                    .iter()
+                    .filter_map(|origin| origin.to_str().ok())
+                    .map(OriginPattern::wildcard),
+            );
+
+            if patterns.is_empty() {
+                AllowOrigin::list(exact)
+            } else {
+                AllowOrigin::predicate(move |origin, _| {
+                    exact.contains(origin)
+                        || origin
+                            .to_str()
+                            .is_ok_and(|origin| patterns.iter().any(|pattern| pattern.matches(origin)))
+                })
+            }
+        }
     };
     let methods = match &config.methods {
         Allowed::Any => AllowMethods::mirror_request(),

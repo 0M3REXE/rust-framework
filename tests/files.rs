@@ -96,7 +96,7 @@ async fn names_that_arent_ascii_are_kept_exactly() {
 
     response.assert_header(
         "content-disposition",
-        r#"attachment; filename="R_sum_.txt"; filename*=UTF-8''R%C3%A9sum%C3%A9.txt"#,
+        r#"attachment; filename="Resume.txt"; filename*=UTF-8''R%C3%A9sum%C3%A9.txt"#,
     );
 }
 
@@ -199,7 +199,7 @@ async fn generated_content_is_downloaded_with_a_name_and_type() {
         .assert_header("content-type", "text/csv")
         .assert_header(
             "content-disposition",
-            r#"attachment; filename="Utilisateurs _t_.csv"; filename*=UTF-8''Utilisateurs%20%C3%A9t%C3%A9.csv"#,
+            r#"attachment; filename="Utilisateurs ete.csv"; filename*=UTF-8''Utilisateurs%20%C3%A9t%C3%A9.csv"#,
         );
     assert_eq!(export.text(), "name,email\nTaylor,taylor@laravel.com\n");
 

@@ -25,22 +25,35 @@ pub(crate) fn assigns(line: &str, key: &str) -> bool {
     matches!(parse(line).as_deref(), Ok([(name, _)]) if name == key)
 }
 
-/// Load a `.env` file into the process's environment, without replacing
-/// variables that are already set. A missing file is fine.
-///
-/// The whole file is parsed before anything is loaded, so a file with a
-/// mistake loads nothing, rather than the variables before the mistake.
-pub(crate) fn load(path: &Path) -> Result<(), String> {
+/// A `.env` file, read whole.
+pub(crate) struct DotEnv {
+    pub(crate) contents: String,
+    /// The variables it sets, in order.
+    pub(crate) vars: Vec<(String, String)>,
+}
+
+/// Read a `.env` file whole, or `None` for a missing file, which is fine.
+pub(crate) fn read(path: &Path) -> Result<Option<DotEnv>, String> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("`{}` can't be read: {error}", path.display())),
     };
 
-    parse(&contents).map_err(|error| format!("`{}` is invalid: {error}", path.display()))?;
+    let vars = parse(&contents).map_err(|error| format!("`{}` is invalid: {error}", path.display()))?;
+    Ok(Some(DotEnv { contents, vars }))
+}
 
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(&contents);
-    dotenvy::from_read(contents.as_bytes()).map_err(|error| format!("`{}` is invalid: {error}", path.display()))
+/// Load a `.env` file's contents, already [read](read) without a mistake,
+/// into the process's environment, without replacing variables that are
+/// already set.
+///
+/// It's dotenvy's `set_var`, which Rust 2024 marks `unsafe`: C code may read
+/// the environment unlocked from another thread. So it's only done while
+/// the process has one, from `Application::run`, before the runtime starts.
+pub(crate) fn export(contents: &str) {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    let _ = dotenvy::from_read(contents.as_bytes());
 }
 
 #[cfg(test)]
@@ -71,20 +84,19 @@ mod tests {
     }
 
     #[test]
-    fn files_with_mistakes_load_nothing() {
+    fn files_with_mistakes_are_errors() {
         let path = std::env::temp_dir().join(format!("laravel-dotenv-{}", std::process::id()));
         std::fs::write(&path, "LARAVEL_DOTENV_TEST_NAME=Laravel\nAPP URL=http://example.com\n").unwrap();
 
-        let loaded = load(&path);
+        let read = read(&path);
         let _ = std::fs::remove_file(&path);
 
-        assert!(loaded.unwrap_err().contains("is invalid"));
-        assert!(std::env::var_os("LARAVEL_DOTENV_TEST_NAME").is_none());
+        assert!(matches!(read, Err(message) if message.contains("is invalid")));
     }
 
     #[test]
     fn missing_files_are_fine() {
-        assert_eq!(load(Path::new("/nonexistent/.env")), Ok(()));
+        assert!(matches!(read(Path::new("/nonexistent/.env")), Ok(None)));
     }
 
     #[test]

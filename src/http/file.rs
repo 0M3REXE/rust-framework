@@ -204,14 +204,19 @@ impl IntoResponse for File {
 
 /// A `Content-Disposition` value, with an ASCII `filename` for every
 /// browser and, for other names, an exact `filename*` (RFC 6266).
+///
+/// The ASCII name is PHP Laravel's: the name transliterated, as `Str::ascii`
+/// does it ("Résumé" is "Resume"), without `%`, which some browsers decode.
+/// Characters Symfony refuses in it, such as `/`, are `_`.
 pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
-    let fallback: String = name
+    let fallback: String = deunicode::deunicode(name)
         .chars()
+        .filter(|&c| c != '%')
         .map(|c| {
-            if c.is_ascii() && !c.is_ascii_control() && c != '"' && c != '\\' {
-                c
-            } else {
+            if c.is_ascii_control() || matches!(c, '"' | '\\' | '/') {
                 '_'
+            } else {
+                c
             }
         })
         .collect();
@@ -248,7 +253,15 @@ mod tests {
     fn other_names_get_an_exact_utf8_name_too() {
         assert_eq!(
             content_disposition("attachment", "Résumé \"final\".pdf"),
-            r#"attachment; filename="R_sum_ _final_.pdf"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22.pdf"#
+            r#"attachment; filename="Resume _final_.pdf"; filename*=UTF-8''R%C3%A9sum%C3%A9%20%22final%22.pdf"#
+        );
+    }
+
+    #[test]
+    fn the_ascii_name_is_php_laravels() {
+        assert_eq!(
+            content_disposition("attachment", "Größe 100%/2.csv"),
+            r#"attachment; filename="Grosse 100_2.csv"; filename*=UTF-8''Gr%C3%B6%C3%9Fe%20100%25%2F2.csv"#
         );
     }
 

@@ -336,6 +336,8 @@ See [HTTP Tests](testing.md).
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`: served from the binary, nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
 | `$this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])` | `.with_ip([10, 0, 0, 1])` |
+| `now()` | `laravel::now()`, a `SystemTime` |
+| `$this->travel(5)->minutes()`, `travelTo`, `freezeTime`, `travelBack` | `app.travel(Duration::from_secs(5 * 60))`, `travel_to`, `freeze_time`, `travel_back` |
 | `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
 | `dd($value)` | `dbg!(value)` |
 
@@ -358,7 +360,8 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | A broken setting fails when it's used | A broken setting, key or route stops the application, and every command, from starting, including `key:generate` |
 | The session cookie is named `Str::snake(APP_NAME)`, or `laravel-session` in a new application | `laravel_session`, from a simpler snake case: `MyApp` is `myapp_session` |
 | Cookies are `Secure` when the request is HTTPS, unless `SESSION_SECURE_COOKIE` says | When `APP_URL` is `https://`, unless `SESSION_SECURE_COOKIE` says |
-| CORS also covers `sanctum/csrf-cookie`, sends `Max-Age: 0`, takes origin patterns, and answers preflights with `204` | `api/*` only, no `Max-Age`, origins listed exactly, and `200` |
+| CORS also covers `sanctum/csrf-cookie`, sends `Max-Age: 0`, and answers preflights with `204` | `api/*` only, no `Max-Age`, and `200` |
+| CORS origin patterns match anywhere in the origin, unless they say otherwise | They match the whole origin |
 | Inertia's SSR is on by default, with `INERTIA_SSR_ENABLED` | Off by default, with `INERTIA_SSR` |
 
 <a name="differs-routing"></a>

@@ -20,7 +20,18 @@ impl Application {
     ///
     /// Commands run in the app's own binary, so they see its routes:
     /// `cargo run -- route:list`.
+    ///
+    /// It loads `.env` into the process's environment first, for libraries
+    /// that read it directly, so call it from `main` before starting threads
+    /// of your own.
     pub fn run(self) -> ExitCode {
+        // As in PHP Laravel, `.env` is in the process's environment, for
+        // libraries that read it directly, such as AWS's. The runtime, and the
+        // logging thread, haven't started, so nothing reads it while it's set.
+        if let Some(contents) = &self.dotenv {
+            dotenv::export(contents);
+        }
+
         // Held until the command ends, so buffered lines are written.
         let _logs = self.init_logging().inspect_err(|error| eprintln!("{error}")).ok();
 

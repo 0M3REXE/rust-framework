@@ -299,5 +299,7 @@ async fn htmx_is_configured_to_swap_invalid_forms_and_show_error_pages() {
     );
     // Error pages open in a dialog, or replace the page after a boosted link.
     assert!(production.contains(r#"<script>"#) && production.contains("laravel:error"));
+    // The CSRF token is sent from the cookie, as Axios sends it.
+    assert!(production.contains(r#"event.detail.headers["X-XSRF-TOKEN"]"#));
     assert_eq!(debug, production);
 }

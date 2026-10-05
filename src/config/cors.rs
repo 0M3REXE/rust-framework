@@ -13,6 +13,7 @@ use http::{HeaderName, HeaderValue, Method};
 /// | --- | --- |
 /// | `paths` | `api/*` |
 /// | `origins` | any |
+/// | `origin_patterns` | none |
 /// | `methods` | any |
 /// | `headers` | any |
 /// | `exposed_headers` | none |
@@ -24,7 +25,7 @@ use http::{HeaderName, HeaderValue, Method};
 /// use laravel::config::cors::Allowed;
 ///
 /// fn configure(config: &mut Config) {
-///     config.cors.origins = Allowed::only(["https://app.example.com"]);
+///     config.cors.origins = Allowed::only(["https://app.example.com", "https://*.example.org"]);
 ///     config.cors.credentials = true;
 /// }
 /// ```
@@ -32,8 +33,12 @@ use http::{HeaderName, HeaderValue, Method};
 pub struct Cors {
     /// The paths that answer cross-origin requests, where `*` is a wildcard.
     pub paths: Vec<String>,
-    /// The origins allowed to call the application.
+    /// The origins allowed to call the application, where `*` is a
+    /// wildcard: `https://*.example.com`.
     pub origins: Allowed<HeaderValue>,
+    /// Regular expressions for other origins allowed to call the
+    /// application, PHP Laravel's `allowed_origins_patterns`.
+    pub origin_patterns: Vec<OriginPattern>,
     /// The methods they may use.
     pub methods: Allowed<Method>,
     /// The request headers they may send.
@@ -51,6 +56,7 @@ impl Default for Cors {
         Self {
             paths: vec!["api/*".to_owned()],
             origins: Allowed::Any,
+            origin_patterns: Vec::new(),
             methods: Allowed::Any,
             headers: Allowed::Any,
             exposed_headers: Vec::new(),
@@ -99,6 +105,68 @@ impl<T> Allowed<T> {
     }
 }
 
+/// A regular expression for the origins allowed to call the application:
+/// `OriginPattern::new(r"https://(.+\.)?example\.com")`.
+///
+/// It matches the whole origin, as if it began with `^` and ended with `$`.
+/// PHP Laravel's patterns match anywhere unless they say otherwise, so one
+/// for `example\.com` also allows `https://example.com.attacker.dev`.
+#[derive(Clone)]
+pub struct OriginPattern {
+    pattern: String,
+    regex: regex::Regex,
+}
+
+impl OriginPattern {
+    /// A pattern, in the [`regex`](https://docs.rs/regex) crate's syntax.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pattern isn't a valid regular expression. Config
+    /// files run when the application starts, so it never panics while
+    /// serving.
+    #[track_caller]
+    pub fn new(pattern: &str) -> Self {
+        match regex::Regex::new(&format!("^(?:{pattern})$")) {
+            Ok(regex) => Self {
+                pattern: pattern.to_owned(),
+                regex,
+            },
+            Err(error) => panic!("`{pattern}` isn't a valid origin pattern: {error}"),
+        }
+    }
+
+    /// A pattern for an origin with `*` wildcards, which match anything.
+    pub(crate) fn wildcard(origin: &str) -> Self {
+        let pattern = regex::escape(origin).replace(r"\*", ".*");
+        Self::new(&pattern)
+    }
+
+    /// Whether an origin matches.
+    pub fn matches(&self, origin: &str) -> bool {
+        self.regex.is_match(origin)
+    }
+
+    /// The pattern, as it was given.
+    pub fn as_str(&self) -> &str {
+        &self.pattern
+    }
+}
+
+impl PartialEq for OriginPattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.pattern == other.pattern
+    }
+}
+
+impl Eq for OriginPattern {}
+
+impl fmt::Debug for OriginPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("OriginPattern").field(&self.pattern).finish()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +177,31 @@ mod tests {
             Allowed::<Method>::only(["GET", "POST"]),
             Allowed::Only(vec![Method::GET, Method::POST])
         );
+    }
+
+    #[test]
+    fn patterns_match_whole_origins() {
+        let pattern = OriginPattern::new(r"https://(.+\.)?example\.com");
+
+        assert!(pattern.matches("https://example.com"));
+        assert!(pattern.matches("https://app.example.com"));
+        assert!(!pattern.matches("https://example.com.attacker.dev"));
+        assert!(!pattern.matches("http://example.com"));
+    }
+
+    #[test]
+    fn wildcards_match_anything_else_exactly() {
+        let wildcard = OriginPattern::wildcard("https://*.example.com");
+
+        assert!(wildcard.matches("https://app.example.com"));
+        assert!(!wildcard.matches("https://appxexample.com"));
+        assert!(!wildcard.matches("https://app.example.com.attacker.dev"));
+    }
+
+    #[test]
+    #[should_panic(expected = "isn't a valid origin pattern")]
+    fn invalid_patterns_are_mistakes() {
+        let _ = OriginPattern::new("https://(example.com");
     }
 
     #[test]

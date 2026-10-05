@@ -196,6 +196,8 @@ impl<S: Send + Sync> OptionalFromRequestParts<S> for Htmx {
 /// - Before either, a `laravel:error` event is dispatched, which a listener
 ///   may cancel to handle the error itself.
 /// - History restores aren't htmx requests, so they get the whole page.
+/// - Requests to the page's own origin send the CSRF token from the
+///   `XSRF-TOKEN` cookie, in an `X-XSRF-TOKEN` header, as Axios does.
 pub fn config() -> Html {
     const CONFIG: &str = concat!(
         r#"{"historyRestoreAsHxRequest":false,"responseHandling":["#,
@@ -207,8 +209,9 @@ pub fn config() -> Html {
     );
 
     Html::raw(format!(
-        r#"<meta name="htmx-config" content="{}"><script>{}</script>"#,
+        r#"<meta name="htmx-config" content="{}"><script>{}{}</script>"#,
         escape(CONFIG),
-        include_str!("errors.js")
+        include_str!("errors.js"),
+        include_str!("csrf.js")
     ))
 }

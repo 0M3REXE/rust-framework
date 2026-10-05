@@ -28,6 +28,8 @@ use std::sync::{Mutex, PoisonError};
 pub struct Env {
     vars: HashMap<String, String>,
     problems: Mutex<Vec<Problem>>,
+    /// The `.env` file's contents, for the process's environment.
+    dotenv: Option<String>,
 }
 
 /// A variable whose value isn't valid for the type it was read as.
@@ -37,27 +39,44 @@ struct Problem {
 }
 
 impl Env {
-    /// The process's environment, after loading `.env`, in the working
-    /// directory, into it. Variables already set in the process take
-    /// precedence over `.env`.
+    /// The process's environment, with the variables `.env`, in the working
+    /// directory, sets. Variables already set in the process take precedence
+    /// over `.env`.
     ///
     /// A `.env` that can't be read or has a mistake loads nothing, and is
     /// reported by [`Env::validate`].
+    ///
+    /// [`Application::run`](crate::Application::run) loads `.env` into the
+    /// process's environment too, as PHP Laravel does, so libraries that
+    /// read it directly see it. Reading it here doesn't, so applications
+    /// created in tests leave the environment they share alone.
     pub fn from_process() -> Self {
-        // A missing `.env` is fine: the environment may be configured directly.
-        // It's loaded into the process, as in PHP Laravel, so libraries that
-        // read the process environment directly see it too.
-        let loaded = super::dotenv::load(Path::new(".env"));
+        Self::from_process_and(Path::new(".env"))
+    }
 
-        let env: Self = std::env::vars_os()
+    fn from_process_and(dotenv: &Path) -> Self {
+        let mut env: Self = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
 
-        if let Err(message) = loaded {
-            env.record(".env", message);
+        // A missing `.env` is fine: the environment may be configured directly.
+        match super::dotenv::read(dotenv) {
+            Ok(Some(dotenv)) => {
+                for (key, value) in dotenv.vars {
+                    env.vars.entry(key).or_insert(value);
+                }
+                env.dotenv = Some(dotenv.contents);
+            }
+            Ok(None) => {}
+            Err(message) => env.record(".env", message),
         }
 
         env
+    }
+
+    /// The `.env` file's contents, if it was read.
+    pub(crate) fn take_dotenv(&mut self) -> Option<String> {
+        self.dotenv.take()
     }
 
     /// A variable, parsed into a type. Missing and empty values are `None`,
@@ -129,6 +148,7 @@ impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for Env {
                 .map(|(key, value)| (key.into(), value.into()))
                 .collect(),
             problems: Mutex::default(),
+            dotenv: None,
         }
     }
 }
@@ -269,5 +289,26 @@ mod tests {
 
         assert!(output.contains("APP_KEY"));
         assert!(!output.contains("secret"));
+    }
+
+    #[test]
+    fn dotenv_is_read_without_changing_the_process() {
+        let path = std::env::temp_dir().join(format!("laravel-env-{}", std::process::id()));
+        std::fs::write(&path, "LARAVEL_ENV_TEST_NAME=Laravel\nPATH=/from/dotenv\n").unwrap();
+
+        let mut env = Env::from_process_and(&path);
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(env.get::<String>("LARAVEL_ENV_TEST_NAME").as_deref(), Some("Laravel"));
+        assert_ne!(
+            env.get::<String>("PATH").as_deref(),
+            Some("/from/dotenv"),
+            "the process wins"
+        );
+        assert!(std::env::var_os("LARAVEL_ENV_TEST_NAME").is_none());
+        assert!(
+            env.take_dotenv()
+                .is_some_and(|contents| contents.contains("LARAVEL_ENV_TEST_NAME"))
+        );
     }
 }

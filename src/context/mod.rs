@@ -31,6 +31,7 @@ use self::once::Memos;
 pub use self::once::{once, once_for};
 use self::values::Values;
 pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hidden, has};
+use crate::clock::Clock;
 use crate::config::Config;
 use crate::container::Services;
 use crate::cookie::Jar;
@@ -98,6 +99,7 @@ pub(crate) struct Shared {
     pub(crate) assets: Arc<crate::routing::assets::Assets>,
     pub(crate) exceptions: Arc<ExceptionHandler>,
     pub(crate) shutdown: Shutdown,
+    pub(crate) clock: Clock,
 }
 
 /// What only a request's context has.
@@ -196,6 +198,12 @@ impl Context {
         }
     }
 
+    /// The application's exception handler.
+    #[cfg(feature = "inertia")]
+    pub(crate) fn exceptions(&self) -> &ExceptionHandler {
+        &self.0.app.exceptions
+    }
+
     /// Resolves once the server begins to stop.
     pub(crate) fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
         self.0.app.shutdown.begun()
@@ -218,6 +226,10 @@ impl Context {
 
     /// The scheme and host URLs start with: the request's, or else the
     /// application's URL, from `APP_URL`.
+    pub(crate) fn clock(&self) -> &Clock {
+        &self.0.app.clock
+    }
+
     pub(crate) fn config(&self) -> &Config {
         &self.0.app.config
     }
@@ -335,6 +347,7 @@ impl Shared {
             assets: Arc::new(crate::routing::assets::Assets::new(Vec::new(), false)),
             exceptions: Arc::new(ExceptionHandler::new(crate::exceptions::Exceptions::default(), false)),
             shutdown: Shutdown::new(),
+            clock: Clock::default(),
             config,
         })
     }

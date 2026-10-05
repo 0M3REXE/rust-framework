@@ -1,15 +1,18 @@
 //! Reporting and rendering errors.
 
 mod page;
+pub(crate) mod panic;
 
 use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::fmt;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use axum::body::Body;
 use axum::response::{Html, IntoResponse, Response};
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use http::{HeaderMap, HeaderName, header};
 use serde_json::{Value, json};
@@ -256,6 +259,14 @@ impl ExceptionHandler {
         (response, reported)
     }
 
+    /// Report the error, then render it as a response, which keeps it as
+    /// [`Handled`] for tests.
+    pub(crate) fn respond(&self, error: Arc<Error>, request: &Request) -> Response {
+        let (mut response, reported) = self.handle(&error, request);
+        response.extensions_mut().insert(Handled { error, reported });
+        response
+    }
+
     /// The status the error was given, or else its type's, or else a `500`.
     fn status_of(&self, error: &Error) -> StatusCode {
         error
@@ -436,6 +447,12 @@ pub(crate) struct Handled {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
+/// The request an Inertia page's handler got, kept on the page by the
+/// nearest [`ResponseBoundary`], so a prop that fails is rendered with it.
+#[cfg(feature = "inertia")]
+#[derive(Clone)]
+pub(crate) struct RenderRequest(pub(crate) Arc<http::request::Parts>);
+
 /// An error waiting to be rendered by the nearest [`ResponseBoundary`].
 /// Response extensions must be `Clone`, hence the `Arc`.
 #[derive(Clone)]
@@ -517,7 +534,17 @@ where
             let (parts, body) = request.into_parts();
             let snapshot = parts.clone();
 
-            let mut response = inner.call(axum::extract::Request::from_parts(parts, body)).await?;
+            // A panic is a failure like any other, rendered here, so the
+            // middleware outside see it as a response, as PHP Laravel's
+            // pipeline catches `Error`s along with exceptions.
+            let request = axum::extract::Request::from_parts(parts, body);
+            let handled = AssertUnwindSafe(async move { inner.call(request).await })
+                .catch_unwind()
+                .await;
+            let mut response = match handled {
+                Ok(response) => response?,
+                Err(panic) => panic::into_error(&*panic).into_response(),
+            };
 
             if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
                 let request = axum::extract::Request::from_parts(snapshot.clone(), Body::empty());
@@ -534,13 +561,20 @@ where
             }
 
             let Some(PendingError(error)) = response.extensions_mut().remove::<PendingError>() else {
+                // An Inertia page's props resolve outside, where they may
+                // fail: that's the handler's failure, for Inertia's
+                // middleware to render with the request the handler got.
+                #[cfg(feature = "inertia")]
+                if ::inertia::axum::is_render(&response) && response.extensions().get::<RenderRequest>().is_none() {
+                    response.extensions_mut().insert(RenderRequest(Arc::new(snapshot)));
+                }
+
                 return Ok(response);
             };
 
             let request = Request::from_http(axum::extract::Request::from_parts(snapshot, Body::empty()));
-            let (mut rendered, reported) = handler.handle(&error, &request);
+            let mut rendered = handler.respond(error, &request);
             keep_headers(response.headers(), rendered.headers_mut());
-            rendered.extensions_mut().insert(Handled { error, reported });
 
             Ok(rendered)
         })

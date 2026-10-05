@@ -195,6 +195,12 @@ impl Event {
             Data::View(view) => view.render()?.into_string(),
             Data::Json(json) => json.map_err(|error| Error::msg(500, error))?,
         };
+        // Each line break starts a `data:` line, and Axum breaks lines at
+        // `\r` and at `\n`, so a `\r\n`, such as a template's written on
+        // Windows, would be two: the page would see a blank line between.
+        if data.contains("\r\n") {
+            data = data.replace("\r\n", "\n");
+        }
         // Browsers drop an event without data, so an empty one is sent as a
         // single line break, which still triggers the page's listeners.
         if data.is_empty() {

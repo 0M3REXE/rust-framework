@@ -166,7 +166,7 @@ pub async fn report() -> File {
 }
 ```
 
-Names that aren't plain ASCII, such as `Résumé.pdf`, are sent exactly, with a simplified fallback for older browsers.
+Names that aren't plain ASCII, such as `Résumé.pdf`, are sent exactly, with a fallback for older browsers that's transliterated as PHP Laravel's is: `Resume.pdf`.
 
 <a name="file-responses"></a>
 ### File Responses

@@ -102,7 +102,7 @@ impl TrustProxies {
         let peer = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
-            .map(|info| info.0.ip());
+            .map(|info| info.0.ip().to_canonical());
 
         if !peer.is_some_and(|peer| proxies.trust(peer)) {
             for header in FORWARDED_HEADERS {
@@ -117,7 +117,7 @@ impl TrustProxies {
             .iter()
             .filter_map(|value| value.to_str().ok())
             .flat_map(|value| value.split(','))
-            .filter_map(|address| IpAddr::from_str(address.trim()).ok())
+            .filter_map(forwarded_address)
             .collect();
 
         // The client is the last address that isn't a trusted proxy, or,
@@ -135,6 +135,27 @@ impl TrustProxies {
             request.extensions_mut().insert(TrustedClient(client));
         }
     }
+}
+
+/// An `X-Forwarded-For` entry's address. Proxies such as Azure's Application
+/// Gateway add the client's port, so it's removed, as Symfony removes it for
+/// PHP Laravel: `203.0.113.5:54321`, or `[2001:db8::1]:443`. An IPv4 address
+/// written as IPv6 (`::ffff:203.0.113.5`) is read as IPv4, so it's in IPv4
+/// networks; a server listening on `::` sees IPv4 clients that way.
+///
+/// Entries that aren't addresses are skipped, as Symfony skips them.
+fn forwarded_address(entry: &str) -> Option<IpAddr> {
+    let entry = entry.trim();
+
+    let address = IpAddr::from_str(entry)
+        .or_else(|_| SocketAddr::from_str(entry).map(|address| address.ip()))
+        .or_else(|_| {
+            let bracketed = entry.strip_prefix('[').and_then(|entry| entry.strip_suffix(']'));
+            IpAddr::from_str(bracketed.unwrap_or_default())
+        })
+        .ok()?;
+
+    Some(address.to_canonical())
 }
 
 impl Proxies {
@@ -278,5 +299,30 @@ mod tests {
     #[should_panic(expected = "isn't an IP address or network")]
     fn invalid_proxies_are_rejected() {
         let _ = TrustProxies::at(["not-an-ip"]);
+    }
+
+    #[test]
+    fn ports_are_removed_from_forwarded_addresses() {
+        assert_eq!(
+            client(&["10.0.0.0/8"], "10.0.0.1", "198.51.100.9, 203.0.113.7:54321").as_deref(),
+            Some("203.0.113.7")
+        );
+        assert_eq!(
+            client(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]:443").as_deref(),
+            Some("2001:db8::1")
+        );
+        assert_eq!(
+            client(&["10.0.0.0/8"], "10.0.0.1", "[2001:db8::1]").as_deref(),
+            Some("2001:db8::1")
+        );
+    }
+
+    #[test]
+    fn ipv4_addresses_written_as_ipv6_are_ipv4() {
+        // A server listening on `::` sees an IPv4 proxy this way.
+        assert_eq!(
+            client(&["10.0.0.0/8"], "::ffff:10.0.0.1", "::ffff:203.0.113.7, 10.0.0.2").as_deref(),
+            Some("203.0.113.7")
+        );
     }
 }

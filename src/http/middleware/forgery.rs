@@ -76,14 +76,20 @@ impl PreventRequestForgery {
         }
     }
 
-    /// Whether the request carries the session's CSRF token.
+    /// Whether the request carries the session's CSRF token: in its `_token`
+    /// field, or else its `X-CSRF-TOKEN` header, or else its `X-XSRF-TOKEN`
+    /// header, in PHP Laravel's order.
     async fn tokens_match(request: &mut Request, session: &Session) -> Result<bool> {
-        let token = match request.header("x-csrf-token") {
+        request.load_input().await?;
+
+        let field = request.string("_token").filter(|token| !token.is_empty());
+        let header = || request.header("x-csrf-token").filter(|token| !token.is_empty());
+        let token = match field.or_else(header) {
             Some(token) => Some(token.to_owned()),
+            // The XSRF-TOKEN cookie is encrypted, with its name's prefix.
+            // PHP Laravel strips the prefix without checking it; checking it
+            // means only the XSRF-TOKEN cookie's own value is accepted.
             None => match request.header("x-xsrf-token") {
-                // The XSRF-TOKEN cookie is encrypted, with its name's prefix.
-                // PHP Laravel strips the prefix without checking it; checking it
-                // means only the XSRF-TOKEN cookie's own value is accepted.
                 Some(encrypted) => {
                     let encrypter = request.encrypter()?;
                     encrypter
@@ -91,10 +97,7 @@ impl PreventRequestForgery {
                         .ok()
                         .and_then(|value| validate_prefix(XSRF_COOKIE, &value, encrypter).map(str::to_owned))
                 }
-                None => {
-                    request.load_input().await?;
-                    request.string("_token").map(str::to_owned)
-                }
+                None => None,
             },
         };
 

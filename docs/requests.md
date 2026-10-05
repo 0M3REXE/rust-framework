@@ -91,6 +91,7 @@ let headers = request.headers();                   // every header
 request.wants_json();     // the client's preferred type is JSON
 request.expects_json();   // an `api` route, or the client asked for JSON, or made an AJAX request without preferring HTML
 request.ajax();           // an `X-Requested-With: XMLHttpRequest` request
+request.prefetch();       // the browser is prefetching the page (`Purpose: prefetch`)
 ```
 
 To respond in whichever format the client prefers, such as Markdown for an AI agent and HTML for a browser, ask which of the types you offer it prefers, by its `Accept` header's order and quality values. Types may be short names, such as `"json"`:
@@ -199,7 +200,9 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.md#invalid-input), a `422 Unprocessable Content` that names the field: a missing `email` is "The email field is required."
+Forms send every value as text, so text is read as whatever the type asks for: `age=42` is a `u32`, and a checked checkbox's `on` (or `1`, `true` or `yes`) is `true`. Nested fields, such as `address[city]` or `items[0][sku]`, deserialize into nested structs and lists.
+
+If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.md#invalid-input), a `422 Unprocessable Content` naming every field that doesn't fit, with PHP Laravel's messages: a missing `email` is "The email field is required.", and `age=forty` is "The age field must be an integer." A field that's `null`, as `ConvertEmptyStringsToNull` leaves an empty one, is missing too, unless its type is an `Option`.
 
 <a name="the-raw-body-and-json"></a>
 ### The Raw Body and JSON

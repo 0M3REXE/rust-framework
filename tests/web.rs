@@ -107,6 +107,7 @@ fn routes(route: &mut Router) {
     });
     route.get("/forget", || async { laravel::cookies().forget("theme") });
     route.post("/echo", echo);
+    route.get("/token", |session: Session| async move { session.token() });
     route.post("/webhooks/stripe", || async { "received" });
     route.get("/url", || async { laravel::url("/home") });
     route.post("/saved", || async {
@@ -150,6 +151,23 @@ async fn sessions_persist_to_the_next_request(#[case] driver: Driver) {
         .with_cookies_from(&first)
         .await
         .assert_json(json!({ "name": "Taylor", "status": "Saved!" }));
+}
+
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn sessions_expire_after_their_lifetime(#[case] driver: Driver) {
+    let app = app(driver);
+    let first = remember_taylor(&app).await;
+
+    // The default lifetime is two hours.
+    app.travel(Duration::from_secs(121 * 60));
+    app.get("/show")
+        .with_cookies_from(&first)
+        .await
+        .assert_json_path("name", serde_json::Value::Null);
 }
 
 #[rstest]
@@ -519,6 +537,30 @@ async fn cross_site_writes_with_a_forged_xsrf_token_are_rejected() {
         .header("x-xsrf-token", "forged")
         .await
         .assert_status(419);
+}
+
+#[tokio::test]
+async fn the_token_field_comes_before_the_headers() {
+    // Like PHP Laravel, so a form's fresh `_token` wins over a header pinned
+    // when the page loaded, such as htmx's `hx-headers`, after a login
+    // regenerates the token.
+    let app = app(Driver::Array);
+    let page = app.get("/token").await;
+    let token = page.text();
+
+    cross_site(&app)
+        .with_cookies_from(&page)
+        .header("x-csrf-token", "stale")
+        .form(&[("_token", token.as_str())])
+        .await
+        .assert_ok();
+
+    cross_site(&app)
+        .with_cookies_from(&page)
+        .header("x-csrf-token", &token)
+        .form(&[("_token", "")])
+        .await
+        .assert_ok();
 }
 
 #[tokio::test]

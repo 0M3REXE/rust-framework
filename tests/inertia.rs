@@ -50,6 +50,19 @@ fn app() -> Application {
                 route.get("/admin", || async {
                     Err::<(), _>(laravel::abort_with(403, "Admins only."))
                 });
+                route.get("/stats/missing", |inertia: Inertia| async move {
+                    let stats = inertia::try_lazy(|| async { Err::<u32, _>(laravel::abort(404)) });
+
+                    inertia.render("Stats", props! { "stats" => stats })
+                });
+                route.get("/explode", || async {
+                    panic!("the handler failed");
+                    #[expect(unreachable_code, reason = "the handler's response type")]
+                    "unreachable"
+                });
+                route.get("/stats/declined", |inertia: Inertia| async move {
+                    inertia.render("Stats", props! { "stats" => inertia::try_lazy(charge) })
+                });
             });
         })
         .with_middleware(|middleware, _| {
@@ -140,6 +153,46 @@ async fn htmx_requests_get_laravels_own_error_pages() {
         .assert_status(403)
         .assert_see("Admins only.")
         .assert_dont_see("data-page");
+}
+
+#[tokio::test]
+async fn a_failing_prop_renders_as_any_error_does() {
+    app()
+        .get("/stats/missing")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_not_found()
+        .assert_nothing_reported()
+        .assert_inertia()
+        .component("Error")
+        .equals("status", 404);
+
+    app()
+        .get("/stats/declined")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_server_error()
+        .assert_reported::<CardDeclined>()
+        .assert_inertia()
+        .component("Error")
+        .equals("status", 500);
+}
+
+#[tokio::test]
+async fn panics_render_as_the_error_page() {
+    // Its group's middleware see a panic as a response, like any failure.
+    app()
+        .get("/explode")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_server_error()
+        .assert_inertia()
+        .component("Error")
+        .equals("status", 500)
+        .equals("appName", "Test");
 }
 
 #[derive(Debug, thiserror::Error)]

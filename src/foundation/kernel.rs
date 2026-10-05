@@ -1,9 +1,7 @@
 //! The HTTP kernel: what wraps every request.
 
 use std::any::Any;
-use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::Once;
 use std::time::Instant;
 
 use axum::extract::DefaultBodyLimit;
@@ -16,7 +14,6 @@ use tracing::Instrument;
 
 use crate::context::{Context, InContext, RequestState, Shared};
 use crate::cookie::Jar;
-use crate::error::Error;
 use crate::exceptions::{RecordReports, ResponseBoundary};
 use crate::http::RequestId;
 use crate::http::middleware::TrustProxies;
@@ -221,45 +218,12 @@ const HEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf
 const UNHEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application down</title>
 <style>html{min-height:100%;background:linear-gradient(oklch(70.4% 0.191 22.216),#fff)}</style></head><body></body></html>"#;
 
-thread_local! {
-    /// Where the latest panic on this thread happened, for the error that
-    /// reports it: `CatchPanicLayer` hands over the panic's message, but
-    /// not its location.
-    static PANIC_LOCATION: Cell<Option<String>> = const { Cell::new(None) };
-}
-
-/// Remember where panics happen, for [`panic_response`], keeping whatever
-/// the process already does with them, such as printing them.
-pub(super) fn capture_panic_locations() {
-    static INSTALLED: Once = Once::new();
-
-    INSTALLED.call_once(|| {
-        let previous = std::panic::take_hook();
-
-        std::panic::set_hook(Box::new(move |info| {
-            PANIC_LOCATION.set(info.location().map(ToString::to_string));
-            previous(info);
-        }));
-    });
-}
-
+/// A panic outside every route's error boundary, such as in a global
+/// middleware.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "`CatchPanicLayer` hands over the panic by value"
 )]
 fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
-    let message = panic
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or("the handler panicked");
-
-    let message = match PANIC_LOCATION.take() {
-        Some(location) => format!("Panic at {location}: {message}"),
-        None => format!("Panic: {message}"),
-    };
-
-    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message)
-        .without_location()
-        .into_response()
+    crate::exceptions::panic::into_error(&*panic).into_response()
 }

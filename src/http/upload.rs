@@ -46,8 +46,10 @@ pub struct UploadedFile {
 }
 
 impl UploadedFile {
-    /// The file's name on the user's computer. It's whatever the browser
-    /// sent, so never use it as a path as it is.
+    /// The file's name on the user's computer: the part of what the browser
+    /// sent after its last `/` or `\`, as PHP Laravel keeps it, so it's
+    /// never a path to somewhere else. It's still the user's choice, such as
+    /// `..`, so never use it as a file name as it is.
     pub fn client_name(&self) -> &str {
         &self.client_name
     }
@@ -108,6 +110,13 @@ impl fmt::Debug for UploadedFile {
     }
 }
 
+/// A file name sent by a client, without the directories it may have sent
+/// with it, as Symfony keeps it: `C:\Users\taylor\photo.jpg` is
+/// `photo.jpg`, and `../../.env` is `.env`.
+fn base_name(name: &str) -> String {
+    name.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
+}
+
 /// A request's uploaded files, by their input path: `avatar`, or
 /// `photos.0` for the first of `photos[]`.
 #[derive(Debug, Clone, Default)]
@@ -165,7 +174,7 @@ pub(crate) async fn read(
             continue;
         };
 
-        let Some(client_name) = field.file_name().map(str::to_owned) else {
+        let Some(client_name) = field.file_name().map(base_name) else {
             if fields.len() >= server.max_input_vars {
                 return Err(too_many(format!(
                     "The form has more than {} fields (`SERVER_MAX_INPUT_VARS`)",

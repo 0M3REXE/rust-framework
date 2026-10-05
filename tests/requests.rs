@@ -144,6 +144,14 @@ mod bodies {
         sku: String,
     }
 
+    #[derive(Debug, Deserialize)]
+    struct Signup {
+        name: String,
+        age: u32,
+        #[serde(default)]
+        subscribe: bool,
+    }
+
     /// Checks a webhook's "signature" against the body's exact bytes, as a
     /// middleware verifying Stripe's would.
     struct VerifySignature;
@@ -171,6 +179,10 @@ mod bodies {
                         Ok::<_, laravel::Error>(
                             items.iter().map(|item| item.sku.as_str()).collect::<Vec<_>>().join(","),
                         )
+                    });
+                    route.post("/signup", |request: Request| async move {
+                        let signup: Signup = request.parse()?;
+                        Ok::<_, laravel::Error>(format!("{}:{}:{}", signup.name, signup.age, signup.subscribe))
                     });
                     route.post("/count", |request: Request| async move {
                         let count: u32 = request.json()?;
@@ -244,11 +256,38 @@ mod bodies {
             .await
             .assert_status(422)
             .assert_json(serde_json::json!({
-                "message": "The sku field is required.",
-                "errors": { "1.sku": ["The sku field is required."] },
+                "message": "The 1.sku field is required.",
+                "errors": { "1.sku": ["The 1.sku field is required."] },
             }));
 
         let (status, _) = send("/api/count", "not json", &[("content-type", "text/plain")]).await;
         assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn forms_are_read_into_types() {
+        app()
+            .post("/api/signup")
+            .form(&[("name", "Taylor"), ("age", "40"), ("subscribe", "on")])
+            .await
+            .assert_ok()
+            .assert_see("Taylor:40:true");
+    }
+
+    #[tokio::test]
+    async fn every_field_of_a_form_that_doesnt_fit_is_reported() {
+        app()
+            .post("/api/signup")
+            .form(&[("age", "forty"), ("subscribe", "maybe")])
+            .await
+            .assert_status(422)
+            .assert_json(serde_json::json!({
+                "message": "The name field is required. (and 2 more errors)",
+                "errors": {
+                    "name": ["The name field is required."],
+                    "age": ["The age field must be an integer."],
+                    "subscribe": ["The subscribe field must be true or false."],
+                },
+            }));
     }
 }

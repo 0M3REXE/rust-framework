@@ -39,6 +39,7 @@
 
 #![warn(missing_docs)]
 
+mod clock;
 pub mod config;
 pub mod container;
 pub mod context;
@@ -66,6 +67,7 @@ pub use axum;
 /// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
 pub use laravel_omega_macros::embed;
 
+pub use crate::clock::now;
 pub use crate::config::Config;
 pub use crate::container::service;
 pub use crate::context::{once, once_for};

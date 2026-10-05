@@ -43,9 +43,11 @@
 use std::any::{TypeId, type_name};
 use std::convert::Infallible;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use axum::body::Body;
 use axum::response::IntoResponse;
+use http::request::Parts;
 
 pub use ::inertia::axum::InertiaLayer;
 use ::inertia::ssr::HttpGateway;
@@ -57,8 +59,9 @@ pub use ::inertia::{
 };
 pub use ::vite::Vite;
 
+use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::exceptions::ErrorPages;
+use crate::exceptions::{ErrorPages, RenderRequest};
 use crate::html::escape;
 use crate::http::{IntoMiddleware, MiddlewareGroup, Next, Request};
 use crate::view::{Html, View, ViewData};
@@ -186,20 +189,33 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         let shared = middleware.share(&request);
         let error_page = middleware.error_page().map(str::to_owned);
 
+        // The request the page's handler got, for rendering a prop's failure.
+        let handled = OnceLock::new();
+        let handled = &handled;
+
         let response = layer
-            .handle(request.into_http(), |mut request| async move {
-                if let Some(inertia) = request.extensions().get::<Inertia>().cloned() {
-                    for (key, prop) in shared {
-                        inertia.share(key, prop);
+            .handle_with(
+                request.into_http(),
+                |mut request| async move {
+                    if let Some(inertia) = request.extensions().get::<Inertia>().cloned() {
+                        for (key, prop) in shared {
+                            inertia.share(key, prop);
+                        }
+
+                        if let Some(component) = error_page {
+                            request.extensions_mut().insert(error_pages(inertia, component));
+                        }
                     }
 
-                    if let Some(component) = error_page {
-                        request.extensions_mut().insert(error_pages(inertia, component));
+                    let mut response = next.run(Request::from_http(request)).await;
+                    if let Some(RenderRequest(parts)) = response.extensions_mut().remove::<RenderRequest>() {
+                        let _ = handled.set(parts);
                     }
-                }
 
-                Ok::<_, Infallible>(next.run(Request::from_http(request)).await)
-            })
+                    Ok::<_, Infallible>(response)
+                },
+                |error| prop_failed(Error::from_boxed(error.into_inner()), handled.get()),
+            )
             .await;
 
         // The root view can't fail inside Inertia, so a failure waits here,
@@ -209,6 +225,22 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         }
 
         Ok(response.unwrap_or_else(|never| match never {}))
+    }
+}
+
+/// Render a prop's failure, as the boundary around the page's handler
+/// would have rendered the handler's: with the request it got, and the
+/// application's error pages, which may be Inertia pages themselves. A
+/// prop's error may be a `laravel::Error` with a status of its own, such as
+/// an `abort(404)`.
+fn prop_failed(error: Error, request: Option<&Arc<http::request::Parts>>) -> crate::http::Response {
+    match (Context::current(), request) {
+        (Some(context), Some(parts)) => {
+            let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
+            context.exceptions().respond(Arc::new(error), &request)
+        }
+        // Without them, the kernel's boundary renders it.
+        _ => error.into_response(),
     }
 }
 
