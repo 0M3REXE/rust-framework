@@ -10,6 +10,7 @@
     - [Typed Input Values](#typed-input-values)
     - [Determining if Input Is Present](#determining-if-input-is-present)
     - [Deserializing Input](#deserializing-input)
+    - [The Raw Body and JSON](#the-raw-body-and-json)
     - [Body Size](#body-size)
 - [Files](#files)
     - [Retrieving Uploaded Files](#retrieving-uploaded-files)
@@ -199,6 +200,37 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 ```
 
 If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.md#invalid-input), a `422 Unprocessable Content` that names the field: a missing `email` is "The email field is required."
+
+<a name="the-raw-body-and-json"></a>
+### The Raw Body and JSON
+
+Input is a map of fields, so a JSON body that's a list or a single value, such as `[{"sku": "A"}]` or `3`, isn't input. Deserialize the whole body with `json` instead, into any type:
+
+```rust
+#[derive(Deserialize)]
+struct Item {
+    sku: String,
+    quantity: u32,
+}
+
+pub async fn import(request: Request) -> laravel::Result<String> {
+    let items: Vec<Item> = request.json()?;
+    // ...
+}
+```
+
+A body that isn't JSON is a `400 Bad Request`, and JSON that doesn't fit the type is a `422`, naming the field as `parse` does: "The 1.sku field is required."
+
+The `content` method returns the body exactly as it was sent, as `Bytes`, or `None` for a `multipart/form-data` body, whose files aren't kept in memory. That's what verifying a webhook's signature needs, since the signature is of the exact bytes, not of the input they decode to:
+
+```rust
+let payload = request.content().or_abort(400)?;
+let signature = request.header("stripe-signature").or_abort(400)?;
+
+verify(payload, signature)?;
+```
+
+In a [middleware](#input-in-middleware), load the input first.
 
 <a name="body-size"></a>
 ### Body Size

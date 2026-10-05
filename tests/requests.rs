@@ -128,3 +128,127 @@ fn clients_accept_what_their_header_allows() {
     assert!(request("/", &[("accept", "*/*")]).accepts(&["application/pdf"]));
     assert!(!request("/", &[("accept", "text/csv;q=0")]).accepts(&["text/csv"]));
 }
+
+mod bodies {
+    use http_body_util::BodyExt;
+    use laravel::config::Env;
+    use laravel::http::{Middleware, Next, Response};
+    use laravel::routing::Router;
+    use laravel::testing::MakesHttpRequests;
+    use laravel::{Application, OrAbort, Request};
+    use serde::Deserialize;
+    use tower::ServiceExt;
+
+    #[derive(Debug, Deserialize)]
+    struct Item {
+        sku: String,
+    }
+
+    /// Checks a webhook's "signature" against the body's exact bytes, as a
+    /// middleware verifying Stripe's would.
+    struct VerifySignature;
+
+    impl Middleware for VerifySignature {
+        async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+            request.load_input().await?;
+            let expected = request.header("x-signature").or_abort(400)?.to_owned();
+            let actual = request.content().or_abort(400)?.len().to_string();
+            laravel::abort_unless(actual == expected, 403)?;
+            Ok(next.run(request).await)
+        }
+    }
+
+    fn app() -> Application {
+        Application::configure()
+            .with_env(Env::default())
+            .with_routing(|routing, _| {
+                routing.api(|route: &mut Router| {
+                    route.post("/echo", |request: Request| async move {
+                        String::from_utf8(request.content().unwrap().to_vec()).unwrap()
+                    });
+                    route.post("/import", |request: Request| async move {
+                        let items: Vec<Item> = request.json()?;
+                        Ok::<_, laravel::Error>(
+                            items.iter().map(|item| item.sku.as_str()).collect::<Vec<_>>().join(","),
+                        )
+                    });
+                    route.post("/count", |request: Request| async move {
+                        let count: u32 = request.json()?;
+                        Ok::<_, laravel::Error>(count.to_string())
+                    });
+                    route
+                        .post("/webhook", |request: Request| async move {
+                            // The handler still has the body, and its input.
+                            format!(
+                                "{}:{}",
+                                request.content().unwrap().len(),
+                                request.string("event").unwrap_or_default()
+                            )
+                        })
+                        .middleware(VerifySignature);
+                });
+            })
+            .create()
+    }
+
+    /// Send a body exactly as given, as a webhook's sender would.
+    async fn send(uri: &str, body: &'static str, headers: &[(&str, &str)]) -> (u16, String) {
+        let mut request = http::Request::post(uri)
+            .header("host", "localhost")
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(laravel::axum::body::Body::from(body)).unwrap();
+        let response = app().into_router().oneshot(request).await.unwrap();
+        let status = response.status().as_u16();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn the_body_is_kept_exactly_as_sent() {
+        let body = "{ \"b\": 2,\n  \"a\": 1.50 }";
+
+        assert_eq!(send("/api/echo", body, &[]).await, (200, body.to_owned()));
+    }
+
+    #[tokio::test]
+    async fn middleware_can_check_the_exact_body_and_leave_it_for_the_handler() {
+        let body = r#"{"event":"paid"}"#;
+
+        let (status, text) = send("/api/webhook", body, &[("x-signature", "16")]).await;
+        assert_eq!((status, text.as_str()), (200, "16:paid"));
+
+        let (status, _) = send("/api/webhook", body, &[("x-signature", "99")]).await;
+        assert_eq!(status, 403);
+    }
+
+    #[tokio::test]
+    async fn json_bodies_may_be_lists_or_single_values() {
+        let app = app();
+
+        app.post("/api/import")
+            .json(&serde_json::json!([{ "sku": "A" }, { "sku": "B" }]))
+            .await
+            .assert_ok()
+            .assert_see("A,B");
+        app.post("/api/count").json(&serde_json::json!(3)).await.assert_see("3");
+    }
+
+    #[tokio::test]
+    async fn json_that_doesnt_fit_is_unprocessable_and_other_bodies_are_bad_requests() {
+        app()
+            .post("/api/import")
+            .json(&serde_json::json!([{ "sku": "A" }, { "name": "B" }]))
+            .await
+            .assert_status(422)
+            .assert_json(serde_json::json!({
+                "message": "The sku field is required.",
+                "errors": { "1.sku": ["The sku field is required."] },
+            }));
+
+        let (status, _) = send("/api/count", "not json", &[("content-type", "text/plain")]).await;
+        assert_eq!(status, 400);
+    }
+}

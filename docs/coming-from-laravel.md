@@ -296,6 +296,8 @@ See [HTTP Tests](testing.md).
 | `$request->fullUrlWithQuery([...])`, `fullUrlWithoutQuery` | `request.full_url_with_query([..])`, `full_url_without_query` |
 | `$request->host()`, `secure()` | `request.host()`, `is_secure()` |
 | `$request->prefers([...])`, `accepts(..)` | `request.prefers(&[..])`, `accepts(&[..])` |
+| `$request->getContent()` | `request.content()` |
+| `$request->json()->all()` | `request.json::<T>()?` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
 | `$request->validate([...])` | `request.parse::<T>()?`, for now |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
@@ -376,6 +378,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `$file->store('avatars')` saves an upload to a disk | Not yet: copy the file from its `path` |
 | Invalid input in a form redirects back with its errors and old input | It's a `422` page, until `Valid<T>` arrives; JSON requests get the same `422` JSON as PHP Laravel's |
 | A body that isn't valid JSON is ignored, and any `+json` type is JSON | It's a `400`, and only `application/json` is JSON |
+| A JSON body that's a list or a single value is input, keyed `0`, `1`, … | It isn't input: read it with `request.json::<T>()?` |
 | `items[0][name]` is an array | It's an object keyed `"0"` |
 | `filled([])` is true, and `only`/`except` take dot paths | `filled([])` is false, and `only`/`except` take top-level names |
 

@@ -596,6 +596,72 @@ impl Request {
         &mut self.parts.extensions
     }
 
+    /// The body, exactly as the client sent it: PHP Laravel's `getContent()`,
+    /// for checking a webhook's signature, which is computed over the
+    /// original bytes, or reading a body that isn't a form or JSON.
+    ///
+    /// ```no_run
+    /// # fn verify(payload: &[u8], signature: &str) -> laravel::Result<()> { Ok(()) }
+    /// use laravel::OrAbort;
+    ///
+    /// async fn stripe_webhook(request: laravel::Request) -> laravel::Result<&'static str> {
+    ///     let signature = request.header("stripe-signature").or_abort(400)?;
+    ///     verify(request.content().or_abort(400)?, signature)?;
+    ///     Ok("received")
+    /// }
+    /// ```
+    ///
+    /// Like input, it's read right away in a handler, and in a middleware
+    /// once it calls [`Request::load_input`]; it's `None` until then. A
+    /// multipart body's files go to disk rather than memory, so it has none.
+    pub fn content(&self) -> Option<&Bytes> {
+        let is_multipart = self
+            .header(header::CONTENT_TYPE)
+            .is_some_and(|content_type| content_type.starts_with("multipart/form-data"));
+
+        self.loaded.as_ref().map(|(bytes, _)| bytes).filter(|_| !is_multipart)
+    }
+
+    /// The body as JSON, deserialized into a type, whatever its shape: an
+    /// object, a list such as a batch of items, or a single value. Input
+    /// only holds objects, so this is how a handler reads the others.
+    ///
+    /// ```no_run
+    /// # #[derive(serde::Deserialize)] struct Item { sku: String }
+    /// async fn import(request: laravel::Request) -> laravel::Result<String> {
+    ///     let items: Vec<Item> = request.json()?;
+    ///     Ok(format!("{} items", items.len()))
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails with a `400` when the body isn't JSON, and with a `422` naming
+    /// the field when it doesn't fit the type, as [`parse`](Request::parse) does.
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T> {
+        let Some(bytes) = self.content() else {
+            return Err(match self.loaded {
+                Some(_) => Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON"),
+                None => Error::msg(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "The body hasn't been read: call `load_input` first in a middleware",
+                ),
+            });
+        };
+
+        // Whether it's JSON at all is the client's mistake in sending it;
+        // whether it fits the type is the input's, as with `parse`.
+        let value: Value = serde_json::from_slice(bytes)
+            .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
+
+        serde_path_to_error::deserialize(value).map_err(|error| {
+            Error::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                super::invalid_input::from_deserialize(&error),
+            )
+        })
+    }
+
     /// A file uploaded with a `multipart/form-data` form, by its input
     /// name, in dot notation: `avatar`, `user.avatar` for `user[avatar]`, or
     /// `photos.0` for the first of `photos[]`. PHP Laravel's `file()`.
