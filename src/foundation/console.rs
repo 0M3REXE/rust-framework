@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use super::Application;
+use crate::config::dotenv;
 use crate::crypt::Encrypter;
 use crate::routing::RouteInfo;
 
@@ -53,6 +54,8 @@ impl Application {
     /// Stopping is graceful: the server stops accepting connections, and
     /// requests in progress get up to the `server` section's
     /// `shutdown_timeout` to finish, so a deploy doesn't cut them off.
+    /// Requests still running after that are cut off with a `503`, even if
+    /// the runtime goes on running other work.
     ///
     /// # Errors
     ///
@@ -94,13 +97,20 @@ impl Application {
             }
         };
 
+        let mut server = std::pin::pin!(server.into_future());
         tokio::select! {
-            result = server => {
+            result = server.as_mut() => {
                 tracing::info!(target: "laravel::server", "Stopped");
                 result
             }
             () = deadline => {
                 tracing::warn!(target: "laravel::server", "Stopped with requests still in progress after {grace:?}");
+
+                // Dropping the server leaves connections running in tasks of
+                // their own, so the requests are cut off first, then given a
+                // moment to send that and close.
+                self.shared.shutdown.cut_off();
+                let _ = tokio::time::timeout(CLOSING, server).await;
                 Ok(())
             }
         }
@@ -135,6 +145,9 @@ impl Application {
         })
     }
 }
+
+/// How long connections get to close once their requests are cut off.
+const CLOSING: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Wait to be told to stop: Ctrl+C, or `SIGTERM` where there are signals.
 async fn shutdown_signal() {
@@ -204,25 +217,46 @@ fn key_generate(application: &Application, options: &[String]) -> ExitCode {
         }
     };
 
-    let current = contents
-        .lines()
-        .find_map(|line| line.strip_prefix("APP_KEY="))
-        .map(|value| value.trim().trim_matches('"'))
-        .unwrap_or_default();
+    let contents = match with_key(&contents, &key, force) {
+        Ok(contents) => contents,
+        Err(error) => {
+            eprintln!("{error}");
+            return ExitCode::FAILURE;
+        }
+    };
 
-    if !current.is_empty() && !force {
-        eprintln!(
+    match std::fs::write(path, contents) {
+        Ok(()) => {
+            println!("Application key set successfully.");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("Failed to write .env: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A `.env` file's contents with `APP_KEY` set to the key, read as the
+/// application reads it at startup, so a key written as `export APP_KEY=`
+/// or with spaces is found and replaced like any other.
+fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
+    let vars = dotenv::parse(contents).map_err(|error| format!("Failed to read .env: {error}"))?;
+
+    if dotenv::value(&vars, "APP_KEY").is_some_and(|current| !current.is_empty()) && !force {
+        return Err(
             "An application key is already set. Use --force to replace it, which makes existing encrypted data unreadable."
+                .to_owned(),
         );
-        return ExitCode::FAILURE;
     }
 
     let line = format!("APP_KEY={key}");
-    let contents = if contents.lines().any(|line| line.starts_with("APP_KEY=")) {
+    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    let contents = if contents.lines().any(|existing| dotenv::assigns(existing, "APP_KEY")) {
         contents
             .lines()
             .map(|existing| {
-                if existing.starts_with("APP_KEY=") {
+                if dotenv::assigns(existing, "APP_KEY") {
                     line.as_str()
                 } else {
                     existing
@@ -235,15 +269,11 @@ fn key_generate(application: &Application, options: &[String]) -> ExitCode {
         format!("{line}\n{contents}")
     };
 
-    match std::fs::write(path, contents) {
-        Ok(()) => {
-            println!("Application key set successfully.");
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            eprintln!("Failed to write .env: {error}");
-            ExitCode::FAILURE
-        }
+    // An assignment inside a multi-line value isn't a line of its own, so
+    // check that the key is the one the application will read.
+    match dotenv::parse(&contents) {
+        Ok(vars) if dotenv::value(&vars, "APP_KEY") == Some(key) => Ok(contents),
+        _ => Err("Failed to set the key: write `APP_KEY=` on a line of its own in .env, and try again.".to_owned()),
     }
 }
 
@@ -317,6 +347,42 @@ mod tests {
         let directory = std::env::temp_dir().join(format!("laravel-console-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         directory
+    }
+
+    #[test]
+    fn keys_are_set_where_theyre_assigned() {
+        let contents = with_key("APP_NAME=Laravel\nAPP_KEY=\nAPP_ENV=local\n", "base64:new", false).unwrap();
+
+        assert_eq!(contents, "APP_NAME=Laravel\nAPP_KEY=base64:new\nAPP_ENV=local\n");
+    }
+
+    #[test]
+    fn keys_are_added_when_missing() {
+        assert_eq!(
+            with_key("APP_NAME=Laravel\n", "base64:new", false).unwrap(),
+            "APP_KEY=base64:new\nAPP_NAME=Laravel\n"
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::plain("APP_KEY=base64:old\n")]
+    #[case::exported("export APP_KEY=base64:old\n")]
+    #[case::spaced("  APP_KEY = base64:old\n")]
+    #[case::quoted("APP_KEY=\"base64:old\"\n")]
+    #[case::after_a_byte_order_mark("\u{feff}APP_KEY=base64:old\n")]
+    #[case::after_an_empty_one("APP_KEY=base64:old\nAPP_KEY=\n")]
+    fn existing_keys_are_only_replaced_by_force(#[case] contents: &str) {
+        assert!(with_key(contents, "base64:new", false).is_err());
+
+        let replaced = with_key(contents, "base64:new", true).unwrap();
+        let vars = dotenv::parse(&replaced).unwrap();
+        assert_eq!(dotenv::value(&vars, "APP_KEY"), Some("base64:new"));
+        assert!(!replaced.contains("old"), "{replaced}");
+    }
+
+    #[test]
+    fn invalid_env_files_are_left_alone() {
+        assert!(with_key("APP NAME=Laravel\n", "base64:new", true).is_err());
     }
 
     #[test]

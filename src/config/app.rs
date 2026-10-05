@@ -21,6 +21,7 @@ use crate::crypt::Cipher;
 /// | `cipher` | `APP_CIPHER` | `AES-256-CBC` |
 /// | `signed_url_ignore` | `APP_SIGNED_URL_IGNORE` (comma-separated) | none |
 /// | `base_path` | `APP_BASE_PATH` | `.`, the working directory |
+/// | `laravel_cloud` | `LARAVEL_CLOUD`, set by Laravel Cloud | `false` |
 #[derive(Clone, PartialEq, Eq)]
 pub struct App {
     /// The application name.
@@ -46,6 +47,11 @@ pub struct App {
     /// [`File`](crate::http::File), are in. Set it when the application
     /// isn't started from its root, such as by a process manager.
     pub base_path: PathBuf,
+    /// Whether the application runs on [Laravel Cloud](https://cloud.laravel.com),
+    /// which sets `LARAVEL_CLOUD=1`: PHP Laravel's `laravel_cloud()`. Its
+    /// load balancers are trusted as proxies unless the application says
+    /// which to trust.
+    pub laravel_cloud: bool,
 }
 
 impl Default for App {
@@ -60,6 +66,7 @@ impl Default for App {
             cipher: Cipher::default(),
             signed_url_ignore: Vec::new(),
             base_path: PathBuf::from("."),
+            laravel_cloud: false,
         }
     }
 }
@@ -85,6 +92,7 @@ impl App {
                 .get::<String>("APP_SIGNED_URL_IGNORE")
                 .map_or(default.signed_url_ignore, |parameters| list(&parameters)),
             base_path: env.get("APP_BASE_PATH").unwrap_or(default.base_path),
+            laravel_cloud: env.get("LARAVEL_CLOUD").unwrap_or(default.laravel_cloud),
         }
     }
 

@@ -19,7 +19,8 @@ use super::router::{ANY, Route, method_filter};
 use super::url::{Params, encode_segment};
 use crate::error::{Error, Result, abort};
 use crate::exceptions::ResponseBoundary;
-use crate::http::middleware::{MiddlewareConfig, MiddlewareGroup, limits};
+use crate::http::middleware::limits::{self, RouteBodyLimit};
+use crate::http::middleware::{MiddlewareConfig, MiddlewareGroup};
 
 /// The middleware group a route file's routes belong to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -189,19 +190,24 @@ fn fill(uri: &str, params: Params) -> std::result::Result<String, &str> {
     let mut path = String::new();
 
     for segment in uri.split('/').filter(|segment| !segment.is_empty()) {
-        let Some(param) = parameter_name(segment) else {
-            path.push('/');
-            path.push_str(segment);
+        let Segment { text, parameter } = Segment::parse(segment);
+        path.push('/');
+        path.push_str(&text);
+
+        let Some(parameter) = parameter else {
             continue;
         };
-
-        let value = match named.iter().position(|(key, _)| key == param) {
-            Some(index) => named.remove(index).1,
-            None => positional.pop().ok_or(param)?,
+        let (name, wildcard) = match parameter.strip_prefix('*') {
+            Some(name) => (name, true),
+            None => (parameter, false),
         };
 
-        path.push('/');
-        if segment.starts_with("{*") {
+        let value = match named.iter().position(|(key, _)| key == name) {
+            Some(index) => named.remove(index).1,
+            None => positional.pop().ok_or(name)?,
+        };
+
+        if wildcard {
             path.push_str(&value.split('/').map(encode_segment).collect::<Vec<_>>().join("/"));
         } else {
             path.push_str(&encode_segment(&value));
@@ -220,10 +226,33 @@ fn fill(uri: &str, params: Params) -> std::result::Result<String, &str> {
     Ok(path)
 }
 
-/// `{user}` is the parameter `user`; `{*path}` is the wildcard `path`.
-fn parameter_name(segment: &str) -> Option<&str> {
-    let inner = segment.strip_prefix('{')?.strip_suffix('}')?;
-    Some(inner.trim_start_matches('*'))
+/// A segment of a route's URI, in the router's syntax: static text, with
+/// `{{` and `}}` for braces, then perhaps a parameter, which runs to the
+/// segment's end: `{user}`, `user-{id}`, or the wildcard `{*path}`.
+struct Segment<'a> {
+    text: String,
+    parameter: Option<&'a str>,
+}
+
+impl<'a> Segment<'a> {
+    fn parse(segment: &'a str) -> Self {
+        let mut text = String::new();
+        let mut characters = segment.char_indices().peekable();
+
+        while let Some((index, character)) = characters.next() {
+            match character {
+                '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => text.push(character),
+                // The router only accepts a parameter at the segment's end.
+                '{' => {
+                    let parameter = segment[index + 1..].strip_suffix('}');
+                    return Self { text, parameter };
+                }
+                _ => text.push(character),
+            }
+        }
+
+        Self { text, parameter: None }
+    }
 }
 
 /// The routes of the application's route files.
@@ -308,8 +337,9 @@ async fn not_found() -> Error {
     abort(404)
 }
 
-/// Wrap a route's handler in its middleware, the error boundary, its
-/// group's middleware and the route context, from the inside out.
+/// Wrap a route's handler in an error boundary and its middleware, another
+/// error boundary, its group's middleware and the route context, from the
+/// inside out.
 fn compile_route(
     route: Route,
     group: Option<Group>,
@@ -328,10 +358,20 @@ fn compile_route(
     // limit, not the default.
     let body_limit = route.middleware.body_limit().or_else(|| group_middleware.body_limit());
 
-    let handler = route
-        .middleware
-        .apply_to_route(route.handler.layer(axum::middleware::from_fn(limits::enforce)))
-        .route_layer(boundary.clone());
+    // As in PHP Laravel's routing pipeline, which catches what the
+    // controller throws, the handler's errors and files are finished right
+    // around it, with the request it was given, so the route's middleware
+    // see the finished response and what they added to the request is there
+    // for rendering. The boundary at the group's edge finishes what the
+    // route's middleware return; a route without middleware of its own
+    // needs only that one.
+    let handler = route.handler.layer(axum::middleware::from_fn(limits::enforce));
+    let handler = if route.middleware.is_empty() {
+        handler
+    } else {
+        route.middleware.apply_to_route(handler.route_layer(boundary.clone()))
+    };
+    let handler = handler.route_layer(boundary.clone());
 
     group_middleware
         .apply_to_route(handler)
@@ -354,7 +394,7 @@ fn compile_route(
                     tracing::Span::current().record("route", route.uri.as_str());
                     parts.extensions.insert(CurrentRoute { route, params });
                     if let Some(body_limit) = body_limit {
-                        parts.extensions.insert(body_limit);
+                        parts.extensions.insert(RouteBodyLimit(body_limit));
                     }
 
                     next.run(axum::extract::Request::from_parts(parts, body)).await
@@ -467,6 +507,10 @@ mod tests {
     )]
     #[case::extra_named_in_the_query("/", params(&[], &[("page", "2")]), "/?page=2")]
     #[case::wildcard_keeps_slashes("/files/{*path}", params(&["docs/a b.pdf"], &[]), "/files/docs/a%20b.pdf")]
+    #[case::after_static_text("/user-{id}", params(&["42"], &[]), "/user-42")]
+    #[case::named_after_static_text("/user-{id}", params(&[], &[("id", "42")]), "/user-42")]
+    #[case::escaped_braces("/{{hello}}/{id}", params(&["1"], &[]), "/{hello}/1")]
+    #[case::escaped_braces_before_a_parameter("/{{x}}-{id}", params(&["1"], &[]), "/{x}-1")]
     fn fills_route_parameters(#[case] uri: &str, #[case] params: Params, #[case] expected: &str) {
         assert_eq!(fill(uri, params).unwrap(), expected);
     }

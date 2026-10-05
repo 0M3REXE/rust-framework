@@ -2,8 +2,8 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use axum::extract::Path;
-use laravel::config::Section;
 use laravel::config::session::Driver;
+use laravel::config::{Env, Section};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::exceptions::Exceptions;
 use laravel::foundation::StartupError;
@@ -125,7 +125,12 @@ async fn urls() -> laravel::Result<Json<serde_json::Value>> {
         "show": laravel::route(show_user, 1)?,
         "named": laravel::route(show_user, [("user", "2"), ("tab", "posts")])?,
         "url": laravel::url("/about"),
+        "after_static_text": laravel::route(show_invoice, [("invoice", "42")])?,
     })))
+}
+
+async fn show_invoice(Path(invoice): Path<u64>) -> String {
+    format!("Invoice {invoice}")
 }
 
 async fn dashboard() -> &'static str {
@@ -153,6 +158,7 @@ fn app(debug: bool, trace: &Trace) -> Application {
     let global_trace = trace.clone();
 
     Application::configure()
+        .with_env(Env::default())
         .with_config(move |config, _| {
             config.app.debug = debug;
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
@@ -168,6 +174,7 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.post("/echo/lowercase", echo).middleware(LowercaseNames);
                     route.post("/echo/imported", echo).middleware(TagImported);
                     route.get("/urls", urls);
+                    route.get("/invoices/invoice-{invoice}", show_invoice);
                     route.post("/back", || async { Redirect::back() });
                     route.get("/broken", broken);
                     route.get("/payment", payment);
@@ -357,7 +364,9 @@ async fn generates_urls() {
         "show": "http://localhost/users/1",
         "named": "http://localhost/users/2?tab=posts",
         "url": "http://localhost/about",
+        "after_static_text": "http://localhost/invoices/invoice-42",
     }));
+    app.get("/invoices/invoice-42").await.assert_see("Invoice 42");
 }
 
 #[tokio::test]
@@ -522,6 +531,7 @@ fn lists_route_middleware() {
 #[should_panic(expected = "uses `PURGE`, which the router doesn't support")]
 fn unroutable_methods_are_rejected() {
     Application::configure()
+        .with_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
                 route.on(&[Method::from_bytes(b"PURGE").unwrap()], "/cache", home);
@@ -534,6 +544,7 @@ fn unroutable_methods_are_rejected() {
 #[should_panic(expected = "has no HTTP methods")]
 fn routes_without_methods_are_rejected() {
     Application::configure()
+        .with_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
                 route.on(&[], "/nothing", home);
@@ -545,6 +556,7 @@ fn routes_without_methods_are_rejected() {
 #[test]
 fn duplicate_routes_are_rejected() {
     let error = Application::configure()
+        .with_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
                 route.get("/", home);
@@ -564,6 +576,7 @@ fn duplicate_routes_are_rejected() {
 #[should_panic(expected = "can't be registered")]
 fn conflicting_routes_are_rejected() {
     Application::configure()
+        .with_env(Env::default())
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
                 route.get("/users/{id}", home);
@@ -581,6 +594,7 @@ async fn middleware_groups_are_values() {
         .with(trace.layer("second"));
 
     let app = Application::configure()
+        .with_env(Env::default())
         .with_routing(move |routing, _| {
             routing.routes(move |route: &mut Router| {
                 route.get("/", home).middleware(group);
@@ -595,6 +609,7 @@ async fn middleware_groups_are_values() {
 #[tokio::test]
 async fn handlers_can_return_any_response() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.get("/created", || async { (StatusCode::CREATED, "made").into_response() });
@@ -613,6 +628,7 @@ struct Billing;
 
 fn configured() -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             // Debug mode shows server errors' messages.
             config.app.debug = true;

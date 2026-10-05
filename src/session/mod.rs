@@ -57,8 +57,11 @@ pub struct Session {
 struct Store {
     id: String,
     attributes: Map<String, Value>,
-    /// A previous ID whose stored data should be destroyed on save.
-    destroy: Option<String>,
+    /// The ID the session was started with, whose stored data is the one
+    /// to destroy when it's invalidated, however many new IDs it's had
+    /// since: those were never stored.
+    started_as: String,
+    invalidated: bool,
 }
 
 impl Session {
@@ -70,9 +73,10 @@ impl Session {
     /// provide random bytes.
     pub(crate) fn start(id: String, attributes: Map<String, Value>) -> Result<Self> {
         let mut store = Store {
+            started_as: id.clone(),
             id,
             attributes,
-            destroy: None,
+            invalidated: false,
         };
 
         if store.get("_token").is_none_or(Value::is_null) {
@@ -95,7 +99,11 @@ impl Session {
 
     /// A value, by dot-notation key: `get::<String>("user.name")`.
     pub fn get<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        T::deserialize(self.store().get(key)?).ok()
+        // Copied out of the lock, since a value's `Deserialize` may use the
+        // session itself, such as for the CSRF token.
+        let value = self.store().get(key)?.clone();
+
+        T::deserialize(value).ok()
     }
 
     /// Whether the session has a non-null value for the key.
@@ -220,8 +228,8 @@ impl Session {
 
         let mut store = self.store();
         store.attributes.clear();
-        let old = std::mem::replace(&mut store.id, id);
-        store.destroy = Some(old);
+        store.id = id;
+        store.invalidated = true;
         store.put("_token", Value::String(token));
         Ok(())
     }
@@ -247,7 +255,9 @@ impl Session {
         store.update_flash("old", |old| *old = new);
         store.update_flash("new", Vec::clear);
 
-        (store.id.clone(), store.attributes.clone(), store.destroy.take())
+        let destroy = std::mem::take(&mut store.invalidated).then(|| store.started_as.clone());
+
+        (store.id.clone(), store.attributes.clone(), destroy)
     }
 }
 
@@ -575,6 +585,55 @@ mod tests {
 
         let (_, _, destroy) = session.save();
         assert_eq!(destroy, Some(old));
+    }
+
+    #[test]
+    fn invalidating_after_new_ids_destroys_the_stored_session() {
+        let session = session();
+        let stored = session.id();
+        session.regenerate().unwrap();
+        session.invalidate().unwrap();
+        session.invalidate().unwrap();
+
+        let (_, _, destroy) = session.save();
+        assert_eq!(destroy, Some(stored));
+    }
+
+    #[test]
+    fn values_can_use_the_session_as_theyre_read() {
+        thread_local! {
+            static SESSION: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) };
+        }
+
+        /// Reads the CSRF token as it's deserialized.
+        struct WithToken(String);
+
+        impl<'de> Deserialize<'de> for WithToken {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+                let _ = Value::deserialize(deserializer)?;
+                Ok(Self(SESSION.with_borrow(|session| session.as_ref().unwrap().token())))
+            }
+        }
+
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let session = session();
+            session.put("value", 1);
+            SESSION.set(Some(session.clone()));
+
+            let _ = done.send(session.get::<WithToken>("value").map(|value| value.0) == Some(session.token()));
+        });
+
+        assert_eq!(finished.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    }
+
+    #[test]
+    fn regenerating_destroys_nothing() {
+        let session = session();
+        session.regenerate().unwrap();
+
+        let (_, _, destroy) = session.save();
+        assert_eq!(destroy, None);
     }
 
     #[test]

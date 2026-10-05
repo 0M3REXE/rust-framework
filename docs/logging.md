@@ -147,7 +147,7 @@ Every request runs inside a `request` span with its ID, method and path, and its
 INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
 ```
 
-In the `json` format, they're the line's `span` object. Laravel Omega also writes a line for each request as it finishes, with its status and duration.
+In the `json` format, they're the first object in the line's `spans` list, which holds every span the message was written in, and the line's `span` object when the message isn't in a span of your own. Laravel Omega also writes a line for each request as it finishes, with its status and duration.
 
 <a name="request-ids"></a>
 ### Request IDs

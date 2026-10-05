@@ -11,25 +11,32 @@ use super::Context;
 
 /// A response body that's read in its request's context and span.
 ///
-/// The kernel runs the handler in the request's context, but a streamed
-/// body, such as an event stream's, is read after the handler returns, by
-/// the server. Reading it here keeps helpers such as `view()` and `url()`
-/// working while it streams, and tags what it logs with the request.
+/// The kernel runs the handler in the request's context, but a body may be
+/// produced as it's read, after the handler returns, by the server: an
+/// event stream, or a body of known length read lazily, such as a file's.
+/// Reading it here keeps helpers such as `view()` and `url()` working while
+/// it streams, and tags what it logs with the request.
+///
+/// It also stops when the server cuts off requests at the end of its grace
+/// period, failing the response so the connection closes.
 pub(crate) struct InContext {
     body: Body,
     context: Context,
     span: Span,
+    cut_off: Pin<Box<dyn Future<Output = ()> + Send>>,
 }
 
 impl InContext {
-    /// The body, in the context, when it needs it: only a body of unknown
-    /// length is produced as it's read. One that's already complete is sent
-    /// as it is.
+    /// The body, read in the context.
     pub(crate) fn wrap(body: Body, context: Context, span: Span) -> Body {
-        if body.size_hint().exact().is_some() {
-            return body;
-        }
-        Body::new(Self { body, context, span })
+        let cut_off = Box::pin(context.cutting_off());
+
+        Body::new(Self {
+            body,
+            context,
+            span,
+            cut_off,
+        })
     }
 }
 
@@ -39,10 +46,23 @@ impl HttpBody for InContext {
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Result<Frame<Bytes>, axum::Error>>> {
         let this = self.get_mut();
-        let _entered = this.span.enter();
-        this.context
-            .clone()
-            .sync_scope(|| Pin::new(&mut this.body).poll_frame(cx))
+
+        let frame = {
+            let _entered = this.span.enter();
+            this.context
+                .clone()
+                .sync_scope(|| Pin::new(&mut this.body).poll_frame(cx))
+        };
+
+        // Only a body that's waiting is cut off: one that's ready, such as
+        // the response that says the request was cut off, is sent.
+        if frame.is_pending() && this.cut_off.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Some(Err(axum::Error::new(
+                "the server stopped before the response was sent",
+            ))));
+        }
+
+        frame
     }
 
     fn is_end_stream(&self) -> bool {
@@ -51,5 +71,99 @@ impl HttpBody for InContext {
 
     fn size_hint(&self) -> SizeHint {
         self.body.size_hint()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::Application;
+    use crate::routing::Router;
+    use crate::testing::MakesHttpRequests;
+
+    /// A body of known length, produced as it's read: whether it's read in
+    /// a context.
+    struct Lazy(bool);
+
+    impl HttpBody for Lazy {
+        type Data = Bytes;
+        type Error = std::convert::Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _cx: &mut task::Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+            if std::mem::replace(&mut self.get_mut().0, true) {
+                return Poll::Ready(None);
+            }
+            let read_in = if Context::current().is_some() { "ctx" } else { "no!" };
+            Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(read_in.as_bytes())))))
+        }
+
+        fn size_hint(&self) -> SizeHint {
+            SizeHint::with_exact(3)
+        }
+    }
+
+    fn app() -> Application {
+        Application::configure()
+            .with_env(crate::config::Env::from_iter([("APP_KEY", "")]))
+            .with_routing(|routing, _| {
+                routing.api(|route: &mut Router| {
+                    route.get("/lazy", || async { Body::new(Lazy(false)) });
+                    route.get("/slow", || async {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        "finished"
+                    });
+                    route.get("/slow-body", || async {
+                        Body::from_stream(futures_util::stream::pending::<Result<Bytes, std::io::Error>>())
+                    });
+                });
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn bodies_of_known_length_are_read_in_the_context() {
+        app().get("/api/lazy").await.assert_ok().assert_see("ctx");
+    }
+
+    #[tokio::test]
+    async fn requests_still_running_are_cut_off() {
+        let app = app();
+
+        let cut_off = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            app.cut_off_requests();
+        };
+        let handled = tokio::time::timeout(Duration::from_secs(5), app.get("/api/slow").send());
+        let (response, ()) = tokio::join!(handled, cut_off);
+
+        response.expect("the request is cut off").assert_status(503);
+    }
+
+    #[tokio::test]
+    async fn bodies_still_streaming_are_cut_off() {
+        let app = app();
+
+        let cut_off = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            app.cut_off_requests();
+        };
+        // Straight to the router: the test client fails on a broken body.
+        let request = http::Request::get("/api/slow-body")
+            .header("host", "localhost")
+            .body(Body::empty())
+            .unwrap();
+        let router = app.clone().into_router();
+        let read = async {
+            let response = tower::ServiceExt::oneshot(router, request).await.unwrap();
+            http_body_util::BodyExt::collect(response.into_body()).await
+        };
+        let (body, ()) = tokio::join!(tokio::time::timeout(Duration::from_secs(5), read), cut_off);
+
+        assert!(body.expect("the body is cut off").is_err());
     }
 }

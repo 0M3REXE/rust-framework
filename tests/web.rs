@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use laravel::config::Config;
 use laravel::config::session::Driver;
+use laravel::config::{Config, Env};
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::middleware::{PreventRequestForgery, TrimStrings};
+use laravel::http::middleware::{Middleware, Next, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, IntoResponse, Json, Response, header};
 use laravel::routing::Router;
 use laravel::session::{ArrayStore, Session, SessionStore, StartSession};
@@ -75,10 +75,24 @@ async fn echo(request: Request) -> Json<serde_json::Value> {
 fn routes(route: &mut Router) {
     route.post("/remember", remember);
     route.get("/show", show);
+    route.post("/logout-twice", |session: Session| async move {
+        session.invalidate()?;
+        session.invalidate()
+    });
+    route.post("/regenerate-then-logout", |session: Session| async move {
+        session.regenerate()?;
+        session.invalidate()
+    });
     route.get("/cookie", set_cookie);
     route.get("/theme", read_cookie);
     route.get("/queue", queue_cookie);
     route.get("/queue-then-fail", queue_cookie_then_fail);
+    route.get("/queue-then-panic", || async {
+        laravel::cookies().queue(("theme", "dark"));
+        panic!("the handler failed");
+        #[expect(unreachable_code, reason = "the handler's response type")]
+        "unreachable"
+    });
     route.get("/jar", read_jar);
     route.get("/queue-unusual", || async {
         laravel::cookies().queue(("theme", "dark; café+"));
@@ -95,6 +109,7 @@ fn routes(route: &mut Router) {
 
 fn app(driver: Driver) -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(move |config, _| configure(config, driver))
         .with_routing(|routing, _| {
             routing.web(routes).api(|route| {
@@ -236,6 +251,7 @@ async fn redirects_flash_data_to_the_next_request(#[case] driver: Driver) {
 #[tokio::test]
 async fn redirects_flash_nothing_without_a_session() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Array))
         .with_routing(|routing, _| {
             routing.api(|route| {
@@ -262,6 +278,22 @@ async fn flash_data_is_gone_the_request_after(#[case] driver: Driver) {
         .with_cookies_from(&second)
         .await
         .assert_json(json!({ "name": "Taylor", "status": null }));
+}
+
+#[rstest]
+#[case::invalidated_twice("/logout-twice")]
+#[case::regenerated_then_invalidated("/regenerate-then-logout")]
+#[tokio::test]
+async fn invalidated_sessions_cant_be_used_again(#[case] logout: &str) {
+    let app = app(Driver::File);
+    let login = remember_taylor(&app).await;
+
+    app.post(logout).with_cookies_from(&login).await.assert_ok();
+
+    app.get("/show")
+        .with_cookies_from(&login)
+        .await
+        .assert_json(json!({ "name": null, "status": null }));
 }
 
 #[tokio::test]
@@ -311,6 +343,51 @@ async fn queued_cookies_are_sent_with_errors() {
 
     response.assert_unprocessable();
     assert!(response.cookie("theme").is_some());
+}
+
+#[tokio::test]
+async fn queued_cookies_are_sent_encrypted_after_a_panic() {
+    let app = app(Driver::Array);
+    let response = app.get("/queue-then-panic").await;
+
+    response.assert_server_error();
+    let theme = response.cookie("theme").unwrap();
+    assert_ne!(theme, "dark");
+    app.get("/jar").cookie("theme", &theme).await.assert_see("dark");
+}
+
+/// Queues a cookie after the `web` group's middleware have returned.
+struct QueueAfterResponse;
+
+impl Middleware for QueueAfterResponse {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let response = next.run(request).await;
+        laravel::cookies().queue(("theme", "dark"));
+        Ok(response)
+    }
+}
+
+#[tokio::test]
+async fn cookies_queued_by_outer_middleware_are_sent_encrypted() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(routes).api(|route| {
+                route.get("/queue", queue_cookie);
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.append(QueueAfterResponse);
+        })
+        .create();
+
+    let theme = app.get("/show").await.cookie("theme").unwrap();
+    assert_ne!(theme, "dark");
+    app.get("/jar").cookie("theme", &theme).await.assert_see("dark");
+
+    // Without the `web` group, cookies are sent as they are.
+    assert_eq!(app.get("/api/queue").await.cookie("theme").as_deref(), Some("dark"));
 }
 
 #[tokio::test]
@@ -401,6 +478,7 @@ async fn excepted_paths_skip_forgery_protection() {
 
 fn origin_only_app() -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Array))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -440,6 +518,7 @@ async fn input_is_trimmed_and_empty_strings_become_null() {
 #[tokio::test]
 async fn removed_middleware_doesnt_run() {
     let untrimmed = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Array))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -469,6 +548,7 @@ async fn forwarded_headers_are_ignored_without_trusted_proxies() {
 #[tokio::test]
 async fn web_routes_need_an_encryption_key() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.key = None;
             config.app.debug = true;
@@ -488,6 +568,7 @@ async fn web_routes_need_an_encryption_key() {
 #[tokio::test]
 async fn routes_can_opt_out_of_group_middleware() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Array))
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
@@ -520,6 +601,7 @@ async fn routes_can_opt_out_of_group_middleware() {
 #[tokio::test]
 async fn fallback_routes_run_their_groups_middleware() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Array))
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {

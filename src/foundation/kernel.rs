@@ -108,7 +108,20 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let mut response = if is_health_check {
         health(&kernel.app).instrument(span.clone()).await
     } else {
-        context.clone().scope(next.run(request)).instrument(span.clone()).await
+        // The server stops waiting for requests at the end of its grace
+        // period, but they'd run on in their connections' tasks.
+        let cut_off = context.cutting_off();
+        let handled = context.clone().scope(next.run(request)).instrument(span.clone());
+
+        tokio::select! {
+            response = handled => response,
+            () = cut_off => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CONNECTION, "close")],
+                "The server stopped before the request finished.",
+            )
+                .into_response(),
+        }
     };
 
     if let Ok(value) = HeaderValue::try_from(id.as_str()) {

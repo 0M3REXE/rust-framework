@@ -44,15 +44,19 @@ pub(crate) mod vary {
     pub(crate) const TARGET: u8 = 1 << 3;
     pub(crate) const TRIGGER: u8 = 1 << 4;
     pub(crate) const TRIGGER_NAME: u8 = 1 << 5;
+    pub(crate) const CURRENT_URL: u8 = 1 << 6;
+    pub(crate) const PROMPT: u8 = 1 << 7;
 
     /// The headers, by flag.
-    pub(crate) const HEADERS: [(u8, &str); 6] = [
+    pub(crate) const HEADERS: [(u8, &str); 8] = [
         (REQUEST, "HX-Request"),
         (BOOSTED, "HX-Boosted"),
         (HISTORY_RESTORE, "HX-History-Restore-Request"),
         (TARGET, "HX-Target"),
         (TRIGGER, "HX-Trigger"),
         (TRIGGER_NAME, "HX-Trigger-Name"),
+        (CURRENT_URL, "HX-Current-URL"),
+        (PROMPT, "HX-Prompt"),
     ];
 }
 
@@ -144,11 +148,13 @@ impl Htmx {
 
     /// The browser's URL when the request was made (`HX-Current-URL`).
     pub fn current_url(&self) -> Option<&str> {
+        varies(vary::CURRENT_URL);
         self.current_url.as_deref()
     }
 
     /// The answer to an `hx-prompt` (`HX-Prompt`).
     pub fn prompt(&self) -> Option<&str> {
+        varies(vary::PROMPT);
         self.prompt.as_deref()
     }
 }

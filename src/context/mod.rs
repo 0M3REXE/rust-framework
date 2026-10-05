@@ -172,6 +172,12 @@ impl Context {
         self.0.app.shutdown.begun()
     }
 
+    /// Resolves once the server cuts off the requests still running, at
+    /// the end of its grace period.
+    pub(crate) fn cutting_off(&self) -> impl Future<Output = ()> + Send + 'static {
+        self.0.app.shutdown.cutting_off()
+    }
+
     /// Whether this is a request's context.
     pub fn is_request(&self) -> bool {
         self.0.request.is_some()
@@ -199,8 +205,12 @@ impl Context {
 
     /// Share data with every view rendered in this context.
     pub(crate) fn share_with_views(&self, name: &str, value: impl Serialize) {
+        // Serialized before locking, since a value's `Serialize` may share
+        // data itself.
+        let value = serde_json::to_value(value);
+
         let mut data = self.0.view_data.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::make_mut(&mut data).insert(name, value);
+        Arc::make_mut(&mut data).insert_serialized(name.to_owned(), value);
     }
 
     /// The data shared with every view rendered in this context.

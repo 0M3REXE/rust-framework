@@ -163,7 +163,7 @@ impl Middleware for StartSession {
             None => {
                 let payload = CookiePayload {
                     data: attributes,
-                    expires: now() + lifetime.as_secs(),
+                    expires: now().saturating_add(lifetime.as_secs()),
                 };
                 let value = serde_json::to_string(&payload)?;
 

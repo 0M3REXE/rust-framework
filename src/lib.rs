@@ -3,6 +3,8 @@
 //! A full-stack Rust web framework, inspired by PHP Laravel.
 //!
 //! ```no_run
+//! use std::process::ExitCode;
+//!
 //! use laravel::prelude::*;
 //!
 //! async fn home() -> &'static str {
@@ -20,13 +22,13 @@
 //!     route.post("/users", store);
 //! }
 //!
-//! fn main() {
+//! fn main() -> ExitCode {
 //!     Application::configure()
 //!         .with_routing(|routing, _| {
 //!             routing.web(web);
 //!         })
 //!         .create()
-//!         .run();
+//!         .run()
 //! }
 //! ```
 //!

@@ -43,7 +43,7 @@ INFO laravel::server: Stopping: finishing requests in progress, for up to 20s
 INFO laravel::server: Stopped
 ```
 
-[Event streams](responses.md#event-streams), which never finish by themselves, end as the server begins to stop, and browsers reconnect to the new one. Requests still running after `SERVER_SHUTDOWN_TIMEOUT` seconds, 20 by default, are abandoned, and the server stops anyway, so one stuck request can't hold up a deploy. Keep it below your platform's own limit, such as the 30 seconds Kubernetes waits before it kills a process.
+[Event streams](responses.md#event-streams), which never finish by themselves, end as the server begins to stop, and browsers reconnect to the new one. Requests still running after `SERVER_SHUTDOWN_TIMEOUT` seconds, 20 by default, are cut off with a `503` response, and the server stops anyway, so one stuck request can't hold up a deploy. Keep it below your platform's own limit, such as the 30 seconds Kubernetes waits before it kills a process.
 
 <a name="logging"></a>
 ## Logging

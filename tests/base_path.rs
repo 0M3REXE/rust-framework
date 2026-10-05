@@ -3,7 +3,7 @@
 // Its application uses Inertia, as most do.
 #![cfg(feature = "inertia")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use laravel::Application;
 use laravel::config::Env;
@@ -15,24 +15,23 @@ use laravel::routing::Router;
 use laravel::session::Session;
 use laravel::testing::MakesHttpRequests;
 
+mod support;
+
+use support::TempDir;
+
 /// A temporary application root, with a file in each of its directories.
-fn root(name: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-base-{name}-{}", std::process::id()));
-
-    for (path, contents) in [
-        ("storage/app/report.txt", "Revenue is up."),
-        ("public/robots.txt", "User-agent: *"),
-        (
-            "resources/views/app.html",
-            "<html><body data-root=\"base\">{{ inertia }}</body></html>",
-        ),
-    ] {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-
-    root
+fn root(name: &str) -> TempDir {
+    TempDir::with_files(
+        &format!("base-{name}"),
+        &[
+            ("storage/app/report.txt", "Revenue is up."),
+            ("public/robots.txt", "User-agent: *"),
+            (
+                "resources/views/app.html",
+                "<html><body data-root=\"base\">{{ inertia }}</body></html>",
+            ),
+        ],
+    )
 }
 
 struct HandleInertiaRequests;

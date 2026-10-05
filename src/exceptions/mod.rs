@@ -11,6 +11,7 @@ use std::task::{Context, Poll};
 use axum::body::Body;
 use axum::response::{Html, IntoResponse, Response};
 use futures_util::future::BoxFuture;
+use http::{HeaderMap, HeaderName, header};
 use serde_json::{Value, json};
 use tower::{Layer, Service};
 
@@ -374,10 +375,14 @@ impl IntoResponse for Error {
 /// Finishes the responses the service it wraps leaves for it: it renders
 /// errors, and serves files, which both need the request.
 ///
-/// Every route has one just inside its group's middleware, so errors are
-/// rendered with everything that middleware added to the request (such as
-/// the session), and the group's middleware see the finished response. The
-/// kernel has one too, for everything else.
+/// As in PHP Laravel, errors are rendered where they happen, and every
+/// middleware outside sees the finished response. A route with middleware
+/// of its own has one right around its handler, so the handler's errors and
+/// files are finished with the request as the handler got it. Every route
+/// has one just inside its group's middleware, for what the route's own
+/// middleware return, rendered with everything the group's middleware added
+/// to the request (such as the session). The kernel has one too, for
+/// everything else.
 #[derive(Clone)]
 pub(crate) struct ResponseBoundary {
     handler: Arc<ExceptionHandler>,
@@ -437,8 +442,11 @@ where
             if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
                 let request = axum::extract::Request::from_parts(snapshot.clone(), Body::empty());
 
-                match file.serve(request, response.headers()).await {
-                    Some(served) => return Ok(served),
+                match file.serve(request).await {
+                    Some(mut served) => {
+                        keep_headers(response.headers(), served.headers_mut());
+                        return Ok(served);
+                    }
                     None => {
                         response.extensions_mut().insert(PendingError(Arc::new(abort(404))));
                     }
@@ -450,10 +458,34 @@ where
             };
 
             let request = Request::from_http(axum::extract::Request::from_parts(snapshot, Body::empty()));
-            let (mut response, reported) = handler.handle(&error, &request);
-            response.extensions_mut().insert(Handled { error, reported });
+            let (mut rendered, reported) = handler.handle(&error, &request);
+            keep_headers(response.headers(), rendered.headers_mut());
+            rendered.extensions_mut().insert(Handled { error, reported });
 
-            Ok(response)
+            Ok(rendered)
         })
+    }
+}
+
+/// Keep the headers a placeholder gained on its way to the boundary, such
+/// as from the handler's `([("retry-after", "60")], abort(429))`, in the
+/// response that replaces it. The response's
+/// own headers win, and those describing the placeholder's empty body
+/// aren't kept, since it isn't the body that's sent.
+fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
+    const BODY_HEADERS: [HeaderName; 5] = [
+        header::CONTENT_TYPE,
+        header::CONTENT_LENGTH,
+        header::CONTENT_ENCODING,
+        header::CONTENT_RANGE,
+        header::TRANSFER_ENCODING,
+    ];
+
+    for name in placeholder.keys() {
+        if !response.contains_key(name) && !BODY_HEADERS.contains(name) {
+            for value in placeholder.get_all(name) {
+                response.append(name.clone(), value.clone());
+            }
+        }
     }
 }

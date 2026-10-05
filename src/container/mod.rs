@@ -22,11 +22,12 @@ use std::fmt;
 use std::future::Future;
 use std::ops::Deref;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::extract::FromRequestParts;
 use http::StatusCode;
 use http::request::Parts;
+use tokio::sync::OnceCell;
 
 use crate::config::Config;
 use crate::context::Context;
@@ -172,15 +173,19 @@ struct Slot {
     name: &'static str,
     provider: Option<&'static str>,
     source: Mutex<Option<Source>>,
-    value: OnceLock<Value>,
+    /// Concurrent requests for the service wait for the one building it.
+    value: OnceCell<Value>,
 }
 
 struct Building {
     config: Arc<Config>,
     slots: Vec<Slot>,
     index: HashMap<TypeId, usize>,
-    /// The services being built, outermost first, to explain cycles.
-    stack: Mutex<Vec<&'static str>>,
+    /// Which services' factories are waiting for which others, as
+    /// `(dependent, dependency)`: a cycle here is a service that depends
+    /// on itself, whether through one chain of factories or factories
+    /// resolving services concurrently.
+    waiting: Mutex<Vec<(usize, usize)>>,
 }
 
 /// Resolves the services a factory depends on, while services are built.
@@ -188,7 +193,11 @@ struct Building {
 /// Services are built in dependency order: resolving one that isn't built
 /// yet builds it first.
 #[derive(Clone)]
-pub struct Resolver(Arc<Building>);
+pub struct Resolver {
+    building: Arc<Building>,
+    /// The service whose factory this was given, if any.
+    dependent: Option<usize>,
+}
 
 impl Resolver {
     pub(crate) fn new(config: Arc<Config>, bindings: Vec<Binding>) -> Self {
@@ -205,21 +214,24 @@ impl Resolver {
                 name: binding.name,
                 provider: binding.provider,
                 source: Mutex::new(Some(binding.source)),
-                value: OnceLock::new(),
+                value: OnceCell::new(),
             })
             .collect();
 
-        Self(Arc::new(Building {
-            config,
-            slots,
-            index,
-            stack: Mutex::new(Vec::new()),
-        }))
+        Self {
+            building: Arc::new(Building {
+                config,
+                slots,
+                index,
+                waiting: Mutex::new(Vec::new()),
+            }),
+            dependent: None,
+        }
     }
 
     /// The application's configuration, after every config file has run.
     pub fn config(&self) -> &Config {
-        &self.0.config
+        &self.building.config
     }
 
     /// A service, built first if it isn't yet.
@@ -229,13 +241,13 @@ impl Resolver {
     /// Fails when no provider registered the service, when building it
     /// fails, or when it depends on itself.
     pub async fn get<T: Send + Sync + 'static>(&self) -> Result<&T> {
-        let Some(&index) = self.0.index.get(&TypeId::of::<T>()) else {
+        let Some(&index) = self.building.index.get(&TypeId::of::<T>()) else {
             return Err(self.missing(type_name::<T>()));
         };
 
         self.build(index).await?;
 
-        self.0.slots[index]
+        self.building.slots[index]
             .value
             .get()
             .and_then(|value| value.downcast_ref())
@@ -244,11 +256,11 @@ impl Resolver {
 
     /// Build every service, then hand them over for booting.
     pub(crate) async fn build_all(self) -> Result<Container> {
-        for index in 0..self.0.slots.len() {
+        for index in 0..self.building.slots.len() {
             self.build(index).await?;
         }
 
-        let building = Arc::try_unwrap(self.0).map_err(|_| {
+        let building = Arc::try_unwrap(self.building).map_err(|_| {
             boot_error("A service kept the `Resolver` it was built with: resolve what it needs instead")
         })?;
 
@@ -267,47 +279,87 @@ impl Resolver {
         })
     }
 
-    fn build(&self, index: usize) -> BoxFuture<'_, Result<()>> {
-        Box::pin(async move {
-            let slot = &self.0.slots[index];
-            if slot.value.get().is_some() {
-                return Ok(());
-            }
+    async fn build(&self, index: usize) -> Result<()> {
+        let slot = &self.building.slots[index];
+        if slot.value.initialized() {
+            return Ok(());
+        }
 
-            let source = slot.source.lock().expect("the service lock").take();
-            let Some(source) = source else {
-                return Err(self.cycle(slot.name));
+        let _waiting = match self.dependent {
+            Some(dependent) => Some(self.wait_for(dependent, index)?),
+            None => None,
+        };
+
+        slot.value.get_or_try_init(|| self.construct(index)).await?;
+        Ok(())
+    }
+
+    /// Note that a service's factory waits for another service, unless
+    /// that service is waiting for it, which would never end.
+    fn wait_for(&self, dependent: usize, dependency: usize) -> Result<Waiting<'_>> {
+        let mut waiting = self.building.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(chain) = chain(&waiting, dependency, dependent) {
+            let names: Vec<&str> = chain
+                .iter()
+                .chain([&dependency])
+                .map(|&index| self.building.slots[index].name)
+                .collect();
+
+            return Err(boot_error(format!(
+                "`{}` depends on itself: {}",
+                self.building.slots[dependency].name,
+                names.join(" → ")
+            )));
+        }
+
+        waiting.push((dependent, dependency));
+        Ok(Waiting {
+            building: &self.building,
+            edge: (dependent, dependency),
+        })
+    }
+
+    fn construct(&self, index: usize) -> BoxFuture<'_, Result<Value>> {
+        Box::pin(async move {
+            let slot = &self.building.slots[index];
+            let registered_by = match slot.provider {
+                Some(provider) => format!("`{provider}`"),
+                None => "the application".to_owned(),
             };
 
-            let value = match source {
-                Source::Instance(value) => value,
+            // Only one caller constructs a service at a time, so it's gone
+            // only when an earlier attempt failed or was cancelled.
+            let source = slot.source.lock().unwrap_or_else(PoisonError::into_inner).take();
+            let Some(source) = source else {
+                return Err(boot_error(format!(
+                    "Building `{}`, registered by {registered_by}, failed earlier",
+                    slot.name
+                )));
+            };
+
+            match source {
+                Source::Instance(value) => Ok(value),
                 Source::Factory(factory) => {
-                    self.0.stack.lock().expect("the stack lock").push(slot.name);
-                    let built = factory(self.clone()).await;
-                    self.0.stack.lock().expect("the stack lock").pop();
+                    let resolver = Self {
+                        building: Arc::clone(&self.building),
+                        dependent: Some(index),
+                    };
 
-                    built.map_err(|error| {
-                        let registered_by = match slot.provider {
-                            Some(provider) => format!("`{provider}`"),
-                            None => "the application".to_owned(),
-                        };
-
+                    factory(resolver).await.map_err(|error| {
                         boot_error(format!(
                             "Building `{}`, registered by {registered_by}, failed: {error}",
                             slot.name
                         ))
-                    })?
+                    })
                 }
-            };
-
-            let _ = slot.value.set(value);
-            Ok(())
+            }
         })
     }
 
     fn missing(&self, name: &str) -> Error {
-        let needed_by = match self.0.stack.lock().expect("the stack lock").last() {
-            Some(dependent) => format!(", which `{dependent}` needs"),
+        let needed_by = match self.dependent {
+            Some(dependent) => format!(", which `{}` needs", self.building.slots[dependent].name),
             None => String::new(),
         };
 
@@ -315,14 +367,39 @@ impl Resolver {
             "There's no `{name}` service{needed_by}: register it with `app.singleton(..)` or `app.instance(..)`"
         ))
     }
+}
 
-    fn cycle(&self, name: &str) -> Error {
-        let stack = self.0.stack.lock().expect("the stack lock");
-        let start = stack.iter().position(|building| *building == name).unwrap_or(0);
-        let chain: Vec<&str> = stack[start..].iter().copied().chain([name]).collect();
+/// A factory waiting for a service, until it's built or the wait is
+/// cancelled.
+struct Waiting<'a> {
+    building: &'a Building,
+    edge: (usize, usize),
+}
 
-        boot_error(format!("`{name}` depends on itself: {}", chain.join(" → ")))
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut waiting = self.building.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(position) = waiting.iter().position(|edge| *edge == self.edge) {
+            waiting.swap_remove(position);
+        }
     }
+}
+
+/// The services from one to another through what each is waiting for,
+/// both included, if there's such a chain.
+fn chain(waiting: &[(usize, usize)], from: usize, to: usize) -> Option<Vec<usize>> {
+    if from == to {
+        return Some(vec![from]);
+    }
+
+    waiting
+        .iter()
+        .filter(|(dependent, _)| *dependent == from)
+        .find_map(|&(_, dependency)| {
+            let mut rest = chain(waiting, dependency, to)?;
+            rest.insert(0, from);
+            Some(rest)
+        })
 }
 
 impl fmt::Debug for Resolver {

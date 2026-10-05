@@ -27,6 +27,7 @@
 
 pub mod app;
 pub mod cors;
+pub(crate) mod dotenv;
 mod env;
 #[cfg(feature = "inertia")]
 pub mod inertia;
@@ -279,6 +280,24 @@ mod tests {
 
         assert_eq!(Config::from_env(&env).session.lifetime, Duration::from_mins(120));
         assert!(env.validate().is_err());
+    }
+
+    #[test]
+    fn laravel_cloud_says_so_in_the_environment() {
+        assert!(!Config::default().app.laravel_cloud);
+        assert!(
+            Config::from_env(&Env::from_iter([("LARAVEL_CLOUD", "1")]))
+                .app
+                .laravel_cloud
+        );
+    }
+
+    #[test]
+    fn lifetimes_too_long_to_hold_are_invalid() {
+        let env = Env::from_iter([("SESSION_LIFETIME", u64::MAX.to_string())]);
+
+        assert_eq!(Config::from_env(&env).session.lifetime, Duration::from_mins(120));
+        assert!(env.validate().unwrap_err().to_string().contains("too many minutes"));
     }
 
     #[test]

@@ -194,7 +194,7 @@ Errors are rendered according to what the client asked for:
 
 Unless [debug mode](#debug-mode) is on, a failure's message is shown as "Server Error", so a message meant for your logs never reaches your users.
 
-Errors that happen inside a route are rendered with everything its middleware set up, such as the session, so a custom error response can use them.
+As in PHP Laravel, an error is rendered where it happens: an error returned by a handler is rendered with the request as the handler got it, with everything its middleware set up, such as the session, so a custom error response can use them. Then every middleware sees the rendered response, like any other, on its way out. Headers a handler returns along with an error, such as `([(header::RETRY_AFTER, "60")], abort(429))`, are kept on the rendered error.
 
 <a name="debug-mode"></a>
 ### Debug Mode

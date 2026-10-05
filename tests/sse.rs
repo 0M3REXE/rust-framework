@@ -3,7 +3,6 @@
 #![cfg(feature = "minijinja")]
 
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use laravel::Application;
@@ -16,21 +15,23 @@ use laravel::stream::{self, StreamExt};
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{Html, data, view};
 
-fn root() -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-sse-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(root.join("resources/views")).unwrap();
-    std::fs::write(
-        root.join("resources/views/tasks.html"),
-        "<ul>{% block row %}<li>{{ task }}</li>{% endblock %}</ul>",
+mod support;
+
+use support::{TempDir, WithDir};
+
+fn root() -> TempDir {
+    TempDir::with_files(
+        "sse",
+        &[(
+            "resources/views/tasks.html",
+            "<ul>{% block row %}<li>{{ task }}</li>{% endblock %}</ul>",
+        )],
     )
-    .unwrap();
-    root
 }
 
-fn app(reported: Arc<Mutex<Vec<String>>>) -> Application {
+fn app(reported: Arc<Mutex<Vec<String>>>) -> WithDir {
     let root = root();
-    Application::configure()
+    let app = Application::configure()
         .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
@@ -71,7 +72,9 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> Application {
         .with_exceptions(move |exceptions, _| {
             exceptions.report_all(move |error| reported.lock().unwrap().push(error.to_string()));
         })
-        .create()
+        .create();
+
+    WithDir::new(app, root)
 }
 
 #[tokio::test]

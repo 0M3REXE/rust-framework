@@ -30,6 +30,8 @@ use crate::view::ViewConfig;
 /// A Laravel Omega application.
 ///
 /// ```no_run
+/// use std::process::ExitCode;
+///
 /// use laravel::Application;
 /// use laravel::routing::Router;
 ///
@@ -37,13 +39,13 @@ use crate::view::ViewConfig;
 ///     route.get("/", || async { "Hello from Laravel Omega" });
 /// }
 ///
-/// fn main() {
+/// fn main() -> ExitCode {
 ///     Application::configure()
 ///         .with_routing(|routing, _| {
 ///             routing.web(web);
 ///         })
 ///         .create()
-///         .run();
+///         .run()
 /// }
 /// ```
 ///
@@ -143,6 +145,13 @@ impl Application {
     #[cfg(test)]
     pub(crate) fn begin_shutdown(&self) {
         self.shared.shutdown.begin();
+    }
+
+    /// Cut off the requests still running, as the server does at the end
+    /// of its grace period.
+    #[cfg(test)]
+    pub(crate) fn cut_off_requests(&self) {
+        self.shared.shutdown.cut_off();
     }
 
     /// The application's encrypter.
@@ -472,7 +481,7 @@ impl ApplicationBuilder {
         let router = middleware.global.apply_to_router(router);
         let kernel = Kernel {
             app: Arc::clone(&shared),
-            proxies: middleware.proxies,
+            proxies: middleware.proxies.on_laravel_cloud(shared.config.app.laravel_cloud),
             health: health_path,
         };
         let router = kernel::wrap(router, kernel, boundary);

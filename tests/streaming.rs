@@ -14,6 +14,7 @@ use http_body_util::BodyExt;
 use laravel::Application;
 use laravel::axum::body::Body;
 use laravel::axum::response::sse::{Event, Sse};
+use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::inertia;
@@ -47,6 +48,7 @@ async fn app() -> (laravel::axum::Router, mpsc::UnboundedSender<&'static str>) {
     let chunks: Chunks = Arc::new(Mutex::new(Some(receiver)));
 
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
             config.session.driver = Driver::Array;

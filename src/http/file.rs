@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderValue, Method, header};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
@@ -66,9 +66,26 @@ impl File {
         self
     }
 
-    /// Serve the file in response to a request, keeping the headers the
-    /// placeholder response gained on its way out of the route.
-    pub(crate) async fn serve(&self, request: http::Request<Body>, placeholder: &HeaderMap) -> Option<Response> {
+    /// Serve the file in response to a request.
+    pub(crate) async fn serve(&self, mut request: http::Request<Body>) -> Option<Response> {
+        // The route accepted the request's method already, and a file is its
+        // response, as for a `POST` that exports one. Conditional and range
+        // requests only mean something for `GET`, so the others get the
+        // whole file.
+        if request.method() != Method::GET && request.method() != Method::HEAD {
+            *request.method_mut() = Method::GET;
+            for name in [
+                header::RANGE,
+                header::IF_RANGE,
+                header::IF_MATCH,
+                header::IF_NONE_MATCH,
+                header::IF_MODIFIED_SINCE,
+                header::IF_UNMODIFIED_SINCE,
+            ] {
+                request.headers_mut().remove(name);
+            }
+        }
+
         // Relative paths are in the application's base path; absolute ones replace it.
         let path = config_of(request.extensions()).app.base_path.join(&self.path);
 
@@ -87,14 +104,6 @@ impl File {
 
         if let Some(disposition) = self.disposition() {
             response.headers_mut().insert(header::CONTENT_DISPOSITION, disposition);
-        }
-
-        for name in placeholder.keys() {
-            if !response.headers().contains_key(name) {
-                for value in placeholder.get_all(name) {
-                    response.headers_mut().append(name.clone(), value.clone());
-                }
-            }
         }
 
         Some(response)

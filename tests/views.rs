@@ -2,7 +2,7 @@
 
 #![cfg(feature = "minijinja")]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use laravel::Application;
 use laravel::config::Env;
@@ -10,18 +10,13 @@ use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{Html, View, data, view};
 
+mod support;
+
+use support::TempDir;
+
 /// A temporary application root holding the given files.
-fn root(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-views-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-
-    for (path, contents) in files {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-
-    root
+fn root(name: &str, files: &[(&str, &str)]) -> TempDir {
+    TempDir::with_files(&format!("views-{name}"), files)
 }
 
 fn app(root: &Path, debug: bool) -> Application {
@@ -407,20 +402,58 @@ async fn the_js_filter_is_safe_in_any_attribute_and_script() {
         "js",
         &[(
             "resources/views/alpine.html",
-            r#"<div x-data="{{ data|js }}"></div><script>const data = {{ data|js }};</script>"#,
+            r#"<div x-data="{{ data|js }}"></div><div x-data='{{ data|js }}'></div><script>const data = {{ data|js }};</script>"#,
         )],
     );
-    let attack = r#"x" onmouseover="alert(1)" y='</script><script>alert(2)</script>"#;
+    let attack = r#"x" onmouseover="alert(1)" y=' autofocus onfocus=alert(2) </script><script>alert(3)</script> ` ${alert(4)} \"#;
 
     let html = render(&root, view("alpine", data! { data => [attack] })).await.unwrap();
 
-    let (attribute, script) = html.split_once("</div>").unwrap();
-    assert_eq!(attribute.matches('"').count(), 2, "{html}");
-    assert!(!script.contains("</script><script>"), "{html}");
-    assert!(
-        html.starts_with(r#"<div x-data="JSON.parse('[\u0022x\\\u0022 onmouseover="#),
-        "{html}"
+    let expression = html
+        .strip_prefix(r#"<div x-data=""#)
+        .unwrap()
+        .split_once('"')
+        .unwrap()
+        .0;
+    assert_eq!(
+        html,
+        format!(
+            r#"<div x-data="{expression}"></div><div x-data='{expression}'></div><script>const data = {expression};</script>"#
+        )
     );
+    for character in ['"', '\'', '<', '>', '&'] {
+        assert!(!expression.contains(character), "{expression}");
+    }
+
+    // The template literal holds nothing it would interpret, other than
+    // escapes, so undoing those gives back the JSON.
+    let literal = expression
+        .strip_prefix("JSON.parse(`")
+        .unwrap()
+        .strip_suffix("`)")
+        .unwrap();
+    assert!(!literal.contains('`') && !literal.contains('$'), "{literal}");
+    assert_eq!(unescape(literal), serde_json::to_string(&[attack]).unwrap());
+}
+
+fn unescape(literal: &str) -> String {
+    let mut characters = literal.chars();
+    let mut unescaped = String::new();
+    while let Some(character) = characters.next() {
+        if character != '\\' {
+            unescaped.push(character);
+            continue;
+        }
+        match characters.next().unwrap() {
+            'u' => {
+                let code: String = characters.by_ref().take(4).collect();
+                unescaped.push(char::from_u32(u32::from_str_radix(&code, 16).unwrap()).unwrap());
+            }
+            '\\' => unescaped.push('\\'),
+            other => panic!("unexpected escape \\{other}"),
+        }
+    }
+    unescaped
 }
 
 #[tokio::test]
@@ -851,8 +884,11 @@ async fn one_engine_serves_each_application_its_own_templates() {
             })
             .create();
         async move {
-            app.scope(async { view("hello", ()).render().unwrap().into_string() })
-                .await
+            let html = app
+                .scope(async { view("hello", ()).render().unwrap().into_string() })
+                .await;
+            drop(root);
+            html
         }
     };
 
@@ -1054,4 +1090,90 @@ async fn the_component_attribute_guide_is_accurate() {
             r#"<button type="button" class="btn btn-primary" title="Tom &amp; Jerry" data-label="&times; Close" data-unmarked="&amp;times; Close"> Close </button>"#,
         )
     );
+}
+
+/// Run a test on a thread of its own, failing it if it doesn't finish in
+/// time, such as when it waits on a lock it holds.
+fn within_seconds(seconds: u64, test: impl FnOnce() + Send + 'static) {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        test();
+        let _ = done.send(());
+    });
+
+    finished
+        .recv_timeout(std::time::Duration::from_secs(seconds))
+        .expect("the test finished in time");
+}
+
+#[test]
+fn shared_data_can_share_data_as_its_serialized() {
+    struct SharesMore;
+
+    impl serde::Serialize for SharesMore {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            laravel::view::share("inner", "shared while serializing");
+            serializer.serialize_str("outer")
+        }
+    }
+
+    within_seconds(5, || {
+        let root = root(
+            "share-reentrant",
+            &[("resources/views/shared.html", "{{ outer }}, {{ inner }}")],
+        );
+
+        let html = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(app(&root, false).scope(async {
+                laravel::view::share("outer", SharesMore);
+                view("shared", ()).render().map(Html::into_string)
+            }));
+
+        assert_eq!(html.unwrap(), "outer, shared while serializing");
+    });
+}
+
+#[test]
+fn configuring_the_engine_can_render_views() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use laravel::view::MiniJinja;
+
+    static RENDERING: AtomicBool = AtomicBool::new(false);
+    static FOOTER: Mutex<Option<String>> = Mutex::new(None);
+
+    within_seconds(5, || {
+        let root = root(
+            "configure-reentrant",
+            &[
+                ("resources/views/page.html", "Page"),
+                ("resources/views/footer.html", "Footer"),
+            ],
+        );
+
+        let app = Application::configure()
+            .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+            .with_views(|views, _| {
+                views.engine(
+                    "html",
+                    MiniJinja::new().configure(|_| {
+                        // Rendering a view builds an environment too, so
+                        // only the outermost one renders it.
+                        if !RENDERING.swap(true, Ordering::SeqCst) {
+                            *FOOTER.lock().unwrap() = Some(view("footer", ()).render().unwrap().into_string());
+                        }
+                    }),
+                );
+            })
+            .create();
+
+        let html = tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(app.scope(async { view("page", ()).render().map(Html::into_string) }));
+
+        assert_eq!(html.unwrap(), "Page");
+        assert_eq!(FOOTER.lock().unwrap().as_deref(), Some("Footer"));
+    });
 }

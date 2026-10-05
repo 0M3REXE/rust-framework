@@ -13,6 +13,10 @@ use laravel::testing::MakesHttpRequests;
 use laravel::view::{Engine, Html, Template, ViewConfig, data, view};
 use laravel::{Application, Request, Response};
 
+mod support;
+
+use support::TempDir;
+
 /// Fills `{name}` placeholders with the view's data, as text.
 struct Placeholders;
 
@@ -53,17 +57,8 @@ impl Middleware for ShareUser {
 }
 
 /// A temporary application root holding the given files.
-fn root(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-view-engines-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-
-    for (path, contents) in files {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-
-    root
+fn root(name: &str, files: &[(&str, &str)]) -> TempDir {
+    TempDir::with_files(&format!("view-engines-{name}"), files)
 }
 
 fn app(root: &Path) -> Application {
@@ -265,6 +260,7 @@ fn context_takes_raw_identifiers_and_string_names() {
 #[tokio::test]
 async fn without_an_engine_views_say_how_to_get_one() {
     let error = Application::configure()
+        .with_env(Env::default())
         .create()
         .scope(async { view("app", ()).render().unwrap_err() })
         .await;

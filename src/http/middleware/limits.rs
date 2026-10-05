@@ -60,9 +60,20 @@ impl BodyLimit {
 
     /// The limit for a request: the closest one set, or the default.
     pub(crate) fn of(extensions: &http::Extensions) -> Self {
-        extensions.get().copied().unwrap_or(Self::DEFAULT)
+        extensions
+            .get::<RouteBodyLimit>()
+            .map(|limit| limit.0)
+            .or_else(|| extensions.get().copied())
+            .unwrap_or(Self::DEFAULT)
     }
 }
+
+/// The body limit closest to a request's route, known once it's routed.
+/// It's kept apart from the limits middleware record as the request passes
+/// them, so a group's limit can't replace the route's own before the
+/// group's middleware read the body.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RouteBodyLimit(pub(crate) BodyLimit);
 
 impl Middleware for BodyLimit {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {

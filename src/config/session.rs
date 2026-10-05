@@ -1,5 +1,6 @@
 //! The `session` configuration section.
 
+use std::num::ParseIntError;
 use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
@@ -79,7 +80,7 @@ impl Session {
             driver: env.get("SESSION_DRIVER").unwrap_or(default.driver),
             lifetime: env
                 .get("SESSION_LIFETIME")
-                .map_or(default.lifetime, Duration::from_mins),
+                .map_or(default.lifetime, |Minutes(lifetime)| lifetime),
             expire_on_close: env.get("SESSION_EXPIRE_ON_CLOSE").unwrap_or(default.expire_on_close),
             encrypt: env.get("SESSION_ENCRYPT").unwrap_or(default.encrypt),
             cookie: env
@@ -93,6 +94,23 @@ impl Session {
             same_site: env.get("SESSION_SAME_SITE").unwrap_or(default.same_site),
             ..default
         }
+    }
+}
+
+/// A number of minutes, as `SESSION_LIFETIME` is given.
+struct Minutes(Duration);
+
+impl FromStr for Minutes {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let minutes: u64 = value.parse().map_err(|error: ParseIntError| error.to_string())?;
+
+        // Far more minutes than anyone means, and a `Duration` can't hold
+        // `u64::MAX` of them.
+        u64::checked_mul(minutes, 60)
+            .map(|seconds| Self(Duration::from_secs(seconds)))
+            .ok_or_else(|| "it's too many minutes".to_owned())
     }
 }
 

@@ -7,6 +7,10 @@ use std::sync::{Mutex, PoisonError};
 
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_appender::rolling::{self, Rotation};
+use tracing_subscriber::field::RecordFields;
+use tracing_subscriber::filter::{FilterExt, filter_fn};
+use tracing_subscriber::fmt::FormatFields;
+use tracing_subscriber::fmt::format::{DefaultFields, Writer};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
@@ -109,9 +113,9 @@ impl Application {
         let mut layers = Vec::with_capacity(config.channels.len());
         let mut guards = Vec::with_capacity(config.channels.len());
 
-        for channel in &config.channels {
+        for (index, channel) in config.channels.iter().enumerate() {
             let (writer, guard, ansi) = self.writer(channel, config)?;
-            layers.push(channel_layer(channel, config, writer, ansi));
+            layers.push(channel_layer(index, channel, config, writer, ansi));
             guards.push(guard);
         }
         layers.extend(self.log_layers.take().0);
@@ -157,19 +161,132 @@ impl Application {
 }
 
 /// A channel's layer: its format, writing to its writer, filtered to its level.
-fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool) -> BoxedLayer {
-    let filter = channel.level.as_ref().unwrap_or(&config.level).filter();
+fn channel_layer(index: usize, channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool) -> BoxedLayer {
+    // The request's span is kept whatever the channel's level, so a channel
+    // that only takes warnings still tags them with the request's fields.
+    let filter = channel
+        .level
+        .as_ref()
+        .unwrap_or(&config.level)
+        .filter()
+        .or(filter_fn(|metadata| {
+            metadata.is_span() && metadata.target() == REQUEST_TARGET
+        }));
     let layer = tracing_subscriber::fmt::layer().with_writer(writer);
 
     match channel.format.unwrap_or(config.format) {
-        LogFormat::Text => layer.with_ansi(ansi).with_filter(filter).boxed(),
-        // Each line carries the request's fields (its ID, method, path and
-        // route) once, from the current span, rather than the whole stack.
+        LogFormat::Text => {
+            let layer = layer.with_ansi(ansi);
+            match index {
+                0 => layer.fmt_fields(ChannelFields::<0>).with_filter(filter).boxed(),
+                1 => layer.fmt_fields(ChannelFields::<1>).with_filter(filter).boxed(),
+                2 => layer.fmt_fields(ChannelFields::<2>).with_filter(filter).boxed(),
+                _ => layer.fmt_fields(ChannelFields::<3>).with_filter(filter).boxed(),
+            }
+        }
+        // Each line carries every span it's in, so an event in a span of
+        // the application's own still has the request's fields (its ID,
+        // method, path and route), in the first.
         LogFormat::Json => layer
             .json()
             .with_current_span(true)
-            .with_span_list(false)
+            .with_span_list(true)
             .with_filter(filter)
             .boxed(),
+    }
+}
+
+/// How a text channel formats its spans' fields: as `fmt`'s default does,
+/// but as a type of its own. Layers whose field formats are the same type
+/// share each span's formatted fields, and each adds a field recorded
+/// later, such as the request's route, to them again, so it'd be written
+/// once for every channel.
+struct ChannelFields<const CHANNEL: usize>;
+
+impl<'writer, const CHANNEL: usize> FormatFields<'writer> for ChannelFields<CHANNEL> {
+    fn format_fields<R: RecordFields>(&self, writer: Writer<'writer>, fields: R) -> fmt::Result {
+        DefaultFields::new().format_fields(writer, fields)
+    }
+}
+
+/// The target of the request's span.
+const REQUEST_TARGET: &str = "laravel::request";
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::Arc;
+
+    use serde_json::Value;
+
+    use super::*;
+
+    /// Log lines, written to memory.
+    #[derive(Clone, Default)]
+    struct Lines(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Lines {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn channels_tag_events_in_spans_of_their_own_with_the_request_whatever_their_level() {
+        let lines = Lines::default();
+        let (writer, guard) = tracing_appender::non_blocking(lines.clone());
+        let channel = LogChannel::stderr().level("warn").format(LogFormat::Json);
+        let layer = channel_layer(0, &channel, &Logging::default(), writer, false);
+
+        tracing::subscriber::with_default(Registry::default().with(layer), || {
+            let request = tracing::info_span!(target: "laravel::request", "request", id = "abc");
+            let _request = request.enter();
+            let charge = tracing::info_span!("charge", cents = 500);
+            let _charge = charge.enter();
+
+            tracing::info!("charging");
+            tracing::warn!("the card was declined");
+        });
+        drop(guard);
+
+        let bytes = lines.0.lock().unwrap();
+        let lines: Vec<Value> = String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["fields"]["message"], "the card was declined");
+        assert_eq!(lines[0]["spans"][0]["id"], "abc");
+    }
+
+    #[test]
+    fn fields_recorded_later_are_written_once_by_every_text_channel() {
+        let (first, second) = (Lines::default(), Lines::default());
+        let (first_writer, first_guard) = tracing_appender::non_blocking(first.clone());
+        let (second_writer, second_guard) = tracing_appender::non_blocking(second.clone());
+        let config = Logging::default();
+        let layers = vec![
+            channel_layer(0, &LogChannel::stderr(), &config, first_writer, false),
+            channel_layer(1, &LogChannel::daily(), &config, second_writer, false),
+        ];
+
+        tracing::subscriber::with_default(Registry::default().with(layers), || {
+            let request = tracing::info_span!(target: "laravel::request", "request", route = tracing::field::Empty);
+            let _request = request.enter();
+            request.record("route", "/users");
+            tracing::info!("found");
+        });
+        drop((first_guard, second_guard));
+
+        for lines in [first, second] {
+            let output = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+            assert_eq!(output.matches("route=").count(), 1, "{output}");
+        }
     }
 }

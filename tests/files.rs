@@ -1,19 +1,20 @@
 //! Files as responses: shown in the browser, or downloaded.
 
-use std::path::PathBuf;
-
 use laravel::Application;
+use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{File, HeaderValue, Middleware, Next, Request, Response};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 
-/// A file with known contents, unique to the test process.
-fn report() -> PathBuf {
-    let path = std::env::temp_dir().join(format!("laravel-report-{}.txt", std::process::id()));
-    std::fs::write(&path, "Revenue is up.").expect("the report should be written");
-    path
+mod support;
+
+use support::{TempDir, WithDir};
+
+/// A directory with a file of known contents.
+fn reports() -> TempDir {
+    TempDir::with_files("reports", &[("report.txt", "Revenue is up.")])
 }
 
 /// Adds a header to the responses of the routes it's on.
@@ -30,10 +31,12 @@ impl Middleware for Tagged {
     }
 }
 
-fn app() -> Application {
-    let report = report();
+fn app() -> WithDir {
+    let reports = reports();
+    let report = reports.join("report.txt");
 
-    Application::configure()
+    let app = Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
             config.session.driver = Driver::Array;
@@ -50,6 +53,9 @@ fn app() -> Application {
                     })
                     .middleware(Tagged);
 
+                let exported = report.clone();
+                route.post("/report/export", move || async move { File::download(exported) });
+
                 let named = report;
                 route.get("/report/resume", move || async move {
                     File::download(named).name("Résumé.txt")
@@ -58,7 +64,9 @@ fn app() -> Application {
                 route.get("/missing", || async { File::new("storage/does-not-exist.txt") });
             });
         })
-        .create()
+        .create();
+
+    WithDir::new(app, reports)
 }
 
 #[tokio::test]
@@ -105,6 +113,27 @@ async fn ranges_of_a_file_can_be_requested() {
         .await
         .assert_status(206)
         .assert_header("content-range", "bytes 0-6/14");
+}
+
+#[tokio::test]
+async fn files_can_be_the_response_to_any_method() {
+    app()
+        .post("/report/export")
+        .header("range", "bytes=0-6")
+        .await
+        .assert_ok()
+        .assert_header("content-length", "14")
+        .assert_see("Revenue is up.");
+}
+
+#[tokio::test]
+async fn head_requests_get_a_files_headers() {
+    app()
+        .request(laravel::http::Method::HEAD, "/report")
+        .await
+        .assert_ok()
+        .assert_header("content-length", "14")
+        .assert_dont_see("Revenue");
 }
 
 #[tokio::test]

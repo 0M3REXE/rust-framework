@@ -185,6 +185,7 @@ fn limited_app(configure: impl FnOnce(&mut laravel::http::middleware::Middleware
     let echo = |request: Request| async move { request.all().len().to_string() };
 
     Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
@@ -235,6 +236,19 @@ async fn a_route_may_allow_more_than_the_global_limit() {
         .await
         .assert_ok()
         .assert_see("1");
+}
+
+#[tokio::test]
+async fn a_routes_limit_wins_over_its_groups_when_the_group_reads_the_body() {
+    let app = limited_app(|middleware| {
+        middleware.remove::<laravel::http::middleware::PreventRequestForgery>();
+        middleware.web(|group| {
+            group.append(BodyLimit::bytes(10)).append(ReadsInput);
+        });
+    });
+
+    app.post("/large").form(&form_of(100)).await.assert_ok().assert_see("1");
+    app.post("/large").form(&form_of(20_000)).await.assert_status(413);
 }
 
 #[tokio::test]

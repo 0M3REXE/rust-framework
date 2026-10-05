@@ -76,6 +76,7 @@ fn testing(config: &mut Config, _: &Env) {
 
 fn app(providers: impl FnOnce(&mut laravel::foundation::Providers)) -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_providers(providers)
         .create()
@@ -105,6 +106,7 @@ async fn services_are_built_in_dependency_order() {
 #[tokio::test]
 async fn config_files_replace_a_providers_config_defaults() {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_providers(|providers| {
             providers.add(DatabaseProvider);
@@ -165,6 +167,7 @@ impl ServiceProvider for ReportsProvider {
 
 fn reports_app(enabled: bool) -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_providers(|providers| {
             providers.add(ReportsProvider);
@@ -268,6 +271,7 @@ async fn providers_change_built_services_when_booting() {
 async fn the_applications_services_replace_every_providers() {
     // Registered before the provider is added, and still last.
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_services(|app| {
             app.instance(Database {
@@ -286,6 +290,7 @@ async fn the_applications_services_replace_every_providers() {
 #[tokio::test]
 async fn the_application_boots_after_every_provider_in_order() {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .booted(|app| {
             app.service_mut::<Mailer>().from.push_str(", first");
@@ -305,6 +310,7 @@ async fn the_application_boots_after_every_provider_in_order() {
 #[tokio::test]
 async fn the_applications_failing_boot_fails_the_boot() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .booted(|_| {
             let seats: u32 = "unlimited".parse()?;
@@ -324,6 +330,7 @@ async fn the_applications_failing_boot_fails_the_boot() {
 #[tokio::test]
 async fn the_applications_failing_factories_name_the_application() {
     let app = Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_services(|app| {
             app.singleton(|_| async { Err::<Database, _>(laravel::abort_with(500, "connection refused")) });
@@ -406,6 +413,143 @@ async fn cycles_fail_the_boot() {
     );
 }
 
+struct Pool;
+struct Exports;
+struct Notifier;
+struct Dashboard;
+
+/// Registers a dashboard that resolves two services at once, each of
+/// which needs the same, slow, connection pool.
+struct Diamond(Arc<AtomicUsize>);
+
+impl ServiceProvider for Diamond {
+    fn register(&self, app: &mut Registrar) {
+        let built = Arc::clone(&self.0);
+        app.singleton(|app| async move {
+            let (exports, notifier) = tokio::join!(app.get::<Exports>(), app.get::<Notifier>());
+            exports?;
+            notifier?;
+            Ok(Dashboard)
+        });
+        app.singleton(|app| async move {
+            app.get::<Pool>().await?;
+            Ok(Exports)
+        });
+        app.singleton(|app| async move {
+            app.get::<Pool>().await?;
+            Ok(Notifier)
+        });
+        app.singleton(|_| async move {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            built.fetch_add(1, Ordering::SeqCst);
+            Ok(Pool)
+        });
+    }
+}
+
+#[tokio::test]
+async fn services_resolved_at_once_share_their_dependencies() {
+    let built = Arc::new(AtomicUsize::new(0));
+    let provider = Diamond(Arc::clone(&built));
+
+    app(|providers| {
+        providers.add(provider);
+    })
+    .boot()
+    .await
+    .unwrap();
+
+    assert_eq!(built.load(Ordering::SeqCst), 1);
+}
+
+/// Registers two services that need each other, resolved at once by a third.
+struct ConcurrentCycle;
+
+impl ServiceProvider for ConcurrentCycle {
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|app| async move {
+            let (a, b) = tokio::join!(app.get::<A>(), app.get::<B>());
+            a?;
+            b?;
+            Ok(Dashboard)
+        });
+        app.singleton(|app| async move {
+            tokio::task::yield_now().await;
+            app.get::<B>().await?;
+            Ok(A)
+        });
+        app.singleton(|app| async move {
+            tokio::task::yield_now().await;
+            app.get::<A>().await?;
+            Ok(B)
+        });
+    }
+}
+
+#[tokio::test]
+async fn cycles_through_services_resolved_at_once_fail_the_boot() {
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        boot_error(|providers| {
+            providers.add(ConcurrentCycle);
+        }),
+    )
+    .await
+    .expect("the cycle is found, rather than waited on forever");
+
+    assert!(error.contains("depends on itself"), "{error}");
+}
+
+/// Registers a service that takes a while to build.
+struct Slow;
+
+impl ServiceProvider for Slow {
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|_| async {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            Ok(Pool)
+        });
+    }
+}
+
+#[tokio::test]
+async fn a_boot_that_stops_being_awaited_is_resumed() {
+    let app = app(|providers| {
+        providers.add(Slow);
+    });
+
+    let cancelled = tokio::time::timeout(std::time::Duration::from_millis(5), app.boot()).await;
+    assert!(cancelled.is_err());
+
+    app.boot().await.unwrap();
+}
+
+/// Registers a service whose factory panics.
+struct Panics;
+
+impl ServiceProvider for Panics {
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|_| async {
+            if true {
+                panic!("no connection");
+            }
+            Ok(Pool)
+        });
+    }
+}
+
+#[tokio::test]
+async fn panicking_factories_fail_the_boot_every_time() {
+    let app = app(|providers| {
+        providers.add(Panics);
+    });
+
+    for _ in 0..2 {
+        let error = app.boot().await.unwrap_err().to_string();
+        assert!(error.contains("Booting panicked: no connection"), "{error}");
+    }
+}
+
 /// A factory that fails.
 struct Unreachable;
 
@@ -467,6 +611,7 @@ async fn test_requests_panic_when_booting_fails() {
 #[tokio::test]
 async fn missing_services_are_server_errors() {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_routing(|routing, _| {
             routing.routes(|route| {
@@ -521,6 +666,7 @@ async fn providers_add_middleware_that_reads_services() {
 #[tokio::test]
 async fn the_application_removes_a_providers_middleware() {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_providers(|providers| {
             providers.add(DatabaseProvider).add(SignedProvider);
@@ -539,6 +685,7 @@ async fn the_application_removes_a_providers_middleware() {
 
 fn reports_app_inline(enabled: bool) -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_config(move |config, _| {
             config.set(ReportsConfig { enabled });
@@ -592,6 +739,7 @@ impl ServiceProvider for FallbackProvider {
 async fn the_applications_routes_are_added_after_every_providers() {
     // Routing is configured before the provider is added, and still last.
     Application::configure()
+        .with_env(Env::default())
         .with_config(testing)
         .with_routing(|routing, _| {
             routing.routes(|route| {

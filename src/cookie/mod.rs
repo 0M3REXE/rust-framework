@@ -89,8 +89,7 @@ impl EncryptCookies {
         }
     }
 
-    fn encrypt(&self, response: &mut Response, encrypter: &Encrypter) -> Result<()> {
-        let headers = response.headers_mut();
+    fn encrypt(&self, headers: &mut HeaderMap, encrypter: &Encrypter) -> Result<()> {
         let header::Entry::Occupied(entry) = headers.entry(header::SET_COOKIE) else {
             return Ok(());
         };
@@ -134,12 +133,19 @@ impl Middleware for EncryptCookies {
         self.decrypt(&mut request, &encrypter);
         request.extensions_mut().insert(CookiesDecrypted);
 
+        // The kernel sends cookies queued after this returns, or when it
+        // never does because of a panic, so it encrypts them the same way.
+        let context = Context::current();
+        if let Some(jar) = context.as_ref().and_then(Context::cookies) {
+            jar.encrypt_with(self.clone(), encrypter.clone());
+        }
+
         let mut response = next.run(request).await;
 
-        if let Some(jar) = Context::current().as_ref().and_then(Context::cookies) {
+        if let Some(jar) = context.as_ref().and_then(Context::cookies) {
             jar.send_queued(response.headers_mut());
         }
-        self.encrypt(&mut response, &encrypter)?;
+        self.encrypt(response.headers_mut(), &encrypter)?;
 
         Ok(response)
     }
@@ -205,31 +211,27 @@ mod tests {
 
     #[test]
     fn cookies_that_cant_be_parsed_arent_sent() {
-        let mut response = Response::default();
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, HeaderValue::from_static("no-equals-sign"));
-        response
-            .headers_mut()
-            .append(header::SET_COOKIE, HeaderValue::from_bytes(b"name=caf\xc3").unwrap());
+        let mut headers = HeaderMap::new();
+        headers.append(header::SET_COOKIE, HeaderValue::from_static("no-equals-sign"));
+        headers.append(header::SET_COOKIE, HeaderValue::from_bytes(b"name=caf\xc3").unwrap());
 
-        EncryptCookies::default().encrypt(&mut response, &encrypter()).unwrap();
+        EncryptCookies::default().encrypt(&mut headers, &encrypter()).unwrap();
 
-        assert!(response.headers().get(header::SET_COOKIE).is_none());
+        assert!(headers.get(header::SET_COOKIE).is_none());
     }
 
     #[test]
     fn non_ascii_values_are_encrypted() {
         let encrypter = encrypter();
-        let mut response = Response::default();
-        response.headers_mut().append(
+        let mut headers = HeaderMap::new();
+        headers.append(
             header::SET_COOKIE,
             HeaderValue::from_bytes("name=café".as_bytes()).unwrap(),
         );
 
-        EncryptCookies::default().encrypt(&mut response, &encrypter).unwrap();
+        EncryptCookies::default().encrypt(&mut headers, &encrypter).unwrap();
 
-        let header = response.headers().get(header::SET_COOKIE).expect("the cookie is sent");
+        let header = headers.get(header::SET_COOKIE).expect("the cookie is sent");
         let cookie = parse_set_cookie(header).expect("a cookie");
         let decrypted = encrypter.decrypt_string(cookie.value()).unwrap();
         assert_eq!(validate_prefix("name", &decrypted, &encrypter), Some("café"));

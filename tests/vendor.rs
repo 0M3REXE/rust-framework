@@ -1,7 +1,7 @@
 //! Packages' files, embedded in the binary: views by namespace, and assets
 //! served at `/vendor/<namespace>`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use laravel::Application;
 use laravel::config::{Config, Env};
@@ -9,6 +9,10 @@ use laravel::foundation::{Routing, ServiceProvider};
 use laravel::http::Method;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::ViewConfig;
+
+mod support;
+
+use support::TempDir;
 
 /// A package with views and assets, embedded from `tests/fixtures/package`.
 struct PackageProvider;
@@ -29,16 +33,8 @@ impl ServiceProvider for PackageProvider {
 }
 
 /// An application root, with the given files in it.
-fn root(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-vendor-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
-    for (path, contents) in files {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-    root
+fn root(name: &str, files: &[(&str, &str)]) -> TempDir {
+    TempDir::with_files(&format!("vendor-{name}"), files)
 }
 
 fn app(root: &Path) -> Application {

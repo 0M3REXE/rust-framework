@@ -223,7 +223,9 @@ impl TestRequest {
     ///
     /// # Panics
     ///
-    /// Panics when the URI is invalid, or the application fails to boot.
+    /// Panics when the URI is invalid, the application fails to boot, or
+    /// the response's body fails part way, which a client would see as a
+    /// broken response.
     pub async fn send(self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
             panic!("The application failed to boot: {error}");
@@ -241,6 +243,7 @@ impl TestRequest {
             .body(Body::from(self.body))
             .expect("a valid request URI");
         *request.headers_mut() = headers;
+        let root = crate::http::request::root(request.headers(), request.uri());
 
         let response = self
             .router
@@ -248,9 +251,13 @@ impl TestRequest {
             .await
             .unwrap_or_else(|never| match never {});
         let (parts, body) = response.into_parts();
-        let body = body.collect().await.map(|body| body.to_bytes()).unwrap_or_default();
+        let body = match body.collect().await {
+            Ok(body) => body.to_bytes(),
+            Err(error) => panic!("The response's body failed: {error}"),
+        };
 
         TestResponse {
+            root,
             handled: parts.extensions.get::<Handled>().cloned(),
             view: parts.extensions.get::<RenderedView>().cloned(),
             status: parts.status,
@@ -274,6 +281,9 @@ impl IntoFuture for TestRequest {
 /// panic with a descriptive message when they fail.
 #[derive(Debug)]
 pub struct TestResponse {
+    /// The scheme and host the request was sent to, which relative URLs
+    /// are relative to.
+    root: String,
     status: StatusCode,
     headers: HeaderMap,
     body: Bytes,
@@ -460,7 +470,8 @@ impl TestResponse {
         self
     }
 
-    /// Assert a redirect to the given path or URL.
+    /// Assert a redirect to the given path or URL. A path is at the
+    /// request's own scheme and host, so a redirect elsewhere doesn't match it.
     ///
     /// # Panics
     ///
@@ -470,7 +481,7 @@ impl TestResponse {
         self.assert_redirect();
 
         let location = self.header("location").unwrap_or_default();
-        assert_eq!(path_of(location), path_of(expected), "unexpected redirect location");
+        assert_eq!(self.url(location), self.url(expected), "unexpected redirect location");
         self
     }
 
@@ -748,6 +759,15 @@ impl TestResponse {
         self.view.as_ref()?.data.get(name)
     }
 
+    /// A URL, with a path resolved against the request's scheme and host.
+    fn url(&self, url: &str) -> String {
+        if url.contains("://") {
+            url.to_owned()
+        } else {
+            format!("{}/{}", self.root, url.trim_start_matches('/'))
+        }
+    }
+
     fn summary(&self) -> String {
         let mut body = self.text();
 
@@ -835,13 +855,6 @@ impl TestResponse {
     }
 }
 
-/// The path and query of a URL, so `/users` matches `http://localhost/users`.
-fn path_of(url: &str) -> &str {
-    url.split_once("://")
-        .and_then(|(_, rest)| rest.find('/').map(|slash| &rest[slash..]))
-        .unwrap_or(url)
-}
-
 /// Whether `actual` contains everything in `expected`.
 fn contains(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
@@ -865,6 +878,7 @@ mod tests {
 
     fn response(body: String) -> TestResponse {
         TestResponse {
+            root: "http://localhost".to_owned(),
             status: StatusCode::OK,
             headers: HeaderMap::new(),
             body: body.into(),
@@ -880,6 +894,53 @@ mod tests {
         let summary = response(format!("a{}", "é".repeat(SUMMARY_LENGTH))).summary();
 
         assert!(summary.ends_with("é…"));
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "The response's body failed: the disk is gone")]
+    async fn bodies_that_fail_part_way_fail_the_request() {
+        let app = crate::Application::configure()
+            .with_env(crate::config::Env::default())
+            .with_routing(|routing, _| {
+                routing.routes(|route: &mut crate::routing::Router| {
+                    route.get("/broken", || async {
+                        Body::from_stream(futures_util::stream::iter([
+                            Ok(bytes::Bytes::from_static(b"first chunk")),
+                            Err(std::io::Error::other("the disk is gone")),
+                        ]))
+                    });
+                });
+            })
+            .create();
+
+        app.get("/broken").await;
+    }
+
+    #[test]
+    fn redirects_match_paths_and_urls_at_the_requests_origin() {
+        let mut redirect = response(String::new());
+        redirect.status = StatusCode::FOUND;
+        redirect
+            .headers
+            .insert(header::LOCATION, HeaderValue::from_static("http://localhost/home"));
+
+        redirect.assert_redirect_to("/home");
+        redirect.assert_redirect_to("http://localhost/home");
+    }
+
+    #[rstest::rstest]
+    #[case::another_host("https://example.com/home", "http://localhost/home")]
+    #[case::another_scheme("https://localhost/home", "http://localhost/home")]
+    #[case::another_port("http://localhost:8080/home", "/home")]
+    #[should_panic(expected = "unexpected redirect location")]
+    fn redirects_elsewhere_dont_match(#[case] location: &'static str, #[case] expected: &str) {
+        let mut redirect = response(String::new());
+        redirect.status = StatusCode::FOUND;
+        redirect
+            .headers
+            .insert(header::LOCATION, HeaderValue::from_static(location));
+
+        redirect.assert_redirect_to(expected);
     }
 
     #[test]

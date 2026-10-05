@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::{Mutex, PoisonError};
 
@@ -36,17 +37,27 @@ struct Problem {
 }
 
 impl Env {
-    /// The process's environment, after loading `.env` into it. Variables
-    /// already set in the process take precedence over `.env`.
+    /// The process's environment, after loading `.env`, in the working
+    /// directory, into it. Variables already set in the process take
+    /// precedence over `.env`.
+    ///
+    /// A `.env` that can't be read or has a mistake loads nothing, and is
+    /// reported by [`Env::validate`].
     pub fn from_process() -> Self {
         // A missing `.env` is fine: the environment may be configured directly.
-        // It's loaded into the process, as in PHP Laravel, so whatever reads the
-        // process environment directly, such as `RUST_LOG`, sees it too.
-        let _ = dotenvy::dotenv();
+        // It's loaded into the process, as in PHP Laravel, so libraries that
+        // read the process environment directly see it too.
+        let loaded = super::dotenv::load(Path::new(".env"));
 
-        std::env::vars_os()
+        let env: Self = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-            .collect()
+            .collect();
+
+        if let Err(message) = loaded {
+            env.record(".env", message);
+        }
+
+        env
     }
 
     /// A variable, parsed into a type. Missing and empty values are `None`,

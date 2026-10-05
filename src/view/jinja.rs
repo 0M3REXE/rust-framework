@@ -124,13 +124,17 @@ impl MiniJinja {
             return prepared;
         }
 
-        // The first render: build it, unless another one just has.
+        // The first render: build it outside the lock, since `configure`
+        // callbacks and shared data run the application's code, which may
+        // render views too. Concurrent first renders may each build one;
+        // the first to finish is kept.
+        let prepared = prepare();
+
         let mut environments = self.environments.write().unwrap_or_else(PoisonError::into_inner);
         if let Some(prepared) = find(&environments) {
             return prepared;
         }
         environments.retain(|(app, _, _)| app.strong_count() > 0);
-        let prepared = prepare();
         environments.push((Arc::downgrade(finder), extension.to_owned(), Arc::clone(&prepared)));
         prepared
     }

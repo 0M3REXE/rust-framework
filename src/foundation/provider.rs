@@ -148,9 +148,12 @@ pub trait ServiceProvider: Send + Sync + 'static {
     /// under a namespace, and data shared with every view. Runs after the
     /// config is final.
     ///
-    /// ```
-    /// use std::path::Path;
+    /// A deployed binary has no package sources, so packages embed their
+    /// views with [`embed!`](crate::embed!):
     ///
+    /// ```
+    /// # // The directory must exist when the example is compiled.
+    /// # mod laravel { pub use ::laravel::*; macro_rules! embed { ($path:literal) => { ::laravel::embed!("tests/fixtures/package/views") } } pub(crate) use embed; }
     /// use laravel::config::Config;
     /// use laravel::foundation::ServiceProvider;
     /// use laravel::view::ViewConfig;
@@ -160,7 +163,7 @@ pub trait ServiceProvider: Send + Sync + 'static {
     /// impl ServiceProvider for BillingServiceProvider {
     ///     fn views(&self, views: &mut ViewConfig, config: &Config) {
     ///         // `billing::invoice` is this package's `resources/views/invoice.html`.
-    ///         views.namespace("billing", Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/views"));
+    ///         views.namespace("billing", laravel::embed!("resources/views"));
     ///     }
     /// }
     /// ```

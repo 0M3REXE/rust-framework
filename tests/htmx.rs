@@ -3,8 +3,6 @@
 
 #![cfg(feature = "minijinja")]
 
-use std::path::PathBuf;
-
 use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::htmx::{Htmx, HxLocation, HxPushUrl, HxRefresh, HxReswap, HxRetarget, HxTrigger};
@@ -14,23 +12,23 @@ use laravel::testing::MakesHttpRequests;
 use laravel::view::{Html, View, data, view};
 use laravel::{Application, Redirect};
 
+mod support;
+
+use support::{TempDir, WithDir};
+
 const TASKS: &str = r#"<h1>Tasks</h1><ul id="list">{% block list %}{% for task in tasks %}<li>{{ task }}</li>{% endfor %}{% endblock %}</ul><span id="count">{% block count %}{{ tasks|length }}{% endblock %}</span>"#;
 
 const FORM: &str = r#"{% block form %}<form><input name="email" value="{{ email }}">{% if errors.email %}<p class="error">{{ errors.email[0] }}</p>{% endif %}</form>{% endblock %}"#;
 
-fn root(debug: bool) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-htmx-{debug}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    for (path, contents) in [
-        ("resources/views/tasks.html", TASKS),
-        ("resources/views/form.html", FORM),
-        ("resources/views/head.html", "{{ htmx_config() }}"),
-    ] {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, contents).unwrap();
-    }
-    root
+fn root() -> TempDir {
+    TempDir::with_files(
+        "htmx",
+        &[
+            ("resources/views/tasks.html", TASKS),
+            ("resources/views/form.html", FORM),
+            ("resources/views/head.html", "{{ htmx_config() }}"),
+        ],
+    )
 }
 
 fn tasks() -> Vec<&'static str> {
@@ -61,9 +59,9 @@ async fn signup(request: laravel::Request) -> (StatusCode, View) {
     )
 }
 
-fn app(debug: bool) -> Application {
-    let root = root(debug);
-    Application::configure()
+fn app(debug: bool) -> WithDir {
+    let root = root();
+    let app = Application::configure()
         .with_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", if debug { "true" } else { "false" }),
@@ -77,6 +75,9 @@ fn app(debug: bool) -> Application {
                 route.get("/tasks/store", store);
                 route.get("/signup", signup);
                 route.get("/plain", || async { view("tasks", data! { tasks => tasks() }) });
+                route.get("/rename", |htmx: Htmx| async move {
+                    format!("{:?} {:?}", htmx.prompt(), htmx.current_url())
+                });
                 route.get("/saved", || async { Redirect::to("/tasks") });
                 route.get("/head", || async { view("head", ()) });
                 route.get("/headers", || async {
@@ -114,7 +115,9 @@ fn app(debug: bool) -> Application {
                 });
             });
         })
-        .create()
+        .create();
+
+    WithDir::new(app, root)
 }
 
 fn vary(response: &laravel::testing::TestResponse) -> Vec<String> {
@@ -158,6 +161,7 @@ async fn responses_vary_on_the_htmx_headers_they_read() {
         ["HX-Request", "HX-Boosted", "HX-History-Restore-Request"]
     );
     assert!(vary(&app.get("/plain").htmx().await).is_empty());
+    assert_eq!(vary(&app.get("/rename").htmx().await), ["HX-Current-URL", "HX-Prompt"]);
 }
 
 #[tokio::test]

@@ -323,8 +323,12 @@ impl ViewData {
 
     /// Add a value under a name, replacing any value with the name.
     pub fn insert(&mut self, name: impl Into<String>, value: impl Serialize) {
-        let name = name.into();
-        match serde_json::to_value(value) {
+        self.insert_serialized(name.into(), serde_json::to_value(value));
+    }
+
+    /// Add a value serialized already, or record why it couldn't be.
+    pub(crate) fn insert_serialized(&mut self, name: String, value: serde_json::Result<Value>) {
+        match value {
             Ok(value) => {
                 self.values.insert(name, value);
             }
@@ -507,7 +511,7 @@ pub fn vite_react_refresh() -> Html {
 /// ```
 /// let data = laravel::view::js(&["Taylor", "<b>"]).unwrap();
 ///
-/// assert_eq!(data.as_str(), r#"JSON.parse('[\u0022Taylor\u0022,\u0022\u003Cb\u003E\u0022]')"#);
+/// assert_eq!(data.as_str(), r#"JSON.parse(`[\u0022Taylor\u0022,\u0022\u003Cb\u003E\u0022]`)"#);
 /// ```
 ///
 /// # Errors
@@ -516,15 +520,20 @@ pub fn vite_react_refresh() -> Html {
 pub fn js(value: &impl Serialize) -> Result<Html> {
     let json = serde_json::to_string(value)?;
 
-    // The JSON goes in a single-quoted JavaScript string, with every
-    // character that could end it, the attribute or the script escaped.
+    // The JSON goes in a JavaScript template literal, with every character
+    // that could end it, the attribute or the script escaped. PHP Laravel's
+    // `Js::from` quotes it with `'`, which ends a single-quoted attribute; a
+    // backtick ends neither kind, and browsers don't decode entities in
+    // scripts, so no quote character is safe in both places.
     let mut script = String::with_capacity(json.len() + 16);
-    script.push_str("JSON.parse('");
+    script.push_str("JSON.parse(`");
     for character in json.chars() {
         match character {
             '\\' => script.push_str("\\\\"),
             '"' => script.push_str("\\u0022"),
             '\'' => script.push_str("\\u0027"),
+            '`' => script.push_str("\\u0060"),
+            '$' => script.push_str("\\u0024"),
             '<' => script.push_str("\\u003C"),
             '>' => script.push_str("\\u003E"),
             '&' => script.push_str("\\u0026"),
@@ -533,7 +542,7 @@ pub fn js(value: &impl Serialize) -> Result<Html> {
             _ => script.push(character),
         }
     }
-    script.push_str("')");
+    script.push_str("`)");
 
     Ok(Html::raw(script))
 }

@@ -255,7 +255,9 @@ When your application runs behind a load balancer that terminates TLS, the load 
 })
 ```
 
-Proxies may be IP addresses or networks. If you don't know your load balancer's address, as with some cloud providers, you may trust every proxy with `"*"`.
+Proxies may be IP addresses or networks. If you don't know your load balancer's address, as with some cloud providers, you may trust every proxy with `"*"`. Then every proxy is trusted, and the client's IP address is the first in `X-Forwarded-For`, as in PHP Laravel, so it's still found behind a chain of proxies, such as a CDN in front of a load balancer. Trust `*` only when your load balancer replaces any `X-Forwarded-For` the client sent, since the first address is otherwise the client's own claim.
+
+On [Laravel Cloud](https://cloud.laravel.com), there's nothing to configure: Cloud sets `LARAVEL_CLOUD=1`, and an application that hasn't said which proxies to trust trusts every one there. Proxies you list yourself always win.
 
 <a name="trusting-hosts"></a>
 ### Trusting Hosts

@@ -73,6 +73,17 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.get("/limited", || async {
                     Err::<(), _>(laravel::abort(429).with_header(header::RETRY_AFTER, "60"))
                 });
+                route.get("/limited-by-handler", || async {
+                    ([(header::RETRY_AFTER, "60")], laravel::abort(429))
+                });
+                route
+                    .get("/tagged", || async { Err::<(), _>(laravel::abort(404)) })
+                    .middleware(TagResponses);
+                route
+                    .get("/invoice", || async {
+                        Err::<(), _>(laravel::Error::new(404, MissingInvoice))
+                    })
+                    .middleware(IdentifyTenant);
                 route.post("/users", |request: Request| async move {
                     request.parse::<NewUser>()?;
                     Ok::<_, laravel::Error>("created")
@@ -88,6 +99,10 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
             let every = Arc::clone(&reported);
 
             exceptions
+                .render(|_: &MissingInvoice, request, status| {
+                    let tenant = request.extension::<Tenant>().map_or("missing", |tenant| tenant.0);
+                    Some((status, format!("No such invoice for {tenant}")))
+                })
                 .status::<PaymentFailed>(402)
                 .report(move |error: &std::io::Error| {
                     reported.lock().unwrap().push(error.to_string());
@@ -98,6 +113,44 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
         })
         .create()
 }
+
+/// Tags every response it sees with the content type it saw.
+struct TagResponses;
+
+impl laravel::http::Middleware for TagResponses {
+    async fn handle(&self, request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+        let mut response = next.run(request).await;
+        let seen = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .cloned()
+            .unwrap_or_else(|| laravel::http::HeaderValue::from_static("none"));
+        response.headers_mut().insert("x-route-saw", seen);
+        Ok(response)
+    }
+}
+
+/// The tenant a request is for.
+#[derive(Clone)]
+struct Tenant(&'static str);
+
+/// Identifies the request's tenant, as route middleware.
+struct IdentifyTenant;
+
+impl laravel::http::Middleware for IdentifyTenant {
+    async fn handle(
+        &self,
+        mut request: Request,
+        next: laravel::http::Next,
+    ) -> laravel::Result<laravel::http::Response> {
+        request.extensions_mut().insert(Tenant("acme"));
+        Ok(next.run(request).await)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("There's no such invoice")]
+struct MissingInvoice;
 
 fn quiet_app() -> Application {
     app(false, &Arc::default())
@@ -121,6 +174,34 @@ async fn errors_send_their_headers() {
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS)
         .assert_header("retry-after", "60");
+}
+
+#[tokio::test]
+async fn errors_keep_the_headers_their_handler_and_route_gave_them() {
+    let app = quiet_app();
+
+    app.get("/limited-by-handler")
+        .await
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .assert_header("retry-after", "60");
+}
+
+#[tokio::test]
+async fn route_middleware_see_the_rendered_error() {
+    quiet_app()
+        .get("/tagged")
+        .await
+        .assert_not_found()
+        .assert_header("x-route-saw", "text/html; charset=utf-8");
+}
+
+#[tokio::test]
+async fn errors_are_rendered_with_what_route_middleware_added_to_the_request() {
+    quiet_app()
+        .get("/invoice")
+        .await
+        .assert_not_found()
+        .assert_see("No such invoice for acme");
 }
 
 #[tokio::test]

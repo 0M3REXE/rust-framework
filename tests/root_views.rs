@@ -3,7 +3,7 @@
 
 #![cfg(all(feature = "inertia", feature = "minijinja"))]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use laravel::Application;
 use laravel::config::Env;
@@ -13,6 +13,10 @@ use laravel::inertia::{self, Inertia, RootPage, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::Html;
+
+mod support;
+
+use support::TempDir;
 
 /// The skeleton's middleware: the default root view.
 struct HandleInertiaRequests;
@@ -34,13 +38,11 @@ impl inertia::Middleware for PlainRootView {
 }
 
 /// A temporary application root, with the given root view.
-fn root(name: &str, root_view: &str) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("laravel-root-views-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&root);
-    let path = root.join("resources/views/app.html");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, root_view).unwrap();
-    root
+fn root(name: &str, root_view: &str) -> TempDir {
+    TempDir::with_files(
+        &format!("root-views-{name}"),
+        &[("resources/views/app.html", root_view)],
+    )
 }
 
 fn app(root: &Path, debug: bool, middleware: impl inertia::Middleware) -> Application {

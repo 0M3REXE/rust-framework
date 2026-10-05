@@ -154,7 +154,7 @@ app.get("/users")
 | `assert_unprocessable()` | A `422 Unprocessable Content`. |
 | `assert_server_error()` | A `500 Internal Server Error`. |
 | `assert_redirect()` | A redirect. |
-| `assert_redirect_to(path)` | A redirect to the given path or URL. |
+| `assert_redirect_to(path)` | A redirect to the given path or URL. A path is at the request's own scheme and host. |
 | `assert_redirect_to_route(handler, params)` | A redirect to the route a handler handles. |
 | `assert_header(name, value)` | A header's value. |
 | `assert_header_missing(name)` | That a header is missing. |

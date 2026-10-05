@@ -7,8 +7,10 @@ use cookie::{Cookie, SameSite};
 use http::{HeaderMap, header};
 use indexmap::IndexMap;
 
+use super::EncryptCookies;
 use crate::config::Config;
 use crate::context::Context;
+use crate::crypt::Encrypter;
 
 /// The current request's cookies, and the ones queued to be sent with its
 /// response: PHP Laravel's `Cookie` facade.
@@ -132,6 +134,8 @@ struct State {
     received: IndexMap<String, String>,
     queued: IndexMap<String, Cookie<'static>>,
     sent: bool,
+    /// How the request's cookies are encrypted, once `EncryptCookies` has seen it.
+    encryption: Option<(EncryptCookies, Encrypter)>,
 }
 
 impl Jar {
@@ -162,10 +166,36 @@ impl Jar {
         }
     }
 
-    /// Add the queued cookies to the response, and stop queueing more.
+    /// Encrypt the cookies still queued when the jar is closed, as
+    /// `EncryptCookies` would have.
+    pub(crate) fn encrypt_with(&self, middleware: EncryptCookies, encrypter: Encrypter) {
+        self.state().encryption = Some((middleware, encrypter));
+    }
+
+    /// Add the queued cookies to the response, encrypted if the request's
+    /// cookies are, and stop queueing more.
     pub(crate) fn close(&self, headers: &mut HeaderMap) {
-        self.send_queued(headers);
-        self.state().sent = true;
+        let mut queued = HeaderMap::new();
+        self.send_queued(&mut queued);
+
+        let encryption = {
+            let mut state = self.state();
+            state.sent = true;
+            state.encryption.take()
+        };
+
+        // Cookies that can't be encrypted aren't sent: sending them as they
+        // are would leak values meant to be encrypted.
+        if let Some((middleware, encrypter)) = encryption
+            && let Err(error) = middleware.encrypt(&mut queued, &encrypter)
+        {
+            tracing::error!(%error, "queued cookies that couldn't be encrypted weren't sent");
+            return;
+        }
+
+        for value in queued.get_all(header::SET_COOKIE) {
+            headers.append(header::SET_COOKIE, value.clone());
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {

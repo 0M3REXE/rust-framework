@@ -1,10 +1,13 @@
 //! Booting the application: building its services, then booting its
 //! providers and the application, once.
 
+use std::any::Any;
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 
-use tokio::sync::OnceCell;
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
 
 use super::provider::Providers;
 use crate::config::Config;
@@ -43,12 +46,15 @@ mod sealed {
 /// A [`booted`](super::ApplicationBuilder::booted) callback.
 pub(crate) type Booted = Box<dyn FnOnce(&mut Container) -> Result<()> + Send>;
 
+/// How booting went: the services, or why it failed.
+type Outcome = std::result::Result<Arc<Services>, Arc<str>>;
+
 /// The application's services, booted on first use.
 pub(crate) struct Boot {
-    /// What's needed to boot, taken by the one boot.
-    pending: Mutex<Option<Pending>>,
-    /// How booting went: the services, or why it failed, for every caller.
-    booted: OnceCell<std::result::Result<Arc<Services>, Arc<str>>>,
+    /// The one boot, which every caller awaits. It's kept here rather than
+    /// owned by the first caller, so a caller that stops waiting, such as
+    /// on a timeout, doesn't take the boot with it: the next one resumes it.
+    boot: Shared<BoxFuture<'static, Outcome>>,
 }
 
 /// What's needed to boot.
@@ -62,43 +68,44 @@ struct Pending {
 
 impl Boot {
     pub(crate) fn new(config: Arc<Config>, bindings: Vec<Binding>, providers: Providers, booted: Vec<Booted>) -> Self {
+        let pending = Pending {
+            config,
+            bindings,
+            providers,
+            booted,
+        };
+
+        // A panic would make every later caller panic too, so it fails the
+        // boot instead.
+        let boot = AssertUnwindSafe(pending.boot())
+            .catch_unwind()
+            .map(|booted| match booted {
+                Ok(booted) => booted.map(Arc::new).map_err(|error| Arc::from(error.to_string())),
+                Err(panic) => Err(Arc::from(format!("Booting panicked: {}", panic_message(&*panic)))),
+            });
+
         Self {
-            pending: Mutex::new(Some(Pending {
-                config,
-                bindings,
-                providers,
-                booted,
-            })),
-            booted: OnceCell::new(),
+            boot: boot.boxed().shared(),
         }
     }
 
     /// The services, if the application has booted.
     pub(crate) fn get(&self) -> Option<&Arc<Services>> {
-        self.booted.get()?.as_ref().ok()
+        self.boot.peek()?.as_ref().ok()
     }
 
     /// The booted services, booting first if needed.
     pub(crate) async fn services(&self) -> Result<Arc<Services>> {
-        let booted = self
-            .booted
-            .get_or_init(|| async {
-                // Only a boot that was cancelled part way finds nothing to take.
-                let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner).take();
-                let Some(pending) = pending else {
-                    return Err(Arc::from("Booting was interrupted, and can't be resumed"));
-                };
-
-                pending
-                    .boot()
-                    .await
-                    .map(Arc::new)
-                    .map_err(|error| Arc::from(error.to_string()))
-            })
-            .await;
-
-        booted.clone().map_err(|failure| boot_error(&*failure))
+        self.boot.clone().await.map_err(|failure| boot_error(&*failure))
     }
+}
+
+fn panic_message(panic: &(dyn Any + Send)) -> &str {
+    panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or("the boot panicked")
 }
 
 impl Pending {

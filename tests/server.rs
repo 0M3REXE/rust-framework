@@ -84,3 +84,43 @@ fn invalid_ports_stop_the_application() {
         "{error}"
     );
 }
+
+/// The client's IP address, as the application sees a request from a
+/// load balancer at 10.0.0.1 that forwards one from 203.0.113.7.
+async fn client_ip(env: &[(&str, &str)]) -> String {
+    let app = Application::configure()
+        .with_env(env.iter().copied().collect())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut laravel::routing::Router| {
+                route.get("/ip", |request: laravel::Request| async move {
+                    request.ip().map(|ip| ip.to_string()).unwrap_or_default()
+                });
+            });
+        })
+        .create();
+
+    let mut request = http::Request::get("/api/ip")
+        .header("host", "localhost")
+        .header("x-forwarded-for", "203.0.113.7")
+        .body(laravel::axum::body::Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(laravel::axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [10, 0, 0, 1],
+            4000,
+        ))));
+
+    let response = app.into_router().oneshot(request).await.unwrap();
+    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap();
+    String::from_utf8(body.to_bytes().to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn load_balancers_are_trusted_on_laravel_cloud() {
+    assert_eq!(client_ip(&[("APP_ENV", "local")]).await, "10.0.0.1");
+    assert_eq!(
+        client_ip(&[("APP_ENV", "local"), ("LARAVEL_CLOUD", "1")]).await,
+        "203.0.113.7"
+    );
+}

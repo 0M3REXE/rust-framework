@@ -1,5 +1,6 @@
 #![cfg(feature = "inertia")]
 
+use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::IntoResponse;
@@ -35,6 +36,7 @@ async fn store(inertia: Inertia) -> HttpResponse {
 
 fn app() -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.name = "Test".to_owned();
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
@@ -167,6 +169,7 @@ fn billing_app() -> Application {
 
 fn app_with(routes: impl FnOnce(&mut laravel::foundation::Routing) + 'static) -> Application {
     Application::configure()
+        .with_env(Env::default())
         .with_config(|config, _| {
             config.app.name = "Test".to_owned();
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));

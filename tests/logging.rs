@@ -13,6 +13,10 @@ use laravel::{Application, Request};
 use serde_json::Value;
 use tracing_subscriber::fmt::MakeWriter;
 
+mod support;
+
+use support::TempDir;
+
 /// Log lines, written to memory.
 #[derive(Clone, Default)]
 struct Lines(Arc<Mutex<Vec<u8>>>);
@@ -153,7 +157,7 @@ async fn panics_are_reported_with_where_they_happened() {
 /// A process has one global logger, so this is the one test that installs it.
 #[tokio::test]
 async fn the_logger_writes_to_every_channel_and_layer() {
-    let root = std::env::temp_dir().join(format!("laravel-logs-{}", std::process::id()));
+    let root = TempDir::new("logs");
     let layer = Lines::default();
     let writer = layer.clone();
 
