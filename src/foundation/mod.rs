@@ -17,7 +17,7 @@ pub use self::provider::{Providers, ServiceProvider};
 pub(crate) use self::shutdown::Shutdown;
 use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
-use crate::container::{Container, Registrar};
+use crate::container::{self, Container, Inject, Registrar};
 use crate::context::{Context, Shared};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::embed::Embedded;
@@ -128,6 +128,37 @@ impl Application {
         }
 
         Context::new(Arc::clone(&self.shared), None).scope(future).await
+    }
+
+    /// One of the application's services, like PHP Laravel's `app(Posts::class)`:
+    /// the same instance handlers get with [`Inject`], for code that holds the
+    /// application rather than handling a request, such as a test seeding data.
+    ///
+    /// ```no_run
+    /// # pub struct Posts;
+    /// # impl Posts { async fn create(&self, title: &str) {} }
+    /// # async fn test(app: laravel::Application) {
+    /// let posts = app.service::<Posts>().await;
+    /// posts.create("Hello").await;
+    /// # }
+    /// ```
+    ///
+    /// Boots the application first, if it hasn't yet. Calling the service
+    /// happens outside the application, so a service whose methods use
+    /// helpers such as [`route`](crate::route) or [`once`](crate::once)
+    /// should be called inside [`scope`](Self::scope) instead.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the application fails to boot, or when no service provider
+    /// registered the service.
+    pub async fn service<T: Send + Sync + 'static>(&self) -> Inject<T> {
+        let services = match self.shared.boot.services().await {
+            Ok(services) => services,
+            Err(error) => panic!("The application failed to boot: {error}"),
+        };
+
+        container::inject(&services).unwrap_or_else(|| panic!("{}", container::missing::<T>()))
     }
 
     /// The application's service providers, in the order they run.

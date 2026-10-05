@@ -12,6 +12,7 @@
 - [Using Services](#using-services)
     - [In Handlers](#in-handlers)
     - [Anywhere Else](#anywhere-else)
+    - [Outside the Application](#outside-the-application)
 - [When Something Goes Wrong](#when-something-goes-wrong)
 
 <a name="introduction"></a>
@@ -186,6 +187,23 @@ impl Middleware for SignResponses {
 ```
 
 It works anywhere the application is running: while it handles a request, and in [`Application::scope`](context.md#working-outside-a-request).
+
+<a name="outside-the-application"></a>
+### Outside the Application
+
+Code that holds the application itself, rather than running inside it, asks it for a service with `service`, PHP Laravel's `app(..)` in a test. It's the same instance your handlers get, so a test can seed data through it:
+
+```rust
+#[tokio::test]
+async fn the_index_lists_posts() {
+    let app = app::create();
+    app.service::<Posts>().await.create("Hello").await;
+
+    app.get("/").await.assert_see("Hello");
+}
+```
+
+It boots the application first, if it hasn't yet, and panics if it can't, or if no provider registered the service. Calling the service still happens outside the application, so a service whose methods use Laravel Omega's helpers, such as `laravel::route` or `laravel::once`, should be called inside [`scope`](context.md#working-outside-a-request) instead.
 
 <a name="when-something-goes-wrong"></a>
 ## When Something Goes Wrong

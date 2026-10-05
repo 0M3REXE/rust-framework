@@ -259,6 +259,15 @@ async fn the_current_team_is_found() {
 
 See [The Context](context.md#working-outside-a-request) for what's available there.
 
+To reach one of your services from a test, such as to seed data before making a request, ask the application for it with `service`. It's the same instance your handlers get:
+
+```rust
+let posts = app.service::<Posts>().await;
+posts.create("Hello").await;
+
+app.get("/").await.assert_see("Hello");
+```
+
 <a name="configuring-your-tests"></a>
 ## Configuring Your Tests
 

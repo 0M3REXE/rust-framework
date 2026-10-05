@@ -289,6 +289,7 @@ See [HTTP Tests](testing.md).
 | Controller classes | Modules of handler functions |
 | Constructor injection | `Inject<T>` handler arguments |
 | `app(Stripe::class)` | `laravel::service::<Stripe>()` |
+| `app(Stripe::class)` in a test | `app.service::<Stripe>().await` |
 | `$this->app->singleton(...)` | `app.singleton(\|app\| async { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
 | `$request->boolean('subscribe')` | `request.boolean("subscribe")` |

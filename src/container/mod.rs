@@ -573,6 +573,11 @@ where
     }
 }
 
+/// A booted service, as [`Inject`] holds it.
+pub(crate) fn inject<T: Send + Sync + 'static>(services: &Services) -> Option<Inject<T>> {
+    services.shared().map(Inject)
+}
+
 /// Why a service can't be found, and how to register it.
 pub(crate) fn missing<T>() -> String {
     format!(
