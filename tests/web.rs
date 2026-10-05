@@ -329,6 +329,40 @@ async fn optional_sessions_are_there_in_the_web_group_only() {
     app.get("/api/has-session").await.assert_see("false");
 }
 
+#[rstest]
+#[case::array(Driver::Array)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn tests_start_sessions_with_values_and_assert_what_they_saved(#[case] driver: Driver) {
+    let app = app(driver);
+
+    app.get("/show")
+        .with_session(json!({ "name": "Abigail", "cart.items": [1, 2] }))
+        .await
+        .assert_json(json!({ "name": "Abigail", "status": null }))
+        .assert_session_has("cart.items.1", 2);
+
+    // Flashed for the next request, as a redirect's status message is.
+    remember_taylor(&app)
+        .await
+        .assert_session_has("name", "Taylor")
+        .assert_session_has("status", "Saved!")
+        .assert_session_missing("cart");
+    app.post("/saved")
+        .await
+        .assert_session_has("status", "Saved with the redirect!");
+}
+
+#[tokio::test]
+#[should_panic(expected = "the route has no session")]
+async fn session_assertions_need_a_session() {
+    app(Driver::Array)
+        .get("/api/queue")
+        .await
+        .assert_session_missing("anything");
+}
+
 #[tokio::test]
 async fn the_browser_only_sees_encrypted_cookies() {
     let response = app(Driver::Array).get("/cookie").await;

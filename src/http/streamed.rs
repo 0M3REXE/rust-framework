@@ -1,0 +1,252 @@
+//! Responses sent as they're made: PHP Laravel's `response()->stream()`
+//! and `response()->streamJson()`.
+
+use std::fmt;
+
+use axum::body::{Body, Bytes};
+use axum::response::{IntoResponse, Response};
+use futures_util::{Stream, StreamExt, stream};
+use http::{HeaderValue, header};
+use serde::Serialize;
+use tokio::sync::mpsc;
+use tracing::Instrument;
+
+use crate::context::Context;
+use crate::error::{Error, Result};
+
+/// A response sent as it's made, chunk by chunk, such as an AI model's
+/// answer as it arrives: PHP Laravel's `response()->stream()`, which the
+/// `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue`
+/// reads.
+///
+/// ```no_run
+/// use laravel::http::Streamed;
+///
+/// # async fn next_token() -> Option<String> { None }
+/// async fn answer() -> Streamed {
+///     Streamed::channel(|sender| async move {
+///         while let Some(token) = next_token().await {
+///             sender.send(token).await?;
+///         }
+///         Ok(())
+///     })
+/// }
+/// ```
+///
+/// It's `text/plain` unless it's given a [`content_type`](Streamed::content_type),
+/// and it tells proxies such as nginx not to buffer it, so each chunk
+/// reaches the client as soon as it's sent.
+#[must_use = "a streamed response does nothing unless it's returned"]
+pub struct Streamed {
+    body: Body,
+    content_type: &'static str,
+}
+
+impl Streamed {
+    /// Send a stream's chunks as they come.
+    pub fn new<S>(chunks: S) -> Self
+    where
+        S: Stream + Send + 'static,
+        S::Item: Into<Bytes>,
+    {
+        let chunks = chunks.map(|chunk| Ok::<_, std::convert::Infallible>(chunk.into()));
+        Self::with_body(Body::from_stream(chunks))
+    }
+
+    /// Send what a producer sends, as it sends it. The producer runs in
+    /// the request's context, so helpers such as `view()` work in it.
+    ///
+    /// [`Sender::send`] fails once the client has gone, so `?` stops the
+    /// producer then, without reporting anything. Any other error the
+    /// producer returns is [reported](crate::exceptions), and the response
+    /// ends abruptly, so the client can tell it was cut short.
+    pub fn channel<F, Fut>(produce: F) -> Self
+    where
+        F: FnOnce(Sender) -> Fut,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        // A few chunks may wait for a slow client before the producer does.
+        let (sender, receiver) = mpsc::channel::<std::result::Result<Bytes, StreamFailed>>(16);
+        let failures = sender.clone();
+        let produced = produce(Sender(sender));
+
+        let context = Context::current();
+        let task = async move {
+            match produced.await {
+                Ok(()) => {}
+                Err(error) if error.is::<ClientGone>() => {}
+                Err(error) => {
+                    if let Some(context) = Context::current() {
+                        context.report(&error);
+                    }
+                    let _ = failures.send(Err(StreamFailed)).await;
+                }
+            }
+        };
+        match context {
+            Some(context) => tokio::spawn(context.scope(task).instrument(tracing::Span::current())),
+            None => tokio::spawn(task.instrument(tracing::Span::current())),
+        };
+
+        let chunks = stream::unfold(receiver, |mut receiver| async move {
+            receiver.recv().await.map(|chunk| (chunk, receiver))
+        });
+        Self::with_body(Body::from_stream(chunks))
+    }
+
+    /// The response's content type, such as `text/markdown`, rather than
+    /// `text/plain`.
+    pub fn content_type(mut self, content_type: &'static str) -> Self {
+        self.content_type = content_type;
+        self
+    }
+
+    fn with_body(body: Body) -> Self {
+        Self {
+            body,
+            content_type: "text/plain; charset=utf-8",
+        }
+    }
+}
+
+impl IntoResponse for Streamed {
+    fn into_response(self) -> Response {
+        let mut response = Response::new(self.body);
+        let headers = response.headers_mut();
+        headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(self.content_type));
+        // Proxies such as nginx buffer responses by default, which would
+        // hold the chunks back.
+        headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
+        response
+    }
+}
+
+impl fmt::Debug for Streamed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Streamed")
+            .field("content_type", &self.content_type)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Sends a [`Streamed::channel`] response's chunks.
+#[derive(Debug, Clone)]
+pub struct Sender(mpsc::Sender<std::result::Result<Bytes, StreamFailed>>);
+
+impl Sender {
+    /// Send a chunk, once the client has room for it.
+    ///
+    /// # Errors
+    ///
+    /// Fails once the client has gone, so the producer can stop.
+    pub async fn send(&self, chunk: impl Into<Bytes>) -> Result<()> {
+        self.0
+            .send(Ok(chunk.into()))
+            .await
+            .map_err(|_| Error::new(499, ClientGone))
+    }
+}
+
+/// The client of a streamed response has gone.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the client is no longer receiving the response")]
+pub struct ClientGone;
+
+/// A streamed response failed part way.
+#[derive(Debug, Clone, Copy, thiserror::Error)]
+#[error("the response failed part way")]
+struct StreamFailed;
+
+/// A JSON array sent as its items are made, such as the rows of a large
+/// query, so they needn't all be in memory at once: PHP Laravel's
+/// `response()->streamJson()`.
+///
+/// ```no_run
+/// use laravel::http::JsonStream;
+/// # use laravel::stream::{self, Stream};
+/// # #[derive(serde::Serialize)] struct User { name: String }
+/// # fn every_user() -> impl Stream<Item = User> + Send + 'static { stream::empty() }
+///
+/// async fn users() -> JsonStream {
+///     JsonStream::new(every_user()).key("users")    // {"users":[{"name":"Taylor"},...]}
+/// }
+/// ```
+///
+/// An item that can't be serialized is reported, and the response ends
+/// abruptly, so the client sees broken JSON rather than a list that looks
+/// complete.
+#[must_use = "a JSON stream does nothing unless it's returned"]
+pub struct JsonStream {
+    items: stream::BoxStream<'static, std::result::Result<Bytes, StreamFailed>>,
+    key: Option<String>,
+}
+
+impl JsonStream {
+    /// Send the items as a JSON array.
+    pub fn new<S>(items: S) -> Self
+    where
+        S: Stream + Send + 'static,
+        S::Item: Serialize,
+    {
+        let items = items
+            .enumerate()
+            .map(|(index, item)| {
+                let json = serde_json::to_vec(&item).map_err(|error| {
+                    if let Some(context) = Context::current() {
+                        context.report(&Error::msg(
+                            500,
+                            format!("a streamed JSON item can't be serialized: {error}"),
+                        ));
+                    }
+                    StreamFailed
+                })?;
+
+                let mut chunk = Vec::with_capacity(json.len() + 1);
+                if index > 0 {
+                    chunk.push(b',');
+                }
+                chunk.extend(json);
+                Ok(Bytes::from(chunk))
+            })
+            .boxed();
+
+        Self { items, key: None }
+    }
+
+    /// Send the array as the value of a key in an object:
+    /// `{"users":[...]}`, as APIs often do.
+    pub fn key(mut self, key: impl Into<String>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+}
+
+impl IntoResponse for JsonStream {
+    fn into_response(self) -> Response {
+        let (open, close) = match &self.key {
+            Some(key) => {
+                let key = serde_json::to_string(key).unwrap_or_else(|_| "\"data\"".to_owned());
+                (format!("{{{key}:["), "]}")
+            }
+            None => ("[".to_owned(), "]"),
+        };
+
+        let chunks = stream::once(async move { Ok(Bytes::from(open)) })
+            .chain(self.items)
+            .chain(stream::once(async move { Ok(Bytes::from_static(close.as_bytes())) }));
+
+        let mut response = Response::new(Body::from_stream(chunks));
+        response
+            .headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+        response
+    }
+}
+
+impl fmt::Debug for JsonStream {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JsonStream")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::store::{ArrayStore, ErasedStore, FileStore, SessionStore};
-use super::{Flash, ID_LENGTH, Session, random_string, session_cookie};
+use super::{Flash, ID_LENGTH, RecordSession, SavedSession, Session, SessionSeed, random_string, session_cookie};
 use crate::config::session::Driver;
 use crate::context::Context;
 use crate::cookie::CookiesDecrypted;
@@ -121,6 +121,13 @@ impl Middleware for StartSession {
             }
         };
 
+        if let Some(SessionSeed(values)) = request.extension::<SessionSeed>().cloned() {
+            for (key, value) in values {
+                session.put(&key, value);
+            }
+        }
+        let record = request.extension::<RecordSession>().is_some();
+
         request.extensions_mut().insert(session.clone());
         if let Some(context) = Context::current() {
             context.set_session(session.clone());
@@ -149,6 +156,9 @@ impl Middleware for StartSession {
         }
 
         let (id, attributes, destroy) = session.save();
+        if record {
+            response.extensions_mut().insert(SavedSession(attributes.clone()));
+        }
 
         let value = match store {
             Some(store) => {

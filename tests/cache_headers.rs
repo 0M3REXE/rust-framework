@@ -1,0 +1,97 @@
+//! `CacheHeaders`: `Cache-Control`, `ETag`s and `304 Not Modified`.
+
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::http::middleware::CacheHeaders;
+use laravel::http::{Streamed, header};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+
+fn app() -> Application {
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                let cached = || CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag();
+                route.get("/pricing", || async { "Pro: $19" }).middleware(cached());
+                route.post("/pricing", || async { "posted" }).middleware(cached());
+                route
+                    .get("/missing", || async { Err::<(), _>(laravel::abort(404)) })
+                    .middleware(cached());
+                route
+                    .get("/own", || async { ([(header::CACHE_CONTROL, "no-store")], "mine") })
+                    .middleware(cached());
+                route
+                    .get("/stream", || async { Streamed::new(laravel::stream::iter(["a", "b"])) })
+                    .middleware(cached());
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn responses_get_cache_control_and_an_etag() {
+    let response = app().get("/api/pricing").await;
+
+    response
+        .assert_ok()
+        .assert_header("cache-control", "public, max-age=300")
+        .assert_see("Pro: $19");
+    let etag = response.header("etag").expect("an ETag");
+    assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+}
+
+#[tokio::test]
+async fn a_client_with_the_contents_gets_not_modified() {
+    let app = app();
+    let etag = app.get("/api/pricing").await.header("etag").unwrap().to_owned();
+
+    let again = app.get("/api/pricing").header("if-none-match", &etag).await;
+    again.assert_status(304).assert_header("etag", &etag);
+    assert!(again.text().is_empty());
+
+    let weak = app
+        .get("/api/pricing")
+        .header("if-none-match", &format!("W/{etag}, \"other\""))
+        .await;
+    weak.assert_status(304);
+
+    app.get("/api/pricing")
+        .header("if-none-match", "\"stale\"")
+        .await
+        .assert_ok()
+        .assert_see("Pro: $19");
+}
+
+#[tokio::test]
+async fn only_successful_reads_are_cached() {
+    let app = app();
+
+    app.post("/api/pricing")
+        .await
+        .assert_ok()
+        .assert_header_missing("cache-control");
+    app.get("/api/missing")
+        .await
+        .assert_not_found()
+        .assert_header_missing("cache-control")
+        .assert_header_missing("etag");
+}
+
+#[tokio::test]
+async fn the_handlers_own_cache_control_wins() {
+    app().get("/api/own").await.assert_header("cache-control", "no-store");
+}
+
+#[tokio::test]
+async fn streams_get_no_etag() {
+    app()
+        .get("/api/stream")
+        .await
+        .assert_ok()
+        .assert_header("cache-control", "public, max-age=300")
+        .assert_header_missing("etag")
+        .assert_see("ab");
+}

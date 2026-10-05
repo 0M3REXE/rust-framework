@@ -12,7 +12,9 @@
 - [Files](#files)
     - [File Downloads](#file-downloads)
     - [File Responses](#file-responses)
+    - [Downloads of Generated Content](#downloads-of-generated-content)
 - [Streamed Responses](#streamed-responses)
+    - [Streamed JSON Responses](#streamed-json-responses)
     - [Event Streams](#event-streams)
 - [Errors as Responses](#errors-as-responses)
 - [Responses of Your Own](#responses-of-your-own)
@@ -179,36 +181,92 @@ pub async fn invoice(Path(id): Path<u64>) -> File {
 
 Either way, the file's content type is determined from its extension, and Laravel Omega handles conditional and range requests for you, so browsers can cache files and resume interrupted downloads. A file that doesn't exist responds with a `404`.
 
+A file stored without an extension, or under a random name, can say its content type itself. And a file made just for this response, such as an export written to a temporary file, can be deleted once it's been sent, or the client has gone, like PHP Laravel's `deleteFileAfterSend`:
+
+```rust
+File::new(path).content_type("image/png");
+
+File::download(export_path).name("users.csv").delete_after_send();
+```
+
 Relative paths, like `storage/invoices/1234.pdf`, are in your application's [base path](configuration.md#the-base-path), its root directory, so they work however your application is started. Absolute paths are used as they are.
 
 > [!NOTE]
 > Files in your `public` directory are served automatically, with no route needed. `File` is for files your routes decide to serve, such as those behind authentication.
+
+<a name="downloads-of-generated-content"></a>
+### Downloads of Generated Content
+
+For content your application makes rather than a file on disk, such as a PDF it generates or an export, return a `Download`, PHP Laravel's `streamDownload`. Give it the content, as bytes, a string or any body, or a stream of chunks, which are sent as they're made, so a large export needn't fit in memory:
+
+```rust
+use laravel::http::Download;
+use laravel::stream::StreamExt;
+
+pub async fn invoice(invoices: Inject<Invoices>, Path(id): Path<u64>) -> laravel::Result<Download> {
+    let pdf = invoices.pdf(id).await?;
+
+    Ok(Download::new(format!("Invoice {id}.pdf"), pdf))
+}
+
+pub async fn export(users: Inject<Users>) -> Download {
+    Download::stream("users.csv", users.stream().map(|user| user.to_csv_line()))
+}
+```
+
+The download's content type comes from its name, unless you give it one with `content_type`, and names that aren't plain ASCII are sent exactly, as with `File::download`.
 
 <a name="streamed-responses"></a>
 ## Streamed Responses
 
 By streaming data to the client as it is generated, you can significantly reduce memory usage and improve performance, especially for very large responses. Streamed responses allow the client to begin processing data before the server has finished sending it.
 
-A stream of chunks becomes a response with Axum's `Body::from_stream`:
+Return a `Streamed`, PHP Laravel's `response()->stream()`, with a stream of chunks:
 
 ```rust
-use std::convert::Infallible;
+use laravel::http::Streamed;
 
-use laravel::axum::body::Body;
-use laravel::stream::StreamExt;
-
-pub async fn export(rows: Inject<Rows>) -> Body {
-    let csv = rows.stream().map(|row| Ok::<_, Infallible>(row.to_csv_line()));
-
-    Body::from_stream(csv)
+pub async fn tokens(model: Inject<Model>) -> Streamed {
+    Streamed::new(model.complete("Write a haiku"))
 }
 ```
+
+When it's easier to produce chunks in a loop, as with an AI model's answer arriving token by token, use `channel`. Its producer sends each chunk as it's ready, and `send` fails once the client has gone, so `?` stops the producer then:
+
+```rust
+pub async fn answer(model: Inject<Model>) -> Streamed {
+    Streamed::channel(|sender| async move {
+        let mut tokens = model.complete("Write a haiku");
+        while let Some(token) = tokens.next().await {
+            sender.send(token?).await?;
+        }
+        Ok(())
+    })
+}
+```
+
+A producer's other errors are [reported](errors.md#reporting-errors), and end the response abruptly, so the client can tell it was cut short. A streamed response is `text/plain` unless you give it a `content_type`, and it tells proxies such as nginx not to buffer it, so each chunk reaches the client as soon as it's sent. The `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads it.
 
 A stream is the async version of an iterator: its values arrive over time, and each may make you wait for it. Laravel Omega re-exports what you need to work with them as `laravel::stream`: `StreamExt` gives every stream its methods, such as `map`, `filter`, `then` and `chain`, once it's imported, and `stream::iter(..)` makes a stream of values you already have.
 
 Laravel Omega's middleware never buffer a stream, so each chunk reaches the client as soon as it's produced, even through the `web` group's sessions, cookies and Inertia.
 
 A stream is read after its handler has returned, but in the request's context still, so helpers such as `view()` and `url()` work inside it, and what it logs is tagged with the request.
+
+<a name="streamed-json-responses"></a>
+### Streamed JSON Responses
+
+To send a large list as JSON without holding it all in memory, return a `JsonStream`, PHP Laravel's `response()->streamJson()`, with a stream of items. Each is serialized as it's sent. `key` wraps the list in an object, as APIs often do:
+
+```rust
+use laravel::http::JsonStream;
+
+pub async fn users(users: Inject<Users>) -> JsonStream {
+    JsonStream::new(users.stream()).key("users")     // {"users":[{"name":"Taylor"},...]}
+}
+```
+
+An item that can't be serialized is reported, and the response ends abruptly, so the client sees broken JSON rather than a list that looks complete.
 
 <a name="event-streams"></a>
 ### Event Streams

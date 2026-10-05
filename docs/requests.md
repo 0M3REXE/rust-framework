@@ -52,6 +52,8 @@ request.path();          // "/users/1"
 request.url();           // "https://example.com/users/1", without the query string
 request.full_url();      // "https://example.com/users/1?tab=posts"
 request.root();          // "https://example.com"
+request.host();          // "example.com"
+request.is_secure();     // whether it was made over HTTPS
 request.method();        // &Method::GET
 
 if request.is("admin/*") {
@@ -64,6 +66,13 @@ if *request.method() == Method::POST {
 ```
 
 The client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself, is available from `request.ip()`.
+
+Links that change one query parameter of the current page, such as sorting or pagination, start from `full_url_with_query`, which adds parameters, replacing any with the same name, and `full_url_without_query`, which removes them:
+
+```rust
+request.full_url_with_query([("sort", "name")]);   // "https://example.com/users?page=2&sort=name"
+request.full_url_without_query(["page"]);          // "https://example.com/users"
+```
 
 <a name="request-headers"></a>
 ## Request Headers
@@ -82,6 +91,17 @@ request.wants_json();     // the client's preferred type is JSON
 request.expects_json();   // an `api` route, or the client asked for JSON, or made an AJAX request without preferring HTML
 request.ajax();           // an `X-Requested-With: XMLHttpRequest` request
 ```
+
+To respond in whichever format the client prefers, such as Markdown for an AI agent and HTML for a browser, ask which of the types you offer it prefers, by its `Accept` header's order and quality values. Types may be short names, such as `"json"`:
+
+```rust
+match request.prefers(&["text/html", "text/markdown"]) {
+    Some("text/markdown") => Ok(([(header::CONTENT_TYPE, "text/markdown")], markdown).into_response()),
+    _ => Ok(view("docs.page", data! { page }).into_response()),
+}
+```
+
+`prefers` is `None` when the client accepts none of them, or sent no `Accept` header. `accepts(&["text/csv"])` tells you whether the client accepts any of the types, and `acceptable_types()` lists what it accepts, most preferred first.
 
 Laravel Omega's [error handler](errors.md) uses `expects_json` to decide whether to render an error as JSON or as an HTML page. Unlike PHP Laravel's `expectsJson`, it's true for every request to a route in the `api` group, whatever its headers, so an API client that sends no `Accept` header still gets JSON errors.
 
@@ -125,6 +145,18 @@ let subscribe = request.boolean("subscribe");
 ```
 
 `boolean` returns `true` for `true`, `1`, `"1"`, `"true"`, `"on"` and `"yes"`, which makes it perfect for checkboxes, and `false` for everything else, including missing input.
+
+For any other type, such as a date, an enum, a float or a list, use `get`, which deserializes the value. Values from forms and query strings are text, so numbers and booleans are read from it, and a value that doesn't fit is a `422` naming the field:
+
+```rust
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Status { Active, Archived }
+
+let status: Option<Status> = request.get("status")?;
+let max_price: f64 = request.get("max_price")?.unwrap_or(100.0);
+let since: Option<jiff::civil::Date> = request.get("since")?;
+```
 
 To retrieve a subset of the input, use `only` or `except`:
 

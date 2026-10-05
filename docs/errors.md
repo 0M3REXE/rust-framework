@@ -207,7 +207,20 @@ With `APP_DEBUG=true`, failures render a detailed page instead: the error, its t
 <a name="error-pages"></a>
 ### Error Pages
 
-An [Inertia](inertia.md) application renders errors as a page component of its own, so error pages share your application's layout. Return the component's name from your `HandleInertiaRequests` middleware's `error_page` method:
+Without pages of your own, errors render as a simple page with the status and message. As with PHP Laravel's `resources/views/errors`, add a [view](views.md) named for a status, such as `resources/views/errors/404.html`, or for every status of a kind, `errors/4xx.html` and `errors/5xx.html`, and it's used instead, with your layout:
+
+```html
+{% extends "layouts.app" %}
+
+{% block content %}
+    <h1>{{ status }}</h1>
+    <p>{{ message }}</p>
+{% endblock %}
+```
+
+The view is given the `status`, such as `404`, and the `message`, which is "Server Error" for a failure, so nothing meant for your logs reaches the page. The most specific view is used, and the simple page when there's none, or when the view itself fails to render, so one error never hides another. JSON requests still get JSON, and failures still get the debug page in debug mode.
+
+An [Inertia](inertia.md) application renders errors as a page component of its own instead, so error pages share your application's layout. Return the component's name from your `HandleInertiaRequests` middleware's `error_page` method:
 
 ```rust
 impl inertia::Middleware for HandleInertiaRequests {

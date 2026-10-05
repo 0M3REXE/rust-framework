@@ -328,6 +328,61 @@ impl Request {
         root(self.headers(), self.uri())
     }
 
+    /// The host the request was made to, without its port, such as
+    /// `example.com`, as a trusted proxy reports it.
+    pub fn host(&self) -> String {
+        crate::http::middleware::hosts::host_of(&self.root()).to_owned()
+    }
+
+    /// Whether the request was made over HTTPS, as a trusted proxy reports it.
+    pub fn is_secure(&self) -> bool {
+        self.root().starts_with("https://")
+    }
+
+    /// The URL with the given query parameters added, replacing any with
+    /// the same names: `full_url_with_query([("sort", "name")])`, for links
+    /// that change one parameter of the current page.
+    pub fn full_url_with_query<I, K, V>(&self, query: I) -> String
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: Into<String>,
+        V: Into<String>,
+    {
+        let added: Vec<(String, String)> = query
+            .into_iter()
+            .map(|(key, value)| (key.into(), value.into()))
+            .collect();
+        let mut pairs = self.query_pairs();
+        pairs.retain(|(key, _)| !added.iter().any(|(name, _)| is_param(key, name)));
+        pairs.extend(added);
+
+        self.url_with(&pairs)
+    }
+
+    /// The URL without the given query parameters, such as a filter
+    /// being cleared: `full_url_without_query(["page"])`.
+    pub fn full_url_without_query<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> String {
+        let names: Vec<&str> = names.into_iter().collect();
+        let mut pairs = self.query_pairs();
+        pairs.retain(|(key, _)| !names.iter().any(|name| is_param(key, name)));
+
+        self.url_with(&pairs)
+    }
+
+    fn query_pairs(&self) -> Vec<(String, String)> {
+        self.uri()
+            .query()
+            .and_then(|query| serde_urlencoded::from_str(query).ok())
+            .unwrap_or_default()
+    }
+
+    fn url_with(&self, pairs: &[(String, String)]) -> String {
+        match serde_urlencoded::to_string(pairs) {
+            Ok(query) if !query.is_empty() => format!("{}?{query}", self.url()),
+            _ => self.url(),
+        }
+    }
+
     /// Whether the path matches a pattern, where `*` is a wildcard:
     /// `request.is("admin/*")`.
     pub fn is(&self, pattern: &str) -> bool {
@@ -394,9 +449,79 @@ impl Request {
 
     /// Whether the client asked for JSON in its `Accept` header.
     pub fn wants_json(&self) -> bool {
-        self.header(header::ACCEPT)
-            .and_then(|accept| accept.split(',').next())
+        self.acceptable_types()
+            .first()
             .is_some_and(|preferred| preferred.contains("/json") || preferred.contains("+json"))
+    }
+
+    /// The content types the `Accept` header lists, most preferred first,
+    /// by their quality values. Types it rules out, with `q=0`, aren't
+    /// included.
+    pub fn acceptable_types(&self) -> Vec<String> {
+        let mut types: Vec<(String, f32)> = self
+            .parts
+            .headers
+            .get_all(header::ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .filter_map(|item| {
+                let mut parts = item.split(';');
+                let kind = parts.next()?.trim().to_ascii_lowercase();
+                let quality = parts
+                    .filter_map(|parameter| parameter.trim().strip_prefix("q="))
+                    .find_map(|quality| quality.trim().parse::<f32>().ok())
+                    .unwrap_or(1.0);
+                (!kind.is_empty() && quality > 0.0).then_some((kind, quality))
+            })
+            .collect();
+
+        // A stable sort keeps the header's order among equal qualities.
+        types.sort_by(|a, b| b.1.total_cmp(&a.1));
+        types.into_iter().map(|(kind, _)| kind).collect()
+    }
+
+    /// Whether the client accepts any of the content types, such as
+    /// `"text/csv"`, or a short name such as `"csv"`. A request without an
+    /// `Accept` header accepts anything. PHP Laravel's `accepts`.
+    pub fn accepts(&self, types: &[&str]) -> bool {
+        if !self.parts.headers.contains_key(header::ACCEPT) {
+            return true;
+        }
+
+        self.acceptable_types().iter().any(|accept| {
+            accept == "*/*" || accept == "*" || types.iter().any(|kind| matches_type(accept, &full_type(kind)))
+        })
+    }
+
+    /// Which of the content types the client prefers, in the order its
+    /// `Accept` header gives: PHP Laravel's `prefers`, for responding in
+    /// the format a client asks for, such as Markdown for an agent.
+    ///
+    /// ```no_run
+    /// # fn markdown() -> String { String::new() }
+    /// # async fn page(request: laravel::Request) -> laravel::Result<laravel::http::Response> {
+    /// use laravel::http::IntoResponse;
+    ///
+    /// match request.prefers(&["text/html", "text/markdown"]) {
+    ///     Some("text/markdown") => Ok(([("content-type", "text/markdown")], markdown()).into_response()),
+    ///     _ => Ok(laravel::view::view("page", ()).into_response()),
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// Types may be short names, such as `"json"`. It's `None` when the
+    /// client accepts none of them, or sent no `Accept` header.
+    pub fn prefers<'a>(&self, types: &[&'a str]) -> Option<&'a str> {
+        self.acceptable_types().iter().find_map(|accept| {
+            if accept == "*/*" || accept == "*" {
+                return types.first().copied();
+            }
+            types
+                .iter()
+                .find(|kind| matches_type(accept, &full_type(kind)))
+                .copied()
+        })
     }
 
     /// Whether a JSON response is expected: the request is for a route in
@@ -594,6 +719,54 @@ impl Request {
             .map(str::to_owned)
     }
 
+    /// An input value, deserialized into a type: a date, an enum, a float,
+    /// a list. It's `None` when the input is missing or empty, and a `422`
+    /// naming the field when it doesn't fit the type, as with [`parse`](Request::parse).
+    ///
+    /// ```no_run
+    /// # async fn search(request: laravel::Request) -> laravel::Result<()> {
+    /// #[derive(serde::Deserialize)]
+    /// #[serde(rename_all = "snake_case")]
+    /// enum Status { Active, Archived }
+    ///
+    /// let status: Option<Status> = request.get("status")?;
+    /// let price: f64 = request.get("max_price")?.unwrap_or(100.0);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Forms and query strings send every value as text, so numbers and
+    /// booleans are read from it: `?max_price=9.99` is an `f64`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a `422` when the value doesn't fit the type.
+    pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>> {
+        let Some(value) = self
+            .input(path)
+            .filter(|value| !value.is_null() && value.as_str() != Some(""))
+        else {
+            return Ok(None);
+        };
+
+        match T::deserialize(value) {
+            Ok(parsed) => Ok(Some(parsed)),
+            Err(error) => {
+                if let Value::String(text) = value
+                    && let Ok(read) = serde_json::from_str::<Value>(text.trim())
+                    && let Ok(parsed) = T::deserialize(&read)
+                {
+                    return Ok(Some(parsed));
+                }
+
+                Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    super::invalid_input::InvalidInput::new().with(path, error.to_string()),
+                ))
+            }
+        }
+    }
+
     /// Deserialize all input into a type.
     ///
     /// # Errors
@@ -619,6 +792,34 @@ impl<S: Send + Sync> FromRequest<S> for Request {
         request.load_input().await?;
         Ok(request)
     }
+}
+
+/// Whether a query parameter's name is the given one, or one of its
+/// nested or list values: `page`, or `filters[status]` for `filters`.
+fn is_param(key: &str, name: &str) -> bool {
+    key == name || key.strip_prefix(name).is_some_and(|rest| rest.starts_with('['))
+}
+
+/// A content type, from a short name such as `json` too.
+fn full_type(kind: &str) -> String {
+    if kind.contains('/') {
+        kind.to_ascii_lowercase()
+    } else {
+        mime_guess::from_ext(kind).first_raw().unwrap_or(kind).to_owned()
+    }
+}
+
+/// Whether an accepted type covers a content type: exactly, as `type/*`,
+/// or as a suffix, such as `application/json` for `application/vnd.api+json`.
+fn matches_type(accept: &str, kind: &str) -> bool {
+    if accept == kind {
+        return true;
+    }
+    let (accept_type, accept_subtype) = accept.split_once('/').unwrap_or((accept, ""));
+    let (kind_type, kind_subtype) = kind.split_once('/').unwrap_or((kind, ""));
+
+    (accept_subtype == "*" && accept_type == kind_type)
+        || (accept_type == kind_type && kind_subtype.ends_with(&format!("+{accept_subtype}")))
 }
 
 /// A value as input: a JSON object, or nothing.

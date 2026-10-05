@@ -32,13 +32,16 @@ use super::request::config_of;
 /// }
 /// ```
 ///
-/// A file that doesn't exist responds with a `404`.
+/// A file that doesn't exist responds with a `404`. For content that isn't
+/// a file on disk, such as a generated CSV, see [`Download`](super::Download).
 #[derive(Debug, Clone)]
 #[must_use = "a file does nothing unless it is returned"]
 pub struct File {
     path: PathBuf,
     download: bool,
     name: Option<String>,
+    content_type: Option<String>,
+    delete_after_send: bool,
 }
 
 impl File {
@@ -48,6 +51,8 @@ impl File {
             path: path.into(),
             download: false,
             name: None,
+            content_type: None,
+            delete_after_send: false,
         }
     }
 
@@ -63,6 +68,22 @@ impl File {
     /// The name the browser gives the file, such as when saving it.
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
+        self
+    }
+
+    /// The file's content type, such as `application/pdf`, rather than the
+    /// one its extension suggests: for a file stored without an extension,
+    /// or under a random name.
+    pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
+        self.content_type = Some(content_type.into());
+        self
+    }
+
+    /// Delete the file once it's been sent, or the client has gone: PHP
+    /// Laravel's `deleteFileAfterSend`, for a file made just for this
+    /// response, such as an export.
+    pub fn delete_after_send(mut self) -> Self {
+        self.delete_after_send = true;
         self
     }
 
@@ -105,6 +126,16 @@ impl File {
         if let Some(disposition) = self.disposition() {
             response.headers_mut().insert(header::CONTENT_DISPOSITION, disposition);
         }
+        if let Some(content_type) = self
+            .content_type
+            .as_deref()
+            .and_then(|value| HeaderValue::try_from(value).ok())
+        {
+            response.headers_mut().insert(header::CONTENT_TYPE, content_type);
+        }
+        if self.delete_after_send {
+            response = response.map(|body| Body::new(DeleteAfterSend { body, path }));
+        }
 
         Some(response)
     }
@@ -118,6 +149,43 @@ impl File {
         };
 
         HeaderValue::try_from(content_disposition(kind, &name)).ok()
+    }
+}
+
+/// A file's body, which deletes the file once it's done: sent, or dropped
+/// because the client has gone.
+struct DeleteAfterSend {
+    body: Body,
+    path: PathBuf,
+}
+
+impl http_body::Body for DeleteAfterSend {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        std::pin::Pin::new(&mut self.get_mut().body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
+}
+
+impl Drop for DeleteAfterSend {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %self.path.display(), %error, "a file sent with `delete_after_send` couldn't be deleted");
+        }
     }
 }
 
@@ -136,7 +204,7 @@ impl IntoResponse for File {
 
 /// A `Content-Disposition` value, with an ASCII `filename` for every
 /// browser and, for other names, an exact `filename*` (RFC 6266).
-fn content_disposition(kind: &str, name: &str) -> String {
+pub(crate) fn content_disposition(kind: &str, name: &str) -> String {
     let fallback: String = name
         .chars()
         .map(|c| {

@@ -18,6 +18,7 @@
 - [Limits](#limits)
     - [Body Size](#body-size)
     - [Timeouts](#timeouts)
+- [Cache Headers](#cache-headers)
 
 <a name="introduction"></a>
 ## Introduction
@@ -308,3 +309,23 @@ route.get("/reports/export", reports::export).middleware(Timeout::after(Duration
 ```
 
 `Timeout::none()` removes the limit, for a long poll. The timeout covers your handler until it returns its response, so a [streamed response](responses.md#streamed-responses) keeps streaming after that.
+
+<a name="cache-headers"></a>
+## Cache Headers
+
+To let browsers and CDNs keep a route's responses, add `CacheHeaders`, PHP Laravel's `cache.headers` middleware, to the route or a group, with the `Cache-Control` directives you want: `public`, `private`, `no_cache`, `no_store`, `must_revalidate`, `immutable`, `max_age` and `s_maxage`. With `etag`, a response gets an `ETag` of its contents, and a request that already has them gets a `304 Not Modified` without the body:
+
+```rust
+use std::time::Duration;
+
+use laravel::http::middleware::CacheHeaders;
+
+route
+    .get("/pricing", pages::pricing)
+    .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
+```
+
+Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for responses already in memory, such as views and JSON, not for streamed responses or files, which have their own.
+
+> [!WARNING]
+> The `web` group sets cookies, such as the session's, on its responses, and shared caches shouldn't keep a response that sets cookies. Use `public` on routes outside it, such as your API's.

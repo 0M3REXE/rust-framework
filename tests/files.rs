@@ -150,3 +150,82 @@ async fn web_middleware_still_runs_around_files() {
         "the web group should set its cookies"
     );
 }
+
+fn downloads_app(directory: std::path::PathBuf) -> Application {
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(move |routing, _| {
+            routing.api(move |route: &mut Router| {
+                route.get("/invoice", || async {
+                    laravel::http::Download::new("Invoice 1234.pdf", b"%PDF-1.7".to_vec())
+                });
+                route.get("/export", || async {
+                    let rows = laravel::stream::iter(["name,email\n", "Taylor,taylor@laravel.com\n"]);
+                    laravel::http::Download::stream("Utilisateurs été.csv", rows)
+                });
+                route.get("/report", || async {
+                    laravel::http::Download::new("report", "plain").content_type("text/markdown")
+                });
+                let stored = directory.join("upload-without-extension");
+                route.get("/stored", move || {
+                    let stored = stored.clone();
+                    async move { File::new(stored).content_type("image/png") }
+                });
+                let export = directory.join("export.csv");
+                route.get("/once", move || {
+                    let export = export.clone();
+                    async move { File::download(export).delete_after_send() }
+                });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn generated_content_is_downloaded_with_a_name_and_type() {
+    let directory = TempDir::new("downloads");
+    let app = downloads_app(directory.to_path_buf());
+
+    app.get("/api/invoice")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/pdf")
+        .assert_header("content-disposition", r#"attachment; filename="Invoice 1234.pdf""#)
+        .assert_see("%PDF-1.7");
+
+    let export = app.get("/api/export").await;
+    export
+        .assert_ok()
+        .assert_header("content-type", "text/csv")
+        .assert_header(
+            "content-disposition",
+            r#"attachment; filename="Utilisateurs _t_.csv"; filename*=UTF-8''Utilisateurs%20%C3%A9t%C3%A9.csv"#,
+        );
+    assert_eq!(export.text(), "name,email\nTaylor,taylor@laravel.com\n");
+
+    app.get("/api/report")
+        .await
+        .assert_header("content-type", "text/markdown");
+}
+
+#[tokio::test]
+async fn files_may_say_their_content_type() {
+    let directory = TempDir::with_files("typed", &[("upload-without-extension", "png")]);
+
+    downloads_app(directory.to_path_buf())
+        .get("/api/stored")
+        .await
+        .assert_ok()
+        .assert_header("content-type", "image/png");
+}
+
+#[tokio::test]
+async fn files_may_be_deleted_once_theyre_sent() {
+    let directory = TempDir::with_files("once", &[("export.csv", "a,b\n")]);
+    let app = downloads_app(directory.to_path_buf());
+
+    app.get("/api/once").await.assert_ok().assert_see("a,b");
+
+    assert!(!directory.join("export.csv").exists());
+    app.get("/api/once").await.assert_not_found();
+}

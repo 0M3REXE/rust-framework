@@ -102,7 +102,7 @@ fn matches(pattern: &str, host: &str) -> bool {
 /// The host of a URL or a request's root, without its scheme or port:
 /// `https://example.com:8443` is `example.com`, and `http://[::1]:8000`
 /// is `[::1]`.
-fn host_of(url: &str) -> &str {
+pub(crate) fn host_of(url: &str) -> &str {
     let authority = url.split_once("://").map_or(url, |(_, rest)| rest);
     let authority = authority.split(['/', '?', '#']).next().unwrap_or_default();
 

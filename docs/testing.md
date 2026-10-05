@@ -96,6 +96,19 @@ app.get("/cart")
 
 To send a cookie of your own, use `cookie`. To read a cookie a response set, use the response's `cookie` method, which returns its value as the browser receives it: encrypted, unless the cookie is [excluded from encryption](cookies.md#excluding-cookies-from-encryption).
 
+To start a request's session with some values, as if the user had been browsing, use `with_session`, PHP Laravel's `withSession`. And to check what a request left in the session, including what it flashed for the next request, such as a redirect's status message, use `assert_session_has` and `assert_session_missing`:
+
+```rust
+app.post("/cart/checkout")
+    .with_session(json!({ "cart": [1, 2] }))
+    .await
+    .assert_redirect_to("/orders")
+    .assert_session_has("status", "Order placed!")
+    .assert_session_missing("cart");
+```
+
+Keys may use "dot" notation, such as `cart.0`. `session(key)` returns a value for assertions of your own. A route must start a session, as the `web` group does, for these to work.
+
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
@@ -176,6 +189,8 @@ app.get("/users")
 | `assert_view_is(name)` | That the response rendered the view. |
 | `assert_view_has(name, value)` | That the view was given the value, compared as it serializes. |
 | `assert_view_missing(name)` | That the view wasn't given a value with the name. |
+| `assert_session_has(key, value)` | That the session has the value, as the request left it. |
+| `assert_session_missing(key)` | That the session has no value for the key. |
 
 The response also has `status`, `header`, `headers`, `cookie`, `cookies`, `text`, `json` and `view_data`, for anything the assertions don't cover.
 

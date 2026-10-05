@@ -27,7 +27,9 @@ use bytes::Bytes;
 use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use http_body_util::BodyExt;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use crate::session::{RecordSession, SavedSession, SessionSeed};
 use tower::ServiceExt;
 
 use crate::error::Error;
@@ -101,6 +103,7 @@ impl MakesHttpRequests for Application {
             headers,
             body: Bytes::new(),
             attachments: Vec::new(),
+            session: None,
         }
     }
 }
@@ -118,6 +121,8 @@ pub struct TestRequest {
     body: Bytes,
     /// Files to upload: the field's name, the file's name and its contents.
     attachments: Vec<(String, String, Bytes)>,
+    /// Values the request's session starts with.
+    session: Option<Map<String, Value>>,
 }
 
 impl TestRequest {
@@ -222,6 +227,33 @@ impl TestRequest {
         self
     }
 
+    /// Start the request's session with these values, PHP Laravel's
+    /// `withSession`, such as to send a request as a user who's added to
+    /// their cart. Keys may use dot notation. The route must start a
+    /// session, as the `web` group does.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/checkout")
+    ///     .with_session(serde_json::json!({ "cart": [1, 2] }))
+    ///     .await
+    ///     .assert_ok();
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the values aren't a map, or can't be serialized.
+    #[track_caller]
+    pub fn with_session(mut self, values: impl Serialize) -> Self {
+        let Value::Object(values) = serde_json::to_value(values).expect("the session values should serialize") else {
+            panic!("the session values should be a map, such as `json!({{ \"cart\": [1] }})`");
+        };
+        self.session.get_or_insert_with(Map::new).extend(values);
+        self
+    }
+
     /// Upload a file, as a form with a file input named `name` does: the
     /// request is sent as `multipart/form-data`, along with any
     /// [`form`](TestRequest::form) fields. Its content type is guessed from
@@ -311,6 +343,10 @@ impl TestRequest {
             .body(Body::from(self.body))
             .expect("a valid request URI");
         *request.headers_mut() = headers;
+        request.extensions_mut().insert(RecordSession);
+        if let Some(values) = self.session {
+            request.extensions_mut().insert(SessionSeed(values));
+        }
         let root = crate::http::request::root(request.headers(), request.uri());
 
         let response = self
@@ -328,6 +364,7 @@ impl TestRequest {
             root,
             handled: parts.extensions.get::<Handled>().cloned(),
             view: parts.extensions.get::<RenderedView>().cloned(),
+            session: parts.extensions.get::<SavedSession>().map(|saved| saved.0.clone()),
             status: parts.status,
             headers: parts.headers,
             body,
@@ -358,6 +395,8 @@ pub struct TestResponse {
     routes: Arc<RouteTable>,
     handled: Option<Handled>,
     view: Option<RenderedView>,
+    /// The session, as the request saved it.
+    session: Option<Map<String, Value>>,
 }
 
 impl TestResponse {
@@ -821,6 +860,68 @@ impl TestResponse {
         self
     }
 
+    /// A session value, by dot-notation key, as the request left the session:
+    /// including what it flashed for the next request.
+    pub fn session(&self, key: &str) -> Option<&Value> {
+        let mut segments = key.split('.');
+        let first = self.session.as_ref()?.get(segments.next()?)?;
+
+        segments.try_fold(first, |value, segment| match value {
+            Value::Object(object) => object.get(segment),
+            Value::Array(items) => segment.parse::<usize>().ok().and_then(|index| items.get(index)),
+            _ => None,
+        })
+    }
+
+    /// Assert a session value, by dot-notation key, as the request left the
+    /// session: PHP Laravel's `assertSessionHas`. Values flashed for the
+    /// next request, such as a redirect's status message, count.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails, or the route has no session.
+    #[track_caller]
+    pub fn assert_session_has(&self, key: &str, expected: impl Serialize) -> &Self {
+        self.expect_session();
+        let expected = serde_json::to_value(expected).expect("the expected value should serialize");
+        let actual = self.session(key);
+        assert!(
+            actual == Some(&expected),
+            "expected the session's `{key}` to be {expected}, but it's {}.\n\n{}",
+            actual.map_or_else(|| "missing".to_owned(), ToString::to_string),
+            self.summary()
+        );
+        self
+    }
+
+    /// Assert that the session has no value for a key, or a null one:
+    /// PHP Laravel's `assertSessionMissing`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails, or the route has no session.
+    #[track_caller]
+    pub fn assert_session_missing(&self, key: &str) -> &Self {
+        self.expect_session();
+        let actual = self.session(key).filter(|value| !value.is_null());
+        assert!(
+            actual.is_none(),
+            "expected the session to have no `{key}`, but it's {}.\n\n{}",
+            actual.map_or_else(String::new, ToString::to_string),
+            self.summary()
+        );
+        self
+    }
+
+    #[track_caller]
+    fn expect_session(&self) {
+        assert!(
+            self.session.is_some(),
+            "the route has no session: only routes in the `web` group start one.\n\n{}",
+            self.summary()
+        );
+    }
+
     /// A value of the view's own data, if the response is a view that was
     /// given it.
     pub fn view_data(&self, name: &str) -> Option<&serde_json::Value> {
@@ -953,6 +1054,7 @@ mod tests {
             routes: Arc::default(),
             handled: None,
             view: None,
+            session: None,
         }
     }
 

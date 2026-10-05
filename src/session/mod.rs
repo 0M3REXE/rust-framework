@@ -42,6 +42,20 @@ use crate::error::{Error, Result, abort_with};
 #[derive(Debug, Clone)]
 pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
 
+/// Values a test request starts its session with: the test client's
+/// `with_session`.
+#[derive(Debug, Clone)]
+pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
+
+/// Marks a test request, whose session is kept on the response, as it was
+/// saved, for the test client's session assertions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RecordSession;
+
+/// The session as a test request saved it.
+#[derive(Debug, Clone)]
+pub(crate) struct SavedSession(pub(crate) Map<String, Value>);
+
 /// The length of session IDs and CSRF tokens.
 const ID_LENGTH: usize = 40;
 

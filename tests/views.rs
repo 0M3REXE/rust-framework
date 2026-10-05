@@ -1177,3 +1177,95 @@ fn configuring_the_engine_can_render_views() {
         assert_eq!(FOOTER.lock().unwrap().as_deref(), Some("Footer"));
     });
 }
+
+fn erroring_app(root: &Path, debug: bool) -> Application {
+    Application::configure()
+        .with_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_DEBUG", if debug { "true" } else { "false" }),
+        ]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
+                route.get("/forbidden", || async {
+                    Err::<(), _>(laravel::abort_with(403, "Only admins may see this."))
+                });
+                route.get("/broken", || async {
+                    Err::<(), laravel::Error>(std::io::Error::other("the disk is full").into())
+                });
+            });
+        })
+        .create()
+}
+
+const ERROR_VIEWS: [(&str, &str); 3] = [
+    ("resources/views/errors/404.html", "<h1>Lost? {{ status }}</h1>"),
+    (
+        "resources/views/errors/4xx.html",
+        "<h1>{{ status }}: {{ message }}</h1>",
+    ),
+    ("resources/views/errors/5xx.html", "<h1>Sorry: {{ message }}</h1>"),
+];
+
+#[tokio::test]
+async fn error_pages_are_the_apps_views_when_it_has_them() {
+    let root = root("error-views", &ERROR_VIEWS);
+    let app = erroring_app(&root, false);
+
+    app.get("/missing")
+        .await
+        .assert_not_found()
+        .assert_see("<h1>Lost? 404</h1>");
+    app.get("/forbidden")
+        .await
+        .assert_status(403)
+        .assert_see("<h1>403: Only admins may see this.</h1>");
+    app.get("/broken")
+        .await
+        .assert_server_error()
+        .assert_see("<h1>Sorry: Server Error</h1>");
+
+    // JSON clients, and htmx's swaps, are answered as before.
+    app.get("/missing")
+        .header("accept", "application/json")
+        .await
+        .assert_json(serde_json::json!({ "message": "Not Found" }));
+    app.get("/missing")
+        .header("hx-request", "true")
+        .await
+        .assert_see("Lost? 404");
+}
+
+#[tokio::test]
+async fn failures_show_the_debug_page_in_debug_mode_whatever_the_views() {
+    let root = root("error-views-debug", &ERROR_VIEWS);
+    let app = erroring_app(&root, true);
+
+    let broken = app.get("/broken").await;
+    broken.assert_server_error().assert_dont_see("Sorry");
+    assert!(broken.text().contains("the disk is full"), "{}", broken.text());
+
+    // An expected outcome has nothing to debug, so it gets the app's page.
+    app.get("/missing").await.assert_see("Lost? 404");
+}
+
+#[tokio::test]
+async fn without_the_views_errors_get_the_built_in_page() {
+    let root = root("error-views-none", &[]);
+
+    let page = erroring_app(&root, false).get("/missing").await;
+    page.assert_not_found();
+    assert!(page.text().contains("Not Found"), "{}", page.text());
+}
+
+#[tokio::test]
+async fn an_error_page_that_fails_falls_back_to_the_built_in_one() {
+    let root = root(
+        "error-views-broken",
+        &[("resources/views/errors/404.html", "{{ undefined_variable.oops }}")],
+    );
+
+    let page = erroring_app(&root, false).get("/missing").await;
+    page.assert_not_found();
+    assert!(page.text().contains("Not Found"), "{}", page.text());
+}

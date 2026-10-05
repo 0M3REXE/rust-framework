@@ -334,9 +334,36 @@ impl ExceptionHandler {
         let pages = request
             .extension::<ErrorPages>()
             .filter(|_| !request.htmx().is_request());
-        match pages {
-            Some(pages) => (pages.0)(status, &message),
+        if let Some(pages) = pages {
+            return (pages.0)(status, &message);
+        }
+
+        match error_view(status, &message) {
+            Some(page) => (status, page).into_response(),
             None => (status, Html(page::simple(status, &message))).into_response(),
+        }
+    }
+}
+
+/// The application's own page for an error, as in PHP Laravel: the view
+/// `errors.{status}`, such as `resources/views/errors/404.html`, or else
+/// `errors.4xx` or `errors.5xx`, given `status` and `message`. A page that
+/// fails to render is logged, and the built-in page used instead, rather
+/// than one error hiding another.
+fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {
+    crate::context::Context::current()?;
+
+    let class = if status.is_server_error() { "5xx" } else { "4xx" };
+    let name = [format!("errors.{}", status.as_u16()), format!("errors.{class}")]
+        .into_iter()
+        .find(|name| crate::view::exists(name))?;
+
+    let data = crate::view::data! { status => status.as_u16(), message => message };
+    match crate::view::view(name.as_str(), data).render() {
+        Ok(page) => Some(page),
+        Err(error) => {
+            tracing::error!(%error, view = name, "the error page couldn't be rendered");
+            None
         }
     }
 }

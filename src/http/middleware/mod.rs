@@ -1,9 +1,10 @@
 //! Middleware: code that runs around the handling of a request, and the
 //! framework's own middleware.
 
+mod cache;
 mod cors;
 mod forgery;
-mod hosts;
+pub(crate) mod hosts;
 mod input;
 pub(crate) mod limits;
 mod proxies;
@@ -20,6 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, Route};
 use tower::{Layer as TowerLayer, Service};
 
+pub use self::cache::CacheHeaders;
 pub use self::cors::HandleCors;
 pub use self::forgery::PreventRequestForgery;
 pub use self::hosts::TrustHosts;

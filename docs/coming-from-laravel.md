@@ -279,14 +279,23 @@ See [HTTP Tests](testing.md).
 | `->with('status', ...)` | `.with("status", ..)` on a `Redirect` |
 | `response()->download($path, $name)` | `File::download(path).name(name)` |
 | `response()->file($path)` | `File::new(path)` |
-| `response()->stream(...)` | Axum's `Body::from_stream(..)` |
+| `response()->download($path)->deleteFileAfterSend()` | `File::download(path).delete_after_send()` |
+| `response()->streamDownload(fn () => ..., 'users.csv')` | `Download::stream("users.csv", chunks)`, or `Download::new(name, bytes)` |
+| `response()->stream(...)` | `Streamed::new(chunks)`, or `Streamed::channel(\|sender\| async { .. })` |
+| `response()->streamJson([...])` | `JsonStream::new(items).key("users")` |
 | `response()->eventStream(...)` | `laravel::http::sse::EventStream` |
+| `->middleware('cache.headers:public;max_age=300;etag')` | `.middleware(CacheHeaders::new().public().max_age(..).etag())` |
+| `resources/views/errors/404.blade.php` | `resources/views/errors/404.html`, and `4xx.html`/`5xx.html` |
 | Controller classes | Modules of handler functions |
 | Constructor injection | `Inject<T>` handler arguments |
 | `app(Stripe::class)` | `laravel::service::<Stripe>()` |
 | `$this->app->singleton(...)` | `app.singleton(\|app\| async { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
 | `$request->boolean('subscribe')` | `request.boolean("subscribe")` |
+| `$request->date('since')`, `enum(..)`, `float(..)` | `request.get::<T>("since")?` |
+| `$request->fullUrlWithQuery([...])`, `fullUrlWithoutQuery` | `request.full_url_with_query([..])`, `full_url_without_query` |
+| `$request->host()`, `secure()` | `request.host()`, `is_secure()` |
+| `$request->prefers([...])`, `accepts(..)` | `request.prefers(&[..])`, `accepts(&[..])` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
 | `$request->validate([...])` | `request.parse::<T>()?`, for now |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
@@ -322,6 +331,7 @@ See [HTTP Tests](testing.md).
 | `$this->loadViewsFrom(...)` | `views.namespace("courier", laravel::embed!("resources/views"))`, in a provider's `views` hook |
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`: served from the binary, nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
+| `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
 | `dd($value)` | `dbg!(value)` |
 
 <a name="behavior-that-differs"></a>
