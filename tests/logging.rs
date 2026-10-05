@@ -225,3 +225,24 @@ async fn health_checks_are_logged_quietly() {
 
     assert_eq!(lines.find("GET /up 200")["level"], "DEBUG");
 }
+
+#[test]
+fn a_destination_listed_twice_stops_the_application() {
+    let error = Application::configure()
+        .with_env(Env::from_iter([("LOG_CHANNEL", "stderr,daily,stderr")]))
+        .try_create()
+        .unwrap_err();
+
+    assert_eq!(
+        error.to_string(),
+        "The `stderr` log channel is listed twice: each destination may have one channel"
+    );
+
+    let in_code = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| {
+            config.logging.channels = vec![LogChannel::daily(), LogChannel::daily().level("warn")];
+        })
+        .try_create();
+    assert!(in_code.is_err());
+}

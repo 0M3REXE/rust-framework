@@ -113,9 +113,9 @@ impl Application {
         let mut layers = Vec::with_capacity(config.channels.len());
         let mut guards = Vec::with_capacity(config.channels.len());
 
-        for (index, channel) in config.channels.iter().enumerate() {
+        for channel in &config.channels {
             let (writer, guard, ansi) = self.writer(channel, config)?;
-            layers.push(channel_layer(index, channel, config, writer, ansi));
+            layers.push(channel_layer(channel, config, writer, ansi));
             guards.push(guard);
         }
         layers.extend(self.log_layers.take().0);
@@ -161,7 +161,7 @@ impl Application {
 }
 
 /// A channel's layer: its format, writing to its writer, filtered to its level.
-fn channel_layer(index: usize, channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool) -> BoxedLayer {
+fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool) -> BoxedLayer {
     // The request's span is kept whatever the channel's level, so a channel
     // that only takes warnings still tags them with the request's fields.
     let filter = channel
@@ -177,11 +177,12 @@ fn channel_layer(index: usize, channel: &LogChannel, config: &Logging, writer: N
     match channel.format.unwrap_or(config.format) {
         LogFormat::Text => {
             let layer = layer.with_ansi(ansi);
-            match index {
-                0 => layer.fmt_fields(ChannelFields::<0>).with_filter(filter).boxed(),
-                1 => layer.fmt_fields(ChannelFields::<1>).with_filter(filter).boxed(),
-                2 => layer.fmt_fields(ChannelFields::<2>).with_filter(filter).boxed(),
-                _ => layer.fmt_fields(ChannelFields::<3>).with_filter(filter).boxed(),
+            // A type for each destination, as each has at most one channel:
+            // see `ChannelFields`.
+            match channel.destination {
+                Destination::Stderr => layer.fmt_fields(ChannelFields::<0>).with_filter(filter).boxed(),
+                Destination::Stdout => layer.fmt_fields(ChannelFields::<1>).with_filter(filter).boxed(),
+                Destination::Daily => layer.fmt_fields(ChannelFields::<2>).with_filter(filter).boxed(),
             }
         }
         // Each line carries every span it's in, so an event in a span of
@@ -200,7 +201,9 @@ fn channel_layer(index: usize, channel: &LogChannel, config: &Logging, writer: N
 /// but as a type of its own. Layers whose field formats are the same type
 /// share each span's formatted fields, and each adds a field recorded
 /// later, such as the request's route, to them again, so it'd be written
-/// once for every channel.
+/// once for every channel. There's a type per destination, and each
+/// destination may have one channel, which `try_create` checks; channels
+/// that share a destination, such as named files, would need another way.
 struct ChannelFields<const CHANNEL: usize>;
 
 impl<'writer, const CHANNEL: usize> FormatFields<'writer> for ChannelFields<CHANNEL> {
@@ -241,7 +244,7 @@ mod tests {
         let lines = Lines::default();
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().level("warn").format(LogFormat::Json);
-        let layer = channel_layer(0, &channel, &Logging::default(), writer, false);
+        let layer = channel_layer(&channel, &Logging::default(), writer, false);
 
         tracing::subscriber::with_default(Registry::default().with(layer), || {
             let request = tracing::info_span!(target: "laravel::request", "request", id = "abc");
@@ -272,8 +275,8 @@ mod tests {
         let (second_writer, second_guard) = tracing_appender::non_blocking(second.clone());
         let config = Logging::default();
         let layers = vec![
-            channel_layer(0, &LogChannel::stderr(), &config, first_writer, false),
-            channel_layer(1, &LogChannel::daily(), &config, second_writer, false),
+            channel_layer(&LogChannel::stderr(), &config, first_writer, false),
+            channel_layer(&LogChannel::daily(), &config, second_writer, false),
         ];
 
         tracing::subscriber::with_default(Registry::default().with(layers), || {

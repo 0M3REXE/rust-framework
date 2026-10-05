@@ -198,6 +198,20 @@ pub enum Destination {
     Daily,
 }
 
+impl Logging {
+    /// A destination two channels write to, if there is one: each may have
+    /// one channel, since every line at both channels' levels would be
+    /// written twice.
+    pub(crate) fn duplicate_destination(&self) -> Option<Destination> {
+        self.channels.iter().enumerate().find_map(|(index, channel)| {
+            self.channels[..index]
+                .iter()
+                .any(|earlier| earlier.destination == channel.destination)
+                .then_some(channel.destination)
+        })
+    }
+}
+
 impl Destination {
     /// Its name, as `LOG_CHANNEL` lists it.
     pub fn name(self) -> &'static str {
@@ -291,6 +305,19 @@ impl FromStr for Channels {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn destinations_may_have_one_channel_each() {
+        let mut logging = Logging::default();
+        assert_eq!(logging.duplicate_destination(), None);
+
+        logging.channels = vec![
+            LogChannel::stderr(),
+            LogChannel::daily(),
+            LogChannel::stderr().level("warn"),
+        ];
+        assert_eq!(logging.duplicate_destination(), Some(Destination::Stderr));
+    }
 
     #[test]
     fn rust_log_wins_over_log_level() {

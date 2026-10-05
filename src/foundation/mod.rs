@@ -385,6 +385,9 @@ impl ApplicationBuilder {
         // Every variable has been read by now, by the framework, providers
         // and config files alike.
         env.validate()?;
+        if let Some(destination) = config.logging.duplicate_destination() {
+            return Err(StartupError::DuplicateLogChannel(destination.name()));
+        }
 
         let config = Arc::new(config);
         let mut registrar = Registrar::new(Arc::clone(&config));
@@ -508,6 +511,9 @@ pub enum StartupError {
     /// Routes are invalid, such as two for the same method and URI.
     #[error("The application's routes are invalid:\n  - {}", .0.join("\n  - "))]
     Routes(Vec<String>),
+    /// Two log channels write to the same destination, such as `stderr`.
+    #[error("The `{0}` log channel is listed twice: each destination may have one channel")]
+    DuplicateLogChannel(&'static str),
 }
 
 impl std::fmt::Debug for ApplicationBuilder {
