@@ -10,7 +10,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::embed::Embedded;
 
-/// Finds views' files from their names, like PHP Laravel's `FileViewFinder`.
+/// Finds view files by name.
 ///
 /// Names use dots for directories, and leave out the extension:
 /// `users.index` is `resources/views/users/index.html`, or the file with

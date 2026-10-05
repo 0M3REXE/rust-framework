@@ -26,6 +26,15 @@ fn app() -> Application {
                 route
                     .get("/stream", || async { Streamed::new(laravel::stream::iter(["a", "b"])) })
                     .middleware(cached());
+                route
+                    .get("/partial", || async {
+                        (
+                            laravel::http::StatusCode::PARTIAL_CONTENT,
+                            [(header::CONTENT_RANGE, "bytes 0-2/6")],
+                            "abc",
+                        )
+                    })
+                    .middleware(cached());
             });
         })
         .create()
@@ -66,6 +75,17 @@ async fn a_client_with_the_contents_gets_not_modified() {
 }
 
 #[tokio::test]
+async fn head_requests_use_the_same_etag_as_get() {
+    let app = app();
+    let etag = app.get("/api/pricing").await.header("etag").unwrap().to_owned();
+
+    app.request(laravel::http::Method::HEAD, "/api/pricing")
+        .await
+        .assert_ok()
+        .assert_header("etag", &etag);
+}
+
+#[tokio::test]
 async fn only_successful_reads_are_cached() {
     let app = app();
 
@@ -94,4 +114,15 @@ async fn streams_get_no_etag() {
         .assert_header("cache-control", "public, max-age=300")
         .assert_header_missing("etag")
         .assert_see("ab");
+}
+
+#[tokio::test]
+async fn ranges_arent_hashed_as_if_they_were_the_whole_response() {
+    app()
+        .get("/api/partial")
+        .header("if-none-match", "*")
+        .await
+        .assert_status(206)
+        .assert_header_missing("etag")
+        .assert_see("abc");
 }

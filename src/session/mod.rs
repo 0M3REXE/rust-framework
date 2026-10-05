@@ -1,4 +1,4 @@
-//! Sessions, like PHP Laravel's.
+//! Request sessions and flash data.
 //!
 //! The `web` middleware group starts a session for every request with
 //! [`StartSession`]. Reach it through the request:

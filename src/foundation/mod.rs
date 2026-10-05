@@ -225,7 +225,7 @@ type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
 type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
 type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
 
-/// Configures an [`Application`], like PHP Laravel's `bootstrap/app.php`.
+/// Configures an [`Application`].
 #[must_use = "an application builder does nothing until `.create()` is called"]
 pub struct ApplicationBuilder {
     env: Option<Env>,
@@ -283,10 +283,8 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Wire services together once the application has booted: every
-    /// service is built and every service provider has booted, as PHP Laravel's
-    /// `booted` callbacks run. Callbacks run in the order they're added,
-    /// each once.
+    /// Wire services together after all services are built and providers
+    /// have booted. Callbacks run once, in registration order.
     ///
     /// A callback returns nothing, or an [`laravel::Result`](crate::Result)
     /// when it can fail. An error stops the application from booting.

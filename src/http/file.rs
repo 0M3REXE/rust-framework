@@ -1,5 +1,4 @@
-//! Files from disk as responses: PHP Laravel's `response()->file()` and
-//! `response()->download()`.
+//! File responses and downloads.
 
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -79,9 +78,8 @@ impl File {
         self
     }
 
-    /// Delete the file once it's been sent, or the client has gone: PHP
-    /// Laravel's `deleteFileAfterSend`, for a file made just for this
-    /// response, such as an export.
+    /// Delete a temporary file after sending it or losing the client.
+    /// Header-only, not-modified and error responses keep the file.
     pub fn delete_after_send(mut self) -> Self {
         self.delete_after_send = true;
         self
@@ -89,6 +87,7 @@ impl File {
 
     /// Serve the file in response to a request.
     pub(crate) async fn serve(&self, mut request: http::Request<Body>) -> Option<Response> {
+        let is_head = request.method() == Method::HEAD;
         // The route accepted the request's method already, and a file is its
         // response, as for a `POST` that exports one. Conditional and range
         // requests only mean something for `GET`, so the others get the
@@ -133,7 +132,7 @@ impl File {
         {
             response.headers_mut().insert(header::CONTENT_TYPE, content_type);
         }
-        if self.delete_after_send {
+        if self.delete_after_send && !is_head && response.status().is_success() {
             response = response.map(|body| Body::new(DeleteAfterSend { body, path }));
         }
 

@@ -58,6 +58,22 @@ fn input_that_doesnt_fit_its_type_is_unprocessable() {
 }
 
 #[test]
+fn unsigned_input_uses_the_types_full_range() {
+    let request = request(&format!("/?id={}", u128::MAX), &[]);
+
+    assert_eq!(request.get::<u128>("id").unwrap(), Some(u128::MAX));
+    assert_eq!(request.get::<u64>("id").unwrap_err().status(), 422);
+}
+
+#[test]
+fn floats_that_overflow_the_requested_type_are_unprocessable() {
+    let request = request("/?price=1e100", &[]);
+
+    assert_eq!(request.get::<f32>("price").unwrap_err().status(), 422);
+    assert_eq!(request.get::<f64>("price").unwrap(), Some(1e100));
+}
+
+#[test]
 fn urls_change_their_query() {
     let request = request("/users?sort=email&page=3&filters[role]=admin", &[]);
 
@@ -216,6 +232,23 @@ mod bodies {
         let status = response.status().as_u16();
         let body = response.into_body().collect().await.unwrap().to_bytes();
         (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn json_media_types_are_recognized_with_parameters_and_suffixes() {
+        let app = app();
+        for content_type in [
+            "application/json; charset=utf-8",
+            "Application/JSON",
+            "application/vnd.api+json",
+        ] {
+            app.post("/api/signup")
+                .json(&serde_json::json!({ "name": "Taylor", "age": 30 }))
+                .header("content-type", content_type)
+                .await
+                .assert_ok()
+                .assert_see("Taylor:30:false");
+        }
     }
 
     #[tokio::test]

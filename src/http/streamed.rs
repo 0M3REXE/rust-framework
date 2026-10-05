@@ -1,5 +1,4 @@
-//! Responses sent as they're made: PHP Laravel's `response()->stream()`
-//! and `response()->streamJson()`.
+//! Streaming text and JSON responses.
 
 use std::fmt;
 
@@ -15,9 +14,8 @@ use crate::context::Context;
 use crate::error::{Error, Result};
 
 /// A response sent as it's made, chunk by chunk, such as an AI model's
-/// answer as it arrives: PHP Laravel's `response()->stream()`, which the
-/// `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue`
-/// reads.
+/// answer as it arrives. Compatible with the `useStream` hooks in
+/// `@laravel/stream-react` and `@laravel/stream-vue`.
 ///
 /// ```no_run
 /// use laravel::http::Streamed;

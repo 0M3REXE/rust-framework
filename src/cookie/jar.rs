@@ -1,4 +1,4 @@
-//! Queueing cookies for the response: PHP Laravel's `CookieJar`.
+//! Request cookies and the response cookie queue.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -13,7 +13,7 @@ use crate::context::Context;
 use crate::crypt::Encrypter;
 
 /// The current request's cookies, and the ones queued to be sent with its
-/// response: PHP Laravel's `Cookie` facade.
+/// response.
 ///
 /// ```no_run
 /// use laravel::cookie::{Cookie, Duration};

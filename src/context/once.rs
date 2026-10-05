@@ -1,5 +1,4 @@
-//! Memoizing results for the rest of a unit of work, such as a request:
-//! PHP Laravel's `once`.
+//! Memoized results for a unit of work, such as a request.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
@@ -10,7 +9,7 @@ use tokio::sync::OnceCell;
 
 use super::Context;
 
-/// Compute a value once per [context](Context), like PHP Laravel's `once`:
+/// Compute a value once per [context](Context):
 /// later calls from the same place get a clone of the first call's result.
 /// A request is one context, and so is each
 /// [`Application::scope`](crate::Application::scope).

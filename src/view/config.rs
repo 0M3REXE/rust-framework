@@ -12,8 +12,7 @@ use super::{Engine, ViewFinder, ViewSource};
 use crate::config::Config;
 
 /// Configures views, in a service provider's `views` hook or with
-/// [`with_views`](crate::foundation::ApplicationBuilder::with_views):
-/// PHP Laravel's `View` facade, at boot.
+/// [`with_views`](crate::foundation::ApplicationBuilder::with_views).
 ///
 /// ```
 /// use laravel::config::Config;
@@ -44,8 +43,7 @@ impl ViewConfig {
         #[cfg(feature = "minijinja")]
         views.engine("html", super::MiniJinja::new());
 
-        // As PHP Laravel shares `$errors` with every view, so templates can
-        // check a field's without checking for `errors` first.
+        // Templates can check individual errors without testing for the map.
         views
             .shared
             .insert("errors".to_owned(), serde_json::Value::Object(Map::new()));
@@ -55,8 +53,7 @@ impl ViewConfig {
 
     /// Render views with this extension, such as `"twig"`, through an
     /// engine, replacing any engine for it. A view whose name has no
-    /// extension is looked for with the latest engine's extension first,
-    /// as with PHP Laravel's `View::addExtension`.
+    /// extension is looked for with the latest engine's extension first.
     pub fn engine(&mut self, extension: &str, engine: impl Engine) -> &mut Self {
         let extension = extension.trim_start_matches('.').to_owned();
         self.engines.retain(|(existing, _)| *existing != extension);
@@ -65,8 +62,7 @@ impl ViewConfig {
     }
 
     /// Find views named `namespace::name` in a directory, or in files
-    /// embedded with [`embed!`](crate::embed!), as a package's are:
-    /// PHP Laravel's `loadViewsFrom`. A relative directory is in the
+    /// embedded with [`embed!`](crate::embed!). A relative directory is in the
     /// application's base path.
     ///
     /// ```
@@ -91,7 +87,7 @@ impl ViewConfig {
     }
 
     /// Share a value with every view the application renders, under the
-    /// given name: PHP Laravel's `View::share`. A view's own data takes its
+    /// given name. A view's own data takes its
     /// place when they have the same name.
     ///
     /// To share data with the views of one request, such as the signed-in

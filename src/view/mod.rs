@@ -458,9 +458,8 @@ pub mod __private {
     }
 }
 
-/// Share a value with every view rendered for the current request, such as
-/// the signed-in user, from a middleware: PHP Laravel's `View::share`, for one
-/// request. A view's own data takes its place when they have the same name.
+/// Share a value with every view rendered for the current request.
+/// A view's own data takes precedence when names match.
 ///
 /// To share a value with every view of every request, use
 /// [`ViewConfig::share`]. A value that can't be serialized is reported when
@@ -474,8 +473,8 @@ pub fn share(name: &str, value: impl Serialize) {
     Context::expect("laravel::view::share()").share_with_views(name, value);
 }
 
-/// The tags for Vite entry points, like PHP Laravel's `@vite` directive: from
-/// the dev server while it runs (`npm run dev`), and from the build
+/// The tags for Vite entry points: from the dev server while it runs
+/// (`npm run dev`), and from the build
 /// manifest otherwise (`npm run build`). In templates, it's `vite(..)`.
 ///
 /// # Panics
@@ -491,8 +490,8 @@ where
     Html::raw(assets(context.config()).tags(entries))
 }
 
-/// React Fast Refresh's preamble, like PHP Laravel's `@viteReactRefresh`: needed
-/// before the tags of a React app while Vite's dev server runs, and empty
+/// React Fast Refresh's preamble, needed before a React app's asset tags
+/// while Vite's dev server runs, and empty
 /// otherwise. In templates, it's `vite_react_refresh()`.
 ///
 /// # Panics
@@ -504,7 +503,7 @@ pub fn vite_react_refresh() -> Html {
     Html::raw(assets(context.config()).react_refresh())
 }
 
-/// A value as a JavaScript expression, like PHP Laravel's `Js::from`: safe in a
+/// A value as a JavaScript expression, safe in a
 /// `<script>`, and in any attribute, quoted either way, such as Alpine's
 /// `x-data`. In templates, it's the `js` filter.
 ///
@@ -520,11 +519,8 @@ pub fn vite_react_refresh() -> Html {
 pub fn js(value: &impl Serialize) -> Result<Html> {
     let json = serde_json::to_string(value)?;
 
-    // The JSON goes in a JavaScript template literal, with every character
-    // that could end it, the attribute or the script escaped. PHP Laravel's
-    // `Js::from` quotes it with `'`, which ends a single-quoted attribute; a
-    // backtick ends neither kind, and browsers don't decode entities in
-    // scripts, so no quote character is safe in both places.
+    // A template literal works in both quoted attributes and scripts, where
+    // entities aren't decoded. Escape characters that could end either.
     let mut script = String::with_capacity(json.len() + 16);
     script.push_str("JSON.parse(`");
     for character in json.chars() {

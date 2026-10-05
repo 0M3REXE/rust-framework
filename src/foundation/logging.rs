@@ -214,7 +214,7 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
 
 /// A channel's line format, plus the values added to the context the line
 /// is written in: after the event's fields in text, and as `context` in
-/// JSON. PHP Laravel's `ContextLogProcessor`, which adds them as `extra`.
+/// JSON.
 struct WithContext<F> {
     format: F,
     json: bool,

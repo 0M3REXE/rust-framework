@@ -364,8 +364,7 @@ fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
 /// restarts the application, so each is read once instead of checked on
 /// every render.
 ///
-/// PERF: built for every request, so the middleware's methods are called
-/// per request as in PHP Laravel. Measured at ~350 ns, ~1.5% of a `web` request.
+/// Built per request so middleware overrides can use request-local state.
 fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
     let settings = request.config();
     let vite = crate::view::assets(settings);

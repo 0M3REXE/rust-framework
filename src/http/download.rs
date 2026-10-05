@@ -1,4 +1,4 @@
-//! Generated content as a download: PHP Laravel's `streamDownload`.
+//! Downloads of generated content.
 
 use axum::body::{Body, Bytes};
 use axum::response::{IntoResponse, Response};

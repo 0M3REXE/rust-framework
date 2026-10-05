@@ -1,4 +1,4 @@
-//! Trusting proxies: PHP Laravel's `TrustProxies`.
+//! Trusted proxy headers.
 
 use std::net::{IpAddr, SocketAddr};
 use std::str::FromStr;

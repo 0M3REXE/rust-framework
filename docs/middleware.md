@@ -325,7 +325,7 @@ route
     .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
 ```
 
-Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for responses already in memory, such as views and JSON, not for streamed responses or files, which have their own.
+Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for complete `200` responses already in memory, such as views and JSON, not for streamed responses or files, which have their own.
 
 > [!WARNING]
 > The `web` group sets cookies, such as the session's, on its responses, and shared caches shouldn't keep a response that sets cookies. Use `public` on routes outside it, such as your API's.

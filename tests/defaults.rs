@@ -183,12 +183,18 @@ async fn credentials_with_any_origin_mirror_the_requests_origin() {
 
 #[tokio::test]
 async fn forms_spoof_their_method() {
-    app(&[])
-        .post("/posts/1")
-        .form(&[("_method", "DELETE")])
-        .await
-        .assert_ok()
-        .assert_see("deleted");
+    for content_type in [
+        "application/x-www-form-urlencoded",
+        "Application/X-Www-Form-Urlencoded; charset=utf-8",
+    ] {
+        app(&[])
+            .post("/posts/1")
+            .form(&[("_method", "DELETE")])
+            .header("content-type", content_type)
+            .await
+            .assert_ok()
+            .assert_see("deleted");
+    }
 }
 
 #[tokio::test]

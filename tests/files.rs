@@ -229,3 +229,42 @@ async fn files_may_be_deleted_once_theyre_sent() {
     assert!(!directory.join("export.csv").exists());
     app.get("/api/once").await.assert_not_found();
 }
+
+#[tokio::test]
+async fn checking_download_headers_doesnt_delete_the_file() {
+    let directory = TempDir::with_files("once-head", &[("export.csv", "a,b\n")]);
+    let app = downloads_app(directory.to_path_buf());
+
+    app.request(laravel::http::Method::HEAD, "/api/once")
+        .await
+        .assert_ok()
+        .assert_header("content-length", "4");
+
+    assert!(directory.join("export.csv").exists());
+    app.get("/api/once").await.assert_ok().assert_see("a,b");
+    assert!(!directory.join("export.csv").exists());
+}
+
+#[tokio::test]
+async fn conditional_responses_dont_delete_a_download() {
+    let directory = TempDir::with_files("once-conditional", &[("export.csv", "a,b\n")]);
+    let app = downloads_app(directory.to_path_buf());
+    let modified = app
+        .request(laravel::http::Method::HEAD, "/api/once")
+        .await
+        .header("last-modified")
+        .unwrap()
+        .to_owned();
+
+    app.get("/api/once")
+        .header("if-modified-since", &modified)
+        .await
+        .assert_status(304);
+    assert!(directory.join("export.csv").exists());
+
+    app.get("/api/once")
+        .header("range", "bytes=99-")
+        .await
+        .assert_status(416);
+    assert!(directory.join("export.csv").exists());
+}

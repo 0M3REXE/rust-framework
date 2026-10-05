@@ -1,4 +1,4 @@
-//! Input normalization: PHP Laravel's `TrimStrings` and `ConvertEmptyStringsToNull`.
+//! Input normalization.
 //!
 //! Both are ordinary [`Request::transform_input`] middleware: input is
 //! normalized whenever it's read, and never read just to normalize it.

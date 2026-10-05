@@ -1,4 +1,4 @@
-//! Cross-origin resource sharing: PHP Laravel's `HandleCors`.
+//! Cross-origin resource sharing.
 
 use std::convert::Infallible;
 use std::sync::OnceLock;

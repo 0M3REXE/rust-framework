@@ -37,7 +37,7 @@ use crate::error::Result;
 use crate::htmx::HandleHtmx;
 use crate::session::StartSession;
 
-/// Middleware, with the shape of a PHP Laravel middleware's `handle` method.
+/// Request middleware wrapping the next handler.
 ///
 /// ```
 /// use laravel::http::{Middleware, Next, Request, Response};

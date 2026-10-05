@@ -1,4 +1,4 @@
-//! Starting and saving sessions: PHP Laravel's `StartSession`.
+//! Starting and saving request sessions.
 
 use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
@@ -133,9 +133,7 @@ impl Middleware for StartSession {
             context.set_session(session.clone());
         }
 
-        // Remember the page, for redirecting back to it. It's stored once
-        // the page is handled, as PHP Laravel does, so the handler still
-        // sees the page before it as the previous one.
+        // Save the URL after handling, so redirects still see the previous page.
         let remember =
             *request.method() == Method::GET && request.route().is_some() && !request.ajax() && !request.prefetch();
         let current_url = remember.then(|| request.full_url());

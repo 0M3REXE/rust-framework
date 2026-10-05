@@ -430,13 +430,9 @@ fn compile_route(
     // limit, not the default.
     let body_limit = route.middleware.body_limit().or_else(|| group_middleware.body_limit());
 
-    // As in PHP Laravel's routing pipeline, which catches what the
-    // controller throws, the handler's errors and files are finished right
-    // around it, with the request it was given, so the route's middleware
-    // see the finished response and what they added to the request is there
-    // for rendering. The boundary at the group's edge finishes what the
-    // route's middleware return; a route without middleware of its own
-    // needs only that one.
+    // Finish handler errors and files before route middleware inspect them.
+    // The outer boundary handles errors returned by that middleware; a route
+    // without its own middleware needs only the outer boundary.
     let handler = route.handler.layer(axum::middleware::from_fn(limits::enforce));
     let handler = if route.middleware.is_empty() {
         handler

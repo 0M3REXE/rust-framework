@@ -1,5 +1,4 @@
-//! Values the application adds to the context, which every log line
-//! written in it carries: PHP Laravel's `Context` facade.
+//! Context values attached to log lines.
 
 use std::sync::{Arc, PoisonError};
 

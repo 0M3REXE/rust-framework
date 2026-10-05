@@ -32,7 +32,7 @@ pub(crate) fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
     extensions.get::<Arc<Config>>().unwrap_or(&DEFAULT_CONFIG)
 }
 
-/// An incoming HTTP request, with PHP Laravel's request helpers.
+/// An incoming request with typed input, session and URL helpers.
 ///
 /// As a handler argument it reads the body, so input is available right
 /// away: query string parameters merged with a JSON or form body. Being an
@@ -157,11 +157,12 @@ impl Request {
         }
 
         let body = std::mem::take(&mut self.body);
-        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
+        let media_type = self.media_type().to_ascii_lowercase();
 
         // Files go to disk as they arrive, rather than into memory, so a
         // multipart body isn't kept: later readers get its input and files.
-        if content_type.starts_with("multipart/form-data") {
+        if media_type == "multipart/form-data" {
+            let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
             let server = &config_of(&self.parts.extensions).server;
             let (mut body, files, length) = upload::read(body, &content_type, limit, server).await?;
             if let Some(transforms) = Transforms::of(&self.parts.extensions) {
@@ -186,7 +187,7 @@ impl Request {
 
         let mut body = Map::new();
 
-        if content_type.starts_with("application/json") && !bytes.is_empty() {
+        if (media_type == "application/json" || media_type.ends_with("+json")) && !bytes.is_empty() {
             match serde_json::from_slice(&bytes) {
                 Ok(Value::Object(object)) => body = object,
                 Ok(_) => {}
@@ -197,7 +198,7 @@ impl Request {
                     ));
                 }
             }
-        } else if content_type.starts_with("application/x-www-form-urlencoded") {
+        } else if media_type == "application/x-www-form-urlencoded" {
             body = input::parse_form(&String::from_utf8_lossy(&bytes));
         }
 
@@ -210,9 +211,8 @@ impl Request {
         Ok(())
     }
 
-    /// Change input whenever it's read, for the rest of the request: the
-    /// input read so far now, and body input when it's read. Like PHP Laravel's
-    /// `TransformsRequest`, without reading the body to do it.
+    /// Transform existing input and any body input read later, without
+    /// loading the body first.
     ///
     /// ```
     /// use laravel::http::{Middleware, Next, Request, Response};
@@ -255,8 +255,7 @@ impl Request {
         Ok(&mut self.input)
     }
 
-    /// Add to the input, replacing values with the same top-level keys,
-    /// like PHP Laravel's `merge`. Reads the body first, if it hasn't been read.
+    /// Add input, replacing matching top-level keys. Loads the body first.
     ///
     /// ```
     /// # async fn handle(mut request: laravel::Request) -> laravel::Result<()> {
@@ -394,6 +393,15 @@ impl Request {
         self.parts.headers.get(name).and_then(|value| value.to_str().ok())
     }
 
+    pub(crate) fn media_type(&self) -> &str {
+        self.header(header::CONTENT_TYPE)
+            .unwrap_or_default()
+            .split(';')
+            .next()
+            .unwrap_or_default()
+            .trim()
+    }
+
     /// What htmx says about the request, from its `HX-*` headers.
     pub fn htmx(&self) -> crate::htmx::Htmx {
         crate::htmx::Htmx::from_headers(self.headers())
@@ -494,7 +502,7 @@ impl Request {
 
     /// Whether the client accepts any of the content types, such as
     /// `"text/csv"`, or a short name such as `"csv"`. A request without an
-    /// `Accept` header accepts anything. PHP Laravel's `accepts`.
+    /// `Accept` header accepts anything.
     pub fn accepts(&self, types: &[&str]) -> bool {
         if !self.parts.headers.contains_key(header::ACCEPT) {
             return true;
@@ -506,7 +514,7 @@ impl Request {
     }
 
     /// Which of the content types the client prefers, in the order its
-    /// `Accept` header gives: PHP Laravel's `prefers`, for responding in
+    /// `Accept` header gives, for responding in
     /// the format a client asks for, such as Markdown for an agent.
     ///
     /// ```no_run
@@ -539,9 +547,7 @@ impl Request {
     /// the `api` group, the client asked for JSON, or it made an
     /// XMLHttpRequest without preferring HTML.
     pub fn expects_json(&self) -> bool {
-        // An improvement on PHP Laravel's `expectsJson`, which only reads headers:
-        // an API client that sends no `Accept` header, such as `curl`, still
-        // gets JSON errors, without `shouldRenderJsonWhen`.
+        // API routes return JSON errors even without an Accept header.
         if self.route().is_some_and(|route| route.group() == Some(Group::Api)) {
             return true;
         }
@@ -561,7 +567,7 @@ impl Request {
         self.extension::<crate::inertia::Inertia>().cloned()
     }
 
-    /// The request's session, as PHP Laravel's `$request->session()`:
+    /// The request's session, available on routes in the `web` group:
     ///
     /// ```no_run
     /// use laravel::{Redirect, Request};
@@ -635,8 +641,7 @@ impl Request {
         &mut self.parts.extensions
     }
 
-    /// The body, exactly as the client sent it: PHP Laravel's `getContent()`,
-    /// for checking a webhook's signature, which is computed over the
+    /// The body exactly as sent, for checking signatures computed over the
     /// original bytes, or reading a body that isn't a form or JSON.
     ///
     /// ```no_run
@@ -654,9 +659,7 @@ impl Request {
     /// once it calls [`Request::load_input`]; it's `None` until then. A
     /// multipart body's files go to disk rather than memory, so it has none.
     pub fn content(&self) -> Option<&Bytes> {
-        let is_multipart = self
-            .header(header::CONTENT_TYPE)
-            .is_some_and(|content_type| content_type.starts_with("multipart/form-data"));
+        let is_multipart = self.media_type().eq_ignore_ascii_case("multipart/form-data");
 
         self.loaded.as_ref().map(|(bytes, _)| bytes).filter(|_| !is_multipart)
     }
@@ -795,7 +798,7 @@ impl Request {
     }
 
     /// Whether the request's URL is [signed](crate::signed_route) by the
-    /// application, and hasn't expired: PHP Laravel's `hasValidSignature()`.
+    /// application, and hasn't expired.
     pub fn has_valid_signature(&self) -> bool {
         self.validate_signature(&[]).is_ok()
     }

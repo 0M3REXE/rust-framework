@@ -1,4 +1,4 @@
-//! Cross-site request forgery protection: PHP Laravel's `PreventRequestForgery`.
+//! Cross-site request forgery protection.
 
 use http::{HeaderValue, Method, header};
 use subtle::ConstantTimeEq;

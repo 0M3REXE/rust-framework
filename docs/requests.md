@@ -160,6 +160,8 @@ let max_price: f64 = request.get("max_price")?.unwrap_or(100.0);
 let since: Option<jiff::civil::Date> = request.get("since")?;
 ```
 
+Numbers must fit the requested type; floating-point values must also be finite.
+
 To retrieve a subset of the input, use `only` or `except`:
 
 ```rust

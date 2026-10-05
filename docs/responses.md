@@ -189,6 +189,8 @@ File::new(path).content_type("image/png");
 File::download(export_path).name("users.csv").delete_after_send();
 ```
 
+Header-only (`HEAD`), not-modified (`304`) and error responses leave the file available for a later download.
+
 Relative paths, like `storage/invoices/1234.pdf`, are in your application's [base path](configuration.md#the-base-path), its root directory, so they work however your application is started. Absolute paths are used as they are.
 
 > [!NOTE]

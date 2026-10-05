@@ -12,7 +12,7 @@ use crate::config::Config;
 use crate::error::Result;
 
 /// Renders the templates with one file extension, such as MiniJinja's
-/// `.html`: PHP Laravel's view engines.
+/// `.html`.
 ///
 /// Register one for its extension, in a service provider's `views` hook
 /// or with `with_views`, and views with that extension render through it:

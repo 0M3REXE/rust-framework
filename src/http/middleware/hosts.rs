@@ -1,4 +1,4 @@
-//! Trusting hosts: PHP Laravel's `TrustHosts`.
+//! Host validation.
 
 use super::{Middleware, Next};
 use crate::config::app::Environment;

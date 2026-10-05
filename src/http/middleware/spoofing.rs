@@ -53,7 +53,7 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
 
             // A form that uploads files is only peeked at: its `_method` comes
             // before its files, and the body is left for the route to read.
-            if content_type.starts_with("multipart/form-data") && !request.is_loaded() {
+            if request.media_type().eq_ignore_ascii_case("multipart/form-data") && !request.is_loaded() {
                 let (method, body) = upload::peek_method(request.take_body(), &content_type).await;
                 request.set_body(body);
                 return Ok(method
@@ -63,7 +63,9 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
 
             // Only forms send `_method` in their body, so other bodies aren't
             // read here; the query string is input already.
-            let is_form = content_type.starts_with("application/x-www-form-urlencoded");
+            let is_form = request
+                .media_type()
+                .eq_ignore_ascii_case("application/x-www-form-urlencoded");
 
             // This runs before routing, under the global limit, so a body
             // known to be over it is left for the route, which may allow more.

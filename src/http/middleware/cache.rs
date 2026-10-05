@@ -1,4 +1,4 @@
-//! Cache headers: PHP Laravel's `cache.headers` middleware.
+//! Cache control and conditional responses.
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use crate::http::{Request, Response};
 
 /// Sets `Cache-Control` on the responses of the routes it's on, and with
 /// [`etag`](CacheHeaders::etag), lets browsers and CDNs revalidate them
-/// cheaply: PHP Laravel's `cache.headers` middleware.
+/// cheaply.
 ///
 /// ```
 /// # use std::time::Duration;
@@ -30,7 +30,7 @@ use crate::http::{Request, Response};
 ///
 /// Only successful responses to `GET` and `HEAD` requests are changed, so
 /// an error page is never cached, and a `Cache-Control` the handler set
-/// itself wins. With `etag`, a response whose body is already in memory
+/// itself wins. With `etag`, a `200` response whose body is already in memory
 /// gets an `ETag` of its contents, and a request that already has them,
 /// by `If-None-Match`, gets a `304 Not Modified` without the body. Streamed
 /// responses and files are left alone.
@@ -128,7 +128,11 @@ impl Middleware for CacheHeaders {
         let in_memory = http_body::Body::size_hint(response.body())
             .exact()
             .is_some_and(|length| length <= ETAG_LIMIT);
-        if !self.etag || !in_memory || response.headers().contains_key(header::ETAG) {
+        if !self.etag
+            || response.status() != StatusCode::OK
+            || !in_memory
+            || response.headers().contains_key(header::ETAG)
+        {
             return Ok(response);
         }
 

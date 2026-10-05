@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::error::Result;
 
-/// Keeps session payloads by session ID: PHP Laravel's `SessionHandlerInterface`.
+/// Keeps session payloads by session ID.
 ///
 /// Laravel Omega has [`FileStore`] and [`ArrayStore`]. A package adds another,
 /// such as Redis, by implementing this trait, and an application uses it
@@ -147,9 +147,7 @@ impl SessionStore for FileStore {
         };
 
         while let Some(entry) = entries.next_entry().await? {
-            // Dotfiles, such as the directory's `.gitignore`, aren't
-            // sessions, as PHP Laravel's collector skips them too; only this
-            // store's own temporary files are.
+            // Preserve dotfiles except this store's temporary session files.
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if name.starts_with('.') && !name.ends_with(".tmp") {

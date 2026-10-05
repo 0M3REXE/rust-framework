@@ -184,15 +184,24 @@ macro_rules! integer {
         $(
             fn $method<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
                 let read = match self.slot {
-                    Slot::Placeholder => Some(0),
+                    Slot::Placeholder => Some(Ok(0)),
                     Slot::Value(Value::Number(number)) => {
-                        number.as_i128().or_else(|| number.as_u128().and_then(|number| i128::try_from(number).ok()))
+                        number.as_i128()
+                            .map(|number| <$kind>::try_from(number).map_err(|_| ()))
+                            .or_else(|| number.as_u128().map(|number| <$kind>::try_from(number).map_err(|_| ())))
                     }
-                    Slot::Value(Value::String(text)) => text.trim().parse::<i128>().ok(),
+                    Slot::Value(Value::String(text)) => match text.trim().parse::<$kind>() {
+                        Ok(value) => Some(Ok(value)),
+                        Err(error) if matches!(
+                            error.kind(),
+                            std::num::IntErrorKind::PosOverflow | std::num::IntErrorKind::NegOverflow
+                        ) => Some(Err(())),
+                        Err(_) => None,
+                    }
                     Slot::Value(_) | Slot::Object(_) => None,
                 };
 
-                let value = match read.map(<$kind>::try_from) {
+                let value = match read {
                     Some(Ok(value)) => value,
                     Some(Err(_)) => {
                         self.mismatch(&format!("must be between {} and {}", <$kind>::MIN, <$kind>::MAX));
@@ -226,6 +235,12 @@ macro_rules! float {
                 });
                 #[allow(clippy::cast_possible_truncation, trivial_numeric_casts, reason = "an `f32` asked for one")]
                 let value = value as $kind;
+                let value = if value.is_finite() {
+                    value
+                } else {
+                    self.mismatch("must be a finite number");
+                    0.0
+                };
                 self.at(visitor.$visit(value))
             }
         )*

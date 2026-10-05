@@ -527,16 +527,12 @@ where
         let handler = Arc::clone(&self.handler);
 
         Box::pin(async move {
-            // PERF: the request is consumed by the handler, so errors and
-            // files are finished with a snapshot of its head. Measured at
-            // ~165 ns per boundary (12 browser headers), ~1.5% of a `web`
-            // request, so it isn't worth taking only when one might follow.
+            // The handler consumes the request; keep its head for error
+            // rendering and conditional file responses.
             let (parts, body) = request.into_parts();
             let snapshot = parts.clone();
 
-            // A panic is a failure like any other, rendered here, so the
-            // middleware outside see it as a response, as PHP Laravel's
-            // pipeline catches `Error`s along with exceptions.
+            // Render panics here so outer middleware see the finished response.
             let request = axum::extract::Request::from_parts(parts, body);
             let handled = AssertUnwindSafe(async move { inner.call(request).await })
                 .catch_unwind()
