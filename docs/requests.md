@@ -297,7 +297,7 @@ let extension = avatar.extension();             // Some("png")
 An upload is written to a temporary file as it arrives, rather than kept in memory, and the temporary file is deleted when the request is done with it. Temporary files are in the system's temporary directory, as PHP's are (`TMPDIR` changes it); in some containers that directory is kept in memory, so give it room for your largest uploads. Read it with `bytes`, or from its `path`, and copy it wherever you'd like to keep it:
 
 ```rust
-let path = request.config().app.storage_path("app/avatars").join(format!("{}.png", user.id));
+let path = laravel::config().app.storage_path("app/avatars").join(format!("{}.png", user.id));
 tokio::fs::copy(avatar.path(), &path).await?;
 ```
 

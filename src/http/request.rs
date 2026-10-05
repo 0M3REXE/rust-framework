@@ -21,6 +21,7 @@ use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::http::middleware::{BodyLimit, TrustedClient};
 use crate::routing::{CurrentRoute, Group, InvalidSignature, RouteHandler, signed};
+use crate::session::Session;
 
 /// The configuration of requests handled outside of an application, such
 /// as in unit tests: the defaults, without reading the environment.
@@ -560,7 +561,35 @@ impl Request {
         self.extension::<crate::inertia::Inertia>().cloned()
     }
 
-    /// The application's configuration.
+    /// The request's session, as PHP Laravel's `$request->session()`:
+    ///
+    /// ```no_run
+    /// use laravel::{Redirect, Request};
+    ///
+    /// async fn store(request: Request) -> laravel::Result<Redirect> {
+    ///     request.session()?.flash("status", "Saved!");
+    ///
+    ///     Ok(Redirect::back())
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails with a server error when the request has no session: only
+    /// routes in the `web` group have one, started by
+    /// [`StartSession`](crate::session::StartSession), so global middleware,
+    /// which run first, don't see it either.
+    pub fn session(&self) -> Result<&Session> {
+        self.extension::<Session>().ok_or_else(|| {
+            crate::abort_with(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "There's no session: only routes in the `web` group have one, started by StartSession",
+            )
+        })
+    }
+
+    /// The application's configuration. Anywhere else, use
+    /// [`laravel::config()`](crate::config()).
     pub fn config(&self) -> &Config {
         config_of(&self.parts.extensions)
     }

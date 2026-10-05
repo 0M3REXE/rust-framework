@@ -230,7 +230,7 @@ impl Context {
         &self.0.app.clock
     }
 
-    pub(crate) fn config(&self) -> &Config {
+    pub(crate) fn config(&self) -> &Arc<Config> {
         &self.0.app.config
     }
 

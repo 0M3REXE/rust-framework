@@ -8,7 +8,6 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::foundation::ServiceProvider;
 use laravel::http::{Middleware, Next};
 use laravel::routing::Router;
-use laravel::session::Session;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{Engine, Html, Template, ViewConfig, data, view};
 use laravel::{Application, Request, Response};
@@ -87,10 +86,10 @@ fn app(root: &Path) -> Application {
                 route.get("/overridden", || async {
                     view("greeting", data! { user => "Abigail" })
                 });
-                route.get("/token", |session: Session| async move {
+                route.get("/token", |request: Request| async move {
                     let token = laravel::csrf_token()?;
                     let field = laravel::csrf_field()?;
-                    assert_eq!(token, session.token());
+                    assert_eq!(token, request.session()?.token());
                     Ok::<_, laravel::Error>(field)
                 });
             });

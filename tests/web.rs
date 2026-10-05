@@ -11,7 +11,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::middleware::{Middleware, Next, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, IntoResponse, Json, Response, header};
 use laravel::routing::Router;
-use laravel::session::{ArrayStore, Session, SessionStore, StartSession};
+use laravel::session::{ArrayStore, SessionStore, StartSession};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::{Application, Redirect, Request};
@@ -28,18 +28,21 @@ fn configure(config: &mut Config, driver: Driver) {
     config.session.files = std::env::temp_dir().join(format!("laravel-sessions-{}", std::process::id()));
 }
 
-async fn remember(session: Session, request: Request) -> Redirect {
+async fn remember(request: Request) -> laravel::Result<Redirect> {
+    let session = request.session()?;
     session.put("name", request.string("name").unwrap_or_default());
     session.flash("status", "Saved!");
 
-    Redirect::to("/show")
+    Ok(Redirect::to("/show"))
 }
 
-async fn show(session: Session) -> Json<serde_json::Value> {
-    Json(json!({
+async fn show(request: Request) -> laravel::Result<Json<serde_json::Value>> {
+    let session = request.session()?;
+
+    Ok(Json(json!({
         "name": session.get::<String>("name"),
         "status": session.get::<String>("status"),
-    }))
+    })))
 }
 
 async fn set_cookie() -> Response {
@@ -75,18 +78,20 @@ async fn echo(request: Request) -> Json<serde_json::Value> {
 fn routes(route: &mut Router) {
     route.post("/remember", remember);
     route.get("/show", show);
-    route.get("/previous", |session: Session| async move {
-        session.previous_url().unwrap_or_default()
+    route.get("/previous", |request: Request| async move {
+        Ok::<_, laravel::Error>(request.session()?.previous_url().unwrap_or_default())
     });
     route.post("/go-back", || async { Redirect::back() });
-    route.get("/has-session", |session: Option<Session>| async move {
-        session.is_some().to_string()
+    route.get("/has-session", |request: Request| async move {
+        request.session().is_ok().to_string()
     });
-    route.post("/logout-twice", |session: Session| async move {
+    route.post("/logout-twice", |request: Request| async move {
+        let session = request.session()?;
         session.invalidate()?;
         session.invalidate()
     });
-    route.post("/regenerate-then-logout", |session: Session| async move {
+    route.post("/regenerate-then-logout", |request: Request| async move {
+        let session = request.session()?;
         session.regenerate()?;
         session.invalidate()
     });
@@ -107,7 +112,9 @@ fn routes(route: &mut Router) {
     });
     route.get("/forget", || async { laravel::cookies().forget("theme") });
     route.post("/echo", echo);
-    route.get("/token", |session: Session| async move { session.token() });
+    route.get("/token", |request: Request| async move {
+        Ok::<_, laravel::Error>(request.session()?.token())
+    });
     route.post("/webhooks/stripe", || async { "received" });
     route.get("/url", || async { laravel::url("/home") });
     route.post("/saved", || async {
@@ -122,8 +129,12 @@ fn app(driver: Driver) -> Application {
         .with_routing(|routing, _| {
             routing.web(routes).api(|route| {
                 route.get("/queue", queue_cookie);
-                route.get("/has-session", |session: Option<Session>| async move {
-                    session.is_some().to_string()
+                route.get("/has-session", |request: Request| async move {
+                    request.session().is_ok().to_string()
+                });
+                route.get("/remember", |request: Request| async move {
+                    request.session()?.put("name", "Taylor");
+                    Ok::<_, laravel::Error>("remembered")
                 });
             });
         })
@@ -340,11 +351,16 @@ async fn the_previous_url_is_the_page_before_this_one() {
 }
 
 #[tokio::test]
-async fn optional_sessions_are_there_in_the_web_group_only() {
+async fn sessions_are_there_in_the_web_group_only() {
     let app = app(Driver::Array);
 
     app.get("/has-session").await.assert_see("true");
     app.get("/api/has-session").await.assert_see("false");
+
+    let response = app.get("/api/remember").await;
+    response.assert_server_error();
+    let error = response.error().unwrap().to_string();
+    assert!(error.contains("only routes in the `web` group have one"), "{error}");
 }
 
 #[rstest]

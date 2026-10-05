@@ -5,14 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
 use laravel::routing::Router;
-use laravel::session::Session;
 use laravel::testing::{MakesHttpRequests, TestResponse};
+use laravel::{Application, Request};
 use rstest::rstest;
 use serde_json::json;
 
@@ -53,20 +52,25 @@ fn session_app(driver: Driver, sessions: &TempDir) -> Application {
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.post("/login", |session: Session| async move {
+                route.post("/login", |request: Request| async move {
+                    let session = request.session()?;
                     session.put("name", "Taylor");
                     session.regenerate()
                 });
                 route.get(
                     "/touch/{index}",
-                    |session: Session, index: laravel::routing::Path<usize>| async move {
+                    |index: laravel::routing::Path<usize>, request: Request| async move {
+                        let session = request.session()?;
                         session.put(&format!("touched.{}", index.0), true);
                         session.flash("status", "Touched");
-                        session.get::<String>("name").unwrap_or_default()
+                        Ok::<_, laravel::Error>(session.get::<String>("name").unwrap_or_default())
                     },
                 );
-                route.get("/whoami", |session: Session| async move {
-                    laravel::http::Json(json!({ "name": session.get::<String>("name"), "token": session.token() }))
+                route.get("/whoami", |request: Request| async move {
+                    let session = request.session()?;
+                    Ok::<_, laravel::Error>(laravel::http::Json(
+                        json!({ "name": session.get::<String>("name"), "token": session.token() }),
+                    ))
                 });
             });
         })

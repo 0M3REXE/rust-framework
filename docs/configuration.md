@@ -122,13 +122,14 @@ Config files run after every [service provider](providers.md) has set its own de
 <a name="accessing-configuration-values"></a>
 ## Accessing Configuration Values
 
-Handlers and middleware read the configuration from the request:
+Like PHP Laravel's `config` helper, `laravel::config()` returns the configuration from anywhere in your application, while it handles a request or in [`app.scope(..)`](context.md#working-outside-a-request). Its keys are fields, so a typo doesn't compile:
 
 ```rust
-let name = &request.config().app.name;
+let name = &laravel::config().app.name;
+let lifetime = laravel::config().session.lifetime;
 ```
 
-Service providers receive it as well: in `register` and `boot`, through `app.config()`, and as an argument to their `routes` and `middleware` methods.
+Code that has the request may use `request.config()`, which is the same configuration. Service providers receive it before the application exists: in `register` and `boot`, through `app.config()`, and as an argument to their `routes` and `middleware` methods.
 
 <a name="your-own-config-sections"></a>
 ## Your Own Config Sections
@@ -147,7 +148,7 @@ pub fn configure(config: &mut Config, env: &Env) {
 }
 ```
 
-Then take it as a handler argument with `Section`, or read it from the request's configuration:
+Then take it as a handler argument with `Section`, or read it from the configuration:
 
 ```rust
 use laravel::config::Section;
@@ -156,8 +157,8 @@ async fn checkout(services: Section<Services>) -> String {
     format!("Charging with {}", services.stripe_key)
 }
 
-let services = request.config().section::<Services>();  // panics if it was never set
-let services = request.config().get::<Services>();      // an Option
+let stripe_key = &laravel::config().section::<Services>().stripe_key;  // panics if it was never set
+let services = laravel::config().get::<Services>().cloned();          // an Option
 ```
 
 To change one setting of a section, such as a package's, rather than replacing it, use `section_mut` in a config file. The section must implement `Clone`:

@@ -75,9 +75,8 @@ A handler asks for what it needs through its arguments, which are extractors. La
 
 | Argument | What it is |
 | --- | --- |
-| `Request` | The [request](requests.md), with its input. It reads the body, so it must be the last argument. |
+| `Request` | The [request](requests.md), with its input and its [session](session.md). It reads the body, so it must be the last argument. |
 | `Inject<T>` | A [service](container.md) from the container. |
-| `Session` | The [session](session.md). |
 | `Section<T>` | A [config section](configuration.md#your-own-config-sections) of your own. |
 | `Inertia` | [Inertia](inertia.md), to render pages. |
 | `Path<T>` | The [route parameters](routing.md#route-parameters). |

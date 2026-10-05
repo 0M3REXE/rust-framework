@@ -5,15 +5,14 @@
 
 use std::path::Path;
 
-use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::File;
 use laravel::inertia::{self, Inertia, props};
 use laravel::routing::Router;
-use laravel::session::Session;
 use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Request};
 
 mod support;
 
@@ -52,8 +51,9 @@ fn app(root: &Path) -> Application {
                     "/page",
                     |inertia: Inertia| async move { inertia.render("Home", props! {}) },
                 );
-                route.get("/remember", |session: Session| async move {
-                    session.put("name", "Taylor");
+                route.get("/remember", |request: Request| async move {
+                    request.session()?.put("name", "Taylor");
+                    Ok::<_, laravel::Error>(())
                 });
             });
         })

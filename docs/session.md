@@ -34,19 +34,21 @@ Sessions last for `SESSION_LIFETIME` minutes of inactivity, 120 by default. Sett
 <a name="interacting-with-the-session"></a>
 ## Interacting With the Session
 
-To use the session, take a `Session` argument in your handler:
+Like PHP Laravel's `$request->session()`, the session is reached through the request, in handlers and middleware alike:
 
 ```rust
-use laravel::session::Session;
+use laravel::Request;
 
-pub async fn show(session: Session) -> String {
-    let name: Option<String> = session.get("name");
+pub async fn show(request: Request) -> laravel::Result<String> {
+    let name: Option<String> = request.session()?.get("name");
 
-    format!("Hello, {}", name.as_deref().unwrap_or("stranger"))
+    Ok(format!("Hello, {}", name.as_deref().unwrap_or("stranger")))
 }
 ```
 
-Changes you make to the session are saved when the response is sent. Middleware read the session from the request, with `request.extension::<Session>()`.
+Only routes in the `web` group have a session, started by its `StartSession` middleware, so `session()` returns a `Result`: elsewhere, such as on an `api` route, or in a global middleware, which runs before the `web` group's, it fails with a server error saying so. To check for a session instead, use `request.session().is_ok()`.
+
+Changes you make to the session are saved when the response is sent.
 
 <a name="retrieving-data"></a>
 ### Retrieving Data

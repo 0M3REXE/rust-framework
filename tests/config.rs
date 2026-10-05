@@ -1,8 +1,10 @@
 //! Reading the application's configuration from the environment.
 
-use laravel::Application;
 use laravel::config::Env;
 use laravel::foundation::{ApplicationBuilder, StartupError};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Config};
 
 struct Billing {
     currency: String,
@@ -41,6 +43,32 @@ fn config_files_read_the_environment() {
     let app = billing_app(Env::from_iter([("BILLING_CURRENCY", "eur")]));
 
     assert_eq!(app.config().section::<Billing>().currency, "eur");
+}
+
+#[tokio::test]
+async fn the_configuration_is_read_from_anywhere_in_the_application() {
+    fn currency() -> String {
+        laravel::config().section::<Billing>().currency.clone()
+    }
+
+    let app = billing(Env::from_iter([("APP_NAME", "Billing"), ("BILLING_CURRENCY", "eur")]))
+        .with_routing(|routing, _: &Config| {
+            routing.routes(|route: &mut Router| {
+                route.get("/", || async {
+                    format!("{} in {}", laravel::config().app.name, currency())
+                });
+            });
+        })
+        .create();
+
+    app.get("/").await.assert_see("Billing in eur");
+    assert_eq!(app.scope(async { currency() }).await, "eur");
+}
+
+#[test]
+#[should_panic(expected = "`laravel::config()` can only be used inside the application")]
+fn the_configuration_isnt_there_outside_the_application() {
+    let _ = laravel::config();
 }
 
 #[test]

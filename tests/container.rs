@@ -234,7 +234,10 @@ async fn singletons_are_built_once() {
 async fn the_application_gives_out_the_services_its_handlers_get() {
     let builds = Arc::new(AtomicUsize::new(0));
     let app = app(|providers| {
-        providers.add(Counted(Arc::clone(&builds))).add(DatabaseProvider).add(AppProvider);
+        providers
+            .add(Counted(Arc::clone(&builds)))
+            .add(DatabaseProvider)
+            .add(AppProvider);
     });
 
     // The first call boots, so providers' `boot` has run.

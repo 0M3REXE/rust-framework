@@ -258,7 +258,7 @@ See [HTTP Tests](testing.md).
 | `bootstrap/providers.php` | `with_providers` in `src/app.rs` |
 | `AppServiceProvider` | `with_services` and `booted` in `src/app.rs` |
 | `config/*.php` | `.env`, and `src/config/*.rs` when you need code: functions returning typed sections |
-| `config('app.name')` | `request.config().app.name` |
+| `config('app.name')` | `laravel::config().app.name` |
 | `env('KEY', $default)` | `env.get("KEY").unwrap_or(default)`, in a config file |
 | `App\` namespace | the `app` crate |
 | `base_path()`, `storage_path(..)` | `config.app.base_path`, `config.app.storage_path(..)` |
@@ -322,7 +322,7 @@ See [HTTP Tests](testing.md).
 | `->withExceptions(...)` | `.with_exceptions(..)` |
 | `$exceptions->render(fn (CardDeclined $e, Request $request) => ...)` | `exceptions.render(\|error: &CardDeclined, request, status\| ..)` |
 | `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))` | Nothing: `api` routes always expect JSON |
-| `session()->flash(...)` | `session.flash(..)`, with a `Session` argument |
+| `$request->session()->flash(...)`, `session()->flash(...)` | `request.session()?.flash(..)` |
 | `Cookie::queue(...)` | `laravel::cookies().queue(..)` |
 | `Crypt::encryptString(...)` | `laravel::crypt::encrypt_string(..)` |
 | `once(fn () => ...)` | `laravel::once(\|\| async { .. }).await` |

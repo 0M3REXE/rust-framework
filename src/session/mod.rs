@@ -1,17 +1,17 @@
 //! Sessions, like PHP Laravel's.
 //!
 //! The `web` middleware group starts a session for every request with
-//! [`StartSession`]. Take a [`Session`] as a handler argument to use it:
+//! [`StartSession`]. Reach it through the request:
 //!
 //! ```no_run
-//! use laravel::Redirect;
-//! use laravel::session::Session;
+//! use laravel::{Redirect, Request};
 //!
-//! async fn store(session: Session) -> Redirect {
+//! async fn store(request: Request) -> laravel::Result<Redirect> {
+//!     let session = request.session()?;
 //!     session.put("theme", "dark");
 //!     session.flash("status", "Saved!");
 //!
-//!     Redirect::back()
+//!     Ok(Redirect::back())
 //! }
 //! ```
 //!
@@ -24,9 +24,7 @@ mod store;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use cookie::{Cookie, CookieBuilder};
-use http::request::Parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -34,7 +32,7 @@ use serde_json::{Map, Value};
 pub use self::middleware::StartSession;
 pub use self::store::{ArrayStore, FileStore, SessionStore};
 use crate::config::session::Session as SessionConfig;
-use crate::error::{Error, Result, abort_with};
+use crate::error::{Error, Result};
 
 /// Data a response asks to flash to the session, such as with
 /// [`Redirect::with`](crate::Redirect::with): flashed by `StartSession` on
@@ -315,29 +313,6 @@ impl fmt::Debug for Session {
         f.debug_struct("Session")
             .field("id", &self.id())
             .finish_non_exhaustive()
-    }
-}
-
-/// The request's session, started by [`StartSession`].
-impl<S: Send + Sync> FromRequestParts<S> for Session {
-    type Rejection = Error;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> std::result::Result<Self, Self::Rejection> {
-        parts.extensions.get::<Session>().cloned().ok_or_else(|| {
-            abort_with(
-                500,
-                "There's no session: only routes in the `web` group have one, started by StartSession",
-            )
-        })
-    }
-}
-
-/// The request's session, if it has one.
-impl<S: Send + Sync> OptionalFromRequestParts<S> for Session {
-    type Rejection = std::convert::Infallible;
-
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> std::result::Result<Option<Self>, Self::Rejection> {
-        Ok(parts.extensions.get::<Session>().cloned())
     }
 }
 

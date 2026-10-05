@@ -48,6 +48,27 @@ use self::section::Sections;
 pub use self::server::Server;
 pub use self::session::Session;
 
+/// The application's configuration, from anywhere in the application: PHP
+/// Laravel's `config()`, with fields for its keys, so a typo doesn't compile.
+///
+/// ```no_run
+/// let name = &laravel::config().app.name;
+/// let lifetime = laravel::config().session.lifetime;
+/// ```
+///
+/// Sections of the application's own are read with
+/// [`section`](Config::section): `laravel::config().section::<Services>()`.
+/// The configuration is shared, so getting it costs a reference count.
+///
+/// # Panics
+///
+/// Panics outside of the application: while it's being configured,
+/// providers read it as `app.config()`.
+#[track_caller]
+pub fn config() -> std::sync::Arc<Config> {
+    std::sync::Arc::clone(crate::context::Context::expect("laravel::config()").config())
+}
+
 /// The application's configuration, by section.
 #[derive(Debug, Clone, Default)]
 pub struct Config {
@@ -119,8 +140,8 @@ impl Config {
     /// ```
     /// # use laravel::config::Config;
     /// # struct Services { stripe_key: String }
-    /// # fn charge(request: laravel::Request) {
-    /// let key = &request.config().section::<Services>().stripe_key;
+    /// # fn charge() {
+    /// let key = &laravel::config().section::<Services>().stripe_key;
     /// # }
     /// ```
     ///

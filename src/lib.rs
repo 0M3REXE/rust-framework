@@ -68,7 +68,7 @@ pub use axum;
 pub use laravel_omega_macros::embed;
 
 pub use crate::clock::now;
-pub use crate::config::Config;
+pub use crate::config::{Config, config};
 pub use crate::container::service;
 pub use crate::context::{once, once_for};
 pub use crate::cookie::cookies;

@@ -4,11 +4,11 @@
 
 use std::path::Path;
 
-use laravel::Application;
 use laravel::config::Env;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{Html, View, data, view};
+use laravel::{Application, Request};
 
 mod support;
 
@@ -365,8 +365,8 @@ async fn templates_have_the_csrf_helpers() {
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.get("/form", |session: laravel::session::Session| async move {
-                    Ok::<_, laravel::Error>(format!("{}{}", session.token(), view("form", ()).render()?))
+                route.get("/form", |request: Request| async move {
+                    Ok::<_, laravel::Error>(format!("{}{}", request.session()?.token(), view("form", ()).render()?))
                 });
             });
             routing.routes(|route: &mut Router| {
@@ -638,9 +638,9 @@ async fn templates_read_the_session() {
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.get("/", |session: laravel::session::Session| async move {
-                    session.put("status", "Saved");
-                    view("status", ())
+                route.get("/", |request: Request| async move {
+                    request.session()?.put("status", "Saved");
+                    Ok::<_, laravel::Error>(view("status", ()))
                 });
             });
         })
