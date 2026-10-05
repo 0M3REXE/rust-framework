@@ -183,7 +183,8 @@ Commands:
   list           List the commands";
 
 /// The `.env` file's contents, or the example file's when there's no `.env`
-/// yet: a fresh checkout starts from it, as PHP Laravel's installer does.
+/// yet: a fresh checkout starts from it, as a new PHP Laravel project's
+/// Composer scripts copy it.
 ///
 /// Only a missing `.env` falls back. Any other failure, such as a file that
 /// isn't UTF-8, is an error: the example would be written over the real

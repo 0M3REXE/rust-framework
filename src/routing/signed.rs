@@ -2,8 +2,9 @@
 //! an unsubscribe link in an email, which work without a session.
 //!
 //! Signatures are PHP Laravel's: an HMAC-SHA256 of the URL, keyed with the raw
-//! `APP_KEY`, so links signed by a PHP Laravel application sharing the key
-//! validate here, and the other way around.
+//! `APP_KEY`, so absolute links signed by a PHP Laravel application sharing
+//! the key validate here, and the other way around. PHP Laravel's relative
+//! signatures (`absolute: false`) aren't supported.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -136,7 +137,7 @@ where
         .split_once('?')
         .map_or((path.as_str(), None), |(path, query)| (path, Some(query)));
 
-    let key = keys(&context.config().app).next().ok_or_else(|| {
+    let key = signing_key(&context.config().app).ok_or_else(|| {
         Error::msg(
             StatusCode::INTERNAL_SERVER_ERROR,
             "URLs can't be signed without an `APP_KEY`: run `cargo run -- key:generate`",
@@ -246,9 +247,15 @@ fn payload(root: &str, path: &str, query: Option<&str>) -> String {
     payload
 }
 
-/// The application's keys, current first, as PHP Laravel uses them: the raw
-/// strings, `base64:` and all. A missing or empty key signs nothing, where
-/// PHP Laravel would sign with an empty key that anyone can reproduce.
+/// The key URLs are signed with: the current one alone, as in PHP Laravel,
+/// since previous keys only check links signed before it was rotated. It's
+/// the raw string, `base64:` and all. A missing or empty key signs nothing,
+/// where PHP Laravel would sign with an empty key that anyone can reproduce.
+fn signing_key(app: &App) -> Option<&[u8]> {
+    app.key.as_deref().map(str::as_bytes).filter(|key| !key.is_empty())
+}
+
+/// The keys signatures are checked with: the current one, then previous ones.
 fn keys(app: &App) -> impl Iterator<Item = &[u8]> {
     app.key
         .iter()
@@ -395,6 +402,21 @@ mod tests {
             verify(&app, "http://localhost", uri.path(), uri.query(), &[], UNIX_EPOCH),
             Ok(())
         );
+    }
+
+    #[test]
+    fn only_the_current_key_signs() {
+        let retired = App {
+            previous_keys: vec![KEY.to_owned()],
+            ..App::default()
+        };
+        let rotated = App {
+            key: Some("base64:a-new-key".to_owned()),
+            ..retired.clone()
+        };
+
+        assert_eq!(signing_key(&retired), None);
+        assert_eq!(signing_key(&rotated), Some("base64:a-new-key".as_bytes()));
     }
 
     #[test]

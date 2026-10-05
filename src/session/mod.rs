@@ -569,6 +569,120 @@ mod tests {
     }
 
     #[test]
+    fn regenerating_changes_the_id_and_token() {
+        let session = session();
+        let (id, token) = (session.id(), session.token());
+        session.regenerate().unwrap();
+
+        assert_ne!(session.id(), id);
+        assert_ne!(session.token(), token);
+        assert_eq!(session.id().len(), ID_LENGTH);
+    }
+
+    #[test]
+    fn forgetting_and_flushing_remove_values() {
+        let session = session();
+        session.put("a", 1);
+        session.put("b", 2);
+        session.forget("a");
+
+        assert!(!session.has("a"));
+        assert!(session.has("b"));
+        assert_eq!(session.all().get("b"), Some(&Value::from(2)));
+
+        session.flush();
+        assert!(session.all().is_empty());
+    }
+
+    #[test]
+    fn exists_counts_null_values_and_has_doesnt() {
+        let session = session();
+        session.put("nothing", Value::Null);
+
+        assert!(session.exists("nothing"));
+        assert!(!session.has("nothing"));
+        assert!(!session.exists("missing"));
+    }
+
+    #[test]
+    fn now_data_is_there_for_this_request_only() {
+        let session = session();
+        session.now("status", "Saved");
+
+        assert_eq!(session.get::<String>("status").as_deref(), Some("Saved"));
+        assert!(!next_request(&session).has("status"));
+    }
+
+    #[test]
+    fn kept_flash_data_lasts_another_request() {
+        let session = session();
+        session.flash("status", "Saved");
+        session.flash("other", "Gone");
+        let next = next_request(&session);
+        next.keep(&["status"]);
+        let after = next_request(&next);
+
+        assert!(after.has("status"));
+        assert!(!after.has("other"));
+    }
+
+    #[test]
+    fn flashing_again_keeps_the_value_for_the_next_request() {
+        let session = session();
+        session.flash("status", "First");
+        let next = next_request(&session);
+        // Flashed again while it's old: it's new again, so it lasts.
+        next.flash("status", "Second");
+        let after = next_request(&next);
+
+        assert_eq!(after.get::<String>("status").as_deref(), Some("Second"));
+        assert_eq!(after.store().flash_keys("new"), Vec::<String>::new());
+        assert_eq!(after.store().flash_keys("old"), ["status"]);
+    }
+
+    #[test]
+    fn flash_keys_are_listed_once() {
+        let session = session();
+        session.flash("status", "One");
+        session.flash("status", "Two");
+
+        assert_eq!(session.store().flash_keys("new"), ["status"]);
+    }
+
+    #[test]
+    fn previous_urls_are_kept() {
+        let session = session();
+        assert_eq!(session.previous_url(), None);
+
+        session.set_previous_url("http://localhost/users");
+        assert_eq!(session.previous_url().as_deref(), Some("http://localhost/users"));
+    }
+
+    #[test]
+    fn session_cookies_last_the_lifetime_unless_they_expire_on_close() {
+        let mut config = SessionConfig::default();
+        let lasting = session_cookie(&config, false, "s", String::new()).build();
+        config.expire_on_close = true;
+        let closing = session_cookie(&config, false, "s", String::new()).build();
+
+        assert_eq!(lasting.max_age(), Some(cookie::time::Duration::minutes(120)));
+        assert_eq!(closing.max_age(), None);
+    }
+
+    #[test]
+    fn random_strings_use_letters_and_digits() {
+        let string = random_string(400).unwrap();
+
+        assert_eq!(string.len(), 400);
+        assert!(string.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        // Every one of the 62 characters is possible: a long string has
+        // both ends of the alphabet.
+        assert!(string.contains(|c: char| c.is_ascii_digit()));
+        assert!(string.contains(|c: char| c.is_ascii_uppercase()));
+        assert!(string.contains(|c: char| c.is_ascii_lowercase()));
+    }
+
+    #[test]
     fn invalidating_changes_the_id() {
         let session = session();
         let old = session.id();

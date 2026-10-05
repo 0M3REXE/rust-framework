@@ -29,25 +29,58 @@ use crate::view::{Html, View};
 /// }
 /// ```
 ///
+/// As in PHP Laravel, data sent without a name is an `update` event, and
+/// the stream ends with an `update` event of `</stream>`, which the
+/// `@laravel/stream` hooks listen for:
+///
+/// ```no_run
+/// use laravel::http::Json;
+/// use laravel::http::sse::EventStream;
+/// use laravel::stream::{self, StreamExt};
+///
+/// async fn progress() -> EventStream {
+///     // `update` events of `{"done":1}`, `{"done":2}` and `{"done":3}`.
+///     EventStream::new(stream::iter(1..=3).map(|done| Json(serde_json::json!({ "done": done }))))
+/// }
+/// ```
+///
 /// Views are rendered as their events are sent. One that fails to render is
 /// reported, like any failure, and skipped: by then the response has begun,
-/// so it can't become an error page. A comment is sent every 15 seconds on a
-/// quiet stream, so proxies don't close it, and the stream ends when the
-/// server begins to stop, so it doesn't hold up a deploy; browsers reconnect
-/// by themselves.
+/// so it can't become an error page. (PHP Laravel ends the stream instead.)
+/// A comment is sent every 15 seconds on a quiet stream, so proxies don't
+/// close it, and the stream ends when the server begins to stop, so it
+/// doesn't hold up a deploy. It ends without its end event then, so browsers
+/// reconnect, to the new server.
 #[must_use = "an event stream does nothing unless it's returned as a response"]
 pub struct EventStream {
     events: BoxStream<'static, Event>,
     keep_alive: Duration,
+    end: Option<Event>,
 }
 
 impl EventStream {
-    /// Send the stream's events.
-    pub fn new(events: impl Stream<Item = Event> + Send + 'static) -> Self {
+    /// Send the stream's events: [`Event`]s, or data for `update` events.
+    pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
+    where
+        E: Into<Event> + 'static,
+    {
         Self {
-            events: events.boxed(),
+            events: events.map(Into::into).boxed(),
             keep_alive: Duration::from_secs(15),
+            end: Some(Event::from("</stream>")),
         }
+    }
+
+    /// End the stream with this event, rather than an `update` of `</stream>`.
+    pub fn end_with(mut self, event: impl Into<Event>) -> Self {
+        self.end = Some(event.into());
+        self
+    }
+
+    /// End the stream without an end event.
+    pub fn without_end_event(mut self) -> Self {
+        self.end = None;
+        self
     }
 
     /// Send a comment this often on a quiet stream, so proxies don't close
@@ -72,6 +105,7 @@ impl IntoResponse for EventStream {
         let context = Context::current();
         let events = self
             .events
+            .chain(futures_util::stream::iter(self.end))
             .filter_map(|event| std::future::ready(event.into_sse()))
             .map(Ok::<_, Infallible>);
         let events = match context.as_ref() {
@@ -111,7 +145,9 @@ impl Event {
         }
     }
 
-    /// An event without a name, which browsers call `message`.
+    /// An event without a name, which browsers call `message`. Data sent
+    /// as it is, rather than as an `Event`, is an `update` event instead,
+    /// as in PHP Laravel.
     pub fn message(data: impl Into<EventData>) -> Self {
         Self {
             name: None,
@@ -155,6 +191,7 @@ impl Event {
             Data::Text(text) => text,
             Data::Html(html) => html.into_string(),
             Data::View(view) => view.render()?.into_string(),
+            Data::Json(json) => json.map_err(|error| Error::msg(500, error))?,
         };
         // Browsers drop an event without data, so an empty one is sent as a
         // single line break, which still triggers the page's listeners.
@@ -174,7 +211,16 @@ impl Event {
     }
 }
 
-/// An event's data: text, `Html`, or a view, rendered as the event is sent.
+/// Data on its own is an `update` event, PHP Laravel's name for events
+/// without one.
+impl<D: Into<EventData>> From<D> for Event {
+    fn from(data: D) -> Self {
+        Self::new("update", data)
+    }
+}
+
+/// An event's data: text, `Html`, a view, rendered as the event is sent, or
+/// JSON, with [`Json`](crate::http::Json).
 #[derive(Debug, Clone)]
 pub struct EventData(Data);
 
@@ -183,6 +229,17 @@ enum Data {
     Text(String),
     Html(Html),
     View(Box<View>),
+    /// The JSON, or why the value couldn't be serialized, reported when
+    /// the event is sent.
+    Json(Result<String, String>),
+}
+
+impl<T: serde::Serialize> From<axum::Json<T>> for EventData {
+    fn from(axum::Json(value): axum::Json<T>) -> Self {
+        Self(Data::Json(serde_json::to_string(&value).map_err(|error| {
+            format!("an event's JSON can't be serialized: {error}")
+        })))
+    }
 }
 
 impl From<String> for EventData {

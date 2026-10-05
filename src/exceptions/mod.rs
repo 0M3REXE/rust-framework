@@ -272,8 +272,9 @@ impl ExceptionHandler {
 
     /// Report a failure: log it, and pass it to the reporters. Errors with
     /// a client status, like a `404` or invalid input, are expected
-    /// outcomes rather than failures, so they aren't reported, as PHP Laravel
-    /// doesn't report its HTTP and validation exceptions.
+    /// outcomes rather than failures, so they aren't reported. PHP Laravel
+    /// decides by type instead: it never reports its HTTP exceptions, even
+    /// `abort(500)`, and reports other exceptions whatever their status.
     fn report_with(&self, error: &Error, status: StatusCode) -> bool {
         if status.is_client_error() || self.exceptions.ignored.iter().any(|ignored| ignored(error)) {
             return false;

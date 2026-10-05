@@ -68,15 +68,18 @@ impl Env {
     /// let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
     /// ```
     ///
-    /// Booleans also accept `1`, `on` and `yes`, and `0`, `off` and `no`.
-    /// A value that isn't valid for the type is `None` too, and recorded
-    /// for [`Env::validate`].
+    /// As in PHP Laravel, `null` and `empty` (or `(null)` and `(empty)`)
+    /// are as good as no value, so `SESSION_DOMAIN=null` is no domain.
+    ///
+    /// Booleans accept `true` and `false` in any case, `1`, `on` and `yes`,
+    /// and `0`, `off` and `no`. A value that isn't valid for the type is
+    /// `None` too, and recorded for [`Env::validate`].
     pub fn get<T>(&self, key: &str) -> Option<T>
     where
         T: FromStr,
         T::Err: fmt::Display,
     {
-        let value = self.vars.get(key).filter(|value| !value.is_empty())?;
+        let value = self.vars.get(key).filter(|value| !is_blank(value))?;
 
         match parse(value) {
             Ok(parsed) => Some(parsed),
@@ -170,10 +173,19 @@ fn parse<T: FromStr>(value: &str) -> Result<T, T::Err> {
 
 fn boolean(value: &str) -> Option<&'static str> {
     match value.to_ascii_lowercase().as_str() {
-        "1" | "on" | "yes" | "(true)" => Some("true"),
-        "0" | "off" | "no" | "(false)" => Some("false"),
+        "true" | "1" | "on" | "yes" | "(true)" => Some("true"),
+        "false" | "0" | "off" | "no" | "(false)" => Some("false"),
         _ => None,
     }
+}
+
+/// Whether a value is as good as none: empty, or one of the words PHP
+/// Laravel's `env()` reads as null or an empty string.
+fn is_blank(value: &str) -> bool {
+    value.is_empty()
+        || ["null", "(null)", "empty", "(empty)"]
+            .iter()
+            .any(|word| value.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
@@ -191,6 +203,30 @@ mod tests {
     #[case::no("no", false)]
     fn booleans_accept_common_words(#[case] value: &str, #[case] expected: bool) {
         assert_eq!(Env::from_iter([("FLAG", value)]).get("FLAG"), Some(expected));
+    }
+
+    #[rstest]
+    #[case::upper("TRUE", true)]
+    #[case::title("False", false)]
+    #[case::parenthesized("(true)", true)]
+    fn booleans_ignore_case(#[case] value: &str, #[case] expected: bool) {
+        let env = Env::from_iter([("FLAG", value)]);
+
+        assert_eq!(env.get("FLAG"), Some(expected));
+        assert!(env.validate().is_ok());
+    }
+
+    #[rstest]
+    #[case("null")]
+    #[case("(null)")]
+    #[case("NULL")]
+    #[case("empty")]
+    #[case("(empty)")]
+    fn null_and_empty_are_no_value(#[case] value: &str) {
+        assert_eq!(
+            Env::from_iter([("SESSION_DOMAIN", value)]).get::<String>("SESSION_DOMAIN"),
+            None
+        );
     }
 
     #[test]

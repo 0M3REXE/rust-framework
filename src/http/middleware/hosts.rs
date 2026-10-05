@@ -140,6 +140,27 @@ mod tests {
     }
 
     #[test]
+    fn listed_hosts_replace_the_app_urls() {
+        let trust = TrustHosts::only(["Shop.test", "*.example.com"]);
+
+        assert!(trust.trusts("shop.test", "https://app.test"));
+        assert!(trust.trusts("api.example.com", "https://app.test"));
+        assert!(!trust.trusts("example.com", "https://app.test"));
+        assert!(!trust.trusts("app.test", "https://app.test"));
+        assert!(TrustHosts::only(["*"]).trusts("anything.test", "https://app.test"));
+    }
+
+    #[rstest]
+    #[case::subdomain("api.example.com", true)]
+    #[case::nested("a.b.example.com", true)]
+    #[case::bare_dot(".example.com", false)]
+    #[case::suffix_only("evilexample.com", false)]
+    #[case::itself("example.com", false)]
+    fn wildcards_match_subdomains_only(#[case] host: &str, #[case] trusted: bool) {
+        assert_eq!(matches("*.example.com", host), trusted);
+    }
+
+    #[test]
     fn the_app_url_trusts_its_host_and_subdomains() {
         let trust = TrustHosts::new();
 

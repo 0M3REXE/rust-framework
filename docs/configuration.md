@@ -41,7 +41,7 @@ let driver = env.get("SESSION_DRIVER").unwrap_or(Driver::File);
 let domain: Option<String> = env.get("SESSION_DOMAIN");
 ```
 
-Any type that implements `FromStr` can be read. Booleans are a little more forgiving than Rust's own parsing: besides `true` and `false`, they accept `1` and `0`, `on` and `off`, and `yes` and `no`.
+Any type that implements `FromStr` can be read. Booleans are a little more forgiving than Rust's own parsing: besides `true` and `false`, in any case, they accept `1` and `0`, `on` and `off`, and `yes` and `no`. As in PHP Laravel, `null` and `empty` mean no value, so the `SESSION_DOMAIN=null` you may know from PHP Laravel's `.env` is the same as leaving it out.
 
 <a name="invalid-values"></a>
 ### Invalid Values
@@ -78,7 +78,7 @@ if matches!(config.app.env, Environment::Local | Environment::Staging) {
 <a name="config-files"></a>
 ## Config Files
 
-Each section's `from_env` method reads its environment variables over PHP Laravel's defaults, so most applications don't need to configure much. When you do want to change something, write a config file: a function that takes the environment and returns the section.
+Each section's `from_env` method reads its environment variables over defaults close to PHP Laravel's (where they differ is [listed here](coming-from-laravel.md#behavior-that-differs)), so most applications don't need to configure much. When you do want to change something, write a config file: a function that takes the environment and returns the section.
 
 For example, to keep sessions in files unless `SESSION_DRIVER` says otherwise, rather than in cookies:
 

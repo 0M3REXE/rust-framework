@@ -9,11 +9,13 @@ use laravel::Application;
 use laravel::axum::response::sse::{self, Sse};
 use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::sse::{Event, EventStream};
+use laravel::http::Json;
+use laravel::http::sse::{Event, EventData, EventStream};
 use laravel::routing::Router;
 use laravel::stream::{self, StreamExt};
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{Html, data, view};
+use serde_json::json;
 
 mod support;
 
@@ -56,6 +58,18 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> WithDir {
                         Event::new("fine", "still streaming"),
                     ]))
                 });
+                route.get("/updates", || async {
+                    EventStream::new(stream::iter([
+                        EventData::from("Writing docs"),
+                        EventData::from(Json(json!({ "progress": 0.5 }))),
+                    ]))
+                });
+                route.get("/ends-with", || async {
+                    EventStream::new(stream::iter(["only"])).end_with(Event::new("finished", "bye"))
+                });
+                route.get("/endless", || async {
+                    EventStream::new(stream::iter(["only"])).without_end_event()
+                });
                 // Axum's own `Sse`, read after the handler has returned.
                 route.get("/axum", || async {
                     let events = stream::iter(["Write docs", "Ship it"]).map(|task| {
@@ -94,8 +108,32 @@ async fn event_streams_send_named_events_with_rendered_views() {
             "data: hello\n\n",
             // Browsers drop events without data.
             "event: done\ndata: \ndata: \n\n",
+            "event: update\ndata: </stream>\n\n",
         )
     );
+}
+
+#[tokio::test]
+async fn data_without_a_name_is_an_update_as_in_php_laravel() {
+    assert_eq!(
+        app(Arc::default()).get("/updates").await.text(),
+        concat!(
+            "event: update\ndata: Writing docs\n\n",
+            "event: update\ndata: {\"progress\":0.5}\n\n",
+            "event: update\ndata: </stream>\n\n",
+        )
+    );
+}
+
+#[tokio::test]
+async fn streams_end_with_the_event_they_say() {
+    let app = app(Arc::default());
+
+    assert_eq!(
+        app.get("/ends-with").await.text(),
+        "event: update\ndata: only\n\nevent: finished\ndata: bye\n\n"
+    );
+    assert_eq!(app.get("/endless").await.text(), "event: update\ndata: only\n\n");
 }
 
 #[tokio::test]
@@ -103,7 +141,10 @@ async fn events_that_cant_be_sent_are_reported_and_skipped() {
     let reported = Arc::default();
     let response = app(Arc::clone(&reported)).get("/failures").await;
 
-    assert_eq!(response.text(), "event: fine\ndata: still streaming\n\n");
+    assert_eq!(
+        response.text(),
+        "event: fine\ndata: still streaming\n\nevent: update\ndata: </stream>\n\n"
+    );
     let reported = reported.lock().unwrap();
     assert_eq!(reported.len(), 2, "{reported:?}");
     assert!(reported[0].contains("`missing`"), "{reported:?}");

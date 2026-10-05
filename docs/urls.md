@@ -89,6 +89,8 @@ The `url` helper generates an absolute URL for any path in your application:
 let url = laravel::url("/about");     // "http://example.com/about"
 ```
 
+As with PHP Laravel's `url()`, trailing slashes are trimmed, so `url("/")` is `http://example.com`, and a URL is returned as it is, such as `https://laravel.com` or `mailto:taylor@laravel.com`, so you may pass along whatever you were given.
+
 <a name="packages-assets"></a>
 ### Packages' Assets
 
@@ -122,7 +124,7 @@ let url = laravel::temporary_signed_route(invoices::download, Duration::from_sec
 Signatures are made with your application's `APP_KEY`, so generating one fails if you don't have a key. Since the signature and expiration are carried in the `signature` and `expires` query parameters, those names can't be used for your own parameters.
 
 > [!NOTE]
-> Laravel Omega signs URLs exactly as PHP Laravel does. A Laravel Omega application and a PHP Laravel application sharing an `APP_KEY` accept each other's signed URLs, which is handy while moving an application from one to the other.
+> Laravel Omega computes signatures as PHP Laravel does, so a Laravel Omega application and a PHP Laravel application sharing an `APP_KEY` accept each other's absolute signed URLs, which is handy while moving an application from one to the other. The URLs themselves may differ in their query's order and encoding, and PHP Laravel's relative signed URLs aren't supported.
 
 <a name="validating-signed-route-requests"></a>
 ### Validating Signed Route Requests

@@ -180,3 +180,35 @@ async fn request_helpers_need_a_request() {
 fn helpers_need_the_application() {
     laravel::url("/");
 }
+
+#[tokio::test]
+async fn urls_pass_through_and_lose_trailing_slashes() {
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_URL", "https://example.com")]))
+        .create();
+
+    let urls = app
+        .scope(async {
+            [
+                laravel::url("/"),
+                laravel::url("/users/"),
+                laravel::url("users?page=2"),
+                laravel::url("https://laravel.com/docs"),
+                laravel::url("mailto:taylor@laravel.com"),
+                laravel::url("#top"),
+            ]
+        })
+        .await;
+
+    assert_eq!(
+        urls,
+        [
+            "https://example.com",
+            "https://example.com/users",
+            "https://example.com/users?page=2",
+            "https://laravel.com/docs",
+            "mailto:taylor@laravel.com",
+            "#top",
+        ]
+    );
+}

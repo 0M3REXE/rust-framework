@@ -67,6 +67,7 @@ async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc
 
 async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Kernel>) -> Response {
     kernel.proxies.apply(&mut request);
+    trim_trailing_slashes(&mut request, &kernel.app.config).await;
     request.extensions_mut().insert(Arc::clone(&kernel.app.config));
     request.extensions_mut().insert(kernel.app.encrypter.clone());
 
@@ -103,7 +104,9 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     // Health checks are answered here, before any middleware: a load
     // balancer probes by IP address, which `TrustHosts` would turn away.
-    let is_health_check = method == Method::GET && kernel.health.as_deref() == Some(path.as_str());
+    // `HEAD` too, as PHP Laravel's route answers it, since some probes use it.
+    let is_health_check =
+        (method == Method::GET || method == Method::HEAD) && kernel.health.as_deref() == Some(path.as_str());
 
     let mut response = if is_health_check {
         health(&kernel.app).instrument(span.clone()).await
@@ -156,6 +159,42 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     }
 
     response.map(|body| InContext::wrap(body, context, span.clone()))
+}
+
+/// Route `/users/` as `/users`, as PHP Laravel does, and everything after
+/// routing sees the path without the slash. A directory in `public/` keeps
+/// its slash: the file server sends `/docs` to `/docs/`, to serve its
+/// `index.html`, so trimming it would go round in circles.
+async fn trim_trailing_slashes(request: &mut axum::extract::Request, config: &crate::config::Config) {
+    let path = request.uri().path();
+    if path.len() <= 1 || !path.ends_with('/') {
+        return;
+    }
+
+    let trimmed = path.trim_end_matches('/');
+    let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
+
+    let decoded = percent_encoding::percent_decode_str(path).decode_utf8_lossy();
+    let in_public = config.app.public_path(decoded.trim_start_matches('/'));
+    if !decoded.contains("..")
+        && tokio::fs::metadata(&in_public)
+            .await
+            .is_ok_and(|metadata| metadata.is_dir())
+    {
+        return;
+    }
+
+    let path_and_query = match request.uri().query() {
+        Some(query) => format!("{trimmed}?{query}"),
+        None => trimmed.to_owned(),
+    };
+    let mut parts = request.uri().clone().into_parts();
+    if let Ok(path_and_query) = path_and_query.parse() {
+        parts.path_and_query = Some(path_and_query);
+        if let Ok(uri) = http::Uri::from_parts(parts) {
+            *request.uri_mut() = uri;
+        }
+    }
 }
 
 /// A health check's answer: up once the application has booted, as

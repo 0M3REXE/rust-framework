@@ -87,7 +87,7 @@ Laravel Omega's [error handler](errors.md) uses `expects_json` to decide whether
 <a name="retrieving-input"></a>
 ### Retrieving Input
 
-You may access all of the user's input, from the query string merged with a JSON or form body, without worrying about which HTTP verb or content type was used:
+You may access all of the user's input, from the query string merged with a JSON or URL-encoded form body, without worrying about which HTTP verb was used. Multipart bodies, which carry file uploads, aren't read yet:
 
 ```rust
 let all = request.all();                   // &Map<String, Value>

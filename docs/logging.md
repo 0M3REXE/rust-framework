@@ -40,7 +40,7 @@ Logging is configured by the `logging` section of your [configuration](configura
 <a name="log-levels"></a>
 ### Log Levels
 
-The level decides which messages are written: `trace`, `debug`, `info`, `warn` or `error`, or `off`. Messages at the given level and above are written, so `info` writes `info`, `warn` and `error` messages.
+The level decides which messages are written: `trace`, `debug`, `info`, `warn` or `error`, or `off`. Messages at the given level and above are written, so `info` writes `info`, `warn` and `error` messages. PHP Laravel's levels work too, as the closest of these: `notice` is `info`, `warning` is `warn`, and `critical`, `alert` and `emergency` are `error`.
 
 You may also give each module a level of its own, with `tracing`'s filter syntax. This is handy for turning up the detail on your own code, while keeping a chatty dependency quiet:
 
@@ -202,7 +202,7 @@ Application::configure()
     })
 ```
 
-That's all it takes to send your application's failures to Sentry: the [error handler](errors.md) logs every failure at the `error` level, with its causes and the request's context, so they arrive along with any errors you log yourself. Like PHP Laravel's log stack, your files keep everything, while only errors reach your error tracker. To send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors).
+That's all it takes to send your application's failures to Sentry: the [error handler](errors.md) logs every failure at the `error` level, with its causes and the request's context, so they arrive along with any errors you log yourself. Your log files keep what their channel's level allows, while only errors reach your error tracker. To send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors).
 
 <a name="from-packages"></a>
 ### From Packages

@@ -113,8 +113,13 @@ mod tests {
             .with_routing(|routing, _| {
                 routing.api(|route: &mut Router| {
                     route.get("/lazy", || async { Body::new(Lazy(false)) });
+                    route.get("/empty", || async { http::StatusCode::NO_CONTENT });
                     route.get("/slow", || async {
                         tokio::time::sleep(Duration::from_secs(60)).await;
+                        "finished"
+                    });
+                    route.get("/pause", || async {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
                         "finished"
                     });
                     route.get("/slow-body", || async {
@@ -126,8 +131,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn bodies_keep_their_length_and_end() {
+        let router = app().into_router();
+        let request = |uri: &str| {
+            http::Request::get(uri)
+                .header("host", "localhost")
+                .body(Body::empty())
+                .unwrap()
+        };
+
+        let lazy = tower::ServiceExt::oneshot(router.clone(), request("/api/lazy"))
+            .await
+            .unwrap();
+        assert_eq!(lazy.body().size_hint().exact(), Some(3));
+        assert!(!lazy.body().is_end_stream());
+
+        let empty = tower::ServiceExt::oneshot(router, request("/api/empty")).await.unwrap();
+        assert!(empty.body().is_end_stream());
+    }
+
+    #[tokio::test]
     async fn bodies_of_known_length_are_read_in_the_context() {
         app().get("/api/lazy").await.assert_ok().assert_see("ctx");
+    }
+
+    #[tokio::test]
+    async fn requests_running_when_the_server_begins_to_stop_finish() {
+        let app = app();
+
+        let stop = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            app.begin_shutdown();
+        };
+        let (response, ()) = tokio::join!(app.get("/api/pause").send(), stop);
+
+        response.assert_ok().assert_see("finished");
     }
 
     #[tokio::test]

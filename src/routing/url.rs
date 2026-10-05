@@ -51,6 +51,10 @@ where
 /// The absolute URL of a path: `url("/about")` is `http://localhost/about`.
 /// Outside of a request, it starts with `APP_URL`.
 ///
+/// As with PHP Laravel's `url()`, a URL is returned as it is, such as
+/// `https://laravel.com` or `mailto:taylor@laravel.com`, and trailing
+/// slashes are trimmed: `url("/")` is `http://localhost`.
+///
 /// # Panics
 ///
 /// Panics outside of the application: see [`Context`](crate::context::Context).
@@ -58,7 +62,38 @@ where
 pub fn url(path: &str) -> String {
     let context = Context::expect("laravel::url()");
 
-    format!("{}/{}", context.root(), path.trim_start_matches('/'))
+    if is_url(path) {
+        return path.to_owned();
+    }
+
+    let (path, query) = match path.split_once('?') {
+        Some((path, query)) => (path, Some(query)),
+        None => (path, None),
+    };
+    let path = path.trim_matches('/');
+    let mut url = context.root().to_owned();
+    if !path.is_empty() {
+        url.push('/');
+        url.push_str(path);
+    }
+    if let Some(query) = query {
+        url.push('?');
+        url.push_str(query);
+    }
+    url
+}
+
+/// Whether a path is a URL already, as PHP Laravel's `isValidUrl` decides.
+fn is_url(path: &str) -> bool {
+    ["#", "//", "http://", "https://", "mailto:", "tel:", "sms:"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+        || path.split_once("://").is_some_and(|(scheme, _)| {
+            !scheme.is_empty()
+                && scheme
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+        })
 }
 
 /// The URL of a package's asset, registered with

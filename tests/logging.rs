@@ -206,7 +206,7 @@ async fn fallback_requests_are_logged_as_the_fallback() {
         .await
         .assert_ok();
 
-    assert_eq!(lines.find("GET /anywhere 200")["span"]["route"], "{fallback}");
+    assert_eq!(lines.find("GET /anywhere 200")["span"]["route"], "/{fallback}");
 }
 
 #[tokio::test]

@@ -1,4 +1,5 @@
-//! Validating signed URLs: PHP Laravel's `ValidateSignature`, the `signed` middleware.
+//! Validating signed URLs: PHP Laravel's `ValidateSignature`, the `signed`
+//! middleware, for absolute signatures (there's no `signed:relative`).
 
 use super::{Middleware, Next};
 use crate::error::{Error, Result};

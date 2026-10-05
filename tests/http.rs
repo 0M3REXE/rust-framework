@@ -1,13 +1,13 @@
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::Path;
 use laravel::config::session::Driver;
 use laravel::config::{Env, Section};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::exceptions::Exceptions;
 use laravel::foundation::StartupError;
 use laravel::http::{IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Response, StatusCode};
+use laravel::routing::Path;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::{Application, OrAbort, Redirect, Request};
@@ -180,6 +180,8 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.get("/payment", payment);
                     route.get("/panic", panics);
                     route.redirect("/old", "/");
+                    route.permanent_redirect("/posts/{post}/comments/{comment}", "/articles/{post}/notes/{comment}");
+                    route.redirect("/docs/{*page}", "/manual/{*page}");
                     route.get("/unrouted", || async { laravel::route(unrouted, ()) });
                     route.get("/redirect-unrouted", || async { Redirect::route(unrouted, ()) });
                     route.get("/ambiguous", || async { laravel::route(home, ()) });
@@ -223,6 +225,55 @@ async fn passes_route_parameters_to_handlers() {
     let app = app(false, &Trace::default());
 
     app.get("/users/1").await.assert_ok().assert_see("User Taylor");
+}
+
+#[tokio::test]
+async fn parameters_that_dont_parse_are_not_found() {
+    let app = app(false, &Trace::default());
+
+    app.get("/users/taylor").await.assert_not_found();
+    app.get("/users/taylor")
+        .header("accept", "application/json")
+        .await
+        .assert_not_found()
+        .assert_json(serde_json::json!({ "message": "Not Found" }));
+}
+
+#[tokio::test]
+async fn redirect_routes_fill_in_their_parameters() {
+    let app = app(false, &Trace::default());
+
+    app.get("/posts/a%20b/comments/7")
+        .await
+        .assert_status(301)
+        .assert_header("location", "/articles/a%20b/notes/7");
+    app.get("/docs/getting-started/install")
+        .await
+        .assert_redirect_to("/manual/getting-started/install");
+}
+
+#[tokio::test]
+async fn options_requests_are_answered_with_the_routes_methods() {
+    let app = app(false, &Trace::default());
+
+    let allow = |response: &laravel::testing::TestResponse| {
+        let mut methods: Vec<String> = response
+            .header("allow")
+            .unwrap_or_default()
+            .split(',')
+            .map(|method| method.trim().to_owned())
+            .collect();
+        methods.sort();
+        methods
+    };
+
+    let options = app.request(laravel::http::Method::OPTIONS, "/users/1").await;
+    options.assert_ok();
+    assert_eq!(allow(&options), ["GET", "HEAD"]);
+
+    let wrong = app.delete("/users/1").await;
+    wrong.assert_status(405);
+    assert_eq!(allow(&wrong), ["GET", "HEAD"]);
 }
 
 #[tokio::test]

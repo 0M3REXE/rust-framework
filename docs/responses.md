@@ -118,7 +118,7 @@ session.flash("status", "Profile updated!");
 Ok(Redirect::back())
 ```
 
-`back` uses the request's `Referer` header, and redirects to your application's home page when there isn't one.
+`back` uses the request's `Referer` header. Without one, it uses the last page the user's [session](session.md) saw, as PHP Laravel does, and otherwise your application's home page.
 
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting With Flashed Session Data
@@ -228,10 +228,16 @@ pub async fn notifications(notifications: Inject<Notifications>) -> EventStream 
 }
 ```
 
-An event has a name, which the page listens for, and data: text, `Html`, or a view, rendered as the event is sent:
+An event has a name, which the page listens for, and data: text, `Html`, a view, rendered as the event is sent, or JSON, with `Json`:
 
 ```rust
 Event::new("task-added", view("tasks.index", data! { task }).fragment("row"))
+```
+
+As in PHP Laravel, data sent on its own, rather than as an `Event`, is an `update` event, which is what the `useEventStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` listens for:
+
+```rust
+EventStream::new(stream::iter(1..=3).map(|done| Json(json!({ "done": done }))))
 ```
 
 `Event::message(..)` makes an event without a name, which browsers call `message`. `id(..)` gives an event an ID, which a browser that reconnects sends back in the `Last-Event-ID` header, so the stream can resume after it.
@@ -240,7 +246,7 @@ By the time an event is sent, the response has begun, so a view that fails to re
 
 An event stream sends a comment every 15 seconds while it's quiet, so proxies don't close the connection (`keep_alive(..)` changes how often), and tells proxies such as nginx not to buffer it. It ends when the server [begins to stop](console.md#stopping-gracefully), rather than holding up the deploy, and browsers reconnect by themselves, to the new server.
 
-Browsers reconnect to a stream that ends by itself too, as they would after a dropped connection. To finish for good, send a last event the page listens for, and close the `EventSource` when it arrives.
+When its events run out, a stream ends with an `update` event of `</stream>`, as PHP Laravel's do, which tells the `@laravel/stream` hooks it's finished. `end_with(..)` sends another event instead, and `without_end_event()` none. With a plain `EventSource`, close it when the end event arrives: browsers reconnect to a stream that ends by itself, as they would after a dropped connection. A stream the server stops sends no end event, so browsers do reconnect, to the new server.
 
 Axum's own `Sse` works as well, but doesn't end when the server stops.
 

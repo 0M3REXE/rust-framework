@@ -117,6 +117,15 @@ impl FromStr for LogLevel {
     fn from_str(filter: &str) -> Result<Self, Self::Err> {
         const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
 
+        // PHP Laravel's levels are Monolog's, so a `.env` brought from PHP
+        // Laravel may name one `tracing` doesn't have.
+        let filter = match filter.to_ascii_lowercase().as_str() {
+            "notice" => "info",
+            "warning" => "warn",
+            "critical" | "alert" | "emergency" => "error",
+            _ => filter,
+        };
+
         let is_level = LEVELS.iter().any(|level| level.eq_ignore_ascii_case(filter));
         let is_filter = filter.contains(['=', ',']);
 
@@ -301,6 +310,18 @@ mod tests {
         Logging::from_env(&env);
 
         assert!(env.validate().is_err());
+    }
+
+    #[test]
+    fn php_laravels_levels_are_their_closest_level() {
+        for (level, closest) in [
+            ("notice", "info"),
+            ("WARNING", "warn"),
+            ("critical", "error"),
+            ("emergency", "error"),
+        ] {
+            assert_eq!(level.parse::<LogLevel>().unwrap().as_str(), closest);
+        }
     }
 
     #[test]

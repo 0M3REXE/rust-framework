@@ -12,21 +12,31 @@ use crate::error::Result;
 use crate::http::input::each_string;
 use crate::http::{Request, Response};
 
-/// Trims whitespace from string input, except the given fields.
+/// Trims whitespace from string input, except passwords and the given
+/// fields.
 #[derive(Debug, Clone)]
 pub struct TrimStrings {
     except: Arc<[String]>,
 }
 
+/// The fields never trimmed, as in PHP Laravel.
+const PASSWORDS: [&str; 3] = ["current_password", "password", "password_confirmation"];
+
 impl TrimStrings {
-    /// Trim every field except these, by dot-notation path.
+    /// Trim every field except passwords and these, by dot-notation path.
+    /// As with PHP Laravel's `TrimStrings::except`, they're added to the
+    /// password fields, never trimmed either way.
     pub fn except<I, S>(fields: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
         Self {
-            except: fields.into_iter().map(Into::into).collect(),
+            except: PASSWORDS
+                .into_iter()
+                .map(str::to_owned)
+                .chain(fields.into_iter().map(Into::into))
+                .collect(),
         }
     }
 
@@ -51,7 +61,7 @@ impl TrimStrings {
 impl Default for TrimStrings {
     /// Passwords are never trimmed.
     fn default() -> Self {
-        Self::except(["current_password", "password", "password_confirmation"])
+        Self::except(std::iter::empty::<String>())
     }
 }
 
@@ -137,5 +147,30 @@ mod tests {
                 "user": { "bio": "hi" },
             })
         );
+    }
+
+    #[test]
+    fn fields_given_to_except_are_added_to_the_passwords() {
+        let Value::Object(mut input) = json!({ "password": " pw ", "secret": " s ", "name": " n " }) else {
+            unreachable!()
+        };
+
+        TrimStrings::except(["secret"]).transform()(&mut input);
+
+        assert_eq!(
+            Value::Object(input),
+            json!({ "password": " pw ", "secret": " s ", "name": "n" })
+        );
+    }
+
+    #[test]
+    fn empty_strings_become_null_except_the_given_fields() {
+        let Value::Object(mut input) = json!({ "kept": "", "nulled": "" }) else {
+            unreachable!()
+        };
+
+        ConvertEmptyStringsToNull::except(["kept"]).transform()(&mut input);
+
+        assert_eq!(Value::Object(input), json!({ "kept": "", "nulled": null }));
     }
 }

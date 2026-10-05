@@ -1,6 +1,7 @@
 //! Configuration: typed sections read from the environment.
 //!
-//! Each section's [`Default`] is PHP Laravel's defaults, and its `from_env`
+//! Each section's [`Default`] is close to PHP Laravel's defaults (the "Coming
+//! From PHP Laravel" guide lists where they differ), and its `from_env`
 //! reads its variables from an [`Env`] over them. Applications override
 //! what they need in their own config files, which are plain functions:
 //!

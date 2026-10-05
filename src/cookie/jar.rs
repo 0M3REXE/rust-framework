@@ -340,6 +340,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn has_reads_values_and_has_queued_reads_the_queue() {
+        let context = context("theme=dark");
+        let (has_theme, queued_before, queued_after, has_missing) = context
+            .scope(async {
+                let before = cookies().has_queued("lang");
+                cookies().queue(("lang", "en"));
+                (
+                    cookies().has("theme"),
+                    before,
+                    cookies().has_queued("lang"),
+                    cookies().has("missing"),
+                )
+            })
+            .await;
+
+        assert!(has_theme);
+        assert!(!queued_before);
+        assert!(queued_after);
+        assert!(!has_missing);
+    }
+
+    #[tokio::test]
     async fn unqueued_cookies_arent_sent() {
         let context = context("");
         context

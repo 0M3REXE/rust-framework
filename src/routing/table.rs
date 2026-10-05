@@ -7,6 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::extract::{FromRequestParts, RawPathParams};
+use axum::response::IntoResponse;
 use axum::routing::{MethodFilter, MethodRouter};
 use http::{Method, StatusCode};
 use indexmap::IndexMap;
@@ -180,7 +181,7 @@ impl RouteTable {
 /// # Errors
 ///
 /// Fails with the name of the first parameter without a value.
-fn fill(uri: &str, params: Params) -> std::result::Result<String, &str> {
+pub(crate) fn fill(uri: &str, params: Params) -> std::result::Result<String, &str> {
     let Params {
         mut positional,
         mut named,
@@ -226,6 +227,37 @@ fn fill(uri: &str, params: Params) -> std::result::Result<String, &str> {
     Ok(path)
 }
 
+/// A redirect route's destination, with the request's route parameters
+/// filled in where it names them, as PHP Laravel's `Route::redirect` does:
+/// `/old/{id}` to `/new/{id}`. Destinations with a scheme are left as they
+/// are.
+pub(crate) fn redirect_destination(destination: &str, params: &[(String, String)]) -> String {
+    if destination.contains("://") || !destination.contains('{') {
+        return destination.to_owned();
+    }
+
+    let named: Vec<(String, String)> = params
+        .iter()
+        .filter(|(name, _)| {
+            destination.split('/').any(|segment| {
+                Segment::parse(segment)
+                    .parameter
+                    .is_some_and(|parameter| parameter.trim_start_matches('*') == name)
+            })
+        })
+        .cloned()
+        .collect();
+
+    fill(
+        destination,
+        Params {
+            positional: Vec::new(),
+            named,
+        },
+    )
+    .unwrap_or_else(|_| destination.to_owned())
+}
+
 /// A segment of a route's URI, in the router's syntax: static text, with
 /// `{{` and `}}` for braces, then perhaps a parameter, which runs to the
 /// segment's end: `{user}`, `user-{id}`, or the wildcard `{*path}`.
@@ -258,7 +290,8 @@ impl<'a> Segment<'a> {
 /// The routes of the application's route files.
 pub(crate) struct RouteFiles {
     pub(crate) routes: Vec<(Option<Group>, Route)>,
-    pub(crate) fallback: Option<(Option<Group>, Route)>,
+    /// Fallback routes, at `{prefix}/{fallback}`, in the order they were added.
+    pub(crate) fallbacks: Vec<(Option<Group>, Route)>,
 }
 
 /// Validate the routes and compile them into an Axum router.
@@ -314,13 +347,44 @@ pub(crate) fn compile(
     // Unmatched requests are served from `public/`, then from packages'
     // assets, so a file in `public/vendor` takes the place of a package's,
     // then by the fallback route.
-    let fallback = match files.fallback {
-        Some((group, route)) => {
-            let group_middleware = group_middleware(group).without(&route.excluded);
-            compile_route(route, group, &group_middleware, boundary)
+    // Each fallback handles the URIs under its prefix; a later one with the
+    // same prefix, such as the application's after a package's, replaces it.
+    let mut fallbacks: IndexMap<String, (Option<Group>, Route)> = IndexMap::new();
+    for (group, route) in files.fallbacks {
+        let prefix = route
+            .uri
+            .trim_end_matches("{fallback}")
+            .trim_end_matches('/')
+            .to_owned();
+        fallbacks.insert(prefix, (group, route));
+    }
+
+    let mut fallback = axum::Router::new();
+    let mut root_fallback = None;
+    for (prefix, (group, route)) in fallbacks {
+        let group_middleware = group_middleware(group).without(&route.excluded);
+        table.routes.push(RouteInfo {
+            methods: method_names(&route.methods),
+            uri: route.uri.clone(),
+            handler: route.handler_name.clone(),
+            middleware: group_middleware
+                .names()
+                .chain(route.middleware.names())
+                .map(str::to_owned)
+                .collect(),
+        });
+
+        let compiled = compile_route(route, group, &group_middleware, boundary);
+        if prefix.is_empty() {
+            root_fallback = Some(compiled);
+        } else {
+            fallback = fallback
+                .route(&prefix, compiled.clone())
+                .route(&format!("{prefix}/{{*fallback}}"), compiled);
         }
-        None => axum::routing::get(not_found).fallback(not_found),
-    };
+    }
+    let fallback =
+        fallback.fallback_service(root_fallback.unwrap_or_else(|| axum::routing::get(not_found).fallback(not_found)));
 
     let router = router
         .fallback_service(
@@ -328,7 +392,15 @@ pub(crate) fn compile(
                 .call_fallback_on_method_not_allowed(true)
                 .fallback(ServeAssets { assets, fallback }),
         )
-        .method_not_allowed_fallback(|| async { abort(405) });
+        // Axum adds the `Allow` header listing the route's methods. As in PHP
+        // Laravel, an `OPTIONS` request is answered with it, rather than a 405.
+        .method_not_allowed_fallback(|method: Method| async move {
+            if method == Method::OPTIONS {
+                StatusCode::OK.into_response()
+            } else {
+                abort(405).into_response()
+            }
+        });
 
     Ok((router, table))
 }

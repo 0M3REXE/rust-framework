@@ -22,7 +22,7 @@ Let's take a look at an example module of handlers:
 
 ```rust
 // src/http/handlers/users.rs
-use laravel::axum::extract::Path;
+use laravel::routing::Path;
 use laravel::container::Inject;
 use laravel::inertia::{Inertia, Response, props};
 use laravel::prelude::*;

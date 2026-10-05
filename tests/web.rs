@@ -75,6 +75,13 @@ async fn echo(request: Request) -> Json<serde_json::Value> {
 fn routes(route: &mut Router) {
     route.post("/remember", remember);
     route.get("/show", show);
+    route.get("/previous", |session: Session| async move {
+        session.previous_url().unwrap_or_default()
+    });
+    route.post("/go-back", || async { Redirect::back() });
+    route.get("/has-session", |session: Option<Session>| async move {
+        session.is_some().to_string()
+    });
     route.post("/logout-twice", |session: Session| async move {
         session.invalidate()?;
         session.invalidate()
@@ -114,6 +121,9 @@ fn app(driver: Driver) -> Application {
         .with_routing(|routing, _| {
             routing.web(routes).api(|route| {
                 route.get("/queue", queue_cookie);
+                route.get("/has-session", |session: Option<Session>| async move {
+                    session.is_some().to_string()
+                });
             });
         })
         .with_middleware(|middleware, _| {
@@ -297,6 +307,29 @@ async fn invalidated_sessions_cant_be_used_again(#[case] logout: &str) {
 }
 
 #[tokio::test]
+async fn the_previous_url_is_the_page_before_this_one() {
+    let app = app(Driver::Array);
+    let first = app.get("/show").await;
+
+    let second = app.get("/previous").with_cookies_from(&first).await;
+    second.assert_see("http://localhost/show");
+
+    // Without a `Referer`, back goes to the last page the session saw.
+    app.post("/go-back")
+        .with_cookies_from(&second)
+        .await
+        .assert_redirect_to("/previous");
+}
+
+#[tokio::test]
+async fn optional_sessions_are_there_in_the_web_group_only() {
+    let app = app(Driver::Array);
+
+    app.get("/has-session").await.assert_see("true");
+    app.get("/api/has-session").await.assert_see("false");
+}
+
+#[tokio::test]
 async fn the_browser_only_sees_encrypted_cookies() {
     let response = app(Driver::Array).get("/cookie").await;
 
@@ -476,6 +509,62 @@ async fn excepted_paths_skip_forgery_protection() {
         .assert_ok();
 }
 
+#[tokio::test]
+async fn same_site_writes_need_a_token_unless_allowed() {
+    let same_site = |app: &Application| app.post("/echo").header("sec-fetch-site", "same-site");
+
+    same_site(&app(Driver::Array)).await.assert_status(419);
+
+    let allowing = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.replace(PreventRequestForgery::new().allow_same_site());
+        })
+        .create();
+    same_site(&allowing).await.assert_ok();
+    cross_site(&allowing).await.assert_status(419);
+}
+
+#[tokio::test]
+async fn excepted_cookies_are_sent_as_they_are() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.replace(laravel::cookie::EncryptCookies::except(["theme"]));
+        })
+        .create();
+
+    assert_eq!(app.get("/queue").await.cookie("theme").as_deref(), Some("dark"));
+    app.get("/theme").cookie("theme", "light").await.assert_see("light");
+}
+
+#[tokio::test]
+async fn only_routed_pages_are_remembered_as_previous() {
+    let app = app(Driver::Array);
+
+    for request in [
+        app.get("/jar").header("x-requested-with", "XMLHttpRequest"),
+        app.get("/jar").header("purpose", "prefetch"),
+        app.post("/echo"),
+        app.get("/no-such-page"),
+    ] {
+        let first = app.get("/show").await;
+        request.with_cookies_from(&first).await;
+        app.get("/previous")
+            .with_cookies_from(&first)
+            .await
+            .assert_see("http://localhost/show");
+    }
+}
+
 fn origin_only_app() -> Application {
     Application::configure()
         .with_env(Env::default())
@@ -596,6 +685,38 @@ async fn routes_can_opt_out_of_group_middleware() {
             .iter()
             .any(|middleware| middleware.contains("PreventRequestForgery"))
     );
+}
+
+#[tokio::test]
+async fn fallbacks_handle_the_uris_under_their_groups_prefix() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Array))
+        .with_routing(|routing, _| {
+            routing
+                .web(|route: &mut Router| {
+                    route.get("/", || async { "home" });
+                    route.fallback(|| async { "web fallback" });
+                    route.prefix("/admin").group(|route| {
+                        route.fallback(|| async { "admin fallback" });
+                    });
+                })
+                .api(|route: &mut Router| {
+                    route.fallback(|| async { "api fallback" });
+                });
+        })
+        .create();
+
+    app.get("/nowhere").await.assert_see("web fallback");
+    app.get("/admin/nowhere/deeper").await.assert_see("admin fallback");
+    app.get("/api/nowhere").await.assert_see("api fallback");
+    app.get("/api").await.assert_see("api fallback");
+    app.get("/").await.assert_see("home");
+
+    let uris: Vec<&str> = app.routes().iter().map(|route| route.uri.as_str()).collect();
+    assert!(uris.contains(&"/{fallback}"), "{uris:?}");
+    assert!(uris.contains(&"/admin/{fallback}"), "{uris:?}");
+    assert!(uris.contains(&"/api/{fallback}"), "{uris:?}");
 }
 
 #[tokio::test]

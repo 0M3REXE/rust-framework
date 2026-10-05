@@ -73,6 +73,9 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.get("/limited", || async {
                     Err::<(), _>(laravel::abort(429).with_header(header::RETRY_AFTER, "60"))
                 });
+                route.get("/gzipped-failure", || async {
+                    ([(header::CONTENT_ENCODING, "gzip")], laravel::abort(404))
+                });
                 route.get("/limited-by-handler", || async {
                     ([(header::RETRY_AFTER, "60")], laravel::abort(429))
                 });
@@ -184,6 +187,77 @@ async fn errors_keep_the_headers_their_handler_and_route_gave_them() {
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS)
         .assert_header("retry-after", "60");
+}
+
+#[tokio::test]
+async fn failures_details_stay_out_of_json_outside_debug_mode() {
+    let response = quiet_app().get("/disk").header("accept", "application/json").await;
+
+    response
+        .assert_server_error()
+        .assert_json(json!({ "message": "Server Error" }));
+    assert!(response.json().get("exception").is_none());
+    assert!(response.json().get("causes").is_none());
+
+    // In debug mode, an expected outcome has nothing to debug either.
+    let debug = app(true, &Arc::default());
+    let expected = debug.post("/invite").header("accept", "application/json").await;
+    assert!(expected.json().get("exception").is_none(), "{}", expected.text());
+}
+
+#[tokio::test]
+async fn headers_about_the_body_arent_kept_on_a_rendered_error() {
+    quiet_app()
+        .get("/gzipped-failure")
+        .await
+        .assert_not_found()
+        .assert_header_missing("content-encoding");
+}
+
+#[tokio::test]
+async fn errors_of_ignored_types_arent_reported() {
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let every = Arc::clone(&reported);
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/disk", disk);
+            });
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions
+                .report_all(move |error| every.lock().unwrap().push(error.to_string()))
+                .dont_report::<std::io::Error>();
+        })
+        .create();
+
+    app.get("/disk").await.assert_server_error();
+
+    assert!(reported.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn responders_adjust_every_rendered_error() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
+            });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions.respond(|mut response, error, _request| {
+                response.headers_mut().insert(
+                    "x-error-status",
+                    laravel::http::HeaderValue::from(error.status().as_u16()),
+                );
+                response
+            });
+        })
+        .create();
+
+    app.get("/missing").await.assert_header("x-error-status", "404");
 }
 
 #[tokio::test]

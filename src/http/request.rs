@@ -570,7 +570,8 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 /// the first is the one the client used. Untrusted proxies' headers were
 /// already removed by [`TrustProxies`](crate::http::middleware::TrustProxies).
 ///
-/// Malformed hosts are skipped, as Symfony's `getHost()` rejects them. A host
+/// Malformed hosts are skipped (Symfony's `getHost()` rejects them with a
+/// `400`; skipping falls back to the next header, or the app's host). A host
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in
 /// [`TrustHosts`](crate::http::middleware::TrustHosts) while every URL built
 /// from it pointed at `evil.com`.

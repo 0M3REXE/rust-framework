@@ -15,6 +15,7 @@
     - [Your Application's Services](#your-applications-services)
     - [A Test](#a-test)
 - [The Translation Table](#the-translation-table)
+- [Behavior That Differs](#behavior-that-differs)
 - [What Isn't Here Yet](#what-isnt-here-yet)
 
 <a name="introduction"></a>
@@ -273,7 +274,7 @@ See [HTTP Tests](testing.md).
 | `->middleware('signed')` | `.middleware(ValidateSignature::new())` |
 | `$request->hasValidSignature()` | `request.has_valid_signature()` |
 | `ValidateSignature::except([...])` | `APP_SIGNED_URL_IGNORE=utm_source,..` |
-| `redirect()->route(...)` | `Redirect::route(users::show, user.id)` |
+| `redirect()->route(...)` | `Redirect::route(users::show, user.id)?` |
 | `back()` | `Redirect::back()` |
 | `->with('status', ...)` | `.with("status", ..)` on a `Redirect` |
 | `response()->download($path, $name)` | `File::download(path).name(name)` |
@@ -299,8 +300,8 @@ See [HTTP Tests](testing.md).
 | `$exceptions->report(fn (Throwable $e) => ...)` | `exceptions.report_all(\|error\| ..)` |
 | `withRouting(health: '/up')` | `routing.health("/up")` |
 | `config/cors.php` | `config.cors`, in a config file |
-| `$middleware->trustHosts()` | On by default in production; `middleware.trust_hosts([..])` |
-| `@method('DELETE')` | A hidden `_method` field, as in PHP Laravel |
+| `$middleware->trustHosts()` | On by default outside `local` and `testing`; `middleware.trust_hosts([..])` |
+| `@method('DELETE')` | A hidden `_method` field, as in PHP Laravel, in URL-encoded forms only |
 | `abort_if(...)` | `laravel::abort_if(..)?` |
 | `findOrFail` | `.or_abort(404)?` |
 | `->withExceptions(...)` | `.with_exceptions(..)` |
@@ -321,6 +322,129 @@ See [HTTP Tests](testing.md).
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`: served from the binary, nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
 | `dd($value)` | `dbg!(value)` |
+
+<a name="behavior-that-differs"></a>
+## Behavior That Differs
+
+Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the same ideas and the behavior you rely on, while making the most of Rust. So most of it behaves as you'd expect, and this is the list of where it doesn't, so nothing here surprises you in production. Some differences are improvements Rust makes possible, some are Rust's own way of doing things, and some are things that haven't been built yet.
+
+<a name="differs-configuration"></a>
+### Configuration and the Environment
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| The default session driver is `database` | `cookie`, since there's no database yet |
+| Logs go to `storage/logs/laravel.log` at `debug` | Logs go to standard error at `info`; `LOG_CHANNEL` lists channels, such as `daily,stderr`, rather than naming a `stack` |
+| Daily files are named `laravel-2026-10-05.log` | `laravel.2026-10-05.log` |
+| `yes`, `on`, `no` and `off` are just strings | They're booleans, as are `1` and `0` |
+| `APP_NAME=` is an empty string | An empty value is no value, so the default applies |
+| `.env.testing` is read when `APP_ENV=testing`, and `--env` picks another | Only `.env`, in the working directory |
+| A broken setting fails when it's used | A broken setting, key or route stops the application, and every command, from starting, including `key:generate` |
+| The session cookie is named `Str::snake(APP_NAME)`, or `laravel-session` in a new application | `laravel_session`, from a simpler snake case: `MyApp` is `myapp_session` |
+| Cookies are `Secure` when the request is HTTPS, unless `SESSION_SECURE_COOKIE` says | When `APP_URL` is `https://`, unless `SESSION_SECURE_COOKIE` says |
+| CORS also covers `sanctum/csrf-cookie`, sends `Max-Age: 0`, takes origin patterns, and answers preflights with `204` | `api/*` only, no `Max-Age`, origins listed exactly, and `200` |
+| Inertia's SSR is on by default, with `INERTIA_SSR_ENABLED` | Off by default, with `INERTIA_SSR` |
+
+<a name="differs-routing"></a>
+### Routing and URLs
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| The fallback route answers `GET` requests only | It answers every method |
+| Optional parameters (`{id?}`) and `where` constraints | Neither; a parameter that doesn't parse into its `Path` type is a `404`, as a failed constraint is |
+| `route()` can be relative | URLs from `route()` are always absolute |
+| Query strings encode spaces as `%20`; parameters keep `/` and `@` | Spaces are `+`; `/` and `@` in a parameter are encoded |
+| Signed URLs can be relative, and their parameters are sorted | They're absolute, in the order given; links PHP Laravel signs absolutely validate here, and the other way around |
+| Every signature failure says "Invalid signature." | An expired link says "This link has expired." |
+
+<a name="differs-requests"></a>
+### Requests and Input
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| `multipart/form-data` bodies are input, with their files, and may carry `_method` | They aren't read yet: no input, no uploads, and no method spoofing from them, or from the query string |
+| Invalid input in a form redirects back with its errors and old input | It's a `422` page, until `Valid<T>` arrives; JSON requests get the same `422` JSON as PHP Laravel's |
+| A body that isn't valid JSON is ignored, and any `+json` type is JSON | It's a `400`, and only `application/json` is JSON |
+| `items[0][name]` is an array | It's an object keyed `"0"` |
+| `filled([])` is true, and `only`/`except` take dot paths | `filled([])` is false, and `only`/`except` take top-level names |
+
+<a name="differs-responses"></a>
+### Responses and Errors
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| A returned string is `text/html` | It's `text/plain`; return `Html` for markup |
+| Time and body size are limited by `php.ini` | Every route has a 30 second timeout (`503`) and a 16 MB body limit (`413`), each configurable per route |
+| HTTP exceptions are never reported, even `abort(500)`; other exceptions always are | Server statuses are reported and client statuses aren't, whatever the error's type |
+| An error page's message is the status's ("Not Found"), and `abort(404)` JSON has an empty message | A client error's message is shown on its page, and is "Not Found" in JSON; a server error's is hidden, in JSON too |
+| A `419` reads "Page Expired" | It reads "CSRF token mismatch." |
+| `response()->file()` of a missing file is a `500` | It's a `404` |
+| An event stream stops when an event fails | The failing event is reported and skipped, and the stream carries on |
+| `/up` is a route, through global middleware, with a `500` and `{"status": "down"}` JSON when down | It's answered before any middleware, with a `503` page when the application can't boot |
+
+<a name="differs-sessions"></a>
+### Sessions, Cookies and CSRF
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| Queued cookies are only sent by routes in the `web` group | They're sent by every route; outside `web`, unencrypted |
+| The CSRF token is read from `_token` first, then the headers | From the headers first, then `_token`, which is the same unless both are sent |
+| CSRF protection is off in tests | It's on: the test client sends requests as the same site, so they pass |
+| `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
+
+<a name="differs-middleware"></a>
+### Middleware and Proxies
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| `TrustHosts` is off unless you call `trustHosts()`, takes regular expressions, and keeps `APP_URL`'s subdomains | It's on outside `local` and `testing`, takes names and `*.` patterns, and the hosts you list replace `APP_URL`'s |
+| `$middleware->replace(..)` replaces global middleware | It replaces the middleware in every group |
+| Every proxy is trusted at `*.on-forge.com` and `*.on-vapor.com` | Only on Laravel Cloud, unless you say which to trust |
+| Untrusted `X-Forwarded-*` headers are ignored but readable, and `X-Forwarded-Port` and `-Prefix` shape URLs | They're removed, and only the host and scheme shape URLs |
+| `TrimStrings::except` takes wildcards, and trimming removes invisible characters too | Exact paths, and whitespace only |
+
+<a name="differs-views"></a>
+### Views and Templates
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| `view('users/index')` is `users.index` | Dots only |
+| Blade recompiles edited views in production | Templates are read once outside debug mode |
+| `HtmlString` is never escaped, wherever it is | Only markup given with `with_html` is; `Html` inside other data is escaped |
+| `$errors` is a `ViewErrorBag` flashed across redirects, with `@error` | `errors` is a map of each field's messages (`errors.email[0]`), from `View::with_errors` |
+| `old()`, `@method`, `route()`, `asset()`, composers and creators | Not yet |
+| `{{ 10.0 }}` prints `10`, and a `true` attribute is `disabled="disabled"` | `10.0`, and a bare `disabled` |
+| Registering a view namespace again adds paths | It replaces them |
+| A Blade directive's line leaves no blank line | Use `{%-` and `-%}` to trim |
+
+<a name="differs-vite-inertia"></a>
+### Vite and Inertia
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| `@vite` URLs are absolute, honor `ASSET_URL`, and support nonces, integrity and prefetching | They're relative to your site's root, without those |
+| `@vite` preloads the entry and its CSS | It preloads imports only |
+| A missing manifest or entry is an exception | It's logged, and leaves a comment in the page |
+| `@inertiaHead` prints nothing without SSR | `inertia_head` prints the application's name as the `<title>` |
+| `HandleInertiaRequests` has `shareOnce`, `withoutSsr` and hooks such as `onVersionChange` | Not yet; and `errors` is shared without calling a parent `share` |
+
+<a name="differs-console"></a>
+### The Console
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| `key:generate` replaces a key outside production, and needs a `.env` with an `APP_KEY` line | It never replaces one without `--force`, and starts `.env` from `.env.example` when there isn't one |
+| `route:list` sorts by URI, filters with `--action`, `--method`, `--name` and more | Routes are listed in order, filtered with `--handler` and `--path` |
+| `serve` tries the next port when one is taken | It fails |
+
+<a name="differs-services"></a>
+### Services, `once` and Testing
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| The container autowires classes, resolves interfaces, and has `bind`, `scoped`, `extend` and tags | Services are registered instances and singletons, found by type and built at boot |
+| `once` is keyed by its call site and captured variables, per object | By call site, per request, and a closure can't capture: use `once_for` with a key. A result that's an error is kept too |
+| `assertSee` escapes its text, and `assertViewHas` sees shared data | `assert_see` matches the raw text, and `assert_view_has` sees the view's own data |
 
 <a name="what-isnt-here-yet"></a>
 ## What Isn't Here Yet

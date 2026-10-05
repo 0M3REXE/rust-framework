@@ -248,7 +248,9 @@ impl<S: SessionStore> ErasedStore for S {
 mod tests {
     use std::time::Duration;
 
-    use super::{ArrayStore, FileStore, SessionStore};
+    use std::time::SystemTime;
+
+    use super::{ArrayStore, FileStore, SessionStore, is_expired};
 
     const HOUR: Duration = Duration::from_secs(3600);
 
@@ -259,6 +261,36 @@ mod tests {
 
         assert_eq!(store.read("abc", HOUR).await.unwrap().as_deref(), Some("payload"));
         assert_eq!(store.read("abc", Duration::ZERO).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn array_stores_destroy_and_collect_sessions() {
+        let store = ArrayStore::default();
+        store.write("kept", "{}".to_owned(), HOUR).await.unwrap();
+        store.write("destroyed", "{}".to_owned(), HOUR).await.unwrap();
+        store.destroy("destroyed").await.unwrap();
+
+        assert_eq!(store.read("destroyed", HOUR).await.unwrap(), None);
+        assert!(store.read("kept", HOUR).await.unwrap().is_some());
+
+        store.collect_garbage(Duration::ZERO).await.unwrap();
+        assert!(store.sessions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn destroying_a_session_that_isnt_stored_is_fine() {
+        let directory = std::env::temp_dir().join(format!("laravel-store-missing-{}", std::process::id()));
+
+        FileStore::new(&directory).destroy("never-written").await.unwrap();
+    }
+
+    #[test]
+    fn sessions_expire_after_their_lifetime() {
+        let lifetime = Duration::from_secs(60);
+        let now = SystemTime::now();
+
+        assert!(!is_expired(now, lifetime));
+        assert!(is_expired(now - Duration::from_secs(61), lifetime));
     }
 
     #[tokio::test]

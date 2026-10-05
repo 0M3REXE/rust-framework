@@ -59,8 +59,9 @@ impl Redirect {
         route(handler, parameters).map(Self::to)
     }
 
-    /// Redirect back to the previous page (the request's `Referer`), or
-    /// the home page.
+    /// Redirect back to the previous page: the request's `Referer`, or else
+    /// the last page the session saw, or else the home page, as PHP
+    /// Laravel's `back()` does.
     ///
     /// # Panics
     ///
@@ -69,11 +70,12 @@ impl Redirect {
     pub fn back() -> Self {
         let context = Context::expect("Redirect::back()");
 
-        Self::to(
-            context
-                .referer()
-                .map_or_else(|| format!("{}/", context.root()), str::to_owned),
-        )
+        let previous = context
+            .referer()
+            .map(str::to_owned)
+            .or_else(|| context.session()?.previous_url());
+
+        Self::to(previous.unwrap_or_else(|| format!("{}/", context.root())))
     }
 
     /// Respond with the given status, as a number or a [`StatusCode`],

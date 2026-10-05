@@ -73,6 +73,16 @@ async fn files_are_in_the_base_path() {
 }
 
 #[tokio::test]
+async fn routes_match_with_a_trailing_slash_but_public_directories_keep_theirs() {
+    let root = root("slashes");
+    root.write("public/docs/index.html", "<h1>Docs</h1>");
+    let app = app(&root);
+
+    app.get("/report/").await.assert_ok().assert_see("Revenue is up.");
+    app.get("/docs/").await.assert_ok().assert_see("<h1>Docs</h1>");
+}
+
+#[tokio::test]
 async fn static_files_are_in_its_public_directory() {
     let root = root("public");
 

@@ -237,7 +237,7 @@ use laravel::http::middleware::{ConvertEmptyStringsToNull, PreventRequestForgery
 
 .with_middleware(|middleware, _| {
     middleware.replace(PreventRequestForgery::new().except(["webhooks/*"]));
-    middleware.replace(TrimStrings::except(["password", "secret"]));
+    middleware.replace(TrimStrings::except(["secret"]));
     middleware.remove::<ConvertEmptyStringsToNull>();
 })
 ```

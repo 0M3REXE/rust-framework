@@ -105,6 +105,19 @@ async fn preflight_requests_are_answered_for_api_routes() {
 }
 
 #[tokio::test]
+async fn preflights_allow_the_headers_and_method_asked_for_including_authorization() {
+    app(&[])
+        .request(laravel::http::Method::OPTIONS, "/api/users")
+        .header("origin", "https://spa.example.com")
+        .header("access-control-request-method", "DELETE")
+        .header("access-control-request-headers", "authorization,content-type")
+        .await
+        .assert_ok()
+        .assert_header("access-control-allow-methods", "DELETE")
+        .assert_header("access-control-allow-headers", "authorization,content-type");
+}
+
+#[tokio::test]
 async fn cross_origin_requests_to_other_paths_get_no_cors_headers() {
     app(&[])
         .get("/")
@@ -118,6 +131,20 @@ async fn cross_origin_requests_to_other_paths_get_no_cors_headers() {
 async fn credentials_allow_only_the_requests_origin() {
     let app = app_with(&[], |config| {
         config.cors.origins = Allowed::only(["https://spa.example.com"]);
+        config.cors.credentials = true;
+    });
+
+    app.get("/api/users")
+        .header("origin", "https://spa.example.com")
+        .await
+        .assert_header("access-control-allow-origin", "https://spa.example.com")
+        .assert_header("access-control-allow-credentials", "true");
+}
+
+#[tokio::test]
+async fn credentials_with_any_origin_mirror_the_requests_origin() {
+    // Browsers refuse a wildcard origin alongside credentials.
+    let app = app_with(&[], |config| {
         config.cors.credentials = true;
     });
 
@@ -263,4 +290,96 @@ async fn slow_requests_time_out() {
     let response = app(&[]).get("/slow").await;
 
     response.assert_status(503).assert_reported::<TimedOut>();
+}
+
+/// Notes the order middleware run in, on the request's `x-order` header.
+struct Mark(&'static str);
+
+impl Middleware for Mark {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        let order = match request.header("x-order") {
+            Some(order) => format!("{order},{}", self.0),
+            None => self.0.to_owned(),
+        };
+        request
+            .headers_mut()
+            .insert("x-order", laravel::http::HeaderValue::from_str(&order).unwrap());
+        Ok(next.run(request).await)
+    }
+}
+
+#[tokio::test]
+async fn middleware_run_in_the_order_theyre_configured() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.get("/order", |request: Request| async move {
+                    request.header("x-order").unwrap_or_default().to_owned()
+                });
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.append(Mark("global-last")).prepend(Mark("global-first"));
+            middleware.api(|group| {
+                group.append(Mark("api-last")).prepend(Mark("api-first"));
+            });
+        })
+        .create();
+
+    app.get("/api/order")
+        .await
+        .assert_ok()
+        .assert_see("global-first,global-last,api-first,api-last");
+}
+
+#[tokio::test]
+async fn configured_proxies_report_the_client() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.get("/ip", |request: Request| async move {
+                    request.ip().map(|ip| ip.to_string()).unwrap_or_default()
+                });
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.trust_proxies(["10.0.0.0/8"]);
+        })
+        .create();
+
+    let mut request = http::Request::get("/api/ip")
+        .header("host", "localhost")
+        .header("x-forwarded-for", "203.0.113.7")
+        .body(laravel::axum::body::Body::empty())
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(laravel::axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [10, 0, 0, 1],
+            4000,
+        ))));
+    let response = tower::ServiceExt::oneshot(app.into_router(), request).await.unwrap();
+    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap();
+
+    assert_eq!(body.to_bytes(), "203.0.113.7");
+}
+
+#[tokio::test]
+async fn configured_hosts_are_the_only_ones_trusted() {
+    let app = Application::configure()
+        .with_env(PRODUCTION.iter().copied().collect())
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/", || async { "home" });
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.trust_hosts(["shop.test"]);
+        })
+        .create();
+
+    app.get("/").header("host", "shop.test").await.assert_ok();
+    app.get("/").header("host", "example.com").await.assert_status(400);
 }

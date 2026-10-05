@@ -37,6 +37,11 @@ async fn health_checks_are_answered_once_the_app_is_up() {
 }
 
 #[tokio::test]
+async fn health_checks_answer_head_requests() {
+    app(|_| {}).request(http::Method::HEAD, "/up").await.assert_ok();
+}
+
+#[tokio::test]
 async fn health_checks_are_answered_for_any_host() {
     // Load balancers probe by IP address, which `TrustHosts` would reject.
     app(|_| {}).get("/up").header("host", "10.0.0.5:8000").await.assert_ok();

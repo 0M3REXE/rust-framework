@@ -114,9 +114,7 @@ impl Middleware for StartSession {
                 }
 
                 let attributes = incoming
-                    .and_then(|cookie| serde_json::from_str::<CookiePayload>(&cookie).ok())
-                    .filter(|payload| payload.expires > now())
-                    .map(|payload| payload.data)
+                    .and_then(|cookie| unexpired(&cookie, now()))
                     .unwrap_or_default();
 
                 Session::start(random_string(ID_LENGTH)?, attributes)?
@@ -128,17 +126,21 @@ impl Middleware for StartSession {
             context.set_session(session.clone());
         }
 
-        // Remember the page, for redirecting back to it.
+        // Remember the page, for redirecting back to it. It's stored once
+        // the page is handled, as PHP Laravel does, so the handler still
+        // sees the page before it as the previous one.
         let remember = *request.method() == Method::GET
             && request.route().is_some()
             && !request.ajax()
             && request.header("purpose") != Some("prefetch");
-        if remember {
-            session.set_previous_url(&request.full_url());
-        }
+        let current_url = remember.then(|| request.full_url());
 
         let encrypter = config.encrypt.then(|| request.encrypter().cloned()).transpose()?;
         let mut response = next.run(request).await;
+
+        if let Some(url) = current_url {
+            session.set_previous_url(&url);
+        }
 
         if let Some(Flash(data)) = response.extensions_mut().remove::<Flash>() {
             for (key, value) in data {
@@ -214,6 +216,14 @@ fn encode(attributes: &Map<String, Value>, encrypter: Option<&Encrypter>) -> Res
     }
 }
 
+/// A cookie session's data, unless it has expired by the given time.
+fn unexpired(cookie: &str, now: u64) -> Option<Map<String, Value>> {
+    serde_json::from_str::<CookiePayload>(cookie)
+        .ok()
+        .filter(|payload| payload.expires > now)
+        .map(|payload| payload.data)
+}
+
 fn is_valid_id(id: &str) -> bool {
     id.len() == ID_LENGTH && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
 }
@@ -223,4 +233,43 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_sessions_last_until_they_expire() {
+        let cookie = r#"{"data":{"name":"Taylor"},"expires":1000}"#;
+
+        assert_eq!(unexpired(cookie, 999).unwrap()["name"], "Taylor");
+        assert_eq!(unexpired(cookie, 1000), None);
+        assert_eq!(unexpired(cookie, 1001), None);
+        assert_eq!(unexpired("not json", 0), None);
+    }
+
+    #[test]
+    fn now_is_the_unix_time() {
+        let unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+
+        assert!(now().abs_diff(unix) <= 1);
+    }
+
+    #[test]
+    fn only_ids_this_store_could_have_made_are_valid() {
+        assert!(is_valid_id(&"aZ9".repeat(13).chars().chain(['x']).collect::<String>()));
+
+        // An ID names the session's file, so nothing else may reach the store.
+        for id in [
+            "../../../../../../../../../../../etc/passwd",
+            &format!("{}/", "a".repeat(ID_LENGTH - 1)),
+            &format!("{}.", "a".repeat(ID_LENGTH - 1)),
+            &"a".repeat(ID_LENGTH - 1),
+            &"a".repeat(ID_LENGTH + 1),
+            "",
+        ] {
+            assert!(!is_valid_id(id), "{id}");
+        }
+    }
 }

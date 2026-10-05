@@ -281,9 +281,7 @@ Browsers reconnect to a stream that ends, so one that finishes, such as an impor
 ```
 
 ```rust
-use laravel::stream;
-
-EventStream::new(progress.chain(stream::iter([Event::new("done", "")])))
+EventStream::new(progress).end_with(Event::new("done", ""))
 ```
 
 When the server stops, for a deploy, its streams end, and the extension reconnects to the new one.

@@ -182,7 +182,7 @@ Laravel Omega treats errors differently depending on what their status says abou
 - **Failures**, errors with a server status such as a `500` or a `503`, mean something went wrong in your application. They're reported, which means logged and passed to your [reporters](#reporting-errors), and their details are hidden from users.
 - **Expected outcomes**, errors with a client status such as a `404`, a `403` or invalid input's `422`, mean the request couldn't be fulfilled, through no fault of your application. They aren't reported, and their message is shown, since you wrote it for the user.
 
-This is the same distinction PHP Laravel makes when it doesn't report its HTTP and validation exceptions.
+PHP Laravel draws a similar line by type rather than status: it never reports its HTTP exceptions, not even an `abort(500)`, which Laravel Omega does report, since it's a failure.
 
 <a name="how-errors-are-rendered"></a>
 ## How Errors Are Rendered

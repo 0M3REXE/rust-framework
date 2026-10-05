@@ -11,7 +11,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-`laravel::cookies()` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: it reads the cookies the browser sent with the current request, and queues cookies to send back with the response. Every cookie your application sets is encrypted, so users can't read or change them.
+`laravel::cookies()` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: it reads the cookies the browser sent with the current request, and queues cookies to send back with the response. Every cookie your application sets on a route in the `web` group is encrypted, so users can't read or change them. Routes outside it, such as your API's, send theirs as they are.
 
 <a name="reading-cookies"></a>
 ## Reading Cookies

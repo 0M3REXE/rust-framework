@@ -43,6 +43,8 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
+A trailing slash doesn't matter: `/users/` reaches the `/users` route, as in PHP Laravel.
+
 <a name="the-default-route-files"></a>
 ### The Default Route Files
 
@@ -117,6 +119,12 @@ By default, it returns a `302` status code. To redirect permanently, with a `301
 route.permanent_redirect("/here", "/there");
 ```
 
+The destination may use the route's parameters, which are filled in from the request:
+
+```rust
+route.permanent_redirect("/posts/{post}", "/articles/{post}");
+```
+
 <a name="route-parameters"></a>
 ## Route Parameters
 
@@ -127,10 +135,10 @@ route.get("/users/{user}", users::show);
 route.get("/posts/{post}/comments/{comment}", comments::show);
 ```
 
-Handlers receive them with Axum's `Path` extractor, typed however you like:
+Handlers receive them with the `Path` extractor, typed however you like:
 
 ```rust
-use laravel::axum::extract::Path;
+use laravel::routing::Path;
 
 pub async fn show(Path(id): Path<u64>) -> laravel::Result<Json<User>> {
     // ...
@@ -141,7 +149,7 @@ pub async fn show_comment(Path((post, comment)): Path<(u64, u64)>) -> String {
 }
 ```
 
-If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, the request is rejected before your handler runs.
+If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Path` is Axum's, with Laravel Omega's errors; Axum's own works too, but rejects with a plain-text `400`.
 
 A wildcard parameter, written `{*path}`, captures the rest of the URI, slashes and all:
 
@@ -215,6 +223,8 @@ A fallback route in your web route file runs the `web` middleware group, like th
 route.fallback(|| async { laravel::abort(404) });
 ```
 
+In a group with a prefix, a fallback handles only the URIs under it, so your API's fallback handles `/api/..`, and your web routes' fallback everything else. `route:list` lists fallbacks at `{prefix}/{fallback}`. Unlike PHP Laravel's, which answer `GET` requests only, a fallback answers every method.
+
 <a name="the-health-route"></a>
 ## The Health Route
 
@@ -250,7 +260,7 @@ The kernel answers health checks itself, before any middleware. Load balancers o
 <a name="static-files"></a>
 ## Static Files
 
-Before a request reaches your fallback route, Laravel Omega looks for a matching file in your `public` directory, and serves it if there is one. That's where your images, favicon and built assets live. A request that matches neither a route nor a file is a `404`, and a request with the wrong method for a route is a `405`.
+Before a request reaches your fallback route, Laravel Omega looks for a matching file in your `public` directory, and serves it if there is one. That's where your images, favicon and built assets live. A request that matches neither a route nor a file is a `404`, and a request with the wrong method for a route is a `405`, with an `Allow` header listing the methods it takes. An `OPTIONS` request for a route that doesn't handle `OPTIONS` itself gets that `Allow` header with a `200`, as in PHP Laravel.
 
 <a name="form-method-spoofing"></a>
 ## Form Method Spoofing
@@ -264,7 +274,7 @@ HTML forms do not support `PUT`, `PATCH`, or `DELETE` actions. So, when defining
 </form>
 ```
 
-JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). [Inertia](inertia.md) sends real `PUT`, `PATCH` and `DELETE` requests, so it doesn't need any of this.
+JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). [Inertia](inertia.md) sends real `PUT`, `PATCH` and `DELETE` requests, so it doesn't need any of this, except for file uploads: multipart bodies aren't read yet, so neither is their `_method`.
 
 <a name="accessing-the-current-route"></a>
 ## Accessing the Current Route

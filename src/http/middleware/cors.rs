@@ -49,24 +49,23 @@ impl Middleware for HandleCors {
     }
 }
 
-/// The CORS layer for the configuration. Browsers refuse a wildcard
-/// alongside credentials, so "any" mirrors the request instead.
+/// The CORS layer for the configuration. Browsers refuse a wildcard origin
+/// alongside credentials, so "any" origin mirrors the request then. Any
+/// method or header always mirrors the request, as PHP Laravel's does: a
+/// wildcard never covers `Authorization`, so a request with a bearer token
+/// would fail its preflight.
 fn layer(config: &Cors) -> CorsLayer {
-    let mirror = config.credentials;
-
     let origins = match &config.origins {
-        Allowed::Any if mirror => AllowOrigin::mirror_request(),
+        Allowed::Any if config.credentials => AllowOrigin::mirror_request(),
         Allowed::Any => AllowOrigin::any(),
         Allowed::Only(origins) => AllowOrigin::list(origins.iter().cloned()),
     };
     let methods = match &config.methods {
-        Allowed::Any if mirror => AllowMethods::mirror_request(),
-        Allowed::Any => AllowMethods::any(),
+        Allowed::Any => AllowMethods::mirror_request(),
         Allowed::Only(methods) => AllowMethods::list(methods.iter().cloned()),
     };
     let headers = match &config.headers {
-        Allowed::Any if mirror => AllowHeaders::mirror_request(),
-        Allowed::Any => AllowHeaders::any(),
+        Allowed::Any => AllowHeaders::mirror_request(),
         Allowed::Only(headers) => AllowHeaders::list(headers.iter().cloned()),
     };
 

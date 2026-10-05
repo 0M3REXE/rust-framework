@@ -592,7 +592,7 @@ impl Routing {
         let api_prefix = self.api_prefix.unwrap_or_else(|| "/api".to_owned());
         let mut files = RouteFiles {
             routes: Vec::new(),
-            fallback: None,
+            fallbacks: Vec::new(),
         };
 
         for (group, register) in self.files {
@@ -603,12 +603,11 @@ impl Routing {
                 _ => register(&mut router),
             }
 
-            let (routes, fallback) = router.into_parts();
+            let (routes, fallbacks) = router.into_parts();
             files.routes.extend(routes.into_iter().map(|route| (group, route)));
-
-            if let Some(fallback) = fallback {
-                files.fallback = Some((group, fallback));
-            }
+            files
+                .fallbacks
+                .extend(fallbacks.into_iter().map(|fallback| (group, fallback)));
         }
 
         files

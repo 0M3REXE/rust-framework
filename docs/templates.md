@@ -76,7 +76,7 @@ Hello, {{ name|upper }}. You have {{ orders|length }} orders.
 <a name="escaping"></a>
 ### Escaping
 
-Everything you display is escaped for HTML, as with Blade's `{{ }}` and PHP Laravel's `e()`, so data can't inject markup into your page. A missing value (`None`) displays nothing, and booleans display as `true` and `false`, so they're useful in attributes such as `aria-expanded="{{ open }}"`.
+Everything you display is escaped for HTML, as with Blade's `{{ }}` and PHP Laravel's `e()`, so data can't inject markup into your page. A missing value (`None`) displays nothing, and booleans display as `true` and `false` (where Blade displays `1` and nothing), so they're useful in attributes such as `aria-expanded="{{ open }}"`.
 
 To display a value without escaping it, like Blade's `{!! !!}`, use the `safe` filter:
 
@@ -92,7 +92,7 @@ Lists and maps display as their contents, in a debugging form such as `["a", "b"
 <a name="missing-data"></a>
 ### Missing Data
 
-Displaying or looping over a variable the view wasn't given is an error, rather than nothing, so a misspelled name shows up the first time the view renders, with its file and line on the [debug page](errors.md#debug-mode). Check for data that may be missing with `is defined`, like Blade's `@isset`:
+Displaying or looping over a variable the view wasn't given is an error, rather than nothing, so a misspelled name shows up the first time the view renders, with its file and line on the [debug page](errors.md#debug-mode). Check for data that may be missing with `is defined`, like Blade's `@isset`, except that a value given as `None` is defined; add `and user is not none` to rule it out too:
 
 ```html
 {% if user is defined %}
@@ -153,7 +153,7 @@ The fields of a struct or map are reached with a dot, or with brackets when the 
 | `and` `or` `not` | Logic. |
 | `in` | Membership, in a list, string or map: `"admin" in roles`. |
 | `~` | Joins values as strings: `"Order #" ~ order.id`. |
-| `x if condition else y` | A conditional value, like PHP's `?:` operator: `{{ "Active" if user.active else "Inactive" }}`. |
+| `x if condition else y` | A conditional value, like PHP's `? :` ternary: `{{ "Active" if user.active else "Inactive" }}`. |
 | `x is test` | A [test](#tests), such as `count is odd`. |
 | `x\|filter` | A [filter](#filters), such as `name\|upper`. |
 
@@ -653,7 +653,7 @@ The `session` function reads a value from the [session](session.md), such as a f
 <a name="passing-data-to-scripts"></a>
 ### Passing Data to Scripts
 
-To hand data to JavaScript, convert it with the `js` filter, like Blade's `Js::from`. It's a JavaScript expression that's safe anywhere in the page: in a script, and in any attribute, such as Alpine's `x-data`:
+To hand data to JavaScript, convert it with the `js` filter, like Blade's `Js::from`, though always as a `` JSON.parse(`…`) `` expression, where `Js::from` writes strings and numbers as they are. It's a JavaScript expression that's safe anywhere in the page: in a script, and in any attribute, such as Alpine's `x-data`:
 
 ```html
 <div x-data="{ points: {{ points|js }} }"></div>
@@ -726,7 +726,7 @@ To see everything a template can see, display `debug()`, like PHP Laravel's `@du
 | `{{-- comment --}}` | `{# comment #}` |
 | `@if` / `@elseif` / `@else` / `@endif` | `{% if %}` / `{% elif %}` / `{% else %}` / `{% endif %}` |
 | `@unless` | `{% if not .. %}` |
-| `@isset($user)` | `{% if user is defined %}` |
+| `@isset($user)` | `{% if user is defined and user is not none %}` |
 | `@foreach` / `@forelse` / `@empty` | `{% for %}`, with `{% else %}` for none |
 | `@continue` / `@break` | `{% continue %}` / `{% break %}` |
 | `$loop->iteration`, `$loop->index`, `$loop->first` | `loop.index`, `loop.index0`, `loop.first` |

@@ -37,7 +37,8 @@ use crate::http::redirect::Redirect;
 #[derive(Debug, Default)]
 pub struct Router {
     routes: Vec<Route>,
-    fallback: Option<Route>,
+    /// Fallback routes, each for the URIs under its group's prefix.
+    fallbacks: Vec<Route>,
     attributes: Attributes,
 }
 
@@ -135,7 +136,9 @@ impl Router {
         &mut self.routes[index]
     }
 
-    /// Redirect one URI to another with a `302 Found`.
+    /// Redirect one URI to another with a `302 Found`. Parameters the
+    /// destination names are filled in from the request's:
+    /// `route.redirect("/posts/{post}", "/articles/{post}")`.
     pub fn redirect(&mut self, from: &str, to: &str) -> &mut Route {
         self.redirect_with(from, to, StatusCode::FOUND)
     }
@@ -147,8 +150,8 @@ impl Router {
 
     fn redirect_with(&mut self, from: &str, to: &str, status: StatusCode) -> &mut Route {
         let target = to.to_owned();
-        let handler = move || {
-            let target = target.clone();
+        let handler = move |RawParams(params): RawParams| {
+            let target = super::table::redirect_destination(&target, &params);
             async move { Redirect::to(target).status(status) }
         };
 
@@ -160,7 +163,9 @@ impl Router {
     }
 
     /// Handle requests that match no route (and no file in `public/`),
-    /// instead of responding with a `404`.
+    /// instead of responding with a `404`. In a group with a prefix, it
+    /// handles the URIs under it, as PHP Laravel's does: a fallback in the
+    /// API's routes handles `/api/..`, and the closest prefix wins.
     pub fn fallback<H, T>(&mut self, handler: H)
     where
         H: Handler<T, ()>,
@@ -169,10 +174,9 @@ impl Router {
         // Every method Laravel Omega routes, as with `any`: Axum's own `any` would
         // be a method fallback, which route layers can't wrap.
         let handler = axum::routing::on(ANY_FILTER, handler);
-        let mut fallback = self.route(ANY, "", handler, type_name::<H>());
-        // It handles any URI, so it's named as PHP Laravel names its own.
-        fallback.uri = "{fallback}".to_owned();
-        self.fallback = Some(fallback);
+        // Unlike PHP Laravel's, which is `GET` only, it takes every method.
+        let fallback = self.route(ANY, "{fallback}", handler, type_name::<H>());
+        self.fallbacks.push(fallback);
     }
 
     /// Start a group of routes whose URIs share a prefix.
@@ -202,8 +206,8 @@ impl Router {
         }
     }
 
-    pub(crate) fn into_parts(self) -> (Vec<Route>, Option<Route>) {
-        (self.routes, self.fallback)
+    pub(crate) fn into_parts(self) -> (Vec<Route>, Vec<Route>) {
+        (self.routes, self.fallbacks)
     }
 }
 
@@ -237,16 +241,14 @@ impl<'a> RouteGroup<'a> {
     pub fn group(self, routes: impl FnOnce(&mut Router)) {
         let mut group = Router {
             routes: Vec::new(),
-            fallback: None,
+            fallbacks: Vec::new(),
             attributes: self.attributes,
         };
 
         routes(&mut group);
 
         self.router.routes.append(&mut group.routes);
-        if group.fallback.is_some() {
-            self.router.fallback = group.fallback;
-        }
+        self.router.fallbacks.append(&mut group.fallbacks);
     }
 }
 
@@ -319,6 +321,27 @@ pub(crate) fn join(prefix: &str, uri: &str) -> String {
         "/".to_owned()
     } else {
         format!("/{}", joined.trim_start_matches('/'))
+    }
+}
+
+/// A route's parameters as they were matched, for redirect routes.
+struct RawParams(Vec<(String, String)>);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for RawParams {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut http::request::Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let params = axum::extract::RawPathParams::from_request_parts(parts, state)
+            .await
+            .map(|params| {
+                params
+                    .iter()
+                    .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        Ok(Self(params))
     }
 }
 

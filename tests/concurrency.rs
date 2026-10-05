@@ -1,0 +1,209 @@
+//! Many requests at once: to one session, to an application that hasn't
+//! booted yet, and alongside each other's shared state.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::config::session::Driver;
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+use laravel::routing::Router;
+use laravel::session::Session;
+use laravel::testing::{MakesHttpRequests, TestResponse};
+use rstest::rstest;
+use serde_json::json;
+
+mod support;
+
+use support::TempDir;
+
+/// How many requests each test sends at once.
+const REQUESTS: usize = 50;
+
+/// Send requests at once, each on a task of its own, so they really do run
+/// in parallel on the runtime's threads.
+async fn all_at_once<F, Fut>(send: F) -> Vec<TestResponse>
+where
+    F: Fn(usize) -> Fut,
+    Fut: Future<Output = TestResponse> + Send + 'static,
+{
+    let tasks: Vec<_> = (0..REQUESTS).map(|index| tokio::spawn(send(index))).collect();
+
+    let mut responses = Vec::with_capacity(REQUESTS);
+    for task in tasks {
+        responses.push(task.await.expect("the request shouldn't panic"));
+    }
+    responses
+}
+
+fn session_app(driver: Driver, sessions: &TempDir) -> Application {
+    let sessions = sessions.to_path_buf();
+
+    Application::configure()
+        .with_env(Env::default())
+        .with_config(move |config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+            config.session.driver = driver;
+            config.session.files = sessions;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/login", |session: Session| async move {
+                    session.put("name", "Taylor");
+                    session.regenerate()
+                });
+                route.get(
+                    "/touch/{index}",
+                    |session: Session, index: laravel::routing::Path<usize>| async move {
+                        session.put(&format!("touched.{}", index.0), true);
+                        session.flash("status", "Touched");
+                        session.get::<String>("name").unwrap_or_default()
+                    },
+                );
+                route.get("/whoami", |session: Session| async move {
+                    laravel::http::Json(json!({ "name": session.get::<String>("name"), "token": session.token() }))
+                });
+            });
+        })
+        .create()
+}
+
+#[rstest]
+#[case::file(Driver::File)]
+#[case::array(Driver::Array)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_session_survives_many_requests_at_once(#[case] driver: Driver) {
+    let sessions = TempDir::new("concurrent-sessions");
+    let app = session_app(driver, &sessions);
+    let login = app.post("/login").await;
+    login.assert_ok();
+    let before = app.get("/whoami").with_cookies_from(&login).await;
+
+    // Each request saves the whole session it read, so the last one wins,
+    // as in PHP Laravel. Whichever it is, what every request read is kept.
+    let responses = all_at_once(|index| {
+        let request = app.get(&format!("/touch/{index}")).with_cookies_from(&login);
+        async move { request.await }
+    })
+    .await;
+
+    for response in &responses {
+        response.assert_ok().assert_see("Taylor").assert_nothing_reported();
+    }
+
+    // For the cookie driver, the session is whichever cookie the browser
+    // kept: the last response's.
+    let latest = responses.last().unwrap();
+    let cookies = if matches!(driver, Driver::Cookie) {
+        latest
+    } else {
+        &login
+    };
+    let after = app.get("/whoami").with_cookies_from(cookies).await;
+    after.assert_ok();
+    assert_eq!(after.json()["name"], "Taylor");
+    assert_eq!(after.json()["token"], before.json()["token"]);
+}
+
+/// Registers a service that takes a while to build, counting how often it is.
+struct SlowService(Arc<AtomicUsize>);
+
+struct Pool;
+
+impl ServiceProvider for SlowService {
+    fn register(&self, app: &mut Registrar) {
+        let built = Arc::clone(&self.0);
+        app.singleton(move |_| async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            built.fetch_add(1, Ordering::SeqCst);
+            Ok(Pool)
+        });
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_first_requests_boot_the_application_once() {
+    let built = Arc::new(AtomicUsize::new(0));
+    let provider = SlowService(Arc::clone(&built));
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_providers(|providers| {
+            providers.add(provider);
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.get("/pool", |_pool: laravel::container::Inject<Pool>| async { "pooled" });
+            });
+        })
+        .create();
+
+    let responses = all_at_once(|_| {
+        let request = app.get("/api/pool");
+        async move { request.await }
+    })
+    .await;
+
+    for response in &responses {
+        response.assert_ok().assert_see("pooled");
+    }
+    assert_eq!(built.load(Ordering::SeqCst), 1);
+}
+
+/// A computation memoized for the request, numbered in the order requests
+/// compute it.
+async fn computation() -> usize {
+    static COMPUTED: AtomicUsize = AtomicUsize::new(0);
+
+    laravel::once(|| async { COMPUTED.fetch_add(1, Ordering::SeqCst) }).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn requests_at_once_each_see_their_own_context() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+            config.session.driver = Driver::Array;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.get("/echo/{index}", |index: laravel::routing::Path<usize>| async move {
+                    // Yield between writing and reading, so other requests
+                    // run in between on the same threads.
+                    laravel::view::share("index", index.0);
+                    laravel::cookies().queue(("index", index.0.to_string()));
+                    tokio::task::yield_now().await;
+                    // Memos are the request's own: computed once in it, and
+                    // again in every other.
+                    let first = computation().await;
+                    tokio::task::yield_now().await;
+                    let again = computation().await;
+                    format!(
+                        "{}:{}:{}",
+                        index.0,
+                        laravel::cookies().get("index").unwrap_or_default(),
+                        if first == again { "memoized" } else { "recomputed" },
+                    )
+                });
+            });
+        })
+        .create();
+
+    let responses = all_at_once(|index| {
+        let request = app.get(&format!("/echo/{index}"));
+        async move { request.await }
+    })
+    .await;
+
+    for (index, response) in responses.iter().enumerate() {
+        response.assert_ok().assert_see(&format!("{index}:{index}:memoized"));
+    }
+}

@@ -334,7 +334,8 @@ tuple_middleware!(A, B, C, D, E, F);
 /// request, and the `web` and `api` groups, which run on the routes of the
 /// web and API route files.
 ///
-/// Like PHP Laravel's, the defaults are:
+/// The defaults are like PHP Laravel's, except that [`TrustHosts`] is on,
+/// and method spoofing is middleware:
 ///
 /// - global, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`],
 ///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after
@@ -413,8 +414,9 @@ impl MiddlewareConfig {
         self.replace(TrustHosts::only(hosts))
     }
 
-    /// Replace the default middleware of the same type, wherever it is:
-    /// PHP Laravel's `$middleware->replace(..)`.
+    /// Replace the default middleware of the same type, wherever it is: in
+    /// the global middleware and both groups, where PHP Laravel's
+    /// `$middleware->replace(..)` only replaces global middleware.
     pub fn replace(&mut self, middleware: impl IntoMiddleware) -> &mut Self {
         let replacement = middleware.into_group();
 
