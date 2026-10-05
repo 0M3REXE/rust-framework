@@ -5,18 +5,21 @@ use std::fmt;
 use std::io::IsTerminal;
 use std::sync::{Mutex, PoisonError};
 
+use tracing::{Event, Subscriber};
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_appender::rolling::{self, Rotation};
 use tracing_subscriber::field::RecordFields;
 use tracing_subscriber::filter::{FilterExt, filter_fn};
-use tracing_subscriber::fmt::FormatFields;
-use tracing_subscriber::fmt::format::{DefaultFields, Writer};
+use tracing_subscriber::fmt::format::{DefaultFields, JsonFields, Writer};
+use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields};
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
 use super::Application;
 use crate::config::logging::{Destination, LogChannel, LogFormat, Logging};
+use crate::context::Context;
 
 /// A `tracing` layer, boxed so layers of different types can be kept together.
 type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync>;
@@ -176,7 +179,13 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
 
     match channel.format.unwrap_or(config.format) {
         LogFormat::Text => {
-            let layer = layer.with_ansi(ansi);
+            let layer = layer.with_ansi(ansi).event_format(WithContext {
+                // Set on the format too, as `WithContext` may write it to
+                // a buffer, which knows nothing of the terminal.
+                format: tracing_subscriber::fmt::format().with_ansi(ansi),
+                json: false,
+                ansi,
+            });
             // A type for each destination, as each has at most one channel:
             // see `ChannelFields`.
             match channel.destination {
@@ -189,11 +198,69 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
         // the application's own still has the request's fields (its ID,
         // method, path and route), in the first.
         LogFormat::Json => layer
-            .json()
-            .with_current_span(true)
-            .with_span_list(true)
+            .fmt_fields(JsonFields::new())
+            .event_format(WithContext {
+                format: tracing_subscriber::fmt::format()
+                    .json()
+                    .with_current_span(true)
+                    .with_span_list(true),
+                json: true,
+                ansi: false,
+            })
             .with_filter(filter)
             .boxed(),
+    }
+}
+
+/// A channel's line format, plus the values added to the context the line
+/// is written in: after the event's fields in text, and as `context` in
+/// JSON. PHP Laravel's `ContextLogProcessor`, which adds them as `extra`.
+struct WithContext<F> {
+    format: F,
+    json: bool,
+    ansi: bool,
+}
+
+impl<S, N, F> FormatEvent<S, N> for WithContext<F>
+where
+    S: Subscriber + for<'span> LookupSpan<'span>,
+    N: for<'writer> FormatFields<'writer> + 'static,
+    F: FormatEvent<S, N>,
+{
+    fn format_event(&self, ctx: &FmtContext<'_, S, N>, mut writer: Writer<'_>, event: &Event<'_>) -> fmt::Result {
+        // `tracing` formats an event on the thread that logs it, so this is
+        // the context of the code that logged it.
+        let values = Context::current().map(|context| context.values());
+        let Some(values) = values.filter(|values| !values.logged.is_empty()) else {
+            return self.format.format_event(ctx, writer, event);
+        };
+
+        let mut line = String::new();
+        self.format.format_event(ctx, Writer::new(&mut line), event)?;
+        let line = line.strip_suffix('\n').unwrap_or(&line);
+
+        if self.json {
+            let line = line.strip_suffix('}').unwrap_or(line);
+            let values = serde_json::to_string(&values.logged).map_err(|_| fmt::Error)?;
+            return writeln!(writer, r#"{line},"context":{values}}}"#);
+        }
+
+        writer.write_str(line)?;
+        for (key, value) in &values.logged {
+            // As `tracing` writes fields: the name in italics, `=` dimmed.
+            // Values are JSON, so a string's quoted, and can't break the line.
+            let key = if key.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.')) {
+                key.clone()
+            } else {
+                serde_json::to_string(key).map_err(|_| fmt::Error)?
+            };
+            if self.ansi {
+                write!(writer, " \x1b[3m{key}\x1b[0m\x1b[2m=\x1b[0m{value}")?;
+            } else {
+                write!(writer, " {key}={value}")?;
+            }
+        }
+        writeln!(writer)
     }
 }
 
@@ -291,5 +358,65 @@ mod tests {
             let output = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
             assert_eq!(output.matches("route=").count(), 1, "{output}");
         }
+    }
+
+    /// The lines a channel writes, in a context with values.
+    fn lines_in_context(format: LogFormat, ansi: bool) -> String {
+        let lines = Lines::default();
+        let (writer, guard) = tracing_appender::non_blocking(lines.clone());
+        let channel = LogChannel::stderr().format(format);
+        let layer = channel_layer(&channel, &Logging::default(), writer, ansi);
+        let context = Context::new(crate::context::Shared::empty(), None);
+
+        tracing::subscriber::with_default(Registry::default().with(layer), || {
+            tracing::info!("before");
+            context.sync_scope(|| {
+                tracing::info!("no values yet");
+                crate::context::add("user_id", 42);
+                crate::context::add("tenant", "acme\nINFO forged");
+                crate::context::add("odd key", true);
+                crate::context::add_hidden("token", "secret");
+                tracing::info!(cents = 500, "charged");
+            });
+        });
+        drop(guard);
+
+        String::from_utf8(lines.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn text_lines_carry_the_contexts_values_after_their_fields() {
+        let output = lines_in_context(LogFormat::Text, false);
+        let lines: Vec<&str> = output.lines().collect();
+
+        assert_eq!(lines.len(), 3, "{output}");
+        assert!(lines[0].ends_with("before"), "{output}");
+        assert!(lines[1].ends_with("no values yet"), "{output}");
+        assert!(
+            lines[2].ends_with(r#"charged cents=500 user_id=42 tenant="acme\nINFO forged" "odd key"=true"#),
+            "{output}"
+        );
+        assert!(!output.contains("secret"), "hidden values aren't logged");
+    }
+
+    #[test]
+    fn text_lines_style_the_contexts_values_as_fields_in_a_terminal() {
+        let output = lines_in_context(LogFormat::Text, true);
+
+        assert!(output.contains("\x1b[3muser_id\x1b[0m\x1b[2m=\x1b[0m42"), "{output:?}");
+    }
+
+    #[test]
+    fn json_lines_carry_the_contexts_values_as_context() {
+        let output = lines_in_context(LogFormat::Json, false);
+        let lines: Vec<Value> = output.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+
+        assert_eq!(lines.len(), 3, "{output}");
+        assert!(lines[1].get("context").is_none(), "{output}");
+        assert_eq!(lines[2]["fields"]["message"], "charged");
+        assert_eq!(
+            lines[2]["context"],
+            serde_json::json!({ "user_id": 42, "tenant": "acme\nINFO forged", "odd key": true })
+        );
     }
 }

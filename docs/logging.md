@@ -10,6 +10,7 @@
     - [Structured Fields](#structured-fields)
 - [Request Context](#request-context)
     - [Request IDs](#request-ids)
+    - [Adding Context](#adding-context)
 - [Errors and Panics](#errors-and-panics)
 - [Sending Logs Elsewhere](#sending-logs-elsewhere)
     - [Sentry](#sentry)
@@ -164,13 +165,68 @@ pub async fn show(id: RequestId) -> String {
 }
 ```
 
+<a name="adding-context"></a>
+### Adding Context
+
+Your application knows things about a request that Laravel Omega doesn't, such as who the user is, or which tenant they belong to. Like PHP Laravel's `Context` facade, `laravel::context::add` adds a value that every message written afterwards while handling the request carries, including the failure reported if the request fails. A middleware is a good place for it:
+
+```rust
+use laravel::http::{Middleware, Next, Response};
+use laravel::Request;
+
+pub struct IdentifyTenant;
+
+impl Middleware for IdentifyTenant {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        // `acme.example.com` is the `acme` tenant.
+        let tenant = request.host().split('.').next().unwrap_or_default();
+        laravel::context::add("tenant", tenant);
+
+        Ok(next.run(request).await)
+    }
+}
+```
+
+In the `text` format, the values follow the message's own fields, and in `json`, they're the line's `context` object:
+
+```text
+INFO request{id=4bf92f… method=POST path=/orders route=/orders}: app::orders: Order placed order_id=1042 tenant="acme"
+```
+
+The values can be read back, too. Values added with `add_hidden` are kept out of the logs, for values only your own code reads:
+
+```rust
+use laravel::context;
+
+context::add("tenant", "acme");
+context::add_hidden("feature_flags", flags);
+
+let tenant: Option<String> = context::get("tenant");
+let flags: Option<Flags> = context::get_hidden("feature_flags");
+
+context::has("tenant");          // true
+context::all();                  // every value added with `add`, as JSON
+context::forget("tenant");
+```
+
+Your channels write the values. A layer you [add yourself](#sending-logs-elsewhere), such as Sentry's, receives `tracing`'s events as they are. It's called as each message is logged, in the context that logged it, so it can read the values, but it also receives messages logged outside the application, such as at startup, so check for a context first:
+
+```rust
+let values = Context::current().map(|_| laravel::context::all()).unwrap_or_default();
+```
+
+[Reporters](errors.md#reporting-errors) always run in a context, so they can call `context::all()` directly.
+
+The values belong to the request, and are gone when it ends; work in [`Application::scope`](context.md) has values of its own. A task you spawn takes them along when you run it in the request's context with `Context::scope`, as it does for every helper.
+
 <a name="errors-and-panics"></a>
 ## Errors and Panics
 
-Failures your handlers return are logged by the [error handler](errors.md), with their type and the errors that caused them, and with the request's context like every other message. A handler that panics is logged with the file and line it panicked at:
+Failures your handlers return are logged by the [error handler](errors.md), with their type, where they were made and the errors that caused them, and with the request's context like every other message. A handler that panics is logged with the file and line it panicked at:
 
 ```text
-ERROR request{id=… method=GET path=/reports}: unhandled error error=Panic at src/http/handlers/reports.rs:42:9: the disk is full
+ERROR request{id=… method=GET path=/reports}: error reported error=No such file or directory (os error 2) type="std::io::error::Error" location=src/http/handlers/reports.rs:42:31 causes=[]
+ERROR request{id=… method=GET path=/reports}: error reported error=Panic at src/http/handlers/reports.rs:42:9: the disk is full type="laravel::error::Message" causes=[]
 ```
 
 <a name="sending-logs-elsewhere"></a>

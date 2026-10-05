@@ -96,6 +96,17 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.post("/checkout-with-context", checkout_with_context);
                 route.post("/upload", upload);
                 route.post("/dispatch", dispatch);
+                route.get("/recommendations", || async {
+                    std::fs::read("/no/such/recommendations").unwrap_or_else(|error| {
+                        laravel::report(error);
+                        Vec::new()
+                    });
+                    "no recommendations today"
+                });
+                route.get("/report-missing", || async {
+                    laravel::report(laravel::abort(404));
+                    "carried on"
+                });
             });
         })
         .with_exceptions(move |exceptions, _| {
@@ -318,6 +329,40 @@ async fn failures_are_reported() {
 }
 
 #[tokio::test]
+async fn failures_can_be_reported_without_failing_the_request() {
+    let reported = Arc::default();
+
+    app(false, &reported)
+        .get("/recommendations")
+        .await
+        .assert_ok()
+        .assert_see("no recommendations today")
+        .assert_reported::<std::io::Error>();
+
+    let reported = reported.lock().unwrap();
+    assert_eq!(reported.len(), 2, "{reported:?}");
+    assert_eq!(reported[1], "every: std::io::error::Error");
+}
+
+#[tokio::test]
+async fn reporting_an_expected_outcome_reports_nothing() {
+    let reported = Arc::default();
+
+    app(false, &reported)
+        .get("/report-missing")
+        .await
+        .assert_ok()
+        .assert_nothing_reported();
+
+    assert!(reported.lock().unwrap().is_empty());
+}
+
+#[test]
+fn reporting_outside_the_application_logs_the_error() {
+    laravel::report(std::io::Error::other("no application here"));
+}
+
+#[tokio::test]
 async fn expected_outcomes_are_not_reported() {
     let reported = Arc::default();
 
@@ -344,6 +389,20 @@ async fn only_failures_get_the_debug_page() {
         .assert_unprocessable()
         .assert_see("The email field is required.")
         .assert_dont_see("Caused by");
+}
+
+#[tokio::test]
+async fn failures_say_where_they_happened_in_debug_mode() {
+    let app = app(true, &Arc::default());
+
+    let response = app.get("/disk").header("accept", "application/json").await;
+    let json = response.json();
+    assert_eq!(json["file"], "tests/errors.rs", "the `?` in `disk`: {json}");
+    assert!(json["line"].as_u64().is_some(), "{json}");
+
+    app.get("/disk")
+        .await
+        .assert_see("std::io::error::Error at tests/errors.rs:");
 }
 
 #[tokio::test]

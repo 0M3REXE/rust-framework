@@ -4,6 +4,7 @@ use std::any::type_name;
 use std::backtrace::{Backtrace, BacktraceStatus};
 use std::error::Error as StdError;
 use std::fmt;
+use std::panic::Location;
 
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
@@ -56,6 +57,8 @@ pub struct Error {
     /// `None` for errors converted with `?`, whose status comes from their type.
     status: Option<StatusCode>,
     headers: Option<Box<HeaderMap>>,
+    /// `None` for panics, whose message says where they happened.
+    location: Option<&'static Location<'static>>,
 }
 
 impl Error {
@@ -76,6 +79,7 @@ impl Error {
         }
     }
 
+    #[track_caller]
     fn from_error<E>(error: E) -> Self
     where
         E: Into<anyhow::Error>,
@@ -85,6 +89,7 @@ impl Error {
             type_name: type_name::<E>(),
             status: None,
             headers: None,
+            location: Some(Location::caller()),
         }
     }
 
@@ -180,6 +185,20 @@ impl Error {
         self.inner.chain()
     }
 
+    /// Where the error was made: the `?` that converted it, or the call to
+    /// [`abort`] or [`Error::new`]. Unlike a [backtrace](Self::backtrace),
+    /// it costs nothing to keep. A handler's panic has none, since its
+    /// message says where it happened.
+    pub fn location(&self) -> Option<&'static Location<'static>> {
+        self.location
+    }
+
+    /// An error with no location of its own.
+    pub(crate) fn without_location(mut self) -> Self {
+        self.location = None;
+        self
+    }
+
     /// Where the error was created, when backtraces are enabled with the
     /// `RUST_BACKTRACE` or `RUST_LIB_BACKTRACE` environment variables.
     pub fn backtrace(&self) -> Option<&Backtrace> {
@@ -194,6 +213,8 @@ impl<E> From<E> for Error
 where
     E: Into<anyhow::Error>,
 {
+    // `?` passes its own location on to `from`, so this is the `?`'s.
+    #[track_caller]
     fn from(error: E) -> Self {
         Self::from_error(error)
     }
@@ -374,6 +395,7 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
     abort_if(!condition, status)
 }
 
+#[track_caller]
 fn http_error(status: StatusCode, message: Option<String>) -> Error {
     Error::new(status, HttpError { status, message })
 }
@@ -407,7 +429,11 @@ impl<T> OrAbort<T> for Option<T> {
     fn or_abort(self, status: impl IntoStatusCode) -> Result<T> {
         let status = status.into_status_code();
 
-        self.ok_or_else(|| http_error(status, None))
+        // Not `ok_or_else`: the error's location would be the closure's.
+        match self {
+            Some(value) => Ok(value),
+            None => Err(http_error(status, None)),
+        }
     }
 }
 
@@ -536,6 +562,27 @@ mod tests {
     #[should_panic(expected = "`42` isn't an HTTP status code")]
     fn abort_if_checks_the_status_even_when_it_passes() {
         let _ = abort_if(false, 42);
+    }
+
+    #[test]
+    fn errors_know_where_they_were_made() {
+        fn read() -> Result<()> {
+            std::fs::read("/no/such/file")?;
+            Ok(())
+        }
+
+        let line = line!();
+        let errors = [
+            (read().unwrap_err(), line - 4),
+            (abort(404), line + 3),
+            (None::<u8>.or_abort(404).unwrap_err(), line + 4),
+            (Error::msg(500, "broken"), line + 5),
+        ];
+
+        for (error, line) in errors {
+            let location = error.location().unwrap();
+            assert_eq!((location.file(), location.line()), (file!(), line), "{error}");
+        }
     }
 
     #[test]

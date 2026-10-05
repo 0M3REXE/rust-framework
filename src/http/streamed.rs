@@ -77,7 +77,7 @@ impl Streamed {
                 Err(error) if error.is::<ClientGone>() => {}
                 Err(error) => {
                     if let Some(context) = Context::current() {
-                        context.report(&error);
+                        context.report(error);
                     }
                     let _ = failures.send(Err(StreamFailed)).await;
                 }
@@ -193,7 +193,7 @@ impl JsonStream {
             .map(|(index, item)| {
                 let json = serde_json::to_vec(&item).map_err(|error| {
                     if let Some(context) = Context::current() {
-                        context.report(&Error::msg(
+                        context.report(Error::msg(
                             500,
                             format!("a streamed JSON item can't be serialized: {error}"),
                         ));

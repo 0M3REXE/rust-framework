@@ -19,6 +19,7 @@
 
 use std::fmt::Write;
 use std::future::{Future, IntoFuture};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ use crate::session::{RecordSession, SavedSession, SessionSeed};
 use tower::ServiceExt;
 
 use crate::error::Error;
-use crate::exceptions::Handled;
+use crate::exceptions::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::http::IntoStatusCode;
 use crate::routing::{HandlerId, RouteHandler, RouteParams, RouteTable};
@@ -104,6 +105,8 @@ impl MakesHttpRequests for Application {
             body: Bytes::new(),
             attachments: Vec::new(),
             session: None,
+            // As in PHP Laravel's tests, the client is the machine itself.
+            ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
         }
     }
 }
@@ -123,6 +126,8 @@ pub struct TestRequest {
     attachments: Vec<(String, String, Bytes)>,
     /// Values the request's session starts with.
     session: Option<Map<String, Value>>,
+    /// The address the request comes from.
+    ip: IpAddr,
 }
 
 impl TestRequest {
@@ -254,6 +259,25 @@ impl TestRequest {
         self
     }
 
+    /// Send the request from another IP address than `127.0.0.1`, such as
+    /// a load balancer's, for [`TrustProxies`](crate::http::middleware::TrustProxies)
+    /// to judge, or a client's, for `request.ip()`:
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/")
+    ///     .with_ip([10, 0, 0, 1])
+    ///     .header("x-forwarded-for", "203.0.113.7")
+    ///     .await
+    ///     .assert_ok();
+    /// # }
+    /// ```
+    pub fn with_ip(mut self, ip: impl Into<IpAddr>) -> Self {
+        self.ip = ip.into();
+        self
+    }
+
     /// Upload a file, as a form with a file input named `name` does: the
     /// request is sent as `multipart/form-data`, along with any
     /// [`form`](TestRequest::form) fields. Its content type is guessed from
@@ -343,7 +367,14 @@ impl TestRequest {
             .body(Body::from(self.body))
             .expect("a valid request URI");
         *request.headers_mut() = headers;
+        // Where a server puts the peer's address. The port is the
+        // client's own, which nothing reads.
+        request
+            .extensions_mut()
+            .insert(axum::extract::ConnectInfo(SocketAddr::new(self.ip, 0)));
         request.extensions_mut().insert(RecordSession);
+        let reports = RecordReports::default();
+        request.extensions_mut().insert(reports.clone());
         if let Some(values) = self.session {
             request.extensions_mut().insert(SessionSeed(values));
         }
@@ -363,6 +394,8 @@ impl TestRequest {
         TestResponse {
             root,
             handled: parts.extensions.get::<Handled>().cloned(),
+            // Read once the body is, since a stream may report as it's sent.
+            reports: std::mem::take(&mut *reports.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)),
             view: parts.extensions.get::<RenderedView>().cloned(),
             session: parts.extensions.get::<SavedSession>().map(|saved| saved.0.clone()),
             status: parts.status,
@@ -394,6 +427,8 @@ pub struct TestResponse {
     body: Bytes,
     routes: Arc<RouteTable>,
     handled: Option<Handled>,
+    /// The errors reported with `laravel::report`, or by a failing stream.
+    reports: Vec<Arc<Error>>,
     view: Option<RenderedView>,
     /// The session, as the request saved it.
     session: Option<Map<String, Value>>,
@@ -960,6 +995,9 @@ impl TestResponse {
                 let _ = write!(summary, "\n  caused by: {cause}");
             }
         }
+        for error in &self.reports {
+            let _ = write!(summary, "\n\nReported: {error} ({})", error.type_name());
+        }
 
         summary
     }
@@ -984,18 +1022,26 @@ impl TestResponse {
         self.handled.as_ref().map(|handled| &*handled.error)
     }
 
+    /// Every error reported while responding: the one the response was
+    /// rendered for, if it was a failure, and those passed to
+    /// [`report`](crate::report).
+    fn reported(&self) -> impl Iterator<Item = &Error> {
+        let handled = self.handled.iter().filter(|handled| handled.reported);
+        handled
+            .map(|handled| &*handled.error)
+            .chain(self.reports.iter().map(|error| &**error))
+    }
+
     /// Assert that an error of the given type was reported: logged, and
-    /// passed to the application's reporters.
+    /// passed to the application's reporters, whether it failed the
+    /// request or was passed to [`report`](crate::report).
     ///
     /// # Panics
     ///
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_reported<E: std::error::Error + Send + Sync + 'static>(&self) -> &Self {
-        let reported = self
-            .handled
-            .as_ref()
-            .is_some_and(|handled| handled.reported && handled.error.is::<E>());
+        let reported = self.reported().any(Error::is::<E>);
 
         assert!(
             reported,
@@ -1013,10 +1059,8 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_nothing_reported(&self) -> &Self {
-        let reported = self.handled.as_ref().filter(|handled| handled.reported);
-
         assert!(
-            reported.is_none(),
+            self.reported().next().is_none(),
             "expected nothing to be reported.\n\n{}",
             self.summary()
         );
@@ -1053,6 +1097,7 @@ mod tests {
             body: body.into(),
             routes: Arc::default(),
             handled: None,
+            reports: Vec::new(),
             view: None,
             session: None,
         }

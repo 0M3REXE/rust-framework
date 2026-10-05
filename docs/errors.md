@@ -11,6 +11,7 @@
     - [Headers](#headers)
 - [Invalid Input](#invalid-input)
 - [Failures and Expected Outcomes](#failures-and-expected-outcomes)
+    - [Reporting and Carrying On](#reporting-and-carrying-on)
 - [How Errors Are Rendered](#how-errors-are-rendered)
     - [Debug Mode](#debug-mode)
     - [Error Pages](#error-pages)
@@ -184,6 +185,26 @@ Laravel Omega treats errors differently depending on what their status says abou
 
 PHP Laravel draws a similar line by type rather than status: it never reports its HTTP exceptions, not even an `abort(500)`, which Laravel Omega does report, since it's a failure.
 
+Every report says where the error was made: the `?` that converted it, or the call to `abort` that created it. It's in the log line as `location`, and on the [debug page](#debug-mode).
+
+<a name="reporting-and-carrying-on"></a>
+### Reporting and Carrying On
+
+Sometimes a failure shouldn't fail the request: a page can still be shown without its recommendations, but someone should know the recommendation service is down. Like PHP Laravel's `report` helper, `laravel::report` reports an error without rendering it, so your code can carry on:
+
+```rust
+pub async fn show(product: Product) -> laravel::Result<View> {
+    let recommendations = fetch_recommendations(&product).await.unwrap_or_else(|error| {
+        laravel::report(error);
+        Vec::new()
+    });
+
+    Ok(view("products.show", json!({ "product": product, "recommendations": recommendations })))
+}
+```
+
+It takes any error, and it's reported just as a failed request's error would be: logged with the request's [context](logging.md#adding-context), and passed to your [reporters](#reporting-errors). An expected outcome, such as `laravel::report(abort(404))`, isn't reported, and neither is an error of a type you [ignore](#ignoring-errors-by-type).
+
 <a name="how-errors-are-rendered"></a>
 ## How Errors Are Rendered
 
@@ -199,7 +220,7 @@ As in PHP Laravel, an error is rendered where it happens: an error returned by a
 <a name="debug-mode"></a>
 ### Debug Mode
 
-With `APP_DEBUG=true`, failures render a detailed page instead: the error, its type, the errors that caused it, the route and the request. JSON responses gain the error's type and causes, too. Expected outcomes, such as a `404`, render normally even in debug mode, since there's nothing to debug.
+With `APP_DEBUG=true`, failures render a detailed page instead: the error, its type and where it was made, the errors that caused it, the route and the request. JSON responses gain the error's type, `file` and `line`, as in PHP Laravel, and its causes. Expected outcomes, such as a `404`, render normally even in debug mode, since there's nothing to debug.
 
 > [!WARNING]
 > Never enable debug mode in production. The details it shows are for you, not your users.
@@ -334,6 +355,7 @@ error.is_http();                        // whether it came from `abort`
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type
 error.chain();                          // the error and the errors that caused it
+error.location();                       // where it was made, such as `src/http/handlers/orders.rs:42:31`
 ```
 
 <a name="testing-errors"></a>
@@ -348,6 +370,15 @@ response.assert_status(402).assert_nothing_reported();
 assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 
 app.get("/reports").await.assert_server_error().assert_reported::<DiskFull>();
+```
+
+`assert_reported` sees errors passed to `laravel::report` too, so a test can check that a request [carried on](#reporting-and-carrying-on) after a failure:
+
+```rust
+app.get("/products/1")
+    .await
+    .assert_ok()
+    .assert_reported::<RecommendationsUnavailable>();
 ```
 
 When an assertion fails on a response that was an error, the failure message shows the error and its causes, so you don't have to read through the error page to find them.

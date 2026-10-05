@@ -11,9 +11,14 @@
 //!   as long as the request, or the scope;
 //! - [`cookies`](crate::cookies) and [`Redirect::back`](crate::Redirect::back)'s
 //!   referer belong to a request.
+//!
+//! The application adds values of its own with [`add`], such as the user a
+//! request is for, and every log line written in the context carries
+//! them, as with PHP Laravel's `Context` facade.
 
 mod body;
 mod once;
+mod values;
 
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -24,12 +29,14 @@ use serde::Serialize;
 pub(crate) use self::body::InContext;
 use self::once::Memos;
 pub use self::once::{once, once_for};
+use self::values::Values;
+pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hidden, has};
 use crate::config::Config;
 use crate::container::Services;
 use crate::cookie::Jar;
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
-use crate::exceptions::ExceptionHandler;
+use crate::exceptions::{ExceptionHandler, RecordReports};
 use crate::foundation::{Boot, Shutdown};
 use crate::routing::RouteTable;
 use crate::session::Session;
@@ -74,6 +81,9 @@ struct State {
     /// Shared, so reading it for a render is free; `share` copies it only
     /// while a render still holds the last version.
     view_data: Mutex<Arc<ViewData>>,
+    /// The values the application added. Shared, so a log line reads them
+    /// without copying.
+    values: Mutex<Arc<Values>>,
     request: Option<RequestState>,
 }
 
@@ -101,6 +111,8 @@ pub(crate) struct RequestState {
     session: Mutex<Option<Session>>,
     /// The htmx request headers the response depends on, for its `Vary`.
     htmx_vary: AtomicU8,
+    /// Where a test request keeps the errors it reports.
+    reports: Option<RecordReports>,
 }
 
 impl RequestState {
@@ -111,7 +123,14 @@ impl RequestState {
             cookies,
             session: Mutex::default(),
             htmx_vary: AtomicU8::new(0),
+            reports: None,
         }
+    }
+
+    /// Keep the errors the request reports, for a test's assertions.
+    pub(crate) fn recording_reports(mut self, reports: Option<RecordReports>) -> Self {
+        self.reports = reports;
+        self
     }
 }
 
@@ -122,6 +141,7 @@ impl Context {
             app,
             memos: Memos::default(),
             view_data: Mutex::default(),
+            values: Mutex::default(),
             request,
         }))
     }
@@ -163,8 +183,17 @@ impl Context {
 
     /// Report a failure that has no response to become, such as one while
     /// streaming a response: logged, and passed to the reporters.
-    pub(crate) fn report(&self, error: &crate::Error) {
-        self.0.app.exceptions.report(error);
+    pub(crate) fn report(&self, error: crate::Error) {
+        let reported = self.0.app.exceptions.report(&error);
+
+        if reported
+            && let Some(RecordReports(reports)) = self.0.request.as_ref().and_then(|request| request.reports.as_ref())
+        {
+            reports
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(Arc::new(error));
+        }
     }
 
     /// Resolves once the server begins to stop.

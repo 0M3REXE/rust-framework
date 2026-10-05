@@ -4,6 +4,7 @@
 - [What the Context Holds](#what-the-context-holds)
 - [Memoizing With Once](#memoizing-with-once)
     - [Keyed Values](#keyed-values)
+- [Adding Values](#adding-values)
 - [Working Outside a Request](#working-outside-a-request)
 - [Spawned Tasks](#spawned-tasks)
 - [Outside the Application](#outside-the-application)
@@ -33,6 +34,8 @@ The context has three layers, and each helper needs only some of them:
 | `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
 | `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
 | `laravel::view::share` | A context | Any context, for the views it renders |
+| `laravel::context::add`, `get` and friends | A context | Any context, until it ends |
+| `laravel::report` | The application | Any context; outside the application, it only logs |
 | `laravel::cookies`, `Redirect::back` | A request | Requests only (without one, `back` goes to the home page) |
 | `laravel::csrf_token`, `laravel::csrf_field` | A request with a session | The `web` group's routes |
 
@@ -64,6 +67,19 @@ pub async fn find_user(id: u64) -> Option<User> {
 
 > [!NOTE]
 > The closures given to `once` and `once_for` can't capture variables. If `find_user` captured `id` instead of receiving it as the key, `find_user(2)` would get user 1's result, so a closure that captures anything fails to compile. Pass what the value depends on as the key.
+
+<a name="adding-values"></a>
+## Adding Values
+
+Like PHP Laravel's `Context` facade, the context holds values of your own, such as the user or tenant a request is for, and every log message written in the context carries them:
+
+```rust
+laravel::context::add("tenant", "acme");
+
+let tenant: Option<String> = laravel::context::get("tenant");
+```
+
+See [Adding Context](logging.md#adding-context) in the logging docs for what's logged, and for hidden values that aren't.
 
 <a name="working-outside-a-request"></a>
 ## Working Outside a Request
@@ -97,7 +113,7 @@ tokio::spawn(context.scope(async {
 }));
 ```
 
-The spawned task shares the context, including its memoized values, so `once` still computes each value just once.
+The spawned task shares the context, including its memoized values, so `once` still computes each value just once, and the values you've [added](#adding-values), so its log messages carry them too.
 
 <a name="outside-the-application"></a>
 ## Outside the Application

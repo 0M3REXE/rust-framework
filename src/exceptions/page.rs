@@ -56,11 +56,15 @@ pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> Str
 
     let _ = write!(
         body,
-        r#"<span class="status">{} {}</span><h1>{}</h1><div class="type">{}</div>"#,
+        r#"<span class="status">{} {}</span><h1>{}</h1><div class="type">{}{}</div>"#,
         status.as_u16(),
         status.canonical_reason().unwrap_or_default(),
         escape(&error.to_string()),
         escape(error.type_name()),
+        error
+            .location()
+            .map(|location| format!(" at {}", escape(&location.to_string())))
+            .unwrap_or_default(),
     );
 
     let mut causes = error.chain().skip(1).peekable();

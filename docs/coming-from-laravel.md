@@ -306,7 +306,9 @@ See [HTTP Tests](testing.md).
 | An exception's `render()` or status | `exceptions.status::<E>(402)` |
 | `ValidationException` | `InvalidInput`, with PHP Laravel's JSON shape |
 | `Log::info('...', [...])` | `tracing::info!(field = .., "...")` |
-| `Log::withContext([...])` | Automatic: every line carries the request's ID, method, path and route |
+| `Log::withContext([...])` | `laravel::context::add(..)`; the request's ID, method, path and route are on every line already |
+| `Context::add('tenant', $tenant)`, `get`, `addHidden` | `laravel::context::add("tenant", tenant)`, `get::<T>(..)`, `add_hidden` |
+| `report($e)` | `laravel::report(error)` |
 | `LOG_STACK=daily,stderr` | `LOG_CHANNEL=daily,stderr` |
 | A Sentry log channel | `with_logging(..)`, adding Sentry's `tracing` layer |
 | `$exceptions->report(fn (Throwable $e) => ...)` | `exceptions.report_all(\|error\| ..)` |
@@ -333,6 +335,7 @@ See [HTTP Tests](testing.md).
 | `$this->loadViewsFrom(...)` | `views.namespace("courier", laravel::embed!("resources/views"))`, in a provider's `views` hook |
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`: served from the binary, nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
+| `$this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])` | `.with_ip([10, 0, 0, 1])` |
 | `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
 | `dd($value)` | `dbg!(value)` |
 
@@ -390,6 +393,8 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | A returned string is `text/html` | It's `text/plain`; return `Html` for markup |
 | Time and body size are limited by `php.ini` | Every route has a 30 second timeout (`503`) and a 16 MB body limit (`413`), each configurable per route |
 | HTTP exceptions are never reported, even `abort(500)`; other exceptions always are | Server statuses are reported and client statuses aren't, whatever the error's type |
+| `Context` values are a log record's `extra` | They're a JSON line's `context`, and follow the message's fields in text |
+| `Context` has stacks, counters, `remember` and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, `all` and hidden twins, for the request or scope; there are no queues yet |
 | An error page's message is the status's ("Not Found"), and `abort(404)` JSON has an empty message | A client error's message is shown on its page, and is "Not Found" in JSON; a server error's is hidden, in JSON too |
 | A `419` reads "Page Expired" | It reads "CSRF token mismatch." |
 | `response()->file()` of a missing file is a `500` | It's a `404` |

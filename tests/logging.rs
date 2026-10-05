@@ -85,6 +85,10 @@ fn app(env: Env) -> Application {
                     request.id().unwrap_or_default().to_owned()
                 });
                 route.get("/id", |id: RequestId| async move { id.to_string() });
+                route.get("/broken", || async {
+                    std::fs::read("/no/such/file")?;
+                    Ok::<_, laravel::Error>("read")
+                });
                 route.get("/panic", || async {
                     panic!("the disk is full");
                     #[expect(unreachable_code, reason = "the handler's response type")]
@@ -148,10 +152,25 @@ async fn panics_are_reported_with_where_they_happened() {
         .await
         .assert_server_error();
 
-    let report = lines.find("unhandled error");
+    let report = lines.find("error reported");
     let error = report["fields"]["error"].as_str().unwrap();
     assert!(error.starts_with("Panic at tests/logging.rs:"), "{error}");
     assert!(error.ends_with(": the disk is full"), "{error}");
+    assert!(report["fields"].get("location").is_none(), "not the kernel's: {report}");
+}
+
+#[tokio::test]
+async fn failures_are_logged_with_where_they_happened() {
+    let (lines, _guard) = Lines::capture();
+
+    app(Env::default()).get("/broken").await.assert_server_error();
+
+    let report = lines.find("error reported");
+    let location = report["fields"]["location"].as_str().unwrap();
+    assert!(
+        location.starts_with("tests/logging.rs:"),
+        "the `?` in the handler: {location}"
+    );
 }
 
 /// A process has one global logger, so this is the one test that installs it.

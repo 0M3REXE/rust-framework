@@ -165,13 +165,15 @@ impl Event {
 
     /// The event for Axum, or `None`, reported, when it can't be sent.
     fn into_sse(self) -> Option<sse::Event> {
-        let event = self.sse();
-        if let Err(error) = &event
-            && let Some(context) = Context::current()
-        {
-            context.report(error);
+        match self.sse() {
+            Ok(event) => Some(event),
+            Err(error) => {
+                if let Some(context) = Context::current() {
+                    context.report(error);
+                }
+                None
+            }
         }
-        event.ok()
     }
 
     fn sse(self) -> crate::Result<sse::Event> {

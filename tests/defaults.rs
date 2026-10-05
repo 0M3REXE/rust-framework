@@ -349,21 +349,15 @@ async fn configured_proxies_report_the_client() {
         })
         .create();
 
-    let mut request = http::Request::get("/api/ip")
-        .header("host", "localhost")
+    app.get("/api/ip")
+        .with_ip([10, 0, 0, 1])
         .header("x-forwarded-for", "203.0.113.7")
-        .body(laravel::axum::body::Body::empty())
-        .unwrap();
-    request
-        .extensions_mut()
-        .insert(laravel::axum::extract::ConnectInfo(std::net::SocketAddr::from((
-            [10, 0, 0, 1],
-            4000,
-        ))));
-    let response = tower::ServiceExt::oneshot(app.into_router(), request).await.unwrap();
-    let body = http_body_util::BodyExt::collect(response.into_body()).await.unwrap();
-
-    assert_eq!(body.to_bytes(), "203.0.113.7");
+        .await
+        .assert_see("203.0.113.7");
+    app.get("/api/ip")
+        .header("x-forwarded-for", "203.0.113.7")
+        .await
+        .assert_see("127.0.0.1");
 }
 
 #[tokio::test]

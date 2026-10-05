@@ -283,9 +283,7 @@ impl ExceptionHandler {
         for report in &self.exceptions.reporters {
             report(error);
         }
-
-        let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
-        tracing::error!(error = %error, r#type = error.type_name(), ?causes, "unhandled error");
+        log(error);
 
         true
     }
@@ -315,6 +313,10 @@ impl ExceptionHandler {
 
             if self.debug && is_failure {
                 body["exception"] = Value::from(error.type_name());
+                if let Some(location) = error.location() {
+                    body["file"] = Value::from(location.file());
+                    body["line"] = Value::from(location.line());
+                }
                 body["causes"] = error
                     .chain()
                     .skip(1)
@@ -343,6 +345,51 @@ impl ExceptionHandler {
             None => (status, Html(page::simple(status, &message))).into_response(),
         }
     }
+}
+
+/// Report a failure and carry on, like PHP Laravel's `report($e)`: for an
+/// error the application can recover from, but someone should know about.
+///
+/// ```no_run
+/// # struct Product;
+/// # async fn fetch_recommendations() -> anyhow::Result<Vec<Product>> { Ok(vec![]) }
+/// async fn recommendations() -> Vec<Product> {
+///     fetch_recommendations().await.unwrap_or_else(|error| {
+///         laravel::report(error);
+///         Vec::new()
+///     })
+/// }
+/// ```
+///
+/// It's reported as a failed request's error is: logged, with the request's
+/// fields and [context](crate::context::add), and passed to the
+/// [reporters](Exceptions::report_all), unless it's an expected outcome,
+/// such as a `404`, or of a type the application
+/// [doesn't report](Exceptions::dont_report). Outside the application, such
+/// as in a task spawned without its [`Context`](crate::context::Context),
+/// it's only logged.
+#[track_caller]
+pub fn report(error: impl Into<Error>) {
+    let error = error.into();
+
+    match crate::context::Context::current() {
+        Some(context) => context.report(error),
+        // There are no reporters to pass it to, but the error still
+        // shouldn't be lost, or become a panic on its way to the logs.
+        None => log(&error),
+    }
+}
+
+/// Log a failure.
+fn log(error: &Error) {
+    let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+    tracing::error!(
+        error = %error,
+        r#type = error.type_name(),
+        location = error.location().map(tracing::field::display),
+        ?causes,
+        "error reported"
+    );
 }
 
 /// The application's own page for an error, as in PHP Laravel: the view
@@ -383,6 +430,11 @@ pub(crate) struct Handled {
     pub(crate) error: Arc<Error>,
     pub(crate) reported: bool,
 }
+
+/// Marks a test request, whose context keeps the errors it reports with
+/// [`report`], for the test client's report assertions.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
 /// An error waiting to be rendered by the nearest [`ResponseBoundary`].
 /// Response extensions must be `Clone`, hence the `Arc`.

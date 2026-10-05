@@ -38,6 +38,8 @@ To make a request to your application, you may use the `get`, `post`, `put`, `pa
 
 The first request boots your application, building its services and booting its providers, so your tests exercise those too. If booting fails, the test fails with the reason.
 
+As in PHP Laravel, test requests don't go over the network: each one is handed straight to your application, and goes through everything a real request does, from global middleware and routing to your route's middleware and handler, and back out.
+
 <a name="customizing-request-headers"></a>
 ### Customizing Request Headers
 
@@ -52,6 +54,16 @@ app.get("/users")
 ```
 
 The test client sends requests to the host in your `APP_URL`, and with `Sec-Fetch-Site: same-origin`, like a browser on your application's own pages, so [CSRF protection](csrf.md) lets your test requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+
+Requests come from `127.0.0.1`, as in PHP Laravel. To send one from another address, such as a load balancer's, so you can test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
+
+```rust
+app.get("/ip")
+    .with_ip([10, 0, 0, 1])
+    .header("x-forwarded-for", "203.0.113.7")
+    .await
+    .assert_see("203.0.113.7");
+```
 
 <a name="sending-input"></a>
 ### Sending Input
@@ -205,7 +217,7 @@ let response = app.post("/checkout").await;
 assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 ```
 
-`assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
+`assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
 
 <a name="testing-without-requests"></a>
 ## Testing Without Requests

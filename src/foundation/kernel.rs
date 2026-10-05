@@ -17,7 +17,7 @@ use tracing::Instrument;
 use crate::context::{Context, InContext, RequestState, Shared};
 use crate::cookie::Jar;
 use crate::error::Error;
-use crate::exceptions::ResponseBoundary;
+use crate::exceptions::{RecordReports, ResponseBoundary};
 use crate::http::RequestId;
 use crate::http::middleware::TrustProxies;
 use crate::http::request::root;
@@ -91,15 +91,18 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     let context = Context::new(
         Arc::clone(&kernel.app),
-        Some(RequestState::new(
-            root(request.headers(), request.uri()),
-            request
-                .headers()
-                .get(header::REFERER)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned),
-            Jar::new(&kernel.app.config, request.headers()),
-        )),
+        Some(
+            RequestState::new(
+                root(request.headers(), request.uri()),
+                request
+                    .headers()
+                    .get(header::REFERER)
+                    .and_then(|value| value.to_str().ok())
+                    .map(str::to_owned),
+                Jar::new(&kernel.app.config, request.headers()),
+            )
+            .recording_reports(request.extensions().get::<RecordReports>().cloned()),
+        ),
     );
 
     // Health checks are answered here, before any middleware: a load
@@ -256,5 +259,7 @@ fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
         None => format!("Panic: {message}"),
     };
 
-    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message)
+        .without_location()
+        .into_response()
 }
