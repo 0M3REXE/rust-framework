@@ -197,6 +197,8 @@ Here are the variables Laravel Omega's own sections read, and their defaults.
 | `host` | `SERVER_HOST` | `127.0.0.1` |
 | `port` | `SERVER_PORT` | `8000` |
 | `shutdown_timeout` | `SERVER_SHUTDOWN_TIMEOUT`, in seconds | 20 seconds |
+| `max_file_uploads` | `SERVER_MAX_FILE_UPLOADS`, PHP's `max_file_uploads` | `20` |
+| `max_input_vars` | `SERVER_MAX_INPUT_VARS`, PHP's `max_input_vars`, for multipart forms | `1000` |
 
 See [Serving Your Application](console.md#serving-your-application).
 

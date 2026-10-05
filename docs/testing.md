@@ -70,6 +70,16 @@ app.post("/login")
     .assert_redirect_to("/dashboard");
 ```
 
+To upload a file, as a form with a file input does, `attach` it: the request becomes `multipart/form-data`, with any `form` fields alongside. Its content type is guessed from its name, as a browser's would be:
+
+```rust
+app.post("/avatar")
+    .attach("avatar", "taylor.png", std::fs::read("tests/fixtures/taylor.png")?)
+    .form(&[("name", "Taylor")])
+    .await
+    .assert_ok();
+```
+
 <a name="cookies-and-sessions"></a>
 ### Cookies and Sessions
 

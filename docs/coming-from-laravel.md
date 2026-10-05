@@ -287,6 +287,7 @@ See [HTTP Tests](testing.md).
 | `$this->app->singleton(...)` | `app.singleton(\|app\| async { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
 | `$request->boolean('subscribe')` | `request.boolean("subscribe")` |
+| `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
 | `$request->validate([...])` | `request.parse::<T>()?`, for now |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
 | `abort(404)` | `laravel::abort!(404)` |
@@ -301,7 +302,7 @@ See [HTTP Tests](testing.md).
 | `withRouting(health: '/up')` | `routing.health("/up")` |
 | `config/cors.php` | `config.cors`, in a config file |
 | `$middleware->trustHosts()` | On by default outside `local` and `testing`; `middleware.trust_hosts([..])` |
-| `@method('DELETE')` | A hidden `_method` field, as in PHP Laravel, in URL-encoded forms only |
+| `@method('DELETE')` | A hidden `_method` field, as in PHP Laravel |
 | `abort_if(...)` | `laravel::abort_if(..)?` |
 | `findOrFail` | `.or_abort(404)?` |
 | `->withExceptions(...)` | `.with_exceptions(..)` |
@@ -362,7 +363,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 
 | PHP Laravel | Laravel Omega |
 | --- | --- |
-| `multipart/form-data` bodies are input, with their files, and may carry `_method` | They aren't read yet: no input, no uploads, and no method spoofing from them, or from the query string |
+| `$file->store('avatars')` saves an upload to a disk | Not yet: copy the file from its `path` |
 | Invalid input in a form redirects back with its errors and old input | It's a `422` page, until `Valid<T>` arrives; JSON requests get the same `422` JSON as PHP Laravel's |
 | A body that isn't valid JSON is ignored, and any `+json` type is JSON | It's a `400`, and only `application/json` is JSON |
 | `items[0][name]` is an array | It's an object keyed `"0"` |

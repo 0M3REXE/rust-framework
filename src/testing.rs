@@ -100,6 +100,7 @@ impl MakesHttpRequests for Application {
             uri: uri.to_owned(),
             headers,
             body: Bytes::new(),
+            attachments: Vec::new(),
         }
     }
 }
@@ -115,6 +116,8 @@ pub struct TestRequest {
     uri: String,
     headers: HeaderMap,
     body: Bytes,
+    /// Files to upload: the field's name, the file's name and its contents.
+    attachments: Vec<(String, String, Bytes)>,
 }
 
 impl TestRequest {
@@ -219,6 +222,68 @@ impl TestRequest {
         self
     }
 
+    /// Upload a file, as a form with a file input named `name` does: the
+    /// request is sent as `multipart/form-data`, along with any
+    /// [`form`](TestRequest::form) fields. Its content type is guessed from
+    /// its name, as browsers do.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application, png: Vec<u8>) {
+    /// app.post("/avatar")
+    ///     .attach("avatar", "taylor.png", png)
+    ///     .form(&[("name", "Taylor")])
+    ///     .await
+    ///     .assert_ok();
+    /// # }
+    /// ```
+    pub fn attach(mut self, name: &str, file_name: &str, contents: impl Into<Bytes>) -> Self {
+        self.attachments
+            .push((name.to_owned(), file_name.to_owned(), contents.into()));
+        self
+    }
+
+    /// The body as a multipart form, with the form's fields and the files.
+    fn multipart(&mut self) {
+        const BOUNDARY: &str = "laravel-omega-test-boundary";
+
+        let is_form = self
+            .headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|content_type| content_type == "application/x-www-form-urlencoded");
+        let fields: Vec<(String, String)> = if is_form {
+            serde_urlencoded::from_bytes(&self.body).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        let mut body = Vec::new();
+        for (name, value) in fields {
+            body.extend_from_slice(
+                format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
+                    .as_bytes(),
+            );
+        }
+        for (name, file_name, contents) in std::mem::take(&mut self.attachments) {
+            let content_type = mime_guess::from_path(&file_name).first_or_octet_stream();
+            body.extend_from_slice(
+                format!(
+                    "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n"
+                )
+                .as_bytes(),
+            );
+            body.extend_from_slice(&contents);
+            body.extend_from_slice(b"\r\n");
+        }
+        body.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+
+        self.body = body.into();
+        self.headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("multipart/form-data; boundary=laravel-omega-test-boundary"),
+        );
+    }
+
     /// Send the request, booting the application first if needed.
     ///
     /// # Panics
@@ -226,11 +291,14 @@ impl TestRequest {
     /// Panics when the URI is invalid, the application fails to boot, or
     /// the response's body fails part way, which a client would see as a
     /// broken response.
-    pub async fn send(self) -> TestResponse {
+    pub async fn send(mut self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
             panic!("The application failed to boot: {error}");
         }
 
+        if !self.attachments.is_empty() {
+            self.multipart();
+        }
         let mut headers = self.headers;
         // As an HTTP client sends it.
         if !self.body.is_empty() && !headers.contains_key(header::CONTENT_LENGTH) {

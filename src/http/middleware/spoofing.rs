@@ -4,6 +4,7 @@ use http::Method;
 
 use super::{BodyLimit, Middleware, Next};
 use crate::error::Result;
+use crate::http::upload;
 use crate::http::{Request, Response, header};
 
 /// Lets HTML forms, which can only send `GET` and `POST`, send `PUT`,
@@ -15,9 +16,19 @@ use crate::http::{Request, Response, header};
 /// </form>
 /// ```
 ///
+/// The field may be in a URL-encoded or `multipart/form-data` body, as with
+/// a form that uploads files, or in the query string, as in PHP Laravel.
 /// JavaScript clients may send the `X-HTTP-Method-Override` header instead.
 /// Only `POST` requests are spoofed, and only into those methods, so a
 /// spoofed request is still checked for [forgery](super::PreventRequestForgery).
+///
+/// This runs before routing, so it only peeks at a form that uploads files:
+/// it reads the fields before the first file, then leaves the whole body for
+/// the route, which reads the upload under its own
+/// [`BodyLimit`](super::BodyLimit). So `_method` must come before the
+/// form's file inputs, as it does with PHP Laravel's `@method`. A URL-encoded
+/// form over the global limit isn't read for `_method`: send the header, or
+/// `_method` in the query string, instead.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SpoofMethods;
 
@@ -38,13 +49,21 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
     let method = match request.header("x-http-method-override") {
         Some(method) => method.to_owned(),
         None => {
-            // Only forms send `_method`, so other bodies aren't read here.
-            let is_form = request
-                .header(header::CONTENT_TYPE)
-                .is_some_and(|content_type| content_type.starts_with("application/x-www-form-urlencoded"));
-            if !is_form {
-                return Ok(None);
+            let content_type = request.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
+
+            // A form that uploads files is only peeked at: its `_method` comes
+            // before its files, and the body is left for the route to read.
+            if content_type.starts_with("multipart/form-data") && !request.is_loaded() {
+                let (method, body) = upload::peek_method(request.take_body(), &content_type).await;
+                request.set_body(body);
+                return Ok(method
+                    .or_else(|| request.string("_method").map(str::to_owned))
+                    .and_then(|method| spoofable(&method)));
             }
+
+            // Only forms send `_method` in their body, so other bodies aren't
+            // read here; the query string is input already.
+            let is_form = content_type.starts_with("application/x-www-form-urlencoded");
 
             // This runs before routing, under the global limit, so a body
             // known to be over it is left for the route, which may allow more.
@@ -56,13 +75,11 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
             let length = request
                 .header(header::CONTENT_LENGTH)
                 .and_then(|length| length.parse::<usize>().ok());
-            if let (Some(limit), Some(length)) = (limit, length)
-                && length > limit
-            {
-                return Ok(None);
-            }
+            let within_limit = !matches!((limit, length), (Some(limit), Some(length)) if length > limit);
 
-            request.load_input().await?;
+            if is_form && within_limit {
+                request.load_input().await?;
+            }
             match request.string("_method") {
                 Some(method) => method.to_owned(),
                 None => return Ok(None),
@@ -70,7 +87,12 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
         }
     };
 
-    Ok(Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+    Ok(spoofable(&method))
+}
+
+/// The method a `_method` asks for, if it's one that can be spoofed.
+fn spoofable(method: &str) -> Option<Method> {
+    Method::from_bytes(method.to_ascii_uppercase().as_bytes())
         .ok()
-        .filter(|method| matches!(*method, Method::PUT | Method::PATCH | Method::DELETE)))
+        .filter(|method| matches!(*method, Method::PUT | Method::PATCH | Method::DELETE))
 }

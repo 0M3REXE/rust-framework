@@ -11,6 +11,10 @@
     - [Determining if Input Is Present](#determining-if-input-is-present)
     - [Deserializing Input](#deserializing-input)
     - [Body Size](#body-size)
+- [Files](#files)
+    - [Retrieving Uploaded Files](#retrieving-uploaded-files)
+    - [File Names, Types and Extensions](#file-names-types-and-extensions)
+    - [Keeping Uploaded Files](#keeping-uploaded-files)
 - [Input in Middleware](#input-in-middleware)
     - [Changing Input](#changing-input)
     - [Transforming Input](#transforming-input)
@@ -87,7 +91,7 @@ Laravel Omega's [error handler](errors.md) uses `expects_json` to decide whether
 <a name="retrieving-input"></a>
 ### Retrieving Input
 
-You may access all of the user's input, from the query string merged with a JSON or URL-encoded form body, without worrying about which HTTP verb was used. Multipart bodies, which carry file uploads, aren't read yet:
+You may access all of the user's input, from the query string merged with a JSON or form body (URL-encoded, or `multipart/form-data` with [files](#files)), without worrying about which HTTP verb or content type was used:
 
 ```rust
 let all = request.all();                   // &Map<String, Value>
@@ -168,6 +172,72 @@ If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.
 ### Body Size
 
 Bodies up to 16 MB are read into memory, unless the route has a [`BodyLimit`](middleware.md#body-size) of its own. A larger body is rejected with a `413 Payload Too Large` response, and a body that isn't valid for its content type, such as malformed JSON, with a `400 Bad Request`.
+
+<a name="files"></a>
+## Files
+
+<a name="retrieving-uploaded-files"></a>
+### Retrieving Uploaded Files
+
+A form that uploads files sends them in a `multipart/form-data` body, along with its other fields, which are input like any form's. Retrieve an uploaded file with `file`, which returns an `UploadedFile`, and check for one with `has_file`:
+
+```rust
+use laravel::Request;
+
+pub async fn update(request: Request) -> laravel::Result<Redirect> {
+    if let Some(avatar) = request.file("avatar") {
+        // ...
+    }
+
+    if request.has_file("avatar") {
+        // ...
+    }
+    // ...
+}
+```
+
+A file input left empty uploads nothing, so `has_file` is `false` for it.
+
+Files are named like input, in "dot" notation: `user[avatar]` is `user.avatar`. The files of a list, such as an input named `photos[]` with `multiple`, are `photos.0`, `photos.1` and so on, or all of them at once with `files`:
+
+```rust
+for photo in request.files("photos") {
+    // ...
+}
+```
+
+`all_files` gives every uploaded file, with its name.
+
+Uploads count toward the route's [body size](#body-size) limit, 16 MB by default, so give a route that takes large files a larger one, such as `.middleware(BodyLimit::megabytes(100))`. As with PHP's `max_file_uploads` and `max_input_vars`, a form may upload at most 20 files and send at most 1,000 other fields; the `server` section's [`max_file_uploads` and `max_input_vars`](configuration.md) change that. A form over any of these limits is a `413`.
+
+<a name="file-names-types-and-extensions"></a>
+### File Names, Types and Extensions
+
+An `UploadedFile` tells you about the file:
+
+```rust
+let name = avatar.client_name();                // "Taylor's photo.PNG"
+let size = avatar.size();                       // in bytes
+let content_type = avatar.content_type();       // Some("image/png")
+let extension = avatar.extension();             // Some("png")
+```
+
+`content_type` and `extension` come from the file's contents, as PHP Laravel's `getMimeType` and `extension` do, so they're right whatever the user named the file. They're `None` for a format that isn't recognized, such as plain text. What the user's browser said is there too, in `client_name`, `client_extension` and `client_content_type`, but it's only the user's claim: never trust it to decide what a file is, or use the name as a path.
+
+<a name="keeping-uploaded-files"></a>
+### Keeping Uploaded Files
+
+An upload is written to a temporary file as it arrives, rather than kept in memory, and the temporary file is deleted when the request is done with it. Temporary files are in the system's temporary directory, as PHP's are (`TMPDIR` changes it); in some containers that directory is kept in memory, so give it room for your largest uploads. Read it with `bytes`, or from its `path`, and copy it wherever you'd like to keep it:
+
+```rust
+let path = request.config().app.storage_path("app/avatars").join(format!("{}.png", user.id));
+tokio::fs::copy(avatar.path(), &path).await?;
+```
+
+Name the copy yourself, as above, rather than with `client_name`.
+
+> [!NOTE]
+> PHP Laravel's `store` and `storeAs`, which save files to a filesystem disk, aren't here yet.
 
 <a name="input-in-middleware"></a>
 ## Input in Middleware

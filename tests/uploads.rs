@@ -1,0 +1,322 @@
+//! Uploaded files: `multipart/form-data` bodies, read into input and files.
+
+use laravel::config::Env;
+use laravel::config::session::Driver;
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::http::middleware::BodyLimit;
+use laravel::http::{HeaderValue, Json, Middleware, Next, Response};
+use laravel::routing::Router;
+use laravel::testing::MakesHttpRequests;
+use laravel::{Application, Request};
+use serde_json::{Value, json};
+
+/// The first bytes of a PNG, which is how its format is recognized.
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
+
+fn describe(request: &Request, name: &str) -> Value {
+    match request.file(name) {
+        Some(file) => json!({
+            "client_name": file.client_name(),
+            "client_extension": file.client_extension(),
+            "client_content_type": file.client_content_type(),
+            "content_type": file.content_type(),
+            "extension": file.extension(),
+            "size": file.size(),
+        }),
+        None => Value::Null,
+    }
+}
+
+/// Notes whether a middleware sees the upload, once it reads the body.
+struct SeesUploads;
+
+impl Middleware for SeesUploads {
+    async fn handle(&self, mut request: Request, next: Next) -> laravel::Result<Response> {
+        request.load_input().await?;
+        let seen = request.has_file("avatar").to_string();
+        let mut response = next.run(request).await;
+        response
+            .headers_mut()
+            .insert("x-middleware-saw-file", HeaderValue::from_str(&seen).unwrap());
+        Ok(response)
+    }
+}
+
+fn app() -> Application {
+    app_with(|_| {})
+}
+
+fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> Application {
+    Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+            config.session.driver = Driver::Array;
+            configure(config);
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/avatar", |request: Request| async move {
+                    Json(json!({
+                        "avatar": describe(&request, "avatar"),
+                        "name": request.string("name"),
+                        "has_avatar": request.has_file("avatar"),
+                    }))
+                });
+                route.put("/avatar", |request: Request| async move {
+                    Json(json!({ "method": "PUT", "avatar": describe(&request, "avatar") }))
+                });
+                route.post("/gallery", |request: Request| async move {
+                    let names = |name: &str| -> Vec<String> {
+                        request
+                            .files(name)
+                            .iter()
+                            .map(|file| file.client_name().to_owned())
+                            .collect()
+                    };
+                    Json(json!({
+                        "photos": names("photos"),
+                        "second": request.file("photos.1").map(|file| file.client_name().to_owned()),
+                        "user_avatar": request.file("user.avatar").map(|file| file.client_name().to_owned()),
+                        "all": request.all_files().map(|(name, _)| name.to_owned()).collect::<Vec<_>>(),
+                        "caption": request.input("captions"),
+                    }))
+                });
+                route.post("/temporary", |request: Request| async move {
+                    let file = request.file("avatar").unwrap();
+                    let contents = file.bytes().await.unwrap();
+                    json!({ "path": file.path(), "length": contents.len() }).to_string()
+                });
+                route
+                    .post("/small", |request: Request| async move {
+                        request.has_file("avatar").to_string()
+                    })
+                    .middleware(BodyLimit::bytes(100));
+                route
+                    .post("/seen", |request: Request| async move {
+                        request.has_file("avatar").to_string()
+                    })
+                    .middleware(SeesUploads);
+                route
+                    .put("/large", |request: Request| async move {
+                        request.file("video").map_or(0, |file| file.size()).to_string()
+                    })
+                    .middleware(BodyLimit::bytes(10_000));
+            });
+            routing.api(|route: &mut Router| {
+                route.delete("/posts/1", || async { "deleted" });
+                // Axum's own extractor, streaming the body itself.
+                route.put("/stream", |mut multipart: axum::extract::Multipart| async move {
+                    let mut fields = Vec::new();
+                    while let Some(field) = multipart.next_field().await.unwrap() {
+                        let name = field.name().unwrap_or_default().to_owned();
+                        let length = field.bytes().await.unwrap().len();
+                        fields.push(format!("{name}:{length}"));
+                    }
+                    fields.join(",")
+                });
+            });
+        })
+        .with_middleware(|middleware, _| {
+            // Under the uploads below, so method spoofing, before routing,
+            // can't read them all.
+            middleware.prepend(BodyLimit::bytes(2_000));
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn files_are_uploaded_with_the_forms_fields() {
+    let response = app()
+        .post("/avatar")
+        .attach("avatar", "Taylor's photo.PNG", PNG)
+        .form(&[("name", "  Taylor  ")])
+        .await;
+
+    response.assert_ok().assert_json(json!({
+        "avatar": {
+            "client_name": "Taylor's photo.PNG",
+            "client_extension": "PNG",
+            "client_content_type": "image/png",
+            "content_type": "image/png",
+            "extension": "png",
+            "size": PNG.len(),
+        },
+        // Fields are input like any form's, trimmed by `TrimStrings`.
+        "name": "Taylor",
+        "has_avatar": true,
+    }));
+}
+
+#[tokio::test]
+async fn a_files_content_decides_its_type_whatever_its_name() {
+    let response = app().post("/avatar").attach("avatar", "notes.txt", PNG).await;
+
+    assert_eq!(response.json()["avatar"]["client_content_type"], "text/plain");
+    assert_eq!(response.json()["avatar"]["content_type"], "image/png");
+    assert_eq!(response.json()["avatar"]["extension"], "png");
+
+    let text = app().post("/avatar").attach("avatar", "notes.txt", "Just text").await;
+    assert_eq!(text.json()["avatar"]["content_type"], Value::Null);
+}
+
+#[tokio::test]
+async fn lists_and_nested_names_are_dot_paths() {
+    let response = app()
+        .post("/gallery")
+        .attach("photos[]", "one.png", PNG)
+        .attach("photos[]", "two.png", PNG)
+        .attach("user[avatar]", "me.png", PNG)
+        .form(&[("captions[]", "First"), ("captions[]", "Second")])
+        .await;
+
+    response.assert_ok().assert_json(json!({
+        "photos": ["one.png", "two.png"],
+        "second": "two.png",
+        "user_avatar": "me.png",
+        "all": ["photos.0", "photos.1", "user.avatar"],
+        "caption": ["First", "Second"],
+    }));
+}
+
+#[tokio::test]
+async fn an_empty_file_input_uploads_nothing() {
+    let response = app().post("/avatar").attach("avatar", "", Vec::new()).await;
+
+    response.assert_ok();
+    assert_eq!(response.json()["has_avatar"], false);
+}
+
+#[tokio::test]
+async fn uploads_are_deleted_when_the_request_is_done() {
+    let response = app().post("/temporary").attach("avatar", "photo.png", PNG).await;
+    let body: Value = serde_json::from_str(&response.text()).unwrap();
+
+    assert_eq!(body["length"], PNG.len());
+    let path = std::path::PathBuf::from(body["path"].as_str().unwrap());
+    assert!(!path.exists(), "{path:?} should be deleted");
+}
+
+#[tokio::test]
+async fn uploads_are_held_to_the_routes_body_limit() {
+    app()
+        .post("/small")
+        .attach("avatar", "photo.png", vec![0; 1000])
+        .await
+        .assert_status(413);
+}
+
+#[tokio::test]
+async fn middleware_see_uploads_once_they_read_the_body_and_so_does_the_handler() {
+    app()
+        .post("/seen")
+        .attach("avatar", "photo.png", PNG)
+        .await
+        .assert_see("true")
+        .assert_header("x-middleware-saw-file", "true");
+}
+
+#[tokio::test]
+async fn forms_with_files_spoof_their_method() {
+    let response = app()
+        .post("/avatar")
+        .attach("avatar", "photo.png", PNG)
+        .form(&[("_method", "PUT")])
+        .await;
+
+    response.assert_ok();
+    assert_eq!(response.json()["method"], "PUT");
+    assert_eq!(response.json()["avatar"]["client_name"], "photo.png");
+}
+
+#[tokio::test]
+async fn the_query_string_may_spoof_the_method() {
+    app()
+        .post("/api/posts/1?_method=DELETE")
+        .json(&json!({}))
+        .await
+        .assert_ok()
+        .assert_see("deleted");
+}
+
+#[tokio::test]
+async fn malformed_multipart_bodies_are_bad_requests() {
+    // A form's body, said to be multipart.
+    app()
+        .post("/avatar")
+        .form(&[("not", "multipart")])
+        .header("content-type", "multipart/form-data; boundary=nope")
+        .await
+        .assert_status(400);
+}
+
+#[tokio::test]
+async fn method_spoofing_leaves_the_upload_for_the_route() {
+    // Axum's own `Multipart` streams the whole body, `_method` and all.
+    app()
+        .post("/api/stream")
+        .form(&[("_method", "PUT")])
+        .attach("avatar", "photo.png", vec![1; 1_500])
+        .await
+        .assert_ok()
+        .assert_see("_method:3,avatar:1500");
+}
+
+#[tokio::test]
+async fn uploads_over_the_global_limit_are_spoofed_under_the_routes() {
+    app()
+        .post("/large")
+        .form(&[("_method", "PUT")])
+        .attach("video", "clip.mp4", vec![0; 5_000])
+        .await
+        .assert_ok()
+        .assert_see("5000");
+}
+
+#[tokio::test]
+async fn a_method_after_a_file_isnt_seen() {
+    // Fields after the first file aren't read before routing.
+    let body = concat!(
+        "--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\n\r\npng\r\n",
+        "--b\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\nPUT\r\n",
+        "--b--\r\n",
+    );
+    let request = http::Request::post("/avatar")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "same-origin")
+        .header("content-type", "multipart/form-data; boundary=b")
+        .body(laravel::axum::body::Body::from(body))
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(app().into_router(), request).await.unwrap();
+    let bytes = http_body_util::BodyExt::collect(response.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+
+    // The `POST` route handled it, with every field, `_method` included.
+    assert_eq!(json["has_avatar"], true, "{json}");
+    assert!(json.get("method").is_none(), "{json}");
+}
+
+#[tokio::test]
+async fn forms_may_upload_only_so_many_files_and_fields() {
+    let app = app_with(|config| {
+        config.server.max_file_uploads = 2;
+        config.server.max_input_vars = 2;
+    });
+
+    app.post("/gallery")
+        .attach("photos[]", "1.png", PNG)
+        .attach("photos[]", "2.png", PNG)
+        .attach("photos[]", "3.png", PNG)
+        .await
+        .assert_status(413)
+        .assert_see("more than 2 files");
+    app.post("/gallery")
+        .form(&[("a", "1"), ("b", "2"), ("c", "3")])
+        .attach("photos[]", "1.png", PNG)
+        .await
+        .assert_status(413)
+        .assert_see("more than 2 fields");
+}

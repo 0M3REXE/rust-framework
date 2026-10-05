@@ -65,6 +65,12 @@ fn walk(value: &mut Value, path: &str, visit: &impl Fn(&str, &mut Value)) {
 /// bracket syntax of HTML forms: `tags[]=a&tags[]=b` and `user[name]=Taylor`.
 pub(crate) fn parse_form(query: &str) -> Map<String, Value> {
     let pairs: Vec<(String, String)> = serde_urlencoded::from_str(query).unwrap_or_default();
+    parse_pairs(pairs)
+}
+
+/// Input from a form's fields, by name: `user[name]` nests, and `tags[]`
+/// is a list.
+pub(crate) fn parse_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Map<String, Value> {
     let mut input = Value::Object(Map::new());
 
     for (key, value) in pairs {
@@ -88,7 +94,7 @@ const MAX_NESTING: usize = 64;
 /// `user[address][city]` becomes `["user", "address", "city"]`, `tags[]`
 /// becomes `["tags", ""]`. Keys nested deeper than [`MAX_NESTING`] are
 /// `None`, and dropped, as PHP drops them.
-fn key_segments(key: &str) -> Option<Vec<String>> {
+pub(crate) fn key_segments(key: &str) -> Option<Vec<String>> {
     let Some(bracket) = key.find('[') else {
         return Some(vec![key.to_owned()]);
     };

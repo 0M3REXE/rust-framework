@@ -274,7 +274,7 @@ HTML forms do not support `PUT`, `PATCH`, or `DELETE` actions. So, when defining
 </form>
 ```
 
-JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). [Inertia](inertia.md) sends real `PUT`, `PATCH` and `DELETE` requests, so it doesn't need any of this, except for file uploads: multipart bodies aren't read yet, so neither is their `_method`.
+JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). The `_method` field works in forms that upload files too, and in the query string. [Inertia](inertia.md) sends real `PUT`, `PATCH` and `DELETE` requests, so it doesn't need any of this, except to upload files, which browsers only send with `POST`: Inertia's `forceFormData` and `_method: 'put'` do exactly that. Method spoofing runs before routing, so in a form that uploads files, it only reads the fields before the first file, and leaves the upload for your route. Put `_method` before your file inputs, as `@method` usually is in PHP Laravel.
 
 <a name="accessing-the-current-route"></a>
 ## Accessing the Current Route

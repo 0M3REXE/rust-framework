@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::input::{self, Transforms};
+use super::upload::{self, Files, UploadedFile};
 use crate::config::Config;
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
@@ -58,15 +59,20 @@ pub(crate) fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 pub struct Request {
     parts: Parts,
     body: Body,
-    loaded: Option<Bytes>,
+    /// The body, once it's read: its bytes, or none for a multipart body,
+    /// whose files went to disk, and how long it was.
+    loaded: Option<(Bytes, usize)>,
     input: Map<String, Value>,
+    files: Files,
 }
 
 /// Body input that was already read, stashed for handlers further down.
 #[derive(Clone)]
 struct LoadedInput {
     bytes: Bytes,
+    length: usize,
     input: Map<String, Value>,
+    files: Files,
 }
 
 impl Request {
@@ -74,14 +80,18 @@ impl Request {
     pub fn from_http(request: http::Request<Body>) -> Self {
         let (parts, body) = request.into_parts();
 
-        let (input, loaded) = match parts.extensions.get::<LoadedInput>() {
-            Some(loaded) => (loaded.input.clone(), Some(loaded.bytes.clone())),
+        let (input, loaded, files) = match parts.extensions.get::<LoadedInput>() {
+            Some(loaded) => (
+                loaded.input.clone(),
+                Some((loaded.bytes.clone(), loaded.length)),
+                loaded.files.clone(),
+            ),
             None => {
                 let mut input = parts.uri.query().map(input::parse_form).unwrap_or_default();
                 if let Some(transforms) = Transforms::of(&parts.extensions) {
                     transforms.apply(&mut input);
                 }
-                (input, None)
+                (input, None, Files::default())
             }
         };
 
@@ -90,16 +100,19 @@ impl Request {
             body,
             loaded,
             input,
+            files,
         }
     }
 
     /// Turn back into an HTTP request, keeping any body input already read.
     pub fn into_http(mut self) -> http::Request<Body> {
         let body = match self.loaded.take() {
-            Some(bytes) => {
+            Some((bytes, length)) => {
                 self.parts.extensions.insert(LoadedInput {
                     bytes: bytes.clone(),
+                    length,
                     input: self.input,
+                    files: self.files,
                 });
                 Body::from(bytes)
             }
@@ -107,6 +120,20 @@ impl Request {
         };
 
         http::Request::from_parts(self.parts, body)
+    }
+
+    /// Whether the body has been read into input.
+    pub(crate) fn is_loaded(&self) -> bool {
+        self.loaded.is_some()
+    }
+
+    /// The body, for a reader that puts it back with [`Request::set_body`].
+    pub(crate) fn take_body(&mut self) -> Body {
+        std::mem::take(&mut self.body)
+    }
+
+    pub(crate) fn set_body(&mut self, body: Body) {
+        self.body = body;
     }
 
     /// Read the body and merge its JSON or form input with the query input.
@@ -120,16 +147,32 @@ impl Request {
     pub async fn load_input(&mut self) -> Result<()> {
         let limit = BodyLimit::of(&self.parts.extensions).max().unwrap_or(usize::MAX);
 
-        if let Some(bytes) = &self.loaded {
+        if let Some((_, length)) = &self.loaded {
             // Global middleware may have read the body under a larger limit
             // than the route's.
-            if bytes.len() > limit {
+            if *length > limit {
                 return Err(Error::msg(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded"));
             }
             return Ok(());
         }
 
         let body = std::mem::take(&mut self.body);
+        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
+
+        // Files go to disk as they arrive, rather than into memory, so a
+        // multipart body isn't kept: later readers get its input and files.
+        if content_type.starts_with("multipart/form-data") {
+            let server = &config_of(&self.parts.extensions).server;
+            let (mut body, files, length) = upload::read(body, &content_type, limit, server).await?;
+            if let Some(transforms) = Transforms::of(&self.parts.extensions) {
+                transforms.apply(&mut body);
+            }
+            self.input.extend(body);
+            self.files = files;
+            self.loaded = Some((Bytes::new(), length));
+            return Ok(());
+        }
+
         let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
             let too_large = std::iter::successors(Some(&error as &(dyn StdError + 'static)), |&error| error.source())
                 .any(|error| error.is::<LengthLimitError>());
@@ -140,8 +183,6 @@ impl Request {
                 Error::new(StatusCode::BAD_REQUEST, error)
             }
         })?;
-
-        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default();
 
         let mut body = Map::new();
 
@@ -165,7 +206,7 @@ impl Request {
         }
         self.input.extend(body);
 
-        self.loaded = Some(bytes);
+        self.loaded = Some((bytes.clone(), bytes.len()));
         Ok(())
     }
 
@@ -428,6 +469,34 @@ impl Request {
     /// The request extensions.
     pub fn extensions_mut(&mut self) -> &mut http::Extensions {
         &mut self.parts.extensions
+    }
+
+    /// A file uploaded with a `multipart/form-data` form, by its input
+    /// name, in dot notation: `avatar`, `user.avatar` for `user[avatar]`, or
+    /// `photos.0` for the first of `photos[]`. PHP Laravel's `file()`.
+    ///
+    /// Like input, files are read with the body: right away in a handler,
+    /// and in a middleware once it calls [`Request::load_input`].
+    pub fn file(&self, name: &str) -> Option<&UploadedFile> {
+        self.files.get(name)
+    }
+
+    /// The files uploaded under a name: the one file, or every file of a
+    /// list, such as `photos[]`, in order.
+    pub fn files(&self, name: &str) -> Vec<&UploadedFile> {
+        self.files.list(name)
+    }
+
+    /// Whether a file was uploaded under a name, or a list of them: PHP
+    /// Laravel's `hasFile()`. A file input left empty uploads nothing.
+    pub fn has_file(&self, name: &str) -> bool {
+        !self.files.list(name).is_empty()
+    }
+
+    /// Every uploaded file, with its input name in dot notation: PHP
+    /// Laravel's `allFiles()`.
+    pub fn all_files(&self) -> impl Iterator<Item = (&str, &UploadedFile)> {
+        self.files.iter()
     }
 
     /// All input: query string parameters, merged with the body's.
