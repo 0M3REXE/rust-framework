@@ -89,7 +89,7 @@ htmx describes each of its requests in `HX-*` headers. Take `Htmx` as a handler 
 use laravel::htmx::Htmx;
 
 pub async fn search(htmx: Htmx) -> View {
-    if htmx.target() == Some("results") {
+    if htmx.is_targeting("results") {
         // ...
     }
 }
@@ -98,10 +98,11 @@ pub async fn search(htmx: Htmx) -> View {
 | Method | |
 | --- | --- |
 | `is_request()` | Whether htmx made the request (`HX-Request`). |
-| `is_partial()` | Whether htmx made it, and it's neither a boosted link or form nor a history restore. It's also true when htmx loads a whole page some other way, such as an [`HxLocation`](#redirects), so to choose between a fragment and the page, check `target()` instead. |
+| `is_partial()` | Whether htmx made it, and it's neither a boosted link or form nor a history restore. It's also true when htmx loads a whole page some other way, such as an [`HxLocation`](#redirects), so to choose between a fragment and the page, ask `is_targeting(..)` instead. |
 | `is_boosted()` | Whether a boosted link or form made it (`HX-Boosted`). |
 | `is_history_restore()` | Whether htmx is restoring a page missing from its history cache. |
-| `target()` | The `id` of the element the response will be swapped into (`HX-Target`), or `None` when that element has no `id`, as for a whole page. Usually the question you're asking. |
+| `is_targeting(id)` | Whether the response will be swapped into the element with this `id` (`HX-Target`). Usually the question you're asking. A leading `#` is ignored. |
+| `target()` | The `id` of the element the response will be swapped into, or `None` when that element has no `id`, as for a whole page. |
 | `trigger()`, `trigger_name()` | The `id` and `name` of the element that made the request. |
 | `current_url()` | The browser's URL (`HX-Current-URL`). |
 | `prompt()` | The answer to an `hx-prompt`. |
@@ -135,7 +136,7 @@ The same URL usually serves both the whole page, for a visit, and part of it, fo
 pub async fn index(htmx: Htmx, users: Inject<Users>, request: Request) -> View {
     let users = users.search(request.query("q").unwrap_or_default()).await;
 
-    view("users.index", data! { users }).fragment_if(htmx.target() == Some("results"), "results")
+    view("users.index", data! { users }).fragment_if(htmx.is_targeting("results"), "results")
 }
 ```
 

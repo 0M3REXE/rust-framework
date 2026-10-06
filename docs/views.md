@@ -175,11 +175,11 @@ use laravel::htmx::Htmx;
 pub async fn index(htmx: Htmx, users: Inject<Users>, request: Request) -> View {
     let users = users.search(request.query("q").unwrap_or_default()).await;
 
-    view("users.index", data! { users }).fragment_if(htmx.target() == Some("results"), "results")
+    view("users.index", data! { users }).fragment_if(htmx.is_targeting("results"), "results")
 }
 ```
 
-`htmx.target()` is the `id` of the element htmx will swap the response into. The search box's requests target `#results`, so they get the block; visits, boosted links and history restores target the whole page, so they get all of it. The response's `Vary` header is taken care of. See [htmx](htmx.md#fragments) for the rest.
+`htmx.is_targeting("results")` asks whether htmx will swap the response into the element with `id="results"`. The search box's requests do, so they get the block; visits, boosted links and history restores target the whole page, so they get all of it. The response's `Vary` header is taken care of. See [htmx](htmx.md#fragments) for the rest.
 
 <a name="reloading-views"></a>
 ## Reloading Views

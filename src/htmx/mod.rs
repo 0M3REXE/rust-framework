@@ -10,7 +10,7 @@
 //!
 //!     // The search box's requests, swapped into `#results`, get the
 //!     // results; everything else, the whole page.
-//!     view("users.index", data! { users }).fragment_if(htmx.target() == Some("results"), "results")
+//!     view("users.index", data! { users }).fragment_if(htmx.is_targeting("results"), "results")
 //! }
 //! ```
 //!
@@ -110,7 +110,7 @@ impl Htmx {
     /// form nor a history restore, which want the whole page. It's also true
     /// when htmx loads a whole page some other way, such as an
     /// [`HxLocation`], so to choose between a fragment and the page, ask
-    /// [`target`](Self::target) instead.
+    /// [`is_targeting`](Self::is_targeting) instead.
     pub fn is_partial(&self) -> bool {
         varies(vary::REQUEST | vary::BOOSTED | vary::HISTORY_RESTORE);
         self.request && !self.boosted && !self.history_restore
@@ -131,11 +131,19 @@ impl Htmx {
 
     /// The `id` of the element the response will be swapped into
     /// (`HX-Target`), or `None` when that element has no `id`, as for a
-    /// whole page. The usual question when choosing between a fragment and
-    /// the page: `fragment_if(htmx.target() == Some("results"), "results")`.
+    /// whole page. To ask whether it's a particular element, as when choosing
+    /// between a fragment and the page, use [`is_targeting`](Self::is_targeting).
     pub fn target(&self) -> Option<&str> {
         varies(vary::TARGET);
         self.target.as_deref()
+    }
+
+    /// Whether the response will be swapped into the element with this `id`
+    /// (`HX-Target`): the usual question when choosing between a fragment
+    /// and the page, `fragment_if(htmx.is_targeting("results"), "results")`.
+    /// A leading `#` is ignored, so it takes `hx-target`'s selector too.
+    pub fn is_targeting(&self, id: &str) -> bool {
+        self.target() == Some(id.strip_prefix('#').unwrap_or(id))
     }
 
     /// The `id` of the element that made the request (`HX-Trigger`).
@@ -228,4 +236,24 @@ pub fn config() -> Html {
         include_str!("errors.js"),
         include_str!("csrf.js")
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use http::{HeaderMap, HeaderValue};
+
+    use super::Htmx;
+
+    #[test]
+    fn targets_are_ids_with_or_without_a_hash() {
+        let mut headers = HeaderMap::new();
+        headers.insert("hx-request", HeaderValue::from_static("true"));
+        headers.insert("hx-target", HeaderValue::from_static("results"));
+        let htmx = Htmx::from_headers(&headers);
+
+        assert!(htmx.is_targeting("results"));
+        assert!(htmx.is_targeting("#results"));
+        assert!(!htmx.is_targeting("result"));
+        assert!(!Htmx::from_headers(&HeaderMap::new()).is_targeting("results"));
+    }
 }

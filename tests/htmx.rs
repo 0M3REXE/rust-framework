@@ -39,6 +39,10 @@ async fn index(htmx: Htmx) -> View {
     view("tasks", data! { tasks => tasks() }).fragment_if(htmx.is_partial(), "list")
 }
 
+async fn targeted(htmx: Htmx) -> View {
+    view("tasks", data! { tasks => tasks() }).fragment_if(htmx.is_targeting("list"), "list")
+}
+
 async fn store() -> View {
     view("tasks", data! { tasks => tasks() })
         .fragment("list")
@@ -73,6 +77,7 @@ fn app(debug: bool) -> WithDir {
             routing.web(|route: &mut Router| {
                 route.get("/tasks", index);
                 route.get("/tasks/store", store);
+                route.get("/tasks/targeted", targeted);
                 route.get("/signup", signup);
                 route.get("/plain", || async { view("tasks", data! { tasks => tasks() }) });
                 route.get("/rename", |htmx: Htmx| async move {
@@ -151,6 +156,24 @@ async fn htmx_requests_get_fragments_and_everything_else_the_page() {
         .header("hx-history-restore-request", "true")
         .await
         .assert_see("<h1>Tasks</h1>");
+}
+
+#[tokio::test]
+async fn fragments_go_to_requests_that_target_them() {
+    let app = app(false);
+
+    app.get("/tasks/targeted").htmx_target("list").await.assert_fragment_is("list");
+    // Requests that load the page, whatever made them, get the page: an
+    // HX-Location or a swap into the body has no target, or another.
+    for response in [
+        app.get("/tasks/targeted").await,
+        app.get("/tasks/targeted").htmx().await,
+        app.get("/tasks/targeted").htmx_boosted().await,
+        app.get("/tasks/targeted").htmx_target("main").await,
+    ] {
+        response.assert_see("<h1>Tasks</h1>");
+    }
+    assert_eq!(vary(&app.get("/tasks/targeted").await), ["HX-Target"]);
 }
 
 #[tokio::test]
