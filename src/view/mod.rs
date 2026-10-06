@@ -158,8 +158,8 @@ impl View {
     }
 
     /// Render only one block when a condition holds, such as when htmx
-    /// asks for part of a page:
-    /// `view(..).fragment_if(htmx.is_partial(), "results")`.
+    /// swaps the response into the block's element:
+    /// `view(..).fragment_if(htmx.target() == Some("results"), "results")`.
     pub fn fragment_if(self, condition: bool, block: impl Into<String>) -> Self {
         if condition { self.fragment(block) } else { self }
     }

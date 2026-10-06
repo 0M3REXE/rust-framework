@@ -8,9 +8,9 @@
 //! async fn index(htmx: Htmx) -> View {
 //!     let users = vec!["Taylor", "Abigail"];
 //!
-//!     // The search box's requests get the results; everything else, the
-//!     // whole page.
-//!     view("users.index", data! { users }).fragment_if(htmx.is_partial(), "results")
+//!     // The search box's requests, swapped into `#results`, get the
+//!     // results; everything else, the whole page.
+//!     view("users.index", data! { users }).fragment_if(htmx.target() == Some("results"), "results")
 //! }
 //! ```
 //!
@@ -106,9 +106,11 @@ impl Htmx {
         self.request
     }
 
-    /// Whether htmx made the request, and wants a fragment: neither a
-    /// boosted link or form, nor a history restore, which want the whole
-    /// page. The usual question when choosing between a fragment and a page.
+    /// Whether htmx made the request, and it's neither a boosted link or
+    /// form nor a history restore, which want the whole page. It's also true
+    /// when htmx loads a whole page some other way, such as an
+    /// [`HxLocation`], so to choose between a fragment and the page, ask
+    /// [`target`](Self::target) instead.
     pub fn is_partial(&self) -> bool {
         varies(vary::REQUEST | vary::BOOSTED | vary::HISTORY_RESTORE);
         self.request && !self.boosted && !self.history_restore
@@ -128,7 +130,9 @@ impl Htmx {
     }
 
     /// The `id` of the element the response will be swapped into
-    /// (`HX-Target`).
+    /// (`HX-Target`), or `None` when that element has no `id`, as for a
+    /// whole page. The usual question when choosing between a fragment and
+    /// the page: `fragment_if(htmx.target() == Some("results"), "results")`.
     pub fn target(&self) -> Option<&str> {
         varies(vary::TARGET);
         self.target.as_deref()
