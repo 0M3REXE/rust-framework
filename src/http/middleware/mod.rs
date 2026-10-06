@@ -17,7 +17,7 @@ use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
-use axum::response::{IntoResponse, Response};
+use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, Route};
 use tower::{Layer as TowerLayer, Service};
 
@@ -32,6 +32,7 @@ pub(crate) use self::proxies::TrustedClient;
 pub use self::signature::ValidateSignature;
 pub use self::spoofing::SpoofMethods;
 use super::request::Request;
+use super::response::Response;
 use crate::cookie::EncryptCookies;
 use crate::error::Result;
 use crate::htmx::HandleHtmx;
@@ -68,7 +69,7 @@ pub struct Next(axum::middleware::Next);
 impl Next {
     /// Pass the request on, and get the response.
     pub async fn run(self, request: Request) -> Response {
-        self.0.run(request.into_http()).await
+        Response::from_http(self.0.run(request.into_http()).await)
     }
 }
 
@@ -258,7 +259,7 @@ impl MiddlewareGroup {
 
             async move {
                 match middleware.handle(Request::from_http(request), Next(next)).await {
-                    Ok(response) => response,
+                    Ok(response) => response.into_http(),
                     Err(error) => error.into_response(),
                 }
             }

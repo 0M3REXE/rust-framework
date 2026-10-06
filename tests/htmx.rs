@@ -162,7 +162,10 @@ async fn htmx_requests_get_fragments_and_everything_else_the_page() {
 async fn fragments_go_to_requests_that_target_them() {
     let app = app(false);
 
-    app.get("/tasks/targeted").htmx_target("list").await.assert_fragment_is("list");
+    app.get("/tasks/targeted")
+        .htmx_target("list")
+        .await
+        .assert_fragment_is("list");
     // Requests that load the page, whatever made them, get the page: an
     // HX-Location or a swap into the body has no target, or another.
     for response in [
@@ -352,7 +355,13 @@ async fn htmx_is_configured_to_swap_invalid_forms_and_show_error_pages() {
     // The CSRF token is sent from the cookie, as Axios sends it.
     assert!(production.contains(r#"event.detail.headers["X-XSRF-TOKEN"]"#));
     // Indicator styles are the page's, so head-support's merge keeps them.
-    assert!(production.contains("&quot;includeIndicatorStyles&quot;:false"), "{production}");
-    assert!(production.contains("<style>.htmx-indicator{opacity:0;visibility:hidden}"), "{production}");
+    assert!(
+        production.contains("&quot;includeIndicatorStyles&quot;:false"),
+        "{production}"
+    );
+    assert!(
+        production.contains("<style>.htmx-indicator{opacity:0;visibility:hidden}"),
+        "{production}"
+    );
     assert_eq!(debug, production);
 }

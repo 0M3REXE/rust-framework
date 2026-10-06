@@ -60,7 +60,21 @@ pub async fn feed() -> impl IntoResponse {
 }
 ```
 
-When a handler needs full control, it may return `laravel::Response` and build it however it likes.
+When a handler's branches respond in different ways, make each a `laravel::Response`, Laravel Omega's own, from anything that can be a response:
+
+```rust
+use laravel::Response;
+
+pub async fn show(request: Request) -> laravel::Result<Response> {
+    if request.expects_json() {
+        return Ok(Response::new(Json(report)));
+    }
+
+    Ok(Response::new(view("reports.show", data! { report })).with_status(StatusCode::ACCEPTED))
+}
+```
+
+It dereferences to the `http` crate's response, for `headers_mut()`, `status()` and the rest. `into_http()` gives that response itself, which [`IntoResponse`](#responses-of-your-own) returns as `HttpResponse`.
 
 <a name="html"></a>
 ### HTML
@@ -329,12 +343,12 @@ pub async fn show(users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<
 Any type can become a response by implementing `IntoResponse`. This is a nice way to keep handlers short when several of them build similar responses:
 
 ```rust
-use laravel::http::{IntoResponse, Json, Response, StatusCode};
+use laravel::http::{HttpResponse, IntoResponse, Json, StatusCode};
 
 pub struct Created<T>(pub T);
 
 impl<T: Serialize> IntoResponse for Created<T> {
-    fn into_response(self) -> Response {
+    fn into_response(self) -> HttpResponse {
         (StatusCode::CREATED, Json(self.0)).into_response()
     }
 }

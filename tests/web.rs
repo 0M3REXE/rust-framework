@@ -9,7 +9,7 @@ use laravel::config::session::Driver;
 use laravel::config::{Config, Env};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::middleware::{Middleware, Next, PreventRequestForgery, TrimStrings};
-use laravel::http::{HeaderValue, IntoResponse, Json, Response, header};
+use laravel::http::{HeaderValue, Json, Response, header};
 use laravel::routing::Router;
 use laravel::session::{ArrayStore, SessionStore, StartSession};
 use laravel::testing::MakesHttpRequests;
@@ -46,11 +46,10 @@ async fn show(request: Request) -> laravel::Result<Json<serde_json::Value>> {
 }
 
 async fn set_cookie() -> Response {
-    (
+    Response::new((
         [(header::SET_COOKIE, HeaderValue::from_static("theme=dark; Path=/"))],
         "set",
-    )
-        .into_response()
+    ))
 }
 
 async fn read_cookie(request: Request) -> String {

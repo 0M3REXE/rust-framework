@@ -519,12 +519,12 @@ impl Request {
     ///
     /// ```no_run
     /// # fn markdown() -> String { String::new() }
-    /// # async fn page(request: laravel::Request) -> laravel::Result<laravel::http::Response> {
-    /// use laravel::http::IntoResponse;
+    /// # async fn page(request: laravel::Request) -> laravel::Result<laravel::Response> {
+    /// use laravel::Response;
     ///
     /// match request.prefers(&["text/html", "text/markdown"]) {
-    ///     Some("text/markdown") => Ok(([("content-type", "text/markdown")], markdown()).into_response()),
-    ///     _ => Ok(laravel::view::view("page", ()).into_response()),
+    ///     Some("text/markdown") => Ok(Response::new(([("content-type", "text/markdown")], markdown()))),
+    ///     _ => Ok(Response::new(laravel::view::view("page", ()))),
     /// }
     /// # }
     /// ```

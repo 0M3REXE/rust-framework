@@ -10,8 +10,8 @@ use http::HeaderValue;
 
 use crate::context::Context;
 use crate::error::Error;
-use crate::http::{IntoResponse, Response};
 use crate::view::{Html, View};
+use axum::response::{IntoResponse, Response};
 
 /// A stream of server-sent events, as a response: PHP Laravel's
 /// `response()->eventStream(..)`.

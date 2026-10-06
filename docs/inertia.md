@@ -142,18 +142,19 @@ A prop that may fail is made with `inertia::try_lazy`, whose callback returns a 
 When a form submission is invalid, redirect back with the errors. They're shared with the page in its `errors` prop, which Inertia's form helpers read:
 
 ```rust
+use laravel::Response;
 use laravel::inertia::{Inertia, ValidationErrors};
 
-pub async fn store(inertia: Inertia, request: Request) -> laravel::Result<laravel::Response> {
+pub async fn store(inertia: Inertia, request: Request) -> laravel::Result<Response> {
     if request.string("name").is_none() {
         let errors = ValidationErrors::new().with("name", "The name field is required.");
 
-        return Ok(inertia.back_with_errors(errors).into_response());
+        return Ok(Response::new(inertia.back_with_errors(errors)));
     }
 
     // ...
 
-    Ok(Redirect::route(users::index, ())?.into_response())
+    Ok(Response::new(Redirect::route(users::index, ())?))
 }
 ```
 

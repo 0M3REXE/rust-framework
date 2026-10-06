@@ -136,7 +136,7 @@ impl Middleware for CacheHeaders {
             return Ok(response);
         }
 
-        let (mut parts, body) = response.into_parts();
+        let (mut parts, body) = response.into_http().into_parts();
         let bytes = body.collect().await.map(http_body_util::Collected::to_bytes)?;
         let etag = format!("\"{}\"", hex::encode(&Sha256::digest(&bytes)[..16]));
 
@@ -146,11 +146,14 @@ impl Middleware for CacheHeaders {
                 parts.headers.remove(name);
             }
             parts.headers.insert(header::ETAG, HeaderValue::try_from(etag)?);
-            return Ok(Response::from_parts(parts, Body::empty()));
+            return Ok(Response::from_http(http::Response::from_parts(parts, Body::empty())));
         }
 
         parts.headers.insert(header::ETAG, HeaderValue::try_from(etag)?);
-        Ok(Response::from_parts(parts, Body::from(bytes)))
+        Ok(Response::from_http(http::Response::from_parts(
+            parts,
+            Body::from(bytes),
+        )))
     }
 }
 

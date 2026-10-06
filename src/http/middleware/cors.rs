@@ -40,12 +40,12 @@ impl Middleware for HandleCors {
         let mut next = Some(next);
         let application = tower::service_fn(move |request| {
             let next = next.take().expect("CORS calls the application at most once");
-            async move { Ok::<_, Infallible>(next.run(Request::from_http(request)).await) }
+            async move { Ok::<_, Infallible>(next.run(Request::from_http(request)).await.into_http()) }
         });
 
         let response = self.layer(config).layer(application).oneshot(request.into_http()).await;
 
-        Ok(response.unwrap_or_else(|never| match never {}))
+        Ok(Response::from_http(response.unwrap_or_else(|never| match never {})))
     }
 }
 

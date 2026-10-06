@@ -914,7 +914,10 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_hx_redirect(&self, expected: &str) -> &Self {
         let Some(location) = self.header("hx-redirect") else {
-            panic!("expected `HX-Redirect` to `{expected}`, but there's none.\n\n{}", self.summary());
+            panic!(
+                "expected `HX-Redirect` to `{expected}`, but there's none.\n\n{}",
+                self.summary()
+            );
         };
         assert_eq!(self.url(location), self.url(expected), "unexpected `HX-Redirect`");
         self
