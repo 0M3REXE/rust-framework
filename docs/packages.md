@@ -3,6 +3,7 @@
 - [Introduction](#introduction)
 - [Creating a Package](#creating-a-package)
 - [Service Providers](#service-providers)
+- [Commands](#commands)
 - [Configuration](#configuration)
 - [Services](#services)
 - [Routes](#routes)
@@ -57,10 +58,24 @@ impl ServiceProvider for InspireServiceProvider {
     fn views(&self, views: &mut ViewConfig, config: &Config) { /* ... */ }
     fn logging(&self, logging: &mut LogLayers, config: &Config) { /* ... */ }
     fn exceptions(&self, exceptions: &mut Exceptions, config: &Config) { /* ... */ }
+    fn commands(&self, commands: &mut laravel::console::Commands, config: &Config) { /* ... */ }
 }
 ```
 
 Every method is optional, so implement only the ones your package needs. The [service provider documentation](providers.md) covers each of them, and the order they run in.
+
+<a name="commands"></a>
+## Commands
+
+Packages can add [typed console commands](console.md#writing-commands) through the provider's `commands` hook:
+
+```rust
+fn commands(&self, commands: &mut laravel::console::Commands, _config: &Config) {
+    commands.add::<Install>();
+}
+```
+
+The hook receives final configuration. The application boots before a command runs, and `handle` can take `Inject<T>` services just like HTTP handlers. Applications can replace a package command through `with_commands` by registering the same name. No additional framework feature or direct clap dependency is required.
 
 <a name="configuration"></a>
 ## Configuration

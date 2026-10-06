@@ -19,6 +19,10 @@
 //! # }
 //! ```
 
+mod console;
+
+pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
+
 use std::fmt::Write;
 use std::future::{Future, IntoFuture};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};

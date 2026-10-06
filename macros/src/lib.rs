@@ -1,6 +1,8 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
-//! re-exports them as `laravel::embed!` and `#[laravel::test]`.
+//! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`
+//! and `laravel::validation::Validate`.
 
+mod command;
 mod testing;
 mod validation;
 
@@ -14,6 +16,19 @@ use syn::{LitStr, parse_macro_input};
 #[proc_macro_derive(Validate, attributes(validate, serde))]
 pub fn validate(input: TokenStream) -> TokenStream {
     validation::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Adapt an async command's `handle` method to the console runner.
+#[proc_macro_attribute]
+pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`command` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    command::expand(parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

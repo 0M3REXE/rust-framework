@@ -264,6 +264,12 @@ See [HTTP Tests](testing.md).
 | `php artisan serve` | `cargo run`, which stops gracefully on `SIGTERM` |
 | `php artisan route:list` | `cargo run -- route:list` |
 | `php artisan key:generate` | `cargo run -- key:generate` |
+| Command `$signature` | A `clap::Parser` struct with typed arguments and options |
+| Command `$description` | A doc comment on the command struct, or `#[command(about = "...")]` |
+| `handle(Mailer $mailer)` | An async `handle` method with `Inject<Mailer>`, adapted by `#[laravel::console::command]` |
+| `$this->info('Sent.')` | `console.info("Sent.")?` |
+| `$this->secret('Password?')` | `console.password("Password?").await?` |
+| `$this->anticipate('Language?', [...])` | `console.ask("Language?").autocomplete([...]).await?` |
 | `Route::get('/', ...)` | `route.get("/", ...)`, in a route file |
 | `->name('users.show')` | Not needed: routes are identified by their handlers |
 | `route('users.show', $user)` | `laravel::url::route(users::show, user.id)?`, or `{{ route("users::show", user) }}` in a template |
@@ -482,6 +488,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `key:generate` replaces a key outside production, and needs a `.env` with an `APP_KEY` line | It never replaces one without `--force`, and starts `.env` from `.env.example` when there isn't one |
 | `route:list` sorts by URI, filters with `--action`, `--method`, `--name` and more | Routes are listed in order, filtered with `--handler` and `--path` |
 | `serve` tries the next port when one is taken | It fails |
+| `confirm` defaults to declining | Every prompt needs an explicit default when interaction is disabled, including confirmations |
 
 <a name="differs-services"></a>
 ### Services, `once` and Testing

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::{LogLayers, Routing};
 use crate::config::{Config, Env};
+use crate::console::Commands;
 use crate::container::{Container, Registrar};
 use crate::error::Result;
 use crate::exceptions::Exceptions;
@@ -25,7 +26,8 @@ use crate::view::ViewConfig;
 ///
 /// 1. `config` sets the provider's config defaults;
 /// 2. the application's config files replace what they need;
-/// 3. `register`, `routes` and `middleware` run, with the final config.
+/// 3. registration hooks, including `register`, `routes`, `middleware` and
+///    `commands`, run with the final config.
 ///
 /// When the application boots, services are built, then `boot` runs.
 ///
@@ -136,6 +138,13 @@ pub trait ServiceProvider: Send + Sync + 'static {
     /// ```
     fn exceptions(&self, exceptions: &mut Exceptions, config: &Config) {
         let _ = (exceptions, config);
+    }
+
+    /// Register the package's console commands. Configuration is final, but
+    /// services have not booted. The application's `with_commands` callbacks
+    /// run after every provider's, so it can replace a package's command.
+    fn commands(&self, commands: &mut Commands, config: &Config) {
+        let _ = (commands, config);
     }
 
     /// Send log events to more places, such as an error tracker's `tracing`

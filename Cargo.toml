@@ -28,6 +28,10 @@ base64 = "0.23"
 bytes = "1"
 cbc = { version = "0.2", features = ["alloc"] }
 cookie = { version = "0.18", features = ["percent-encode"] }
+clap = { version = "4.5", features = ["derive"] }
+cliclack = "0.5"
+comfy-table = { version = "7.2", default-features = false }
+console = "0.16"
 deunicode = "1"
 dotenvy = "0.15"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -55,6 +59,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 serde_urlencoded = "0.7"
 sha1 = "0.11"
 sha2 = "0.11"
+shlex = "2"
 subtle = "2"
 tempfile = "3"
 thiserror = "2"

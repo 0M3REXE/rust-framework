@@ -1,0 +1,865 @@
+use std::future::IntoFuture;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use laravel::Application;
+use laravel::config::{Config, Env};
+use laravel::console::{Commands, Console, clap};
+use laravel::container::{Inject, Registrar};
+use laravel::foundation::ServiceProvider;
+use laravel::testing::MakesConsoleRequests;
+
+struct Mailer {
+    from: String,
+}
+
+struct Sequence(AtomicUsize);
+
+#[derive(clap::Args)]
+struct QueueOptions {
+    #[arg(long, default_value = "default")]
+    queue: String,
+}
+
+/// Send marketing emails to a user.
+#[derive(clap::Parser)]
+#[command(name = "mail:send", alias = "email:send")]
+struct SendEmails {
+    /// The user to send to.
+    user: u64,
+    #[command(flatten)]
+    options: QueueOptions,
+}
+
+type MailerDependency = Inject<Mailer>;
+
+#[laravel::console::command]
+impl SendEmails {
+    async fn handle(
+        self,
+        mailer: MailerDependency,
+        console: &mut Console,
+        sequence: Inject<Sequence>,
+    ) -> laravel::Result<()> {
+        let number = next_number().await;
+        assert_eq!(number, next_number().await);
+        console.info(format!(
+            "{}: user={} queue={} from={} app={}",
+            number,
+            self.user,
+            self.options.queue,
+            mailer.from,
+            laravel::config().app.name,
+        ))?;
+        assert!(std::ptr::eq(&*sequence, &*laravel::resolve::<Sequence>()));
+        Ok(())
+    }
+}
+
+async fn next_number() -> usize {
+    laravel::once(|| async { laravel::resolve::<Sequence>().0.fetch_add(1, Ordering::SeqCst) + 1 }).await
+}
+
+fn configure() -> laravel::foundation::ApplicationBuilder {
+    Application::configure()
+        .with_env(Env::default())
+        .with_services(|services| {
+            services.instance(Mailer {
+                from: "original@example.com".to_owned(),
+            });
+            services.instance(Sequence(AtomicUsize::new(0)));
+        })
+        .booted(|services| {
+            services.resolve_mut::<Mailer>().from = "booted@example.com".to_owned();
+        })
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>();
+        })
+}
+
+#[tokio::test]
+async fn typed_input_and_injected_services_run_after_boot() {
+    configure()
+        .with_config(|config, _| {
+            config.app.name = "Marketing".to_owned();
+        })
+        .create()
+        .command("mail:send 42 --queue=high")
+        .await
+        .assert_successful()
+        .assert_output_contains("1: user=42 queue=high from=booted@example.com app=Marketing");
+}
+
+#[tokio::test]
+async fn defaults_aliases_and_fresh_contexts_share_the_booted_application() {
+    let app = configure().create();
+    app.command("email:send 1")
+        .await
+        .assert_successful()
+        .assert_output_contains("1: user=1 queue=default");
+    app.command("mail:send 2")
+        .await
+        .assert_successful()
+        .assert_output_contains("2: user=2 queue=default");
+    assert!(laravel::context::Context::current().is_none());
+}
+
+#[tokio::test]
+async fn help_uses_descriptions_and_argument_docs_and_boots_without_resolving_handler_dependencies() {
+    let boots = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&boots);
+    let app = Application::configure()
+        .with_env(Env::default())
+        .booted(move |_| {
+            counter.fetch_add(1, Ordering::SeqCst);
+        })
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>();
+        })
+        .create();
+    app.command("mail:send --help")
+        .await
+        .assert_successful()
+        .assert_output_contains("Send marketing emails to a user")
+        .assert_output_contains("The user to send to");
+    assert_eq!(boots.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn missing_services_are_errors_and_are_reported() {
+    let reports = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reports);
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>();
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+        })
+        .create();
+    let result = app.command("mail:send 42").await;
+    result
+        .assert_exit_code(1)
+        .assert_error_output_contains("Mailer")
+        .assert_error_output_contains("register it");
+    assert!(result.output().is_empty());
+    assert_eq!(reports.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn boot_failures_prevent_execution_and_help() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_services(|services| {
+            services.singleton(|_| async { Err::<Mailer, _>(std::io::Error::other("database unavailable").into()) });
+        })
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>();
+        })
+        .create();
+    for command in [
+        "mail:send 42",
+        "mail:send --help",
+        "list",
+        "help mail:send",
+        "route:list --json",
+        "key:generate --show",
+        "serve --help",
+        "--help",
+    ] {
+        let result = app.command(command).await;
+        result
+            .assert_exit_code(1)
+            .assert_error_output_contains("database unavailable");
+        assert!(result.output().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn builtins_and_custom_commands_share_help_and_listings() {
+    let app = configure().create();
+    for invocation in ["list", "help", "--help", "-h"] {
+        let result = app.command(invocation).await;
+        result
+            .assert_successful()
+            .assert_output_contains("mail:send")
+            .assert_output_contains("Send marketing emails to a user")
+            .assert_output_contains("route:list")
+            .assert_output_contains("key:generate")
+            .assert_output_contains("serve");
+        assert_eq!(result.output().matches("mail:send").count(), 1);
+        assert!(result.error_output().is_empty());
+    }
+    for name in [
+        "mail:send",
+        "email:send",
+        "route:list",
+        "key:generate",
+        "serve",
+        "list",
+        "help",
+    ] {
+        let help = app.command_args(["help", name]).await;
+        help.assert_successful();
+        let direct = app.command_args([name, "--help"]).await;
+        direct.assert_successful();
+        assert_eq!(
+            help.output().split_whitespace().collect::<Vec<_>>(),
+            direct.output().split_whitespace().collect::<Vec<_>>()
+        );
+    }
+    app.command("help missing")
+        .await
+        .assert_exit_code(2)
+        .assert_error_output_contains("missing");
+}
+
+#[tokio::test]
+async fn builtin_arguments_are_typed_and_validated() {
+    let app = configure().create();
+    for command in [
+        "route:list --unknown",
+        "route:list --path",
+        "route:list --json=yes",
+        "key:generate --unknown",
+        "key:generate --show=yes",
+        "serve --port=invalid",
+        "serve --port=65536",
+        "serve --host",
+        "serve --unknown",
+        "list --unknown",
+        "help serve extra",
+        "unknown",
+    ] {
+        let result = app.command(command).await;
+        result.assert_exit_code(2);
+        assert!(result.output().is_empty(), "{command}");
+        assert!(!result.error_output().is_empty(), "{command}");
+    }
+}
+
+async fn users() -> &'static str {
+    "users"
+}
+async fn posts() -> &'static str {
+    "posts"
+}
+
+#[tokio::test]
+async fn routes_are_listed_and_filtered_through_the_command_client() {
+    let app = configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/users", users);
+                route
+                    .post("/posts", posts)
+                    .middleware(laravel::http::middleware::BodyLimit::bytes(1024));
+            });
+        })
+        .create();
+    let result = app.command("route:list --json").await;
+    result.assert_successful();
+    let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
+    assert_eq!(routes.len(), 2);
+    let result = app.command("route:list --json --path=users --handler=users").await;
+    result.assert_successful();
+    let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
+    assert_eq!(routes.len(), 1);
+    assert_eq!(routes[0]["uri"], "/api/users");
+    assert_eq!(routes[0]["methods"], serde_json::json!(["GET", "HEAD"]));
+    app.command("route:list -v --path=posts")
+        .await
+        .assert_successful()
+        .assert_output_contains("POST")
+        .assert_output_contains("/api/posts")
+        .assert_output_contains("⇂");
+    app.command("route:list --path=missing")
+        .await
+        .assert_successful()
+        .assert_output_contains("doesn't have any routes matching");
+    assert_eq!(app.command("route:list --json --path=missing").await.output(), "[]\n");
+}
+
+#[tokio::test]
+async fn keys_can_be_generated_with_captured_output() {
+    use laravel::crypt::{Cipher, Encrypter};
+    let app = configure()
+        .with_config(|config, _| {
+            config.app.cipher = Cipher::Aes128Cbc;
+        })
+        .create();
+    let result = app.command("key:generate --show").await;
+    result.assert_successful();
+    assert!(result.error_output().is_empty());
+    let mut config = app.config().app.clone();
+    config.key = Some(result.output().trim().to_owned());
+    Encrypter::from_config(&config).unwrap();
+}
+
+#[derive(clap::Parser)]
+#[command(name = "serve", about = "Application serve replacement")]
+struct ServeReplacement;
+
+#[laravel::console::command]
+impl ServeReplacement {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        console.line("Application serve replacement")?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn application_commands_replace_builtins_in_dispatch_and_help() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<ServeReplacement>();
+        })
+        .create();
+    for command in ["", "serve", "help serve", "serve --help"] {
+        app.command(command)
+            .await
+            .assert_successful()
+            .assert_output_contains("Application serve replacement");
+    }
+    let result = app.command("list").await;
+    result
+        .assert_successful()
+        .assert_output_contains("Application serve replacement");
+    assert_eq!(result.output().matches("Application serve replacement").count(), 1);
+}
+
+#[tokio::test]
+async fn in_process_commands_do_not_install_server_signal_handlers() {
+    let app = configure().create();
+    app.command("serve")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("application's binary");
+    app.command("serve --help")
+        .await
+        .assert_successful()
+        .assert_output_contains("--port");
+}
+
+#[tokio::test]
+async fn invalid_arguments_and_unknown_commands_have_status_two() {
+    let app = configure().create();
+    for command in [
+        "mail:send not-a-number",
+        "mail:send",
+        "mail:send 42 --unknown",
+        "unknown",
+        "mail:send '",
+    ] {
+        let result = app.command(command).await;
+        result.assert_exit_code(2);
+        assert!(!result.error_output().is_empty());
+        assert!(result.output().is_empty());
+    }
+}
+
+#[derive(clap::Parser)]
+#[command(name = "mail:send")]
+struct Replacement;
+
+#[laravel::console::command]
+impl Replacement {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        console.line("Application replacement")?;
+        Ok(())
+    }
+}
+
+struct MailProvider;
+
+impl ServiceProvider for MailProvider {
+    fn config(&self, config: &mut Config, _: &Env) {
+        config.app.name = "Provider".to_owned();
+    }
+
+    fn register(&self, services: &mut Registrar) {
+        services.instance(Mailer {
+            from: "provider@example.com".to_owned(),
+        });
+        services.instance(Sequence(AtomicUsize::new(0)));
+    }
+
+    fn commands(&self, commands: &mut Commands, config: &Config) {
+        assert_eq!(config.app.name, "Final configuration");
+        commands.add::<SendEmails>();
+    }
+}
+
+#[tokio::test]
+async fn provider_commands_see_final_config_and_application_registration_runs_last() {
+    Application::configure()
+        .with_env(Env::default())
+        .with_providers(|providers| {
+            providers.add(MailProvider);
+        })
+        .with_config(|config, _| {
+            config.app.name = "Final configuration".to_owned();
+        })
+        .create()
+        .command("mail:send 42")
+        .await
+        .assert_successful()
+        .assert_output_contains("from=provider@example.com app=Final configuration");
+
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, config| {
+            assert_eq!(config.app.name, "Final configuration");
+            commands.add::<Replacement>();
+        })
+        .with_providers(|providers| {
+            providers.add(MailProvider);
+        })
+        .with_config(|config, _| {
+            config.app.name = "Final configuration".to_owned();
+        })
+        .create();
+    app.command("mail:send")
+        .await
+        .assert_successful()
+        .assert_output_contains("Application replacement");
+    app.command("email:send 1").await.assert_exit_code(2);
+}
+
+#[tokio::test]
+async fn concurrent_commands_share_boot_and_have_separate_contexts() {
+    let builds = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&builds);
+    let app = configure()
+        .with_services(move |services| {
+            services.singleton(move |_| async move {
+                tokio::task::yield_now().await;
+                counter.fetch_add(1, Ordering::SeqCst);
+                Ok(Mailer {
+                    from: "factory@example.com".to_owned(),
+                })
+            });
+        })
+        .create();
+    let (first, second) = tokio::join!(
+        app.command("mail:send 1").into_future(),
+        app.command("mail:send 2").into_future()
+    );
+    first
+        .assert_successful()
+        .assert_output_contains("user=1 queue=default from=booted@example.com");
+    second
+        .assert_successful()
+        .assert_output_contains("user=2 queue=default from=booted@example.com");
+    assert_ne!(first.output().split(':').next(), second.output().split(':').next());
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn conflicting_command_aliases_are_startup_errors() {
+    #[derive(clap::Parser)]
+    #[command(name = "other", alias = "email:send")]
+    struct Other;
+
+    #[laravel::console::command]
+    impl Other {
+        async fn handle(self) {}
+    }
+
+    let error = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<SendEmails>().add::<Other>();
+        })
+        .try_create()
+        .unwrap_err();
+    assert!(matches!(error, laravel::foundation::StartupError::Commands(_)));
+    assert!(error.to_string().contains("email:send"));
+}
+
+#[derive(clap::Parser)]
+#[command(name = "outcome")]
+struct Outcome {
+    code: u8,
+    #[arg(long)]
+    fail: bool,
+}
+
+#[laravel::console::command]
+impl Outcome {
+    async fn handle(self, console: &mut Console) -> laravel::Result<u8> {
+        console.line("stdout")?;
+        console.warn("stderr")?;
+        if self.fail {
+            // A foreign error converts through `?` without annotating its error type.
+            std::str::from_utf8(&[self.code | 0x80])?;
+        }
+        Ok(self.code)
+    }
+}
+
+#[tokio::test]
+async fn explicit_exit_statuses_and_foreign_errors_keep_streams_separate() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Outcome>();
+        })
+        .create();
+    let result = app.command("outcome 7").await;
+    result.assert_exit_code(7).assert_failed();
+    assert_eq!(result.output(), "stdout\n");
+    assert_eq!(result.error_output(), "stderr\n");
+    app.command("outcome 0 --fail")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("invalid utf-8");
+}
+
+#[derive(clap::Parser)]
+#[command(name = "status")]
+struct Status;
+
+#[laravel::console::command]
+impl Status {
+    async fn handle(self) -> u8 {
+        9
+    }
+}
+
+#[derive(clap::Parser)]
+#[command(name = "empty")]
+struct Empty;
+
+#[laravel::console::command]
+impl Empty {
+    async fn handle(self) {}
+}
+
+#[tokio::test]
+async fn handlers_can_return_unit_or_a_status_without_console_arguments() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Status>().add::<Empty>();
+        })
+        .create();
+    app.command("status").await.assert_exit_code(9);
+    app.command("empty").await.assert_successful();
+}
+
+#[derive(clap::Parser)]
+#[command(name = "panic")]
+struct Panicking;
+
+#[laravel::console::command]
+impl Panicking {
+    async fn handle(self) {
+        panic!("command panicked");
+    }
+}
+
+#[tokio::test]
+async fn panics_become_reported_command_failures() {
+    let reports = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reports);
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Panicking>();
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+        })
+        .create();
+    app.command("panic")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("command panicked");
+    assert_eq!(reports.load(Ordering::SeqCst), 1);
+}
+
+#[derive(clap::Parser)]
+#[command(name = "echo")]
+struct Echo {
+    value: String,
+}
+
+#[laravel::console::command]
+impl Echo {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        console.line(self.value)?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn command_strings_support_quoting_without_shell_expansion() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Echo>();
+        })
+        .create();
+    app.command("echo 'hello $HOME $(whoami)'")
+        .await
+        .assert_successful()
+        .assert_output_contains("hello $HOME $(whoami)");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn exact_arguments_preserve_non_utf8_paths() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[derive(clap::Parser)]
+    #[command(name = "path")]
+    struct Path {
+        value: std::path::PathBuf,
+    }
+
+    #[laravel::console::command]
+    impl Path {
+        async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+            assert_eq!(self.value.as_os_str().as_encoded_bytes(), &[b'/', 0xff]);
+            console.line("path received")?;
+            Ok(())
+        }
+    }
+
+    Application::configure()
+        .with_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Path>();
+        })
+        .create()
+        .command_args([OsString::from("path"), OsString::from_vec(vec![b'/', 0xff])])
+        .await
+        .assert_successful()
+        .assert_output_contains("path received");
+}
+
+#[derive(clap::Parser)]
+#[command(name = "setup")]
+struct Setup {
+    #[arg(long)]
+    defaults: bool,
+}
+
+#[laravel::console::command]
+impl Setup {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        let ask = console.ask("Name?");
+        let name = if self.defaults {
+            ask.default("Taylor").await?
+        } else {
+            ask.await?
+        };
+        let choice = console.choice("Queue?", ["default", "high"]);
+        let queue = if self.defaults {
+            choice.default("default").await?
+        } else {
+            choice.await?
+        };
+        let confirm = console.confirm("Send?");
+        let send = if self.defaults {
+            confirm.default(false).await?
+        } else {
+            confirm.await?
+        };
+        if send {
+            console.table(["Name", "Queue"], [[name.as_str(), queue.as_str()]])?;
+            console.info("Sent.")?;
+        } else {
+            console.warn("Not sent.")?;
+        }
+        Ok(())
+    }
+}
+
+fn prompting_app() -> Application {
+    configure()
+        .with_commands(|commands, _| {
+            commands.add::<Setup>();
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn scripted_prompts_drive_the_real_handler_without_terminal_output() {
+    let result = prompting_app()
+        .command("setup")
+        .expects_question("Name?", "Taylor Otwell")
+        .expects_choice("Queue?", "high")
+        .expects_confirmation("Send?", true)
+        .await;
+    result
+        .assert_successful()
+        .assert_asked("Queue?")
+        .assert_output_contains("Taylor Otwell")
+        .assert_output_contains("high")
+        .assert_output_contains("Sent.");
+    assert_eq!(result.questions(), ["Name?", "Queue?", "Send?"]);
+    assert!(!result.output().contains('\x1b'));
+    assert!(result.error_output().is_empty());
+}
+
+#[tokio::test]
+async fn a_declined_confirmation_keeps_warnings_on_stderr() {
+    let result = prompting_app()
+        .command("setup --defaults")
+        .expects_question("Name?", "Jess")
+        .expects_choice("Queue?", "high")
+        .expects_confirmation("Send?", false)
+        .await;
+    result.assert_successful().assert_error_output_contains("Not sent.");
+    assert!(result.output().is_empty());
+    assert_eq!(result.error_output(), "Not sent.\n");
+}
+
+#[tokio::test]
+async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() {
+    let app = prompting_app();
+    let result = app.command("setup --defaults").await;
+    result.assert_successful().assert_error_output_contains("Not sent.");
+    assert_eq!(result.questions(), ["Name?", "Queue?", "Send?"]);
+    app.command("setup")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("Cannot ask \"Name?\"")
+        .assert_error_output_contains("Supply a default");
+    for command in [
+        "-n setup --defaults",
+        "--no-interaction setup --defaults",
+        "setup --defaults -n",
+    ] {
+        app.command(command)
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Not sent.");
+    }
+    app.command("setup --help")
+        .await
+        .assert_successful()
+        .assert_output_contains("--no-interaction");
+    // The global option must also preserve implicit server arguments.
+    app.command("-n --port=invalid")
+        .await
+        .assert_exit_code(2)
+        .assert_error_output_contains("invalid digit");
+}
+
+#[tokio::test]
+#[should_panic(expected = "Unexpected prompt")]
+async fn incorrect_prompt_expectations_fail_even_when_command_errors_are_expected() {
+    prompting_app()
+        .command("setup")
+        .expects_confirmation("Name?", true)
+        .await
+        .assert_failed();
+}
+
+#[tokio::test]
+#[should_panic(expected = "Unexpected prompt")]
+async fn extra_questions_fail_after_expected_answers_are_used() {
+    prompting_app()
+        .command("setup")
+        .expects_question("Name?", "Taylor")
+        .await
+        .assert_failed();
+}
+
+#[tokio::test]
+#[should_panic(expected = "did not ask these expected prompts")]
+async fn unused_prompt_expectations_fail_even_when_a_command_succeeds() {
+    prompting_app()
+        .command("list")
+        .expects_question("Name?", "Taylor")
+        .await
+        .assert_successful();
+}
+
+#[tokio::test]
+#[should_panic(expected = "is not an option")]
+async fn a_scripted_choice_must_be_one_of_the_presented_options() {
+    prompting_app()
+        .command("setup")
+        .expects_question("Name?", "Taylor")
+        .expects_choice("Queue?", "missing")
+        .await
+        .assert_failed();
+}
+
+#[derive(clap::Parser)]
+#[command(name = "invalid-choice")]
+struct InvalidChoice {
+    #[arg(long)]
+    empty: bool,
+}
+
+#[laravel::console::command]
+impl InvalidChoice {
+    async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        if self.empty {
+            console.choice("Queue?", Vec::<String>::new()).await?;
+        } else {
+            console.choice("Queue?", ["default", "high"]).default("missing").await?;
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn empty_choices_and_invalid_defaults_are_errors_in_every_mode() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<InvalidChoice>();
+        })
+        .create();
+    app.command("invalid-choice")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("is not an option");
+    app.command("invalid-choice --empty -n")
+        .await
+        .assert_exit_code(1)
+        .assert_error_output_contains("at least one option");
+}
+
+#[derive(clap::Parser)]
+#[command(name = "cancel")]
+struct Cancel;
+
+#[laravel::console::command]
+impl Cancel {
+    async fn handle(self) -> laravel::Result<()> {
+        Err(laravel::console::PromptError::Cancelled.into())
+    }
+}
+
+#[tokio::test]
+async fn cancelled_prompts_exit_without_reporting_an_application_failure() {
+    let reports = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&reports);
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<Cancel>();
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |_| {
+                counter.fetch_add(1, Ordering::SeqCst);
+            });
+        })
+        .create();
+    let result = app.command("cancel").await;
+    result.assert_exit_code(130);
+    assert!(result.output().is_empty());
+    assert!(result.error_output().is_empty());
+    assert_eq!(reports.load(Ordering::SeqCst), 0);
+}

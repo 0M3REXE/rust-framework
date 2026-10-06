@@ -9,6 +9,7 @@
     - [The Views Method](#the-views-method)
     - [The Logging Method](#the-logging-method)
     - [The Exceptions Method](#the-exceptions-method)
+    - [The Commands Method](#the-commands-method)
 - [Registering Providers](#registering-providers)
 - [Your Application Doesn't Need One](#your-application-doesnt-need-one)
 - [The Order of Things](#the-order-of-things)
@@ -16,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Service providers are how packages plug into a Laravel Omega application. A provider can add services, configuration, routes, middleware and views.
+Service providers are how packages plug into a Laravel Omega application. A provider can add services, configuration, routes, middleware, views and console commands.
 
 Your application doesn't need one. `src/app.rs` has a builder method for every provider hook, and it always runs after every provider, so a fresh application has no providers of its own. As your application grows, you may still group parts of it into providers, such as a `BillingServiceProvider`. See [Your Application Doesn't Need One](#your-application-doesnt-need-one).
 
@@ -138,6 +139,21 @@ fn exceptions(&self, exceptions: &mut Exceptions, config: &Config) {
 
 Your application's own `with_exceptions` runs after every provider's `exceptions`, so its status mappings and renderers take precedence over the package's. A renderer can return `None` to let an earlier one handle the error.
 
+<a name="the-commands-method"></a>
+### The Commands Method
+
+The `commands` hook registers the package's [console commands](console.md#writing-commands), with the final configuration:
+
+```rust
+use laravel::console::Commands;
+
+fn commands(&self, commands: &mut Commands, _config: &Config) {
+    commands.add::<SendEmails>();
+}
+```
+
+Register definitions here; services are built when the application boots. Framework commands register first, followed by providers, then the application's `with_commands` callbacks. Registering the same name replaces a command in dispatch, listings and help.
+
 <a name="registering-providers"></a>
 ## Registering Providers
 
@@ -168,6 +184,7 @@ PHP Laravel applications start with an `AppServiceProvider`. Laravel Omega appli
 | `views` | `with_views` |
 | `logging` | `with_logging` |
 | `exceptions` | `with_exceptions` |
+| `commands` | `with_commands` |
 
 ```rust
 Application::configure()
@@ -197,6 +214,7 @@ Providers run in the order they're added, one hook at a time:
 5. Every provider's `views`, then the application's `with_views`.
 6. Every provider's `logging`, then the application's `with_logging`.
 7. Every provider's `exceptions`, then the application's `with_exceptions`.
-8. When the application boots: every service is built, then every provider's `boot` runs, then the application's `booted` callbacks.
+8. Every provider's `commands`, then the application's `with_commands`.
+9. When the application boots: every service is built, then every provider's `boot` runs, then the application's `booted` callbacks.
 
 The [example package](../../laravel-omega-package/README.md) shows configuration, services, routes, middleware and embedded views in use, with tests from outside the framework. See [Package Development](packages.md) for the full set of hooks.

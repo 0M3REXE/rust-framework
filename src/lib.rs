@@ -41,6 +41,7 @@
 
 mod clock;
 pub mod config;
+pub mod console;
 pub mod container;
 pub mod context;
 pub mod cookie;

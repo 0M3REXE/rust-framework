@@ -1,6 +1,7 @@
 # Testing
 
 - [Introduction](#introduction)
+- [Testing Console Commands](#testing-console-commands)
 - [Unit and Application Tests](#unit-and-application-tests)
 - [Making Requests](#making-requests)
     - [Customizing Request Headers](#customizing-request-headers)
@@ -33,6 +34,24 @@ async fn the_application_returns_a_successful_response(app: Application) {
 The `get` method makes a `GET` request into the application, while `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application (its middleware, routing and error handling) without opening a socket, so you can test server behavior without running a server. Use browser tests as well for frontend behavior.
 
 The request methods come from the `MakesHttpRequests` trait, so they aren't part of your application's own API. Import it in your tests, as above.
+
+<a name="testing-console-commands"></a>
+## Testing Console Commands
+
+Use `laravel::testing::MakesConsoleRequests` to boot and execute registered console commands in-process, with captured output and exit-status assertions:
+
+```rust
+use laravel::testing::MakesConsoleRequests;
+
+app.command("mail:send 42 --queue=high")
+    .await
+    .assert_successful()
+    .assert_output_contains("Sent.");
+```
+
+See [Testing Commands](console.md#testing-commands) for exact argument vectors, stderr assertions and execution behavior.
+
+Script interactive input with `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password` and `expects_multiselect` before awaiting the command. Answers must pass the command's validation. Expectations are checked automatically, and notes and progress messages are captured on stderr.
 
 <a name="unit-and-application-tests"></a>
 ## Unit and Application Tests

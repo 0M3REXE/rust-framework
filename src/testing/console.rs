@@ -1,0 +1,298 @@
+use std::ffi::OsString;
+use std::future::{Future, IntoFuture};
+use std::pin::Pin;
+
+use crate::Application;
+use crate::console::{Answer, Console, ExpectedKind, ExpectedPrompt};
+
+/// Invoke registered commands in-process, without installing logging, handling
+/// process signals or exporting `.env` into the process environment.
+/// Framework commands use the same runner; the built-in `serve` requires the
+/// application's binary, although its help can be tested here. Other commands
+/// perform their normal work, including filesystem writes.
+///
+/// ```
+/// use laravel::console::{Console, clap};
+/// use laravel::testing::MakesConsoleRequests;
+/// #[derive(clap::Parser)]
+/// #[command(name = "greet")]
+/// struct Greet { name: String }
+/// #[laravel::console::command]
+/// impl Greet {
+///     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+///         console.line(format!("Hello, {}!", self.name))?;
+///         Ok(())
+///     }
+/// }
+/// let app = laravel::Application::configure()
+///     .with_env(laravel::config::Env::default())
+///     .with_commands(|commands, _| { commands.add::<Greet>(); })
+///     .create();
+/// laravel::testing::__run(async {
+///     app.command("greet 'Taylor Otwell'").await
+///         .assert_successful()
+///         .assert_output_contains("Hello, Taylor Otwell!");
+/// });
+/// ```
+pub trait MakesConsoleRequests {
+    /// Run a command line. Quotes and escapes are parsed without shell execution,
+    /// environment expansion or command substitution.
+    fn command(&self, command: &str) -> TestCommand;
+
+    /// Run a command using exact arguments, starting with its command name.
+    /// This accepts OS strings, including non-UTF-8 file paths.
+    fn command_args<I, S>(&self, arguments: I) -> TestCommand
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>;
+}
+
+impl MakesConsoleRequests for Application {
+    fn command(&self, command: &str) -> TestCommand {
+        TestCommand {
+            application: self.clone(),
+            arguments: shlex::split(command)
+                .map(|arguments| arguments.into_iter().map(OsString::from).collect())
+                .ok_or_else(|| "The command line contains an unmatched quote or escape.".to_owned()),
+            prompts: Vec::new(),
+        }
+    }
+
+    fn command_args<I, S>(&self, arguments: I) -> TestCommand
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<OsString>,
+    {
+        TestCommand {
+            application: self.clone(),
+            arguments: Ok(arguments.into_iter().map(Into::into).collect()),
+            prompts: Vec::new(),
+        }
+    }
+}
+
+/// A pending command invocation. Await it to boot and execute the command.
+#[derive(Debug)]
+#[must_use = "a test command does nothing unless awaited"]
+pub struct TestCommand {
+    application: Application,
+    arguments: Result<Vec<OsString>, String>,
+    prompts: Vec<ExpectedPrompt>,
+}
+
+impl TestCommand {
+    /// Expect masked password input and supply its answer in invocation order.
+    /// The answer is redacted from expectation diagnostics and debug output.
+    ///
+    /// ```no_run
+    /// # async fn example(app: laravel::Application) {
+    /// use laravel::testing::MakesConsoleRequests;
+    /// app.command("login").expects_password("Password?", "test-secret").await.assert_successful();
+    /// # }
+    /// ```
+    #[must_use = "use the returned builder"]
+    pub fn expects_password(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
+        self.prompts.push(ExpectedPrompt {
+            question: question.into(),
+            kind: ExpectedKind::Password,
+            answer: Answer::Secret(answer.into()),
+        });
+        self
+    }
+
+    /// Expect a multiselect and supply its values in invocation order.
+    /// Every answer must appear in the command's options, without duplicates.
+    ///
+    /// ```no_run
+    /// # async fn example(app: laravel::Application) {
+    /// use laravel::testing::MakesConsoleRequests;
+    /// app.command("setup").expects_multiselect("Roles?", ["editor"]).await.assert_successful();
+    /// # }
+    /// ```
+    #[must_use = "use the returned builder"]
+    pub fn expects_multiselect<I, S>(mut self, question: impl Into<String>, answers: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.prompts.push(ExpectedPrompt {
+            question: question.into(),
+            kind: ExpectedKind::Multiselect,
+            answer: Answer::Multiple(answers.into_iter().map(|answer| answer.as_ref().to_owned()).collect()),
+        });
+        self
+    }
+
+    /// Expect a text question and supply its answer, in invocation order.
+    /// Expectations are checked automatically after the command completes.
+    #[must_use = "use the returned builder"]
+    pub fn expects_question(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
+        self.prompts.push(ExpectedPrompt {
+            question: question.into(),
+            kind: ExpectedKind::Text,
+            answer: Answer::Text(answer.into()),
+        });
+        self
+    }
+
+    /// Expect a confirmation and supply its answer, in invocation order.
+    /// Expectations are checked automatically after the command completes.
+    #[must_use = "use the returned builder"]
+    pub fn expects_confirmation(mut self, question: impl Into<String>, answer: bool) -> Self {
+        self.prompts.push(ExpectedPrompt {
+            question: question.into(),
+            kind: ExpectedKind::Confirmation,
+            answer: Answer::Confirmation(answer),
+        });
+        self
+    }
+
+    /// Expect a choice and supply one of its values, in invocation order.
+    /// Expectations are checked automatically after the command completes.
+    #[must_use = "use the returned builder"]
+    pub fn expects_choice(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
+        self.prompts.push(ExpectedPrompt {
+            question: question.into(),
+            kind: ExpectedKind::Choice,
+            answer: Answer::Text(answer.into()),
+        });
+        self
+    }
+}
+
+impl IntoFuture for TestCommand {
+    type Output = TestCommandResult;
+    type IntoFuture = Pin<Box<dyn Future<Output = TestCommandResult> + Send>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let mut console = Console::captured();
+            console.expect_prompts(self.prompts);
+            let exit_code = self
+                .application
+                .run_command(OsString::from("app"), self.arguments, &mut console)
+                .await;
+            console.verify_prompts();
+            let questions = console.questions.clone();
+            let (output, error_output) = console.into_output();
+            TestCommandResult {
+                exit_code,
+                output,
+                error_output,
+                questions,
+            }
+        })
+    }
+}
+
+/// A command's exit status and independently captured stdout and stderr.
+#[derive(Debug)]
+pub struct TestCommandResult {
+    exit_code: u8,
+    output: String,
+    error_output: String,
+    questions: Vec<String>,
+}
+
+impl TestCommandResult {
+    /// Questions requested by the command, in invocation order.
+    /// Includes prompts answered by defaults or rejected as noninteractive.
+    pub fn questions(&self) -> &[String] {
+        &self.questions
+    }
+
+    /// Assert that the command requested a question with this exact text.
+    ///
+    /// # Panics
+    /// Panics when the question was never requested.
+    #[track_caller]
+    pub fn assert_asked(&self, question: &str) -> &Self {
+        assert!(
+            self.questions.iter().any(|asked| asked == question),
+            "expected question {question:?}; asked: {:?}",
+            self.questions
+        );
+        self
+    }
+
+    /// The command's numeric exit status.
+    pub fn exit_code(&self) -> u8 {
+        self.exit_code
+    }
+
+    /// The command's stdout, without terminal styling.
+    pub fn output(&self) -> &str {
+        &self.output
+    }
+
+    /// The command's stderr, without terminal styling.
+    pub fn error_output(&self) -> &str {
+        &self.error_output
+    }
+
+    /// Assert the exact exit status.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the status differs, including both output streams in the message.
+    #[track_caller]
+    pub fn assert_exit_code(&self, expected: u8) -> &Self {
+        assert_eq!(
+            self.exit_code, expected,
+            "command output:\n{}\nstderr:\n{}",
+            self.output, self.error_output
+        );
+        self
+    }
+
+    /// Assert a successful exit status (`0`).
+    ///
+    /// # Panics
+    ///
+    /// Panics when the command failed.
+    #[track_caller]
+    pub fn assert_successful(&self) -> &Self {
+        self.assert_exit_code(0)
+    }
+
+    /// Assert any nonzero exit status.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the command succeeded.
+    #[track_caller]
+    pub fn assert_failed(&self) -> &Self {
+        assert_ne!(self.exit_code, 0, "expected the command to fail:\n{}", self.output);
+        self
+    }
+
+    /// Assert that stdout contains the given text.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the text is absent.
+    #[track_caller]
+    pub fn assert_output_contains(&self, expected: &str) -> &Self {
+        assert!(
+            self.output.contains(expected),
+            "expected stdout to contain {expected:?}:\n{}",
+            self.output
+        );
+        self
+    }
+
+    /// Assert that stderr contains the given text.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the text is absent.
+    #[track_caller]
+    pub fn assert_error_output_contains(&self, expected: &str) -> &Self {
+        assert!(
+            self.error_output.contains(expected),
+            "expected stderr to contain {expected:?}:\n{}",
+            self.error_output
+        );
+        self
+    }
+}

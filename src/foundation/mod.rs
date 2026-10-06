@@ -1,7 +1,9 @@
 //! The application: configuring, building and running it.
 
 mod boot;
+mod commands;
 mod console;
+pub(crate) use console::shutdown_signal;
 mod kernel;
 mod logging;
 mod provider;
@@ -17,6 +19,7 @@ pub use self::provider::{Providers, ServiceProvider};
 pub(crate) use self::shutdown::Shutdown;
 use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
+use crate::console::Commands;
 use crate::container::{self, Container, Inject, Registrar};
 use crate::context::{Context, Shared};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
@@ -59,6 +62,7 @@ pub struct Application {
     router: axum::Router,
     shared: Arc<Shared>,
     providers: Providers,
+    commands: Arc<Commands>,
     log_layers: Arc<logging::PendingLayers>,
     /// The `.env` file's contents, for [`run`](Self::run) to load into the
     /// process's environment.
@@ -80,6 +84,7 @@ impl Application {
             providers: Providers::default(),
             routing: Vec::new(),
             exceptions: Vec::new(),
+            commands: Vec::new(),
         }
     }
 
@@ -224,6 +229,7 @@ type LoggingFile = Box<dyn FnOnce(&mut LogLayers, &Config)>;
 type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
 type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
 type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
+type CommandsFile = Box<dyn FnOnce(&mut Commands, &Config)>;
 
 /// Configures an [`Application`].
 #[must_use = "an application builder does nothing until `.create()` is called"]
@@ -238,6 +244,7 @@ pub struct ApplicationBuilder {
     providers: Providers,
     routing: Vec<RoutingFile>,
     exceptions: Vec<ExceptionsFile>,
+    commands: Vec<CommandsFile>,
 }
 
 impl ApplicationBuilder {
@@ -367,6 +374,14 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Register console commands with the final configuration. Runs after every
+    /// service provider's [`commands`](ServiceProvider::commands) hook, so the
+    /// application's commands replace package commands with the same name.
+    pub fn with_commands(mut self, configure: impl FnOnce(&mut Commands, &Config) + 'static) -> Self {
+        self.commands.push(Box::new(configure));
+        self
+    }
+
     /// Build the application, for tests and anywhere a startup failure
     /// may panic. A binary's `main` uses [`ApplicationBuilder::try_create`],
     /// to print the failure instead.
@@ -490,6 +505,16 @@ impl ApplicationBuilder {
             configure(&mut exceptions, &config);
         }
 
+        let mut commands = Commands::default();
+        commands::register(&mut commands);
+        for provider in self.providers.iter() {
+            provider.provider.commands(&mut commands, &config);
+        }
+        for configure in self.commands {
+            configure(&mut commands, &config);
+        }
+        commands.validate().map_err(StartupError::Commands)?;
+
         let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
         let boundary = ResponseBoundary::new(Arc::clone(&handler));
 
@@ -533,6 +558,7 @@ impl ApplicationBuilder {
             router,
             shared,
             providers: self.providers,
+            commands: Arc::new(commands),
             log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
             dotenv,
         })
@@ -542,6 +568,9 @@ impl ApplicationBuilder {
 /// Why an application couldn't be created.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartupError {
+    /// Console command definitions conflict or contain invalid argument declarations.
+    #[error("The application's console commands are invalid: {0}")]
+    Commands(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
