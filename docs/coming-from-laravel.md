@@ -55,7 +55,7 @@ public function show(int $id)
 ```
 
 ```rust
-pub async fn show(inertia: Inertia, users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Response> {
+pub async fn show(inertia: Inertia, users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Response> {
     let user = users.find(id).await?.or_abort(404)?;   // returns early, and Laravel renders a 404
 
     Ok(inertia.render("Users/Show", props! { "user" => user }))
@@ -384,11 +384,11 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | The fallback route answers `GET` requests only | It answers every method |
-| `where` constraints restrict route matching | Not yet; a parameter that does not parse into its `Path` type is a `404` |
+| `where` constraints restrict route matching | Not yet; a parameter that does not parse into its `Params` type is a `404` |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Query strings encode spaces as `%20`; parameters keep `/` and `@` | Spaces are `+`; `/` and `@` in a parameter are encoded |
 | Signed URLs can be relative, and their parameters are sorted | They're absolute, in the order given; links PHP Laravel signs absolutely validate here, and the other way around |
-| Optional route parameters can have defaults on handler arguments | Trailing whole segments are optional; handlers use `Option` fields or `Path<Option<T>>` and choose defaults in Rust |
+| Optional route parameters can have defaults on handler arguments | Trailing whole segments are optional; handlers use `Option` fields or `Params<Option<T>>` and choose defaults in Rust |
 | Domain placeholders can appear within a host label | Domain parameters capture whole labels; the host pattern has no scheme or port |
 | URL parameter defaults can be set for the request | Domain parameters must be supplied explicitly when generating a URL |
 | Every signature failure says "Invalid signature." | An expired link says "This link has expired." |

@@ -14,13 +14,13 @@ use crate::error::{Error, abort};
 /// Optional parameters can be `Option` fields in a deserializable struct.
 ///
 /// ```
-/// use laravel::routing::Path;
+/// use laravel::routing::Params;
 ///
-/// pub async fn show(Path(id): Path<u64>) -> String {
+/// pub async fn show(Params(id): Params<u64>) -> String {
 ///     format!("User {id}")
 /// }
 ///
-/// pub async fn show_comment(Path((post, comment)): Path<(u64, u64)>) -> String {
+/// pub async fn show_comment(Params((post, comment)): Params<(u64, u64)>) -> String {
 ///     format!("Comment {comment} on post {post}")
 /// }
 /// ```
@@ -31,9 +31,9 @@ use crate::error::{Error, abort};
 /// Parameters that don't fit the type at all, such as two for
 /// one, are a mistake in the route, so they're a `500`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
-pub struct Path<T>(pub T);
+pub struct Params<T>(pub T);
 
-impl<T, S> FromRequestParts<S> for Path<T>
+impl<T, S> FromRequestParts<S> for Params<T>
 where
     T: DeserializeOwned + Send,
     S: Send + Sync,
@@ -50,13 +50,13 @@ where
                 return Err(abort(404));
             }
             let route = parts.extensions.get::<super::CurrentRoute>().expect("route context");
-            return T::deserialize(super::path_de::Parameters(route.params()))
+            return T::deserialize(super::params_de::Parameters(route.params()))
                 .map(Self)
                 .map_err(|error| {
                     if error.programmer_error {
                         Error::msg(
                             500,
-                            format!("The route's parameters don't fit the handler's `Path`: {error}"),
+                            format!("The route's parameters don't fit the handler's `Params`: {error}"),
                         )
                     } else {
                         abort(404)
@@ -68,7 +68,7 @@ where
             Err(PathRejection::FailedToDeserializePathParams(error)) => match error.kind() {
                 ErrorKind::WrongNumberOfParameters { .. } | ErrorKind::UnsupportedType { .. } => Err(Error::msg(
                     500,
-                    format!("The route's parameters don't fit the handler's `Path`: {error}"),
+                    format!("The route's parameters don't fit the handler's `Params`: {error}"),
                 )),
                 _ => Err(abort(404)),
             },
@@ -77,7 +77,7 @@ where
     }
 }
 
-impl<T> Deref for Path<T> {
+impl<T> Deref for Params<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -85,7 +85,7 @@ impl<T> Deref for Path<T> {
     }
 }
 
-impl<T> DerefMut for Path<T> {
+impl<T> DerefMut for Params<T> {
     fn deref_mut(&mut self) -> &mut T {
         &mut self.0
     }

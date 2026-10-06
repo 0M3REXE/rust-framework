@@ -548,7 +548,10 @@ impl Request {
     /// XMLHttpRequest without preferring HTML.
     pub fn expects_json(&self) -> bool {
         // API routes return JSON errors even without an Accept header.
-        if self.route().is_some_and(|route| route.group() == Some(Group::Api)) {
+        if self
+            .current_route()
+            .is_some_and(|route| route.group() == Some(Group::Api))
+        {
             return true;
         }
 
@@ -606,7 +609,18 @@ impl Request {
     }
 
     /// The matched route, once the request has been routed.
-    pub fn route(&self) -> Option<&CurrentRoute> {
+    /// Returns `None` before routing or when no route matched.
+    ///
+    /// ```
+    /// # fn inspect(request: laravel::Request) {
+    /// if let Some(route) = request.current_route() {
+    ///     let uri = route.uri();
+    ///     let domain = route.domain();
+    ///     # let _ = (uri, domain);
+    /// }
+    /// # }
+    /// ```
+    pub fn current_route(&self) -> Option<&CurrentRoute> {
         self.extension::<CurrentRoute>()
     }
 
@@ -617,12 +631,21 @@ impl Request {
     where
         H: RouteHandler<T>,
     {
-        self.route().is_some_and(|route| route.is(handler))
+        self.current_route().is_some_and(|route| route.is(handler))
     }
 
-    /// A parameter of the matched route, such as `user` in `/users/{user}`.
-    pub fn route_param(&self, name: &str) -> Option<&str> {
-        self.route()?.param(name)
+    /// A domain or path parameter of the matched route, such as `user` in `/users/{user}`.
+    /// Returns `None` when the parameter is absent or no route has matched.
+    ///
+    /// ```
+    /// # fn inspect(request: laravel::Request) {
+    /// let account = request.route("account");
+    /// let user = request.route("user");
+    /// # let _ = (account, user);
+    /// # }
+    /// ```
+    pub fn route(&self, name: &str) -> Option<&str> {
+        self.current_route()?.param(name)
     }
 
     /// A value from the request extensions, such as one added by middleware.

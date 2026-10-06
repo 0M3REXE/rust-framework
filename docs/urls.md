@@ -92,7 +92,7 @@ Positional parameters fill the domain first, then the path. Domain parameters mu
 Strings and integers are parameters out of the box. To pass your own types, such as models, implement `RouteParam`:
 
 ```rust
-use laravel::routing::RouteParam;
+use laravel::url::RouteParam;
 
 impl RouteParam for User {
     fn to_route_param(&self) -> String {

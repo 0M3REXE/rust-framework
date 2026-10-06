@@ -11,7 +11,7 @@ use laravel::testing::MakesHttpRequests;
 use laravel::{Application, Request};
 
 async fn unsubscribe(request: Request) -> String {
-    format!("Unsubscribed {}", request.route_param("user").unwrap_or_default())
+    format!("Unsubscribed {}", request.route("user").unwrap_or_default())
 }
 
 async fn check(request: Request) -> &'static str {

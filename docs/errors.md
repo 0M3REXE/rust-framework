@@ -36,7 +36,7 @@ When you start a new Laravel Omega project, error handling is already configured
 Handlers and middleware that can fail return `laravel::Result`. Errors compatible with `anyhow::Error` convert into Laravel Omega's `Error` with `?`. Unless you give the error a status, it responds with `500 Internal Server Error`:
 
 ```rust
-pub async fn show(users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Json<User>> {
+pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Json<User>> {
     let user = users.find(id).await?;   // a database error becomes a 500
 
     // ...

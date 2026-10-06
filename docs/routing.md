@@ -137,21 +137,21 @@ route.get("/users/{user}", users::show);
 route.get("/posts/{post}/comments/{comment}", comments::show);
 ```
 
-Handlers receive them with the `Path` extractor, typed however you like:
+Handlers receive them with the `Params` extractor, typed however you like:
 
 ```rust
-use laravel::routing::Path;
+use laravel::routing::Params;
 
-pub async fn show(Path(id): Path<u64>) -> laravel::Result<Json<User>> {
+pub async fn show(Params(id): Params<u64>) -> laravel::Result<Json<User>> {
     // ...
 }
 
-pub async fn show_comment(Path((post, comment)): Path<(u64, u64)>) -> String {
+pub async fn show_comment(Params((post, comment)): Params<(u64, u64)>) -> String {
     format!("Comment {comment} on post {post}")
 }
 ```
 
-If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Path` includes domain parameters and understands optional parameters. Axum's own `Path` reads only path parameters and rejects invalid values with a plain-text `400`.
+If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Params` includes domain parameters and understands optional parameters. Axum's own `Path` reads only path parameters and rejects invalid values with a plain-text `400`.
 
 A wildcard parameter, written `{*path}`, captures the rest of the URI, slashes and all:
 
@@ -159,7 +159,7 @@ A wildcard parameter, written `{*path}`, captures the rest of the URI, slashes a
 route.get("/files/{*path}", files::show);
 ```
 
-Middleware, which don't have extractors, can read a parameter from the request with `request.route_param("user")`.
+Middleware, which don't have extractors, can read a parameter from the request with `request.route("user")`.
 
 <a name="optional-parameters"></a>
 ### Optional Parameters
@@ -175,7 +175,7 @@ This route matches `/archive`, `/archive/2026` and `/archive/2026/10`. Optional 
 Use a parameter struct with `Option` fields, and choose defaults in your handler:
 
 ```rust
-use laravel::routing::Path;
+use laravel::routing::Params;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -184,7 +184,7 @@ pub struct ArchiveParams {
     month: Option<u8>,
 }
 
-pub async fn show(Path(params): Path<ArchiveParams>) -> String {
+pub async fn show(Params(params): Params<ArchiveParams>) -> String {
     match params.year {
         Some(year) => format!("Archive for {year}, month {:?}", params.month),
         None => "All archives".to_owned(),
@@ -192,7 +192,7 @@ pub async fn show(Path(params): Path<ArchiveParams>) -> String {
 }
 ```
 
-For a single optional parameter, `Path<Option<T>>` works too. Invalid values still return `404`. The route keeps one identity for URL generation and `route:list`, regardless of which optional segments were present. An explicit route that duplicates one of its paths for the same method is rejected at startup.
+For a single optional parameter, `Params<Option<T>>` works too. Invalid values still return `404`. The route keeps one identity for URL generation and `route:list`, regardless of which optional segments were present. An explicit route that duplicates one of its paths for the same method is rejected at startup.
 
 <a name="routes-are-identified-by-their-handlers"></a>
 ## Routes Are Identified by Their Handlers
@@ -260,10 +260,10 @@ route.domain("{account}.example.com").prefix("/admin").group(|route| {
 
 The second group matches `acme.example.com/admin/users/42`. Domain routes take precedence over routes without a domain. If several domain routes match, their registration order decides; register specific hosts before broader patterns. A route without a domain is available on every trusted host.
 
-Domain parameters come before path parameters in `Path` tuples, or you may read them by name with a struct:
+Domain parameters come before path parameters in `Params` tuples, or you may read them by name with a struct:
 
 ```rust
-use laravel::routing::Path;
+use laravel::routing::Params;
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -272,12 +272,12 @@ pub struct UserParams {
     user: u64,
 }
 
-pub async fn show(Path(params): Path<UserParams>) -> String {
+pub async fn show(Params(params): Params<UserParams>) -> String {
     format!("User {} in account {}", params.user, params.account)
 }
 ```
 
-Middleware can use `request.route_param("account")`. The matched route's domain pattern is available through `request.route().and_then(|route| route.domain())`. Parameter names must be distinct across the domain and path.
+Middleware can use `request.route("account")`. The matched route's domain pattern is available through `request.current_route().and_then(|route| route.domain())`. Parameter names must be distinct across the domain and path.
 
 Patterns contain a host without a scheme or port. Host matching is case-insensitive, ignores the request's port, and uses trusted proxy information when configured. Captured labels are lowercase. Each domain parameter matches one nonempty label, so `{account}.example.com` does not match `example.com` or `a.b.example.com`.
 
@@ -352,10 +352,12 @@ JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `PO
 <a name="accessing-the-current-route"></a>
 ## Accessing the Current Route
 
-The route that matched the request is available from the request, which is handy in middleware:
+Use `request.route("user")` to retrieve a domain or path parameter. It returns `None` when the parameter is absent or no route has matched.
+
+The route that matched the request is available through `current_route`, which is handy in middleware:
 
 ```rust
-if let Some(route) = request.route() {
+if let Some(route) = request.current_route() {
     route.uri();        // "/users/{user}"
     route.handler();    // "app::http::handlers::users::show"
     route.param("user");
@@ -365,6 +367,8 @@ if request.route_is(users::show) {
     // ...
 }
 ```
+
+`current_route()` returns `None` before routing or when no route matched. Global middleware runs before routing; route middleware and handlers can inspect the matched route.
 
 <a name="cors"></a>
 ## CORS

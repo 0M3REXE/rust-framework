@@ -93,6 +93,8 @@ if *request.method() == Method::POST {
 }
 ```
 
+Read domain and path parameters with `request.route("user")`. Use `request.current_route()` to inspect the [matched route](routing.md#accessing-the-current-route), including its URI pattern, domain and handler.
+
 The client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself, is available from `request.ip()`.
 
 Links that change one query parameter of the current page, such as sorting or pagination, start from `full_url_with_query`, which adds parameters, replacing any with the same name, and `full_url_without_query`, which removes them:

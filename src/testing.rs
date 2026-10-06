@@ -43,7 +43,8 @@ use crate::error::Error;
 use crate::exceptions::{Handled, RecordReports};
 use crate::foundation::Application;
 use crate::http::IntoStatusCode;
-use crate::routing::{HandlerId, RouteHandler, RouteParams, RouteTable};
+use crate::routing::{HandlerId, RouteHandler, RouteTable};
+use crate::url::RouteParams;
 use crate::view::RenderedView;
 
 /// How much of the body a failed assertion shows, in bytes.

@@ -20,4 +20,4 @@
 //! See [URL Generation](https://github.com/laravel/omega-framework/blob/main/docs/urls.md).
 
 pub use crate::routing::signed::{Expiration, signed_route, temporary_signed_route};
-pub use crate::routing::url::{route, to, vendor_asset};
+pub use crate::routing::url::{Params, RouteParam, RouteParams, route, to, vendor_asset};

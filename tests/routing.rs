@@ -4,7 +4,7 @@ use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::middleware::{BodyLimit, ValidateSignature};
 use laravel::http::{Json, Method, Middleware, Next, Response};
-use laravel::routing::{Path, Router};
+use laravel::routing::{Params, Router};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::{Application, Redirect, Request};
 use serde::Deserialize;
@@ -28,12 +28,12 @@ struct TenantUser {
     user: u64,
 }
 
-async fn user(Path(params): Path<TenantUser>, request: Request) -> Json<serde_json::Value> {
+async fn user(Params(params): Params<TenantUser>, request: Request) -> Json<serde_json::Value> {
     Json(json!({
         "account": params.account,
         "user": params.user,
-        "domain": request.route().unwrap().domain(),
-        "uri": request.route().unwrap().uri(),
+        "domain": request.current_route().unwrap().domain(),
+        "uri": request.current_route().unwrap().uri(),
     }))
 }
 
@@ -42,8 +42,8 @@ async fn domains_take_precedence_and_supply_parameters_to_handlers_and_middlewar
     struct Account;
     impl Middleware for Account {
         async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-            assert_eq!(request.route_param("account"), Some("acme"));
-            assert_eq!(request.route_param("user"), Some("42"));
+            assert_eq!(request.route("account"), Some("acme"));
+            assert_eq!(request.route("user"), Some("42"));
             Ok(next.run(request).await)
         }
     }
@@ -107,7 +107,7 @@ async fn domains_capture_multiple_labels_before_path_parameters() {
         route.domain("{region}.{account}.example.com").group(|route| {
             route.get(
                 "/users/{user}",
-                |Path((region, account, user)): Path<(String, String, u64)>| async move {
+                |Params((region, account, user)): Params<(String, String, u64)>| async move {
                     format!("{region}/{account}/{user}")
                 },
             );
@@ -134,8 +134,8 @@ struct Archive {
     month: Option<u8>,
 }
 
-async fn archive(Path(params): Path<Archive>, request: Request) -> Json<serde_json::Value> {
-    Json(json!({"year": params.year, "month": params.month, "uri": request.route().unwrap().uri()}))
+async fn archive(Params(params): Params<Archive>, request: Request) -> Json<serde_json::Value> {
+    Json(json!({"year": params.year, "month": params.month, "uri": request.current_route().unwrap().uri()}))
 }
 
 #[tokio::test]
@@ -164,7 +164,7 @@ async fn optional_parameters_are_absent_or_typed_and_keep_the_logical_route() {
 #[tokio::test]
 async fn root_optional_parameters_and_static_routes_work() {
     let app = configure(|route| {
-        route.get("/{name?}", |Path(name): Path<Option<String>>| async move {
+        route.get("/{name?}", |Params(name): Params<Option<String>>| async move {
             name.unwrap_or("World".to_owned())
         });
         route.get("/about", || async { "About" });
@@ -181,7 +181,7 @@ struct TenantPage {
     page: Option<u64>,
 }
 
-async fn page(Path(params): Path<TenantPage>) -> String {
+async fn page(Params(params): Params<TenantPage>) -> String {
     format!("{}:{}", params.account, params.page.unwrap_or(1))
 }
 
@@ -297,9 +297,7 @@ async fn domain_fallbacks_are_scoped_and_do_not_hide_generic_routes_or_files() {
         route.get("/admin/shared", || async { "shared" });
         route.fallback(|| async { "generic fallback" });
         route.domain("{account}.example.com").prefix("/admin").group(|route| {
-            route.fallback(|request: Request| async move {
-                format!("{} fallback", request.route_param("account").unwrap())
-            });
+            route.fallback(|request: Request| async move { format!("{} fallback", request.route("account").unwrap()) });
         });
         route
             .domain("{account}.example.com")
@@ -308,8 +306,8 @@ async fn domain_fallbacks_are_scoped_and_do_not_hide_generic_routes_or_files() {
                 route.fallback(|request: Request| async move {
                     format!(
                         "{}:{} fallback",
-                        request.route_param("account").unwrap(),
-                        request.route_param("team").unwrap()
+                        request.route("account").unwrap(),
+                        request.route("team").unwrap()
                     )
                 });
             });
@@ -502,15 +500,13 @@ async fn handlers_on_different_domains_require_distinct_identities() {
 async fn root_domain_fallbacks_compose_with_parameterized_prefixes() {
     let app = configure(|route| {
         route.domain("{account}.example.com").group(|route| {
-            route.fallback(
-                |request: Request| async move { format!("{} root", request.route_param("account").unwrap()) },
-            );
+            route.fallback(|request: Request| async move { format!("{} root", request.route("account").unwrap()) });
             route.prefix("/{locale}").group(|route| {
                 route.fallback(|request: Request| async move {
                     format!(
                         "{} {}",
-                        request.route_param("account").unwrap(),
-                        request.route_param("locale").unwrap()
+                        request.route("account").unwrap(),
+                        request.route("locale").unwrap()
                     )
                 });
             });
@@ -531,7 +527,7 @@ async fn root_domain_fallbacks_compose_with_parameterized_prefixes() {
         .assert_not_found();
 }
 
-async fn pairs(Path(params): Path<Vec<(String, String)>>) -> Json<Vec<(String, String)>> {
+async fn pairs(Params(params): Params<Vec<(String, String)>>) -> Json<Vec<(String, String)>> {
     Json(params)
 }
 
@@ -613,15 +609,14 @@ async fn domain_parameters_preserve_supported_path_types_and_programmer_errors()
     }
     let app = configure(|route| {
         route.domain("admin.example.com").group(|route| {
-            route.get("/pairs/{id}", |Path(params): Path<Vec<(String, u64)>>| async move {
+            route.get("/pairs/{id}", |Params(params): Params<Vec<(String, u64)>>| async move {
                 Json(params)
             });
-            route.get(
-                "/values/{id}",
-                |Path(params): Path<Vec<u64>>| async move { Json(params) },
-            );
-            route.get("/ignored/{id}", |Path(()): Path<()>| async { "ignored" });
-            route.get("/unsupported/{id}", |Path(params): Path<Unsupported>| async move {
+            route.get("/values/{id}", |Params(params): Params<Vec<u64>>| async move {
+                Json(params)
+            });
+            route.get("/ignored/{id}", |Params(()): Params<()>| async { "ignored" });
+            route.get("/unsupported/{id}", |Params(params): Params<Unsupported>| async move {
                 Json(params.id)
             });
         });
@@ -650,4 +645,54 @@ async fn domain_parameters_preserve_supported_path_types_and_programmer_errors()
         .header("host", "acme.example.com")
         .await
         .assert_json(json!([["account", "acme"], ["id", "42"]]));
+}
+
+#[tokio::test]
+async fn request_route_helpers_keep_route_parameters_separate_from_input() {
+    struct BeforeRouting;
+    impl Middleware for BeforeRouting {
+        async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+            assert!(request.current_route().is_none());
+            assert_eq!(request.route("account"), None);
+            assert_eq!(request.route("user"), None);
+            Ok(next.run(request).await)
+        }
+    }
+
+    let app = configure(|route| {
+        route.domain("{account}.example.com").group(|route| {
+            route.post(
+                "/users/{user}",
+                |Params(params): Params<TenantUser>, request: Request| async move {
+                    let route = request.current_route().unwrap();
+                    Json(json!({
+                        "typed_account": params.account,
+                        "typed_user": params.user,
+                        "route_account": request.route("account"),
+                        "route_user": request.route("user"),
+                        "missing": request.route("missing"),
+                        "input_account": request.string("account"),
+                        "input_user": request.integer("user"),
+                        "uri": route.uri(),
+                        "domain": route.domain(),
+                    }))
+                },
+            );
+        });
+    })
+    .with_middleware(|middleware, _| {
+        middleware.append(BeforeRouting);
+    })
+    .create();
+    app.post("/users/42")
+        .json(&json!({"account": "submitted", "user": 99}))
+        .header("host", "acme.example.com")
+        .await
+        .assert_ok()
+        .assert_json(json!({
+            "typed_account": "acme", "typed_user": 42,
+            "route_account": "acme", "route_user": "42", "missing": null,
+            "input_account": "submitted", "input_user": 99,
+            "uri": "/users/{user}", "domain": "{account}.example.com",
+        }));
 }

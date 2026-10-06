@@ -202,7 +202,7 @@ Names that aren't plain ASCII, such as `Résumé.pdf`, are sent exactly, with a 
 To display a file, such as an image or a PDF, directly in the user's browser instead of downloading it, return `File::new`:
 
 ```rust
-pub async fn invoice(Path(id): Path<u64>) -> File {
+pub async fn invoice(Params(id): Params<u64>) -> File {
     File::new(format!("storage/invoices/{id}.pdf"))
 }
 ```
@@ -233,7 +233,7 @@ For content your application makes rather than a file on disk, such as a PDF it 
 use laravel::http::Download;
 use laravel::stream::StreamExt;
 
-pub async fn invoice(invoices: Inject<Invoices>, Path(id): Path<u64>) -> laravel::Result<Download> {
+pub async fn invoice(invoices: Inject<Invoices>, Params(id): Params<u64>) -> laravel::Result<Download> {
     let pdf = invoices.pdf(id).await?;
 
     Ok(Download::new(format!("Invoice {id}.pdf"), pdf))
@@ -344,7 +344,7 @@ Axum's own `Sse` works as well, but doesn't end when the server stops.
 A handler that can fail returns `laravel::Result`. An error becomes a response too, rendered by your application's [error handler](errors.md):
 
 ```rust
-pub async fn show(users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Json<User>> {
+pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Json<User>> {
     let user = users.find(id).await.or_abort(404)?;
 
     Ok(Json(user))

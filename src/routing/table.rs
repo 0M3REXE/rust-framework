@@ -33,7 +33,7 @@ pub(crate) enum Group {
 }
 
 /// The route that matched the current request, available to middleware
-/// and handlers through [`Request::route`](crate::Request::route).
+/// and handlers through [`Request::current_route`](crate::Request::current_route).
 #[derive(Debug, Clone)]
 pub struct CurrentRoute {
     route: Arc<RouteIdentity>,
@@ -75,7 +75,7 @@ impl CurrentRoute {
     /// use laravel::Request;
     ///
     /// async fn show(request: Request) -> String {
-    ///     request.route().and_then(|route| route.domain()).unwrap_or("any host").to_owned()
+    ///     request.current_route().and_then(|route| route.domain()).unwrap_or("any host").to_owned()
     /// }
     /// ```
     pub fn domain(&self) -> Option<&str> {

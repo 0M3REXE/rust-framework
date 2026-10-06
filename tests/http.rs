@@ -7,7 +7,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::exceptions::Exceptions;
 use laravel::foundation::StartupError;
 use laravel::http::{IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Response, StatusCode};
-use laravel::routing::Path;
+use laravel::routing::Params;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::{Application, OrAbort, Redirect, Request};
@@ -38,7 +38,7 @@ struct Traced {
 
 impl Middleware for Traced {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let route = request.route().map_or("-", |route| route.uri()).to_owned();
+        let route = request.current_route().map_or("-", |route| route.uri()).to_owned();
         self.trace.0.lock().unwrap().push(format!("{} ({route})", self.name));
 
         Ok(next.run(request).await)
@@ -71,7 +71,7 @@ async fn home() -> &'static str {
     "Welcome home"
 }
 
-async fn show_user(Path(user): Path<u64>) -> laravel::Result<String> {
+async fn show_user(Params(user): Params<u64>) -> laravel::Result<String> {
     let name = [(1, "Taylor"), (2, "Jess")]
         .into_iter()
         .find(|(id, _)| *id == user)
@@ -111,7 +111,7 @@ async fn echo(request: Request) -> Json<serde_json::Value> {
         "name": request.string("name"),
         "tags": request.input("tags"),
         "admin": request.boolean("admin"),
-        "handler": request.route().map(|route| route.handler()),
+        "handler": request.current_route().map(|route| route.handler()),
         "is_echo": request.route_is(echo),
     }))
 }
@@ -129,7 +129,7 @@ async fn urls() -> laravel::Result<Json<serde_json::Value>> {
     })))
 }
 
-async fn show_invoice(Path(invoice): Path<u64>) -> String {
+async fn show_invoice(Params(invoice): Params<u64>) -> String {
     format!("Invoice {invoice}")
 }
 

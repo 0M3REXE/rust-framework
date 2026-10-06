@@ -74,7 +74,7 @@ Handlers take an `Inertia` argument, and render a page component by name, with i
 ```rust
 use laravel::inertia::{Inertia, Response, props};
 
-pub async fn show(inertia: Inertia, users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Response> {
+pub async fn show(inertia: Inertia, users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Response> {
     let user = users.find(id).await?.or_abort(404)?;
 
     Ok(inertia.render("Users/Show", props! { "user" => user }))

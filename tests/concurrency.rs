@@ -59,7 +59,7 @@ fn session_app(driver: Driver, sessions: &TempDir) -> Application {
                 });
                 route.get(
                     "/touch/{index}",
-                    |index: laravel::routing::Path<usize>, request: Request| async move {
+                    |index: laravel::routing::Params<usize>, request: Request| async move {
                         let session = request.session()?;
                         session.put(&format!("touched.{}", index.0), true);
                         session.flash("status", "Touched");
@@ -179,7 +179,7 @@ async fn requests_at_once_each_see_their_own_context() {
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
-                route.get("/echo/{index}", |index: laravel::routing::Path<usize>| async move {
+                route.get("/echo/{index}", |index: laravel::routing::Params<usize>| async move {
                     // Yield between writing and reading, so other requests
                     // run in between on the same threads.
                     laravel::view::share("index", index.0);
