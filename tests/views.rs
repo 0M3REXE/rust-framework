@@ -1321,3 +1321,101 @@ async fn an_error_page_that_fails_falls_back_to_the_built_in_one() {
     page.assert_not_found();
     assert!(page.text().contains("Not Found"), "{}", page.text());
 }
+
+fn dated(timezone: &str) -> (Application, TempDir) {
+    let root = root(
+        &format!("dates-{}", timezone.replace('/', "-")),
+        &[
+            ("resources/views/date.html", "{{ when|date }}"),
+            (
+                "resources/views/formatted.html",
+                r#"{{ when|date("%b %-d, %Y %H:%M") }}"#,
+            ),
+            (
+                "resources/views/elsewhere.html",
+                r#"{{ when|date("%H:%M %Z", tz="Asia/Tokyo") }}"#,
+            ),
+            ("resources/views/ago.html", "{{ when|ago }}"),
+        ],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([
+            ("APP_BASE_PATH", root.to_str().unwrap()),
+            ("APP_TIMEZONE", timezone),
+        ]))
+        .create();
+
+    (app, root)
+}
+
+async fn render_date(app: &Application, name: &str, when: serde_json::Value) -> laravel::Result<String> {
+    let name = name.to_owned();
+    app.scope(async move { view(name.as_str(), data! { when }).render().map(Html::into_string) })
+        .await
+}
+
+#[tokio::test]
+async fn dates_are_formatted_in_the_applications_timezone() {
+    let (utc, _root) = dated("UTC");
+    let (chicago, _other) = dated("America/Chicago");
+    let late = serde_json::json!("2026-10-06T02:30:00Z");
+
+    assert_eq!(
+        render_date(&utc, "date", late.clone()).await.unwrap(),
+        "October 6, 2026"
+    );
+    assert_eq!(
+        render_date(&chicago, "date", late.clone()).await.unwrap(),
+        "October 5, 2026"
+    );
+    assert_eq!(
+        render_date(&chicago, "formatted", late.clone()).await.unwrap(),
+        "Oct 5, 2026 21:30"
+    );
+    assert_eq!(render_date(&chicago, "elsewhere", late).await.unwrap(), "11:30 JST");
+}
+
+#[tokio::test]
+async fn dates_come_as_timestamps_dates_or_unix_seconds() {
+    let (app, _root) = dated("UTC");
+
+    for when in [
+        serde_json::json!("2026-10-05T14:30:00+02:00"),
+        serde_json::json!("2026-10-05T12:30:00-00:00[UTC]"),
+        serde_json::json!("2026-10-05T12:30:00"),
+        serde_json::json!("2026-10-05"),
+        serde_json::json!(1_791_210_600),
+    ] {
+        assert_eq!(render_date(&app, "date", when).await.unwrap(), "October 5, 2026");
+    }
+    assert_eq!(render_date(&app, "date", serde_json::Value::Null).await.unwrap(), "");
+
+    let error = render_date(&app, "date", serde_json::json!("yesterday"))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("`date` can't read `yesterday` as a date"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn ago_is_relative_to_the_applications_time() {
+    let (app, _root) = dated("UTC");
+    let posted = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_791_210_600);
+    app.travel_to(posted + std::time::Duration::from_secs(3 * 60));
+
+    assert_eq!(
+        render_date(&app, "ago", serde_json::json!(1_791_210_600))
+            .await
+            .unwrap(),
+        "3 minutes ago"
+    );
+    app.travel(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    assert_eq!(
+        render_date(&app, "ago", serde_json::json!(1_791_210_600))
+            .await
+            .unwrap(),
+        "2 days ago"
+    );
+}

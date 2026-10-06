@@ -327,6 +327,13 @@ A `filter` block applies a filter to a whole block of markup:
 | `abs` | The absolute value. |
 | `int`, `float` | Converts to a number. |
 
+| Dates | |
+| --- | --- |
+| `date(format)` | A date in [strftime's format](https://docs.rs/jiff/latest/jiff/fmt/strtime/), in your application's timezone, `APP_TIMEZONE`: `created_at\|date` is `October 5, 2026`, and `created_at\|date("%b %-d, %H:%M")` is `Oct 5, 14:30`. `tz="America/Chicago"` shows it in another. Laravel Omega's own. |
+| `ago` | How long ago, or until: `created_at\|ago` is `3 minutes ago`, or `in 2 hours`, from [`laravel::now()`](testing.md#time-travel), so tests can move it. Laravel Omega's own. |
+
+Both take a date as your data serializes it, whichever library made it: a timestamp such as `2026-10-05T14:30:00Z`, a date and time without a zone, which is in your application's timezone, a date such as `2026-10-05`, or a Unix timestamp. A missing date displays nothing.
+
 | Maps | |
 | --- | --- |
 | `items` | The keys and values, for a loop. |
@@ -364,7 +371,7 @@ Application::configure()
 
 Each call adds to the engine, so packages and your application add filters without replacing each other's. Your application's `with_views` runs after every provider's `views` hook, so its filters win when names collide.
 
-Laravel Omega re-exports MiniJinja as `laravel::view::minijinja`, for its types, such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters ready to add, such as `truncate`, `wordcount` and date formatting.
+Laravel Omega re-exports MiniJinja as `laravel::view::minijinja`, for its types, such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters ready to add, such as `truncate` and `wordcount`.
 
 <a name="tests"></a>
 ## Tests
@@ -695,7 +702,7 @@ To show template syntax as it is, such as in documentation or for a JavaScript f
 MiniJinja implements Jinja's template language, but not everything around it. Coming from Jinja or Blade, these differ:
 
 - **Methods of values.** Templates can't call methods, such as `name.upper()`, or PHP functions, as Blade can. Use [filters](#filters), and add your own for anything missing.
-- **Filters beyond the built-in ones,** such as Jinja's `truncate`, `wordcount` or `striptags`, and date formatting. Add them from [`minijinja-contrib`](https://docs.rs/minijinja-contrib), or write your own. Dates are usually best formatted in your handler, as strings.
+- **Filters beyond the built-in ones,** such as Jinja's `truncate`, `wordcount` or `striptags`. Add them from [`minijinja-contrib`](https://docs.rs/minijinja-contrib), or write your own.
 - **Arbitrary code.** There's no equivalent of Blade's `@php`: templates display data, and logic belongs in your handler.
 - **Blade-style components,** such as `<x-button>`. Use [macros](#components-with-macros).
 - **Stacks,** Blade's `@push` and `@stack`. Use blocks, which a page fills, or pass what a layout needs as data.
@@ -745,3 +752,5 @@ To see everything a template can see, display `debug()`, like PHP Laravel's `@du
 | `url('/about')` | `{{ url("/about") }}` |
 | `asset('vendor/courier/app.css')` | `{{ vendor_asset("courier", "app.css") }}` |
 | `@dump($var)` | `{{ debug() }}` |
+| `$post->created_at->format('F j, Y')` | `{{ post.created_at\|date("%B %-d, %Y") }}`, or just `\|date` |
+| `$post->created_at->diffForHumans()` | `{{ post.created_at\|ago }}` |

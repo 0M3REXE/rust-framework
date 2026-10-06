@@ -440,6 +440,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `{{ 10.0 }}` prints `10`, and a `true` attribute is `disabled="disabled"` | `10.0`, and a bare `disabled` |
 | Registering a view namespace again adds paths | It replaces them |
 | A Blade directive's line leaves no blank line | Use `{%-` and `-%}` to trim |
+| Dates are Carbon objects, formatted with PHP's letters: `->format('F j, Y')` | Dates arrive as data, formatted with the `date` filter in strftime's format: `\|date("%B %-d, %Y")` |
 
 <a name="differs-vite-inertia"></a>
 ### Vite and Inertia
