@@ -18,7 +18,7 @@ pub mod testing {
 struct Counter(AtomicUsize);
 
 async fn memo() -> usize {
-    laravel::once(|| async { laravel::service::<Counter>().0.fetch_add(1, Ordering::SeqCst) }).await
+    laravel::once(|| async { laravel::resolve::<Counter>().0.fetch_add(1, Ordering::SeqCst) }).await
 }
 
 async fn increment(_: Inject<Counter>) -> String {
@@ -64,7 +64,7 @@ async fn asynchronous_unit_test() -> laravel::Result<()> {
 #[laravel::test]
 async fn application_tests_boot_and_share_services(app: Application) -> laravel::Result<()> {
     assert_eq!(laravel::config().app.name, "Attribute tests");
-    let counter = laravel::service::<Counter>();
+    let counter = laravel::resolve::<Counter>();
     assert_eq!(counter.0.load(Ordering::SeqCst), 1);
     app.get("/api/counter").await.assert_ok().assert_see("1");
     assert_eq!(counter.0.load(Ordering::SeqCst), 2);
@@ -74,7 +74,7 @@ async fn application_tests_boot_and_share_services(app: Application) -> laravel:
 
 #[laravel::test]
 async fn each_test_has_a_fresh_application(_app: Application) {
-    assert_eq!(laravel::service::<Counter>().0.fetch_add(1, Ordering::SeqCst), 1);
+    assert_eq!(laravel::resolve::<Counter>().0.fetch_add(1, Ordering::SeqCst), 1);
 }
 
 #[laravel::test]

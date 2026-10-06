@@ -3,7 +3,7 @@
 use std::any::{TypeId, type_name};
 
 /// A function that handles routes, such as `users::show`: what identifies
-/// them, to link to them with [`route`](crate::route).
+/// them, to link to them with [`url::route`](crate::url::route).
 ///
 /// It's implemented for functions and closures with any arguments. Unlike
 /// Axum's `Handler`, it doesn't look at what the function returns, so a

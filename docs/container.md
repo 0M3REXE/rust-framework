@@ -163,11 +163,11 @@ async fn index(users: Inject<UserRepository>) -> Json<Vec<User>> {
 <a name="anywhere-else"></a>
 ### Anywhere Else
 
-Code that has no handler arguments, such as [middleware](middleware.md) or the closures given to [`once`](context.md#memoizing-with-once), uses `laravel::service`, PHP Laravel's `app()`:
+Code that has no handler arguments, such as [middleware](middleware.md) or the closures given to [`once`](context.md#memoizing-with-once), uses `laravel::resolve`, PHP Laravel's `app()`:
 
 ```rust
 pub async fn current_plan() -> Option<Plan> {
-    laravel::service::<Billing>().current_plan().await
+    laravel::resolve::<Billing>().current_plan().await
 }
 ```
 
@@ -176,7 +176,7 @@ It returns an `Inject<T>`, like a handler's argument, which you may keep for as 
 ```rust
 impl Middleware for SignResponses {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let signer = laravel::service::<Signer>();
+        let signer = laravel::resolve::<Signer>();
 
         let mut response = next.run(request).await;
         signer.sign(&mut response);
@@ -203,9 +203,9 @@ async fn the_index_lists_posts() {
 }
 ```
 
-It boots the application first, if it hasn't yet, and panics if it can't, or if no provider registered the service. Calling the service still happens outside the application, so a service whose methods use Laravel Omega's helpers, such as `laravel::route` or `laravel::once`, should be called inside [`scope`](context.md#working-outside-a-request) instead.
+It boots the application first, if it hasn't yet, and panics if it can't, or if no provider registered the service. Calling the service still happens outside the application, so a service whose methods use Laravel Omega's helpers, such as `laravel::url::route` or `laravel::once`, should be called inside [`scope`](context.md#working-outside-a-request) instead.
 
-[Application tests](testing.md#unit-and-application-tests) run in a scope automatically: give the test an `Application` argument and call `laravel::service::<Posts>()` directly.
+[Application tests](testing.md#unit-and-application-tests) run in a scope automatically: give the test an `Application` argument and call `laravel::resolve::<Posts>()` directly.
 
 <a name="when-something-goes-wrong"></a>
 ## When Something Goes Wrong

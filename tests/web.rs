@@ -57,17 +57,17 @@ async fn read_cookie(request: Request) -> String {
 }
 
 async fn queue_cookie() -> &'static str {
-    laravel::cookies().queue(("theme", "dark"));
+    laravel::cookie::queue(("theme", "dark"));
     "queued"
 }
 
 async fn queue_cookie_then_fail() -> laravel::Result<()> {
-    laravel::cookies().queue(("theme", "dark"));
+    laravel::cookie::queue(("theme", "dark"));
     Err(laravel::abort(422))
 }
 
 async fn read_jar() -> String {
-    laravel::cookies().get("theme").unwrap_or_else(|| "none".to_owned())
+    laravel::cookie::get("theme").unwrap_or_else(|| "none".to_owned())
 }
 
 async fn echo(request: Request) -> Json<serde_json::Value> {
@@ -99,23 +99,23 @@ fn routes(route: &mut Router) {
     route.get("/queue", queue_cookie);
     route.get("/queue-then-fail", queue_cookie_then_fail);
     route.get("/queue-then-panic", || async {
-        laravel::cookies().queue(("theme", "dark"));
+        laravel::cookie::queue(("theme", "dark"));
         panic!("the handler failed");
         #[expect(unreachable_code, reason = "the handler's response type")]
         "unreachable"
     });
     route.get("/jar", read_jar);
     route.get("/queue-unusual", || async {
-        laravel::cookies().queue(("theme", "dark; café+"));
+        laravel::cookie::queue(("theme", "dark; café+"));
         "queued"
     });
-    route.get("/forget", || async { laravel::cookies().forget("theme") });
+    route.get("/forget", || async { laravel::cookie::forget("theme") });
     route.post("/echo", echo);
     route.get("/token", |request: Request| async move {
         Ok::<_, laravel::Error>(request.session()?.token())
     });
     route.post("/webhooks/stripe", || async { "received" });
-    route.get("/url", || async { laravel::url("/home") });
+    route.get("/url", || async { laravel::url::to("/home") });
     route.post("/saved", || async {
         Redirect::to("/show").with("status", "Saved with the redirect!")
     });
@@ -462,7 +462,7 @@ struct QueueAfterResponse;
 impl Middleware for QueueAfterResponse {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let response = next.run(request).await;
-        laravel::cookies().queue(("theme", "dark"));
+        laravel::cookie::queue(("theme", "dark"));
         Ok(response)
     }
 }

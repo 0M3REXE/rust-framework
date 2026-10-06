@@ -4,7 +4,7 @@ use super::{Middleware, Next};
 use crate::error::{Error, Result};
 use crate::http::{Request, Response};
 
-/// Rejects requests whose URL isn't [signed](crate::signed_route), or whose
+/// Rejects requests whose URL isn't [signed](crate::url::signed_route), or whose
 /// signature has expired, with a `403 Forbidden`.
 ///
 /// ```

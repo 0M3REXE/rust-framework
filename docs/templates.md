@@ -611,7 +611,7 @@ The `url` function makes a full URL to a path of your application, like PHP Lara
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
 ```
 
-URLs to your routes are made in your handler, from the handler they route to, with [`laravel::route`](urls.md), and passed to the view as data.
+URLs to your routes are made in your handler, from the handler they route to, with [`laravel::url::route`](urls.md), and passed to the view as data.
 
 View data may have the same name as one of Laravel Omega's helpers, such as a `url` you display. In that view, the data takes the function's place, so calling `url(..)` there fails with an error that says so.
 

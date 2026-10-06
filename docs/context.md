@@ -12,11 +12,11 @@
 <a name="introduction"></a>
 ## Introduction
 
-Some of Laravel Omega's most convenient helpers, such as `laravel::route`, `laravel::service`, `laravel::cookies` and `laravel::once`, work without being passed anything. During a request, they read a task-local **context**: the application's routes, services and configuration, plus values for the current work, such as the request's cookies. You can also create a context for work outside HTTP.
+Some of Laravel Omega's most convenient helpers, such as `laravel::url::route`, `laravel::resolve`, `laravel::cookie::get` and `laravel::once`, work without being passed anything. During a request, they read a task-local **context**: the application's routes, services and configuration, plus values for the current work, such as the request's cookies. You can also create a context for work outside HTTP.
 
 ```rust
 pub fn team_url(team: &Team) -> laravel::Result<String> {
-    laravel::route(teams::show, team.id)
+    laravel::url::route(teams::show, team.id)
 }
 ```
 
@@ -29,15 +29,15 @@ The context has three layers, and each helper needs only some of them:
 
 | Helper | Needs | Works in |
 | --- | --- | --- |
-| `laravel::config`, `laravel::service`, `laravel::crypt::*` | The application | Any context |
-| `laravel::route`, `laravel::url` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
+| `laravel::config`, `laravel::resolve`, `laravel::crypt::*` | The application | Any context |
+| `laravel::url::route`, `laravel::url::to` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
 | `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
 | `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
 | `laravel::view::share` | A context | Any context, for the views it renders |
 | `laravel::context::add`, `get` and friends | A context | Any context, until it ends |
 | `laravel::report` | The application | Any context; outside the application, it only logs |
-| `laravel::cookies`, `Redirect::back` | A request | Requests only (without one, `back` goes to the home page) |
-| `laravel::csrf_token`, `laravel::csrf_field` | A request with a session | The `web` group's routes |
+| `laravel::cookie`'s functions, `Redirect::back` | A request | Requests only (without one, `back` goes to the home page) |
+| `laravel::session::csrf_token`, `laravel::session::csrf_field` | A request with a session | The `web` group's routes |
 
 <a name="memoizing-with-once"></a>
 ## Memoizing With Once
@@ -46,7 +46,7 @@ The `once` function computes a value once per context, so later calls from the s
 
 ```rust
 pub async fn current_team() -> Option<Team> {
-    laravel::once(|| async { laravel::service::<Teams>().current().await }).await
+    laravel::once(|| async { laravel::resolve::<Teams>().current().await }).await
 }
 ```
 
@@ -61,7 +61,7 @@ When the value depends on an argument, use `once_for`, passing the argument as t
 
 ```rust
 pub async fn find_user(id: u64) -> Option<User> {
-    laravel::once_for(id, |id| async move { laravel::service::<Users>().find(id).await }).await
+    laravel::once_for(id, |id| async move { laravel::resolve::<Users>().find(id).await }).await
 }
 ```
 
@@ -95,7 +95,7 @@ async fn the_current_team_is_found(_app: laravel::Application) {
 }
 ```
 
-Inside a scope, `service`, `route`, `url`, the `crypt` helpers and `once` all work. There's no request, so URLs start with your `APP_URL`, and request helpers such as `laravel::cookies` aren't available. Each scope memoizes separately, just like each request. Queued jobs and console commands will run in scopes too, once Laravel Omega has them.
+Inside a scope, `resolve`, the `url` helpers, the `crypt` helpers and `once` all work. There's no request, so URLs start with your `APP_URL`, and request helpers such as `laravel::cookie::get` aren't available. Each scope memoizes separately, just like each request. Queued jobs and console commands will run in scopes too, once Laravel Omega has them.
 
 <a name="spawned-tasks"></a>
 ## Spawned Tasks
@@ -108,7 +108,7 @@ use laravel::context::Context;
 let context = Context::current().expect("handling a request");
 
 tokio::spawn(context.scope(async {
-    let url = laravel::route(home, ());
+    let url = laravel::url::route(home, ());
     // ...
 }));
 ```
@@ -121,7 +121,7 @@ The spawned task shares the context, including its memoized values, so `once` st
 Calling one of these helpers outside the application entirely, such as in a task you spawned without its context, is a mistake in the code rather than something that can go wrong at runtime, so the helper panics and names itself:
 
 ```text
-`laravel::url()` can only be used inside the application: while it handles a request, or in `Application::scope`
+`laravel::url::to()` can only be used inside the application: while it handles a request, or in `Application::scope`
 ```
 
-Failures that *can* happen at runtime are errors instead: `laravel::route` returns an `Err` when a route parameter is missing, for example.
+Failures that *can* happen at runtime are errors instead: `laravel::url::route` returns an `Err` when a route parameter is missing, for example.

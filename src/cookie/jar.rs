@@ -13,50 +13,88 @@ use crate::context::Context;
 use crate::crypt::Encrypter;
 
 /// The current request's cookies, and the ones queued to be sent with its
-/// response.
-///
-/// ```no_run
-/// use laravel::cookie::{Cookie, Duration};
-///
-/// async fn toggle_theme() -> &'static str {
-///     let cookies = laravel::cookies();
-///
-///     let theme = match cookies.get("theme").as_deref() {
-///         Some("dark") => "light",
-///         _ => "dark",
-///     };
-///
-///     cookies.queue(("theme", theme));                                         // until the browser closes
-///     cookies.queue(Cookie::build(("remember", "1")).max_age(Duration::days(30)));
-///     cookies.forget("tour");
-///
-///     theme
-/// }
-/// ```
-///
-/// Queued cookies are sent with the response, even when it's an error or a
-/// redirect. Unless they set their own, they get the session cookie's
-/// `Path`, `Domain`, `Secure` and `SameSite` attributes, and `HttpOnly`.
-/// The `web` group's [`EncryptCookies`](super::EncryptCookies) encrypts
-/// them like every other cookie.
+/// response: what the free functions of [`laravel::cookie`](super) use.
 #[derive(Debug, Clone)]
-pub struct Cookies(Context);
+pub(crate) struct Cookies(Context);
 
-/// The current request's cookies.
+/// The current request's cookies, for the helper with the given name.
 ///
 /// # Panics
 ///
 /// Panics outside of a request, including in
 /// [`Application::scope`](crate::Application::scope).
 #[track_caller]
-pub fn cookies() -> Cookies {
-    let context = Context::expect("laravel::cookies()");
+pub(crate) fn cookies(helper: &str) -> Cookies {
+    let context = Context::expect(helper);
     assert!(
         context.is_request(),
-        "`laravel::cookies()` can only be used while handling a request"
+        "`{helper}` can only be used while handling a request"
     );
 
     Cookies(context)
+}
+
+/// A cookie's value: the queued one, or else the one the browser sent,
+/// decrypted with the `web` group. A forgotten cookie has none.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn get(name: &str) -> Option<String> {
+    cookies("laravel::cookie::get()").get(name)
+}
+
+/// Whether the cookie has a value.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn has(name: &str) -> bool {
+    cookies("laravel::cookie::has()").has(name)
+}
+
+/// Queue a cookie to send with the response, replacing any queued cookie
+/// with the same name. A `(name, value)` pair is a cookie that lasts until
+/// the browser closes.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn queue<'c>(cookie: impl Into<Cookie<'c>>) {
+    cookies("laravel::cookie::queue()").queue(cookie);
+}
+
+/// Queue an expired cookie, so the browser removes it.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn forget(name: &str) {
+    cookies("laravel::cookie::forget()").forget(name);
+}
+
+/// Whether a cookie with the name is queued.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn has_queued(name: &str) -> bool {
+    cookies("laravel::cookie::has_queued()").has_queued(name)
+}
+
+/// Stop a queued cookie from being sent.
+///
+/// # Panics
+///
+/// Panics outside of a request.
+#[track_caller]
+pub fn unqueue(name: &str) {
+    cookies("laravel::cookie::unqueue()").unqueue(name);
 }
 
 impl Cookies {
@@ -289,9 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn reads_the_cookies_the_browser_sent() {
-        let theme = context("theme=dark; lang=en")
-            .scope(async { cookies().get("theme") })
-            .await;
+        let theme = context("theme=dark; lang=en").scope(async { get("theme") }).await;
 
         assert_eq!(theme.as_deref(), Some("dark"));
     }
@@ -302,8 +338,8 @@ mod tests {
         let theme = context
             .clone()
             .scope(async {
-                cookies().queue(("theme", "light"));
-                cookies().get("theme")
+                queue(("theme", "light"));
+                get("theme")
             })
             .await;
 
@@ -317,8 +353,8 @@ mod tests {
         let has_theme = context
             .clone()
             .scope(async {
-                cookies().forget("theme");
-                cookies().has("theme")
+                forget("theme");
+                has("theme")
             })
             .await;
 
@@ -332,7 +368,7 @@ mod tests {
         context
             .clone()
             .scope(async {
-                cookies().queue(Cookie::build(("theme", "dark")).path("/admin").http_only(false));
+                queue(Cookie::build(("theme", "dark")).path("/admin").http_only(false));
             })
             .await;
 
@@ -344,14 +380,9 @@ mod tests {
         let context = context("theme=dark");
         let (has_theme, queued_before, queued_after, has_missing) = context
             .scope(async {
-                let before = cookies().has_queued("lang");
-                cookies().queue(("lang", "en"));
-                (
-                    cookies().has("theme"),
-                    before,
-                    cookies().has_queued("lang"),
-                    cookies().has("missing"),
-                )
+                let before = has_queued("lang");
+                queue(("lang", "en"));
+                (has("theme"), before, has_queued("lang"), has("missing"))
             })
             .await;
 
@@ -367,8 +398,8 @@ mod tests {
         context
             .clone()
             .scope(async {
-                cookies().queue(("theme", "dark"));
-                cookies().unqueue("theme");
+                queue(("theme", "dark"));
+                unqueue("theme");
             })
             .await;
 
@@ -379,7 +410,7 @@ mod tests {
     async fn cookies_queued_after_the_response_are_dropped() {
         let context = context("");
         set_cookies(&context);
-        context.clone().scope(async { cookies().queue(("late", "1")) }).await;
+        context.clone().scope(async { queue(("late", "1")) }).await;
 
         assert!(
             !context

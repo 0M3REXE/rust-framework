@@ -433,7 +433,7 @@ impl Request {
     }
 
     /// A cookie's value, as the browser sent it. With the `web` group,
-    /// values are already decrypted. [`cookies`](crate::cookies) also sees
+    /// values are already decrypted. [`laravel::cookie`](crate::cookie) also sees
     /// the cookies queued for the response.
     pub fn cookie(&self, name: &str) -> Option<String> {
         crate::cookie::parse(&self.parts.headers)
@@ -797,7 +797,7 @@ impl Request {
             .collect()
     }
 
-    /// Whether the request's URL is [signed](crate::signed_route) by the
+    /// Whether the request's URL is [signed](crate::url::signed_route) by the
     /// application, and hasn't expired.
     pub fn has_valid_signature(&self) -> bool {
         self.validate_signature(&[]).is_ok()

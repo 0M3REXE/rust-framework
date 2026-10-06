@@ -1,5 +1,29 @@
-//! Cookies: reading them, queueing them for the response with
-//! [`cookies`], and encrypting them with [`EncryptCookies`].
+//! Cookies, like PHP Laravel's `Cookie` facade: reading those the browser
+//! sent, queueing them to send with the response, and encrypting them with
+//! [`EncryptCookies`].
+//!
+//! ```no_run
+//! use laravel::cookie::{self, Cookie, Duration};
+//!
+//! async fn toggle_theme() -> &'static str {
+//!     let theme = match cookie::get("theme").as_deref() {
+//!         Some("dark") => "light",
+//!         _ => "dark",
+//!     };
+//!
+//!     cookie::queue(("theme", theme)); // until the browser closes
+//!     cookie::queue(Cookie::build(("remember", "1")).max_age(Duration::days(30)));
+//!     cookie::forget("tour");
+//!
+//!     theme
+//! }
+//! ```
+//!
+//! Queued cookies are sent with the response, even when it's an error or a
+//! redirect. Unless they set their own, they get the session cookie's
+//! `Path`, `Domain`, `Secure` and `SameSite` attributes, and `HttpOnly`.
+//! The `web` group's [`EncryptCookies`] encrypts them like every other
+//! cookie.
 
 mod jar;
 
@@ -10,7 +34,8 @@ use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
 
 pub(crate) use self::jar::Jar;
-pub use self::jar::{Cookies, cookies};
+pub use self::jar::{forget, get, has, has_queued, queue, unqueue};
+
 use crate::context::Context;
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
@@ -24,7 +49,7 @@ use crate::http::{Request, Response};
 /// moved to another cookie. Values that fail to decrypt are dropped, as if
 /// the browser hadn't sent them.
 ///
-/// [Queued](cookies) cookies are added to the response here, as by
+/// [Queued](queue) cookies are added to the response here, as by
 /// PHP Laravel's `AddQueuedCookiesToResponse`, so they're encrypted too.
 #[derive(Debug, Clone, Default)]
 pub struct EncryptCookies {

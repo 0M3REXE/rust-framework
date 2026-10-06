@@ -210,19 +210,19 @@ impl MiniJinja {
         environment.add_function("vite_react_refresh", || {
             Value::from_safe_string(super::vite_react_refresh().into_string())
         });
-        environment.add_function("url", |path: &str| crate::url(path));
+        environment.add_function("url", |path: &str| crate::url::to(path));
         environment.add_function("attributes", attributes::attributes);
         environment.add_function("htmx_config", || {
             Value::from_safe_string(crate::htmx::config().into_string())
         });
         environment.add_function("vendor_asset", |namespace: &str, path: &str| {
-            crate::vendor_asset(namespace, path)
+            crate::url::vendor_asset(namespace, path)
         });
         environment.add_function("csrf_token", || {
-            crate::csrf_token().map_err(|error| helper_error(&error))
+            crate::session::csrf_token().map_err(|error| helper_error(&error))
         });
         environment.add_function("csrf_field", || {
-            crate::csrf_field()
+            crate::session::csrf_field()
                 .map(|field| Value::from_safe_string(field.into_string()))
                 .map_err(|error| helper_error(&error))
         });

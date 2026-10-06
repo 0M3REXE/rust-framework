@@ -48,8 +48,8 @@ use crate::error::Result;
 /// Errors in a template should be [`TemplateError`]s, so the debug page
 /// shows the file and line. Engines should offer templates Laravel Omega's helpers,
 /// in their own syntax: [`vite`](super::vite), [`js`](super::js),
-/// [`url`](crate::url), [`vendor_asset`](crate::vendor_asset), [`csrf_token`](crate::csrf_token),
-/// [`csrf_field`](crate::csrf_field), and the session's values.
+/// [`url::to`](crate::url::to), [`url::vendor_asset`](crate::url::vendor_asset), [`session::csrf_token`](crate::session::csrf_token),
+/// [`csrf_field`](crate::session::csrf_field), and the session's values.
 pub trait Engine: Send + Sync + 'static {
     /// Render the template, or only its [block](Template::block), if one is
     /// asked for. An engine without blocks should fail when one is.

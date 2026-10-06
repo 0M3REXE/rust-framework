@@ -14,7 +14,7 @@
 //!
 //! Then services are frozen and shared, read-only, with every request:
 //! handlers take an [`Inject`] argument, and middleware, and anything else
-//! running in the application, call [`service`].
+//! running in the application, call [`resolve`].
 
 use std::any::{TypeId, type_name};
 use std::collections::HashMap;
@@ -501,7 +501,7 @@ pub(crate) type Services = TypeMap<Shared>;
 /// impl Billing { async fn plan(&self) -> Option<Plan> { None } }
 ///
 /// pub async fn plan() -> Option<Plan> {
-///     laravel::service::<Billing>().plan().await
+///     laravel::resolve::<Billing>().plan().await
 /// }
 /// ```
 ///
@@ -510,8 +510,8 @@ pub(crate) type Services = TypeMap<Shared>;
 /// Panics outside of the application (see [`Context`](crate::context::Context)),
 /// or when no service provider registered it.
 #[track_caller]
-pub fn service<T: Send + Sync + 'static>() -> Inject<T> {
-    let context = Context::expect("laravel::service()");
+pub fn resolve<T: Send + Sync + 'static>() -> Inject<T> {
+    let context = Context::expect("laravel::resolve()");
 
     let Some(service) = context.services().and_then(Services::shared) else {
         panic!("{}", missing::<T>())

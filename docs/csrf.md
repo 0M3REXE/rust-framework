@@ -52,7 +52,7 @@ An HTML form sends the token in a hidden `_token` field. In a [view](templates.m
 </form>
 ```
 
-`csrf_token()` gives the token itself, and in Rust, `laravel::csrf_token()` and `laravel::csrf_field()` do. Both need the request's session, so they work in the `web` group's routes.
+`csrf_token()` gives the token itself, and in Rust, `laravel::session::csrf_token()` and `laravel::session::csrf_field()` do. Both need the request's session, so they work in the `web` group's routes.
 
 <a name="javascript-and-inertia"></a>
 ### JavaScript and Inertia

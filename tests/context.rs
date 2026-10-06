@@ -40,15 +40,15 @@ impl ServiceProvider for TeamsProvider {
 
 /// The current team: in a real app, read from the session.
 async fn current_team() -> String {
-    laravel::once(|| async { laravel::service::<Teams>().name(1).await }).await
+    laravel::once(|| async { laravel::resolve::<Teams>().name(1).await }).await
 }
 
 async fn team(id: u64) -> String {
-    laravel::once_for(id, |id| async move { laravel::service::<Teams>().name(id).await }).await
+    laravel::once_for(id, |id| async move { laravel::resolve::<Teams>().name(id).await }).await
 }
 
 fn lookups() -> usize {
-    laravel::service::<Teams>().lookups.load(Ordering::SeqCst)
+    laravel::resolve::<Teams>().lookups.load(Ordering::SeqCst)
 }
 
 async fn teams() -> Json<Value> {
@@ -66,7 +66,7 @@ async fn teams() -> Json<Value> {
 async fn spawned() -> laravel::Result<String> {
     let context = Context::current().expect("handling a request");
 
-    let url = tokio::spawn(context.scope(async { laravel::route(teams, ()) }))
+    let url = tokio::spawn(context.scope(async { laravel::url::route(teams, ()) }))
         .await
         .expect("the task ran")?;
 
@@ -92,7 +92,7 @@ fn app_with(env: Env) -> Application {
                 route.get("/teams", teams);
                 route.get("/spawned", spawned);
                 route.get("/unscoped", || async {
-                    tokio::spawn(async { laravel::url("/") }).await.unwrap()
+                    tokio::spawn(async { laravel::url::to("/") }).await.unwrap()
                 });
             });
         })
@@ -133,7 +133,7 @@ fn scoped_app() -> Application {
 #[tokio::test]
 async fn helpers_work_in_an_application_scope() {
     let (team, url) = scoped_app()
-        .scope(async { (current_team().await, laravel::route(teams, ()).expect("a route")) })
+        .scope(async { (current_team().await, laravel::url::route(teams, ()).expect("a route")) })
         .await;
 
     assert_eq!(team, "Team 1");
@@ -143,7 +143,7 @@ async fn helpers_work_in_an_application_scope() {
 #[tokio::test]
 async fn urls_outside_of_a_request_start_with_the_app_url() {
     assert_eq!(
-        scoped_app().scope(async { laravel::url("/about") }).await,
+        scoped_app().scope(async { laravel::url::to("/about") }).await,
         "https://example.com/about"
     );
 }
@@ -170,15 +170,15 @@ async fn once_computes_a_value_once_per_scope() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "`laravel::cookies()` can only be used while handling a request")]
+#[should_panic(expected = "`laravel::cookie::get()` can only be used while handling a request")]
 async fn request_helpers_need_a_request() {
-    scoped_app().scope(async { laravel::cookies() }).await;
+    scoped_app().scope(async { laravel::cookie::get("theme") }).await;
 }
 
 #[test]
-#[should_panic(expected = "`laravel::url()` can only be used inside the application")]
+#[should_panic(expected = "`laravel::url::to()` can only be used inside the application")]
 fn helpers_need_the_application() {
-    laravel::url("/");
+    laravel::url::to("/");
 }
 
 #[tokio::test]
@@ -190,12 +190,12 @@ async fn urls_pass_through_and_lose_trailing_slashes() {
     let urls = app
         .scope(async {
             [
-                laravel::url("/"),
-                laravel::url("/users/"),
-                laravel::url("users?page=2"),
-                laravel::url("https://laravel.com/docs"),
-                laravel::url("mailto:taylor@laravel.com"),
-                laravel::url("#top"),
+                laravel::url::to("/"),
+                laravel::url::to("/users/"),
+                laravel::url::to("users?page=2"),
+                laravel::url::to("https://laravel.com/docs"),
+                laravel::url::to("mailto:taylor@laravel.com"),
+                laravel::url::to("#top"),
             ]
         })
         .await;

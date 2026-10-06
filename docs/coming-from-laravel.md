@@ -34,7 +34,7 @@ What's different is the language, and Rust changes a few things about how a fram
 In PHP, many mistakes wait for the line of code to run: a typo in a config key, a route name that no longer exists, a service you forgot to bind. Rust checks your program before it runs, and Laravel Omega leans into that by replacing strings with types wherever it can:
 
 - **Config values are fields**, not dot-notation strings. `config('app.nmae')` quietly returns `null`; `config.app.nmae` doesn't compile.
-- **Routes are identified by their handlers**, not names. `route('users.show', $user)` becomes `laravel::route(users::show, user.id)`, and if you rename `users::show`, every link to it fails to compile instead of failing in production.
+- **Routes are identified by their handlers**, not names. `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, and if you rename `users::show`, every link to it fails to compile instead of failing in production.
 - **Services are found by type.** `Inject<Stripe>` gives you exactly a `Stripe`, never "whatever was bound to that key".
 - **Middleware parameters are fields.** `'role:editor'` becomes `EnsureUserHasRole::new(Role::Editor)`, and a typo in the role is a compile error.
 
@@ -266,10 +266,10 @@ See [HTTP Tests](testing.md).
 | `php artisan key:generate` | `cargo run -- key:generate` |
 | `Route::get('/', ...)` | `route.get("/", ...)`, in a route file |
 | `->name('users.show')` | Not needed: routes are identified by their handlers |
-| `route('users.show', $user)` | `laravel::route(users::show, user.id)?` |
-| `url('/about')` | `laravel::url("/about")` |
-| `URL::signedRoute(...)` | `laravel::signed_route(handler, params)?` |
-| `URL::temporarySignedRoute(...)` | `laravel::temporary_signed_route(handler, Duration::from_secs(..), params)?` |
+| `route('users.show', $user)` | `laravel::url::route(users::show, user.id)?` |
+| `url('/about')` | `laravel::url::to("/about")` |
+| `URL::signedRoute(...)` | `laravel::url::signed_route(handler, params)?` |
+| `URL::temporarySignedRoute(..., now()->addDay(), ...)` | `laravel::url::temporary_signed_route(handler, 1.day(), params)?` |
 | `->middleware('signed')` | `.middleware(ValidateSignature::new())` |
 | `$request->hasValidSignature()` | `request.has_valid_signature()` |
 | `ValidateSignature::except([...])` | `APP_SIGNED_URL_IGNORE=utm_source,..` |
@@ -290,7 +290,7 @@ See [HTTP Tests](testing.md).
 | `resources/views/errors/404.blade.php` | `resources/views/errors/404.html`, and `4xx.html`/`5xx.html` |
 | Controller classes | Modules of handler functions |
 | Constructor injection | `Inject<T>` handler arguments |
-| `app(Stripe::class)` | `laravel::service::<Stripe>()` |
+| `app(Stripe::class)`, `resolve(Stripe::class)` | `laravel::resolve::<Stripe>()` |
 | `app(Stripe::class)` in a test | `app.service::<Stripe>().await` |
 | `$this->app->singleton(...)` | `app.singleton(\|app\| async { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
@@ -325,14 +325,14 @@ See [HTTP Tests](testing.md).
 | `$exceptions->render(fn (CardDeclined $e, Request $request) => ...)` | `exceptions.render(\|error: &CardDeclined, request, status\| ..)` |
 | `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))` | Nothing: `api` routes always expect JSON |
 | `$request->session()->flash(...)`, `session()->flash(...)` | `request.session()?.flash(..)` |
-| `Cookie::queue(...)` | `laravel::cookies().queue(..)` |
+| `Cookie::get(...)`, `Cookie::queue(...)`, `Cookie::forget(...)` | `laravel::cookie::get(..)`, `laravel::cookie::queue(..)`, `laravel::cookie::forget(..)` |
 | `Crypt::encryptString(...)` | `laravel::crypt::encrypt_string(..)` |
 | `once(fn () => ...)` | `laravel::once(\|\| async { .. }).await` |
 | `Inertia::render('Page', [...])` | `inertia.render("Page", props! { .. })` |
 | `HandleInertiaRequests::share()` | `inertia::Middleware::share` |
 | `view('users.index', [...])` and Blade | `view("users.index", data! { .. })`, with Jinja templates: see [Coming From Blade](templates.md#coming-from-blade) |
 | `@vite([...])` | `{{ vite(...) }}`, in a view |
-| `@csrf`, `csrf_token()` | `{{ csrf_field() }}` and `{{ csrf_token() }}` in a view; `laravel::csrf_token()` in Rust |
+| `@csrf`, `csrf_token()` | `{{ csrf_field() }}` and `{{ csrf_token() }}` in a view; `laravel::session::csrf_token()` in Rust |
 | `View::share(...)` | `views.share(..)` in `with_views`, or `laravel::view::share(..)` for one request |
 | `$this->mergeConfigFrom(...)` | A package's config section, with its defaults; apps change a setting with `config.section_mut::<T>()` |
 | `$this->loadViewsFrom(...)` | `views.namespace("courier", laravel::embed!("resources/views"))`, in a provider's `views` hook |

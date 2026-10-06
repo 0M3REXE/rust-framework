@@ -9,8 +9,9 @@ use serde_json::Value;
 use super::IntoStatusCode;
 use crate::context::Context;
 use crate::error::{Error, Result};
-use crate::routing::{RouteHandler, RouteParams, route};
+use crate::routing::{RouteHandler, RouteParams};
 use crate::session::Flash;
+use crate::url::route;
 
 /// A redirect, with a `302 Found` status by default.
 ///

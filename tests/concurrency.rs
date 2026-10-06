@@ -183,7 +183,7 @@ async fn requests_at_once_each_see_their_own_context() {
                     // Yield between writing and reading, so other requests
                     // run in between on the same threads.
                     laravel::view::share("index", index.0);
-                    laravel::cookies().queue(("index", index.0.to_string()));
+                    laravel::cookie::queue(("index", index.0.to_string()));
                     tokio::task::yield_now().await;
                     // Memos are the request's own: computed once in it, and
                     // again in every other.
@@ -193,7 +193,7 @@ async fn requests_at_once_each_see_their_own_context() {
                     format!(
                         "{}:{}:{}",
                         index.0,
-                        laravel::cookies().get("index").unwrap_or_default(),
+                        laravel::cookie::get("index").unwrap_or_default(),
                         if first == again { "memoized" } else { "recomputed" },
                     )
                 });

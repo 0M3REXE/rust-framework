@@ -135,7 +135,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Generating a route's URL can fail, if a parameter is missing for example, so `Redirect::route` returns a `laravel::Result`, just like [`laravel::route`](urls.md). Return it from a handler that returns `laravel::Result<Redirect>`, as above, or use `?`.
+Generating a route's URL can fail, if a parameter is missing for example, so `Redirect::route` returns a `laravel::Result`, just like [`laravel::url::route`](urls.md). Return it from a handler that returns `laravel::Result<Redirect>`, as above, or use `?`.
 
 <a name="redirecting-back"></a>
 ### Redirecting Back

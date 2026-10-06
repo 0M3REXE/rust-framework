@@ -655,7 +655,7 @@ struct Signed;
 
 impl Middleware for Signed {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        let mailer = laravel::service::<Mailer>();
+        let mailer = laravel::resolve::<Mailer>();
         let mut response = next.run(request).await;
         response.headers_mut().insert(
             "x-signed-by",

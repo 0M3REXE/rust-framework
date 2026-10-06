@@ -41,7 +41,7 @@ pub struct App {
     pub previous_keys: Vec<String>,
     /// The encryption cipher.
     pub cipher: Cipher,
-    /// Query parameters every [signed URL](crate::signed_route) may have
+    /// Query parameters every [signed URL](crate::url::signed_route) may have
     /// added or changed, such as the `utm_source` an email service adds to
     /// links. PHP Laravel's `ValidateSignature::except()`.
     pub signed_url_ignore: Vec<String>,

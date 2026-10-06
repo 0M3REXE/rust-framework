@@ -16,9 +16,9 @@ use crate::error::Result;
 /// # mod users { pub async fn index() {} pub async fn show() {} }
 /// # mod comments { pub async fn show() {} }
 /// # fn handler() -> laravel::Result<()> {
-/// let url = laravel::route(users::show, 1)?;                     // http://localhost/users/1
-/// let url = laravel::route(comments::show, (1, 2))?;             // http://localhost/posts/1/comments/2
-/// let url = laravel::route(users::index, [("page", 2)])?;        // http://localhost/users?page=2
+/// let url = laravel::url::route(users::show, 1)?;                     // http://localhost/users/1
+/// let url = laravel::url::route(comments::show, (1, 2))?;             // http://localhost/posts/1/comments/2
+/// let url = laravel::url::route(users::index, [("page", 2)])?;        // http://localhost/users?page=2
 /// # Ok(())
 /// # }
 /// ```
@@ -40,7 +40,7 @@ pub fn route<H, T>(handler: H, parameters: impl RouteParams) -> Result<String>
 where
     H: RouteHandler<T>,
 {
-    let context = Context::expect("laravel::route()");
+    let context = Context::expect("laravel::url::route()");
     let path = context
         .routes()
         .path(HandlerId::of(handler), parameters.into_params())?;
@@ -59,8 +59,8 @@ where
 ///
 /// Panics outside of the application: see [`Context`](crate::context::Context).
 #[track_caller]
-pub fn url(path: &str) -> String {
-    let context = Context::expect("laravel::url()");
+pub fn to(path: &str) -> String {
+    let context = Context::expect("laravel::url::to()");
 
     if is_url(path) {
         return path.to_owned();
@@ -109,7 +109,7 @@ fn is_url(path: &str) -> bool {
 /// Panics outside of the application: see [`Context`](crate::context::Context).
 #[track_caller]
 pub fn vendor_asset(namespace: &str, path: &str) -> String {
-    let context = Context::expect("laravel::vendor_asset()");
+    let context = Context::expect("laravel::url::vendor_asset()");
     let url = format!("{}/vendor/{namespace}/{}", context.root(), path.trim_start_matches('/'));
 
     match context.assets().hash(namespace, path.trim_start_matches('/')) {

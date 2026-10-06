@@ -145,7 +145,7 @@ pub async fn inspire(quotes: Inject<Quotes>) -> String {
 }
 ```
 
-Make your handlers public. Since [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), that's what lets applications link to your routes: `laravel::route(laravel_omega_package::inspire, ())`.
+Make your handlers public. Since [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), that's what lets applications link to your routes: `laravel::url::route(laravel_omega_package::inspire, ())`.
 
 <a name="middleware"></a>
 ## Middleware

@@ -60,6 +60,7 @@ pub mod session;
 pub mod stream;
 pub mod testing;
 mod type_map;
+pub mod url;
 pub mod view;
 
 pub use axum;
@@ -113,15 +114,12 @@ pub use laravel_omega_macros::test;
 
 pub use crate::clock::now;
 pub use crate::config::{Config, config};
-pub use crate::container::service;
+pub use crate::container::resolve;
 pub use crate::context::{once, once_for};
-pub use crate::cookie::cookies;
 pub use crate::error::{Error, HttpError, OrAbort, Result, abort, abort_if, abort_unless, abort_with};
 pub use crate::exceptions::report;
 pub use crate::foundation::Application;
 pub use crate::http::{IntoResponse, Redirect, Request, Response};
-pub use crate::routing::{route, signed_route, temporary_signed_route, url, vendor_asset};
-pub use crate::session::{csrf_field, csrf_token};
 pub use crate::view::view;
 /// Dates and times: [Jiff](https://docs.rs/jiff), re-exported, so applications
 /// use the same version as Laravel Omega without depending on it. See

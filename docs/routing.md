@@ -165,7 +165,7 @@ Middleware, which don't have extractors, can read a parameter from the request w
 In PHP Laravel, you give a route a name, and generate URLs to it by that name. Laravel Omega routes don't have names. Instead, **a route is identified by its handler**:
 
 ```rust
-let url = laravel::route(users::show, 1)?;          // http://localhost/users/1
+let url = laravel::url::route(users::show, 1)?;          // http://localhost/users/1
 
 Redirect::route(users::show, user.id)
 ```

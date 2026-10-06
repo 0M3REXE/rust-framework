@@ -20,7 +20,7 @@ use super::Context;
 /// # impl Billing { async fn plan(&self) -> Option<Plan> { None } }
 /// /// The team's plan, fetched at most once per request.
 /// pub async fn plan() -> Option<Plan> {
-///     laravel::once(|| async { laravel::service::<Billing>().plan().await }).await
+///     laravel::once(|| async { laravel::resolve::<Billing>().plan().await }).await
 /// }
 /// ```
 ///
@@ -30,7 +30,7 @@ use super::Context;
 ///
 /// The closure can't capture variables, because they wouldn't be part of
 /// what identifies the result: it reads the context through
-/// helpers like [`service`](crate::service), and anything else goes in
+/// helpers like [`resolve`](crate::resolve), and anything else goes in
 /// the key of [`once_for`]. A closure that captures fails to build.
 ///
 /// A value can't depend on itself: computing it again from inside its own
@@ -54,7 +54,7 @@ where
 /// # pub struct Users;
 /// # impl Users { async fn find(&self, id: u64) -> Option<User> { None } }
 /// pub async fn find_user(id: u64) -> Option<User> {
-///     laravel::once_for(id, |id| async move { laravel::service::<Users>().find(id).await }).await
+///     laravel::once_for(id, |id| async move { laravel::resolve::<Users>().find(id).await }).await
 /// }
 /// ```
 ///
@@ -67,7 +67,7 @@ where
 /// # impl Users { async fn find(&self, id: u64) -> Option<User> { None } }
 /// pub async fn find_user(id: u64) -> Option<User> {
 ///     // Doesn't build: every `id` would get the first one's user.
-///     laravel::once(move || async move { laravel::service::<Users>().find(id).await }).await
+///     laravel::once(move || async move { laravel::resolve::<Users>().find(id).await }).await
 /// }
 /// # fn main() { let _ = find_user(1); }
 /// ```

@@ -122,10 +122,10 @@ async fn store_user() -> laravel::Result<Redirect> {
 
 async fn urls() -> laravel::Result<Json<serde_json::Value>> {
     Ok(Json(json!({
-        "show": laravel::route(show_user, 1)?,
-        "named": laravel::route(show_user, [("user", "2"), ("tab", "posts")])?,
-        "url": laravel::url("/about"),
-        "after_static_text": laravel::route(show_invoice, [("invoice", "42")])?,
+        "show": laravel::url::route(show_user, 1)?,
+        "named": laravel::url::route(show_user, [("user", "2"), ("tab", "posts")])?,
+        "url": laravel::url::to("/about"),
+        "after_static_text": laravel::url::route(show_invoice, [("invoice", "42")])?,
     })))
 }
 
@@ -182,10 +182,10 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.redirect("/old", "/");
                     route.permanent_redirect("/posts/{post}/comments/{comment}", "/articles/{post}/notes/{comment}");
                     route.redirect("/docs/{*page}", "/manual/{*page}");
-                    route.get("/unrouted", || async { laravel::route(unrouted, ()) });
+                    route.get("/unrouted", || async { laravel::url::route(unrouted, ()) });
                     route.get("/redirect-unrouted", || async { Redirect::route(unrouted, ()) });
-                    route.get("/ambiguous", || async { laravel::route(home, ()) });
-                    route.get("/missing-parameter", || async { laravel::route(show_user, ()) });
+                    route.get("/ambiguous", || async { laravel::url::route(home, ()) });
+                    route.get("/missing-parameter", || async { laravel::url::route(show_user, ()) });
 
                     route
                         .prefix("/admin")

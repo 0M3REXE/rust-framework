@@ -87,14 +87,14 @@ fn app(root: &Path) -> Application {
                     view("greeting", data! { user => "Abigail" })
                 });
                 route.get("/token", |request: Request| async move {
-                    let token = laravel::csrf_token()?;
-                    let field = laravel::csrf_field()?;
+                    let token = laravel::session::csrf_token()?;
+                    let field = laravel::session::csrf_field()?;
                     assert_eq!(token, request.session()?.token());
                     Ok::<_, laravel::Error>(field)
                 });
             });
             routing.routes(|route: &mut Router| {
-                route.get("/sessionless", || async { laravel::csrf_token() });
+                route.get("/sessionless", || async { laravel::session::csrf_token() });
             });
         })
         .create()

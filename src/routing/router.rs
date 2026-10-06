@@ -32,7 +32,7 @@ use crate::http::redirect::Redirect;
 ///
 /// Handlers are async functions whose arguments are extractors, such as
 /// [`Request`](crate::Request), and whose return value is a response.
-/// Routes are identified by their handler: [`route(show_user, 1)`](crate::route)
+/// Routes are identified by their handler: [`route(show_user, 1)`](crate::url::route)
 /// is the URL of the route `show_user` handles.
 #[derive(Debug, Default)]
 pub struct Router {
@@ -262,7 +262,7 @@ pub struct Route {
     pub(crate) excluded: Vec<TypeId>,
     pub(crate) handler_name: String,
     /// The handler's type, which identifies the route, such as to link to
-    /// it with [`route`](crate::route).
+    /// it with [`url::route`](crate::url::route).
     pub(crate) handler_type: Option<TypeId>,
     pub(crate) handler: MethodRouter,
 }

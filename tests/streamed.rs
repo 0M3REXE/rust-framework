@@ -38,7 +38,7 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> Application {
                             sender.send(format!("{word}\n")).await?;
                         }
                         // In the request's context, so helpers work.
-                        sender.send(laravel::url("/done")).await?;
+                        sender.send(laravel::url::to("/done")).await?;
                         Ok(())
                     })
                     .content_type("text/markdown")

@@ -98,17 +98,17 @@ impl Application {
     }
 
     /// Run work inside the application, the way it runs a request:
-    /// helpers such as [`service`](crate::service), [`route`](crate::route)
+    /// helpers such as [`resolve`](crate::resolve), [`url::route`](crate::url::route)
     /// and [`once`](crate::once) work inside it, and `once` keeps its
     /// results until it ends. There's no request, so URLs start with
-    /// `APP_URL`, and request helpers such as [`cookies`](crate::cookies)
+    /// `APP_URL`, and request helpers such as [`laravel::cookie`](crate::cookie)
     /// can't be used.
     ///
     /// ```no_run
     /// # pub struct Teams;
     /// # impl Teams { async fn current(&self) -> Option<String> { None } }
     /// pub async fn current_team() -> Option<String> {
-    ///     laravel::once(|| async { laravel::service::<Teams>().current().await }).await
+    ///     laravel::once(|| async { laravel::resolve::<Teams>().current().await }).await
     /// }
     ///
     /// # async fn test(app: laravel::Application) {
@@ -145,7 +145,7 @@ impl Application {
     ///
     /// Boots the application first, if it hasn't yet. Calling the service
     /// happens outside the application, so a service whose methods use
-    /// helpers such as [`route`](crate::route) or [`once`](crate::once)
+    /// helpers such as [`url::route`](crate::url::route) or [`once`](crate::once)
     /// should be called inside [`scope`](Self::scope) instead.
     ///
     /// # Panics
@@ -598,7 +598,7 @@ impl Routing {
 
     /// Serve a package's assets, embedded with [`embed!`](crate::embed!),
     /// at `/vendor/<namespace>/<path>`: what PHP Laravel's packages publish to
-    /// `public/vendor`. Link to them with [`vendor_asset`](crate::vendor_asset).
+    /// `public/vendor`. Link to them with [`url::vendor_asset`](crate::url::vendor_asset).
     ///
     /// A file in the application's `public/vendor/<namespace>` takes the
     /// place of the package's, and registering a namespace again replaces

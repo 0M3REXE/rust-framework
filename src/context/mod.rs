@@ -4,12 +4,12 @@
 //! Everything the application runs, runs inside a [`Context`]. Helpers read
 //! it, so it never has to be passed around:
 //!
-//! - [`service`](crate::service), [`route`](crate::route), [`url`](crate::url)
+//! - [`resolve`](crate::resolve), [`url::route`](crate::url::route), [`url::to`](crate::url::to)
 //!   and [`crypt`](crate::crypt)'s helpers need only the application, so they
 //!   work in any context;
 //! - [`once`](crate::once) memoizes within one context, so its results last
 //!   as long as the request, or the scope;
-//! - [`cookies`](crate::cookies) and [`Redirect::back`](crate::Redirect::back)'s
+//! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::Redirect::back)'s
 //!   referer belong to a request.
 //!
 //! The application adds values of its own with [`add`], such as the user a
@@ -62,7 +62,7 @@ tokio::task_local! {
 ///     let context = Context::current().expect("handling a request");
 ///
 ///     tokio::spawn(context.scope(async {
-///         let url = laravel::route(home, ());
+///         let url = laravel::url::route(home, ());
 ///         // ...
 ///     }));
 ///

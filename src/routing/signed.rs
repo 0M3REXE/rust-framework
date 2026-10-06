@@ -32,14 +32,14 @@ pub(crate) const EXPIRES: &str = "expires";
 /// ```no_run
 /// # mod newsletter { pub async fn unsubscribe() {} }
 /// # fn handler() -> laravel::Result<()> {
-/// let url = laravel::signed_route(newsletter::unsubscribe, 1)?;  // http://localhost/unsubscribe/1?signature=…
+/// let url = laravel::url::signed_route(newsletter::unsubscribe, 1)?;  // http://localhost/unsubscribe/1?signature=…
 /// # Ok(())
 /// # }
 /// ```
 ///
 /// # Errors
 ///
-/// Fails like [`route`](super::route), when there's no `APP_KEY` to sign
+/// Fails like [`url::route`](crate::url::route), when there's no `APP_KEY` to sign
 /// with, or when a parameter is named `signature` or `expires`.
 ///
 /// # Panics
@@ -50,7 +50,12 @@ pub fn signed_route<H, T>(handler: H, parameters: impl RouteParams) -> Result<St
 where
     H: RouteHandler<T>,
 {
-    sign_route(&Context::expect("laravel::signed_route()"), handler, parameters, None)
+    sign_route(
+        &Context::expect("laravel::url::signed_route()"),
+        handler,
+        parameters,
+        None,
+    )
 }
 
 /// A signed URL that stops working after a while, given as a [`Duration`]
@@ -60,7 +65,7 @@ where
 /// # use std::time::Duration;
 /// # mod invoices { pub async fn download() {} }
 /// # fn handler() -> laravel::Result<()> {
-/// let url = laravel::temporary_signed_route(invoices::download, Duration::from_secs(30 * 60), 1)?;
+/// let url = laravel::url::temporary_signed_route(invoices::download, Duration::from_secs(30 * 60), 1)?;
 /// # Ok(())
 /// # }
 /// ```
@@ -81,7 +86,7 @@ pub fn temporary_signed_route<H, T>(
 where
     H: RouteHandler<T>,
 {
-    let context = Context::expect("laravel::temporary_signed_route()");
+    let context = Context::expect("laravel::url::temporary_signed_route()");
     sign_route(&context, handler, parameters, Some(expiration.expires_at()))
 }
 

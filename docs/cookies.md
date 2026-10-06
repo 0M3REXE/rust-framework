@@ -11,17 +11,17 @@
 <a name="introduction"></a>
 ## Introduction
 
-`laravel::cookies()` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: it reads the cookies the browser sent with the current request, and queues cookies to send back with the response. The `web` group encrypts cookies unless you exclude them, so clients can't read or forge their values. Routes outside it, such as your API's, send theirs as they are.
+`laravel::cookie` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: its functions read the cookies the browser sent with the current request, and queue cookies to send back with the response. The `web` group encrypts cookies unless you exclude them, so clients can't read or forge their values. Routes outside it, such as your API's, send theirs as they are.
 
 <a name="reading-cookies"></a>
 ## Reading Cookies
 
 ```rust
-let cookies = laravel::cookies();
+use laravel::cookie;
 
-let theme = cookies.get("theme");       // Option<String>
+let theme = cookie::get("theme");       // Option<String>
 
-if cookies.has("theme") {
+if cookie::has("theme") {
     // ...
 }
 ```
@@ -34,7 +34,7 @@ if cookies.has("theme") {
 You may queue a cookie from anywhere while handling a request. It's sent with the response, even when the response is an error or a redirect. A `(name, value)` pair is a cookie that lasts until the browser closes:
 
 ```rust
-laravel::cookies().queue(("theme", "dark"));
+cookie::queue(("theme", "dark"));
 ```
 
 Queueing a cookie with the same name again replaces it. To check whether a cookie is queued, or to stop it from being sent, use `has_queued` and `unqueue`.
@@ -45,9 +45,9 @@ Queueing a cookie with the same name again replaces it. To check whether a cooki
 For anything more, build a cookie with the `Cookie` builder, which Laravel Omega re-exports from the `cookie` crate:
 
 ```rust
-use laravel::cookie::{Cookie, Duration};
+use laravel::cookie::{self, Cookie, Duration};
 
-laravel::cookies().queue(
+cookie::queue(
     Cookie::build(("remember", "1")).max_age(Duration::days(30)),
 );
 ```
@@ -60,7 +60,7 @@ Unless a cookie sets its own, it gets your session cookie's `Path`, `Domain`, `S
 To remove a cookie from the browser, forget it, which queues an expired cookie of the same name:
 
 ```rust
-laravel::cookies().forget("tour");
+cookie::forget("tour");
 ```
 
 <a name="cookies-and-encryption"></a>
@@ -86,5 +86,5 @@ use laravel::cookie::EncryptCookies;
 For JavaScript to read it, also turn off `HttpOnly` when queueing the cookie:
 
 ```rust
-laravel::cookies().queue(Cookie::build(("theme", "dark")).http_only(false));
+laravel::cookie::queue(Cookie::build(("theme", "dark")).http_only(false));
 ```

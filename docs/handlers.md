@@ -64,7 +64,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-When an incoming request matches the route's URI, the handler is called with the arguments it asks for. And since [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), `users::show` is also how you link to that route: `laravel::route(users::show, user.id)`.
+When an incoming request matches the route's URI, the handler is called with the arguments it asks for. And since [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), `users::show` is also how you link to that route: `laravel::url::route(users::show, user.id)`.
 
 <a name="handler-arguments"></a>
 ## Handler Arguments

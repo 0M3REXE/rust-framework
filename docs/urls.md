@@ -25,7 +25,7 @@ Laravel Omega routes don't have names. Instead, a route is identified by its han
 ```rust
 // route.get("/users/{user}", users::show);
 
-let url = laravel::route(users::show, 1)?;    // "http://example.com/users/1"
+let url = laravel::url::route(users::show, 1)?;    // "http://example.com/users/1"
 ```
 
 Links follow a route when its URI changes. Because the handler is a real function, renaming or removing it makes its callers fail to compile.
@@ -38,16 +38,16 @@ A handler can even link to its own route, such as to its next page.
 Parameters fill the route's `{placeholders}` in order. Pass a single value, a tuple of values, or `()` for none:
 
 ```rust
-laravel::route(home, ())?;                         // "http://example.com/"
-laravel::route(users::show, 1)?;                   // "http://example.com/users/1"
-laravel::route(comments::show, (1, 2))?;           // "http://example.com/posts/1/comments/2"
+laravel::url::route(home, ())?;                         // "http://example.com/"
+laravel::url::route(users::show, 1)?;                   // "http://example.com/users/1"
+laravel::url::route(comments::show, (1, 2))?;           // "http://example.com/posts/1/comments/2"
 ```
 
 You may also pass parameters by name. Any that aren't placeholders are added to the query string:
 
 ```rust
-laravel::route(users::index, [("page", 2)])?;      // "http://example.com/users?page=2"
-laravel::route(users::show, [("user", "1"), ("tab", "posts")])?;  // "http://example.com/users/1?tab=posts"
+laravel::url::route(users::index, [("page", 2)])?;      // "http://example.com/users?page=2"
+laravel::url::route(users::show, [("user", "1"), ("tab", "posts")])?;  // "http://example.com/users/1?tab=posts"
 ```
 
 Values are percent-encoded for you.
@@ -66,7 +66,7 @@ impl RouteParam for User {
     }
 }
 
-let url = laravel::route(users::show, &user)?;
+let url = laravel::url::route(users::show, &user)?;
 ```
 
 <a name="when-linking-fails"></a>
@@ -86,7 +86,7 @@ In a handler that returns `laravel::Result`, the `?` operator turns a failure in
 The `url` helper generates an absolute URL for any path in your application:
 
 ```rust
-let url = laravel::url("/about");     // "http://example.com/about"
+let url = laravel::url::to("/about");     // "http://example.com/about"
 ```
 
 As with PHP Laravel's `url()`, trailing slashes are trimmed, so `url("/")` is `http://example.com`, and a URL is returned as it is, such as `https://laravel.com` or `mailto:taylor@laravel.com`, so you may pass along whatever you were given.
@@ -97,7 +97,7 @@ As with PHP Laravel's `url()`, trailing slashes are trimmed, so `url("/")` is `h
 The `vendor_asset` helper generates the URL of an asset a [package](packages.md#assets) serves, with a hash of the file, so the URL changes when the file does:
 
 ```rust
-let url = laravel::vendor_asset("inspire", "inspire.css");   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
+let url = laravel::url::vendor_asset("inspire", "inspire.css");   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
 ```
 
 <a name="signed-urls"></a>
@@ -108,7 +108,7 @@ Signed URLs include a signature in their query string, allowing Laravel Omega to
 Create one with `signed_route`:
 
 ```rust
-let url = laravel::signed_route(newsletter::unsubscribe, user.id)?;
+let url = laravel::url::signed_route(newsletter::unsubscribe, user.id)?;
 ```
 
 The signature covers the whole URL: its scheme, host, path and query string. Changing any of it, such as the user's ID, makes the signature invalid.
@@ -118,8 +118,8 @@ Use `temporary_signed_route` for a link that expires. Give it how long from now,
 ```rust
 use laravel::time::ToSpan;
 
-let url = laravel::temporary_signed_route(invoices::download, 30.minutes(), invoice.id)?;
-let url = laravel::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
+let url = laravel::url::temporary_signed_route(invoices::download, 30.minutes(), invoice.id)?;
+let url = laravel::url::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
 ```
 
 A `std::time::Duration` or `SystemTime` works too.

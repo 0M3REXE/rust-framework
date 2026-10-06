@@ -419,7 +419,7 @@ fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
 /// Panics outside of the application.
 #[track_caller]
 pub fn csrf_token() -> Result<String> {
-    let context = crate::context::Context::expect("laravel::csrf_token()");
+    let context = crate::context::Context::expect("laravel::session::csrf_token()");
     context.session().map(|session| session.token()).ok_or_else(|| {
         Error::msg(
             http::StatusCode::INTERNAL_SERVER_ERROR,

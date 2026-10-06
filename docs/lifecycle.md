@@ -49,7 +49,7 @@ Every request first passes through Laravel Omega's HTTP kernel, which does the w
 
 1. **Trusted proxies.** `X-Forwarded-*` headers are removed unless the request came through a [trusted proxy](middleware.md#trusting-proxies), so clients can't pretend to be on another host, scheme or IP address.
 2. **The request ID and log span.** The request gets its [ID](logging.md#request-ids), and everything that follows runs in a span that tags every log line with it.
-3. **The context.** The request gets its [context](context.md), which helpers such as `laravel::route` and `laravel::cookies` read.
+3. **The context.** The request gets its [context](context.md), which helpers such as `laravel::url::route` and `laravel::cookie::get` read.
 4. **Errors and panics.** Failures are [rendered as responses](errors.md), with route boundaries handling errors close to their source. The kernel catches any remaining panics and renders a `500`.
 5. **Services.** The application boots, if it hasn't yet, and the request gets its services.
 

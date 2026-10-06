@@ -297,12 +297,12 @@ Laravel Omega reads the time this way for signed URLs and sessions. Read it in y
 <a name="testing-without-requests"></a>
 ## Testing Without Requests
 
-Not everything worth testing is a request. Give your test an `Application` argument to use helpers such as `laravel::service` or `laravel::once` directly:
+Not everything worth testing is a request. Give your test an `Application` argument to use helpers such as `laravel::resolve` or `laravel::once` directly:
 
 ```rust
 #[laravel::test]
 async fn the_posts_are_available(_app: laravel::Application) {
-    let posts = laravel::service::<Posts>();
+    let posts = laravel::resolve::<Posts>();
     assert!(posts.find(1).await.is_some());
 }
 ```
