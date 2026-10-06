@@ -40,7 +40,7 @@ impl ServiceProvider for DatabaseProvider {
 
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            let database = app.get::<Database>().await?;
+            let database = app.resolve::<Database>().await?;
 
             Ok(Mailer {
                 from: "hello@example.com".to_owned(),
@@ -266,7 +266,7 @@ impl ServiceProvider for AppProvider {
     }
 
     fn boot(&self, app: &mut Container) -> laravel::Result<()> {
-        app.service_mut::<Mailer>().from = "taylor@laravel.com".to_owned();
+        app.resolve_mut::<Mailer>().from = "taylor@laravel.com".to_owned();
         Ok(())
     }
 }
@@ -317,13 +317,13 @@ async fn the_application_boots_after_every_provider_in_order() {
         .with_env(Env::default())
         .with_config(testing)
         .booted(|app| {
-            app.service_mut::<Mailer>().from.push_str(", first");
+            app.resolve_mut::<Mailer>().from.push_str(", first");
         })
         .with_providers(|providers| {
             providers.add(DatabaseProvider).add(AppProvider);
         })
         .booted(|app| {
-            app.service_mut::<Mailer>().from.push_str(", second");
+            app.resolve_mut::<Mailer>().from.push_str(", second");
         })
         .create()
         .get("/mailer")
@@ -374,7 +374,7 @@ struct NeedsDatabase;
 impl ServiceProvider for NeedsDatabase {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            let database = app.get::<Database>().await?;
+            let database = app.resolve::<Database>().await?;
             Ok(Mailer {
                 from: String::new(),
                 database: database.url.clone(),
@@ -414,11 +414,11 @@ struct Cycle;
 impl ServiceProvider for Cycle {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            app.get::<B>().await?;
+            app.resolve::<B>().await?;
             Ok(A)
         });
         app.singleton(|app| async move {
-            app.get::<A>().await?;
+            app.resolve::<A>().await?;
             Ok(B)
         });
     }
@@ -450,17 +450,17 @@ impl ServiceProvider for Diamond {
     fn register(&self, app: &mut Registrar) {
         let built = Arc::clone(&self.0);
         app.singleton(|app| async move {
-            let (exports, notifier) = tokio::join!(app.get::<Exports>(), app.get::<Notifier>());
+            let (exports, notifier) = tokio::join!(app.resolve::<Exports>(), app.resolve::<Notifier>());
             exports?;
             notifier?;
             Ok(Dashboard)
         });
         app.singleton(|app| async move {
-            app.get::<Pool>().await?;
+            app.resolve::<Pool>().await?;
             Ok(Exports)
         });
         app.singleton(|app| async move {
-            app.get::<Pool>().await?;
+            app.resolve::<Pool>().await?;
             Ok(Notifier)
         });
         app.singleton(|_| async move {
@@ -492,19 +492,19 @@ struct ConcurrentCycle;
 impl ServiceProvider for ConcurrentCycle {
     fn register(&self, app: &mut Registrar) {
         app.singleton(|app| async move {
-            let (a, b) = tokio::join!(app.get::<A>(), app.get::<B>());
+            let (a, b) = tokio::join!(app.resolve::<A>(), app.resolve::<B>());
             a?;
             b?;
             Ok(Dashboard)
         });
         app.singleton(|app| async move {
             tokio::task::yield_now().await;
-            app.get::<B>().await?;
+            app.resolve::<B>().await?;
             Ok(A)
         });
         app.singleton(|app| async move {
             tokio::task::yield_now().await;
-            app.get::<A>().await?;
+            app.resolve::<A>().await?;
             Ok(B)
         });
     }

@@ -72,7 +72,7 @@ The `boot` method runs once every provider has registered and every service is b
 
 ```rust
 fn boot(&self, app: &mut Container) -> laravel::Result<()> {
-    app.service_mut::<Events>().listen(send_receipt);
+    app.resolve_mut::<Events>().listen(send_receipt);
 
     Ok(())
 }
@@ -177,7 +177,7 @@ Application::configure()
         });
     })
     .booted(|app| {
-        app.service_mut::<Events>().listen(send_receipt);
+        app.resolve_mut::<Events>().listen(send_receipt);
     })
 ```
 

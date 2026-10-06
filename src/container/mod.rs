@@ -77,7 +77,7 @@ pub(crate) struct Binding {
 ///     });
 ///
 ///     app.singleton(|app| async move {
-///         let database = app.get::<Database>().await?;
+///         let database = app.resolve::<Database>().await?;
 ///         Ok(Mailer::new(database.clone()))
 ///     });
 /// }
@@ -240,7 +240,7 @@ impl Resolver {
     ///
     /// Fails when no provider registered the service, when building it
     /// fails, or when it depends on itself.
-    pub async fn get<T: Send + Sync + 'static>(&self) -> Result<&T> {
+    pub async fn resolve<T: Send + Sync + 'static>(&self) -> Result<&T> {
         let Some(&index) = self.building.index.get(&TypeId::of::<T>()) else {
             return Err(self.missing(type_name::<T>()));
         };
@@ -422,7 +422,7 @@ pub(crate) fn boot_error(message: impl Into<String>) -> Error {
 /// # impl Events { fn listen(&mut self, event: &str) {} }
 ///
 /// fn boot(app: &mut Container) -> laravel::Result<()> {
-///     app.service_mut::<Events>().listen("payment.succeeded");
+///     app.resolve_mut::<Events>().listen("payment.succeeded");
 ///     Ok(())
 /// }
 /// ```
@@ -438,12 +438,12 @@ impl Container {
     }
 
     /// A service, or `None` when no provider registered it.
-    pub fn get<T: Send + Sync + 'static>(&self) -> Option<&T> {
+    pub fn try_resolve<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.services.get()
     }
 
     /// A service, to change, or `None` when no provider registered it.
-    pub fn get_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
+    pub fn try_resolve_mut<T: Send + Sync + 'static>(&mut self) -> Option<&mut T> {
         self.services.get_mut()
     }
 
@@ -453,21 +453,23 @@ impl Container {
     ///
     /// Panics when no provider registered it.
     #[track_caller]
-    pub fn service<T: Send + Sync + 'static>(&self) -> &T {
-        let Some(service) = self.get() else {
+    pub fn resolve<T: Send + Sync + 'static>(&self) -> &T {
+        let Some(service) = self.try_resolve() else {
             panic!("{}", missing::<T>())
         };
         service
     }
 
-    /// A service, to change.
+    /// A service, to change: while the application boots, services are
+    /// its own, so a provider can wire them together, such as by adding
+    /// listeners. Once it has booted, they're shared, read-only.
     ///
     /// # Panics
     ///
     /// Panics when no provider registered it.
     #[track_caller]
-    pub fn service_mut<T: Send + Sync + 'static>(&mut self) -> &mut T {
-        let Some(service) = self.get_mut() else {
+    pub fn resolve_mut<T: Send + Sync + 'static>(&mut self) -> &mut T {
+        let Some(service) = self.try_resolve_mut() else {
             panic!("{}", missing::<T>())
         };
         service

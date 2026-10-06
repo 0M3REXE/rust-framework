@@ -297,7 +297,7 @@ impl ApplicationBuilder {
     ///
     /// Application::configure()
     ///     .booted(|app| {
-    ///         app.service_mut::<Events>().listen(send_receipt);
+    ///         app.resolve_mut::<Events>().listen(send_receipt);
     ///     })
     ///     # ;
     /// ```

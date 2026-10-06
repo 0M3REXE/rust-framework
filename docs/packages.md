@@ -244,7 +244,7 @@ A provider's `boot` runs once every service is built, and returning an error sto
 
 ```rust
 fn boot(&self, app: &mut Container) -> laravel::Result<()> {
-    if let Some(quote) = app.service::<Quotes>().all().iter().find(|quote| !fits_in_a_header(quote)) {
+    if let Some(quote) = app.resolve::<Quotes>().all().iter().find(|quote| !fits_in_a_header(quote)) {
         return Err(laravel::abort_with(500, format!("The quote `{quote}` can't be sent in a header")));
     }
 

@@ -40,7 +40,7 @@ fn application() -> Application {
             });
         })
         .booted(|app| {
-            app.service_mut::<Counter>().0.store(1, Ordering::SeqCst);
+            app.resolve_mut::<Counter>().0.store(1, Ordering::SeqCst);
         })
         .create()
 }

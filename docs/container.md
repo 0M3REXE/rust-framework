@@ -80,11 +80,11 @@ Booting builds every service, even for a request or command that never uses one.
 <a name="depending-on-other-services"></a>
 ### Depending on Other Services
 
-A factory resolves the services it depends on with `get`. Services may be registered in any order: resolving one that isn't built yet builds it first.
+A factory resolves the services it depends on with `resolve`, as everything does. Services may be registered in any order: resolving one that isn't built yet builds it first.
 
 ```rust
 app.singleton(|app| async move {
-    let database = app.get::<Database>().await?;
+    let database = app.resolve::<Database>().await?;
 
     Ok(Mailer::new(database.clone()))
 });
@@ -138,13 +138,13 @@ Once every service is built, each provider's `boot` method receives the `Contain
 ```rust
 Application::configure()
     .booted(|app| {
-        app.service_mut::<Events>().listen(send_receipt);
+        app.resolve_mut::<Events>().listen(send_receipt);
     })
 ```
 
 A `booted` callback returns nothing, or a `laravel::Result` when it can fail, so it can use `?`. An error stops the application from booting.
 
-The container has `get` and `get_mut`, which return `None` when a service isn't registered, and `service` and `service_mut`, which panic with a helpful message instead.
+`resolve` gives a service to read and `resolve_mut` one to change; both panic with a helpful message when it isn't registered, and `try_resolve` and `try_resolve_mut` return `None` instead. Once the application has booted, services are shared, so they're read-only: `resolve` is the only way to reach one, in a factory, a `boot` hook, a request or a test alike.
 
 <a name="using-services"></a>
 ## Using Services
