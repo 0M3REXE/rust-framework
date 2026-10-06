@@ -93,15 +93,17 @@ pub fn config(env: &Env) -> Session {
 }
 ```
 
-The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults, so you only write what you're changing. A new application has no config files, since `.env` and the defaults cover it. When you write your first, gather your config files in a `src/config/mod.rs`:
+The `..Session::from_env(env)` at the end fills in every other field from the environment and its defaults, so you only write what you're changing. The application skeleton includes `src/config/cors.rs`; most other settings are covered by `.env` and the defaults. Gather your config files in `src/config/mod.rs`:
 
 ```rust
 // src/config/mod.rs
 use laravel::config::{Config, Env};
 
+mod cors;
 mod session;
 
 pub fn configure(config: &mut Config, env: &Env) {
+    config.cors = cors::config();
     config.session = session::config(env);
 }
 ```
