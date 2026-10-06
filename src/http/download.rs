@@ -3,7 +3,7 @@
 use axum::body::{Body, Bytes};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt};
-use http::{HeaderValue, header};
+use http::{HeaderMap, HeaderValue, header};
 
 use super::file::content_disposition;
 
@@ -34,9 +34,16 @@ pub struct Download {
     name: String,
     body: Body,
     content_type: Option<String>,
+    headers: HeaderMap,
 }
 
 impl Download {
+    super::response_headers::header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
     /// A download of content the application has: bytes, a string, or any
     /// body, such as `Body::from_stream` of a stream that may fail part way.
     pub fn new(name: impl Into<String>, contents: impl Into<Body>) -> Self {
@@ -44,6 +51,7 @@ impl Download {
             name: name.into(),
             body: contents.into(),
             content_type: None,
+            headers: HeaderMap::new(),
         }
     }
 
@@ -79,6 +87,7 @@ impl IntoResponse for Download {
         if let Ok(value) = HeaderValue::try_from(content_disposition("attachment", &self.name)) {
             headers.insert(header::CONTENT_DISPOSITION, value);
         }
+        super::response_headers::apply(headers, &self.headers);
         response
     }
 }

@@ -1,7 +1,7 @@
 //! Redirect responses.
 
 use axum::response::{IntoResponse, Response};
-use http::{HeaderValue, StatusCode, header};
+use http::{HeaderMap, HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -28,15 +28,23 @@ pub struct Redirect {
     target: String,
     status: StatusCode,
     flash: Vec<(String, Value)>,
+    headers: HeaderMap,
 }
 
 impl Redirect {
+    super::response_headers::header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
     /// Redirect to a path or URL.
     pub fn to(uri: impl Into<String>) -> Self {
         Self {
             target: uri.into(),
             status: StatusCode::FOUND,
             flash: Vec::new(),
+            headers: HeaderMap::new(),
         }
     }
 
@@ -132,6 +140,7 @@ impl IntoResponse for Redirect {
         match HeaderValue::try_from(&self.target) {
             Ok(location) => {
                 let mut response = (self.status, [(header::LOCATION, location)]).into_response();
+                super::response_headers::apply(response.headers_mut(), &self.headers);
                 if !self.flash.is_empty() {
                     response.extensions_mut().insert(Flash(self.flash));
                 }

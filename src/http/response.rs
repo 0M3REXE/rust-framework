@@ -5,8 +5,10 @@ use std::ops::{Deref, DerefMut};
 
 use axum::body::Body;
 use axum::response::IntoResponse;
+use http::HeaderMap;
 use serde::Serialize;
 
+use super::response_headers::header_methods;
 use super::status::IntoStatusCode;
 use crate::session::Flash;
 
@@ -25,6 +27,7 @@ use crate::session::Flash;
 /// It dereferences to the `http` crate's response, as Axum uses it, for
 /// `headers_mut()`, `status()`, `extensions()` and the rest.
 #[derive(Default)]
+#[must_use = "a response does nothing unless it's returned"]
 pub struct Response(http::Response<Body>);
 
 impl Response {
@@ -44,12 +47,17 @@ impl Response {
         self.0
     }
 
+    header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        self.0.headers_mut()
+    }
+
     /// Respond with another status, such as `201` or `StatusCode::CREATED`.
     ///
     /// # Panics
     ///
     /// Panics when the number isn't a status code.
-    #[must_use]
     #[track_caller]
     pub fn with_status(mut self, status: impl IntoStatusCode) -> Self {
         *self.0.status_mut() = status.into_status_code();
@@ -60,7 +68,6 @@ impl Response {
     /// [`Redirect::with`](super::Redirect::with) does, for responses that
     /// lead to another page without being a redirect. Like a redirect's, it
     /// needs the `web` group's session.
-    #[must_use]
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
         let key = key.into();
 

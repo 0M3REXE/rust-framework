@@ -19,7 +19,7 @@ pub use crate::container::{Container, Inject, Registrar};
 pub use crate::foundation::{Application, LogLayers, Providers, Routing, ServiceProvider};
 pub use crate::htmx::Htmx;
 pub use crate::http::{
-    IntoResponse, Json, Middleware, MiddlewareConfig, Next, Redirect, Request, Response, StatusCode,
+    IntoResponse, Json, Middleware, MiddlewareConfig, Next, Redirect, Request, Response, ResponseExt, StatusCode,
 };
 #[cfg(feature = "inertia")]
 pub use crate::inertia::{Inertia, props};

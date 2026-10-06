@@ -47,6 +47,12 @@ fn app() -> Application {
             routing.web(|route: &mut Router| {
                 route.get("/", home);
                 route.post("/", store);
+                route.get("/headed", |inertia: Inertia| async move {
+                    inertia
+                        .render("Home", props! { "greeting" => "Hello" })
+                        .with_header("x-page", "home")
+                        .encrypt_history(true)
+                });
                 route.get("/admin", || async {
                     Err::<(), _>(laravel::abort_with(403, "Admins only."))
                 });
@@ -295,4 +301,16 @@ async fn errors_still_render_as_json_for_json_requests() {
         .await
         .assert_status(403)
         .assert_json(serde_json::json!({ "message": "Admins only." }));
+}
+
+#[tokio::test]
+async fn inertia_visits_keep_the_pages_headers() {
+    let app = app();
+
+    app.get("/headed")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .await
+        .assert_ok()
+        .assert_header("x-page", "home");
 }

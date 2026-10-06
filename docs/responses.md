@@ -60,7 +60,21 @@ pub async fn feed() -> impl IntoResponse {
 }
 ```
 
-When a handler's branches respond in different ways, make each a `laravel::Response`, Laravel Omega's own, from anything that can be a response:
+Or send headers with `with_header`, like PHP Laravel's `header` method, and `with_headers` for several at once. Every response Laravel Omega makes has them, alongside its own methods, in any order:
+
+```rust
+view("reports.show", data! { report }).with_header("cache-control", "no-store")
+
+Redirect::route(reports::index, ())?
+    .with_header("x-report-id", report.id.to_string())
+    .with("status", "Report saved!")
+
+inertia.render("Reports/Show", props! { report }).with_headers([("x-report-id", "1"), ("x-report-version", "2")])
+```
+
+A header replaces any of the same name, including one the response would have had, such as a file's `Content-Type`. Other responses, such as `Json`, strings and tuples, get the same methods from `ResponseExt`, which is in `laravel::prelude`. They become a `laravel::Response`, described next.
+
+When a handler's branches respond in different ways, make each a `laravel::Response`, Laravel Omega's own, from anything that can be a response. It has `with_header`, `with_headers`, `with_status`, and `with` to flash data to the session, as a redirect does:
 
 ```rust
 use laravel::Response;

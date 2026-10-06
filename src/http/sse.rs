@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use axum::response::sse::{self, KeepAlive, Sse};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
-use http::HeaderValue;
+use http::{HeaderMap, HeaderValue};
 
 use crate::context::Context;
 use crate::error::Error;
@@ -56,9 +56,16 @@ pub struct EventStream {
     events: BoxStream<'static, Event>,
     keep_alive: Duration,
     end: Option<Event>,
+    headers: HeaderMap,
 }
 
 impl EventStream {
+    super::response_headers::header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
     /// Send the stream's events: [`Event`]s, or data for `update` events.
     pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
     where
@@ -68,6 +75,7 @@ impl EventStream {
             events: events.map(Into::into).boxed(),
             keep_alive: Duration::from_secs(15),
             end: Some(Event::from("</stream>")),
+            headers: HeaderMap::new(),
         }
     }
 
@@ -121,6 +129,7 @@ impl IntoResponse for EventStream {
         response
             .headers_mut()
             .insert("x-accel-buffering", HeaderValue::from_static("no"));
+        super::response_headers::apply(response.headers_mut(), &self.headers);
         response
     }
 }

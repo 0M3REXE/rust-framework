@@ -278,6 +278,9 @@ See [HTTP Tests](testing.md).
 | `->with('status', ...)` | `.with("status", ..)` on a `Redirect` |
 | `response()->download($path, $name)` | `File::download(path).name(name)` |
 | `response()->file($path)` | `File::new(path)` |
+| `response($content, 201)` | `Response::new(content).with_status(201)` |
+| `->header('X-Header', 'Value')` | `.with_header("x-header", "Value")`, on any response |
+| `->withHeaders([...])` | `.with_headers([..])` |
 | `response()->download($path)->deleteFileAfterSend()` | `File::download(path).delete_after_send()` |
 | `response()->streamDownload(fn () => ..., 'users.csv')` | `Download::stream("users.csv", chunks)`, or `Download::new(name, bytes)` |
 | `response()->stream(...)` | `Streamed::new(chunks)`, or `Streamed::channel(\|sender\| async { .. })` |

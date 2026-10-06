@@ -43,6 +43,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
+use http::HeaderMap;
 #[cfg(feature = "minijinja")]
 pub use minijinja;
 use serde::Serialize;
@@ -87,6 +88,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         markup: Vec::new(),
         oob: Vec::new(),
         block: None,
+        headers: HeaderMap::new(),
     }
 }
 
@@ -117,9 +119,17 @@ pub struct View {
     /// Content swapped in out of band by htmx, by its `hx-swap-oob` value.
     oob: Vec<(String, Oob)>,
     block: Option<String>,
+    /// Headers to send with the view, from `with_header`.
+    headers: HeaderMap,
 }
 
 impl View {
+    crate::http::response_headers::header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
     /// Give the view markup to display as it is, without escaping, like a
     /// PHP Laravel `HtmlString`: such as HTML rendered from Markdown you trust.
     /// It takes the place of any data with the same name.
@@ -285,6 +295,7 @@ impl IntoResponse for View {
             Ok(html) => html.into_response(),
             Err(error) => error.into_response(),
         };
+        crate::http::response_headers::apply(response.headers_mut(), &self.headers);
         response.extensions_mut().insert(RenderedView {
             name: self.name,
             data: Arc::new(self.data),

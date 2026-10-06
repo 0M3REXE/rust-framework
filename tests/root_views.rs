@@ -63,6 +63,9 @@ fn app(root: &Path, debug: bool, middleware: impl inertia::Middleware) -> Applic
                         .render("Home", props! { "greeting" => "<b>Hello</b>" })
                         .with_view_data("theme", "dark")
                 });
+                route.get("/headed", |inertia: Inertia| async move {
+                    inertia.render("Home", props! {}).with_header("x-page", "home")
+                });
                 route.get(
                     "/plain",
                     |inertia: Inertia| async move { inertia.render("Home", props! {}) },
@@ -141,4 +144,16 @@ async fn inertia_visits_dont_render_the_root_view() {
         .assert_ok()
         .assert_inertia()
         .component("Home");
+}
+
+#[tokio::test]
+async fn whole_pages_keep_the_pages_headers() {
+    let root = root("headers", "");
+
+    app(&root, false, PlainRootView)
+        .get("/headed")
+        .await
+        .assert_ok()
+        .assert_see(r#"data-component="Home""#)
+        .assert_header("x-page", "home");
 }

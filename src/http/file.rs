@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::response::{IntoResponse, Response};
-use http::{HeaderValue, Method, header};
+use http::{HeaderMap, HeaderValue, Method, header};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
@@ -41,9 +41,21 @@ pub struct File {
     name: Option<String>,
     content_type: Option<String>,
     delete_after_send: bool,
+    headers: HeaderMap,
 }
 
 impl File {
+    super::response_headers::header_methods!();
+
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.headers
+    }
+
+    /// The headers to send with the file, which win over its own.
+    pub(crate) fn headers(&self) -> &HeaderMap {
+        &self.headers
+    }
+
     /// A file to show in the browser, such as an image or a PDF.
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
@@ -52,6 +64,7 @@ impl File {
             name: None,
             content_type: None,
             delete_after_send: false,
+            headers: HeaderMap::new(),
         }
     }
 

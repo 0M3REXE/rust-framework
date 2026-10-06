@@ -548,6 +548,8 @@ where
                 match file.serve(request).await {
                     Some(mut served) => {
                         keep_headers(response.headers(), served.headers_mut());
+                        // Headers given the file itself replace the response's own.
+                        crate::http::response_headers::apply(served.headers_mut(), file.headers());
                         return Ok(served);
                     }
                     None => {
