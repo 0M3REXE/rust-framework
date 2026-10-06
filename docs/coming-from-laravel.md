@@ -43,7 +43,7 @@ You'll spend a little more time getting your code to compile, and a lot less tim
 <a name="errors-are-values"></a>
 ### Errors Are Values
 
-PHP throws exceptions; Rust returns them. A function that can fail returns a `Result`, which is either `Ok(value)` or `Err(error)`, and the `?` operator returns the error to the caller for you, much like letting an exception bubble up:
+PHP throws exceptions; Rust returns errors. A function that can fail returns a `Result`, which is either `Ok(value)` or `Err(error)`, and the `?` operator returns the error to the caller for you, much like letting an exception bubble up:
 
 ```php
 public function show(int $id)

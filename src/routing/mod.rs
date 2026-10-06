@@ -18,6 +18,5 @@ pub use self::handler::RouteHandler;
 pub use self::params::Params;
 pub(crate) use self::router::join;
 pub use self::router::{Route, RouteGroup, Router};
-pub use self::signed::InvalidSignature;
 pub use self::table::{CurrentRoute, RouteInfo, RouteTable};
 pub(crate) use self::table::{Group, RouteFiles};

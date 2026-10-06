@@ -17,6 +17,7 @@ use super::url::RouteParams;
 use crate::config::app::App;
 use crate::context::Context;
 use crate::error::{Error, Result};
+use crate::url::InvalidSignature;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -186,18 +187,6 @@ where
 
     let query = query.map_or_else(String::new, |query| format!("{query}&"));
     Ok(format!("{}{path}?{query}{SIGNATURE}={signature}", root))
-}
-
-/// Why a request's signature isn't valid. Both are `403 Forbidden`s.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidSignature {
-    /// The signature is missing, or doesn't match the URL: it was changed,
-    /// or never signed.
-    #[error("Invalid signature.")]
-    Incorrect,
-    /// The signature is correct, but its time has passed.
-    #[error("This link has expired.")]
-    Expired,
 }
 
 /// Check a request's signature: its URL, as it arrived, against the

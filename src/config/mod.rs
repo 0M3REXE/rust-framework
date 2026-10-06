@@ -36,6 +36,7 @@ pub mod logging;
 mod section;
 pub mod server;
 pub mod session;
+mod unknown_value;
 
 pub use self::app::App;
 pub use self::cors::Cors;
@@ -47,6 +48,7 @@ pub use self::section::Section;
 use self::section::Sections;
 pub use self::server::Server;
 pub use self::session::Session;
+pub use self::unknown_value::UnknownValue;
 
 /// The application's configuration, from anywhere in the application: PHP
 /// Laravel's `config()`, with fields for its keys, so a typo doesn't compile.
