@@ -19,6 +19,8 @@
 
 Service providers are how packages plug into a Laravel Omega application. A provider can add services, configuration, routes, middleware, views and console commands.
 
+The framework also has internal service providers, including one for its console commands. They use the same hooks and run before package and application providers in every phase, including boot. The application's builder callbacks run last in each phase. `app.providers()` lists only providers explicitly registered by the application; internal providers are managed by the framework.
+
 Your application doesn't need one. `src/app.rs` has a builder method for every provider hook, and it always runs after every provider, so a fresh application has no providers of its own. As your application grows, you may still group parts of it into providers, such as a `BillingServiceProvider`. See [Your Application Doesn't Need One](#your-application-doesnt-need-one).
 
 <a name="writing-service-providers"></a>

@@ -38,6 +38,7 @@ impl SendEmails {
     async fn handle(
         self,
         mailer: MailerDependency,
+        app: &Application,
         console: &mut Console,
         sequence: Inject<Sequence>,
     ) -> laravel::Result<()> {
@@ -52,8 +53,129 @@ impl SendEmails {
             laravel::config().app.name,
         ))?;
         assert!(std::ptr::eq(&*sequence, &*laravel::resolve::<Sequence>()));
+        let resolved = app.resolve::<Mailer>().await;
+        assert!(std::ptr::eq(&*mailer, &*resolved));
+        assert!(std::ptr::eq(app.config(), &*laravel::config()));
         Ok(())
     }
+}
+
+#[derive(clap::Parser)]
+#[command(name = "inspect:commands")]
+struct InspectCommands;
+
+#[laravel::console::command]
+impl InspectCommands {
+    async fn handle(self, console: &mut Console, app: &laravel::Application) -> laravel::Result<()> {
+        let mut definition = laravel::console::commands();
+        console.line(&app.config().app.name)?;
+        for command in definition.get_subcommands() {
+            console.line(command.get_name())?;
+        }
+        let mail = definition.find_subcommand("email:send").expect("the alias resolves");
+        assert_eq!(mail.get_about().unwrap().to_string(), "Send marketing emails to a user");
+        assert!(
+            mail.get_arguments()
+                .any(|argument| argument.get_id() == "no-interaction")
+        );
+        assert!(mail.get_arguments().any(|argument| argument.get_id() == "queue"));
+        definition = definition.subcommand(clap::Command::new("local:only"));
+        assert!(definition.find_subcommand("local:only").is_some());
+        assert!(laravel::console::commands().find_subcommand("local:only").is_none());
+        let context = laravel::context::Context::current().unwrap();
+        tokio::spawn(context.scope(async {
+            assert!(
+                laravel::console::commands()
+                    .find_subcommand("inspect:commands")
+                    .is_some()
+            );
+        }))
+        .await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn command_introspection_is_scoped_and_returns_detached_complete_metadata() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<InspectCommands>();
+        })
+        .create();
+    app.command("inspect:commands")
+        .await
+        .assert_successful()
+        .assert_output_contains("mail:send")
+        .assert_output_contains("route:list")
+        .assert_output_contains("inspect:commands");
+    app.scope(async {
+        let definition = laravel::console::commands();
+        assert_eq!(definition.get_name(), "app");
+        assert!(definition.find_subcommand("email:send").is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn concurrent_applications_have_separate_command_definitions() {
+    let first = configure()
+        .with_commands(|commands, _| {
+            commands.add::<InspectCommands>();
+        })
+        .create();
+    let second = Application::configure().with_env(Env::default()).create();
+    tokio::join!(
+        first.scope(async {
+            tokio::task::yield_now().await;
+            assert!(
+                laravel::console::commands()
+                    .find_subcommand("inspect:commands")
+                    .is_some()
+            );
+            first.command("inspect:commands").await.assert_successful();
+        }),
+        second.scope(async {
+            tokio::task::yield_now().await;
+            assert!(
+                laravel::console::commands()
+                    .find_subcommand("inspect:commands")
+                    .is_none()
+            );
+            second.command("list").await.assert_successful();
+        }),
+    );
+}
+
+#[tokio::test]
+async fn http_handlers_can_inspect_their_applications_commands() {
+    use laravel::testing::MakesHttpRequests;
+
+    async fn inspect() -> String {
+        laravel::console::commands()
+            .get_subcommands()
+            .map(clap::Command::get_name)
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+
+    configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/commands", inspect);
+            });
+        })
+        .create()
+        .get("/api/commands")
+        .await
+        .assert_ok()
+        .assert_see("mail:send")
+        .assert_see("route:list");
+}
+
+#[test]
+#[should_panic(expected = "laravel::console::commands()")]
+fn command_introspection_requires_application_context() {
+    laravel::console::commands();
 }
 
 async fn next_number() -> usize {

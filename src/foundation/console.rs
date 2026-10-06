@@ -76,7 +76,7 @@ impl Application {
                             {
                                 arguments.insert(input.unwrap_or(arguments.len()), OsString::from("serve"));
                             }
-                            self.commands.run(self, program, arguments, console).await
+                            self.shared.commands.run(self, program, arguments, console).await
                         }
                         Err(error) => {
                             console.error(error)?;

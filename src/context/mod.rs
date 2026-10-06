@@ -22,7 +22,7 @@ mod values;
 
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
 
@@ -33,6 +33,7 @@ use self::values::Values;
 pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hidden, has};
 use crate::clock::Clock;
 use crate::config::Config;
+use crate::console::{Commands, clap};
 use crate::container::Services;
 use crate::cookie::Jar;
 use crate::crypt::{AppEncrypter, Encrypter};
@@ -77,6 +78,7 @@ pub struct Context(Arc<State>);
 
 struct State {
     app: Arc<Shared>,
+    console_definition: OnceLock<clap::Command>,
     memos: Memos,
     /// Data shared with every view rendered in this context.
     /// Shared, so reading it for a render is free; `share` copies it only
@@ -91,6 +93,7 @@ struct State {
 /// What every context of an application shares.
 #[derive(Debug)]
 pub(crate) struct Shared {
+    pub(crate) commands: Commands,
     pub(crate) routes: Arc<RouteTable>,
     pub(crate) config: Arc<Config>,
     pub(crate) encrypter: AppEncrypter,
@@ -141,6 +144,7 @@ impl Context {
     pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
         Self(Arc::new(State {
             app,
+            console_definition: OnceLock::new(),
             memos: Memos::default(),
             view_data: Mutex::default(),
             values: Mutex::default(),
@@ -222,6 +226,21 @@ impl Context {
 
     pub(crate) fn routes(&self) -> &RouteTable {
         &self.0.app.routes
+    }
+
+    pub(crate) fn set_console_definition(&self, definition: clap::Command) {
+        let _ = self.0.console_definition.set(definition);
+    }
+
+    pub(crate) fn console_definition(&self) -> clap::Command {
+        let mut definition = self
+            .0
+            .console_definition
+            .get()
+            .cloned()
+            .unwrap_or_else(|| self.0.app.commands.definition());
+        definition.build();
+        definition
     }
 
     /// The scheme and host URLs start with: the request's, or else the
@@ -335,6 +354,7 @@ impl Shared {
         let config = Arc::new(Config::default());
 
         Arc::new(Self {
+            commands: Commands::default(),
             routes: Arc::default(),
             encrypter: AppEncrypter::new(Err(crate::crypt::KeyError::Missing)),
             boot: Arc::new(Boot::new(

@@ -2,18 +2,23 @@
 
 use std::path::Path;
 
-use super::Application;
+use super::{Application, ServiceProvider};
+use crate::config::Config;
 use crate::config::dotenv;
-use crate::console::{Builtin, Commands, Console, clap};
+use crate::console::{Commands, Console, clap};
 use crate::crypt::Encrypter;
 use crate::routing::RouteInfo;
 
-pub(super) fn register(commands: &mut Commands) {
-    commands.add_builtin::<Serve>();
-    commands.add_builtin::<RouteList>();
-    commands.add_builtin::<KeyGenerate>();
-    commands.add_builtin::<List>();
-    commands.add_builtin::<Help>();
+pub(super) struct ConsoleServiceProvider;
+
+impl ServiceProvider for ConsoleServiceProvider {
+    fn commands(&self, commands: &mut Commands, _: &Config) {
+        commands.add::<Serve>();
+        commands.add::<RouteList>();
+        commands.add::<KeyGenerate>();
+        commands.add::<List>();
+        commands.add::<Help>();
+    }
 }
 
 /// Serve the application.
@@ -28,8 +33,9 @@ struct Serve {
     port: Option<u16>,
 }
 
-impl Builtin for Serve {
-    async fn handle(self, app: &Application, _: clap::Command, console: &mut Console) -> crate::Result<u8> {
+#[crate::console::command]
+impl Serve {
+    async fn handle(self, app: &Application, console: &mut Console) -> crate::Result<u8> {
         if console.is_captured() {
             console.error("The serve command requires the application's binary. Use HTTP requests to test the application in-process.")?;
             return Ok(1);
@@ -62,10 +68,11 @@ struct RouteList {
     verbose: bool,
 }
 
-impl Builtin for RouteList {
-    async fn handle(self, app: &Application, _: clap::Command, console: &mut Console) -> crate::Result<u8> {
+#[crate::console::command]
+impl RouteList {
+    async fn handle(self, app: &Application, console: &mut Console) -> crate::Result<()> {
         route_list(app, &self, console)?;
-        Ok(0)
+        Ok(())
     }
 }
 
@@ -81,9 +88,10 @@ struct KeyGenerate {
     force: bool,
 }
 
-impl Builtin for KeyGenerate {
-    async fn handle(self, app: &Application, _: clap::Command, console: &mut Console) -> crate::Result<u8> {
-        let key = Encrypter::generate_key(app.config().app.cipher);
+#[crate::console::command]
+impl KeyGenerate {
+    async fn handle(self, console: &mut Console) -> crate::Result<u8> {
+        let key = Encrypter::generate_key(crate::config().app.cipher);
         if self.show {
             console.line(key)?;
             return Ok(0);
@@ -109,10 +117,12 @@ impl Builtin for KeyGenerate {
 #[command(name = "list")]
 struct List;
 
-impl Builtin for List {
-    async fn handle(self, _: &Application, mut definition: clap::Command, console: &mut Console) -> crate::Result<u8> {
+#[crate::console::command]
+impl List {
+    async fn handle(self, console: &mut Console) -> crate::Result<()> {
+        let mut definition = crate::console::commands();
         console.line(definition.render_help().to_string().trim_end())?;
-        Ok(0)
+        Ok(())
     }
 }
 
@@ -124,9 +134,10 @@ struct Help {
     command: Option<String>,
 }
 
-impl Builtin for Help {
-    async fn handle(self, _: &Application, mut definition: clap::Command, console: &mut Console) -> crate::Result<u8> {
-        definition.build();
+#[crate::console::command]
+impl Help {
+    async fn handle(self, console: &mut Console) -> crate::Result<u8> {
+        let mut definition = crate::console::commands();
         let Some(name) = self.command else {
             console.line(definition.render_help().to_string().trim_end())?;
             return Ok(0);

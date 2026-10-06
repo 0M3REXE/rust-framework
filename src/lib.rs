@@ -39,6 +39,8 @@
 
 #![warn(missing_docs)]
 
+extern crate self as laravel;
+
 mod clock;
 pub mod config;
 pub mod console;

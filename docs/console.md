@@ -5,6 +5,7 @@
 - [Interacting with Users](#interacting-with-users)
 - [Showing Progress](#showing-progress)
 - [Registering Commands](#registering-commands)
+- [Inspecting Registered Commands](#inspecting-registered-commands)
 - [Testing Commands](#testing-commands)
 - [Serving Your Application](#serving-your-application)
     - [Stopping Gracefully](#stopping-gracefully)
@@ -71,7 +72,9 @@ cargo run -- mail:send --help
 
 Import `clap` from `laravel::console` in each module using its derives. Your application does not need a separate clap dependency. Optional values use `Option<T>`, switches use `bool` with `#[arg(long)]`, and repeated values use `Vec<T>`. Clap also supports enum values and reusable argument groups.
 
-The `command` attribute adapts your async `handle` method to the runner. It consumes `self`, and may take one `&mut Console` and any number of `Inject<T>` service parameters, in any order. Parameters resolve from the booted application's container; a missing service fails the command with instructions to register it. Generic command impls and generic `handle` methods are not supported.
+The `command` attribute adapts your async `handle` method to the runner. It consumes `self`, and may take one `&mut Console` and any number of `Inject<T>` service parameters, in any order. Services resolve from the booted application's container; a missing service fails the command with instructions to register it. Generic command impls and generic `handle` methods are not supported.
+
+Framework commands use this same attribute and `commands.add`, registered by an internal service provider.
 
 Keep commands focused on coordinating input, services and output. Put reusable application behavior in [services](container.md), as you would for HTTP handlers.
 
@@ -282,6 +285,25 @@ fn commands(&self, commands: &mut laravel::console::Commands, _config: &Config) 
 Configuration is final when these hooks run, but services have not booted yet. Framework commands register first, then every provider's hook runs before the application's `with_commands` callbacks, wherever those callbacks appear in the builder. Registering a command name again replaces its definition, handler and aliases, including its entry in listings and help.
 
 `cargo run -- list` includes registered commands and their descriptions. `cargo run -- help mail:send` displays a registered command's help.
+
+<a name="inspecting-registered-commands"></a>
+## Inspecting Registered Commands
+
+Use `laravel::console::commands()` to inspect the current application's complete Clap definition:
+
+```rust
+let definition = laravel::console::commands();
+
+for command in definition.get_subcommands() {
+    console.line(command.get_name())?;
+}
+
+let mail = definition.find_subcommand("mail:send");
+```
+
+The definition includes framework, package and application commands, with their final descriptions, aliases, arguments, defaults, global options and help. Registering a replacement changes both execution and this metadata. The helper returns an owned copy; modifying it does not change registration.
+
+The helper works in command handlers, HTTP handlers and `Application::scope`. CLI invocations retain their executable name for help and usage; other application contexts use `app`. Calling it outside an application context is a programmer error. The framework's `list` and `help` commands use this same helper.
 
 <a name="testing-commands"></a>
 ## Testing Commands

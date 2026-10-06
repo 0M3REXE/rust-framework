@@ -99,7 +99,29 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// A failure is reported through the application's exception handler and
     /// printed to stderr, with exit status `1`.
-    fn handle(self, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
+    fn handle(self, app: &Application, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
+}
+
+/// The current application's complete console definition, including every command.
+///
+/// Returns an owned metadata copy: changing it does not change registered commands.
+/// Global options and help are built, and CLI invocations retain their executable name.
+/// In HTTP handlers and application scopes, the executable name defaults to `app`.
+///
+/// ```
+/// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+/// # laravel::testing::__run(app.scope(async {
+/// let definition = laravel::console::commands();
+/// assert!(definition.find_subcommand("route:list").is_some());
+/// # }));
+/// ```
+///
+/// # Panics
+///
+/// Panics outside the application, like other application context helpers.
+#[track_caller]
+pub fn commands() -> clap::Command {
+    Context::expect("laravel::console::commands()").console_definition()
 }
 
 /// What a command's inherent `handle` method may return.
@@ -163,16 +185,7 @@ mod sealed {
     impl<T: Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
 }
 
-pub(crate) trait Builtin: clap::Parser + Send + 'static {
-    fn handle(
-        self,
-        app: &Application,
-        definition: clap::Command,
-        console: &mut Console,
-    ) -> impl Future<Output = Result<u8>> + Send;
-}
-
-type Run = for<'a> fn(clap::ArgMatches, &'a Application, clap::Command, &'a mut Console) -> BoxFuture<'a, Result<u8>>;
+type Run = for<'a> fn(clap::ArgMatches, &'a Application, &'a mut Console) -> BoxFuture<'a, Result<u8>>;
 
 struct Registered {
     definition: clap::Command,
@@ -205,10 +218,10 @@ impl Commands {
             definition.get_name().to_owned(),
             Registered {
                 definition,
-                run: |matches, _, _, console| {
+                run: |matches, app, console| {
                     Box::pin(async move {
                         let command = C::from_arg_matches(&matches)?;
-                        Command::handle(command, console).await
+                        Command::handle(command, app, console).await
                     })
                 },
             },
@@ -216,20 +229,7 @@ impl Commands {
         self
     }
 
-    pub(crate) fn add_builtin<C: Builtin>(&mut self) {
-        let definition = C::command();
-        self.0.insert(
-            definition.get_name().to_owned(),
-            Registered {
-                definition,
-                run: |matches, app, definition, console| {
-                    Box::pin(async move { C::from_arg_matches(&matches)?.handle(app, definition, console).await })
-                },
-            },
-        );
-    }
-
-    fn definition(&self) -> clap::Command {
+    pub(crate) fn definition(&self) -> clap::Command {
         clap::Command::new("app")
             .about("The application's console")
             .disable_help_subcommand(true)
@@ -284,7 +284,9 @@ impl Commands {
         }
         let (name, matches) = matches.remove_subcommand().expect("a subcommand is required");
         let registered = &self.0[&name];
-        (registered.run)(matches, app, root, console).await
+        root.build();
+        Context::expect("console command execution").set_console_definition(root);
+        (registered.run)(matches, app, console).await
     }
 }
 
