@@ -22,7 +22,6 @@ use crate::error::{Error, Result};
 use crate::http::middleware::{BodyLimit, TrustedClient};
 use crate::routing::{CurrentRoute, Group, InvalidSignature, RouteHandler, signed};
 use crate::session::Session;
-use crate::validation::InvalidInput;
 
 /// The configuration of requests handled outside of an application, such
 /// as in unit tests: the defaults, without reading the environment.
@@ -877,35 +876,53 @@ impl Request {
     ///
     /// JSON/API requests receive `422`. Browser requests with a session
     /// redirect back with errors and old input; passwords are not flashed.
-    pub fn validate<T: DeserializeOwned + crate::validation::Validate>(&self) -> std::result::Result<T, InvalidInput> {
-        let rules = T::rules();
-        let validation = rules.validate_input(&self.input);
-        let decoded = super::typed::deserialize_input_with::<T>(&self.input, &|path, message| {
-            validation.decoding_message(path, message)
-        });
-        let mut errors = validation.errors;
-        if let Err(invalid) = &decoded {
-            for (field, messages) in invalid.errors() {
-                // Failed requirements also stop child decoding messages. Other
-                // rules, such as collection limits, still collect child errors.
-                if !errors.errors().contains_key(field)
-                    && !validation
-                        .stopped
-                        .iter()
-                        .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')))
-                {
-                    for message in messages {
-                        errors.add(field, message);
+    /// Operational failures in async rules abort validation and reach the normal
+    /// exception handler. Use `error.downcast_ref::<InvalidInput>()` to catch
+    /// field failures while propagating other errors.
+    ///
+    /// ```no_run
+    /// # async fn store(request: laravel::Request) -> laravel::Result<()> {
+    /// #[derive(serde::Deserialize, laravel::validation::Validate)]
+    /// struct Input { #[validate(bail, required)] name: String }
+    /// let input: Input = request.validate().await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn validate<T: DeserializeOwned + crate::validation::Validate>(
+        &self,
+    ) -> impl std::future::Future<Output = Result<T>> + Send + '_ {
+        // Borrow only normalized input: the request body itself is not Sync.
+        let input = &self.input;
+        async move {
+            let rules = T::rules();
+            let validation = rules.validate_input(input).await?;
+            let decoded = super::typed::deserialize_input_with::<T>(input, &|path, message| {
+                validation.decoding_message(path, message)
+            });
+            let mut errors = validation.errors;
+            if let Err(invalid) = &decoded {
+                for (field, messages) in invalid.errors() {
+                    // Failed requirements and bail also stop child decoding messages. Other
+                    // rules, such as collection limits, still collect child errors.
+                    if !errors.errors().contains_key(field)
+                        && !validation
+                            .stopped
+                            .iter()
+                            .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')))
+                    {
+                        for message in messages {
+                            errors.add(field, message);
+                        }
                     }
                 }
             }
-        }
-        if errors.is_empty() {
-            // An unsuccessful decode always contributes at least one error.
-            decoded
-        } else {
-            errors.input = Some(Box::new(crate::validation::old_input(&self.input)));
-            Err(errors)
+            if errors.is_empty() {
+                // An unsuccessful decode always contributes at least one error.
+                decoded.map_err(Into::into)
+            } else {
+                errors.input = Some(Box::new(crate::validation::old_input(input)));
+                Err(errors.into())
+            }
         }
     }
 

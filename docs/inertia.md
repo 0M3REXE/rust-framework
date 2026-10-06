@@ -139,7 +139,7 @@ A prop that may fail is made with `inertia::try_lazy`, whose callback returns a 
 <a name="validation-errors"></a>
 ### Validation Errors
 
-Use [typed validation](validation.md) with `Valid<T>`, or call `request.validate::<T>()?`. Failed validation redirects back with errors, shared through the page's `errors` prop for Inertia's form helpers. Old input is flashed without passwords; Inertia's form helpers retain their client-side input state.
+Use [typed validation](validation.md) with `Valid<T>`, or call `request.validate::<T>().await?`. Failed validation redirects back with errors, shared through the page's `errors` prop for Inertia's form helpers. Old input is flashed without passwords; Inertia's form helpers retain their client-side input state.
 
 For errors discovered in the handler, use Laravel Omega's redirect:
 

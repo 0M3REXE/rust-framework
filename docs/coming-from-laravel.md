@@ -309,7 +309,7 @@ See [HTTP Tests](testing.md).
 | `$request->json()->all()` | `request.json::<T>()?` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
 | `FormRequest` | A `Deserialize` + `Validate` input struct, extracted with `Valid<T>`; authorization stays in handlers or middleware |
-| `$request->validate([...])` | `request.validate::<T>()?` |
+| `$request->validate([...])` | `request.validate::<T>().await?` |
 | `redirect()->back()->withErrors(..)` | `Redirect::back().with_errors(errors)` |
 | `old('name')` | `request.old("name")`, or `old('name', default)` in a template |
 | `@error('name')` | `{% if errors.name %}{{ errors.name[0] }}{% endif %}` |
@@ -448,7 +448,9 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
 | `max` measures strings, numbers, arrays and files | `max_length` measures string characters; `min_items` and `max_items` count collection entries |
-| Form validation redirects; htmx flows need application handling | htmx failures stay `422`; catch `request.validate()` errors to render the form fragment |
+| Custom rules execute synchronously | Custom rules use `async fn validate`, can await services, and separate invalid input from operational errors |
+| `bail` stops rules on an attribute | `bail` stops that field; a failed parent also skips typed child validation and decoding messages |
+| Form validation redirects; htmx flows need application handling | htmx failures stay `422`; catch `request.validate().await` errors to render the form fragment |
 | Nested wildcard paths such as `items.*.name` | Bare `#[validate]` on a typed list uses the item type's rules; `each(...)` applies rules to scalar entries. Typed lists require numeric keys |
 | Nested object rules use dotted paths | Bare `#[validate]` runs the child type's rules; object and list traversal build child rules lazily. Explicit `nested` and `each` remain supported |
 | `validated()` selects fields from the rule set | `Valid<T>` returns the struct's declared fields; serde ignores extra keys by default. Maps and `serde_json::Value` keep their contents |

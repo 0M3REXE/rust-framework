@@ -7,6 +7,8 @@
 - [Conditional Rules](#conditional-rules)
 - [Custom Messages and Labels](#custom-messages-and-labels)
 - [Custom Rules](#custom-rules)
+- [Asynchronous Checks](#async-rules)
+- [Stopping on a Field's First Failure](#bail)
 - [Nested Objects](#nested-objects)
 - [Validating Lists](#validating-lists)
 - [Errors and Old Input](#errors-and-old-input)
@@ -71,24 +73,29 @@ Routes without a session receive `422` instead of a form redirect. Use explicit 
 <a name="validating-in-a-handler"></a>
 ## Validating in a Handler
 
-Call `request.validate::<T>()` when the handler needs to catch validation errors. Using `?` gives the same responses as `Valid<T>`:
+Call `request.validate::<T>().await` when the handler needs to catch validation errors. Using `?` gives the same responses as `Valid<T>`:
 
 ```rust
-let user: NewUser = request.validate()?;
+let user: NewUser = request.validate().await?;
 ```
 
 For htmx, catch the errors and return the form's view or fragment with `422`:
 
 ```rust
-match request.validate::<NewUser>() {
+use laravel::validation::InvalidInput;
+
+match request.validate::<NewUser>().await {
     Ok(user) => {
         // Store the user...
     }
-    Err(errors) => {
+    Err(error) => {
+        let Some(errors) = error.downcast_ref::<InvalidInput>() else {
+            return Err(error);
+        };
         return Ok(Response::new((
             StatusCode::UNPROCESSABLE_ENTITY,
             view("users.create", data! { name => request.string("name") })
-                .with_errors(&errors)
+                .with_errors(errors)
                 .fragment("form"),
         )));
     }
@@ -112,7 +119,7 @@ impl Validate for NewUser {
 }
 ```
 
-Use this implementation instead of deriving `Validate`. Field paths use dot notation, such as `address.city` and `items.0.name`. `Rules::validate(input)` checks a normalized JSON object directly and returns `InvalidInput`; it does not decode a type or capture input for an automatic form redirect.
+Use this implementation instead of deriving `Validate`. Field paths use dot notation, such as `address.city` and `items.0.name`. `Rules::validate(input).await` checks a normalized JSON object directly. Its `anyhow::Error` contains `InvalidInput` for field failures or the original operational error; it does not decode a type or capture input for an automatic form redirect.
 
 <a name="rules"></a>
 ## Rules
@@ -121,6 +128,7 @@ The built-in rules are:
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
+| `bail` | `Rule::Bail` | Stop this field after its first rule failure; other fields continue. |
 | `required` | `Rule::Required` | Present and nonempty: missing, null, blank strings and empty collections fail; `0` and `false` pass |
 | `string` | `Rule::String` | A string, without converting numbers or booleans to text |
 | `max_length = 100` | `Rule::MaxLength(100)` | A string of at most 100 Unicode scalar values |
@@ -240,7 +248,7 @@ Sparse lists retain their original keys. In `orders.7.tags.2`, `:index` is `7` a
 
 You can also customize inferred type errors. For example, `messages(string = "Send text.")` works without an explicit `string` rule. Integer, number, boolean, character and collection decoding use `integer`, `numeric`, `boolean`, `character` and `array`; integer bounds use `between`, and overflow when converting a finite number to `f32` uses `finite`. Decoder errors for missing or nonnullable null input use `required`. Explicit rule errors take precedence over decoding errors for the same field. Rejected enum choices use `selected`, other deserialization failures use `invalid`, and unknown fields rejected by serde use `prohibited`.
 
-The derive checks message names and rejects duplicate labels or message keys within a scope. Settings apply to `Valid<T>` and `request.validate::<T>()`; `request.parse::<T>()` uses the default decoding messages.
+The derive checks message names and rejects duplicate labels or message keys within a scope. Settings apply to `Valid<T>` and `request.validate::<T>().await`; `request.parse::<T>()` uses the default decoding messages.
 
 For manually declared rules, use the corresponding builders:
 
@@ -264,16 +272,16 @@ Manual message names are strings and must match a built-in rule or decoding name
 Applications and packages can implement `ValidationRule` and pass the rule directly to `#[validate(...)]`:
 
 ```rust
-use laravel::validation::{Field, Validate, ValidationRule};
+use laravel::validation::{Field, RuleError, Validate, ValidationRule};
 use serde::Deserialize;
 
 struct Slug;
 
 impl ValidationRule for Slug {
-    fn validate(&self, field: &Field<'_>) -> Result<(), String> {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(|value| value.as_str()) {
             Some(value) if value.chars().all(|c| c.is_ascii_lowercase() || c == '-') => Ok(()),
-            _ => Err(format!("The {} field must be a slug.", field.name)),
+            _ => Err(RuleError::invalid(format!("The {} field must be a slug.", field.label()))),
         }
     }
 }
@@ -287,9 +295,54 @@ struct NewArticle {
 
 A custom rule is a Rust expression: a unit struct such as `Slug`, a package path such as `my_package::Slug`, or a configured value such as `my_package::Slug::new().max_length(50)`. There is no registration step or `custom =` prefix. Manual builders wrap a rule with `Rule::custom(Slug)`.
 
-`Field` provides `name`, the full submitted path; `value`, the submitted value or `None` if absent; `input`, the complete normalized input; and `scope`, the current object's path. Use `field.get("other")` to look up another field within that object. In a typed list, `name` might be `items.7.slug`; `input` still contains the full request. Rules return `Ok(())` or `Err(message)`, which adds a message for that field. Custom rules must implement `Send + Sync` and own their configuration.
+`Field` provides `name`, the full submitted path; `value`, the submitted value or `None` if absent; `input`, the complete normalized input; and `scope`, the current object's path. Use `field.get("other")` to look up another field within that object. In a typed list, `name` might be `items.7.slug`; `input` still contains the full request. Rules return `Ok(())` or `Err(RuleError::invalid(message))`, which adds a literal message for that field. Custom rules must implement `Send + Sync`, own their configuration, and return a `Send` future. Write `async fn validate` even for rules that return immediately.
 
-Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in required rules stop later rules. Rules run synchronously; perform asynchronous checks in the handler after typed validation.
+Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in required rules stop later rules. Rules are awaited sequentially in declaration order, including inside nested objects and typed lists. They run within the request's application context, so they can resolve services with `laravel::resolve::<Service>()`. Dropping validation drops the current rule future; validation does not spawn background tasks.
+
+<a name="async-rules"></a>
+## Asynchronous Checks
+
+Custom rules can await database or external-service checks. For example, an application-owned `Users` service can expose an async `email_exists` method:
+
+```rust
+use laravel::validation::{Field, RuleError, ValidationRule};
+
+struct UniqueEmail;
+
+impl ValidationRule for UniqueEmail {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        let Some(email) = field.value.and_then(|value| value.as_str()) else {
+            return Ok(()); // The inferred string rule handles invalid types.
+        };
+        if laravel::resolve::<Users>().email_exists(email).await? {
+            return Err(RuleError::invalid(format!("The {} has already been taken.", field.label())));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct NewUser {
+    #[validate(bail, required, max_length = 255, UniqueEmail)]
+    email: String,
+}
+```
+
+Register the service through your application's providers or `with_services`. This example is an application rule; built-in `unique` and `exists` rules are not available yet.
+
+Use `RuleError::invalid` only when the input fails the rule. `?` converts service and I/O errors into `RuleError::Failed`; these abort validation immediately and reach the normal exception handler, even if earlier fields already failed validation. A database outage therefore becomes a reported server error rather than an “email taken” message. `request.validate::<T>().await` returns `laravel::Result<T>`; catch its `InvalidInput` with `downcast_ref`, and propagate other errors as shown in the htmx example above.
+
+<a name="bail"></a>
+## Stopping on a Field's First Failure
+
+Use `bail` to stop later rules on a field after its first failure. It applies regardless of its position in the rule list. Other fields continue validating. Put inexpensive rules before service checks so malformed input avoids unnecessary lookups:
+
+```rust
+#[validate(bail, required, max_length = 255, UniqueEmail)]
+email: String,
+```
+
+Inside `each(...)`, `bail` applies independently to each submitted entry. On a nested object or collection, a failing parent rule with `bail` also skips child validation and child decoding messages. Without `bail`, collection limits continue collecting child errors. Failed built-in required rules already stop their field and children without `bail`. Stopping the whole validator on the first field failure is not available yet.
 
 <a name="nested-objects"></a>
 ## Nested Objects

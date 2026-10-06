@@ -134,6 +134,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 }
 
 enum Entry {
+    Bail,
     Required,
     String,
     MaxLength(usize),
@@ -156,9 +157,10 @@ impl syn::parse::Parse for Entry {
         if let Ok(ident) = lookahead.parse::<syn::Ident>() {
             let bare = lookahead.is_empty() || lookahead.peek(Token![,]);
             match ident.to_string().as_str() {
-                "required" | "string" | "distinct" | "confirmed" | "nested" if bare => {
+                "bail" | "required" | "string" | "distinct" | "confirmed" | "nested" if bare => {
                     let _: syn::Ident = input.parse()?;
                     return Ok(match ident.to_string().as_str() {
+                        "bail" => Self::Bail,
                         "required" => Self::Required,
                         "string" => Self::String,
                         "distinct" => Self::Distinct,
@@ -282,6 +284,7 @@ impl syn::parse::Parse for MessageEntry {
 #[derive(Default)]
 struct ParsedRules {
     rules: Vec<TokenStream>,
+    bail: bool,
     required: bool,
     required_position: usize,
     string: bool,
@@ -317,6 +320,10 @@ impl ParsedRules {
     fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) -> syn::Result<()> {
         for entry in entries {
             match entry {
+                Entry::Bail => {
+                    unique(&mut self.bail, "bail")?;
+                    self.rules.push(quote!(::laravel::validation::Rule::Bail));
+                }
                 Entry::Required => {
                     unique(&mut self.required, "required")?;
                     self.required_position = self.rules.len() + 1;
@@ -569,6 +576,9 @@ mod tests {
     #[test]
     fn rejects_rules_it_cannot_apply_reliably() {
         for input in [
+            quote!(struct Input { #[validate(bail, bail)] name: String }),
+            quote!(struct Input { #[validate(each(bail, bail))] names: Vec<String> }),
+            quote!(struct Input { #[validate(messages(bail = "No."))] name: String }),
             quote!(
                 struct Input {
                     #[validate(label = "a", label = "b")]

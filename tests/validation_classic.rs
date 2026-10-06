@@ -152,17 +152,22 @@ async fn distinct_in_typed_list_items_stays_within_each_items_collection() {
     );
 }
 
-#[test]
-fn distinct_values_are_scoped_to_each_declared_collection_and_can_be_revalidated() {
+#[tokio::test]
+async fn distinct_values_are_scoped_to_each_declared_collection_and_can_be_revalidated() {
     let rules = Rules::new()
         .field("first", [Rule::Distinct])
         .field("second", [Rule::Distinct]);
     rules
         .validate(json!({"first":["a","b"], "second":["a","b"]}).as_object().unwrap())
+        .await
         .unwrap();
     let errors = rules
         .validate(json!({"first":["a","a"], "second":["a","b"]}).as_object().unwrap())
-        .unwrap_err();
+        .await
+        .unwrap_err()
+        .downcast_ref::<laravel::validation::InvalidInput>()
+        .unwrap()
+        .clone();
     assert_eq!(
         serde_json::to_value(errors).unwrap(),
         json!({
@@ -171,5 +176,6 @@ fn distinct_values_are_scoped_to_each_declared_collection_and_can_be_revalidated
     );
     rules
         .validate(json!({"first":["a","b"], "second":["a","b"]}).as_object().unwrap())
+        .await
         .unwrap();
 }

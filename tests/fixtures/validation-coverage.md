@@ -8,7 +8,7 @@ its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
 The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
-There are 149 generated cases across the five fixture files. The audit added
+There are 166 generated cases across the six fixture files. The audit added
 59 cases, plus application regressions for key handling, collection scope and
 typed output, and the missing error-summary boundaries.
 
@@ -21,6 +21,7 @@ typed output, and the missing error-summary boundaries.
 | `ValidationValidatorTest`: dotted keys, slash vulnerability, asterisks as input keys, empty keys | `tests/validation_classic.rs`: dotted keys cannot supply nested values; typed lists reject nonnumeric keys at the parent, including dots, asterisks, slashes and empty strings |
 | `ValidationValidatorTest`: distinct, revalidation, validated data selection; `ValidationForEachTest`: segmented distinct rules | Strict distinct fixtures, independent collection/revalidation tests, and typed struct output tests; object equality and per-list scoping are also covered in `tests/validation_composition.rs` |
 | `ValidationValidatorTest`: custom inline messages, attribute names, referenced attribute names, index and position replacement | `validation-messages.json` and `tests/validation_messages.rs`: 20 Classic cases, plus decoding metadata, aliases, independent collection/entry scopes, sparse form keys, custom-rule labels and literal parameters |
+| `ValidationValidatorTest::testFailingOnce` and `Validator::shouldStopValidating` | `validation-bail.json`: 17 Classic cases for rule position, field isolation, required/nullable behavior and sparse entries; `tests/validation_async.rs` covers await order, request context, service failures, cancellation and typed child stopping |
 | `ValidationExceptionTest`: zero/one/two/three-message summaries; integration `RequestValidationTest`: success/failure | `src/validation/invalid_input.rs` summary tests and existing application validation tests for API, browser, htmx and Inertia responses |
 
 The audit also inspected the fluent string/array and required-if/prohibited-if
@@ -35,8 +36,8 @@ macro tests cover invalid declarations and unsupported serde transformations.
   `Option<T>` supplies nullable behavior. Defaults never replace submitted
   values before rules run.
 - `nested` and `each` explicitly traverse typed children. A failed built-in
-  requirement stops that field and its descendants. A malformed object or list
-  reports at its parent. Classic expands independent wildcard paths instead.
+  requirement or any failing rule with `bail` stops that field and its
+  descendants. A malformed object or list reports at its parent. Classic expands independent wildcard paths instead.
 - Dots identify nested paths. The derive rejects literal dots in serde field
   names. Lists require numeric keys; associative map-entry traversal and
   escaped literal-dot paths are not provided.
@@ -56,7 +57,7 @@ macro tests cover invalid declarations and unsupported serde transformations.
 
 This audit does not claim coverage of Classic's entire validator. Multiple
 comparison values for `required_if`/`prohibited_if`, custom confirmation names,
-`bail`/global fail-fast, dynamic `sometimes`, conditional exclusion, array key
+global fail-fast, dynamic `sometimes`, conditional exclusion, array key
 allowlists, associative traversal, database/file rules and the rest of the rule
 catalog remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
@@ -69,7 +70,7 @@ Run each validation PHP generator with the skeleton's Composer dependencies
 installed, then run:
 
 ```sh
-cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async
 ```
 
 The generators retain readable input cases and let Classic supply the expected
