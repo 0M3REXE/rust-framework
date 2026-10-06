@@ -23,7 +23,7 @@
 
 [Inertia](https://inertiajs.com) lets you build a modern single-page application with React, Vue or Svelte, while keeping the routing, controllers and data loading of a classic server-side application. There's no API to build: your handlers render page components, with the data they need as props.
 
-Laravel Omega's Inertia support is first-party and on by default, and the [application skeleton](installation.md) is set up with React, TypeScript, Tailwind and Vite, so you can start building pages right away.
+Laravel Omega's Inertia support is first-party and on by default, and the [application skeleton](installation.md) is set up with React, TypeScript, Tailwind and Vite Plus, so you can start building pages right away.
 
 <a name="the-inertia-middleware"></a>
 ## The Inertia Middleware
