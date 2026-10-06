@@ -18,10 +18,10 @@
 //! `Vary` header that keeps caches from mixing fragments and pages up, and
 //! turns redirects into `HX-Redirect`, which htmx can see.
 
-mod headers;
+pub(crate) mod headers;
 mod middleware;
 pub(crate) mod oob;
-mod response;
+pub(crate) mod response;
 
 use axum::extract::{FromRequestParts, OptionalFromRequestParts};
 use http::HeaderMap;
@@ -29,9 +29,7 @@ use http::request::Parts;
 
 pub use self::middleware::HandleHtmx;
 pub use self::oob::Oob;
-pub use self::response::{
-    HxLocation, HxPushUrl, HxRedirect, HxRefresh, HxReplaceUrl, HxReselect, HxReswap, HxRetarget, HxTrigger,
-};
+pub use self::response::{Location, location, redirect, refresh};
 use crate::context::Context;
 use crate::html::escape;
 use crate::view::Html;
@@ -109,7 +107,7 @@ impl Htmx {
     /// Whether htmx made the request, and it's neither a boosted link or
     /// form nor a history restore, which want the whole page. It's also true
     /// when htmx loads a whole page some other way, such as an
-    /// [`HxLocation`], so to choose between a fragment and the page, ask
+    /// [`location`], so to choose between a fragment and the page, ask
     /// [`is_targeting`](Self::is_targeting) instead.
     pub fn is_partial(&self) -> bool {
         varies(vary::REQUEST | vary::BOOSTED | vary::HISTORY_RESTORE);

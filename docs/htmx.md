@@ -68,7 +68,7 @@ Bundled, htmx isn't a global, so if your own scripts call `htmx`, import it as `
 <a name="keeping-the-head-up-to-date"></a>
 ### Keeping the Head Up to Date
 
-When htmx loads a page without a full page load, it swaps in the new page's `<body>`, and from its `<head>`, only the `<title>`. A page with scripts, styles or `<meta>` tags of its own, such as a post's description, would otherwise keep the previous page's. The head-support extension merges the new page's `<head>` into the current one: what both have stays as it is, what's new is added, and what the new page doesn't have is removed. `hx-head="merge"` asks for that merge whatever loaded the page, including an [`HxLocation`](#redirects), whose `<head>` the extension would otherwise add to the current one.
+When htmx loads a page without a full page load, it swaps in the new page's `<body>`, and from its `<head>`, only the `<title>`. A page with scripts, styles or `<meta>` tags of its own, such as a post's description, would otherwise keep the previous page's. The head-support extension merges the new page's `<head>` into the current one: what both have stays as it is, what's new is added, and what the new page doesn't have is removed. `hx-head="merge"` asks for that merge whatever loaded the page, including an [`htmx::location`](#redirects), whose `<head>` the extension would otherwise add to the current one.
 
 Pages can then add to the `<head>` from a block, as with a full page load:
 
@@ -98,7 +98,7 @@ pub async fn search(htmx: Htmx) -> View {
 | Method | |
 | --- | --- |
 | `is_request()` | Whether htmx made the request (`HX-Request`). |
-| `is_partial()` | Whether htmx made it, and it's neither a boosted link or form nor a history restore. It's also true when htmx loads a whole page some other way, such as an [`HxLocation`](#redirects), so to choose between a fragment and the page, ask `is_targeting(..)` instead. |
+| `is_partial()` | Whether htmx made it, and it's neither a boosted link or form nor a history restore. It's also true when htmx loads a whole page some other way, such as an [`htmx::location`](#redirects), so to choose between a fragment and the page, ask `is_targeting(..)` instead. |
 | `is_boosted()` | Whether a boosted link or form made it (`HX-Boosted`). |
 | `is_history_restore()` | Whether htmx is restoring a page missing from its history cache. |
 | `is_targeting(id)` | Whether the response will be swapped into the element with this `id` (`HX-Target`). Usually the question you're asking. A leading `#` is ignored. |
@@ -140,7 +140,7 @@ pub async fn index(htmx: Htmx, users: Inject<Users>, request: Request) -> View {
 }
 ```
 
-The search box's requests are swapped into `#results`, so they get the `results` block. Everything else gets the whole page: a visit, a boosted link, a history restore, or an [`HxLocation`](#redirects) to the page, none of which are swapped into `#results`. The element you swap into needs an `id` for htmx to report it, so give it one, as the `<ul id="results">` above has. A page with several parts checks each, rendering the block for whichever is targeted.
+The search box's requests are swapped into `#results`, so they get the `results` block. Everything else gets the whole page: a visit, a boosted link, a history restore, or an [`htmx::location`](#redirects) to the page, none of which are swapped into `#results`. The element you swap into needs an `id` for htmx to report it, so give it one, as the `<ul id="results">` above has. A page with several parts checks each, rendering the block for whichever is targeted.
 
 A view may also render one block unconditionally, with `fragment("results")`, such as for a route that only ever answers htmx.
 
@@ -158,55 +158,62 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 Boosted links and forms, and history restores, follow redirects themselves, since they swap whole pages.
 
-To navigate like a boosted link instead, without a full page load, respond with `HxLocation`:
+To navigate like a boosted link instead, without a full page load, respond with `htmx::location`. It takes htmx's options for the swap, flash data with `with`, as a redirect does, and headers like any response:
 
 ```rust
-use laravel::htmx::HxLocation;
+use laravel::htmx;
 
-(HxLocation::to("/tasks").target("#main"), "")
+pub async fn store(request: Request) -> laravel::Result<htmx::Location> {
+    // ...
+    Ok(htmx::location("/tasks").target("#main").with("status", "Task created!"))
+}
 ```
+
+A boosted page loaded this way is the whole page, so [keep the head up to date](#keeping-the-head-up-to-date), and choose [fragments](#fragments) by target, which it doesn't have.
 
 <a name="response-headers"></a>
 ## Response Headers
 
-htmx's response headers steer what it does with a response. Each is a value that goes with any response, in a tuple:
+htmx's response headers steer what it does with a response. Every response has a method for each, alongside its own methods, in any order:
 
 ```rust
-use laravel::htmx::{HxRetarget, HxReswap};
-
-(HxRetarget::to("#errors"), HxReswap::to("outerHTML"), view("tasks.errors", data! { errors }))
+view("tasks.errors", data! { errors })
+    .with_hx_retarget("#errors")
+    .with_hx_reswap("outerHTML")
 ```
 
-| Value | Header | |
+| Method | Header | |
 | --- | --- | --- |
-| `HxRedirect::to(url)` | `HX-Redirect` | Navigates to the URL, with a full page load. |
-| `HxLocation::to(path)` | `HX-Location` | Navigates like a boosted link, without one. Takes a `target`, `swap`, `select` and `values`. |
-| `HxRefresh` | `HX-Refresh` | Reloads the page. |
-| `HxPushUrl::to(url)`, `HxPushUrl::prevent()` | `HX-Push-Url` | Pushes a URL onto the history, or doesn't. |
-| `HxReplaceUrl::to(url)`, `HxReplaceUrl::prevent()` | `HX-Replace-Url` | Replaces the browser's URL, or doesn't. |
-| `HxRetarget::to(selector)` | `HX-Retarget` | Swaps into another element. |
-| `HxReswap::to(swap)` | `HX-Reswap` | Swaps another way, such as `outerHTML` or `none`. |
-| `HxReselect::to(selector)` | `HX-Reselect` | Swaps in another part of the response. |
-| `HxTrigger::event(name)` | `HX-Trigger` | Triggers events in the browser. |
+| `with_hx_trigger(event)` | `HX-Trigger` | Triggers an event in the browser, as [below](#triggering-events). |
+| `with_hx_retarget(selector)` | `HX-Retarget` | Swaps into another element. |
+| `with_hx_reswap(swap)` | `HX-Reswap` | Swaps another way, such as `outerHTML` or `none`. |
+| `with_hx_reselect(selector)` | `HX-Reselect` | Swaps in another part of the response. |
+| `with_hx_push_url(url)` | `HX-Push-Url` | Pushes a URL onto the history, or, with `"false"`, doesn't. |
+| `with_hx_replace_url(url)` | `HX-Replace-Url` | Replaces the browser's URL, or, with `"false"`, doesn't. |
+| `with_hx_location(path)` | `HX-Location` | Navigates like a boosted link, without one. |
+| `with_hx_redirect(url)` | `HX-Redirect` | Navigates to the URL, with a full page load. |
+| `with_hx_refresh()` | `HX-Refresh` | Reloads the page. |
+
+Responses that only steer htmx have constructors of their own, with empty bodies: [`htmx::location(path)`](#redirects), `htmx::redirect(url)` and `htmx::refresh()`. Responses that aren't Laravel Omega's, such as `Json` or a string, get the same methods from `ResponseExt`, in `laravel::prelude`.
+
+htmx reads headers as Latin-1, so Laravel Omega escapes what it sends beyond ASCII, and values such as `"Tâche ajoutée"` arrive intact. A value that still can't be sent, such as a selector with a line break, fails the response, as view data that can't be serialized does.
 
 <a name="triggering-events"></a>
 ### Triggering Events
 
-`HxTrigger` triggers one or more events in the browser, with details any `Serialize` value can carry, which an `hx-trigger` or a script can listen for:
+`with_hx_trigger` triggers an event in the browser, which an `hx-trigger` or a script can listen for, and `with_hx_trigger_detail` one with a detail, any `Serialize` value, that a script reads from `event.detail`. Events add up:
 
 ```rust
-use laravel::htmx::HxTrigger;
-
-(HxTrigger::event("task-created").and_with("toast", "Task created!"), view("tasks.row", data! { task }))
+view("tasks.row", data! { task })
+    .with_hx_trigger("task-created")
+    .with_hx_trigger_detail("toast", "Task created!")
 ```
 
 ```html
 <div hx-get="/tasks/count" hx-trigger="task-created from:body"></div>
 ```
 
-By default, the events are triggered as the response arrives. `after_swap()` and `after_settle()` trigger them after the swap, or after it settles.
-
-htmx reads headers as Latin-1, so Laravel Omega escapes what it sends beyond ASCII, and details such as `"Tâche ajoutée"` arrive intact. A detail that can't be serialized fails the response, as view data does.
+They're triggered as the response arrives. `with_hx_trigger_after_swap` and `with_hx_trigger_after_settle` trigger one after the swap, or after it settles. A detail that can't be serialized fails the response.
 
 <a name="out-of-band-swaps"></a>
 ## Out-of-Band Swaps

@@ -8,8 +8,9 @@ use axum::response::IntoResponse;
 use http::HeaderMap;
 use serde::Serialize;
 
-use super::response_headers::header_methods;
+use super::response_headers::{HeaderTarget, header_methods};
 use super::status::IntoStatusCode;
+use crate::error::Error;
 use crate::session::Flash;
 
 /// An HTTP response, like PHP Laravel's `Response`: anything a handler
@@ -49,10 +50,6 @@ impl Response {
 
     header_methods!();
 
-    fn header_map(&mut self) -> &mut HeaderMap {
-        self.0.headers_mut()
-    }
-
     /// Respond with another status, such as `201` or `StatusCode::CREATED`.
     ///
     /// # Panics
@@ -81,6 +78,18 @@ impl Response {
             Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
         }
         self
+    }
+}
+
+impl HeaderTarget for Response {
+    fn header_map(&mut self) -> &mut HeaderMap {
+        self.0.headers_mut()
+    }
+
+    // A response is built as it goes, so a header that can't be sent makes
+    // it the error at once.
+    fn fail(&mut self, failure: String) {
+        self.0 = Error::msg(500, failure).into_response();
     }
 }
 

@@ -1,12 +1,13 @@
 //! Server-sent events: a response that pushes events to the browser over one
 //! long-lived connection, for its `EventSource` API or htmx's SSE extension.
 
+use crate::http::response_headers::PendingHeaders;
 use std::convert::Infallible;
 use std::time::Duration;
 
 use axum::response::sse::{self, KeepAlive, Sse};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
-use http::{HeaderMap, HeaderValue};
+use http::HeaderValue;
 
 use crate::context::Context;
 use crate::error::Error;
@@ -56,15 +57,11 @@ pub struct EventStream {
     events: BoxStream<'static, Event>,
     keep_alive: Duration,
     end: Option<Event>,
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl EventStream {
     super::response_headers::header_methods!();
-
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
 
     /// Send the stream's events: [`Event`]s, or data for `update` events.
     pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
@@ -75,7 +72,7 @@ impl EventStream {
             events: events.map(Into::into).boxed(),
             keep_alive: Duration::from_secs(15),
             end: Some(Event::from("</stream>")),
-            headers: HeaderMap::new(),
+            headers: PendingHeaders::default(),
         }
     }
 
@@ -129,8 +126,7 @@ impl IntoResponse for EventStream {
         response
             .headers_mut()
             .insert("x-accel-buffering", HeaderValue::from_static("no"));
-        super::response_headers::apply(response.headers_mut(), &self.headers);
-        response
+        self.headers.finish(response)
     }
 }
 
@@ -318,3 +314,5 @@ mod tests {
         assert_eq!(response.text(), "event: first\ndata: 1\n\n");
     }
 }
+
+crate::http::response_headers::pending_headers!(EventStream);

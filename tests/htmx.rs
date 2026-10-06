@@ -5,7 +5,8 @@
 
 use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::htmx::{Htmx, HxLocation, HxPushUrl, HxRefresh, HxReswap, HxRetarget, HxTrigger};
+use laravel::htmx::{self, Htmx};
+use laravel::http::ResponseExt;
 use laravel::http::{InvalidInput, StatusCode};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
@@ -87,32 +88,55 @@ fn app(debug: bool) -> WithDir {
                 route.get("/saved-to-route", || async { Redirect::route(index, ()) });
                 route.get("/head", || async { view("head", ()) });
                 route.get("/headers", || async {
-                    (
-                        HxTrigger::event("saved").and_with("toast", "Saved!"),
-                        HxRetarget::to("#main"),
-                        HxReswap::to("outerHTML"),
-                        HxPushUrl::prevent(),
-                        "ok",
-                    )
+                    "ok".with_hx_trigger("saved")
+                        .with_hx_trigger_detail("toast", "Saved!")
+                        .with_hx_retarget("#main")
+                        .with_hx_reswap("outerHTML")
+                        .with_hx_push_url("false")
                 });
-                route.get("/location", || async { (HxLocation::to("/tasks"), "") });
+                route.get("/location", || async { htmx::location("/tasks") });
                 route.get("/location-options", || async {
-                    (HxLocation::to("/tasks").target("#main").swap("outerHTML"), "")
+                    htmx::location("/tasks").target("#main").swap("outerHTML")
                 });
                 route.get("/refresh", || async {
-                    (HxRefresh, HxTrigger::event("done").after_settle(), "")
+                    htmx::refresh().with_hx_trigger_after_settle("done")
                 });
                 route.get("/accents", || async {
-                    (
-                        HxTrigger::with("toast", "Tâche ajoutée — 🚀"),
-                        HxPushUrl::to("/tâches"),
-                        "",
-                    )
+                    "".with_hx_trigger_detail("toast", "Tâche ajoutée — 🚀")
+                        .with_hx_push_url("/tâches")
                 });
+                route.get("/saved-and-told", || async {
+                    Redirect::to("/tasks").with_hx_trigger("saved").with("status", "Saved!")
+                });
+                route.get("/retargeted", || async {
+                    view("tasks", data! { tasks => tasks() })
+                        .with_hx_retarget("#main")
+                        .fragment("list")
+                });
+                route.get("/located", || async {
+                    htmx::location("/tasks")
+                        .with_hx_trigger("saved")
+                        .with("status", "Saved!")
+                        .select("#list")
+                        .with_header("x-saved", "1")
+                });
+                route.get("/located-badly", || async {
+                    let values = std::collections::HashMap::from([((1, 2), "not JSON")]);
+                    htmx::location("/tasks").values(values)
+                });
+                route.get("/redirected", || async { htmx::redirect("/tasks") });
+                route.get("/events", || async {
+                    "".with_hx_trigger("a")
+                        .with_hx_trigger("b")
+                        .with_hx_trigger_after_swap("c")
+                        .with_hx_trigger_detail("toast", "Done")
+                        .with_hx_trigger("d")
+                });
+                route.get("/bad-selector", || async { "".with_hx_retarget("#a\nb") });
                 route.get("/accented-redirect", || async { Redirect::to("/tâches") });
                 route.get("/unserializable", || async {
                     let detail = std::collections::HashMap::from([((1, 2), "a map with keys JSON can't have")]);
-                    (HxTrigger::with("toast", detail), "")
+                    "".with_hx_trigger_detail("toast", detail)
                 });
                 route.get("/selectors", || async {
                     view("tasks", data! { tasks => tasks() })
@@ -364,4 +388,59 @@ async fn htmx_is_configured_to_swap_invalid_forms_and_show_error_pages() {
         "{production}"
     );
     assert_eq!(debug, production);
+}
+
+#[tokio::test]
+async fn htmx_headers_chain_with_a_responses_own_methods_in_any_order() {
+    let app = app(false);
+
+    app.get("/saved-and-told")
+        .htmx()
+        .await
+        .assert_hx_redirect("/tasks")
+        .assert_hx_trigger("saved")
+        .assert_session_has("status", "Saved!");
+    app.get("/retargeted")
+        .htmx()
+        .await
+        .assert_fragment_is("list")
+        .assert_header("hx-retarget", "#main");
+}
+
+#[tokio::test]
+async fn locations_steer_htmx_with_flash_data_and_headers() {
+    let app = app(false);
+
+    app.get("/located")
+        .htmx()
+        .await
+        .assert_ok()
+        .assert_header("hx-location", r##"{"select":"#list","path":"/tasks"}"##)
+        .assert_hx_location("/tasks")
+        .assert_hx_trigger("saved")
+        .assert_header("x-saved", "1")
+        .assert_session_has("status", "Saved!");
+    app.get("/located-badly")
+        .await
+        .assert_status(500)
+        .assert_header_missing("hx-location");
+    app.get("/redirected").await.assert_ok().assert_hx_redirect("/tasks");
+}
+
+#[tokio::test]
+async fn trigger_events_add_up_by_timing() {
+    let response = app(false).get("/events").await;
+
+    response
+        .assert_header("hx-trigger", r#"{"a":null,"b":null,"toast":"Done","d":null}"#)
+        .assert_header("hx-trigger-after-swap", "c");
+}
+
+#[tokio::test]
+async fn header_values_htmx_cant_take_fail_the_response() {
+    app(false)
+        .get("/bad-selector")
+        .await
+        .assert_status(500)
+        .assert_header_missing("hx-retarget");
 }

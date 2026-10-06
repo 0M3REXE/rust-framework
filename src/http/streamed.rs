@@ -1,11 +1,12 @@
 //! Streaming text and JSON responses.
 
+use crate::http::response_headers::PendingHeaders;
 use std::fmt;
 
 use axum::body::{Body, Bytes};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt, stream};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderValue, header};
 use serde::Serialize;
 use tokio::sync::mpsc;
 use tracing::Instrument;
@@ -38,15 +39,11 @@ use crate::error::{Error, Result};
 pub struct Streamed {
     body: Body,
     content_type: &'static str,
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl Streamed {
     super::response_headers::header_methods!();
-
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
 
     /// Send a stream's chunks as they come.
     pub fn new<S>(chunks: S) -> Self
@@ -110,7 +107,7 @@ impl Streamed {
         Self {
             body,
             content_type: "text/plain; charset=utf-8",
-            headers: HeaderMap::new(),
+            headers: PendingHeaders::default(),
         }
     }
 }
@@ -123,8 +120,7 @@ impl IntoResponse for Streamed {
         // Proxies such as nginx buffer responses by default, which would
         // hold the chunks back.
         headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
-        super::response_headers::apply(headers, &self.headers);
-        response
+        self.headers.finish(response)
     }
 }
 
@@ -186,15 +182,11 @@ struct StreamFailed;
 pub struct JsonStream {
     items: stream::BoxStream<'static, std::result::Result<Bytes, StreamFailed>>,
     key: Option<String>,
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl JsonStream {
     super::response_headers::header_methods!();
-
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
 
     /// Send the items as a JSON array.
     pub fn new<S>(items: S) -> Self
@@ -227,7 +219,7 @@ impl JsonStream {
         Self {
             items,
             key: None,
-            headers: HeaderMap::new(),
+            headers: PendingHeaders::default(),
         }
     }
 
@@ -257,8 +249,7 @@ impl IntoResponse for JsonStream {
         response
             .headers_mut()
             .insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        super::response_headers::apply(response.headers_mut(), &self.headers);
-        response
+        self.headers.finish(response)
     }
 }
 
@@ -269,3 +260,7 @@ impl fmt::Debug for JsonStream {
             .finish_non_exhaustive()
     }
 }
+
+crate::http::response_headers::pending_headers!(Streamed);
+
+crate::http::response_headers::pending_headers!(JsonStream);

@@ -1,9 +1,10 @@
 //! Downloads of generated content.
 
+use crate::http::response_headers::PendingHeaders;
 use axum::body::{Body, Bytes};
 use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt};
-use http::{HeaderMap, HeaderValue, header};
+use http::{HeaderValue, header};
 
 use super::file::content_disposition;
 
@@ -34,15 +35,11 @@ pub struct Download {
     name: String,
     body: Body,
     content_type: Option<String>,
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl Download {
     super::response_headers::header_methods!();
-
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
 
     /// A download of content the application has: bytes, a string, or any
     /// body, such as `Body::from_stream` of a stream that may fail part way.
@@ -51,7 +48,7 @@ impl Download {
             name: name.into(),
             body: contents.into(),
             content_type: None,
-            headers: HeaderMap::new(),
+            headers: PendingHeaders::default(),
         }
     }
 
@@ -87,8 +84,7 @@ impl IntoResponse for Download {
         if let Ok(value) = HeaderValue::try_from(content_disposition("attachment", &self.name)) {
             headers.insert(header::CONTENT_DISPOSITION, value);
         }
-        super::response_headers::apply(headers, &self.headers);
-        response
+        self.headers.finish(response)
     }
 }
 
@@ -100,3 +96,5 @@ impl std::fmt::Debug for Download {
             .finish_non_exhaustive()
     }
 }
+
+crate::http::response_headers::pending_headers!(Download);

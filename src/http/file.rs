@@ -1,5 +1,6 @@
 //! File responses and downloads.
 
+use crate::http::response_headers::PendingHeaders;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -41,19 +42,15 @@ pub struct File {
     name: Option<String>,
     content_type: Option<String>,
     delete_after_send: bool,
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl File {
     super::response_headers::header_methods!();
 
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
-
     /// The headers to send with the file, which win over its own.
     pub(crate) fn headers(&self) -> &HeaderMap {
-        &self.headers
+        self.headers.map()
     }
 
     /// A file to show in the browser, such as an image or a PDF.
@@ -64,7 +61,7 @@ impl File {
             name: None,
             content_type: None,
             delete_after_send: false,
-            headers: HeaderMap::new(),
+            headers: PendingHeaders::default(),
         }
     }
 
@@ -208,6 +205,9 @@ pub(crate) struct PendingFile(pub(crate) Arc<File>);
 
 impl IntoResponse for File {
     fn into_response(self) -> Response {
+        if let Some(error) = self.headers.failure() {
+            return error.into_response();
+        }
         let mut response = Response::new(Body::empty());
         response.extensions_mut().insert(PendingFile(Arc::new(self)));
         response
@@ -289,3 +289,5 @@ mod tests {
         assert_eq!(File::new("storage/q3.pdf").disposition(), None);
     }
 }
+
+crate::http::response_headers::pending_headers!(File);

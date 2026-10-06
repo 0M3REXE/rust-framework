@@ -1,356 +1,208 @@
-//! htmx's response headers, as values that go with any response:
-//! `(HxTrigger::event("saved"), view(..))`.
+//! htmx's response headers, as every response's `with_hx_*` methods send
+//! them, and responses that only steer htmx: [`location`], [`redirect`] and
+//! [`refresh`].
 
-use std::sync::Arc;
-
-use axum::response::{IntoResponseParts, ResponseParts};
+use axum::response::IntoResponse;
+use http::HeaderName;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::headers;
-use crate::error::{Error, Result};
+use crate::http::response_headers::{HeaderTarget, PendingHeaders, header_methods, pending_headers};
+use crate::http::{HttpResponse, Response};
 
-/// Sets one header on a response. Names are lowercase, as `HeaderName`
-/// requires of static ones.
-fn set(mut parts: ResponseParts, name: &'static str, value: &str) -> Result<ResponseParts> {
-    let value = headers::value(name, value)?;
-    parts.headers_mut().insert(name, value);
-    Ok(parts)
-}
-
-/// A header's JSON values, keeping the first that couldn't be serialized to
-/// fail the response with, as views do, rather than send the wrong header.
-#[derive(Debug, Clone, Default)]
-struct Values {
-    map: Map<String, Value>,
-    error: Option<Arc<str>>,
-}
-
-impl Values {
-    fn insert(&mut self, header: &str, name: String, value: impl Serialize) {
-        match serde_json::to_value(value) {
-            Ok(value) => {
-                self.map.insert(name, value);
-            }
-            Err(error) => {
-                self.error.get_or_insert_with(|| {
-                    format!("the `{header}` header's `{name}` can't be serialized: {error}").into()
-                });
-            }
-        }
-    }
-
-    /// The values, or the error.
-    fn into_map(self) -> Result<Map<String, Value>> {
-        match self.error {
-            Some(error) => Err(Error::msg(500, error.to_string())),
-            None => Ok(self.map),
-        }
-    }
-}
-
-/// Navigates the browser to a URL with a full page load: `HX-Redirect`.
-///
-/// After an htmx request, the `web` group turns any redirect into this, so
-/// `Redirect::to(..)` works as it does for forms.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxRedirect(String);
-
-impl HxRedirect {
-    /// Navigate to the URL.
-    pub fn to(url: impl Into<String>) -> Self {
-        Self(url.into())
-    }
-}
-
-impl IntoResponseParts for HxRedirect {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-redirect", &headers::url(&self.0))
-    }
-}
-
-/// Navigates like a boosted link, without a full page load:
-/// `HX-Location`. htmx requests the URL, swaps it in, and pushes it onto
-/// the history.
-///
-/// ```
-/// use laravel::htmx::HxLocation;
-///
-/// let location = HxLocation::to("/tasks").target("#main").swap("outerHTML");
-/// ```
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxLocation {
-    path: String,
-    options: Values,
-}
-
-impl HxLocation {
-    /// Load the path.
-    pub fn to(path: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            options: Values::default(),
-        }
-    }
-
-    /// Swap the response into this element, by CSS selector.
-    pub fn target(self, selector: impl Into<String>) -> Self {
-        self.option("target", selector.into())
-    }
-
-    /// Swap the response in this way, such as `outerHTML`.
-    pub fn swap(self, swap: impl Into<String>) -> Self {
-        self.option("swap", swap.into())
-    }
-
-    /// Swap in only this part of the response, by CSS selector.
-    pub fn select(self, selector: impl Into<String>) -> Self {
-        self.option("select", selector.into())
-    }
-
-    /// Send these values with the request.
-    pub fn values(self, values: impl Serialize) -> Self {
-        self.option("values", values)
-    }
-
-    fn option(mut self, name: &str, value: impl Serialize) -> Self {
-        self.options.insert("HX-Location", name.to_owned(), value);
-        self
-    }
-}
-
-impl IntoResponseParts for HxLocation {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        let mut location = self.options.into_map()?;
-        if location.is_empty() {
-            return set(parts, "hx-location", &headers::url(&self.path));
-        }
-
-        location.insert("path".to_owned(), Value::String(self.path));
-        set(parts, "hx-location", &headers::json(&Value::Object(location)))
-    }
-}
-
-/// Reloads the whole page: `HX-Refresh`.
+/// When the browser triggers an event.
 #[derive(Debug, Clone, Copy)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxRefresh;
-
-impl IntoResponseParts for HxRefresh {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-refresh", "true")
-    }
-}
-
-/// Pushes a URL onto the browser's history: `HX-Push-Url`.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxPushUrl(String);
-
-impl HxPushUrl {
-    /// Push the URL.
-    pub fn to(url: impl Into<String>) -> Self {
-        Self(url.into())
-    }
-
-    /// Don't push a URL, even one the element asks for.
-    pub fn prevent() -> Self {
-        Self("false".to_owned())
-    }
-}
-
-impl IntoResponseParts for HxPushUrl {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-push-url", &headers::url(&self.0))
-    }
-}
-
-/// Replaces the browser's URL, without a new history entry:
-/// `HX-Replace-Url`.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxReplaceUrl(String);
-
-impl HxReplaceUrl {
-    /// Replace the URL with this one.
-    pub fn to(url: impl Into<String>) -> Self {
-        Self(url.into())
-    }
-
-    /// Don't replace the URL, even if the element asks to.
-    pub fn prevent() -> Self {
-        Self("false".to_owned())
-    }
-}
-
-impl IntoResponseParts for HxReplaceUrl {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-replace-url", &headers::url(&self.0))
-    }
-}
-
-/// Swaps the response in another way than the element asked for, such as
-/// `outerHTML` or `none`: `HX-Reswap`.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxReswap(String);
-
-impl HxReswap {
-    /// Swap this way, with any of `hx-swap`'s modifiers.
-    pub fn to(swap: impl Into<String>) -> Self {
-        Self(swap.into())
-    }
-}
-
-impl IntoResponseParts for HxReswap {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-reswap", &self.0)
-    }
-}
-
-/// Swaps the response into another element than the one that asked, by
-/// CSS selector: `HX-Retarget`.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxRetarget(String);
-
-impl HxRetarget {
-    /// Swap into this element.
-    pub fn to(selector: impl Into<String>) -> Self {
-        Self(selector.into())
-    }
-}
-
-impl IntoResponseParts for HxRetarget {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-retarget", &self.0)
-    }
-}
-
-/// Swaps in another part of the response than the element asked for, by
-/// CSS selector: `HX-Reselect`.
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxReselect(String);
-
-impl HxReselect {
-    /// Swap in this part.
-    pub fn to(selector: impl Into<String>) -> Self {
-        Self(selector.into())
-    }
-}
-
-impl IntoResponseParts for HxReselect {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        set(parts, "hx-reselect", &self.0)
-    }
-}
-
-/// Triggers events in the browser: `HX-Trigger`, or, after the swap or
-/// settle, `HX-Trigger-After-Swap` or `HX-Trigger-After-Settle`.
-///
-/// ```
-/// use laravel::htmx::HxTrigger;
-///
-/// let trigger = HxTrigger::event("task-saved").and_with("toast", "Saved!").after_settle();
-/// ```
-#[derive(Debug, Clone)]
-#[must_use = "an htmx header does nothing unless it's part of a response"]
-pub struct HxTrigger {
-    events: Values,
-    timing: Timing,
-}
-
-/// When the browser triggers the events.
-#[derive(Debug, Clone, Copy)]
-enum Timing {
+pub(crate) enum Timing {
     Received,
     AfterSwap,
     AfterSettle,
 }
 
-impl HxTrigger {
-    fn new() -> Self {
-        Self {
-            events: Values::default(),
-            timing: Timing::Received,
+impl Timing {
+    fn header(self) -> &'static str {
+        match self {
+            Self::Received => "hx-trigger",
+            Self::AfterSwap => "hx-trigger-after-swap",
+            Self::AfterSettle => "hx-trigger-after-settle",
         }
     }
+}
 
-    /// Trigger an event.
-    pub fn event(name: impl Into<String>) -> Self {
-        Self::new().and(name)
+/// Set a header, or fail the response when the value can't be sent.
+fn set(target: &mut impl HeaderTarget, name: &'static str, value: &str) {
+    match headers::value(name, value) {
+        Ok(value) => {
+            target.header_map().insert(HeaderName::from_static(name), value);
+        }
+        Err(error) => target.fail(error.to_string()),
     }
+}
 
-    /// Trigger an event, with its detail.
-    pub fn with(name: impl Into<String>, detail: impl Serialize) -> Self {
-        Self::new().and_with(name, detail)
+/// A header of text, such as a CSS selector.
+pub(crate) fn text(target: &mut impl HeaderTarget, name: &'static str, value: &str) {
+    set(target, name, value);
+}
+
+/// A header of a URL, percent-encoded beyond ASCII.
+pub(crate) fn url(target: &mut impl HeaderTarget, name: &'static str, url: &str) {
+    set(target, name, &headers::url(url));
+}
+
+/// Add an event to the trigger header for its timing, keeping those it has.
+pub(crate) fn trigger(target: &mut impl HeaderTarget, timing: Timing, name: String, detail: Option<impl Serialize>) {
+    let header = timing.header();
+    let detail = match detail.map(serde_json::to_value).transpose() {
+        Ok(detail) => detail.unwrap_or(Value::Null),
+        Err(error) => {
+            return target.fail(format!("the `{header}` header's `{name}` can't be serialized: {error}"));
+        }
+    };
+
+    let mut events = target
+        .header_map()
+        .get(header)
+        .and_then(|value| value.to_str().ok())
+        .map(events)
+        .unwrap_or_default();
+    events.insert(name, detail);
+
+    // Names alone are a list. Any detail, or a name the list can't carry
+    // intact, needs the JSON form.
+    let listable = events
+        .iter()
+        .all(|(name, detail)| detail.is_null() && name.is_ascii() && !name.contains(','));
+    let value = if listable {
+        events.keys().map(String::as_str).collect::<Vec<_>>().join(", ")
+    } else {
+        headers::json(&Value::Object(events))
+    };
+    set(target, header, &value);
+}
+
+/// The events a trigger header already has, in either of its forms.
+fn events(value: &str) -> Map<String, Value> {
+    if value.starts_with('{') {
+        return serde_json::from_str(value).unwrap_or_default();
     }
+    value
+        .split(", ")
+        .filter(|name| !name.is_empty())
+        .map(|name| (name.to_owned(), Value::Null))
+        .collect()
+}
 
-    /// Trigger another event.
-    pub fn and(mut self, name: impl Into<String>) -> Self {
-        self.events.map.insert(name.into(), Value::Null);
+/// A response that has htmx load a path like a boosted link, without a full
+/// page load: `HX-Location`, with an empty body. Use it where a redirect
+/// would reload the whole page, such as after an `hx-post`:
+///
+/// ```
+/// use laravel::htmx;
+///
+/// async fn store() -> htmx::Location {
+///     htmx::location("/tasks").target("#main").with("status", "Task created!")
+/// }
+/// ```
+///
+/// Like every response, it takes `with_header` and the other `with_hx_*`
+/// methods, and `with` flashes data to the session, as a redirect does.
+pub fn location(path: impl Into<String>) -> Location {
+    Location {
+        path: path.into(),
+        options: Map::new(),
+        flash: Vec::new(),
+        headers: PendingHeaders::default(),
+    }
+}
+
+/// A response that navigates the browser to a URL with a full page load:
+/// `HX-Redirect`, with an empty body. After an htmx request, the `web`
+/// group turns a `Redirect` into this, so it's for responses that need to
+/// be one regardless.
+pub fn redirect(url: impl AsRef<str>) -> Response {
+    Response::new(()).with_hx_redirect(url)
+}
+
+/// A response that reloads the whole page: `HX-Refresh`, with an empty body.
+pub fn refresh() -> Response {
+    Response::new(()).with_hx_refresh()
+}
+
+/// A response of [`location`]: a path for htmx to load, with its options.
+#[derive(Debug, Clone)]
+#[must_use = "a response does nothing unless it's returned"]
+pub struct Location {
+    path: String,
+    options: Map<String, Value>,
+    flash: Vec<(String, Value)>,
+    headers: PendingHeaders,
+}
+
+pending_headers!(Location);
+
+impl Location {
+    header_methods!();
+
+    /// Swap the page into this element, by CSS selector, rather than the
+    /// `<body>`.
+    pub fn target(mut self, selector: impl Into<String>) -> Self {
+        self.options.insert("target".to_owned(), Value::String(selector.into()));
         self
     }
 
-    /// Trigger another event, with its detail.
-    pub fn and_with(mut self, name: impl Into<String>, detail: impl Serialize) -> Self {
-        self.events.insert("HX-Trigger", name.into(), detail);
+    /// Swap the page in this way, such as `outerHTML`.
+    pub fn swap(mut self, swap: impl Into<String>) -> Self {
+        self.options.insert("swap".to_owned(), Value::String(swap.into()));
         self
     }
 
-    /// Trigger the events after the response is swapped in.
-    pub fn after_swap(mut self) -> Self {
-        self.timing = Timing::AfterSwap;
+    /// Swap in only part of the page, by CSS selector.
+    pub fn select(mut self, selector: impl Into<String>) -> Self {
+        self.options.insert("select".to_owned(), Value::String(selector.into()));
         self
     }
 
-    /// Trigger the events after the swapped content settles.
-    pub fn after_settle(mut self) -> Self {
-        self.timing = Timing::AfterSettle;
+    /// Values to send with the request for the page. Values that can't be
+    /// serialized fail the response.
+    pub fn values(mut self, values: impl Serialize) -> Self {
+        match serde_json::to_value(values) {
+            Ok(values) => {
+                self.options.insert("values".to_owned(), values);
+            }
+            Err(error) => self
+                .headers
+                .fail(format!("`HX-Location`'s values can't be serialized: {error}")),
+        }
+        self
+    }
+
+    /// Flash data to the session for the page htmx loads, as
+    /// [`Redirect::with`](crate::Redirect::with) does.
+    pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
+        let key = key.into();
+        match serde_json::to_value(value) {
+            Ok(value) => self.flash.push((key, value)),
+            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
+        }
         self
     }
 }
 
-impl IntoResponseParts for HxTrigger {
-    type Error = Error;
-
-    fn into_response_parts(self, parts: ResponseParts) -> Result<ResponseParts> {
-        let header = match self.timing {
-            Timing::Received => "hx-trigger",
-            Timing::AfterSwap => "hx-trigger-after-swap",
-            Timing::AfterSettle => "hx-trigger-after-settle",
-        };
-        let events = self.events.into_map()?;
-
-        // Names alone are a list. Any detail, or a name the list can't carry
-        // intact, needs the JSON form.
-        let listable = events
-            .iter()
-            .all(|(name, detail)| detail.is_null() && name.is_ascii() && !name.contains(','));
-        let value = if listable {
-            events.keys().map(String::as_str).collect::<Vec<_>>().join(", ")
+impl IntoResponse for Location {
+    fn into_response(mut self) -> HttpResponse {
+        let location = if self.options.is_empty() {
+            headers::url(&self.path).into_owned()
         } else {
-            headers::json(&Value::Object(events))
+            let mut location = std::mem::take(&mut self.options);
+            location.insert("path".to_owned(), Value::String(std::mem::take(&mut self.path)));
+            headers::json(&Value::Object(location))
         };
-        set(parts, header, &value)
+        set(&mut self, "hx-location", &location);
+
+        let mut response = Response::new(());
+        for (key, value) in self.flash {
+            response = response.with(key, value);
+        }
+        self.headers.finish(response.into_http())
     }
 }

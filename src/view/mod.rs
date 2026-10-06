@@ -39,11 +39,11 @@ mod finder;
 #[cfg(feature = "minijinja")]
 mod jinja;
 
+use crate::http::response_headers::PendingHeaders;
 use std::fmt;
 use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
-use http::HeaderMap;
 #[cfg(feature = "minijinja")]
 pub use minijinja;
 use serde::Serialize;
@@ -88,7 +88,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         markup: Vec::new(),
         oob: Vec::new(),
         block: None,
-        headers: HeaderMap::new(),
+        headers: PendingHeaders::default(),
     }
 }
 
@@ -120,15 +120,11 @@ pub struct View {
     oob: Vec<(String, Oob)>,
     block: Option<String>,
     /// Headers to send with the view, from `with_header`.
-    headers: HeaderMap,
+    headers: PendingHeaders,
 }
 
 impl View {
     crate::http::response_headers::header_methods!();
-
-    fn header_map(&mut self) -> &mut HeaderMap {
-        &mut self.headers
-    }
 
     /// Give the view markup to display as it is, without escaping, like a
     /// PHP Laravel `HtmlString`: such as HTML rendered from Markdown you trust.
@@ -292,10 +288,9 @@ impl View {
 impl IntoResponse for View {
     fn into_response(self) -> Response {
         let mut response = match self.render() {
-            Ok(html) => html.into_response(),
+            Ok(html) => self.headers.finish(html.into_response()),
             Err(error) => error.into_response(),
         };
-        crate::http::response_headers::apply(response.headers_mut(), &self.headers);
         response.extensions_mut().insert(RenderedView {
             name: self.name,
             data: Arc::new(self.data),
@@ -611,3 +606,5 @@ impl IntoResponse for Html {
         axum::response::Html(self.0).into_response()
     }
 }
+
+crate::http::response_headers::pending_headers!(View);

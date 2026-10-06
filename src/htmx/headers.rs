@@ -12,19 +12,19 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 
 /// A header value, or an error saying which header couldn't take it.
-pub(super) fn value(name: &str, value: &str) -> Result<HeaderValue> {
+pub(crate) fn value(name: &str, value: &str) -> Result<HeaderValue> {
     HeaderValue::from_str(value).map_err(|_| Error::msg(500, format!("`{value}` can't be sent in the `{name}` header")))
 }
 
 /// A URL with its non-ASCII characters percent-encoded, as browsers encode
 /// URLs typed into the address bar.
-pub(super) fn url(url: &str) -> Cow<'_, str> {
+pub(crate) fn url(url: &str) -> Cow<'_, str> {
     utf8_percent_encode(url, CONTROLS).into()
 }
 
 /// JSON with its non-ASCII characters escaped, as `â`, which is still
 /// the same JSON.
-pub(super) fn json(value: &Value) -> String {
+pub(crate) fn json(value: &Value) -> String {
     let json = value.to_string();
     if json.is_ascii() {
         return json;
