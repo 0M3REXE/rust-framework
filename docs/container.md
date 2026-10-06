@@ -13,6 +13,10 @@
     - [In Handlers](#in-handlers)
     - [Anywhere Else](#anywhere-else)
     - [Outside the Application](#outside-the-application)
+- [Services Are Shared](#services-are-shared)
+    - [Changing a Service's State](#changing-a-services-state)
+    - [Locks and `.await`](#locks-and-await)
+    - [Services That Hold Other Services](#services-that-hold-other-services)
 - [When Something Goes Wrong](#when-something-goes-wrong)
 
 <a name="introduction"></a>
@@ -206,6 +210,85 @@ async fn the_index_lists_posts() {
 It boots the application first, if it hasn't yet, and panics if it can't, or if no provider registered the service. Calling the service still happens outside the application, so a service whose methods use Laravel Omega's helpers, such as `laravel::url::route` or `laravel::once`, should be called inside [`scope`](context.md#working-outside-a-request) instead.
 
 [Application tests](testing.md#unit-and-application-tests) run in a scope automatically: give the test an `Application` argument and call `laravel::resolve::<Posts>()` directly.
+
+<a name="services-are-shared"></a>
+## Services Are Shared
+
+A service is built once, and every request shares it, on many threads at once. Rust won't let one value be changed from two places at the same time, so once your application has booted, services are read-only: `Inject<T>` and `resolve` let you read a service, but not change it. In PHP Laravel, a service can change its own properties, since each request has the process to itself. In Laravel Omega, a service that changes as requests use it manages that itself.
+
+<a name="changing-a-services-state"></a>
+### Changing a Service's State
+
+Give the service fields that can be changed through a shared reference, which Rust calls interior mutability. A number is an atomic, and anything else goes behind a `Mutex`:
+
+```rust
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+pub struct Visits {
+    count: AtomicU64,
+    recent: Mutex<Vec<String>>,
+}
+
+impl Visits {
+    pub fn record(&self, path: &str) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.recent.lock().unwrap().push(path.to_owned());
+    }
+}
+```
+
+`record` takes `&self`, not `&mut self`, so any request can call it. Services that talk to something else, such as a database pool or an HTTP client, usually need none of this: the pool or client does it for you.
+
+To change a service while your application boots instead, such as to add listeners, use `resolve_mut` in a provider's `boot` hook or a `booted` callback, the only time a service has a single owner. See [Wiring Services Together](#wiring-services-together).
+
+<a name="locks-and-await"></a>
+### Locks and `.await`
+
+Lock a `Mutex` only while you change what's behind it, and let go before you `.await`. A handler can't hold the standard library's lock across an `.await`, because the request could resume on another thread, which a lock doesn't allow. Rust refuses to compile it, but the error is about the handler rather than the lock: Axum's `Handler` trait "is not satisfied". If you see it, look for a lock held across an `.await`. Keep the lock in a block of its own:
+
+```rust
+pub async fn track(visits: Inject<Visits>, request: Request) -> laravel::Result<View> {
+    {
+        let mut recent = visits.recent.lock().unwrap();
+        recent.push(request.path().to_owned());
+    } // The lock is released here, before anything is awaited.
+
+    let report = build_report().await?;
+    // ...
+}
+```
+
+When the work itself has to `.await` while holding the lock, use an async lock, such as Tokio's `tokio::sync::Mutex`, whose `lock().await` waits without blocking the thread.
+
+<a name="services-that-hold-other-services"></a>
+### Services That Hold Other Services
+
+A factory [resolves](#depending-on-other-services) the services it depends on as borrows, which last as long as the factory runs. A service that keeps another stores a copy of it:
+
+```rust
+app.singleton(|app| async move {
+    let database = app.resolve::<Database>().await?;
+
+    Ok(Mailer::new(database.clone()))
+});
+```
+
+That's how the clients services usually hold are meant to be used: cloning a database pool, an HTTP client or a Redis connection makes another handle to the same pool, not a new one. A service that can't be cloned can be registered in an `Arc`, which can:
+
+```rust
+app.instance(Arc::new(Rules::default()));
+
+app.singleton(|app| async move {
+    let rules = Arc::clone(app.resolve::<Arc<Rules>>().await?);
+
+    Ok(Checkout::new(rules))
+});
+```
+
+Or don't keep it at all: call `laravel::resolve::<Rules>()` where it's needed, during a request.
+
+Factories borrow, rather than share, so that services still have a single owner while the application boots, which is what lets `resolve_mut` change them.
 
 <a name="when-something-goes-wrong"></a>
 ## When Something Goes Wrong
