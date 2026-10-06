@@ -16,7 +16,7 @@ pub use self::boot::BootResult;
 use self::kernel::Kernel;
 pub use self::logging::{LogGuard, LogLayers, LoggingError};
 pub use self::provider::{Providers, ServiceProvider};
-pub(crate) use self::shutdown::Shutdown;
+pub(crate) use self::shutdown::{Background, Shutdown};
 use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
@@ -25,6 +25,7 @@ use crate::context::{Context, Shared};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::embed::Embedded;
 use crate::error::Result;
+use crate::event::Dispatcher;
 use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
 use crate::http::MiddlewareConfig;
 use crate::routing::assets::Assets;
@@ -85,6 +86,7 @@ impl Application {
             routing: Vec::new(),
             exceptions: Vec::new(),
             commands: Vec::new(),
+            events: Vec::new(),
         }
     }
 
@@ -229,6 +231,7 @@ type LoggingFile = Box<dyn FnOnce(&mut LogLayers, &Config)>;
 type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
 type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
 type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
+type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
 type CommandsFile = Box<dyn FnOnce(&mut Commands, &Config)>;
 
 /// Configures an [`Application`].
@@ -246,6 +249,7 @@ pub struct ApplicationBuilder {
     routing: Vec<RoutingFile>,
     exceptions: Vec<ExceptionsFile>,
     commands: Vec<CommandsFile>,
+    events: Vec<EventsFile>,
 }
 
 impl ApplicationBuilder {
@@ -291,6 +295,20 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Register event listeners with the final configuration, after every provider's
+    /// `events` hook. Listeners run in the order they are registered.
+    ///
+    /// ```
+    /// use laravel::{Application, event::Event};
+    /// struct OrderPlaced;
+    /// async fn record(_: Event<OrderPlaced>) {}
+    /// Application::configure().with_events(|events, _| { events.listen(record); });
+    /// ```
+    pub fn with_events(mut self, configure: impl FnOnce(&mut Dispatcher, &Config) + 'static) -> Self {
+        self.events.push(Box::new(configure));
+        self
+    }
+
     /// Wire services together after all services are built and providers
     /// have booted. Callbacks run once, in registration order.
     ///
@@ -299,13 +317,12 @@ impl ApplicationBuilder {
     ///
     /// ```
     /// use laravel::Application;
-    /// # pub struct Events;
-    /// # impl Events { fn listen(&mut self, listener: fn()) {} }
-    /// # fn send_receipt() {}
+    /// # pub struct Mailer;
+    /// # impl Mailer { fn set_sender(&mut self, sender: &str) {} }
     ///
     /// Application::configure()
     ///     .booted(|app| {
-    ///         app.resolve_mut::<Events>().listen(send_receipt);
+    ///         app.resolve_mut::<Mailer>().set_sender("receipts@example.com");
     ///     })
     ///     # ;
     /// ```
@@ -448,7 +465,16 @@ impl ApplicationBuilder {
         }
 
         let config = Arc::new(config);
+        let mut events = Dispatcher::default();
+        for provider in providers.iter() {
+            provider.provider.events(&mut events, &config);
+        }
+        for configure in self.events {
+            configure(&mut events, &config);
+        }
+
         let mut registrar = Registrar::new(Arc::clone(&config));
+        registrar.instance(events);
         for provider in providers.iter() {
             registrar.provider(Some(provider.name));
             provider.provider.register(&mut registrar);

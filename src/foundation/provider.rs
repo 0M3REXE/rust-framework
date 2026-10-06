@@ -99,6 +99,22 @@ pub trait ServiceProvider: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Register event listeners with the final configuration, before services build.
+    /// The application's `with_events` hooks run after every provider's.
+    ///
+    /// ```
+    /// use laravel::{prelude::*, event::{Dispatcher, Event}};
+    /// struct OrderPlaced;
+    /// async fn record(_: Event<OrderPlaced>) {}
+    /// struct OrdersProvider;
+    /// impl ServiceProvider for OrdersProvider {
+    ///     fn events(&self, events: &mut Dispatcher, _: &Config) { events.listen(record); }
+    /// }
+    /// ```
+    fn events(&self, events: &mut crate::event::Dispatcher, config: &Config) {
+        let _ = (events, config);
+    }
+
     /// Add routes, to the `web` or `api` group or neither, as the
     /// application's route files do. The config is final, so it can decide
     /// which routes to add.
@@ -265,6 +281,10 @@ mod tests {
             config.app.name = self.name.to_owned();
         }
 
+        fn events(&self, _: &mut crate::event::Dispatcher, config: &Config) {
+            self.configured("events", config);
+        }
+
         fn register(&self, services: &mut Registrar) {
             self.configured("register", services.config());
             services.instance(Origin(vec![self.name]));
@@ -331,6 +351,7 @@ mod tests {
             });
         }
         let configuring = Arc::clone(&events);
+        let registering_listeners = Arc::clone(&events);
         let registering = Arc::clone(&events);
         let booting = Arc::clone(&events);
         let app = builder
@@ -343,6 +364,13 @@ mod tests {
             .with_config(move |config, _| {
                 configuring.lock().unwrap().push("application:config".to_owned());
                 config.app.name = "final".to_owned();
+            })
+            .with_events(move |_, config| {
+                assert_eq!(config.app.name, "final");
+                registering_listeners
+                    .lock()
+                    .unwrap()
+                    .push("application:events".to_owned());
             })
             .with_services(move |services| {
                 registering.lock().unwrap().push("application:register".to_owned());
@@ -364,6 +392,7 @@ mod tests {
             .assert_output_contains("route:list");
         let expected = [
             "config",
+            "events",
             "register",
             "middleware",
             "routes",
@@ -377,7 +406,7 @@ mod tests {
         .flat_map(|phase| {
             ["first", "second", "package"]
                 .into_iter()
-                .chain(matches!(phase, "config" | "register" | "boot").then_some("application"))
+                .chain(matches!(phase, "config" | "events" | "register" | "boot").then_some("application"))
                 .map(move |provider| format!("{provider}:{phase}"))
         })
         .collect::<Vec<_>>();

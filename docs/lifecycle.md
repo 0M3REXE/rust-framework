@@ -21,7 +21,7 @@ This guide follows an application from startup through a request and back out wi
 <a name="creating-the-application"></a>
 ### Creating the Application
 
-Your application begins in `src/app.rs`, with `Application::configure()`. Like PHP Laravel's `bootstrap/app.php`, it describes your application: its config files, service providers, routes, middleware and error handling. The builder collects your choices; services are built later, during boot.
+Your application begins in `src/app.rs`, with `Application::configure()`. Like PHP Laravel's `bootstrap/app.php`, it describes your application: its config files, service providers, routes, middleware and error handling. The builder collects your choices; event listeners are registered during configuration, and services are built later, during boot.
 
 When the application is created, by `try_create()` in your `main` function or `create()` in your tests, Laravel Omega puts it together, in this order:
 
