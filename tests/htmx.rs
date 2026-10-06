@@ -79,6 +79,7 @@ fn app(debug: bool) -> WithDir {
                     format!("{:?} {:?}", htmx.prompt(), htmx.current_url())
                 });
                 route.get("/saved", || async { Redirect::to("/tasks") });
+                route.get("/saved-to-route", || async { Redirect::route(index, ()) });
                 route.get("/head", || async { view("head", ()) });
                 route.get("/headers", || async {
                     (
@@ -182,6 +183,32 @@ async fn redirects_after_htmx_requests_navigate_the_browser() {
     let response = app.get("/saved").await;
     response.assert_status(302);
     assert!(vary(&response).contains(&"HX-Request".to_owned()));
+}
+
+#[tokio::test]
+async fn htmx_redirects_match_paths_urls_and_routes() {
+    let app = app(false);
+
+    // A redirect to a route is to its full URL, which a path matches too.
+    app.get("/saved-to-route")
+        .htmx()
+        .await
+        .assert_hx_redirect("http://localhost/tasks")
+        .assert_hx_redirect("/tasks")
+        .assert_hx_redirect_to_route(index, ());
+    app.get("/saved").htmx().await.assert_hx_redirect_to_route(index, ());
+}
+
+#[tokio::test]
+#[should_panic(expected = "unexpected `HX-Redirect`")]
+async fn htmx_redirects_elsewhere_fail_the_assertion() {
+    app(false).get("/saved").htmx().await.assert_hx_redirect("/elsewhere");
+}
+
+#[tokio::test]
+#[should_panic(expected = "expected `HX-Redirect` to `/tasks`, but there's none")]
+async fn missing_htmx_redirects_fail_the_assertion() {
+    app(false).get("/saved").await.assert_hx_redirect("/tasks");
 }
 
 #[tokio::test]

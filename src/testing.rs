@@ -903,15 +903,42 @@ impl TestResponse {
         self
     }
 
-    /// Assert that htmx is told to navigate to the URL, with `HX-Redirect`,
-    /// such as after a redirect.
+    /// Assert that htmx is told to navigate to the given path or URL, with
+    /// `HX-Redirect`, such as after a redirect. As with
+    /// [`assert_redirect_to`](Self::assert_redirect_to), a path is at the
+    /// request's own scheme and host, so it matches a redirect's full URL.
     ///
     /// # Panics
     ///
     /// Panics when the assertion fails.
     #[track_caller]
-    pub fn assert_hx_redirect(&self, url: &str) -> &Self {
-        self.assert_header("hx-redirect", url)
+    pub fn assert_hx_redirect(&self, expected: &str) -> &Self {
+        let Some(location) = self.header("hx-redirect") else {
+            panic!("expected `HX-Redirect` to `{expected}`, but there's none.\n\n{}", self.summary());
+        };
+        assert_eq!(self.url(location), self.url(expected), "unexpected `HX-Redirect`");
+        self
+    }
+
+    /// Assert that htmx is told to navigate to the route a handler handles,
+    /// with `HX-Redirect`: [`assert_redirect_to_route`](Self::assert_redirect_to_route)
+    /// for htmx's requests, whose redirects `HandleHtmx` turns into `HX-Redirect`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails, or the handler doesn't handle
+    /// exactly one route.
+    #[track_caller]
+    pub fn assert_hx_redirect_to_route<H, T>(&self, handler: H, parameters: impl RouteParams) -> &Self
+    where
+        H: RouteHandler<T>,
+    {
+        let expected = match self.routes.path(HandlerId::of(handler), parameters.into_params()) {
+            Ok(expected) => expected,
+            Err(error) => panic!("{error}"),
+        };
+
+        self.assert_hx_redirect(&expected)
     }
 
     /// Assert that htmx is told to load the path like a boosted link, with
