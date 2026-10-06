@@ -42,17 +42,29 @@ Queueing a cookie with the same name again replaces it. To check whether a cooki
 <a name="cookie-attributes"></a>
 ### Cookie Attributes
 
-For anything more, build a cookie with the `Cookie` builder, which Laravel Omega re-exports from the `cookie` crate:
+For anything more, build a cookie with `Cookie`, like PHP Laravel's `cookie()` helper. Its lifetime is a [span](time.md), such as `30.days()`:
 
 ```rust
-use laravel::cookie::{self, Cookie, Duration};
+use laravel::cookie::{self, Cookie, SameSite};
+use laravel::time::ToSpan;
 
-cookie::queue(
-    Cookie::build(("remember", "1")).max_age(Duration::days(30)),
-);
+cookie::queue(Cookie::new("remember", "1").max_age(30.days()));
+cookie::queue(Cookie::new("theme", "dark").forever());                        // 400 days, as long as browsers allow
+cookie::queue(Cookie::new("promo", "1").expires(laravel::now().end_of_day()?)); // until a time
+cookie::queue(Cookie::new("embed", "1").same_site(SameSite::None).secure(true));
 ```
 
-Unless a cookie sets its own, it gets your session cookie's `Path`, `Domain`, `Secure` and `SameSite` attributes, and is `HttpOnly`, so JavaScript can't read it.
+| Method | Attribute | |
+| --- | --- | --- |
+| `max_age(span)` | `Max-Age` | Keeps it this long: a span, or a `std::time::Duration`. Calendar units count from `laravel::now()`. |
+| `expires(time)` | `Expires` | Keeps it until a time, a `Zoned` or a `Timestamp`. |
+| `forever()` | `Max-Age` | Keeps it for 400 days, like PHP Laravel's `Cookie::forever`. |
+| `path(path)`, `domain(domain)` | `Path`, `Domain` | Where it's sent. |
+| `secure(bool)` | `Secure` | Sent only over HTTPS. |
+| `http_only(bool)` | `HttpOnly` | Kept from JavaScript. `false` lets scripts read it. |
+| `same_site(SameSite)` | `SameSite` | `Lax`, `Strict` or `None`: when it's sent with requests from other sites. |
+
+Without `max_age`, `expires` or `forever`, a cookie lasts until the browser closes. Unless a cookie sets its own, it gets your session cookie's `Path`, `Domain`, `Secure` and `SameSite` attributes, and is `HttpOnly`, so JavaScript can't read it.
 
 <a name="forgetting-cookies"></a>
 ### Forgetting Cookies
@@ -86,5 +98,5 @@ use laravel::cookie::EncryptCookies;
 For JavaScript to read it, also turn off `HttpOnly` when queueing the cookie:
 
 ```rust
-laravel::cookie::queue(Cookie::build(("theme", "dark")).http_only(false));
+laravel::cookie::queue(Cookie::new("theme", "dark").http_only(false));
 ```

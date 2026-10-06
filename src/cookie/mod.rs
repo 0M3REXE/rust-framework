@@ -3,7 +3,8 @@
 //! [`EncryptCookies`].
 //!
 //! ```no_run
-//! use laravel::cookie::{self, Cookie, Duration};
+//! use laravel::cookie::{self, Cookie};
+//! use laravel::time::ToSpan;
 //!
 //! async fn toggle_theme() -> &'static str {
 //!     let theme = match cookie::get("theme").as_deref() {
@@ -12,7 +13,7 @@
 //!     };
 //!
 //!     cookie::queue(("theme", theme)); // until the browser closes
-//!     cookie::queue(Cookie::build(("remember", "1")).max_age(Duration::days(30)));
+//!     cookie::queue(Cookie::new("remember", "1").max_age(30.days()));
 //!     cookie::forget("tour");
 //!
 //!     theme
@@ -25,10 +26,11 @@
 //! The `web` group's [`EncryptCookies`] encrypts them like every other
 //! cookie.
 
+mod builder;
 mod jar;
 
-pub use cookie::time::Duration;
-pub use cookie::{Cookie, SameSite};
+pub use self::builder::Cookie;
+pub use crate::config::session::SameSite;
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
@@ -96,7 +98,11 @@ impl EncryptCookies {
         // Encoded again, so a decrypted `;` can't split a value in two.
         let header = cookies
             .iter()
-            .map(|(name, value)| Cookie::new(name.as_str(), value.as_str()).encoded().to_string())
+            .map(|(name, value)| {
+                ::cookie::Cookie::new(name.as_str(), value.as_str())
+                    .encoded()
+                    .to_string()
+            })
             .collect::<Vec<_>>()
             .join("; ");
 
@@ -178,26 +184,28 @@ impl Middleware for EncryptCookies {
 
 /// The `Set-Cookie` header for a cookie. Values are percent-encoded, so a
 /// `;` or non-ASCII text survives the trip through the headers.
-pub(crate) fn to_header(cookie: &Cookie<'_>) -> Option<HeaderValue> {
+pub(crate) fn to_header(cookie: &::cookie::Cookie<'_>) -> Option<HeaderValue> {
     HeaderValue::try_from(cookie.encoded().to_string()).ok()
 }
 
 /// The cookie a `Set-Cookie` header sets, with its value decoded.
-pub(crate) fn parse_set_cookie(value: &HeaderValue) -> Option<Cookie<'static>> {
+pub(crate) fn parse_set_cookie(value: &HeaderValue) -> Option<::cookie::Cookie<'static>> {
     let value = std::str::from_utf8(value.as_bytes()).ok()?;
 
-    Cookie::parse_encoded(value).ok().map(Cookie::into_owned)
+    ::cookie::Cookie::parse_encoded(value)
+        .ok()
+        .map(::cookie::Cookie::into_owned)
 }
 
 /// The cookies in a request's `Cookie` headers, with their values decoded.
-pub(crate) fn parse(headers: &HeaderMap) -> impl Iterator<Item = Cookie<'static>> {
+pub(crate) fn parse(headers: &HeaderMap) -> impl Iterator<Item = ::cookie::Cookie<'static>> {
     headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| std::str::from_utf8(value.as_bytes()).ok())
-        .flat_map(Cookie::split_parse_encoded)
+        .flat_map(::cookie::Cookie::split_parse_encoded)
         .filter_map(Result::ok)
-        .map(Cookie::into_owned)
+        .map(::cookie::Cookie::into_owned)
 }
 
 /// The prefix binding a cookie's value to its name: PHP Laravel's `CookieValuePrefix`.
@@ -229,7 +237,7 @@ mod tests {
     #[test]
     fn values_survive_a_trip_through_the_headers() {
         let value = r#"{"url":"/a?x;y","name":"café"}"#;
-        let header = to_header(&Cookie::new("session", value)).expect("an encoded cookie is a valid header");
+        let header = to_header(&::cookie::Cookie::new("session", value)).expect("an encoded cookie is a valid header");
 
         assert_eq!(parse_set_cookie(&header).expect("a cookie").value(), value);
     }

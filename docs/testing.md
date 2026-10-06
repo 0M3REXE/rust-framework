@@ -309,12 +309,12 @@ async fn the_posts_are_available(_app: laravel::Application) {
 
 See [The Context](context.md#working-outside-a-request) for what's available there.
 
-With a manually created application, wrap work that uses helpers in `app.scope(..)`. Direct calls to `app.service::<T>().await` and the test client's request methods boot the application themselves and do not need a scope.
+With a manually created application, wrap work that uses helpers in `app.scope(..)`. Direct calls to `app.resolve::<T>().await` and the test client's request methods boot the application themselves and do not need a scope.
 
-To reach one of your services from a test, such as to seed data before making a request, ask the application for it with `service`. It's the same instance your handlers get:
+To reach one of your services from a test, such as to seed data before making a request, ask the application for it with `resolve`. It's the same instance your handlers get:
 
 ```rust
-let posts = app.service::<Posts>().await;
+let posts = app.resolve::<Posts>().await;
 posts.create("Hello").await;
 
 app.get("/").await.assert_see("Hello");

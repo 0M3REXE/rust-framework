@@ -241,9 +241,9 @@ async fn the_application_gives_out_the_services_its_handlers_get() {
     });
 
     // The first call boots, so providers' `boot` has run.
-    assert_eq!(app.service::<Mailer>().await.from, "taylor@laravel.com");
+    assert_eq!(app.resolve::<Mailer>().await.from, "taylor@laravel.com");
 
-    app.service::<Counter>().await;
+    app.resolve::<Counter>().await;
     app.get("/counter").await.assert_ok();
     assert_eq!(builds.load(Ordering::SeqCst), 1);
 }
@@ -251,7 +251,7 @@ async fn the_application_gives_out_the_services_its_handlers_get() {
 #[tokio::test]
 #[should_panic(expected = "There's no `container::Database` service")]
 async fn the_application_names_a_missing_service() {
-    app(|_| {}).service::<Database>().await;
+    app(|_| {}).resolve::<Database>().await;
 }
 
 /// The application's own provider: swaps the package's database, and

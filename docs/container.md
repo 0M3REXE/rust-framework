@@ -191,13 +191,13 @@ It works anywhere the application is running: while it handles a request, and in
 <a name="outside-the-application"></a>
 ### Outside the Application
 
-Code that holds the application itself, rather than running inside it, asks it for a service with `service`, PHP Laravel's `app(..)` in a test. It's the same instance your handlers get, so a test can seed data through it:
+Code that holds the application itself, rather than running inside it, asks it for a service with `resolve`, PHP Laravel's `app(..)` in a test. It's the same instance your handlers get, so a test can seed data through it:
 
 ```rust
 #[laravel::test]
 async fn the_index_lists_posts() {
     let app = app::testing::create();
-    app.service::<Posts>().await.create("Hello").await;
+    app.resolve::<Posts>().await.create("Hello").await;
 
     app.get("/").await.assert_see("Hello");
 }

@@ -1,0 +1,104 @@
+//! Cookies to queue: [`Cookie`].
+
+use cookie::time::{Duration, OffsetDateTime};
+use jiff::{Timestamp, ZonedArithmetic};
+
+use crate::config::session::SameSite;
+
+/// A cookie to [queue](super::queue), like PHP Laravel's `cookie(..)`:
+///
+/// ```no_run
+/// use laravel::cookie::{self, Cookie};
+/// use laravel::time::ToSpan;
+///
+/// # fn example() {
+/// cookie::queue(Cookie::new("remember", "1").max_age(30.days()));
+/// cookie::queue(Cookie::new("theme", "dark").forever().http_only(false));
+/// # }
+/// ```
+///
+/// A cookie without a lifetime lasts until the browser closes, and a
+/// `("name", "value")` pair is one. Unless it sets its own, a cookie gets
+/// the session cookie's `Path`, `Domain`, `Secure` and `SameSite`, and is
+/// `HttpOnly`.
+#[derive(Debug, Clone)]
+#[must_use = "a cookie does nothing unless it's queued"]
+pub struct Cookie(cookie::Cookie<'static>);
+
+impl Cookie {
+    /// A cookie with a name and value, which lasts until the browser closes.
+    pub fn new(name: impl Into<String>, value: impl Into<String>) -> Self {
+        Self(cookie::Cookie::new(name.into(), value.into()))
+    }
+
+    /// Keep the cookie for this long, such as `30.days()` with
+    /// [`ToSpan`](crate::time::ToSpan) in scope, or a `std::time::Duration`:
+    /// its `Max-Age`. Calendar units count from [`laravel::now()`](crate::now),
+    /// in the application's timezone.
+    pub fn max_age(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
+        let now = crate::now();
+        let seconds = now.checked_add(lifetime).map_or(i64::MAX, |later| {
+            later.timestamp().as_second() - now.timestamp().as_second()
+        });
+
+        self.0.set_max_age(Duration::seconds(seconds.max(0)));
+        self
+    }
+
+    /// Keep the cookie until a time, such as a [`Zoned`](crate::time::Zoned)
+    /// from [`laravel::now()`](crate::now): its `Expires`.
+    pub fn expires(mut self, at: impl Into<Timestamp>) -> Self {
+        let at = OffsetDateTime::from_unix_timestamp(at.into().as_second()).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        self.0.set_expires(at);
+        self
+    }
+
+    /// Keep the cookie for 400 days, as long as browsers allow, like PHP
+    /// Laravel's `Cookie::forever`.
+    pub fn forever(mut self) -> Self {
+        self.0.set_max_age(Duration::days(400));
+        self
+    }
+
+    /// Send the cookie only for paths under this one.
+    pub fn path(mut self, path: impl Into<String>) -> Self {
+        self.0.set_path(path.into());
+        self
+    }
+
+    /// Send the cookie to this domain and its subdomains.
+    pub fn domain(mut self, domain: impl Into<String>) -> Self {
+        self.0.set_domain(domain.into());
+        self
+    }
+
+    /// Send the cookie only over HTTPS, or not.
+    pub fn secure(mut self, secure: bool) -> Self {
+        self.0.set_secure(secure);
+        self
+    }
+
+    /// Keep the cookie from JavaScript, or, with `false`, let scripts read it.
+    pub fn http_only(mut self, http_only: bool) -> Self {
+        self.0.set_http_only(http_only);
+        self
+    }
+
+    /// When to send the cookie with requests from other sites.
+    pub fn same_site(mut self, same_site: SameSite) -> Self {
+        self.0.set_same_site(cookie::SameSite::from(same_site));
+        self
+    }
+}
+
+impl<N: Into<String>, V: Into<String>> From<(N, V)> for Cookie {
+    fn from((name, value): (N, V)) -> Self {
+        Self::new(name, value)
+    }
+}
+
+impl From<Cookie> for cookie::Cookie<'static> {
+    fn from(cookie: Cookie) -> Self {
+        cookie.0
+    }
+}

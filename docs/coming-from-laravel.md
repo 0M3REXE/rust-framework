@@ -291,7 +291,7 @@ See [HTTP Tests](testing.md).
 | Controller classes | Modules of handler functions |
 | Constructor injection | `Inject<T>` handler arguments |
 | `app(Stripe::class)`, `resolve(Stripe::class)` | `laravel::resolve::<Stripe>()` |
-| `app(Stripe::class)` in a test | `app.service::<Stripe>().await` |
+| `app(Stripe::class)` in a test | `app.resolve::<Stripe>().await` |
 | `$this->app->singleton(...)` | `app.singleton(\|app\| async { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
 | `$request->boolean('subscribe')` | `request.boolean("subscribe")` |
@@ -326,6 +326,7 @@ See [HTTP Tests](testing.md).
 | `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))` | Nothing: `api` routes always expect JSON |
 | `$request->session()->flash(...)`, `session()->flash(...)` | `request.session()?.flash(..)` |
 | `Cookie::get(...)`, `Cookie::queue(...)`, `Cookie::forget(...)` | `laravel::cookie::get(..)`, `laravel::cookie::queue(..)`, `laravel::cookie::forget(..)` |
+| `cookie('remember', '1', 60 * 24 * 30)`, `Cookie::forever(...)` | `Cookie::new("remember", "1").max_age(30.days())`, `.forever()` |
 | `Crypt::encryptString(...)` | `laravel::crypt::encrypt_string(..)` |
 | `once(fn () => ...)` | `laravel::once(\|\| async { .. }).await` |
 | `Inertia::render('Page', [...])` | `inertia.render("Page", props! { .. })` |

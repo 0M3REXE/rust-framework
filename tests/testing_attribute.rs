@@ -68,7 +68,7 @@ async fn application_tests_boot_and_share_services(app: Application) -> laravel:
     assert_eq!(counter.0.load(Ordering::SeqCst), 1);
     app.get("/api/counter").await.assert_ok().assert_see("1");
     assert_eq!(counter.0.load(Ordering::SeqCst), 2);
-    assert_eq!(app.service::<Counter>().await.0.load(Ordering::SeqCst), 2);
+    assert_eq!(app.resolve::<Counter>().await.0.load(Ordering::SeqCst), 2);
     Ok(())
 }
 

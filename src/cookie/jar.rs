@@ -55,16 +55,16 @@ pub fn has(name: &str) -> bool {
     cookies("laravel::cookie::has()").has(name)
 }
 
-/// Queue a cookie to send with the response, replacing any queued cookie
-/// with the same name. A `(name, value)` pair is a cookie that lasts until
-/// the browser closes.
+/// Queue a [`Cookie`](super::Cookie) to send with the response, replacing
+/// any queued cookie with the same name. A `("name", "value")` pair is a
+/// cookie that lasts until the browser closes.
 ///
 /// # Panics
 ///
 /// Panics outside of a request.
 #[track_caller]
-pub fn queue<'c>(cookie: impl Into<Cookie<'c>>) {
-    cookies("laravel::cookie::queue()").queue(cookie);
+pub fn queue(cookie: impl Into<super::Cookie>) {
+    cookies("laravel::cookie::queue()").queue(Cookie::from(cookie.into()));
 }
 
 /// Queue an expired cookie, so the browser removes it.
@@ -368,11 +368,41 @@ mod tests {
         context
             .clone()
             .scope(async {
-                queue(Cookie::build(("theme", "dark")).path("/admin").http_only(false));
+                queue(
+                    crate::cookie::Cookie::new("theme", "dark")
+                        .path("/admin")
+                        .http_only(false),
+                );
             })
             .await;
 
         assert_eq!(set_cookies(&context), ["theme=dark; SameSite=Lax; Path=/admin"]);
+    }
+
+    #[tokio::test]
+    async fn cookies_last_for_spans_durations_or_until_a_date() {
+        use crate::cookie::Cookie;
+        use crate::time::ToSpan;
+
+        let context = context("");
+        context
+            .clone()
+            .scope(async {
+                queue(Cookie::new("remember", "1").max_age(30.days()));
+                queue(Cookie::new("seen", "1").max_age(std::time::Duration::from_secs(90)));
+                queue(Cookie::new("theme", "dark").forever());
+                queue(Cookie::new("promo", "1").expires("2030-01-01T00:00:00Z".parse::<jiff::Timestamp>().unwrap()));
+            })
+            .await;
+
+        let cookies = set_cookies(&context);
+        assert!(cookies[0].contains("Max-Age=2592000"), "{cookies:?}");
+        assert!(cookies[1].contains("Max-Age=90"), "{cookies:?}");
+        assert!(cookies[2].contains("Max-Age=34560000"), "{cookies:?}");
+        assert!(
+            cookies[3].contains("Expires=Tue, 01 Jan 2030 00:00:00 GMT"),
+            "{cookies:?}"
+        );
     }
 
     #[tokio::test]
