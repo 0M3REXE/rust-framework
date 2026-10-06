@@ -206,7 +206,7 @@ Signed URLs are validated against the scheme and host the request was made to. I
 When someone visits a signed URL that has an invalid or expired signature, they receive a `403` response. The error is an `InvalidSignature`, which tells you why: `InvalidSignature::Incorrect` when the URL was changed or never signed, or `InvalidSignature::Expired` when a temporary link's time has passed. To customize the response, such as offering a fresh link when one expired, register a [renderer](errors.md#rendering-errors):
 
 ```rust
-use laravel::routing::InvalidSignature;
+use laravel::url::InvalidSignature;
 
 exceptions.render(|invalid: &InvalidSignature, _request, status| {
     (*invalid == InvalidSignature::Expired).then_some((status, "This link has expired. Please request a new one."))

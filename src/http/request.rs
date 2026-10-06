@@ -20,8 +20,9 @@ use crate::config::Config;
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::http::middleware::{BodyLimit, TrustedClient};
-use crate::routing::{CurrentRoute, Group, InvalidSignature, RouteHandler, signed};
+use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
 use crate::session::Session;
+use crate::url::InvalidSignature;
 
 /// The configuration of requests handled outside of an application, such
 /// as in unit tests: the defaults, without reading the environment.
