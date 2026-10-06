@@ -16,7 +16,7 @@ In PHP Laravel, Artisan is the command line interface included with the framewor
 ```shell
 cargo run                          # serve the application
 cargo run -- route:list            # run a command
-cargo run -- list                  # list every command
+cargo run -- list                   # list every command
 ```
 
 Because commands run inside your application's binary, they see exactly what your application sees: its routes, its configuration and its providers. The `--` tells Cargo that what follows is for your application rather than for Cargo itself.
@@ -36,14 +36,14 @@ The host and port come from the `server` section of your [configuration](configu
 <a name="stopping-gracefully"></a>
 ### Stopping Gracefully
 
-When the server is told to stop, by Ctrl+C or by the `SIGTERM` that process managers, container orchestrators and deploy tools send, it stops accepting connections and lets the requests in progress finish, so a deploy never cuts off a user's request halfway through:
+When the server is told to stop, by Ctrl+C or by the `SIGTERM` that process managers, container orchestrators and deploy tools send, it stops accepting connections and gives requests in progress time to finish:
 
 ```text
 INFO laravel::server: Stopping: finishing requests in progress, for up to 20s
 INFO laravel::server: Stopped
 ```
 
-[Event streams](responses.md#event-streams), which never finish by themselves, end as the server begins to stop, and browsers reconnect to the new one. Requests still running after `SERVER_SHUTDOWN_TIMEOUT` seconds, 20 by default, are cut off with a `503` response, and the server stops anyway, so one stuck request can't hold up a deploy. Keep it below your platform's own limit, such as the 30 seconds Kubernetes waits before it kills a process.
+[Event streams](responses.md#event-streams), which may stay open indefinitely, end as the server begins to stop, and browsers reconnect to the new one. After `SERVER_SHUTDOWN_TIMEOUT` seconds, 20 by default, unfinished handlers return `503` and remaining response bodies are cut off. Keep this deadline below your process manager's termination grace period, so the application has time to stop itself.
 
 <a name="logging"></a>
 ## Logging
@@ -84,7 +84,7 @@ If a key is already set, the command refuses to replace it, since everything enc
 <a name="serving-the-application-yourself"></a>
 ## Serving the Application Yourself
 
-If you'd rather serve your application from code of your own, such as alongside other services in one process, use `serve`:
+If you'd rather serve your application from code of your own, such as alongside other services in one process, use `serve`. Unlike `Application::run`, this async entry point doesn't load `.env` into the process environment or install logging. It still reads `.env` for the application's typed configuration.
 
 ```rust
 #[tokio::main]

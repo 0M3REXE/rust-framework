@@ -13,7 +13,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Since HTTP driven applications are stateless, sessions provide a way to store information about the user across multiple requests. That user information is typically placed in a persistent store that can be accessed from subsequent requests.
+Sessions keep a user's data across requests, such as a shopping cart or a message after a redirect. Laravel Omega can keep the data in an encrypted cookie, files or a store of your own.
 
 Sessions are started by the `StartSession` middleware, which the `web` [middleware group](middleware.md#middleware-groups) includes, so every route in your web route file has one. API routes are stateless, and have none.
 
@@ -22,11 +22,11 @@ Sessions are started by the `StartSession` middleware, which the `web` [middlewa
 
 Your application's session configuration is the `session` section of its [configuration](configuration.md). The `driver` option defines where session data will be stored for each request:
 
-- `cookie`, the default, keeps sessions in a secure, encrypted cookie, so they need no storage;
+- `cookie`, the default, keeps sessions in an encrypted cookie, so they need no storage;
 - `file` keeps sessions in `storage/framework/sessions`;
 - `array` keeps sessions in memory, and is primarily used during testing.
 
-Sessions last for `SESSION_LIFETIME` minutes of inactivity, 120 by default. Setting `SESSION_ENCRYPT=true` encrypts session data at rest, too.
+Sessions last for `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted. `SESSION_ENCRYPT=true` also encrypts the data stored by other drivers.
 
 > [!NOTE]
 > A database session driver will arrive with Laravel Omega's database layer. Until then, you may [write a store of your own](#session-stores-of-your-own).
@@ -46,9 +46,9 @@ pub async fn show(request: Request) -> laravel::Result<String> {
 }
 ```
 
-Only routes in the `web` group have a session, started by its `StartSession` middleware, so `session()` returns a `Result`: elsewhere, such as on an `api` route, or in a global middleware, which runs before the `web` group's, it fails with a server error saying so. To check for a session instead, use `request.session().is_ok()`.
+The `web` group starts a session by default; other routes need `StartSession` to have one. `session()` returns a `Result` because the middleware may not have run, such as on a default `api` route or in global middleware before the `web` group. Without a session, it returns a server error explaining what is missing. To check for a session instead, use `request.session().is_ok()`.
 
-Changes you make to the session are saved when the response is sent.
+`StartSession` saves changes after the handler returns, before the response body is sent. Make session changes before returning a streamed response; changes made while it streams won't be saved.
 
 <a name="retrieving-data"></a>
 ### Retrieving Data
@@ -90,7 +90,7 @@ session.put("cart.items", vec![1, 2, 3]);
 <a name="flash-data"></a>
 ### Flash Data
 
-Sometimes you may wish to store items in the session for the next request only. You may do so using the `flash` method. Flash data is primarily useful for short-lived status messages:
+Use `flash` for data needed on the next request only, such as a short-lived status message:
 
 ```rust
 session.flash("status", "Task was successful!");
@@ -130,7 +130,7 @@ session.flush();
 <a name="regenerating-the-session-id"></a>
 ### Regenerating the Session ID
 
-Regenerating the session ID is often done in order to prevent malicious users from exploiting a session fixation attack on your application. You should regenerate the session ID whenever a user logs in:
+Regenerate the session ID when a user logs in to prevent session fixation:
 
 ```rust
 session.regenerate()?;

@@ -15,7 +15,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega provides several helpers to assist you in generating URLs for your application. These helpers are primarily helpful when building links in your templates and API responses, or when generating redirect responses to another part of your application.
+Use URL helpers to link to routes and paths from your handlers, templates and API responses. The same helpers generate redirect destinations.
 
 <a name="urls-for-routes"></a>
 ## URLs for Routes
@@ -28,7 +28,7 @@ Laravel Omega routes don't have names. Instead, a route is identified by its han
 let url = laravel::route(users::show, 1)?;    // "http://example.com/users/1"
 ```
 
-This has a couple of lovely consequences. Links follow their route when its URI changes, since nothing but the route itself mentions the URI. And because the handler is a real function, renaming or removing it turns every link to it into a compile error, rather than a broken link you find in production.
+Links follow a route when its URI changes. Because the handler is a real function, renaming or removing it makes its callers fail to compile.
 
 A handler can even link to its own route, such as to its next page.
 
@@ -78,7 +78,7 @@ Generating a route's URL returns a `laravel::Result`, since it can fail:
 - when the handler handles routes with different URIs, so there's no telling which one you mean. Give each route its own handler, or make the others [redirect routes](routing.md#redirect-routes);
 - when a parameter is missing.
 
-In a handler that returns `laravel::Result`, the `?` operator turns a failure into an error response, with a message explaining exactly what went wrong.
+In a handler that returns `laravel::Result`, the `?` operator turns a failure into an error response, reported and rendered by the [error handler](errors.md). Debug mode shows the cause; production hides the details.
 
 <a name="urls-for-paths"></a>
 ## URLs for Paths
@@ -103,9 +103,9 @@ let url = laravel::vendor_asset("inspire", "inspire.css");   // "http://example.
 <a name="signed-urls"></a>
 ## Signed URLs
 
-Laravel Omega allows you to easily create "signed" URLs to routes. These URLs have a "signature" appended to the query string that allows Laravel Omega to verify that the URL has not been modified since it was created. Signed URLs are especially useful for routes that are publicly accessible yet need a layer of protection against URL manipulation.
+Signed URLs include a signature in their query string, allowing Laravel Omega to detect changes to the URL. They're useful for public links whose parameters must stay intact, such as an emailed unsubscribe link.
 
-For example, you might use signed URLs to implement a public "unsubscribe" link that is emailed to your customers. To create a signed URL to a route, use the `signed_route` helper:
+Create one with `signed_route`:
 
 ```rust
 let url = laravel::signed_route(newsletter::unsubscribe, user.id)?;
@@ -113,7 +113,7 @@ let url = laravel::signed_route(newsletter::unsubscribe, user.id)?;
 
 The signature covers the whole URL: its scheme, host, path and query string. Changing any of it, such as the user's ID, makes the signature invalid.
 
-If you would like to generate a temporary signed route URL that expires after a specified amount of time, use `temporary_signed_route`. When Laravel Omega validates a temporary signed route URL, it will ensure that the expiration timestamp that is encoded into the signed URL has not elapsed. The expiration may be a `Duration` from now, or the `SystemTime` it expires at:
+Use `temporary_signed_route` for a link that expires. Give it a `Duration` from now or the `SystemTime` at which it should expire:
 
 ```rust
 use std::time::Duration;

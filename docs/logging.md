@@ -20,9 +20,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-To help you learn more about what's happening within your application, Laravel Omega provides robust logging that writes messages to standard error, to files, or as JSON for your log aggregator.
+Logs help you follow requests and diagnose failures. Laravel Omega writes them to standard error, daily files, or both, with text and JSON formats.
 
-Laravel Omega logs with [`tracing`](https://docs.rs/tracing), the standard for logging in Rust's async ecosystem. That means there's nothing new to learn if you've used it, and every crate in your application that logs with `tracing` (Laravel Omega, your packages, your database driver) writes to the same place, in the same format.
+Laravel Omega logs with [`tracing`](https://docs.rs/tracing), a logging and diagnostics library for async Rust. That means there's nothing new to learn if you've used it, and every crate in your application that logs with `tracing` (Laravel Omega, your packages, your database driver) writes to the same place, in the same format.
 
 <a name="configuration"></a>
 ## Configuration
@@ -77,12 +77,12 @@ To write to more than one, list them. Every line goes to every channel, like PHP
 LOG_CHANNEL=stderr,daily
 ```
 
-Lines are written on a background thread, so logging never slows down a request.
+Output is written on a background thread; formatting and queueing still happen where the event is logged.
 
 <a name="channel-levels-and-formats"></a>
 ### Channel Levels and Formats
 
-The level and format apply to every channel, unless a channel has its own. A new application keeps only warnings and errors in its files, while your terminal shows everything:
+The level and format apply to every channel, unless a channel has its own. A new application keeps only warnings and errors in its files, while your terminal shows `info` and above:
 
 ```ini
 LOG_LEVEL=info
@@ -258,7 +258,7 @@ Application::configure()
     })
 ```
 
-That's all it takes to send your application's failures to Sentry: the [error handler](errors.md) logs every failure at the `error` level, with its causes and the request's context, so they arrive along with any errors you log yourself. Your log files keep what their channel's level allows, while only errors reach your error tracker. To send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors).
+That's all it takes to send your application's failures to Sentry: the [error handler](errors.md) logs every failure at the `error` level, with its causes inside the request span, so they arrive along with errors you log yourself. Values added with `context::add` aren't automatically attached to custom layers; see [Adding Context](#adding-context). Your log files keep what their channel's level allows, while only errors reach your error tracker. To send failures somewhere a layer can't reach, register a [reporter](errors.md#reporting-errors).
 
 <a name="from-packages"></a>
 ### From Packages

@@ -13,9 +13,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's encryption services provide a simple, convenient interface for encrypting and decrypting text using AES-256 and AES-128 encryption. All of Laravel Omega's encrypted values are signed using a message authentication code (MAC), or encrypted with an authenticated mode, so that their underlying value can not be modified or tampered with once encrypted.
+The encrypter protects text with AES-256 or AES-128. CBC payloads include a message authentication code (MAC), while GCM uses authenticated encryption. Decryption rejects a payload whose authentication check fails.
 
-Laravel Omega uses the same encryption for your [cookies](cookies.md) and, when you turn it on, your [sessions](session.md).
+The same encrypter protects [cookies](cookies.md), including cookie sessions. Other [session](session.md) drivers use it when `SESSION_ENCRYPT=true`.
 
 <a name="configuration"></a>
 ## Configuration
@@ -33,16 +33,14 @@ An application without a key still starts, so you can run commands like `key:gen
 <a name="gracefully-rotating-encryption-keys"></a>
 ### Gracefully Rotating Encryption Keys
 
-If you change your application's encryption key, all authenticated user sessions will be logged out of your application. This is because every cookie, including session cookies, is encrypted by Laravel Omega. In addition, it will no longer be possible to decrypt any data that was encrypted with your previous encryption key.
-
-To mitigate this issue, list your previous keys in the `APP_PREVIOUS_KEYS` variable, separated by commas:
+Changing `APP_KEY` without retaining the old key makes existing encrypted cookies and other data unreadable. To keep them readable during rotation, list the old keys in `APP_PREVIOUS_KEYS`, separated by commas:
 
 ```ini
 APP_KEY="base64:J63qRTDLub5NuZvP+kb8YIorGS6qFYHKVo6u7179stY="
 APP_PREVIOUS_KEYS="base64:2nLsGFGzyoae2ax3EF2Lyq/hH6QghBGLIq5uL+Gp8/w="
 ```
 
-Laravel Omega always encrypts with the current key. When decrypting, it tries the current key first, then the previous keys, so your users can keep using your application while their data moves to the new key.
+Laravel Omega always encrypts with the current key. When decrypting, it tries the current key first, then the previous keys, so existing data remains readable while new values use the new key. Retain previous keys for as long as you need to read data encrypted with them.
 
 <a name="using-the-encrypter"></a>
 ## Using the Encrypter
@@ -83,7 +81,7 @@ let settings: Settings = laravel::crypt::decrypt(&payload)?;
 <a name="an-encrypter-of-your-own"></a>
 ### An Encrypter of Your Own
 
-To encrypt with a key other than your application's, create an `Encrypter`:
+To encrypt with a key other than your application's, create an `Encrypter` from raw key bytes: 16 bytes for AES-128, or 32 for AES-256:
 
 ```rust
 use laravel::crypt::{Cipher, Encrypter};
@@ -92,7 +90,7 @@ let encrypter = Encrypter::new(&key, Cipher::Aes256Gcm)?;
 let payload = encrypter.encrypt_string("my secret")?;
 ```
 
-`Encrypter::generate_key(cipher)` generates a new random key, written the way `APP_KEY` expects it.
+`Encrypter::generate_key(cipher)` generates a random key in the `base64:...` format that `APP_KEY` expects. That encoded string isn't a raw byte key for `new`; use `Encrypter::from_config(&app_config)` to read an encoded key and its cipher from an `App` configuration.
 
 <a name="compatibility-with-laravel"></a>
 ## Compatibility With PHP Laravel

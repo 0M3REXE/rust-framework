@@ -21,7 +21,7 @@
 <a name="basic-routing"></a>
 ## Basic Routing
 
-The most basic Laravel Omega route accepts a URI and a handler, providing a very simple and expressive way of defining routes and behavior:
+A route pairs a URI with a handler:
 
 ```rust
 use laravel::routing::Router;
@@ -31,7 +31,7 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-A handler is an async function, whose arguments are extractors (such as the [request](requests.md), a [service](container.md) or the [session](session.md)) and whose return value is a [response](responses.md). Most handlers live in [`src/http/handlers`](handlers.md):
+A handler is an async function, whose arguments are extractors (such as the [request](requests.md), a [service](container.md) or [path parameters](#route-parameters)) and whose return value is a [response](responses.md). Most handlers live in [`src/http/handlers`](handlers.md):
 
 ```rust
 use crate::http::handlers::users;
@@ -84,7 +84,7 @@ The closure's second argument is your application's final configuration, so you 
 <a name="available-router-methods"></a>
 ### Available Router Methods
 
-The router allows you to register routes that respond to any HTTP verb:
+The router supports the standard HTTP methods:
 
 ```rust
 route.get(uri, handler);
@@ -95,7 +95,7 @@ route.delete(uri, handler);
 route.options(uri, handler);
 ```
 
-A `GET` route responds to `HEAD` requests too. Sometimes you may need to register a route that responds to multiple HTTP verbs. You may do so using the `on` method. Or, you may even register a route that responds to all HTTP verbs using the `any` method:
+A `GET` route also responds to `HEAD`. Use `on` for several methods, or `any` for all methods supported by the router:
 
 ```rust
 use laravel::http::Method;
@@ -107,7 +107,7 @@ route.any("/", handler);
 <a name="redirect-routes"></a>
 ### Redirect Routes
 
-If you are defining a route that redirects to another URI, you may use the `redirect` method. It provides a convenient shortcut so that you do not have to define a full route or handler for performing a simple redirect:
+For a route that simply redirects, use `redirect`:
 
 ```rust
 route.redirect("/here", "/there");
@@ -241,19 +241,17 @@ Load balancers, container orchestrators and uptime monitors check that your appl
 
 It responds `200` once your application has booted, and `503` if it couldn't, such as when a provider's `boot` failed.
 
-The health route is deliberately shallow: it doesn't check your database or other services. If it did, a database outage would fail every instance's check at once, and your load balancer would take them all out of rotation, turning a partial outage into a total one, with nowhere better to send the traffic. Use it as a readiness probe, and point liveness probes at it too, since it never fails for reasons a restart wouldn't fix.
+The health route checks that the application booted; it doesn't continuously check the database or other dependencies. Use separate monitoring for those, and decide which checks your deployment needs before using them to steer traffic or restart instances.
 
-To stop a deploy that can't reach its database, check it when your application boots instead. Connect in the database's [singleton factory](container.md#singletons): a factory that fails stops the application before it starts serving, so the new version never takes traffic and the old one keeps serving:
+If a database connection must succeed before the application serves requests, check it during boot, such as in its [singleton factory](container.md#singletons). A failed factory prevents this process from starting to serve:
 
 ```rust
 app.singleton(|app| async move {
     let url = &app.config().section::<DatabaseConfig>().url;
 
-    Database::connect(url).await
+    Ok(Database::connect(url).await?)
 });
 ```
-
-Checks of your dependencies that should alert someone, rather than steer traffic, belong in your uptime monitoring.
 
 The kernel answers health checks itself, before any middleware. Load balancers often probe by IP address, which [trusted hosts](middleware.md#trusting-hosts) would reject, and their probes don't need sessions or cookies. They're also logged at the `debug` level rather than `info`, so a probe every few seconds doesn't drown out your requests.
 
@@ -274,7 +272,7 @@ HTML forms do not support `PUT`, `PATCH`, or `DELETE` actions. So, when defining
 </form>
 ```
 
-JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). The `_method` field works in forms that upload files too, and in the query string. [Inertia](inertia.md) sends real `PUT`, `PATCH` and `DELETE` requests, so it doesn't need any of this, except to upload files, which browsers only send with `POST`: Inertia's `forceFormData` and `_method: 'put'` do exactly that. Method spoofing runs before routing, so in a form that uploads files, it only reads the fields before the first file, and leaves the upload for your route. Put `_method` before your file inputs, as `@method` usually is in PHP Laravel.
+JavaScript clients may send an `X-HTTP-Method-Override` header instead. Only `POST` requests are spoofed, and only into `PUT`, `PATCH` or `DELETE`, so a spoofed request is still checked for [CSRF](csrf.md). The `_method` field works in forms that upload files too, and in the query string. JavaScript clients, including [Inertia](inertia.md), can send real `PUT`, `PATCH` and `DELETE` requests, including multipart uploads. They may also use `POST` with `_method` when they need form method spoofing. Method spoofing runs before routing, so in a form that uploads files, it only reads the fields before the first file, and leaves the upload for your route. Put `_method` before your file inputs, as `@method` usually is in PHP Laravel.
 
 <a name="accessing-the-current-route"></a>
 ## Accessing the Current Route

@@ -23,9 +23,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Middleware provide a convenient mechanism for inspecting and filtering HTTP requests entering your application. For example, a middleware might verify that the user of your application is authenticated, and turn them away if they aren't. Laravel Omega includes middleware for encrypted cookies, sessions and CSRF protection, among others.
-
-It's best to envision middleware as a series of "layers" HTTP requests must pass through before they hit your application. Each layer can examine the request and even reject it entirely.
+Middleware wrap request handling. Each can inspect or reject the request, pass it to the next layer, and adjust the response on the way back. Laravel Omega uses middleware for sessions, encrypted cookies and CSRF protection; your application can add its own.
 
 <a name="defining-middleware"></a>
 ## Defining Middleware
@@ -39,7 +37,7 @@ pub struct EnsureTokenIsValid;
 
 impl Middleware for EnsureTokenIsValid {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
-        if request.string("token") != Some("my-secret-token") {
+        if request.header("x-api-token") != Some("my-secret-token") {
             laravel::abort!(403);
         }
 
@@ -48,14 +46,19 @@ impl Middleware for EnsureTokenIsValid {
 }
 ```
 
-As you can see, if the given `token` does not match our secret token, the middleware returns an error, which is [rendered](errors.md) as a `403` response; otherwise, the request is passed further into the application by calling `next.run(request)`.
+This example checks a header without reading the body. If it doesn't match, the error is [rendered](errors.md) as `403`; otherwise, `next.run(request)` continues handling the request. To inspect body input in middleware, [load it first](requests.md#input-in-middleware).
 
 <a name="middleware-and-responses"></a>
-#### Middleware and Responses
+### Middleware and Responses
 
-Of course, a middleware can perform tasks before or after passing the request deeper into the application. This middleware adds a header to every response, **after** the application handled the request:
+Middleware can also inspect the returned response. This one measures handling time and adds a `Server-Timing` header:
 
 ```rust
+use std::time::Instant;
+use laravel::http::HeaderValue;
+
+pub struct AddServerTiming;
+
 impl Middleware for AddServerTiming {
     async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
         let started = Instant::now();
@@ -76,7 +79,7 @@ impl Middleware for AddServerTiming {
 <a name="global-middleware"></a>
 ### Global Middleware
 
-If you want a middleware to run during every HTTP request to your application, append it to the global middleware in `src/app.rs`:
+Append middleware in `src/app.rs` to run it before routing on ordinary requests. [Health checks](routing.md#the-health-route) bypass global middleware:
 
 ```rust
 Application::configure()
@@ -325,7 +328,7 @@ route
     .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
 ```
 
-Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for complete `200` responses already in memory, such as views and JSON, not for streamed responses or files, which have their own.
+Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for complete `200` responses with a known body length of at most 1 MB, such as small views and JSON responses. Streams and files are left alone.
 
 > [!WARNING]
 > The `web` group sets cookies, such as the session's, on its responses, and shared caches shouldn't keep a response that sets cookies. Use `public` on routes outside it, such as your API's.

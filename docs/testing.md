@@ -1,6 +1,7 @@
-# HTTP Tests
+# Testing
 
 - [Introduction](#introduction)
+- [Unit and Application Tests](#unit-and-application-tests)
 - [Making Requests](#making-requests)
     - [Customizing Request Headers](#customizing-request-headers)
     - [Sending Input](#sending-input)
@@ -17,27 +18,67 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega provides a very fluent API for making HTTP requests to your application and examining the responses. For example, take a look at the test defined below:
+The test client sends requests through your application and gives you assertions for the responses:
 
 ```rust
 use laravel::testing::MakesHttpRequests;
+use laravel::Application;
 
-#[tokio::test]
-async fn the_application_returns_a_successful_response() {
-    app::create().get("/").await.assert_ok();
+#[laravel::test]
+async fn the_application_returns_a_successful_response(app: Application) {
+    app.get("/").await.assert_ok();
 }
 ```
 
-The `get` method makes a `GET` request into the application, while `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application (its middleware, routing and error handling) without opening a socket, so they're fast, and they test exactly what your users will see.
+The `get` method makes a `GET` request into the application, while `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application (its middleware, routing and error handling) without opening a socket, so you can test server behavior without running a server. Use browser tests as well for frontend behavior.
 
 The request methods come from the `MakesHttpRequests` trait, so they aren't part of your application's own API. Import it in your tests, as above.
+
+<a name="unit-and-application-tests"></a>
+## Unit and Application Tests
+
+Use `#[laravel::test]` for both unit and application tests. The function's signature says what it needs. A test without arguments runs without an application:
+
+```rust
+#[laravel::test]
+fn names_are_trimmed() {
+    assert_eq!(" Taylor ".trim(), "Taylor");
+}
+
+#[laravel::test]
+async fn asynchronous_work_completes() -> laravel::Result<()> {
+    let value = calculate().await?;
+    assert_eq!(value, 42);
+    Ok(())
+}
+```
+
+Synchronous unit tests are ordinary Rust tests. Async tests get a current-thread Tokio runtime, with timers and I/O enabled. You can return `Result` and use `#[ignore]` or `#[should_panic]` as usual. `#[test]` and `#[tokio::test]` remain available when you prefer them or need Tokio's runtime options.
+
+An `Application` argument asks for a fresh application, booted before the test body runs. The whole test runs in its [context](context.md), so helpers work directly:
+
+```rust
+use laravel::Application;
+
+#[laravel::test]
+async fn the_current_team_is_found(_app: Application) {
+    let team = current_team().await;
+    assert_eq!(team.map(|team| team.name), Some("Laravel".to_owned()));
+}
+```
+
+Use `_app` when you only need the context. Application tests may also be synchronous. Each test has its own services, clock and memoized values; each HTTP request still gets a separate request context.
+
+By default, application tests call `app::testing::create`. The skeleton supplies this factory in `src/testing.rs`: it uses your app's routes and services, sets `APP_ENV=testing` and debug mode, generates a fresh encryption key and keeps sessions in memory. Its environment is independent of `.env` and your shell. It uses the application's directory as its base path. Tests can still write files or call external services, so configure those as your application needs.
+
+Place application tests in `tests/`, as the skeleton does. Tests inside your library can use `#[laravel::test(app = crate::testing::create)]`. Packages and other layouts can supply their own factory; see [Configuring Your Tests](#configuring-your-tests).
 
 <a name="making-requests"></a>
 ## Making Requests
 
 To make a request to your application, you may use the `get`, `post`, `put`, `patch` or `delete` methods, or `request` with any `Method`. Await the request to send it, and you'll get a `TestResponse` with a variety of helpful assertions.
 
-The first request boots your application, building its services and booting its providers, so your tests exercise those too. If booting fails, the test fails with the reason.
+Application tests boot your services and providers before the test body runs. When you create an application manually, the first request boots it. If booting fails, the test fails with the reason.
 
 As in PHP Laravel, test requests don't go over the network: each one is handed straight to your application, and goes through everything a real request does, from global middleware and routing to your route's middleware and handler, and back out.
 
@@ -228,10 +269,9 @@ To test what happens later, such as a temporary signed URL or a session expiring
 ```rust
 use std::time::Duration;
 
-#[tokio::test]
-async fn invitations_expire_after_a_day() {
-    let app = app::create();
-    let url = app.scope(async { invitation_url() }).await;
+#[laravel::test]
+async fn invitations_expire_after_a_day(app: laravel::Application) {
+    let url = invitation_url().expect("invitation URL");
 
     app.travel(Duration::from_secs(25 * 60 * 60));
 
@@ -246,18 +286,19 @@ Laravel Omega reads the time this way for signed URLs and sessions. Read it in y
 <a name="testing-without-requests"></a>
 ## Testing Without Requests
 
-Not everything worth testing is a request. To test code that uses Laravel Omega's helpers, such as `laravel::service` or `laravel::once`, run it inside your application with `scope`:
+Not everything worth testing is a request. Give your test an `Application` argument to use helpers such as `laravel::service` or `laravel::once` directly:
 
 ```rust
-#[tokio::test]
-async fn the_current_team_is_found() {
-    let team = app::create().scope(current_team()).await;
-
-    assert_eq!(team.map(|team| team.name), Some("Laravel".to_owned()));
+#[laravel::test]
+async fn the_posts_are_available(_app: laravel::Application) {
+    let posts = laravel::service::<Posts>();
+    assert!(posts.find(1).await.is_some());
 }
 ```
 
 See [The Context](context.md#working-outside-a-request) for what's available there.
+
+With a manually created application, wrap work that uses helpers in `app.scope(..)`. Direct calls to `app.service::<T>().await` and the test client's request methods boot the application themselves and do not need a scope.
 
 To reach one of your services from a test, such as to seed data before making a request, ask the application for it with `service`. It's the same instance your handlers get:
 
@@ -271,13 +312,26 @@ app.get("/").await.assert_see("Hello");
 <a name="configuring-your-tests"></a>
 ## Configuring Your Tests
 
-To give a test specific configuration, configure the application in the test, and give it an environment of its own, so it never depends on your shell's:
+The skeleton's `app::testing::configure()` returns its test application builder. Add overrides in a factory and name it in the attribute:
 
 ```rust
-let app = app::configure()
-    .with_env(Env::from_iter([("APP_DEBUG", "true")]))
-    .create();
+use laravel::Application;
+
+fn configured_app() -> Application {
+    app::testing::configure()
+        .with_config(|config, _| {
+            config.app.name = "My Test App".to_owned();
+        })
+        .create()
+}
+
+#[laravel::test(app = configured_app)]
+async fn the_app_uses_its_configuration(_app: Application) {
+    assert_eq!(laravel::config().app.name, "My Test App");
+}
 ```
+
+The factory is a synchronous function returning an `Application`; Laravel Omega boots and scopes it. If you're testing a package without the skeleton, build the application with `Application::configure()` and provide a fixed `Env` using `with_env`. Supply an encryption key for web routes and use the `array` session driver to keep sessions in memory.
 
 To test that the application *refuses* to start, such as with an invalid route or environment variable, use `try_create`, which returns the reason as a `StartupError`:
 

@@ -29,8 +29,10 @@ A package is a library crate that depends on `laravel`. Turn off Laravel Omega's
 
 ```toml
 [dependencies]
-laravel-omega = { version = "0.1", default-features = false }
+laravel-omega = { path = "../laravel-omega", default-features = false }
 ```
+
+These sibling paths are needed in the current workspace; published packages will use versions.
 
 Cargo adds up every crate's features, so a package that depends on `laravel` with its defaults turns on Inertia and MiniJinja in every application that installs it, even one built without them. Turn on `inertia` only if your package uses `laravel::inertia`, and `minijinja` only if it uses the MiniJinja engine itself. Shipping `.html` views doesn't need it: they're rendered by whichever engine the application registered.
 
@@ -49,7 +51,7 @@ pub struct InspireServiceProvider;
 impl ServiceProvider for InspireServiceProvider {
     fn config(&self, config: &mut Config, env: &Env) { /* ... */ }
     fn register(&self, app: &mut Registrar) { /* ... */ }
-    fn boot(&self, app: &mut Container) -> laravel::Result<()> { /* ... */ }
+    fn boot(&self, app: &mut Container) -> laravel::Result<()> { /* ... */ Ok(()) }
     fn routes(&self, routing: &mut Routing, config: &Config) { /* ... */ }
     fn middleware(&self, middleware: &mut MiddlewareConfig, config: &Config) { /* ... */ }
     fn views(&self, views: &mut ViewConfig, config: &Config) { /* ... */ }
@@ -181,7 +183,7 @@ Your views are rendered by the application's engine for their extension, so a pa
 
 ```toml
 [dev-dependencies]
-laravel-omega = { version = "0.1", features = ["minijinja"] }
+laravel-omega = { path = "../laravel-omega", default-features = false, features = ["minijinja"] }
 ```
 
 While you work on your package, debug mode reads its views from your package's directory rather than the binary, so your edits show without a rebuild. Adding a file is different: Cargo can't watch a directory, so touch a source file, or rebuild, for the binary to include it.
@@ -203,7 +205,7 @@ Link to an asset with `vendor_asset`, in Rust or in a view:
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
 ```
 
-Its URL has a hash of the file in it, `/vendor/inspire/inspire.css?id=34b6aba9…`, so it changes whenever the file does, and browsers may cache it for good. There's nothing for applications to publish again when they update your package.
+Its URL has a hash of the file in it, `/vendor/inspire/inspire.css?id=34b6aba9…`, so it changes whenever the file does, and browsers may keep a long-lived cached copy. There's nothing for applications to publish again when they update your package.
 
 An application replaces one of your assets with its own file in `public/vendor/inspire`, which is served first.
 
@@ -281,7 +283,6 @@ fn app() -> Application {
     Application::configure()
         .with_env(Env::default())
         .with_config(|config, _| {
-            // The `web` group encrypts cookies, and keeps sessions in memory for tests.
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
             config.session.driver = Driver::Array;
         })
@@ -291,10 +292,10 @@ fn app() -> Application {
         .create()
 }
 
-#[tokio::test]
-async fn the_package_route_responds_with_a_quote() {
-    app().get("/inspire").await.assert_ok();
+#[laravel::test(app = app)]
+async fn the_package_route_responds_with_a_quote(app: Application) {
+    app.get("/inspire").await.assert_ok();
 }
 ```
 
-`laravel-omega-package`'s own tests check each of the things an application can do with a package: configure it, add to its service, replace its config, and remove its middleware.
+The attribute calls your factory, boots its services and runs the test in the application's context. The factory gives web routes an encryption key and keeps sessions in memory. `laravel-omega-package`'s own tests check configuration, service overrides, views and middleware.

@@ -92,7 +92,7 @@ The same URL usually serves both the whole page, for a visit, and part of it, fo
 ```
 
 ```rust
-pub async fn index(htmx: Htmx, request: Request, users: Inject<Users>) -> View {
+pub async fn index(htmx: Htmx, users: Inject<Users>, request: Request) -> View {
     let users = users.search(request.query("q").unwrap_or_default()).await;
 
     view("users.index", data! { users }).fragment_if(htmx.is_partial(), "results")
@@ -104,7 +104,7 @@ A page whose requests target different parts can choose by `htmx.target()`, such
 <a name="redirects"></a>
 ## Redirects
 
-The browser follows a redirect before htmx sees it, so after an `hx-post`, htmx would swap the next page into the element that made the request. Laravel Omega's `HandleHtmx` middleware, in the `web` group, turns any redirect after an htmx request into htmx's `HX-Redirect` instead, and the browser navigates to it, as it would after a form. So redirects work as they always do:
+The browser follows a redirect before htmx sees it, so after an `hx-post`, htmx would swap the next page into the element that made the request. Laravel Omega's `HandleHtmx` middleware, in the `web` group, turns redirects after non-boosted htmx requests into `200` responses with `HX-Redirect`, and the browser navigates to it, as it would after a form. So redirects work as they always do:
 
 ```rust
 pub async fn store(request: Request) -> laravel::Result<Redirect> {
@@ -171,7 +171,7 @@ htmx reads headers as Latin-1, so Laravel Omega escapes what it sends beyond ASC
 A response may update more than the element that asked, such as a counter beside a list, with htmx's out-of-band swaps. Add the other content to a view with `with_oob`, by the CSS selector of the element whose contents it replaces:
 
 ```rust
-pub async fn store(request: Request, tasks: Inject<Tasks>) -> laravel::Result<View> {
+pub async fn store(tasks: Inject<Tasks>, request: Request) -> laravel::Result<View> {
     let task = tasks.create(request.string("title").unwrap_or_default()).await?;
     let count = tasks.count().await;
 
@@ -291,7 +291,7 @@ Each page holds its stream's connection open. Over HTTP/1.1, browsers allow only
 <a name="csrf-protection"></a>
 ## CSRF Protection
 
-htmx's requests come from your own pages, so browsers mark them as `Sec-Fetch-Site: same-origin`, and Laravel Omega's [CSRF protection](csrf.md) lets them through. For browsers that don't, over plain HTTP, `{{ htmx_config() }}` sends the session's token with each request to your own origin, as Axios does: from the `XSRF-TOKEN` cookie, in an `X-XSRF-TOKEN` header. It's read for each request, so it's still right after a login regenerates it, which a token written into the page, such as with `hx-headers`, wouldn't be.
+htmx's requests come from your own pages, so browsers mark them as `Sec-Fetch-Site: same-origin`, and Laravel Omega's [CSRF protection](csrf.md) lets them through. When the header is absent, `{{ htmx_config() }}` sends the session's token with each request to your own origin, as Axios does: from the `XSRF-TOKEN` cookie, in an `X-XSRF-TOKEN` header. It's read for each request, so it's still right after a login regenerates it, which a token written into the page, such as with `hx-headers`, wouldn't be.
 
 <a name="caching"></a>
 ## Caching

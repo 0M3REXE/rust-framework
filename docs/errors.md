@@ -33,7 +33,7 @@ When you start a new Laravel Omega project, error handling is already configured
 <a name="returning-errors"></a>
 ## Returning Errors
 
-Handlers and middleware that can fail return `laravel::Result`. Any error type converts into Laravel Omega's `Error` with the `?` operator, and responds with a `500 Internal Server Error`:
+Handlers and middleware that can fail return `laravel::Result`. Errors compatible with `anyhow::Error` convert into Laravel Omega's `Error` with `?`. Unless you give the error a status, it responds with `500 Internal Server Error`:
 
 ```rust
 pub async fn show(users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Json<User>> {
@@ -45,7 +45,7 @@ pub async fn show(users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<
 
 The original error is kept inside, with its type and the errors that caused it, so your logs, your error tracker and the debug page can show exactly what went wrong.
 
-Under the hood, Laravel Omega's `Error` is built on [anyhow](https://docs.rs/anyhow), the Rust community's standard error type for applications. So code that returns `anyhow::Result`, whether your own or a library's, converts with `?` too.
+Under the hood, Laravel Omega's `Error` is built on [anyhow](https://docs.rs/anyhow), an error library for Rust applications. So code that returns `anyhow::Result`, whether your own or a library's, converts with `?` too.
 
 <a name="adding-context"></a>
 ### Adding Context
@@ -342,7 +342,7 @@ exceptions.respond(|response, error, request| {
 <a name="errors-from-packages"></a>
 ### Errors From Packages
 
-Packages configure their own errors in their service provider's `exceptions` method, which receives the same `Exceptions` as `with_exceptions`. Your application's `with_exceptions` runs after every provider's, so a status or renderer you give a package's error type replaces the package's own. See [Package Development](packages.md#errors).
+Packages configure their own errors in their service provider's `exceptions` method, which receives the same `Exceptions` as `with_exceptions`. Your application's `with_exceptions` runs after every provider's, so your status mappings and renderers take precedence for the same error type. A renderer returning `None` falls through to earlier renderers. See [Package Development](packages.md#errors).
 
 <a name="inspecting-errors"></a>
 ## Inspecting Errors
@@ -350,7 +350,7 @@ Packages configure their own errors in their service provider's `exceptions` met
 Laravel Omega's `Error` lets you look inside, which is useful in renderers, reporters and tests:
 
 ```rust
-error.status();                         // the status it was given, or a 500
+error.status();                         // its explicit status, or 500; type mappings are resolved when rendered
 error.is_http();                        // whether it came from `abort`
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type

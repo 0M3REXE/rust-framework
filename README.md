@@ -2,7 +2,7 @@
 
 A full-stack Rust web framework, inspired by PHP Laravel. This crate is the framework, `laravel/framework`'s counterpart; new applications start from the [`laravel-omega-skeleton`](../laravel-omega-skeleton) skeleton.
 
-Laravel Omega is built on [Axum](https://docs.rs/axum) the way PHP Laravel is built on Symfony's HTTP components. Handlers are Axum handlers, so any Axum extractor or Tower layer works, but applications program against Laravel Omega's own API: its router, requests, middleware, errors and test client.
+Laravel Omega is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, so any Axum extractor or Tower layer works, but applications program against Laravel Omega's own API: its router, requests, middleware, errors and test client.
 
 ```rust
 use laravel::prelude::*;
@@ -13,7 +13,7 @@ pub fn routes(route: &mut Router) {
 }
 
 async fn home() -> &'static str {
-    "Welcome to Laravel"
+    "Welcome to Laravel Omega"
 }
 
 async fn store(request: Request) -> laravel::Result<Redirect> {
@@ -25,10 +25,13 @@ async fn store(request: Request) -> laravel::Result<Redirect> {
 ```
 
 ```rust
-#[tokio::test]
-async fn users_can_be_created() {
-    app::create()
-        .post("/users")
+use laravel::Application;
+use laravel::testing::MakesHttpRequests;
+use serde_json::json;
+
+#[laravel::test]
+async fn users_can_be_created(app: Application) {
+    app.post("/users")
         .json(&json!({ "name": "Taylor" }))
         .await
         .assert_redirect_to_route(home, ());
@@ -37,11 +40,12 @@ async fn users_can_be_created() {
 
 ## Documentation
 
-The [documentation](docs/README.md) covers everything, from [installation](docs/installation.md) and [routing](docs/routing.md) to [service providers](docs/providers.md), [sessions](docs/session.md), [Inertia](docs/inertia.md) and [testing](docs/testing.md).
+The [documentation](docs/README.md) covers the framework, from [installation](docs/installation.md) and [routing](docs/routing.md) to [service providers](docs/providers.md), [sessions](docs/session.md), [Inertia](docs/inertia.md) and [testing](docs/testing.md).
 
 ## Development
 
 ```bash
 cargo test
-cargo clippy --all-targets
+cargo test --no-default-features
+cargo clippy --all-targets -- -D warnings
 ```

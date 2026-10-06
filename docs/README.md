@@ -1,6 +1,6 @@
 # Laravel Omega Documentation
 
-Welcome! Laravel Omega is a full-stack Rust web framework with the feel of PHP Laravel (expressive APIs, sensible conventions, and first-class frontend integration), written the way an experienced Rust developer would expect: typed, explicit about cost, and free of surprises.
+Welcome to Laravel Omega. It brings Laravel's expressive APIs, conventions and frontend integration to Rust, with typed configuration, async handlers and a service container built around shared ownership.
 
 If you're new here, start with [Installation](installation.md) and then read [Routing](routing.md). Coming from PHP Laravel? Start with [Coming From PHP Laravel](coming-from-laravel.md), which translates what you know into Laravel Omega. You'll find most concepts where you expect them, and each page points out where Laravel Omega does things differently, and why.
 
@@ -13,7 +13,9 @@ Most of the examples in these docs assume Laravel Omega's prelude, which imports
 use laravel::prelude::*;
 ```
 
-It brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode`, `Middleware`, `Session`, the service provider and container types, and the `OrAbort` trait, among others. It leaves out `Result` and `Error`, which would shadow the standard library's, so write those as `laravel::Result` and `laravel::Error`.
+Examples focus on the API being explained and assume your application's types, such as `User` and `Users`. Where needed, import `serde::{Deserialize, Serialize}` and `serde_json::json` from your application's dependencies.
+
+The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode`, `Middleware`, `Session`, the service provider and container types, and the `OrAbort` trait, among others. It leaves out `Result` and `Error`, which would shadow the standard library's, so write those as `laravel::Result` and `laravel::Error`.
 
 ## Getting Started
 
@@ -61,11 +63,11 @@ It brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode
 
 ## Testing
 
-- [HTTP Tests](testing.md)
+- [Testing](testing.md)
 
 <a name="whats-next"></a>
 ## What's Next
 
 Laravel Omega is young, and some of what you'd expect from PHP Laravel isn't here yet: resource routes, route model binding, optional route parameters and constraints, rate limiting, validation, the database (and with it a database session driver), queues, the scheduler and maintenance mode.
 
-Validation is the next big piece. Rather than porting PHP Laravel's string rules, Laravel Omega will lead with typed input: a `Valid<T>` extractor that deserializes the request into your own type, validates it, and responds with a `422` (or, for Inertia, redirects back with the errors) when it fails.
+Typed validation is planned: a `Valid<T>` extractor that deserializes the request into your own type, validates it, and responds with a `422` (or, for Inertia, redirects back with the errors) when it fails.

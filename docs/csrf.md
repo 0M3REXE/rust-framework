@@ -14,16 +14,16 @@
 <a name="introduction"></a>
 ## Introduction
 
-Cross-site request forgeries are a type of malicious exploit whereby unauthorized commands are performed on behalf of an authenticated user. Thankfully, Laravel Omega makes it easy to protect your application from cross-site request forgery (CSRF) attacks.
+A cross-site request forgery (CSRF) tricks a user's browser into submitting a request to your application from another site, using the user's cookies. The `web` middleware group includes protection against these requests.
 
 Imagine your application has a `/user/email` route that accepts a `POST` request to change the authenticated user's email address. Without CSRF protection, a malicious website could create an HTML form that points to your application's `/user/email` route and submits the malicious user's own email address. If an unsuspecting user of your application visits the malicious website while logged into your application, their email address would be changed in your application.
 
-To prevent this vulnerability, every `POST`, `PUT`, `PATCH` and `DELETE` request is checked to make sure it really came from your application.
+By default, `web` routes check `POST`, `PUT`, `PATCH` and `DELETE` requests. Stateless `api` routes don't run this middleware.
 
 <a name="how-laravel-protects-your-application"></a>
 ## How Laravel Omega Protects Your Application
 
-The `PreventRequestForgery` middleware, which the `web` [middleware group](middleware.md#middleware-groups) includes by default, takes care of everything. Like Laravel 13's middleware of the same name, it combines two checks.
+The `PreventRequestForgery` middleware, which the `web` [middleware group](middleware.md#middleware-groups) includes by default, combines origin checks with session tokens.
 
 <a name="the-browsers-word"></a>
 ### The Browser's Word
@@ -33,7 +33,7 @@ Modern browsers tell your application where a request came from, in the `Sec-Fet
 <a name="csrf-tokens"></a>
 ### CSRF Tokens
 
-When the browser doesn't vouch for the request, such as with an older browser, or over plain HTTP, where browsers don't send `Sec-Fetch-Site`, the request must carry the CSRF token of the user's [session](session.md). Since a malicious website can't read your user's session, it can't forge this token.
+When `Sec-Fetch-Site` doesn't establish a trusted origin, including when it is absent, the request must carry the CSRF token of the user's [session](session.md). Since a malicious website can't read your user's session, it can't forge this token.
 
 A request without a valid token is rejected with a `419` response.
 
@@ -66,7 +66,7 @@ You may also send the token yourself, in an `X-CSRF-TOKEN` header. A form's `_to
 <a name="excluding-uris-from-protection"></a>
 ## Excluding URIs From Protection
 
-Sometimes you may wish to exclude a set of URIs from CSRF protection. For example, if you are using Stripe to process payments and are utilizing their webhook system, you will need to exclude your Stripe webhook handler route from CSRF protection since Stripe will not know what CSRF token to send to your routes.
+Webhooks come from another service and don't carry a user's CSRF token. Exclude their routes from this middleware and verify them using the provider's authentication or signature mechanism.
 
 Replace the middleware with one that excepts those URIs, where `*` is a wildcard:
 

@@ -18,14 +18,14 @@
 
 All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cors`, `logging` and `inertia`), and room for sections of your own, such as your third-party credentials.
 
-Every setting is a field with a type, rather than a string key, so the compiler checks your configuration for you. And because configuration is plain Rust, your "config files" are plain functions, just like PHP Laravel's `config/*.php` files are plain PHP.
+Every setting is a field with a type, rather than a string key, so the compiler checks your configuration for you. Config files are plain Rust functions, so you can use the same types and tools as the rest of your application.
 
 <a name="environment-configuration"></a>
 ## Environment Configuration
 
 It's often helpful to have different configuration values for the environment your application runs in: you may want a different session driver locally than on your production server, for example.
 
-To make this easy, Laravel Omega reads your environment's variables, after loading the `.env` file at the root of your application. A fresh application includes a `.env.example` file with the most common variables; copy it to `.env` when you set up the application. Variables that are already set in your environment take precedence over those in `.env`.
+Laravel Omega combines the process's environment with the `.env` file in the working directory. A fresh application includes a `.env.example` file with the most common variables; copy it to `.env` when you set up the application. Variables that are already set in your environment take precedence over those in `.env`. Creating an application reads these values without changing the process's environment. The synchronous `Application::run` entry point also loads `.env` into the process before starting the runtime, for libraries that read environment variables directly.
 
 > [!WARNING]
 > Your `.env` file should not be committed to source control, since each developer and server may need a different environment, and it contains secrets such as your encryption key.
@@ -46,9 +46,7 @@ Any type that implements `FromStr` can be read. Booleans are a little more forgi
 <a name="invalid-values"></a>
 ### Invalid Values
 
-What if a variable is set, but to something that doesn't make sense, like `APP_DEBUG=maybe`? Many frameworks would quietly fall back to the default, and you'd find out much later, if at all.
-
-Laravel Omega takes a different approach. Reading an invalid value returns `None`, so the default applies and the rest of your configuration can load, but the problem is recorded. Once every config file has run, the application refuses to start, and tells you about every invalid variable at once:
+Reading an invalid value, such as `APP_DEBUG=maybe`, returns `None` and records the problem. The default applies while the remaining configuration loads. Once every config file has run, the application refuses to start, and tells you about every invalid variable at once:
 
 ```text
 The environment is invalid:
@@ -111,7 +109,7 @@ pub fn configure(config: &mut Config, env: &Env) {
 Declare the module in `src/lib.rs`, with `pub mod config;`, and register it with your application in `src/app.rs`:
 
 ```rust
-use crate::{config, providers, routes};
+use crate::config;
 
 Application::configure()
     .with_config(config::configure)
@@ -137,6 +135,7 @@ Code that has the request may use `request.config()`, which is the same configur
 Like PHP Laravel's `config/services.php`, your application can have sections of its own. A section is just a type. Set it in a config file:
 
 ```rust
+#[derive(Clone)]
 pub struct Services {
     pub stripe_key: String,
 }
@@ -153,8 +152,11 @@ Then take it as a handler argument with `Section`, or read it from the configura
 ```rust
 use laravel::config::Section;
 
-async fn checkout(services: Section<Services>) -> String {
-    format!("Charging with {}", services.stripe_key)
+async fn checkout(services: Section<Services>) -> laravel::Result<Redirect> {
+    let stripe = Stripe::new(&services.stripe_key);
+    stripe.charge(2_000).await?;
+
+    Ok(Redirect::back())
 }
 
 let stripe_key = &laravel::config().section::<Services>().stripe_key;  // panics if it was never set
@@ -250,7 +252,7 @@ APP_BASE_PATH=/srv/my-app
 ```
 
 > [!NOTE]
-> Laravel Omega reads `.env` before it knows the base path, so set `APP_BASE_PATH` in the process's own environment, such as with systemd's `Environment=`, rather than in `.env`. Alternatively, start the application from its root, with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
+> `.env` is always read from the working directory, even when it sets `APP_BASE_PATH`. If you start elsewhere, set `APP_BASE_PATH` in the process environment, or choose the application's root as the working directory, such as with systemd's `WorkingDirectory=` or a container's `WORKDIR`.
 
 Every path Laravel Omega uses is in the base path: static files, session files, the root view, Vite's files, the SSR bundle, and the relative paths you give [`File`](responses.md#files). To build paths of your own, use the `app` section's helpers:
 
@@ -268,8 +270,10 @@ Tests often need specific configuration. Rather than changing the process's envi
 ```rust
 use laravel::config::Env;
 
+let key = laravel::crypt::Encrypter::generate_key(laravel::crypt::Cipher::Aes256Cbc);
+
 let app = Application::configure()
-    .with_env(Env::from_iter([("SESSION_DRIVER", "array")]))
+    .with_env(Env::from_iter([("SESSION_DRIVER", "array"), ("APP_KEY", key.as_str())]))
     .with_config(config::configure)
     .create();
 ```

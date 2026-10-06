@@ -62,7 +62,7 @@ pub async fn show(inertia: Inertia, users: Inject<Users>, Path(id): Path<u64>) -
 }
 ```
 
-The difference is that you can see every place a function might fail: it's wherever there's a `?`. And there's no `null` either. A value that might be missing is an `Option`, either `Some(value)` or `None`, and Rust makes you decide what to do about `None` before you can use the value.
+The `?` marks places where an error is returned to the caller. You can also handle errors locally with `match` or other `Result` methods. And there's no `null` either. A value that might be missing is an `Option`, either `Some(value)` or `None`, and Rust makes you decide what to do about `None` before you can use the value.
 
 <a name="everything-is-async"></a>
 ### Everything Is Async
@@ -84,12 +84,12 @@ PHP Laravel finds things for you: package discovery, reflection-based dependency
 - Your **packages' service providers** are listed in `src/app.rs`.
 - **Dependencies** are asked for explicitly: a handler names the services it needs as its arguments, rather than having them injected into a constructor.
 
-It's a little more typing, and in exchange, there's never any question about where something came from.
+It's a little more typing, and it makes dependencies visible where they are used.
 
 <a name="your-application-has-no-service-providers"></a>
 ### Your Application Has No Service Providers
 
-Laravel 11 moved most of an application's setup into `bootstrap/app.php`, but kept `AppServiceProvider` for services. Laravel Omega finishes the move: a new application has no service providers at all, only `src/app.rs`.
+Laravel 11 moved most of an application's setup into `bootstrap/app.php`, but kept `AppServiceProvider` for services. Laravel Omega uses `src/app.rs` for its services too, so a new application needs no providers of its own.
 
 Every service provider hook has a twin on the application builder, taking the same arguments: `register` is `with_services`, `boot` is `booted`, `routes` is `with_routing`, and so on. Your application always runs after every package's provider, in every phase, so it has the last word. Its config replaces packages' defaults, its services replace theirs, and its `booted` callbacks run once every provider has booted, just like PHP Laravel's. See [Your Application's Services](#your-applications-services) for both side by side.
 
@@ -161,7 +161,7 @@ pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Re
 }
 ```
 
-A controller becomes a module of [handlers](handlers.md), functions rather than a class, and each handler asks for what it needs as arguments. Input that doesn't match `NewUser` is rejected with a `422`. Richer validation, with rules on the type, is coming soon.
+A controller becomes a module of [handlers](handlers.md), functions rather than a class, and each handler asks for what it needs as arguments. Input that doesn't match `NewUser` is rejected with a `422`. This checks the input's shape, not business rules: the Rust example doesn't yet check whether `email` is a valid address. Typed validation is planned.
 
 <a name="a-middleware"></a>
 ### A Middleware
@@ -237,10 +237,9 @@ public function test_users_can_be_created(): void
 ```
 
 ```rust
-#[tokio::test]
-async fn users_can_be_created() {
-    app::create()
-        .post("/users")
+#[laravel::test]
+async fn users_can_be_created(app: laravel::Application) {
+    app.post("/users")
         .json(&json!({ "name": "Taylor", "email": "taylor@laravel.com" }))
         .await
         .assert_redirect_to_route(users::show, 1);
@@ -300,7 +299,7 @@ See [HTTP Tests](testing.md).
 | `$request->getContent()` | `request.content()` |
 | `$request->json()->all()` | `request.json::<T>()?` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
-| `$request->validate([...])` | `request.parse::<T>()?`, for now |
+| `$request->validate([...])` | `request.parse::<T>()?` checks types and required fields; rule-based validation is not available yet |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
@@ -345,7 +344,7 @@ See [HTTP Tests](testing.md).
 <a name="behavior-that-differs"></a>
 ## Behavior That Differs
 
-Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the same ideas and the behavior you rely on, while making the most of Rust. So most of it behaves as you'd expect, and this is the list of where it doesn't, so nothing here surprises you in production. Some differences are improvements Rust makes possible, some are Rust's own way of doing things, and some are things that haven't been built yet.
+Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the same ideas and the behavior you rely on, while making the most of Rust. The differences below help you decide what to adjust when moving an application. Some differences are improvements Rust makes possible, some are Rust's own way of doing things, and some are things that haven't been built yet.
 
 <a name="differs-configuration"></a>
 ### Configuration and the Environment
@@ -357,7 +356,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | Daily files are named `laravel-2026-10-05.log` | `laravel.2026-10-05.log` |
 | `yes`, `on`, `no` and `off` are just strings | They're booleans, as are `1` and `0` |
 | `APP_NAME=` is an empty string | An empty value is no value, so the default applies |
-| `.env.testing` is read when `APP_ENV=testing`, and `--env` picks another | Only `.env`, in the working directory |
+| `.env.testing` is read when `APP_ENV=testing`, and `--env` picks another | Startup reads `.env` in the working directory; the skeleton's test factory supplies an independent environment |
 | A broken setting fails when it's used | A broken setting, key or route stops the application, and every command, from starting, including `key:generate` |
 | The session cookie is named `Str::snake(APP_NAME)`, or `laravel-session` in a new application | `laravel_session`, from a simpler snake case: `MyApp` is `myapp_session` |
 | Cookies are `Secure` when the request is HTTPS, unless `SESSION_SECURE_COOKIE` says | When `APP_URL` is `https://`, unless `SESSION_SECURE_COOKIE` says |
@@ -384,7 +383,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | --- | --- |
 | `$file->store('avatars')` saves an upload to a disk | Not yet: copy the file from its `path` |
 | Invalid input in a form redirects back with its errors and old input | It's a `422` page, until `Valid<T>` arrives; JSON requests get the same `422` JSON as PHP Laravel's |
-| A body that isn't valid JSON is ignored, and any `+json` type is JSON | It's a `400`, and only `application/json` is JSON |
+| A body that isn't valid JSON is ignored | It's a `400`; `application/json` and `+json` media types are parsed as JSON |
 | A JSON body that's a list or a single value is input, keyed `0`, `1`, … | It isn't input: read it with `request.json::<T>()?` |
 | `items[0][name]` is an array | It's an object keyed `"0"` |
 | `filled([])` is true, and `only`/`except` take dot paths | `filled([])` is false, and `only`/`except` take top-level names |
@@ -411,7 +410,6 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | Queued cookies are only sent by routes in the `web` group | They're sent by every route; outside `web`, unencrypted |
-| The CSRF token is read from `_token` first, then the headers | From the headers first, then `_token`, which is the same unless both are sent |
 | CSRF protection is off in tests | It's on: the test client sends requests as the same site, so they pass |
 | `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
 
@@ -472,4 +470,4 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 <a name="what-isnt-here-yet"></a>
 ## What Isn't Here Yet
 
-Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and the database, validation rules, queues, the scheduler, authentication and more. The [documentation index](README.md#whats-next) keeps the list. Until they arrive, the Rust ecosystem has excellent crates for most of them, and since Laravel Omega is built on Axum, they plug right in.
+Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and the database, validation rules, queues, the scheduler, authentication and more. The [documentation index](README.md#whats-next) keeps the list. You can use Rust crates for these areas in the meantime, integrating them through services and middleware.

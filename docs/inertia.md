@@ -64,7 +64,7 @@ It's still known by its own type, so `web.remove::<HandleInertiaRequests>()` fin
 <a name="shared-data"></a>
 ### Shared Data
 
-The props returned by `share` are shared with every page, which makes it the place for data your layouts need, such as the application's name or the signed-in user. It runs on every request, so make anything expensive [lazy](#lazy-deferred-and-other-props).
+The props returned by `share` are shared with every page, which makes it useful for data your layouts need, such as the application's name or the signed-in user. It runs on every request, so make anything expensive [lazy](#lazy-deferred-and-other-props).
 
 <a name="rendering-pages"></a>
 ## Rendering Pages
@@ -75,7 +75,7 @@ Handlers take an `Inertia` argument, and render a page component by name, with i
 use laravel::inertia::{Inertia, Response, props};
 
 pub async fn show(inertia: Inertia, users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Response> {
-    let user = users.find(id).await.or_abort(404)?;
+    let user = users.find(id).await?.or_abort(404)?;
 
     Ok(inertia.render("Users/Show", props! { "user" => user }))
 }
@@ -103,7 +103,7 @@ A struct documents exactly what each page receives, which pairs nicely with the 
 <a name="lazy-deferred-and-other-props"></a>
 ### Lazy, Deferred and Other Props
 
-Inertia supports props with special behavior, and Laravel Omega supports every one of them:
+Use these prop types to control when data is loaded and how the client combines it:
 
 | Prop | Behavior |
 | --- | --- |
@@ -123,7 +123,7 @@ inertia.render("Dashboard", props! {
 })
 ```
 
-Sibling props resolve concurrently, so two deferred props that each take a second load in a second, not two. See the [Inertia library's documentation](../../inertia-omega/README.md#props) for every option.
+Sibling props resolve concurrently, so independent lookups can overlap rather than run one after another. See the [Inertia library's documentation](../../inertia-omega/README.md#props) for every option.
 
 A prop that may fail is made with `inertia::try_lazy`, whose callback returns a `laravel::Result`. Its error is handled like one returned from the handler: it's reported if it's a failure and rendered as an [error page](#error-pages), so `abort` works inside it too. A prop marked `.rescue()` doesn't fail the page; Inertia's client learns it failed instead.
 
@@ -160,7 +160,7 @@ pub async fn store(inertia: Inertia, request: Request) -> laravel::Result<larave
 <a name="flash-data"></a>
 ### Flash Data
 
-Inertia's flash data is delivered to the next page in its `flash` field rather than its props, so it isn't kept in the browser's history. That makes it perfect for notifications:
+Inertia's flash data is delivered to the next page in its `flash` field rather than its props, so it isn't kept in the browser's history. Use it for notifications such as toasts:
 
 ```rust
 inertia.flash("toast", "User created!");
@@ -245,7 +245,7 @@ The first visit to your application renders the root view: the HTML document you
 It's a view like any other: it sees the data [shared with every view](views.md#sharing-data-with-all-views), it may extend a layout, and a mistake in it shows on the debug page, with its file and line. Data given with a response's `with_view_data` is there too, as in PHP Laravel:
 
 ```rust
-inertia.render("Dashboard", props! { .. }).with_view_data("theme", "dark")
+inertia.render("Dashboard", props! {}).with_view_data("theme", "dark")
 ```
 
 <a name="rendering-the-root-view-yourself"></a>
@@ -254,6 +254,8 @@ inertia.render("Dashboard", props! { .. }).with_view_data("theme", "dark")
 The root view is rendered by your middleware's `root_view` method, so you may render it however you like. To use another view, give `page.view(..)` its name, and it's given the page the same way:
 
 ```rust
+use laravel::inertia::RootPage;
+
 impl inertia::Middleware for HandleInertiaRequests {
     fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
         page.view("layouts.inertia").render()
@@ -278,16 +280,16 @@ Assets come from Vite's development server while it runs, and from your build's 
 <a name="asset-versioning"></a>
 ## Asset Versioning
 
-One common challenge when building single-page applications is refreshing site assets when they've been changed. Thankfully, Inertia makes this easy: when your assets change, a user's next visit is a full page load, which picks up the new assets.
+When the asset version changes, the next Inertia visit reloads the document to pick up the new assets.
 
 By default, the asset version is a hash of your Vite build's manifest, so a new build is a new version, with nothing for you to do. To use a version of your own, return it from your middleware's `version` method.
 
 <a name="server-side-rendering"></a>
 ## Server-Side Rendering
 
-Server-side rendering pre-renders your pages on the server, so the first visit arrives as complete HTML: faster to appear, and friendlier to search engines. Turn it on with `INERTIA_SSR=true`, as the skeleton's `.env.example` does.
+Server-side rendering pre-renders your pages on the server, so the first visit arrives as complete HTML: faster to appear, and friendlier to search engines. SSR is off by default in the skeleton. Turn it on with `INERTIA_SSR=true`.
 
-In development, pages are rendered through Vite. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before starting your application: outside debug mode, Laravel Omega checks for the bundle once. If the SSR server is down, or a page fails to render, the page is rendered in the browser instead, so server-side rendering can never take your site down.
+In development, pages are rendered through Vite. In production, build the SSR bundle with `npm run build:ssr`, and run it alongside your application with `node bootstrap/ssr/app.js`. Build it before starting your application: outside debug mode, Laravel Omega checks for the bundle once. If the SSR server is down, or a page fails to render, the page is rendered in the browser instead. This fallback handles SSR failures, though a slow SSR server can delay the response until its timeout.
 
 <a name="testing-pages"></a>
 ## Testing Pages

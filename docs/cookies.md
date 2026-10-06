@@ -11,7 +11,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-`laravel::cookies()` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: it reads the cookies the browser sent with the current request, and queues cookies to send back with the response. Every cookie your application sets on a route in the `web` group is encrypted, so users can't read or change them. Routes outside it, such as your API's, send theirs as they are.
+`laravel::cookies()` is your application's cookie jar, much like PHP Laravel's `Cookie` facade: it reads the cookies the browser sent with the current request, and queues cookies to send back with the response. The `web` group encrypts cookies unless you exclude them, so clients can't read or forge their values. Routes outside it, such as your API's, send theirs as they are.
 
 <a name="reading-cookies"></a>
 ## Reading Cookies
@@ -73,7 +73,7 @@ Each value is bound to its cookie's name, so an encrypted value can't be moved t
 <a name="excluding-cookies-from-encryption"></a>
 ### Excluding Cookies From Encryption
 
-If a cookie must be readable by JavaScript or by another application, exclude it from encryption:
+If a cookie must be readable by JavaScript or another application, exclude it from encryption:
 
 ```rust
 use laravel::cookie::EncryptCookies;
@@ -81,4 +81,10 @@ use laravel::cookie::EncryptCookies;
 .with_middleware(|middleware, _| {
     middleware.replace(EncryptCookies::except(["theme"]));
 })
+```
+
+For JavaScript to read it, also turn off `HttpOnly` when queueing the cookie:
+
+```rust
+laravel::cookies().queue(Cookie::build(("theme", "dark")).http_only(false));
 ```

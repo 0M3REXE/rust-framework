@@ -10,7 +10,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Instead of defining all of your request handling logic in your route files, you may wish to organize it into handlers. A handler is an async function that handles a request, and related handlers are grouped into a module. For example, a `users` module might handle all incoming requests related to users, including showing, creating, updating and deleting users. By default, handlers live in the `src/http/handlers` directory.
+A handler is an async function that handles a request. Keep short handlers in your route files, or group related ones in a module such as `users`. The skeleton puts these modules in `src/http/handlers`.
 
 <a name="writing-handlers"></a>
 ## Writing Handlers
@@ -18,12 +18,10 @@ Instead of defining all of your request handling logic in your route files, you 
 <a name="basic-handlers"></a>
 ### Basic Handlers
 
-Let's take a look at an example module of handlers:
+Here is a module with handlers for listing, showing and creating users:
 
 ```rust
 // src/http/handlers/users.rs
-use laravel::routing::Path;
-use laravel::container::Inject;
 use laravel::inertia::{Inertia, Response, props};
 use laravel::prelude::*;
 
@@ -32,7 +30,7 @@ pub async fn index(inertia: Inertia, users: Inject<Users>) -> Response {
 }
 
 pub async fn show(inertia: Inertia, users: Inject<Users>, Path(id): Path<u64>) -> laravel::Result<Response> {
-    let user = users.find(id).await.or_abort(404)?;
+    let user = users.find(id).await?.or_abort(404)?;
 
     Ok(inertia.render("Users/Show", props! { "user" => user }))
 }

@@ -36,7 +36,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's [views](views.md) are templates, rendered by [MiniJinja](https://docs.rs/minijinja): a Rust implementation of [Jinja](https://jinja.palletsprojects.com), the template language of Python's Flask, which PHP's Twig is modeled on. If you know Blade, you'll find most of what you use every day: `{{ }}` displays data, `{% %}` holds control structures, layouts are extended and their blocks filled, and every value is escaped.
+Laravel Omega's [views](views.md) are templates, rendered by [MiniJinja](https://docs.rs/minijinja): a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. If you know Blade, you'll find most of what you use every day: `{{ }}` displays data, `{% %}` holds control structures, layouts are extended and their blocks filled, and every value is escaped.
 
 ```html
 <!-- resources/views/users/index.html -->
@@ -76,7 +76,7 @@ Hello, {{ name|upper }}. You have {{ orders|length }} orders.
 <a name="escaping"></a>
 ### Escaping
 
-Everything you display is escaped for HTML, as with Blade's `{{ }}` and PHP Laravel's `e()`, so data can't inject markup into your page. A missing value (`None`) displays nothing, and booleans display as `true` and `false` (where Blade displays `1` and nothing), so they're useful in attributes such as `aria-expanded="{{ open }}"`.
+Everything you display is escaped for HTML, as with Blade's `{{ }}` and PHP Laravel's `e()`, so data can't inject markup into your page. A value given as `None` displays nothing, and booleans display as `true` and `false` (where Blade displays `1` and nothing), so they're useful in attributes such as `aria-expanded="{{ open }}"`.
 
 To display a value without escaping it, like Blade's `{!! !!}`, use the `safe` filter:
 
@@ -620,11 +620,7 @@ Forms in the `web` group need the session's [CSRF token](csrf.md). `csrf_field()
 </form>
 ```
 
-`csrf_token()` gives the token itself. With htmx, send it with every request from the page:
-
-```html
-<body hx-headers='{"X-CSRF-TOKEN": "{{ csrf_token() }}"}'>
-```
+`csrf_token()` gives the token itself. With htmx, put `{{ htmx_config() }}` in your layout's `<head>`. It reads the current token from the cookie for each request, so it still works after a login regenerates the token. See [CSRF Protection](htmx.md#csrf-protection).
 
 A form re-rendered after failing validation is given its `errors`, each field's messages, as PHP Laravel's are. Every view has an `errors`, empty unless it's given one, so checking a field's needs no guard:
 

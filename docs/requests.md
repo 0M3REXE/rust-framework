@@ -24,7 +24,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's `Request` provides an object-oriented way to interact with the current HTTP request being handled by your application, as well as retrieve the input, cookies and headers that were submitted with it. Its helpers will feel familiar if you've used PHP Laravel's.
+`Request` gives you the current request's input, headers, cookies and files. Its helpers will feel familiar if you've used PHP Laravel's request API.
 
 <a name="accessing-the-request"></a>
 ## Accessing the Request
@@ -146,7 +146,7 @@ let age = request.integer("age");          // Option<i64>, parsing strings from 
 let subscribe = request.boolean("subscribe");
 ```
 
-`boolean` returns `true` for `true`, `1`, `"1"`, `"true"`, `"on"` and `"yes"`, which makes it perfect for checkboxes, and `false` for everything else, including missing input.
+`boolean` returns `true` for `true`, `1`, `"1"`, `"true"`, `"on"` and `"yes"`, which is useful for checkboxes, and `false` for everything else, including missing input.
 
 For any other type, such as a date, an enum, a float or a list, use `get`, which deserializes the value. Values from forms and query strings are text, so numbers and booleans are read from it, and a value that doesn't fit is a `422` naming the field:
 
@@ -240,7 +240,7 @@ In a [middleware](#input-in-middleware), load the input first.
 <a name="body-size"></a>
 ### Body Size
 
-Bodies up to 16 MB are read into memory, unless the route has a [`BodyLimit`](middleware.md#body-size) of its own. A larger body is rejected with a `413 Payload Too Large` response, and a body that isn't valid for its content type, such as malformed JSON, with a `400 Bad Request`.
+Non-multipart bodies up to 16 MB are read into memory, unless the route has a [`BodyLimit`](middleware.md#body-size) of its own. A larger body is rejected with a `413 Payload Too Large` response, and a body that isn't valid for its content type, such as malformed JSON, with a `400 Bad Request`.
 
 <a name="files"></a>
 ## Files
@@ -291,7 +291,7 @@ let content_type = avatar.content_type();       // Some("image/png")
 let extension = avatar.extension();             // Some("png")
 ```
 
-`content_type` and `extension` come from the file's contents, as PHP Laravel's `getMimeType` and `extension` do, so they're right whatever the user named the file. They're `None` for a format that isn't recognized, such as plain text. What the user's browser said is there too, in `client_name`, `client_extension` and `client_content_type`, but it's only the user's claim: never trust it to decide what a file is, or use the name as a path.
+`content_type` and `extension` come from the file's contents, as PHP Laravel's `getMimeType` and `extension` do, rather than relying on the name the user supplied. This is format detection, not validation of the file's contents. They're `None` for a format that isn't recognized, such as plain text. What the user's browser said is there too, in `client_name`, `client_extension` and `client_content_type`, but it's only the user's claim: never trust it to decide what a file is, or use the name as a path.
 
 <a name="keeping-uploaded-files"></a>
 ### Keeping Uploaded Files
@@ -299,7 +299,9 @@ let extension = avatar.extension();             // Some("png")
 An upload is written to a temporary file as it arrives, rather than kept in memory, and the temporary file is deleted when the request is done with it. Temporary files are in the system's temporary directory, as PHP's are (`TMPDIR` changes it); in some containers that directory is kept in memory, so give it room for your largest uploads. Read it with `bytes`, or from its `path`, and copy it wherever you'd like to keep it:
 
 ```rust
-let path = laravel::config().app.storage_path("app/avatars").join(format!("{}.png", user.id));
+let directory = laravel::config().app.storage_path("app/avatars");
+tokio::fs::create_dir_all(&directory).await?;
+let path = directory.join(format!("{}.png", user.id));
 tokio::fs::copy(avatar.path(), &path).await?;
 ```
 

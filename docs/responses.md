@@ -86,7 +86,7 @@ Applications built with the default skeleton render most pages with [Inertia](in
 <a name="redirects"></a>
 ## Redirects
 
-Redirect responses are `Redirect` values, and contain the proper headers needed to redirect the user to another URL. The simplest redirects to a path or URL:
+Return a `Redirect` to send the user to another path or URL:
 
 ```rust
 use laravel::Redirect;
@@ -125,7 +125,7 @@ Ok(Redirect::back())
 <a name="redirecting-with-flashed-session-data"></a>
 ### Redirecting With Flashed Session Data
 
-Redirecting to a new URL and [flashing data to the session](session.md#flash-data) are usually done at the same time. Typically, this is done after successfully performing an action, when you flash a success message to the session. For convenience, you may flash data in a single, fluent chain with `with`:
+Use `with` to [flash data](session.md#flash-data) alongside a redirect, such as a message confirming that a form was saved:
 
 ```rust
 pub async fn update(request: Request) -> laravel::Result<Redirect> {
@@ -221,7 +221,7 @@ The download's content type comes from its name, unless you give it one with `co
 <a name="streamed-responses"></a>
 ## Streamed Responses
 
-By streaming data to the client as it is generated, you can significantly reduce memory usage and improve performance, especially for very large responses. Streamed responses allow the client to begin processing data before the server has finished sending it.
+Streaming sends chunks as they're generated, so the client can begin reading before the whole response is ready. It's useful for large exports and incremental answers without keeping the complete response in memory.
 
 Return a `Streamed`, PHP Laravel's `response()->stream()`, with a stream of chunks:
 
@@ -247,13 +247,13 @@ pub async fn answer(model: Inject<Model>) -> Streamed {
 }
 ```
 
-A producer's other errors are [reported](errors.md#reporting-errors), and end the response abruptly, so the client can tell it was cut short. A streamed response is `text/plain` unless you give it a `content_type`, and it tells proxies such as nginx not to buffer it, so each chunk reaches the client as soon as it's sent. The `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads it.
+A producer's other errors are [reported](errors.md#reporting-errors), and end the response abruptly, so the client can tell it was cut short. A streamed response is `text/plain` unless you give it a `content_type`, and it sends `X-Accel-Buffering: no` to request unbuffered delivery from proxies that support it. The `useStream` hook of `@laravel/stream-react` and `@laravel/stream-vue` reads it.
 
 A stream is the async version of an iterator: its values arrive over time, and each may make you wait for it. Laravel Omega re-exports what you need to work with them as `laravel::stream`: `StreamExt` gives every stream its methods, such as `map`, `filter`, `then` and `chain`, once it's imported, and `stream::iter(..)` makes a stream of values you already have.
 
-Laravel Omega's middleware never buffer a stream, so each chunk reaches the client as soon as it's produced, even through the `web` group's sessions, cookies and Inertia.
+Laravel Omega's built-in middleware pass streams through without buffering, including the `web` group's sessions, cookies and Inertia. Custom middleware and proxies may have their own buffering behavior.
 
-A stream is read after its handler has returned, but in the request's context still, so helpers such as `view()` and `url()` work inside it, and what it logs is tagged with the request.
+A stream is read after its handler has returned, still in the request's context, so helpers such as `view()` and `url()` work inside it, and what it logs is tagged with the request.
 
 <a name="streamed-json-responses"></a>
 ### Streamed JSON Responses
@@ -304,7 +304,7 @@ EventStream::new(stream::iter(1..=3).map(|done| Json(json!({ "done": done }))))
 
 By the time an event is sent, the response has begun, so a view that fails to render can't become an error page: it's [reported](errors.md) like any failure, and the stream carries on without it.
 
-An event stream sends a comment every 15 seconds while it's quiet, so proxies don't close the connection (`keep_alive(..)` changes how often), and tells proxies such as nginx not to buffer it. It ends when the server [begins to stop](console.md#stopping-gracefully), rather than holding up the deploy, and browsers reconnect by themselves, to the new server.
+An event stream sends a comment every 15 seconds while it's quiet, so proxies don't close the connection (`keep_alive(..)` changes how often), and sends `X-Accel-Buffering: no` to request unbuffered delivery. It ends when the server [begins to stop](console.md#stopping-gracefully), rather than holding up the deploy, and browsers reconnect by themselves, to the new server.
 
 When its events run out, a stream ends with an `update` event of `</stream>`, as PHP Laravel's do, which tells the `@laravel/stream` hooks it's finished. `end_with(..)` sends another event instead, and `without_end_event()` none. With a plain `EventSource`, close it when the end event arrives: browsers reconnect to a stream that ends by itself, as they would after a dropped connection. A stream the server stops sends no end event, so browsers do reconnect, to the new server.
 

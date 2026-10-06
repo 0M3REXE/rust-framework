@@ -41,7 +41,7 @@ PHP Laravel's container lets you resolve anything at any time. Laravel Omega's w
 2. **Build.** When the application boots, every service is built once, in the order their dependencies need. A service's factory resolves what it needs from its `Resolver`.
 3. **Boot.** Providers, then your application, receive the `Container` of built services, with mutable access, to wire them together.
 
-After booting, services are frozen and shared with every request, read-only, with no locks to slow anything down.
+After booting, the container shares services with every request. Services that need mutable state manage their own synchronization.
 
 <a name="registering-services"></a>
 ## Registering Services
@@ -69,7 +69,7 @@ Most services take some work to build, such as connecting to a database. Registe
 app.singleton(|app| async move {
     let url = &app.config().section::<DatabaseConfig>().url;
 
-    Database::connect(url).await
+    Ok(Database::connect(url).await?)
 });
 ```
 
@@ -125,7 +125,7 @@ pub enum Cache {
 app.singleton(|app| async move {
     Ok(match app.config().section::<CacheConfig>().driver {
         CacheDriver::Redis => Cache::Redis(RedisStore::connect().await?),
-        CacheDriver::File => Cache::File(FileStore::new("storage/cache")),
+        CacheDriver::File => Cache::File(FileStore::new(app.config().app.storage_path("cache"))),
     })
 });
 ```
@@ -194,9 +194,9 @@ It works anywhere the application is running: while it handles a request, and in
 Code that holds the application itself, rather than running inside it, asks it for a service with `service`, PHP Laravel's `app(..)` in a test. It's the same instance your handlers get, so a test can seed data through it:
 
 ```rust
-#[tokio::test]
+#[laravel::test]
 async fn the_index_lists_posts() {
-    let app = app::create();
+    let app = app::testing::create();
     app.service::<Posts>().await.create("Hello").await;
 
     app.get("/").await.assert_see("Hello");
@@ -204,6 +204,8 @@ async fn the_index_lists_posts() {
 ```
 
 It boots the application first, if it hasn't yet, and panics if it can't, or if no provider registered the service. Calling the service still happens outside the application, so a service whose methods use Laravel Omega's helpers, such as `laravel::route` or `laravel::once`, should be called inside [`scope`](context.md#working-outside-a-request) instead.
+
+[Application tests](testing.md#unit-and-application-tests) run in a scope automatically: give the test an `Application` argument and call `laravel::service::<Posts>()` directly.
 
 <a name="when-something-goes-wrong"></a>
 ## When Something Goes Wrong

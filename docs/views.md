@@ -102,7 +102,7 @@ struct Dashboard {
 view("dashboard", Dashboard { user, orders })
 ```
 
-The data must serialize to a map, as a struct or `data!` does, so each field becomes a variable. A value that can't be serialized, such as a map whose keys aren't strings, fails the render with a server error that names it.
+The data must serialize to a map, as a struct or `data!` does, so each field becomes a variable. A value that can't be serialized, such as a map with compound keys, fails the render with a server error that names it.
 
 <a name="sharing-data-with-all-views"></a>
 ### Sharing Data With All Views
@@ -172,7 +172,7 @@ With [htmx](https://htmx.org), the browser often asks for one part of a page rat
 ```rust
 use laravel::htmx::Htmx;
 
-pub async fn index(htmx: Htmx, request: Request, users: Inject<Users>) -> View {
+pub async fn index(htmx: Htmx, users: Inject<Users>, request: Request) -> View {
     let users = users.search(request.query("q").unwrap_or_default()).await;
 
     view("users.index", data! { users }).fragment_if(htmx.is_partial(), "results")
@@ -254,7 +254,7 @@ What an engine is given:
 
 Errors in a template should be `laravel::view::TemplateError`s, with the template's file and line, so the [debug page](errors.md#debug-mode) shows the template's source around the line. Engines should also offer templates Laravel Omega's helpers, in their own syntax: `laravel::view::vite`, `laravel::view::vite_react_refresh`, `laravel::view::js`, `laravel::url`, `laravel::csrf_token`, `laravel::csrf_field`, the session's values, and `laravel::view::Attributes` for components' attributes.
 
-To drop MiniJinja entirely, turn off Laravel Omega's default features and keep the ones you use: `laravel-omega = { version = "..", default-features = false, features = ["inertia"] }`.
+To drop MiniJinja entirely, turn off Laravel Omega's default features and keep the ones you use: `laravel-omega = { path = "../laravel-omega", default-features = false, features = ["inertia"] }`.
 
 <a name="coming-from-laravel"></a>
 ## Coming From PHP Laravel

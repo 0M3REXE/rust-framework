@@ -8,7 +8,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-The default Laravel Omega application structure is intended to provide a great starting point for both large and small applications. If you've used PHP Laravel, much of it will look familiar, and that's on purpose: each part of the skeleton maps to its PHP Laravel counterpart. But you are free to organize your application however you like; Laravel Omega imposes almost no restrictions on where any given module is located.
+The skeleton gives routes, handlers, middleware and frontend files familiar places to live. These are conventions you can build on, not restrictions on where your Rust modules may go.
 
 <a name="the-root-directory"></a>
 ## The Root Directory
@@ -30,7 +30,8 @@ The default Laravel Omega application structure is intended to provide a great s
 | Path | PHP Laravel's | What it holds |
 | --- | --- | --- |
 | `src/main.rs` | `artisan`, `public/index.php` | The binary, which serves your application or runs a [console command](console.md). |
-| `src/app.rs` | `bootstrap/app.php`, `bootstrap/providers.php`, `app/Providers` | Configures your application: its config, packages' [service providers](providers.md), services, routes, middleware and error handling. `app::configure()` returns the builder, and `app::create()` builds it, for tests. |
+| `src/app.rs` | `bootstrap/app.php`, `bootstrap/providers.php`, `app/Providers` | Configures your application: its config, packages' [service providers](providers.md), services, routes, middleware and error handling. `app::configure()` returns the builder; `app::create()` builds it. |
+| `src/testing.rs` | `tests/TestCase.php` | Creates an isolated application for `#[laravel::test]`; customize its test configuration here. |
 | `src/config/` | `config/*.php` | Your [config files](configuration.md#config-files), once you need any: a new application has none, since `.env` and Laravel Omega's defaults cover it. |
 | `src/routes/web.rs` | `routes/web.php` | Web routes, with sessions, cookies and Inertia. |
 | `src/routes/api.rs` | `routes/api.php` | API routes, prefixed with `/api` and stateless. |

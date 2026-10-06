@@ -12,7 +12,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Some of Laravel Omega's most convenient helpers, such as `laravel::route`, `laravel::service`, `laravel::cookies` and `laravel::once`, work without being passed anything. They can, because everything your application runs, runs inside a **context**: the application's routes, services and configuration, plus whatever belongs to the work at hand, such as the current request's cookies.
+Some of Laravel Omega's most convenient helpers, such as `laravel::route`, `laravel::service`, `laravel::cookies` and `laravel::once`, work without being passed anything. During a request, they read a task-local **context**: the application's routes, services and configuration, plus values for the current work, such as the request's cookies. You can also create a context for work outside HTTP.
 
 ```rust
 pub fn team_url(team: &Team) -> laravel::Result<String> {
@@ -29,7 +29,7 @@ The context has three layers, and each helper needs only some of them:
 
 | Helper | Needs | Works in |
 | --- | --- | --- |
-| `laravel::service`, `laravel::crypt::*` | The application | Any context |
+| `laravel::config`, `laravel::service`, `laravel::crypt::*` | The application | Any context |
 | `laravel::route`, `laravel::url` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
 | `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
 | `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
@@ -42,7 +42,7 @@ The context has three layers, and each helper needs only some of them:
 <a name="memoizing-with-once"></a>
 ## Memoizing With Once
 
-The `once` function computes a value once per context, so later calls from the same place in your code get a copy of the first result. It's perfect for values you need in several places while handling a request, such as the current team:
+The `once` function computes a value once per context, so later calls from the same place in your code get a copy of the first result. It's useful for values you need in several places while handling a request, such as the current team:
 
 ```rust
 pub async fn current_team() -> Option<Team> {
@@ -84,12 +84,12 @@ See [Adding Context](logging.md#adding-context) in the logging docs for what's l
 <a name="working-outside-a-request"></a>
 ## Working Outside a Request
 
-`app.scope(..)` runs a future inside the application, the way a request runs, without needing a request. It boots the application first, if it hasn't booted yet. That makes code that uses helpers easy to test directly:
+`app.scope(..)` runs a future inside the application without a request, booting it first if needed. [Application tests](testing.md#unit-and-application-tests) create this scope for you:
 
 ```rust
-#[tokio::test]
-async fn the_current_team_is_found() {
-    let team = app::create().scope(current_team()).await;
+#[laravel::test]
+async fn the_current_team_is_found(_app: laravel::Application) {
+    let team = current_team().await;
 
     assert!(team.is_some());
 }

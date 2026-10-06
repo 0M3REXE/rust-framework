@@ -6,6 +6,7 @@
     - [The Register Method](#the-register-method)
     - [The Boot Method](#the-boot-method)
     - [The Routes and Middleware Methods](#the-routes-and-middleware-methods)
+    - [The Views Method](#the-views-method)
     - [The Logging Method](#the-logging-method)
     - [The Exceptions Method](#the-exceptions-method)
 - [Registering Providers](#registering-providers)
@@ -15,7 +16,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Service providers are how packages plug into a Laravel Omega application. Every package you install adds its services, config, routes and middleware through a service provider.
+Service providers are how packages plug into a Laravel Omega application. A provider can add services, configuration, routes, middleware and views.
 
 Your application doesn't need one. `src/app.rs` has a builder method for every provider hook, and it always runs after every provider, so a fresh application has no providers of its own. As your application grows, you may still group parts of it into providers, such as a `BillingServiceProvider`. See [Your Application Doesn't Need One](#your-application-doesnt-need-one).
 
@@ -96,6 +97,21 @@ fn middleware(&self, middleware: &mut MiddlewareConfig, config: &Config) {
 
 Your application's own `with_middleware` runs after every provider's `middleware`, so it can remove anything a package added.
 
+<a name="the-views-method"></a>
+### The Views Method
+
+The `views` hook registers a package's view namespaces, engines and shared data. It receives the final configuration, just like `with_views`. Packages should [embed their views](packages.md#views), so a deployed application doesn't need the package's source files:
+
+```rust
+use laravel::view::ViewConfig;
+
+fn views(&self, views: &mut ViewConfig, _config: &Config) {
+    views.namespace("inspire", laravel::embed!("resources/views"));
+}
+```
+
+See [Views](views.md) for engine registration and shared data.
+
 <a name="the-logging-method"></a>
 ### The Logging Method
 
@@ -120,7 +136,7 @@ fn exceptions(&self, exceptions: &mut Exceptions, config: &Config) {
 }
 ```
 
-Your application's own `with_exceptions` runs after every provider's `exceptions`, so a status or renderer it gives the same error type replaces the package's.
+Your application's own `with_exceptions` runs after every provider's `exceptions`, so its status mappings and renderers take precedence over the package's. A renderer can return `None` to let an earlier one handle the error.
 
 <a name="registering-providers"></a>
 ## Registering Providers
@@ -183,4 +199,4 @@ Providers run in the order they're added, one hook at a time:
 7. Every provider's `exceptions`, then the application's `with_exceptions`.
 8. When the application boots: every service is built, then every provider's `boot` runs, then the application's `booted` callbacks.
 
-If you'd like to see every hook in action, the `laravel-omega-package` crate is a small package that uses each of them, tested from outside the framework. See [Package Development](packages.md).
+The [example package](../../laravel-omega-package/README.md) shows configuration, services, routes, middleware and embedded views in use, with tests from outside the framework. See [Package Development](packages.md) for the full set of hooks.

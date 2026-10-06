@@ -1,11 +1,26 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
-//! re-exports them: `laravel::embed!`.
+//! re-exports them as `laravel::embed!` and `#[laravel::test]`.
+
+mod testing;
 
 use std::path::{Path, PathBuf};
 
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{LitStr, parse_macro_input};
+
+/// Run a unit test, or boot an application test when it takes an `Application`.
+///
+/// Application tests use `app::testing::create` by default. Set
+/// `app = path::to::factory` to use another factory.
+#[proc_macro_attribute]
+pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
+    let args = parse_macro_input!(args as testing::Args);
+    let function = parse_macro_input!(input as syn::ItemFn);
+    testing::expand(args, function)
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
 
 /// Embed a directory's files in the binary: `laravel::embed!("resources/views")`.
 ///
