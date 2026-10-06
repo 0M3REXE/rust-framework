@@ -29,6 +29,8 @@ pub struct ViewConfig {
     namespaces: BTreeMap<String, ViewSource>,
     shared: Map<String, Value>,
     base_path: PathBuf,
+    #[cfg(feature = "minijinja")]
+    minijinja: Vec<super::jinja::Configure>,
 }
 
 impl ViewConfig {
@@ -38,6 +40,8 @@ impl ViewConfig {
             namespaces: BTreeMap::new(),
             shared: Map::new(),
             base_path: config.app.base_path.clone(),
+            #[cfg(feature = "minijinja")]
+            minijinja: Vec::new(),
         };
 
         #[cfg(feature = "minijinja")]
@@ -107,6 +111,31 @@ impl ViewConfig {
         self
     }
 
+    /// Configure the built-in MiniJinja engine, such as to add filters and
+    /// functions of your own. Each call adds to the engine, whichever
+    /// extensions it's registered for, so a package's provider and the
+    /// application each configure it without replacing the other's; the
+    /// application's `with_views` runs last.
+    ///
+    /// ```
+    /// use laravel::view::ViewConfig;
+    ///
+    /// fn views(views: &mut ViewConfig) {
+    ///     views.minijinja(|environment| {
+    ///         environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+    ///         environment.add_function("year", || 2026);
+    ///     });
+    /// }
+    /// ```
+    #[cfg(feature = "minijinja")]
+    pub fn minijinja(
+        &mut self,
+        configure: impl Fn(&mut minijinja::Environment<'static>) + Send + Sync + 'static,
+    ) -> &mut Self {
+        self.minijinja.push(Arc::new(configure));
+        self
+    }
+
     /// The extensions views are looked for with, in order.
     pub fn extensions(&self) -> impl Iterator<Item = &str> {
         self.engines.iter().map(|(extension, _)| extension.as_str())
@@ -126,6 +155,8 @@ impl ViewConfig {
             engines: self.engines,
             finder: Arc::new(finder),
             shared: Arc::new(self.shared),
+            #[cfg(feature = "minijinja")]
+            minijinja: super::jinja::Configures(self.minijinja.into()),
         }
     }
 }
@@ -145,6 +176,8 @@ pub(crate) struct Views {
     engines: Vec<(String, Arc<dyn Engine>)>,
     pub(super) finder: Arc<ViewFinder>,
     pub(super) shared: Arc<Map<String, Value>>,
+    #[cfg(feature = "minijinja")]
+    pub(super) minijinja: super::jinja::Configures,
 }
 
 impl Views {

@@ -604,12 +604,9 @@ async fn minijinja_takes_filters_of_your_own() {
     let app = Application::configure()
         .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_views(|views, _| {
-            views.engine(
-                "html",
-                laravel::view::MiniJinja::new().configure(|environment| {
-                    environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
-                }),
-            );
+            views.minijinja(|environment| {
+                environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+            });
         })
         .create();
 
@@ -618,6 +615,61 @@ async fn minijinja_takes_filters_of_your_own() {
         .await;
 
     assert_eq!(html.as_str(), "$19.99");
+}
+
+/// A package that adds filters of its own to the built-in engine.
+struct Shouting;
+
+impl laravel::foundation::ServiceProvider for Shouting {
+    fn views(&self, views: &mut laravel::view::ViewConfig, _: &laravel::Config) {
+        views.minijinja(|environment| {
+            environment.add_filter("shout", |text: &str| format!("{}!", text.to_uppercase()));
+            environment.add_filter("whisper", |text: &str| text.to_lowercase());
+        });
+    }
+}
+
+#[tokio::test]
+async fn packages_and_the_application_configure_minijinja_together() {
+    let root = root(
+        "configured",
+        &[
+            (
+                "resources/views/greeting.html",
+                "{{ name|shout }} {{ name|whisper }} {{ cents|money }}",
+            ),
+            ("resources/views/note.jinja", "{{ name|shout }}"),
+        ],
+    );
+    let app = Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_providers(|providers| {
+            providers.add(Shouting);
+        })
+        .with_views(|views, _| {
+            views.engine("jinja", laravel::view::MiniJinja::new());
+            views.minijinja(|environment| {
+                environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
+                // The application's run last, so its filter of the same name wins.
+                environment.add_filter("whisper", |text: &str| format!("({text})"));
+            });
+        })
+        .create();
+
+    let (greeting, note) = app
+        .scope(async {
+            (
+                view("greeting", data! { name => "Taylor", cents => 1999 })
+                    .render()
+                    .unwrap(),
+                view("note", data! { name => "Taylor" }).render().unwrap(),
+            )
+        })
+        .await;
+
+    assert_eq!(greeting.as_str(), "TAYLOR! (Taylor) $19.99");
+    // Every MiniJinja engine has them, whatever its extension.
+    assert_eq!(note.as_str(), "TAYLOR!");
 }
 
 #[tokio::test]

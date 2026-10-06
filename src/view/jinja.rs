@@ -28,7 +28,18 @@ const HELPERS: &[&str] = &[
     "htmx_config",
 ];
 
-type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
+pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
+
+/// The application's and its packages' configuration of the engine, from
+/// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
+#[derive(Clone, Default)]
+pub(crate) struct Configures(pub(crate) Arc<[Configure]>);
+
+impl fmt::Debug for Configures {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} configure callbacks", self.0.len())
+    }
+}
 
 /// Renders views in Jinja's syntax with MiniJinja: Laravel Omega's default engine,
 /// for `.html` files.
@@ -41,21 +52,9 @@ type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 /// nothing, and printing or looping over data a view wasn't given is an
 /// error.
 ///
-/// Add filters and functions of your own with [`configure`](Self::configure),
-/// registering the engine again:
-///
-/// ```
-/// use laravel::view::{MiniJinja, ViewConfig};
-///
-/// fn views(views: &mut ViewConfig) {
-///     views.engine(
-///         "html",
-///         MiniJinja::new().configure(|environment| {
-///             environment.add_filter("money", |cents: i64| format!("${:.2}", cents as f64 / 100.0));
-///         }),
-///     );
-/// }
-/// ```
+/// Add filters and functions of your own with [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
+/// [`configure`](Self::configure) configures an engine of its own, such as
+/// one registered for another extension.
 pub struct MiniJinja {
     configure: Vec<Configure>,
     /// Environments by application and extension, kept outside of debug
@@ -238,7 +237,9 @@ impl MiniJinja {
                 .map_or_else(|| Value::from(()), |value| Value::from_serialize(&value)))
         });
 
-        for configure in &self.configure {
+        // The engine's own, then the application's and its packages', from
+        // `ViewConfig::minijinja`, which have the last word.
+        for configure in self.configure.iter().chain(template.minijinja.0.iter()) {
             configure(&mut environment);
         }
 

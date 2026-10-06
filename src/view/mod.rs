@@ -269,6 +269,8 @@ impl View {
             block: self.block.as_deref(),
             finder: &views.finder,
             config: context.config(),
+            #[cfg(feature = "minijinja")]
+            minijinja: &views.minijinja,
         })?;
 
         if self.oob.is_empty() {

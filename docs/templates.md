@@ -346,23 +346,23 @@ A `filter` block applies a filter to a whole block of markup:
 <a name="custom-filters-and-functions"></a>
 ### Custom Filters and Functions
 
-To add filters and functions of your own, register MiniJinja again with `configure`, which adjusts its environment. Each is a Rust function or closure, whose arguments are converted from the template's values:
+To add filters and functions of your own, configure MiniJinja with `minijinja`, in `with_views` or a service provider's `views` hook. Each is a Rust function or closure, whose arguments are converted from the template's values:
 
 ```rust
-use laravel::view::MiniJinja;
-
 Application::configure()
     .with_views(|views, _| {
-        views.engine("html", MiniJinja::new().configure(|environment| {
+        views.minijinja(|environment| {
             environment.add_filter("money", |cents: i64| format!("${}.{:02}", cents / 100, cents % 100));
             environment.add_function("year", || 2026);
-        }));
+        });
     })
 ```
 
 ```html
 {{ order.total|money }} &copy; {{ year() }}
 ```
+
+Each call adds to the engine, so packages and your application add filters without replacing each other's. Your application's `with_views` runs after every provider's `views` hook, so its filters win when names collide.
 
 Laravel Omega re-exports MiniJinja as `laravel::view::minijinja`, for its types, such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters ready to add, such as `truncate`, `wordcount` and date formatting.
 

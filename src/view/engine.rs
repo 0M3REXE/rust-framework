@@ -81,6 +81,9 @@ pub struct Template<'a> {
     pub(super) block: Option<&'a str>,
     pub(super) finder: &'a Arc<ViewFinder>,
     pub(super) config: &'a Config,
+    /// The application's and its packages' configuration of MiniJinja.
+    #[cfg(feature = "minijinja")]
+    pub(super) minijinja: &'a super::jinja::Configures,
 }
 
 impl Template<'_> {
