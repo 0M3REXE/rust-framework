@@ -139,24 +139,18 @@ A prop that may fail is made with `inertia::try_lazy`, whose callback returns a 
 <a name="validation-errors"></a>
 ### Validation Errors
 
-When a form submission is invalid, redirect back with the errors. They're shared with the page in its `errors` prop, which Inertia's form helpers read:
+Use [typed validation](validation.md) with `Valid<T>`, or call `request.validate::<T>()?`. Failed validation redirects back with errors, shared through the page's `errors` prop for Inertia's form helpers. Old input is flashed without passwords; Inertia's form helpers retain their client-side input state.
+
+For errors discovered in the handler, use Laravel Omega's redirect:
 
 ```rust
-use laravel::Response;
-use laravel::inertia::{Inertia, ValidationErrors};
+use laravel::validation::InvalidInput;
 
-pub async fn store(inertia: Inertia, request: Request) -> laravel::Result<Response> {
-    if request.string("name").is_none() {
-        let errors = ValidationErrors::new().with("name", "The name field is required.");
-
-        return Ok(Response::new(inertia.back_with_errors(errors)));
-    }
-
-    // ...
-
-    Ok(Response::new(Redirect::route(users::index, ())?))
-}
+let errors = InvalidInput::new().with("name", "This name is already in use.");
+return Ok(Redirect::back().with_errors(errors));
 ```
+
+Inertia's `back_with_errors` and `ValidationErrors` remain available for plain Axum applications and the existing `validator` and `garde` integrations.
 
 <a name="flash-data"></a>
 ### Flash Data

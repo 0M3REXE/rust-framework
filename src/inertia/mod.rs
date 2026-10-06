@@ -401,7 +401,25 @@ impl ::inertia::Session for crate::session::Session {
     }
 
     async fn pull(&self, key: &str) -> Option<serde_json::Value> {
-        crate::session::Session::pull(self, key)
+        let stored: Option<serde_json::Value> = crate::session::Session::pull(self, key);
+        if key != ::inertia::session::key::ERRORS {
+            return stored;
+        }
+        let Some(errors) = crate::session::Session::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors")
+        else {
+            return stored;
+        };
+        let mut bags = stored.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+        let default = bags.entry("default").or_insert_with(|| serde_json::json!({}));
+        if let Some(default) = default.as_object_mut() {
+            for (field, messages) in errors {
+                let stored = default.entry(field).or_insert_with(|| serde_json::json!([]));
+                if let (Some(stored), Some(messages)) = (stored.as_array_mut(), messages.as_array()) {
+                    stored.extend(messages.iter().cloned());
+                }
+            }
+        }
+        Some(serde_json::Value::Object(bags))
     }
 }
 

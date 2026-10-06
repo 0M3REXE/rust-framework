@@ -157,7 +157,7 @@ return Err(laravel::abort(429).with_header(header::RETRY_AFTER, "60"));
 When a request's input isn't valid, the error to return is `InvalidInput`, with a message for each field that's wrong. It responds with a `422 Unprocessable Content`, and to clients that expect JSON, in the same shape as PHP Laravel's validation errors:
 
 ```rust
-use laravel::http::InvalidInput;
+use laravel::validation::InvalidInput;
 
 return Err(InvalidInput::new()
     .with("email", "That email is already invited.")

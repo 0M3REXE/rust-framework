@@ -241,7 +241,8 @@ Each piece is wrapped in a `<div>`, which htmx removes as it swaps. Table rows c
 With htmx, a form that fails validation is rendered again, with its errors, and swapped in where it was: the [recommended](https://htmx.org/docs/#response-handling) way. Answer with a `422 Unprocessable Content` and the form's block, given its errors with `with_errors`:
 
 ```rust
-use laravel::http::{InvalidInput, StatusCode};
+use laravel::http::StatusCode;
+use laravel::validation::InvalidInput;
 
 pub async fn store(request: Request) -> (StatusCode, View) {
     let email = request.string("email").unwrap_or_default().to_owned();

@@ -61,6 +61,7 @@ pub mod stream;
 pub mod testing;
 mod type_map;
 pub mod url;
+pub mod validation;
 pub mod view;
 
 pub use axum;

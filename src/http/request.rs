@@ -22,6 +22,7 @@ use crate::error::{Error, Result};
 use crate::http::middleware::{BodyLimit, TrustedClient};
 use crate::routing::{CurrentRoute, Group, InvalidSignature, RouteHandler, signed};
 use crate::session::Session;
+use crate::validation::InvalidInput;
 
 /// The configuration of requests handled outside of an application, such
 /// as in unit tests: the defaults, without reading the environment.
@@ -731,6 +732,20 @@ impl Request {
         input::get(&self.input, path)
     }
 
+    /// Input flashed for this request after a previous form submission.
+    /// Reads dotted paths without consuming the value. Returns `None` when
+    /// the field was absent or this request has no session.
+    ///
+    /// ```
+    /// # fn form(request: laravel::Request) {
+    /// let name = request.old("name");
+    /// let first_tag = request.old("tags.0");
+    /// # }
+    /// ```
+    pub fn old(&self, path: &str) -> Option<Value> {
+        old(self.extension::<Session>()?, path)
+    }
+
     /// An input value as a string.
     pub fn string(&self, path: &str) -> Option<&str> {
         self.input(path)?.as_str()
@@ -852,13 +867,55 @@ impl Request {
             .map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
 
+    /// Decode and validate input with the rules declared on `T`.
+    ///
+    /// Both rule and decoding errors are collected, even when another field
+    /// prevents the type from being constructed. Catch the errors to render
+    /// an htmx form with `422`, or use `?` for the normal validation response.
+    ///
+    /// # Errors
+    ///
+    /// JSON/API requests receive `422`. Browser requests with a session
+    /// redirect back with errors and old input; passwords are not flashed.
+    pub fn validate<T: DeserializeOwned + crate::validation::Validate>(&self) -> std::result::Result<T, InvalidInput> {
+        let rules = T::rules();
+        let validation = rules.validate_input(&self.input);
+        let decoded = super::typed::deserialize_input_with::<T>(&self.input, &|path, message| {
+            validation.decoding_message(path, message)
+        });
+        let mut errors = validation.errors;
+        if let Err(invalid) = &decoded {
+            for (field, messages) in invalid.errors() {
+                // Failed requirements also stop child decoding messages. Other
+                // rules, such as collection limits, still collect child errors.
+                if !errors.errors().contains_key(field)
+                    && !validation
+                        .stopped
+                        .iter()
+                        .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')))
+                {
+                    for message in messages {
+                        errors.add(field, message);
+                    }
+                }
+            }
+        }
+        if errors.is_empty() {
+            // An unsuccessful decode always contributes at least one error.
+            decoded
+        } else {
+            errors.input = Some(Box::new(crate::validation::old_input(&self.input)));
+            Err(errors)
+        }
+    }
+
     /// Deserialize all input into a type. Forms send every value as text,
     /// so numbers and booleans are read from it: `age=42` is a `u32`, and a
     /// checkbox's `on` is `true`.
     ///
     /// # Errors
     ///
-    /// Fails with [`InvalidInput`](super::InvalidInput), a `422 Unprocessable
+    /// Fails with [`InvalidInput`](crate::validation::InvalidInput), a `422 Unprocessable
     /// Content`, naming every field that doesn't match the type: a missing
     /// `email` is "The email field is required."
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T> {
@@ -1018,12 +1075,45 @@ fn wildcard_match(pattern: &str, value: &str) -> bool {
     rest.ends_with(last)
 }
 
+// Shared with the template helper, which reaches the session through context.
+pub(crate) fn old(session: &Session, path: &str) -> Option<Value> {
+    let input = session.get::<Map<String, Value>>("_old_input")?;
+    input::get(&input, path).cloned()
+}
+
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
     use serde::Deserialize;
 
     use super::*;
+
+    #[test]
+    fn old_input_reads_the_requests_session_without_context_or_consuming_values() {
+        let mut request = Request::from_http(http::Request::get("/?name=Current").body(Body::empty()).unwrap());
+        assert_eq!(request.old("name"), None);
+
+        let session = Session::start("old-input-test".to_owned(), Map::new()).unwrap();
+        request.extensions_mut().insert(session.clone());
+        assert_eq!(request.old("name"), None);
+        session.flash(
+            "_old_input",
+            serde_json::json!({
+                "name": "Previous",
+                "users": {"7": {"name": "Sparse"}},
+                "tags": ["rust"],
+                "blank": null,
+            }),
+        );
+
+        assert_eq!(request.old("name"), Some(Value::from("Previous")));
+        assert_eq!(request.old("name"), Some(Value::from("Previous")));
+        assert_eq!(request.input("name"), Some(&Value::from("Current")));
+        assert_eq!(request.old("users.7.name"), Some(Value::from("Sparse")));
+        assert_eq!(request.old("tags.0"), Some(Value::from("rust")));
+        assert_eq!(request.old("blank"), Some(Value::Null));
+        assert_eq!(request.old("missing"), None);
+    }
 
     #[rstest]
     #[case::trailing_wildcard("users.*", "users.show")]

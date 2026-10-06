@@ -20,7 +20,8 @@ use tower::{Layer, Service};
 
 use crate::error::{Error, abort};
 use crate::http::file::PendingFile;
-use crate::http::{IntoStatusCode, InvalidInput, Request, StatusCode};
+use crate::http::{IntoStatusCode, Request, StatusCode};
+use crate::validation::InvalidInput;
 
 type Renderer = Arc<dyn Fn(&Error, &Request, StatusCode) -> Option<Response> + Send + Sync>;
 type Reporter = Arc<dyn Fn(&Error) + Send + Sync>;
@@ -314,6 +315,19 @@ impl ExceptionHandler {
         } else {
             error.to_string()
         };
+
+        if status == StatusCode::UNPROCESSABLE_ENTITY
+            && let Some(invalid) = error.downcast_ref::<InvalidInput>()
+            && let Some(input) = &invalid.input
+            && !request.expects_json()
+            && request.header("hx-request") != Some("true")
+            && request.session().is_ok()
+        {
+            return crate::Redirect::back()
+                .with_errors(invalid)
+                .with_input(input)
+                .into_response();
+        }
 
         if request.expects_json() {
             let mut body = json!({ "message": message });

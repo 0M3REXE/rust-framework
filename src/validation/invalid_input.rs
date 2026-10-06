@@ -3,22 +3,36 @@
 use std::fmt;
 
 use indexmap::IndexMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
-/// The request's input isn't valid: messages by field, such as
-/// `user.email`. It responds with a `422 Unprocessable Content`, and as
-/// JSON in PHP Laravel's shape:
+/// Input validation failures, with messages by field, such as `user.email`.
+/// For HTTP requests, the JSON response has a `422 Unprocessable Content`
+/// status and Laravel Classic's shape:
 ///
 /// ```json
 /// { "message": "The email field is required.", "errors": { "email": ["The email field is required."] } }
 /// ```
 ///
 /// [`Request::parse`](crate::Request::parse) fails with one, naming every
-/// field that didn't fit.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+/// field that didn't fit. [`Request::validate`](crate::Request::validate)
+/// also evaluates declared rules and redirects browser forms with a session
+/// back with errors and old input. Only the field messages are serialized.
+///
+/// ```
+/// use laravel::validation::InvalidInput;
+///
+/// let errors = InvalidInput::new().with("email", "This email address is already taken.");
+/// assert_eq!(errors.errors()["email"], ["This email address is already taken."]);
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InvalidInput {
     errors: IndexMap<String, Vec<String>>,
+    // Captured at validation because the exception boundary may hold only
+    // the request parts, without the body the extractor consumed.
+    #[serde(skip)]
+    pub(crate) input: Option<Box<Map<String, Value>>>,
 }
 
 impl InvalidInput {
@@ -83,5 +97,15 @@ mod tests {
             .with("email", "The email must be valid.");
 
         assert_eq!(input.to_string(), "The name field is required. (and 2 more errors)");
+    }
+
+    #[test]
+    fn empty_single_and_two_message_summaries_match_classic() {
+        let mut input = InvalidInput::new();
+        assert_eq!(input.to_string(), "The given data was invalid.");
+        input.add("name", "The name field is required.");
+        assert_eq!(input.to_string(), "The name field is required.");
+        input.add("email", "The email field is required.");
+        assert_eq!(input.to_string(), "The name field is required. (and 1 more error)");
     }
 }

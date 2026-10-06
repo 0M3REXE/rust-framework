@@ -1005,6 +1005,90 @@ impl TestResponse {
         self
     }
 
+    /// Assert validation errors in JSON or the session. An empty list
+    /// asserts that at least one field failed; names are literal dotted paths.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the response has no errors or a named field has none.
+    #[track_caller]
+    pub fn assert_invalid(&self, fields: &[&str]) -> &Self {
+        let errors = self.validation_errors();
+        assert!(!errors.is_empty(), "expected validation errors.\n\n{}", self.summary());
+        for field in fields {
+            assert!(
+                errors.contains_key(*field),
+                "expected validation errors for `{field}`.\n\n{}",
+                self.summary()
+            );
+        }
+        self
+    }
+
+    /// Assert there are no validation errors, or none for the given fields.
+    ///
+    /// # Panics
+    ///
+    /// Panics when validation errors are present for a checked field.
+    #[track_caller]
+    pub fn assert_valid(&self, fields: &[&str]) -> &Self {
+        let errors = self.validation_errors();
+        if fields.is_empty() {
+            assert!(
+                errors.is_empty(),
+                "unexpected validation errors: {errors:?}.\n\n{}",
+                self.summary()
+            );
+        } else {
+            for field in fields {
+                assert!(
+                    !errors.contains_key(*field),
+                    "unexpected validation errors for `{field}`.\n\n{}",
+                    self.summary()
+                );
+            }
+        }
+        self
+    }
+
+    /// Assert the session contains errors for the given fields.
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is no session or a checked field has no errors.
+    #[track_caller]
+    pub fn assert_session_has_errors(&self, fields: &[&str]) -> &Self {
+        self.expect_session();
+        let errors = self.session("errors").and_then(Value::as_object);
+        assert!(
+            errors.is_some_and(|errors| !errors.is_empty()),
+            "expected session validation errors.\n\n{}",
+            self.summary()
+        );
+        for field in fields {
+            assert!(
+                errors.is_some_and(|errors| errors.contains_key(*field)),
+                "expected session errors for `{field}`.\n\n{}",
+                self.summary()
+            );
+        }
+        self
+    }
+
+    fn validation_errors(&self) -> Map<String, Value> {
+        let mut errors = self
+            .session("errors")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Ok(Value::Object(json)) = serde_json::from_slice::<Value>(&self.body)
+            && let Some(json) = json.get("errors").and_then(Value::as_object)
+        {
+            errors.extend(json.clone());
+        }
+        errors
+    }
+
     /// A session value, by dot-notation key, as the request left the session:
     /// including what it flashed for the next request.
     pub fn session(&self, key: &str) -> Option<&Value> {

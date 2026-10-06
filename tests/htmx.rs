@@ -7,9 +7,10 @@ use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::htmx::{self, Htmx};
 use laravel::http::ResponseExt;
-use laravel::http::{InvalidInput, StatusCode};
+use laravel::http::StatusCode;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
+use laravel::validation::InvalidInput;
 use laravel::view::{Html, View, data, view};
 use laravel::{Application, Redirect};
 

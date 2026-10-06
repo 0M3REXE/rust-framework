@@ -38,6 +38,7 @@ The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `S
 - [CSRF Protection](csrf.md)
 - [Handlers](handlers.md)
 - [Requests](requests.md)
+- [Validation](validation.md)
 - [Responses](responses.md)
 - [URL Generation](urls.md)
 - [Session](session.md)
@@ -69,6 +70,6 @@ The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `S
 <a name="whats-next"></a>
 ## What's Next
 
-Laravel Omega is young, and some of what you'd expect from PHP Laravel isn't here yet: resource routes, route model binding, optional route parameters and constraints, rate limiting, validation, the database (and with it a database session driver), queues, the scheduler and maintenance mode.
+Laravel Omega is young, and some of what you'd expect from PHP Laravel isn't here yet: resource routes, route model binding, optional route parameters and constraints, rate limiting, the database (and with it a database session driver), queues, the scheduler and maintenance mode.
 
-Typed validation is planned: a `Valid<T>` extractor that deserializes the request into your own type, validates it, and responds with a `422` (or, for Inertia, redirects back with the errors) when it fails.
+Typed [validation](validation.md) supports nested objects, lists, collection constraints, conditional rules, custom rules, custom messages and friendly field labels. The larger rule catalog, database rules and translations are still to come.

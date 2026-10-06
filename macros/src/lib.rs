@@ -2,12 +2,21 @@
 //! re-exports them as `laravel::embed!` and `#[laravel::test]`.
 
 mod testing;
+mod validation;
 
 use std::path::{Path, PathBuf};
 
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{LitStr, parse_macro_input};
+
+/// Declare typed request input rules. Use through `laravel::validation::Validate`.
+#[proc_macro_derive(Validate, attributes(validate, serde))]
+pub fn validate(input: TokenStream) -> TokenStream {
+    validation::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
 
 /// Run a unit test, or boot an application test when it takes an `Application`.
 ///

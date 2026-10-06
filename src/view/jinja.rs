@@ -28,6 +28,7 @@ const HELPERS: &[&str] = &[
     "csrf_token",
     "csrf_field",
     "session",
+    "old",
     "htmx_config",
 ];
 
@@ -50,7 +51,7 @@ impl fmt::Debug for Configures {
 /// Templates find each other with view names, as in
 /// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the functions
 /// `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`,
-/// `csrf_field()`, `session(name)` and `attributes(..)`, and the filter `js`.
+/// `csrf_field()`, `session(name)`, `old(name)` and `attributes(..)`, and the filter `js`.
 /// Strings are escaped as PHP Laravel's `e()` escapes them, `None` prints
 /// nothing, and printing or looping over data a view wasn't given is an
 /// error.
@@ -241,6 +242,14 @@ impl MiniJinja {
             Ok(session
                 .get::<serde_json::Value>(name)
                 .map_or_else(|| Value::from(()), |value| Value::from_serialize(&value)))
+        });
+
+        environment.add_function("old", |name: &str, default: Option<Value>| {
+            Context::current()
+                .and_then(|context| context.session())
+                .and_then(|session| crate::http::request::old(&session, name))
+                .map(|value| Value::from_serialize(&value))
+                .unwrap_or_else(|| default.unwrap_or_else(|| Value::from(())))
         });
 
         // The engine's own, then the application's and its packages', from

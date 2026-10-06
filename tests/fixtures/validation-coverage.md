@@ -1,0 +1,76 @@
+# Validation compatibility coverage
+
+The October 6, 2026 audit reviewed the Laravel Classic test groups relevant to
+Omega's current rules. The reference checkout is
+`inspiration/laravel-framework` at `2c3294632cd68cbe35eaaa6f34fdd97087934098`.
+Fixture generators use the skeleton's installed Laravel Classic v13.34.0;
+its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
+The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
+error placement deliberately differs.
+
+There are 149 generated cases across the five fixture files. The audit added
+59 cases, plus application regressions for key handling, collection scope and
+typed output, and the missing error-summary boundaries.
+
+| Classic tests reviewed | Omega coverage |
+| --- | --- |
+| `ValidationValidatorTest`: empty strings, empty existing attributes, nullable, nullable with implicit rules, required, string, failed presence checks, string max | `validation.json` and `tests/validation.rs`: missing/null/blank/false/zero, array/object shapes, PHP trim characters, Unicode lengths, inclusive limits, rule and decode errors |
+| `ValidationValidatorTest`: min/max array branches, required_if, required_with, prohibited_if and `prohibitedRulesData`, confirmed | `validation-composition.json` and `tests/validation_composition.rs`: count boundaries, sparse/associative counts, active/inactive conditions, nullable requirements, actual-value messages, prohibited emptiness, strict confirmation |
+| `ValidationInvokableRuleTest`: pass/fail, explicit/default/implicit, access to data; `ValidationValidatorTest`: custom objects and implicit custom objects | `validation-rules.json` and `tests/validation_rules.rs`: callback execution, original values, root input, implicit and nullable behavior, duplicate messages, built-in required stopping subsequent rules |
+| `ValidationValidatorTest`: nested required/required_if/required_with/confirmed, missing item fields, repeated parent/child names; `ValidationForEachTest`: recursion and null/empty lists | `validation-nested.json` and `tests/validation_classic.rs`: application requests with exact error maps, recursive rules, sibling scope isolation, sparse keys at multiple levels; existing generic/recursive and scalar list tests |
+| `ValidationValidatorTest`: dotted keys, slash vulnerability, asterisks as input keys, empty keys | `tests/validation_classic.rs`: dotted keys cannot supply nested values; typed lists reject nonnumeric keys at the parent, including dots, asterisks, slashes and empty strings |
+| `ValidationValidatorTest`: distinct, revalidation, validated data selection; `ValidationForEachTest`: segmented distinct rules | Strict distinct fixtures, independent collection/revalidation tests, and typed struct output tests; object equality and per-list scoping are also covered in `tests/validation_composition.rs` |
+| `ValidationValidatorTest`: custom inline messages, attribute names, referenced attribute names, index and position replacement | `validation-messages.json` and `tests/validation_messages.rs`: 20 Classic cases, plus decoding metadata, aliases, independent collection/entry scopes, sparse form keys, custom-rule labels and literal parameters |
+| `ValidationExceptionTest`: zero/one/two/three-message summaries; integration `RequestValidationTest`: success/failure | `src/validation/invalid_input.rs` summary tests and existing application validation tests for API, browser, htmx and Inertia responses |
+
+The audit also inspected the fluent string/array and required-if/prohibited-if
+rule tests. Their builders and predicate forms are separate APIs; Omega's
+corresponding supported behavior is covered by the matrices above. Existing
+macro tests cover invalid declarations and unsupported serde transformations.
+
+## Deliberate differences
+
+- Omega validates decoded types as well as rules. A nonoptional struct field
+  can fail decoding when absent even if its ordinary rules skip missing input.
+  `Option<T>` supplies nullable behavior. Defaults never replace submitted
+  values before rules run.
+- `nested` and `each` explicitly traverse typed children. A failed built-in
+  requirement stops that field and its descendants. A malformed object or list
+  reports at its parent. Classic expands independent wildcard paths instead.
+- Dots identify nested paths. The derive rejects literal dots in serde field
+  names. Lists require numeric keys; associative map-entry traversal and
+  escaped literal-dot paths are not provided.
+- Length and collection counts have separate rules. PHP numeric/file branches
+  of overloaded `min` and `max` do not apply to them.
+- Conditional strings compare exactly; boolean and numeric expectations use
+  the request decoder's conversions. Invalid values never use decoder recovery
+  placeholders. References are relative to their declaring object.
+- `distinct` compares raw JSON values strictly and reports on the collection.
+  Object key order is ignored; duplicate nulls count. PHP's loose comparison,
+  `ignore_case`, wildcard grouping and per-property uniqueness are not provided.
+- `Valid<T>` returns the declared struct, including fields without annotations.
+  Extra submitted keys follow serde's policy; map/value fields keep their
+  contents. This differs from selecting an output array from validation rules.
+
+## Unsupported Classic behavior
+
+This audit does not claim coverage of Classic's entire validator. Multiple
+comparison values for `required_if`/`prohibited_if`, custom confirmation names,
+`bail`/global fail-fast, dynamic `sometimes`, conditional exclusion, array key
+allowlists, associative traversal, database/file rules and the rest of the rule
+catalog remain outside the current API. Custom rules currently return one
+message on their field; Classic's multiple-message callbacks, alternate error
+keys, validator mutation and translation APIs are not implemented. Named error
+bags, translation catalogs, application-wide message overrides, deeper index placeholders and ordinal positions remain future work.
+
+## Regenerating fixtures
+
+Run each validation PHP generator with the skeleton's Composer dependencies
+installed, then run:
+
+```sh
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages
+```
+
+The generators retain readable input cases and let Classic supply the expected
+messages. Fixture checks run without PHP; regeneration requires PHP.

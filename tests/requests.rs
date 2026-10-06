@@ -52,7 +52,11 @@ fn input_that_doesnt_fit_its_type_is_unprocessable() {
     let error = request.get::<u32>("page").unwrap_err();
     assert_eq!(error.status(), 422);
     assert!(
-        format!("{:?}", error.downcast_ref::<laravel::http::InvalidInput>().unwrap()).contains("page"),
+        format!(
+            "{:?}",
+            error.downcast_ref::<laravel::validation::InvalidInput>().unwrap()
+        )
+        .contains("page"),
         "the field is named"
     );
 }

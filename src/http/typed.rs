@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use serde::de::{self, DeserializeOwned, DeserializeSeed, Visitor};
 use serde_json::{Map, Value};
 
-use super::invalid_input::InvalidInput;
+use crate::validation::{InvalidInput, messages::Message};
 
 /// The most fields read again with a placeholder: a bound on the readings,
 /// though the type's own fields bound them anyway.
@@ -28,22 +28,38 @@ const MAX_READINGS: usize = 256;
 
 /// Read all input into a type.
 pub(crate) fn deserialize_input<T: DeserializeOwned>(input: &Map<String, Value>) -> Result<T, InvalidInput> {
-    read(Slot::Object(input), &[])
+    read(Slot::Object(input), &[], &default_message)
 }
 
 /// Read a value, at the given path in the input (`[]` for a body that's all
 /// one value), into a type.
 pub(crate) fn deserialize<T: DeserializeOwned>(value: &Value, path: &[String]) -> Result<T, InvalidInput> {
-    read(Slot::Value(value), path)
+    read(Slot::Value(value), path, &default_message)
 }
 
-fn read<T: DeserializeOwned>(slot: Slot<'_>, path: &[String]) -> Result<T, InvalidInput> {
+pub(crate) fn deserialize_input_with<T: DeserializeOwned>(
+    input: &Map<String, Value>,
+    format: &dyn Fn(&[String], &Message) -> String,
+) -> Result<T, InvalidInput> {
+    read(Slot::Object(input), &[], format)
+}
+
+fn default_message(path: &[String], message: &Message) -> String {
+    message.default_message(&key(path))
+}
+
+fn read<T: DeserializeOwned>(
+    slot: Slot<'_>,
+    path: &[String],
+    format: &dyn Fn(&[String], &Message) -> String,
+) -> Result<T, InvalidInput> {
     let mut failed: IndexMap<Vec<String>, Failed> = IndexMap::new();
 
     loop {
         let state = State {
             errors: RefCell::new(InvalidInput::new()),
             failed: &failed,
+            format,
         };
         let input = Input {
             slot,
@@ -78,7 +94,7 @@ fn read<T: DeserializeOwned>(slot: Slot<'_>, path: &[String]) -> Result<T, Inval
                 let message = entry.map_or(message, |entry| entry.message.clone());
                 let reported = (0..=path.len()).any(|len| errors.errors().contains_key(&key(&path[..len])));
                 if !reported {
-                    errors.add(key(&path), message);
+                    errors.add(key(&path), format(&path, &message));
                 }
                 return Err(errors);
             }
@@ -88,7 +104,7 @@ fn read<T: DeserializeOwned>(slot: Slot<'_>, path: &[String]) -> Result<T, Inval
 
 /// A field an earlier reading couldn't carry on from.
 struct Failed {
-    message: String,
+    message: Message,
     /// Whether the type rejected even the placeholder, so the field is left
     /// out.
     skip: bool,
@@ -99,10 +115,12 @@ struct Failed {
 struct State<'f> {
     errors: RefCell<InvalidInput>,
     failed: &'f IndexMap<Vec<String>, Failed>,
+    format: &'f dyn Fn(&[String], &Message) -> String,
 }
 
 impl State<'_> {
-    fn record(&self, path: &[String], message: String) {
+    fn record(&self, path: &[String], message: &Message) {
+        let message = (self.format)(path, message);
         self.errors.borrow_mut().add(key(path), message);
     }
 
@@ -118,15 +136,6 @@ fn key(path: &[String]) -> String {
     } else {
         path.join(".")
     }
-}
-
-/// A field's name in a message, as PHP Laravel displays it.
-fn attribute(path: &[String]) -> String {
-    key(path).replace('_', " ")
-}
-
-fn required(path: &[String]) -> String {
-    format!("The {} field is required.", attribute(path))
 }
 
 /// The value read for a field: the input's, or a placeholder, for a field
@@ -158,12 +167,12 @@ impl<'a, 's> Input<'a, 's> {
 
     /// Record why the value doesn't fit, so the reading carries on with a
     /// placeholder.
-    fn mismatch(&self, rule: &str) {
+    fn mismatch(&self, message: Message) {
         let message = match self.slot {
-            Slot::Value(Value::Null) => required(&self.path),
-            _ => format!("The {} field {rule}.", attribute(&self.path)),
+            Slot::Value(Value::Null) => Message::new("required"),
+            _ => message,
         };
-        self.state.record(&self.path, message);
+        self.state.record(&self.path, &message);
     }
 
     fn placeholder(self) -> Self {
@@ -204,11 +213,15 @@ macro_rules! integer {
                 let value = match read {
                     Some(Ok(value)) => value,
                     Some(Err(_)) => {
-                        self.mismatch(&format!("must be between {} and {}", <$kind>::MIN, <$kind>::MAX));
+                        self.mismatch(
+                            Message::new("between")
+                                .with("min", <$kind>::MIN.to_string())
+                                .with("max", <$kind>::MAX.to_string()),
+                        );
                         0
                     }
                     None => {
-                        self.mismatch("must be an integer");
+                        self.mismatch(Message::new("integer"));
                         0
                     }
                 };
@@ -230,7 +243,7 @@ macro_rules! float {
                 };
 
                 let value = read.unwrap_or_else(|| {
-                    self.mismatch("must be a number");
+                    self.mismatch(Message::new("numeric"));
                     0.0
                 });
                 #[allow(clippy::cast_possible_truncation, trivial_numeric_casts, reason = "an `f32` asked for one")]
@@ -238,7 +251,7 @@ macro_rules! float {
                 let value = if value.is_finite() {
                     value
                 } else {
-                    self.mismatch("must be a finite number");
+                    self.mismatch(Message::new("finite"));
                     0.0
                 };
                 self.at(visitor.$visit(value))
@@ -295,7 +308,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         };
 
         let value = read.unwrap_or_else(|| {
-            self.mismatch("must be true or false");
+            self.mismatch(Message::new("boolean"));
             false
         });
         self.at(visitor.visit_bool(value))
@@ -331,7 +344,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         };
 
         let value = read.unwrap_or_else(|| {
-            self.mismatch("must be a single character");
+            self.mismatch(Message::new("character"));
             ' '
         });
         self.at(visitor.visit_char(value))
@@ -342,7 +355,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Slot::Value(Value::String(text)) => self.at(visitor.visit_borrowed_str(text)),
             Slot::Placeholder => self.at(visitor.visit_borrowed_str("")),
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch("must be a string");
+                self.mismatch(Message::new("string"));
                 self.at(visitor.visit_borrowed_str(""))
             }
         }
@@ -398,7 +411,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             }
             Slot::Placeholder => self.at(visitor.visit_seq(Items::new(&self, std::iter::empty()))),
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch("must be an array");
+                self.mismatch(Message::new("array"));
                 let placeholder = self.placeholder();
                 placeholder.at(visitor.visit_seq(Items::new(&placeholder, std::iter::empty())))
             }
@@ -410,7 +423,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Slot::Placeholder => self.at(visitor.visit_seq(Placeholders::new(&self, len))),
             Slot::Value(Value::Array(_) | Value::Object(_)) | Slot::Object(_) => self.deserialize_seq(visitor),
             Slot::Value(_) => {
-                self.mismatch("must be an array");
+                self.mismatch(Message::new("array"));
                 let placeholder = self.placeholder();
                 placeholder.at(visitor.visit_seq(Placeholders::new(&placeholder, len)))
             }
@@ -442,7 +455,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             }
             Slot::Placeholder => self.at(visitor.visit_map(Fields::placeholder(&self, fields))),
             Slot::Value(_) => {
-                self.mismatch("must be an array");
+                self.mismatch(Message::new("array"));
                 // Its fields are read from nothing, quietly: the field
                 // itself is what's wrong.
                 let placeholder = self.placeholder();
@@ -465,7 +478,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             }
             Slot::Placeholder => (variants.first().copied().unwrap_or_default(), Some(Slot::Placeholder)),
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch("is invalid");
+                self.mismatch(Message::new("invalid"));
                 (variants.first().copied().unwrap_or_default(), Some(Slot::Placeholder))
             }
         };
@@ -511,7 +524,7 @@ impl<'a, I: Iterator<Item = (String, &'a Value)>> de::SeqAccess<'a> for Items<'_
             let child = self.parent.child(index, Slot::Value(item));
             let child = match self.parent.state.failed(&child.path) {
                 Some(failed) => {
-                    self.parent.state.record(&child.path, failed.message.clone());
+                    self.parent.state.record(&child.path, &failed.message);
                     if failed.skip {
                         continue;
                     }
@@ -623,7 +636,7 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
                     if let Some(failed) = self.parent.state.failed(&path)
                         && !matches!(self.parent.slot, Slot::Placeholder)
                     {
-                        self.parent.state.record(&path, failed.message.clone());
+                        self.parent.state.record(&path, &failed.message);
                     }
                 }
             }
@@ -647,7 +660,7 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         if let Some(failed) = self.parent.state.failed(&child.path)
             && !matches!(self.parent.slot, Slot::Placeholder)
         {
-            self.parent.state.record(&child.path, failed.message.clone());
+            self.parent.state.record(&child.path, &failed.message);
         }
         seed.deserialize(child)
     }
@@ -774,20 +787,20 @@ impl Failure {
     }
 
     /// The field that failed, and the message for it.
-    fn resolve(self) -> (Vec<String>, String) {
+    fn resolve(self) -> (Vec<String>, Message) {
         let mut path = self.path.unwrap_or_default();
 
         let message = match self.kind {
             Kind::Missing(field) => {
                 path.push(field.to_owned());
-                required(&path)
+                Message::new("required")
             }
             Kind::Unknown(field) => {
                 path.push(field);
-                format!("The {} field is prohibited.", attribute(&path))
+                Message::new("prohibited")
             }
-            Kind::Selected => format!("The selected {} is invalid.", attribute(&path)),
-            Kind::Invalid => format!("The {} field is invalid.", attribute(&path)),
+            Kind::Selected => Message::new("selected"),
+            Kind::Invalid => Message::new("invalid"),
         };
 
         (path, message)

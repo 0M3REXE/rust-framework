@@ -1,12 +1,14 @@
 # Requests
 
 - [Introduction](#introduction)
+- [Typed, Validated Input](#typed-validated-input)
 - [Accessing the Request](#accessing-the-request)
 - [Request Path, Host and Method](#request-path-host-and-method)
 - [Request Headers](#request-headers)
 - [Content Negotiation](#content-negotiation)
 - [Input](#input)
     - [Retrieving Input](#retrieving-input)
+    - [Old Input](#old-input)
     - [Typed Input Values](#typed-input-values)
     - [Determining if Input Is Present](#determining-if-input-is-present)
     - [Deserializing Input](#deserializing-input)
@@ -25,6 +27,31 @@
 ## Introduction
 
 `Request` gives you the current request's input, headers, cookies and files. Its helpers will feel familiar if you've used PHP Laravel's request API.
+
+<a name="typed-validated-input"></a>
+## Typed, Validated Input
+
+For a form or API endpoint, declare the input as a type and take `Valid<T>`:
+
+```rust
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct NewUser {
+    #[validate(required, max_length = 100)]
+    name: String,
+}
+
+pub async fn store(Valid(user): Valid<NewUser>) -> laravel::Result<Redirect> {
+    // Store the user...
+    Redirect::route(users::index, ())
+}
+```
+
+`Valid<T>` reads the request body, so it must be the handler's last argument. The handler receives input that fits its type and rules. Failed validation returns JSON with `422`, or redirects browser forms back with errors and old input. See [Validation](validation.md) for rules, Inertia and htmx flows, and `request.validate::<T>()` when you need to handle errors yourself.
+
+Take a `Request` for endpoints that need untyped input, files or headers. `Request::parse::<T>()` decodes input without evaluating validation rules or changing its existing `422` error behavior.
 
 <a name="accessing-the-request"></a>
 ## Accessing the Request
@@ -134,6 +161,18 @@ To retrieve only the query string, ignoring the body, use `query`:
 ```rust
 let page = request.query("page");          // Option<String>
 ```
+
+<a name="old-input"></a>
+### Old Input
+
+Use `old` to retrieve input flashed to the session after a previous form submission:
+
+```rust
+let name = request.old("name");           // Option<Value>
+let first_tag = request.old("tags.0");
+```
+
+It reads dotted paths without consuming the value and returns `None` when the field was absent or the request has no session. [Validation](validation.md#errors-and-old-input) flashes input automatically when redirecting a failed browser form; use `Redirect::back().with_input(request.all())` to flash it yourself. Old input lasts for the next request.
 
 <a name="typed-input-values"></a>
 ### Typed Input Values

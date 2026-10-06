@@ -148,6 +148,12 @@ impl Middleware for StartSession {
             }
         }
 
+        // A version reload hasn't rendered a page yet; preserve validation
+        // data until the client's following full-page visit.
+        if response.status() == http::StatusCode::CONFLICT && response.headers().contains_key("x-inertia-location") {
+            session.keep(&["errors", "_old_input"]);
+        }
+
         let (id, attributes, destroy) = session.save();
         if record {
             response.extensions_mut().insert(SavedSession(attributes.clone()));

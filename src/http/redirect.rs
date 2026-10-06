@@ -12,6 +12,7 @@ use crate::error::{Error, Result};
 use crate::routing::{RouteHandler, RouteParams};
 use crate::session::Flash;
 use crate::url::route;
+use crate::validation::InvalidInput;
 
 /// A redirect, with a `302 Found` status by default.
 ///
@@ -120,6 +121,17 @@ impl Redirect {
             Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a redirect"),
         }
         self
+    }
+
+    /// Flash validation messages for the next page, shared by views and Inertia.
+    /// Requires a session, as [`with`](Self::with) does.
+    pub fn with_errors(self, errors: impl std::borrow::Borrow<InvalidInput>) -> Self {
+        self.with("errors", errors.borrow().errors())
+    }
+
+    /// Flash old form input, excluding password fields.
+    pub fn with_input(self, input: &serde_json::Map<String, Value>) -> Self {
+        self.with("_old_input", crate::validation::old_input(input))
     }
 
     /// Respond with `301 Moved Permanently`.

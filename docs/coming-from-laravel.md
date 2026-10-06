@@ -161,7 +161,7 @@ pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Re
 }
 ```
 
-A controller becomes a module of [handlers](handlers.md), functions rather than a class, and each handler asks for what it needs as arguments. Input that doesn't match `NewUser` is rejected with a `422`. This checks the input's shape, not business rules: the Rust example doesn't yet check whether `email` is a valid address. Typed validation is planned.
+A controller becomes a module of [handlers](handlers.md), functions rather than a class, and each handler asks for what it needs as arguments. Input that doesn't match `NewUser` is rejected with a `422`. This checks the input's shape, not business rules: the Rust example doesn't yet check whether `email` is a valid address. Use [`Valid<T>`](validation.md) to add declared rules and automatic form redirects; email-format rules are not implemented yet.
 
 <a name="a-middleware"></a>
 ### A Middleware
@@ -302,12 +302,16 @@ See [HTTP Tests](testing.md).
 | `$request->getContent()` | `request.content()` |
 | `$request->json()->all()` | `request.json::<T>()?` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
-| `$request->validate([...])` | `request.parse::<T>()?` checks types and required fields; rule-based validation is not available yet |
+| `FormRequest` | A `Deserialize` + `Validate` input struct, extracted with `Valid<T>`; authorization stays in handlers or middleware |
+| `$request->validate([...])` | `request.validate::<T>()?` |
+| `redirect()->back()->withErrors(..)` | `Redirect::back().with_errors(errors)` |
+| `old('name')` | `request.old("name")`, or `old('name', default)` in a template |
+| `@error('name')` | `{% if errors.name %}{{ errors.name[0] }}{% endif %}` |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
 | An exception's `render()` or status | `exceptions.status::<E>(402)` |
-| `ValidationException` | `InvalidInput`, with PHP Laravel's JSON shape |
+| `ValidationException` | `validation::InvalidInput`, with PHP Laravel's JSON shape |
 | `Log::info('...', [...])` | `tracing::info!(field = .., "...")` |
 | `Log::withContext([...])` | `laravel::context::add(..)`; the request's ID, method, path and route are on every line already |
 | `Context::add('tenant', $tenant)`, `get`, `addHidden` | `laravel::context::add("tenant", tenant)`, `get::<T>(..)`, `add_hidden` |
@@ -428,6 +432,22 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | Untrusted `X-Forwarded-*` headers are ignored but readable, and `X-Forwarded-Port` and `-Prefix` shape URLs | They're removed, and only the host and scheme shape URLs |
 | `TrimStrings::except` takes wildcards, and trimming removes invisible characters too | Exact paths, and whitespace only |
 
+<a name="differs-validation"></a>
+### Validation
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
+| `max` measures strings, numbers, arrays and files | `max_length` measures string characters; `min_items` and `max_items` count collection entries |
+| Form validation redirects; htmx flows need application handling | htmx failures stay `422`; catch `request.validate()` errors to render the form fragment |
+| Nested wildcard paths such as `items.*.name` | Bare `#[validate]` on a typed list uses the item type's rules; `each(...)` applies rules to scalar entries. Typed lists require numeric keys |
+| Nested object rules use dotted paths | Bare `#[validate]` runs the child type's rules; object and list traversal build child rules lazily. Explicit `nested` and `each` remain supported |
+| `validated()` selects fields from the rule set | `Valid<T>` returns the struct's declared fields; serde ignores extra keys by default. Maps and `serde_json::Value` keep their contents |
+| `distinct` uses loose comparisons by default and applies to item paths | `distinct` checks the whole collection with strict JSON equality and reports on the collection field; object key order is ignored |
+| Conditional rule parameters use PHP's loose comparisons | String expectations match exactly; boolean and numeric expectations use the typed request decoder's scalar conversions. References are relative to the current input object |
+| Custom messages and attribute names | Field `messages(...)` and `label` declarations, with separate settings inside scalar `each(...)`; typed children own their settings. Error keys preserve submitted names and indices |
+| A large rule catalog and translations | Built-in shape, collection and conditional rules plus application and package `ValidationRule` implementations; translation catalogs and application-wide message overrides are not yet available |
+
 <a name="differs-views"></a>
 ### Views and Templates
 
@@ -436,8 +456,8 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `view('users/index')` is `users.index` | Dots only |
 | Blade recompiles edited views in production | Templates are read once outside debug mode |
 | `HtmlString` is never escaped, wherever it is | Only markup given with `with_html` is; `Html` inside other data is escaped |
-| `$errors` is a `ViewErrorBag` flashed across redirects, with `@error` | `errors` is a map of each field's messages (`errors.email[0]`), from `View::with_errors` |
-| `old()`, `@method`, `route()`, `asset()`, composers and creators | Not yet |
+| `$errors` is a `ViewErrorBag` flashed across redirects, with `@error` | `errors` is a map of each field's messages (`errors.email[0]`), shared from the session or given with `View::with_errors` |
+| `@method`, `asset()`, composers and creators | Not yet |
 | `{{ 10.0 }}` prints `10`, and a `true` attribute is `disabled="disabled"` | `10.0`, and a bare `disabled` |
 | Registering a view namespace again adds paths | It replaces them |
 | A Blade directive's line leaves no blank line | Use `{%-` and `-%}` to trim |
@@ -475,4 +495,4 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 <a name="what-isnt-here-yet"></a>
 ## What Isn't Here Yet
 
-Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and the database, validation rules, queues, the scheduler, authentication and more. The [documentation index](README.md#whats-next) keeps the list. You can use Rust crates for these areas in the meantime, integrating them through services and middleware.
+Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and the database, the rest of the validation rule catalog, queues, the scheduler, authentication and more. The [documentation index](README.md#whats-next) keeps the list. You can use Rust crates for these areas in the meantime, integrating them through services and middleware.

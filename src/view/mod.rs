@@ -175,7 +175,8 @@ impl View {
     /// given one, so templates can always check a field's.
     ///
     /// ```no_run
-    /// # use laravel::http::{InvalidInput, StatusCode};
+    /// # use laravel::http::StatusCode;
+    /// # use laravel::validation::InvalidInput;
     /// # use laravel::view::{View, data, view};
     /// # fn check(_: &str) -> Result<(), InvalidInput> { Ok(()) }
     /// async fn store(email: String) -> (StatusCode, View) {
@@ -189,7 +190,7 @@ impl View {
     ///     }
     /// }
     /// ```
-    pub fn with_errors(mut self, errors: &crate::http::InvalidInput) -> Self {
+    pub fn with_errors(mut self, errors: &crate::validation::InvalidInput) -> Self {
         self.data.insert("errors", errors.errors());
         self
     }
@@ -244,7 +245,13 @@ impl View {
 
         let data = self.data.values()?;
         let request = context.view_data();
-        let request = request.values()?;
+        let mut request = request.values()?.clone();
+        if let Some(errors) = context
+            .session()
+            .and_then(|session| session.get::<serde_json::Value>("errors"))
+        {
+            request.entry("errors".to_owned()).or_insert(errors);
+        }
 
         if views.finder.extensions().next().is_none() {
             return Err(ViewError::NoEngines {
@@ -263,7 +270,7 @@ impl View {
             file: &file,
             extension: &file.extension,
             shared: &views.shared,
-            request,
+            request: &request,
             data,
             markup: &self.markup,
             block: self.block.as_deref(),
