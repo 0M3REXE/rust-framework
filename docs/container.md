@@ -286,7 +286,7 @@ app.singleton(|app| async move {
 });
 ```
 
-Or don't keep it at all: call `laravel::resolve::<Rules>()` where it's needed, during a request.
+Or resolve it where it's needed, during a request. Resolve the type you registered: `laravel::resolve::<Arc<Rules>>()` for the registration above, or `laravel::resolve::<Rules>()` if you registered `Rules` directly.
 
 Factories borrow, rather than share, so that services still have a single owner while the application boots, which is what lets `resolve_mut` change them.
 

@@ -254,6 +254,48 @@ async fn the_application_names_a_missing_service() {
     app(|_| {}).resolve::<Database>().await;
 }
 
+#[tokio::test]
+async fn every_resolution_path_shares_the_same_service() {
+    struct Visits(AtomicUsize);
+
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(testing)
+        .with_services(|app| {
+            app.instance(Visits(AtomicUsize::new(0)));
+        })
+        .booted(|app| {
+            assert!(app.try_resolve::<Database>().is_none());
+            assert!(app.try_resolve_mut::<Database>().is_none());
+            *app.resolve_mut::<Visits>().0.get_mut() = 10;
+            assert_eq!(app.resolve::<Visits>().0.load(Ordering::SeqCst), 10);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/visits", |visits: Inject<Visits>| async move {
+                    visits.0.fetch_add(1, Ordering::SeqCst);
+                    laravel::resolve::<Visits>().0.load(Ordering::SeqCst).to_string()
+                });
+            });
+        })
+        .create();
+
+    let visits = app.resolve::<Visits>().await;
+    assert_eq!(visits.0.fetch_add(1, Ordering::SeqCst), 10);
+
+    // Cloning the handle works even though the service isn't Clone.
+    let cloned = visits.clone();
+    tokio::spawn(async move { cloned.0.fetch_add(1, Ordering::SeqCst) })
+        .await
+        .unwrap();
+
+    let scoped = app.scope(async { laravel::resolve::<Visits>() }).await;
+    assert_eq!(scoped.0.fetch_add(1, Ordering::SeqCst), 12);
+
+    app.get("/visits").await.assert_ok().assert_see("14");
+    assert_eq!(visits.0.load(Ordering::SeqCst), 14);
+}
+
 /// The application's own provider: swaps the package's database, and
 /// changes the mailer once everything is built.
 struct AppProvider;
