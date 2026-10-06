@@ -1,0 +1,67 @@
+//! The application's time: `laravel::now()` and tests' time travel.
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::time::{ToSpan, Zoned, civil};
+
+fn app(timezone: &str) -> Application {
+    Application::configure()
+        .with_env(Env::from_iter([("APP_TIMEZONE", timezone)]))
+        .create()
+}
+
+async fn now(app: &Application) -> Zoned {
+    app.scope(async { laravel::now() }).await
+}
+
+#[tokio::test]
+async fn now_is_in_the_applications_timezone() {
+    let app = app("America/Chicago");
+
+    assert_eq!(now(&app).await.time_zone().iana_name(), Some("America/Chicago"));
+}
+
+#[tokio::test]
+async fn time_travels_by_calendar_units_in_the_applications_timezone() {
+    let app = app("America/Chicago");
+    let end_of_january = civil::date(2026, 1, 31)
+        .at(23, 0, 0, 0)
+        .in_tz("America/Chicago")
+        .unwrap();
+
+    app.travel_to(&end_of_january);
+    assert_eq!(now(&app).await, end_of_january);
+
+    // A month after January 31 is the end of February, in Chicago, where
+    // it's still the 28th, though it's March 1 in UTC.
+    app.travel(1.month());
+    assert_eq!(now(&app).await.date(), civil::date(2026, 2, 28));
+
+    app.travel(std::time::Duration::from_secs(60 * 60));
+    assert_eq!(now(&app).await.date(), civil::date(2026, 3, 1));
+}
+
+#[tokio::test]
+async fn frozen_time_stands_still_until_it_travels_back() {
+    let app = app("UTC");
+
+    app.freeze_time();
+    let frozen = now(&app).await;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    assert_eq!(now(&app).await, frozen);
+
+    app.travel_back();
+    assert!(now(&app).await > frozen);
+}
+
+#[test]
+fn dates_serialize_as_text() {
+    let created_at: laravel::time::Timestamp = "2026-10-05T19:30:00Z".parse().unwrap();
+
+    let json = serde_json::to_string(&created_at).unwrap();
+    assert_eq!(json, r#""2026-10-05T19:30:00Z""#);
+    assert_eq!(
+        serde_json::from_str::<laravel::time::Timestamp>(&json).unwrap(),
+        created_at
+    );
+}

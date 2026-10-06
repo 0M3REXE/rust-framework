@@ -179,10 +179,6 @@ impl Environment {
 #[derive(Clone)]
 pub struct Timezone {
     name: String,
-    #[cfg_attr(
-        not(feature = "minijinja"),
-        expect(dead_code, reason = "views' date filters read it")
-    )]
     zone: jiff::tz::TimeZone,
 }
 
@@ -200,10 +196,6 @@ impl Timezone {
         &self.name
     }
 
-    #[cfg_attr(
-        not(feature = "minijinja"),
-        expect(dead_code, reason = "views' date filters read it")
-    )]
     pub(crate) fn zone(&self) -> &jiff::tz::TimeZone {
         &self.zone
     }

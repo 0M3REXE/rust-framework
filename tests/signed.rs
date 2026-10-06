@@ -121,6 +121,32 @@ async fn temporary_urls_expire_when_tests_travel_past_them() {
 }
 
 #[tokio::test]
+async fn temporary_urls_expire_after_a_span_or_at_a_date() {
+    use laravel::time::ToSpan;
+
+    let app = app();
+    // A morning, so the end of the day is hours away.
+    app.travel_to("2026-10-05T09:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
+    let (in_an_hour, at_midnight) = app
+        .scope(async {
+            (
+                laravel::temporary_signed_route(unsubscribe, 1.hour(), 1).unwrap(),
+                laravel::temporary_signed_route(unsubscribe, laravel::now().end_of_day().unwrap(), 2).unwrap(),
+            )
+        })
+        .await;
+
+    app.travel(59.minutes());
+    app.get(path(&in_an_hour)).await.assert_ok();
+    app.travel(2.minutes());
+    app.get(path(&in_an_hour)).await.assert_forbidden();
+
+    app.get(path(&at_midnight)).await.assert_ok();
+    app.travel(1.day());
+    app.get(path(&at_midnight)).await.assert_forbidden();
+}
+
+#[tokio::test]
 async fn ignored_parameters_may_be_added() {
     let app = app();
     let url = app

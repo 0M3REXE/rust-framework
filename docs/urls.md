@@ -113,13 +113,16 @@ let url = laravel::signed_route(newsletter::unsubscribe, user.id)?;
 
 The signature covers the whole URL: its scheme, host, path and query string. Changing any of it, such as the user's ID, makes the signature invalid.
 
-Use `temporary_signed_route` for a link that expires. Give it a `Duration` from now or the `SystemTime` at which it should expire:
+Use `temporary_signed_route` for a link that expires. Give it how long from now, as a span, or the [date](time.md) at which it should expire:
 
 ```rust
-use std::time::Duration;
+use laravel::time::ToSpan;
 
-let url = laravel::temporary_signed_route(invoices::download, Duration::from_secs(30 * 60), invoice.id)?;
+let url = laravel::temporary_signed_route(invoices::download, 30.minutes(), invoice.id)?;
+let url = laravel::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
 ```
+
+A `std::time::Duration` or `SystemTime` works too.
 
 Signatures are made with your application's `APP_KEY`, so generating one fails if you don't have a key. Since the signature and expiration are carried in the `signature` and `expires` query parameters, those names can't be used for your own parameters.
 

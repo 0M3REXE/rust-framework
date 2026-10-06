@@ -44,14 +44,7 @@ pub(super) fn ago(value: &Value) -> Result<Value, Error> {
     let Some(then) = read(value, "ago", &zone)? else {
         return Ok(Value::from(()));
     };
-    let now = Timestamp::try_from(crate::now())
-        .map_err(|error| {
-            Error::new(
-                ErrorKind::InvalidOperation,
-                format!("`ago` can't read the time: {error}"),
-            )
-        })?
-        .to_zoned(zone);
+    let now = crate::now().with_time_zone(zone);
 
     Ok(Value::from(relative(&then, &now)))
 }

@@ -94,13 +94,44 @@ pub trait Expiration {
 /// That long from now.
 impl Expiration for Duration {
     fn expires_at(self) -> SystemTime {
-        crate::now() + self
+        crate::clock::system_now() + self
     }
 }
 
 impl Expiration for SystemTime {
     fn expires_at(self) -> SystemTime {
         self
+    }
+}
+
+/// That long from now, such as `30.minutes()` or `1.day()`, with
+/// [`ToSpan`](crate::time::ToSpan) in scope: calendar units count in the
+/// application's timezone.
+impl Expiration for jiff::Span {
+    fn expires_at(self) -> SystemTime {
+        // A span too long to add never expires, rather than already having.
+        crate::now()
+            .checked_add(self)
+            .map_or(jiff::Timestamp::MAX, |expires| expires.timestamp())
+            .into()
+    }
+}
+
+impl Expiration for jiff::Timestamp {
+    fn expires_at(self) -> SystemTime {
+        self.into()
+    }
+}
+
+impl Expiration for jiff::Zoned {
+    fn expires_at(self) -> SystemTime {
+        self.timestamp().into()
+    }
+}
+
+impl Expiration for &jiff::Zoned {
+    fn expires_at(self) -> SystemTime {
+        self.timestamp().into()
     }
 }
 

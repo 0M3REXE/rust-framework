@@ -339,8 +339,8 @@ See [HTTP Tests](testing.md).
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`: served from the binary, nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
 | `$this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])` | `.with_ip([10, 0, 0, 1])` |
-| `now()` | `laravel::now()`, a `SystemTime` |
-| `$this->travel(5)->minutes()`, `travelTo`, `freezeTime`, `travelBack` | `app.travel(Duration::from_secs(5 * 60))`, `travel_to`, `freeze_time`, `travel_back` |
+| `now()` | `laravel::now()`, a `laravel::time::Zoned`: see [Dates and Time](time.md) |
+| `$this->travel(5)->minutes()`, `travelTo`, `freezeTime`, `travelBack` | `app.travel(5.minutes())`, `travel_to`, `freeze_time`, `travel_back` |
 | `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
 | `dd($value)` | `dbg!(value)` |
 
@@ -440,7 +440,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `{{ 10.0 }}` prints `10`, and a `true` attribute is `disabled="disabled"` | `10.0`, and a bare `disabled` |
 | Registering a view namespace again adds paths | It replaces them |
 | A Blade directive's line leaves no blank line | Use `{%-` and `-%}` to trim |
-| Dates are Carbon objects, formatted with PHP's letters: `->format('F j, Y')` | Dates arrive as data, formatted with the `date` filter in strftime's format: `\|date("%B %-d, %Y")` |
+| Dates are Carbon objects, formatted with PHP's letters: `->format('F j, Y')` | Dates are [Jiff's](time.md), formatted in strftime's format: `.strftime("%B %-d, %Y")`, or `\|date("%B %-d, %Y")` in a template |
 
 <a name="differs-vite-inertia"></a>
 ### Vite and Inertia

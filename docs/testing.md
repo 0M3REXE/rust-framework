@@ -278,21 +278,21 @@ assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 To test what happens later, such as a temporary signed URL or a session expiring, move your application's time forward rather than waiting:
 
 ```rust
-use std::time::Duration;
+use laravel::time::ToSpan;
 
 #[laravel::test]
 async fn invitations_expire_after_a_day(app: laravel::Application) {
     let url = invitation_url().expect("invitation URL");
 
-    app.travel(Duration::from_secs(25 * 60 * 60));
+    app.travel(25.hours());
 
     app.get(&url).await.assert_forbidden();
 }
 ```
 
-As in PHP Laravel, time then stays where it traveled to: `travel_to(time)` travels to a `SystemTime`, `freeze_time()` stops time where it is, and `travel_back()` returns to the present. Each application has its own time, so tests running at the same time don't move each other's.
+`travel` takes a span in any unit, including calendar units such as `1.month()`, counted in your application's timezone, or a `std::time::Duration`. As in PHP Laravel, time then stays where it traveled to: `travel_to(time)` travels to a date, such as a `Zoned` from `laravel::now()` or a `Timestamp`, `freeze_time()` stops time where it is, and `travel_back()` returns to the present. Each application has its own time, so tests running at the same time don't move each other's.
 
-Laravel Omega reads the time this way for signed URLs and sessions. Read it in your own code with `laravel::now()`, rather than `SystemTime::now()`, so your tests can move it too.
+Laravel Omega reads the time this way for signed URLs and sessions. Read it in your own code with [`laravel::now()`](time.md#the-current-time), rather than Jiff's `Zoned::now()` or `SystemTime::now()`, so your tests can move it too.
 
 <a name="testing-without-requests"></a>
 ## Testing Without Requests

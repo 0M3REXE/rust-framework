@@ -108,26 +108,45 @@ pub trait MakesHttpRequests {
 /// move each other's.
 impl Application {
     /// Move the application's time forward, and stop it there:
-    /// `app.travel(Duration::from_secs(5 * 60))` is PHP Laravel's
-    /// `$this->travel(5)->minutes()`.
-    pub fn travel(&self, duration: std::time::Duration) -> &Self {
-        self.travel_to(self.clock().now() + duration)
+    /// `app.travel(5.minutes())` is PHP Laravel's `$this->travel(5)->minutes()`.
+    /// It takes a [`Span`](crate::time::Span), with
+    /// [`ToSpan`](crate::time::ToSpan) in scope, in calendar units such as
+    /// `1.month()` too, counted in the application's timezone, or a
+    /// `std::time::Duration`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the time it arrives at is before 1970 or after 2554.
+    #[track_caller]
+    pub fn travel(&self, amount: impl Into<jiff::ZonedArithmetic>) -> &Self {
+        let Ok(time) = self.scope_now().checked_add(amount) else {
+            panic!("tests can only travel to times between 1970 and 2554");
+        };
+        self.travel_to(time)
     }
 
-    /// Move the application's time to the given time, and stop it there.
+    /// Move the application's time to the given time, a
+    /// [`Zoned`](crate::time::Zoned), such as from [`laravel::now`](crate::now),
+    /// or a [`Timestamp`](crate::time::Timestamp), and stop it there.
     ///
     /// # Panics
     ///
     /// Panics for a time before 1970, or after 2554.
     #[track_caller]
-    pub fn travel_to(&self, time: std::time::SystemTime) -> &Self {
-        self.clock().stop_at(Some(time));
+    pub fn travel_to(&self, time: impl Into<jiff::Timestamp>) -> &Self {
+        self.clock().stop_at(Some(std::time::SystemTime::from(time.into())));
         self
+    }
+
+    /// The application's time, in its timezone.
+    fn scope_now(&self) -> jiff::Zoned {
+        let now = jiff::Timestamp::try_from(self.clock().now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+        now.to_zoned(self.config().app.timezone.zone().clone())
     }
 
     /// Stop the application's time where it is.
     pub fn freeze_time(&self) -> &Self {
-        self.travel_to(self.clock().now())
+        self.travel_to(self.scope_now())
     }
 
     /// Return to the present: the application's time is the system's again.

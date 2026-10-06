@@ -810,7 +810,7 @@ impl Request {
             self.path(),
             self.uri().query(),
             ignore,
-            crate::now(),
+            crate::clock::system_now(),
         )
     }
 

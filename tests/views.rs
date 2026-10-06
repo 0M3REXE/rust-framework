@@ -7,6 +7,7 @@ use std::path::Path;
 use laravel::config::Env;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
+use laravel::time::ToSpan;
 use laravel::view::{Html, View, data, view};
 use laravel::{Application, Request};
 
@@ -1402,8 +1403,8 @@ async fn dates_come_as_timestamps_dates_or_unix_seconds() {
 #[tokio::test]
 async fn ago_is_relative_to_the_applications_time() {
     let (app, _root) = dated("UTC");
-    let posted = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_791_210_600);
-    app.travel_to(posted + std::time::Duration::from_secs(3 * 60));
+    let posted = laravel::time::Timestamp::from_second(1_791_210_600).unwrap();
+    app.travel_to(posted.checked_add(3.minutes()).unwrap());
 
     assert_eq!(
         render_date(&app, "ago", serde_json::json!(1_791_210_600))
@@ -1411,7 +1412,7 @@ async fn ago_is_relative_to_the_applications_time() {
             .unwrap(),
         "3 minutes ago"
     );
-    app.travel(std::time::Duration::from_secs(2 * 24 * 60 * 60));
+    app.travel(2.days());
     assert_eq!(
         render_date(&app, "ago", serde_json::json!(1_791_210_600))
             .await

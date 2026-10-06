@@ -123,6 +123,10 @@ pub use crate::http::{IntoResponse, Redirect, Request, Response};
 pub use crate::routing::{route, signed_route, temporary_signed_route, url, vendor_asset};
 pub use crate::session::{csrf_field, csrf_token};
 pub use crate::view::view;
+/// Dates and times: [Jiff](https://docs.rs/jiff), re-exported, so applications
+/// use the same version as Laravel Omega without depending on it. See
+/// [`now`].
+pub use jiff as time;
 
 /// The framework version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

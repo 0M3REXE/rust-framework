@@ -235,7 +235,10 @@ fn is_valid_id(id: &str) -> bool {
 }
 
 fn now() -> u64 {
-    crate::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+    crate::clock::system_now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 #[cfg(test)]

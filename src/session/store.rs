@@ -171,7 +171,7 @@ impl SessionStore for FileStore {
 }
 
 fn is_expired(modified: SystemTime, lifetime: Duration) -> bool {
-    crate::now().duration_since(modified).unwrap_or_default() > lifetime
+    crate::clock::system_now().duration_since(modified).unwrap_or_default() > lifetime
 }
 
 /// Keeps sessions in memory, for tests: the `array` driver. Clones share
@@ -197,7 +197,8 @@ impl SessionStore for ArrayStore {
     }
 
     async fn write(&self, id: &str, payload: String, _lifetime: Duration) -> Result<()> {
-        self.sessions().insert(id.to_owned(), (payload, crate::now()));
+        self.sessions()
+            .insert(id.to_owned(), (payload, crate::clock::system_now()));
         Ok(())
     }
 

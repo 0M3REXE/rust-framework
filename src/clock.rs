@@ -4,22 +4,43 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use jiff::tz::TimeZone;
+use jiff::{Timestamp, Zoned};
+
 use crate::context::Context;
 
-/// The current time, as the application sees it: the system's, unless a test
-/// has [traveled](crate::Application::travel) to another. Laravel Omega reads
-/// the time through it, for signed URLs and sessions, and your code may too,
+/// The current time, in the application's timezone (`APP_TIMEZONE`), like
+/// PHP Laravel's `now()`: the system's time, unless a test has
+/// [traveled](crate::Application::travel) to another. Laravel Omega reads the
+/// time through it, for signed URLs and sessions, and your code should too,
 /// so tests can move it rather than wait.
 ///
+/// It's a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),
+/// which formats, compares and does calendar math:
+///
 /// ```
-/// fn is_past(deadline: std::time::SystemTime) -> bool {
-///     laravel::now() > deadline
-/// }
+/// use laravel::time::ToSpan;
+///
+/// # fn example() -> Result<(), laravel::time::Error> {
+/// let next_week = laravel::now().checked_add(1.week())?;
+/// let today = laravel::now().strftime("%B %-d").to_string();
+/// # Ok(())
+/// # }
 /// ```
 ///
 /// Outside the application, such as in a task spawned without its
-/// [`Context`], it's the system's time.
-pub fn now() -> SystemTime {
+/// [`Context`], it's the system's time, in UTC.
+pub fn now() -> Zoned {
+    let zone = Context::current().map_or(TimeZone::UTC, |context| context.config().app.timezone.zone().clone());
+
+    Timestamp::try_from(system_now())
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned(zone)
+}
+
+/// The application's time as an instant, for the framework's own expiry
+/// checks, which need no timezone.
+pub(crate) fn system_now() -> SystemTime {
     Context::current().map_or_else(SystemTime::now, |context| context.clock().now())
 }
 
@@ -81,9 +102,11 @@ mod tests {
     }
 
     #[test]
-    fn outside_the_application_its_the_systems_time() {
-        let before = SystemTime::now();
+    fn outside_the_application_its_the_systems_time_in_utc() {
+        let before = Timestamp::now();
+        let now = now();
 
-        assert!(now() >= before);
+        assert!(now.timestamp() >= before);
+        assert_eq!(now.time_zone(), &TimeZone::UTC);
     }
 }
