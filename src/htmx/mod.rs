@@ -198,9 +198,12 @@ impl<S: Send + Sync> OptionalFromRequestParts<S> for Htmx {
 /// - History restores aren't htmx requests, so they get the whole page.
 /// - Requests to the page's own origin send the CSRF token from the
 ///   `XSRF-TOKEN` cookie, in an `X-XSRF-TOKEN` header, as Axios does.
+/// - htmx's styles for `hx-indicator` are part of the page rather than added
+///   by htmx as it starts, so head-support's merge, which removes what the
+///   next page's `<head>` doesn't have, keeps them.
 pub fn config() -> Html {
     const CONFIG: &str = concat!(
-        r#"{"historyRestoreAsHxRequest":false,"responseHandling":["#,
+        r#"{"historyRestoreAsHxRequest":false,"includeIndicatorStyles":false,"responseHandling":["#,
         r#"{"code":"204","swap":false},"#,
         r#"{"code":"[23]..","swap":true},"#,
         r#"{"code":"422","swap":true},"#,
@@ -208,8 +211,15 @@ pub fn config() -> Html {
         r#"{"code":"...","swap":false}]}"#,
     );
 
+    // The styles htmx 2 adds itself, with its default class names.
+    const INDICATOR_STYLES: &str = concat!(
+        ".htmx-indicator{opacity:0;visibility:hidden}",
+        ".htmx-request .htmx-indicator,.htmx-request.htmx-indicator",
+        "{opacity:1;visibility:visible;transition:opacity 200ms ease-in}",
+    );
+
     Html::raw(format!(
-        r#"<meta name="htmx-config" content="{}"><script>{}{}</script>"#,
+        r#"<meta name="htmx-config" content="{}"><style>{INDICATOR_STYLES}</style><script>{}{}</script>"#,
         escape(CONFIG),
         include_str!("errors.js"),
         include_str!("csrf.js")

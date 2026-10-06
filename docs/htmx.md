@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
 - [Installation](#installation)
+    - [Keeping the Head Up to Date](#keeping-the-head-up-to-date)
 - [Reading htmx Requests](#reading-htmx-requests)
 - [Fragments](#fragments)
 - [Redirects](#redirects)
@@ -25,20 +26,59 @@ Laravel Omega's [views](views.md) are built for it. A view renders a whole page,
 <a name="installation"></a>
 ## Installation
 
-Add htmx to your pages, from your bundle (`npm install htmx.org`) or a CDN, and configure it for Laravel Omega with `htmx_config()` in your layout's `<head>`:
+Add htmx to your pages, with its [head-support](https://htmx.org/extensions/head-support/) extension, from your bundle (`npm install htmx.org htmx-ext-head-support`) or a CDN. Configure it for Laravel Omega with `htmx_config()` in your layout's `<head>`:
 
 ```html
-<head>
-    {{ htmx_config() }}
-    <script src="https://unpkg.com/htmx.org@2"></script>
-</head>
+<!-- resources/views/layouts/app.html -->
+
+<!DOCTYPE html>
+<html lang="en">
+    <head hx-head="merge">
+        <title>{% block title %}{% endblock %}</title>
+        {{ htmx_config() }}
+        <script src="https://unpkg.com/htmx.org@2"></script>
+        <script src="https://unpkg.com/htmx-ext-head-support@2"></script>
+        {% block head %}{% endblock %}
+    </head>
+    <body hx-boost="true" hx-ext="head-support">
+        {% block content %}{% endblock %}
+    </body>
+</html>
 ```
+
+`hx-boost` makes your links and forms load the next page with htmx, without a full page load, and the extension keeps the `<head>` in step, as [described below](#keeping-the-head-up-to-date).
 
 `htmx_config()` renders htmx's `<meta name="htmx-config">` tag, and a small script, setting htmx up to:
 
 - swap in `422 Unprocessable Content` responses, so a form re-rendered with its [errors](#validation) replaces the form;
 - show [error pages](#errors) in a dialog over the page, or, after a boosted link, as the page;
-- request whole pages to restore its history, rather than fragments.
+- request whole pages to restore its history, rather than fragments;
+- send the [CSRF token](#csrf-protection) with its requests.
+
+If you bundle htmx rather than load it from a CDN, import both in your entry point:
+
+```js
+// resources/js/app.js
+import 'htmx.org';
+import 'htmx-ext-head-support';
+```
+
+Bundled, htmx isn't a global, so if your own scripts call `htmx`, import it as `import htmx from 'htmx.org'` and set `window.htmx = htmx`.
+
+<a name="keeping-the-head-up-to-date"></a>
+### Keeping the Head Up to Date
+
+When htmx loads a page without a full page load, it swaps in the new page's `<body>`, and from its `<head>`, only the `<title>`. A page with scripts, styles or `<meta>` tags of its own, such as a post's description, would otherwise keep the previous page's. The head-support extension merges the new page's `<head>` into the current one: what both have stays as it is, what's new is added, and what the new page doesn't have is removed. `hx-head="merge"` asks for that merge whatever loaded the page, including an [`HxLocation`](#redirects), whose `<head>` the extension would otherwise add to the current one.
+
+Pages can then add to the `<head>` from a block, as with a full page load:
+
+```html
+{% block head %}
+    <meta name="description" content="{{ post.summary }}">
+{% endblock %}
+```
+
+Elements are compared by their markup, so keep anything that changes with every response out of the `<head>`: an element that differs is removed and added again on every visit, and a script runs again. The tags `htmx_config()` renders are the same on every page.
 
 <a name="reading-htmx-requests"></a>
 ## Reading htmx Requests

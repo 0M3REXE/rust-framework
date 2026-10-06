@@ -218,6 +218,17 @@ app.get("/users")
 
 `TestResponse` has a variety of assertions you may use when testing your application. Each returns the response, so assertions chain, and each failure explains itself, showing the start of the response's body.
 
+Assertions borrow the response rather than taking it, so to keep using a response after asserting on it, such as to read its body or send its cookies with the next request, bind it first:
+
+```rust
+let response = app.get("/").await;
+
+response.assert_ok().assert_see("Posts");
+let html = response.text();
+```
+
+Binding the result of an assertion instead, as in `let response = app.get("/").await.assert_ok();`, doesn't compile: it binds a reference to a response that's dropped at the end of the line.
+
 | Assertion | Asserts |
 | --- | --- |
 | `assert_status(code)` | The status code, as a number or a `StatusCode`. |

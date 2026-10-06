@@ -328,5 +328,8 @@ async fn htmx_is_configured_to_swap_invalid_forms_and_show_error_pages() {
     assert!(production.contains(r#"<script>"#) && production.contains("laravel:error"));
     // The CSRF token is sent from the cookie, as Axios sends it.
     assert!(production.contains(r#"event.detail.headers["X-XSRF-TOKEN"]"#));
+    // Indicator styles are the page's, so head-support's merge keeps them.
+    assert!(production.contains("&quot;includeIndicatorStyles&quot;:false"), "{production}");
+    assert!(production.contains("<style>.htmx-indicator{opacity:0;visibility:hidden}"), "{production}");
     assert_eq!(debug, production);
 }
