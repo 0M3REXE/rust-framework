@@ -384,10 +384,13 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | The fallback route answers `GET` requests only | It answers every method |
-| Optional parameters (`{id?}`) and `where` constraints | Neither; a parameter that doesn't parse into its `Path` type is a `404`, as a failed constraint is |
+| `where` constraints restrict route matching | Not yet; a parameter that does not parse into its `Path` type is a `404` |
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Query strings encode spaces as `%20`; parameters keep `/` and `@` | Spaces are `+`; `/` and `@` in a parameter are encoded |
 | Signed URLs can be relative, and their parameters are sorted | They're absolute, in the order given; links PHP Laravel signs absolutely validate here, and the other way around |
+| Optional route parameters can have defaults on handler arguments | Trailing whole segments are optional; handlers use `Option` fields or `Path<Option<T>>` and choose defaults in Rust |
+| Domain placeholders can appear within a host label | Domain parameters capture whole labels; the host pattern has no scheme or port |
+| URL parameter defaults can be set for the request | Domain parameters must be supplied explicitly when generating a URL |
 | Every signature failure says "Invalid signature." | An expired link says "This link has expired." |
 
 <a name="differs-requests"></a>

@@ -722,8 +722,11 @@ impl TestResponse {
     where
         H: RouteHandler<T>,
     {
-        let expected = match self.routes.path(HandlerId::of(handler), parameters.into_params()) {
-            Ok(expected) => expected,
+        let expected = match self
+            .routes
+            .destination(HandlerId::of(handler), parameters.into_params(), &self.root)
+        {
+            Ok(expected) => format!("{}{}", expected.root, expected.path),
             Err(error) => panic!("{error}"),
         };
 
@@ -959,8 +962,11 @@ impl TestResponse {
     where
         H: RouteHandler<T>,
     {
-        let expected = match self.routes.path(HandlerId::of(handler), parameters.into_params()) {
-            Ok(expected) => expected,
+        let expected = match self
+            .routes
+            .destination(HandlerId::of(handler), parameters.into_params(), &self.root)
+        {
+            Ok(expected) => format!("{}{}", expected.root, expected.path),
             Err(error) => panic!("{error}"),
         };
 

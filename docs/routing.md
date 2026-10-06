@@ -5,10 +5,12 @@
     - [Available Router Methods](#available-router-methods)
     - [Redirect Routes](#redirect-routes)
 - [Route Parameters](#route-parameters)
+    - [Optional Parameters](#optional-parameters)
 - [Routes Are Identified by Their Handlers](#routes-are-identified-by-their-handlers)
 - [Route Groups](#route-groups)
     - [Prefixes](#prefixes)
     - [Middleware](#middleware)
+    - [Domain Routing](#domain-routing)
 - [Fallback Routes](#fallback-routes)
 - [The Health Route](#the-health-route)
 - [Static Files](#static-files)
@@ -149,7 +151,7 @@ pub async fn show_comment(Path((post, comment)): Path<(u64, u64)>) -> String {
 }
 ```
 
-If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Path` is Axum's, with Laravel Omega's errors; Axum's own works too, but rejects with a plain-text `400`.
+If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Path` includes domain parameters and understands optional parameters. Axum's own `Path` reads only path parameters and rejects invalid values with a plain-text `400`.
 
 A wildcard parameter, written `{*path}`, captures the rest of the URI, slashes and all:
 
@@ -158,6 +160,39 @@ route.get("/files/{*path}", files::show);
 ```
 
 Middleware, which don't have extractors, can read a parameter from the request with `request.route_param("user")`.
+
+<a name="optional-parameters"></a>
+### Optional Parameters
+
+Add `?` to a parameter's name to make its segment optional:
+
+```rust
+route.get("/archive/{year?}/{month?}", archive::show);
+```
+
+This route matches `/archive`, `/archive/2026` and `/archive/2026/10`. Optional parameters must occupy whole segments at the end of the URI; a required parameter or static segment cannot follow them.
+
+Use a parameter struct with `Option` fields, and choose defaults in your handler:
+
+```rust
+use laravel::routing::Path;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct ArchiveParams {
+    year: Option<u16>,
+    month: Option<u8>,
+}
+
+pub async fn show(Path(params): Path<ArchiveParams>) -> String {
+    match params.year {
+        Some(year) => format!("Archive for {year}, month {:?}", params.month),
+        None => "All archives".to_owned(),
+    }
+}
+```
+
+For a single optional parameter, `Path<Option<T>>` works too. Invalid values still return `404`. The route keeps one identity for URL generation and `route:list`, regardless of which optional segments were present. An explicit route that duplicates one of its paths for the same method is rejected at startup.
 
 <a name="routes-are-identified-by-their-handlers"></a>
 ## Routes Are Identified by Their Handlers
@@ -208,6 +243,46 @@ Middleware can be assigned to a single route, too:
 route.get("/profile", profile::show).middleware(Authenticate);
 ```
 
+<a name="domain-routing"></a>
+### Domain Routing
+
+Use `domain` to restrict a group to a host, or capture whole host labels as parameters:
+
+```rust
+route.domain("admin.example.com").group(|route| {
+    route.get("/dashboard", admin::dashboard);
+});
+
+route.domain("{account}.example.com").prefix("/admin").group(|route| {
+    route.get("/users/{user}", users::show);
+});
+```
+
+The second group matches `acme.example.com/admin/users/42`. Domain routes take precedence over routes without a domain. If several domain routes match, their registration order decides; register specific hosts before broader patterns. A route without a domain is available on every trusted host.
+
+Domain parameters come before path parameters in `Path` tuples, or you may read them by name with a struct:
+
+```rust
+use laravel::routing::Path;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+pub struct UserParams {
+    account: String,
+    user: u64,
+}
+
+pub async fn show(Path(params): Path<UserParams>) -> String {
+    format!("User {} in account {}", params.user, params.account)
+}
+```
+
+Middleware can use `request.route_param("account")`. The matched route's domain pattern is available through `request.route().and_then(|route| route.domain())`. Parameter names must be distinct across the domain and path.
+
+Patterns contain a host without a scheme or port. Host matching is case-insensitive, ignores the request's port, and uses trusted proxy information when configured. Captured labels are lowercase. Each domain parameter matches one nonempty label, so `{account}.example.com` does not match `example.com` or `a.b.example.com`.
+
+Nested groups inherit their domain; calling `domain` in a nested group replaces it. Prefixes and middleware continue to compose normally. Domain routing does not change [trusted hosts](middleware.md#trusting-hosts): configure those too when serving domains outside your `APP_URL` and its subdomains. See [URL Generation](urls.md#domain-parameters) for links to domain routes.
+
 <a name="fallback-routes"></a>
 ## Fallback Routes
 
@@ -223,7 +298,7 @@ A fallback route in your web route file runs the `web` middleware group, like th
 route.fallback(|| async { laravel::abort(404) });
 ```
 
-In a group with a prefix, a fallback handles only the URIs under it, so your API's fallback handles `/api/..`, and your web routes' fallback everything else. `route:list` lists fallbacks at `{prefix}/{fallback}`. Unlike PHP Laravel's, which answer `GET` requests only, a fallback answers every method.
+In a group with a prefix, a fallback handles only the URIs under it, so your API's fallback handles `/api/..`, and your web routes' fallback everything else. `route:list` lists fallbacks at `{prefix}/{fallback}`. Unlike PHP Laravel's, which answer `GET` requests only, a fallback answers every method. A fallback in a domain group applies only to that domain and its prefix, after ordinary routes and static files have been checked.
 
 <a name="the-health-route"></a>
 ## The Health Route
@@ -326,7 +401,7 @@ An origin pattern must match the whole origin, as if it began with `^` and ended
 <a name="checking-your-routes"></a>
 ## Checking Your Routes
 
-Laravel Omega checks every route when the application starts. Two routes for the same method and URI, or URIs the router can't tell apart, stop the application with a message listing every problem at once, like a compile error:
+Laravel Omega checks every route when the application starts. Two routes for the same method, domain and URI, or URIs the router can't tell apart, stop the application with a message listing every problem at once, like a compile error:
 
 ```text
 The application's routes are invalid:
@@ -344,4 +419,4 @@ The `route:list` [console command](console.md) provides an overview of all of th
 cargo run -- route:list
 ```
 
-Add `-v` to see each route's middleware, `--json` for machine-readable output, and `--path=admin` or `--handler=users` to filter the list.
+Each route's domain and logical URI pattern are included, with a `domain` field in JSON (`null` for routes on any host). Add `-v` to see each route's middleware, `--json` for machine-readable output, and `--path=admin` or `--handler=users` to filter the list.

@@ -10,8 +10,8 @@ use serde::de::DeserializeOwned;
 
 use crate::error::{Error, abort};
 
-/// The route's parameters, parsed into a type: Axum's `Path`, with Laravel
-/// Omega's errors.
+/// Domain and path parameters, parsed into a type, with Laravel Omega's errors.
+/// Optional parameters can be `Option` fields in a deserializable struct.
 ///
 /// ```
 /// use laravel::routing::Path;
@@ -27,7 +27,8 @@ use crate::error::{Error, abort};
 ///
 /// A parameter that doesn't parse, such as `/users/taylor` for a `u64`, is a
 /// `404`, as when a route's constraint doesn't match in PHP Laravel: there's
-/// no such page. Parameters that don't fit the type at all, such as two for
+/// no such page. Domain parameters precede path parameters in tuples.
+/// Parameters that don't fit the type at all, such as two for
 /// one, are a mistake in the route, so they're a `500`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Path<T>(pub T);
@@ -40,6 +41,28 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(route) = parts.extensions.get::<super::CurrentRoute>()
+            && (route.domain().is_some() || route.uri().contains('?'))
+        {
+            if let Err(axum::extract::rejection::RawPathParamsRejection::InvalidUtf8InPathParam(_)) =
+                axum::extract::RawPathParams::from_request_parts(parts, state).await
+            {
+                return Err(abort(404));
+            }
+            let route = parts.extensions.get::<super::CurrentRoute>().expect("route context");
+            return T::deserialize(super::path_de::Parameters(route.params()))
+                .map(Self)
+                .map_err(|error| {
+                    if error.programmer_error {
+                        Error::msg(
+                            500,
+                            format!("The route's parameters don't fit the handler's `Path`: {error}"),
+                        )
+                    } else {
+                        abort(404)
+                    }
+                });
+        }
         match axum::extract::Path::<T>::from_request_parts(parts, state).await {
             Ok(axum::extract::Path(value)) => Ok(Self(value)),
             Err(PathRejection::FailedToDeserializePathParams(error)) => match error.kind() {

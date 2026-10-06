@@ -238,9 +238,14 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
                 handler.push_str(middleware);
             }
         }
-        [route.methods.join("|"), route.uri.clone(), handler]
+        [
+            route.methods.join("|"),
+            route.domain.clone().unwrap_or_default(),
+            route.uri.clone(),
+            handler,
+        ]
     });
-    console.table(["Method", "URI", "Handler"], rows)?;
+    console.table(["Method", "Domain", "URI", "Handler"], rows)?;
     console.line(format!("Showing [{}] routes", routes.len()))?;
     Ok(())
 }

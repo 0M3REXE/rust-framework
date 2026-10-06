@@ -168,7 +168,10 @@ where
             .push((EXPIRES.to_owned(), unix_seconds(expires).to_string()));
     }
 
-    let path = context.routes().path(HandlerId::of(handler), params)?;
+    let super::table::Destination { root, path } =
+        context
+            .routes()
+            .destination(HandlerId::of(handler), params, context.root())?;
     let (path, query) = path
         .split_once('?')
         .map_or((path.as_str(), None), |(path, query)| (path, Some(query)));
@@ -179,10 +182,10 @@ where
             "URLs can't be signed without an `APP_KEY`: run `cargo run -- key:generate`",
         )
     })?;
-    let signature = hex::encode(mac(key, &payload(context.root(), path, query)).finalize().into_bytes());
+    let signature = hex::encode(mac(key, &payload(&root, path, query)).finalize().into_bytes());
 
     let query = query.map_or_else(String::new, |query| format!("{query}&"));
-    Ok(format!("{}{path}?{query}{SIGNATURE}={signature}", context.root()))
+    Ok(format!("{}{path}?{query}{SIGNATURE}={signature}", root))
 }
 
 /// Why a request's signature isn't valid. Both are `403 Forbidden`s.
