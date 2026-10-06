@@ -37,9 +37,9 @@ use laravel::inertia::{self, Props, props};
 pub struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {
-    fn share(&self, request: &Request) -> Props {
+    fn share(&self, _request: &Request) -> Props {
         props! {
-            "name" => request.config().app.name.clone(),
+            "name" => laravel::config().app.name.clone(),
         }
     }
 

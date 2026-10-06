@@ -12,8 +12,8 @@
 //! pub struct HandleInertiaRequests;
 //!
 //! impl inertia::Middleware for HandleInertiaRequests {
-//!     fn share(&self, request: &Request) -> Props {
-//!         props! { "name" => request.config().app.name.clone() }
+//!     fn share(&self, _request: &Request) -> Props {
+//!         props! { "name" => laravel::config().app.name.clone() }
 //!     }
 //! }
 //!
@@ -179,7 +179,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
         let middleware = &self.0;
         let root_view = AppRootView {
             middleware: Arc::clone(middleware),
-            title: request.config().app.name.clone(),
+            title: request.shared_config().app.name.clone(),
             failure: Arc::default(),
         };
         let failure = Arc::clone(&root_view.failure);
@@ -368,8 +368,8 @@ fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
 ///
 /// Built per request so middleware overrides can use request-local state.
 fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
-    let settings = request.config();
-    let vite = crate::view::assets(settings);
+    let settings = request.shared_config();
+    let vite = crate::view::assets(&settings);
 
     let config = Config::new().root_view(root_view);
 

@@ -594,12 +594,6 @@ impl Request {
         })
     }
 
-    /// The application's configuration. Anywhere else, use
-    /// [`laravel::config()`](crate::config()).
-    pub fn config(&self) -> &Config {
-        config_of(&self.parts.extensions)
-    }
-
     /// The application's configuration, to keep beyond the request.
     pub(crate) fn shared_config(&self) -> Arc<Config> {
         Arc::clone(config_of(&self.parts.extensions))
@@ -805,7 +799,7 @@ impl Request {
 
     pub(crate) fn validate_signature(&self, ignore: &[String]) -> std::result::Result<(), InvalidSignature> {
         signed::verify(
-            &self.config().app,
+            &config_of(&self.parts.extensions).app,
             &self.root(),
             self.path(),
             self.uri().query(),

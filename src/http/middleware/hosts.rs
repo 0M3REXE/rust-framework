@@ -76,7 +76,7 @@ impl TrustHosts {
 
 impl Middleware for TrustHosts {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let config = request.config();
+        let config = request.shared_config();
         let checks = !matches!(config.app.env, Environment::Local | Environment::Testing);
         let host = host_of(&request.root()).to_ascii_lowercase();
 

@@ -692,8 +692,8 @@ fn configured() -> Application {
                 route.get("/extractor", |services: Section<Services>| async move {
                     services.stripe_key.clone()
                 });
-                route.get("/request", |request: Request| async move {
-                    request.config().section::<Services>().stripe_key.clone()
+                route.get("/config", || async {
+                    laravel::config().section::<Services>().stripe_key.clone()
                 });
                 route.get("/missing", |_: Section<Billing>| async { "unreachable" });
             });
@@ -707,8 +707,8 @@ async fn config_sections_are_handler_arguments() {
 }
 
 #[tokio::test]
-async fn config_sections_are_read_from_the_request() {
-    configured().get("/request").await.assert_ok().assert_see("sk_test");
+async fn config_sections_are_read_from_the_application_context() {
+    configured().get("/config").await.assert_ok().assert_see("sk_test");
 }
 
 #[tokio::test]

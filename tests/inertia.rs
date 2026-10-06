@@ -17,7 +17,7 @@ impl inertia::Middleware for HandleInertiaRequests {
     }
 
     fn share(&self, request: &Request) -> Props {
-        props! { "appName" => request.config().app.name.clone(), "path" => request.path().to_owned() }
+        props! { "appName" => laravel::config().app.name.clone(), "path" => request.path().to_owned() }
     }
 
     fn error_page(&self) -> Option<&str> {

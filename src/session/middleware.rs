@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use super::store::{ArrayStore, ErasedStore, FileStore, SessionStore};
 use super::{Flash, ID_LENGTH, RecordSession, SavedSession, Session, SessionSeed, random_string, session_cookie};
+use crate::config::Config;
 use crate::config::session::Driver;
 use crate::context::Context;
 use crate::cookie::CookiesDecrypted;
@@ -56,18 +57,14 @@ impl StartSession {
         }
     }
 
-    fn store(&self, request: &Request) -> Option<&dyn ErasedStore> {
+    fn store(&self, config: &Config) -> Option<&dyn ErasedStore> {
         self.store
-            .get_or_init(|| {
-                let config = request.config();
-
-                match config.session.driver {
-                    Driver::File => Some(Box::new(FileStore::new(
-                        config.app.base_path.join(&config.session.files),
-                    ))),
-                    Driver::Array => Some(Box::new(ArrayStore::default())),
-                    Driver::Cookie => None,
-                }
+            .get_or_init(|| match config.session.driver {
+                Driver::File => Some(Box::new(FileStore::new(
+                    config.app.base_path.join(&config.session.files),
+                ))),
+                Driver::Array => Some(Box::new(ArrayStore::default())),
+                Driver::Cookie => None,
             })
             .as_deref()
     }
@@ -85,7 +82,7 @@ impl Middleware for StartSession {
         let config = &shared.session;
         let secure = shared.app.url.starts_with("https://");
         let lifetime = config.lifetime;
-        let store = self.store(&request);
+        let store = self.store(&shared);
         let incoming = request.cookie(&config.cookie);
 
         let session = match store {
