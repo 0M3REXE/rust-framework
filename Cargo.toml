@@ -44,6 +44,7 @@ http-body-util = "0.1"
 indexmap = { version = "2", features = ["serde"] }
 infer = "0.19"
 inertia-omega = { path = "../inertia-omega", default-features = false, features = ["axum", "ssr"], optional = true }
+inventory = "0.3"
 ipnet = "2"
 jiff = { version = "0.2.37", features = ["serde", "tzdb-bundle-always"] }
 # The version Axum's router uses, so route conflicts are detected exactly as Axum would.

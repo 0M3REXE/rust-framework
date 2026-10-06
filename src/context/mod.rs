@@ -38,7 +38,7 @@ use crate::cookie::Jar;
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
-use crate::foundation::{Boot, Shutdown};
+use crate::foundation::{Background, Boot, Shutdown};
 use crate::routing::RouteTable;
 use crate::session::Session;
 use crate::view::{ViewData, Views};
@@ -202,6 +202,11 @@ impl Context {
     #[cfg(feature = "inertia")]
     pub(crate) fn exceptions(&self) -> &ExceptionHandler {
         &self.0.app.exceptions
+    }
+
+    /// Admit background work while the application is running.
+    pub(crate) fn background(&self) -> Option<Background> {
+        self.0.app.shutdown.background()
     }
 
     /// Resolves once the server begins to stop.

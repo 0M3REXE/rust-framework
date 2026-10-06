@@ -98,6 +98,22 @@ pub trait ServiceProvider: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Register event listeners with the final configuration, before services build.
+    /// The application's `with_events` hooks run after every provider's.
+    ///
+    /// ```
+    /// use laravel::{prelude::*, event::{Dispatcher, Event}};
+    /// struct OrderPlaced;
+    /// async fn record(_: Event<OrderPlaced>) {}
+    /// struct OrdersProvider;
+    /// impl ServiceProvider for OrdersProvider {
+    ///     fn events(&self, events: &mut Dispatcher, _: &Config) { events.listen(record); }
+    /// }
+    /// ```
+    fn events(&self, events: &mut crate::event::Dispatcher, config: &Config) {
+        let _ = (events, config);
+    }
+
     /// Add routes, to the `web` or `api` group or neither, as the
     /// application's route files do. The config is final, so it can decide
     /// which routes to add.

@@ -48,6 +48,7 @@ pub mod cookie;
 pub mod crypt;
 pub mod embed;
 mod error;
+pub mod event;
 pub mod exceptions;
 pub mod foundation;
 mod html;
