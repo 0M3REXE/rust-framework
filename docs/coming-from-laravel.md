@@ -501,6 +501,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | Events can use string names, wildcards and propagation controls | [Events](events.md) are typed structs with async listeners; discovery is opt-in per crate, and errors stop dispatch |
+| Event facade fakes remain active until replaced or a scoped callback ends | [Event fakes](events.md#testing-events) belong to an application and remain active while their handle is alive; assertions inspect typed payloads |
 | The container autowires classes, resolves interfaces, and has `bind`, `scoped`, `extend` and tags | Services are registered instances and singletons, found by type and built at boot |
 | `once` is keyed by its call site and captured variables, per object | By call site, per request, and a closure can't capture: use `once_for` with a key. A result that's an error is kept too |
 | `assertSee` escapes its text, and `assertViewHas` sees shared data | `assert_see` matches the raw text, and `assert_view_has` sees the view's own data |

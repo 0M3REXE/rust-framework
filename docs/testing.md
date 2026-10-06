@@ -12,6 +12,7 @@
 - [Testing Views](#testing-views)
 - [Available Assertions](#available-assertions)
 - [Testing Errors](#testing-errors)
+- [Testing Events](#testing-events)
 - [Time Travel](#time-travel)
 - [Testing Without Requests](#testing-without-requests)
 - [Configuring Your Tests](#configuring-your-tests)
@@ -290,6 +291,26 @@ assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 ```
 
 `assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
+
+<a name="testing-events"></a>
+## Testing Events
+
+Use `laravel::event::fake()` to record events without running their listeners:
+
+```rust
+#[laravel::test]
+async fn placing_an_order_dispatches_an_event(app: laravel::Application) {
+    let events = laravel::event::fake();
+
+    app.post("/orders").await.assert_created();
+
+    events.assert_dispatched::<OrderPlaced>();
+    events.assert_dispatched_where::<OrderPlaced>(|event| event.order_id == 42);
+    events.assert_dispatched_times::<OrderPlaced>(1);
+}
+```
+
+The fake belongs to this application and covers its requests, commands and application scopes. Keep its handle alive while exercising the application; dropping it restores dispatch. Use `.only::<T>()` to select event types, and `dispatched::<T>()` to inspect their original payloads. See [Testing Events](events.md#testing-events) for assertions, nested fakes and background dispatch behavior.
 
 <a name="time-travel"></a>
 ## Time Travel

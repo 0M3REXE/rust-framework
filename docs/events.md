@@ -138,3 +138,66 @@ This schedules work immediately, without `.await`. Its result only indicates whe
 The server waits for admitted background events during graceful shutdown, up to its configured deadline, then cancels remaining work. New background dispatches are rejected once shutdown begins. A Tokio runtime is required.
 
 Background events run in the current process. They have no durable storage, retries or guarantee of completion if the process exits. Console commands and custom runtimes do not wait for background work before exiting; use awaited dispatch when completion is required.
+
+## Testing Events
+
+Use `event::fake()` to record dispatched events without running their listeners. It returns a handle for typed assertions:
+
+```rust
+use laravel::Application;
+use laravel::event;
+use laravel::testing::MakesHttpRequests;
+
+#[laravel::test]
+async fn placing_an_order_dispatches_an_event(app: Application) {
+    let events = event::fake();
+
+    app.post("/orders")
+        .json(&serde_json::json!({ "product_id": 123 }))
+        .await
+        .assert_created();
+
+    events.assert_dispatched::<OrderPlaced>();
+    events.assert_dispatched_where::<OrderPlaced>(|event| event.order_id == 42);
+    events.assert_dispatched_times::<OrderPlaced>(1);
+}
+```
+
+`assert_dispatched` requires at least one event of that exact type; `assert_dispatched_where` requires at least one payload matching its predicate. Use `assert_not_dispatched::<T>()` to check that a type wasn't dispatched, or `assert_nothing_dispatched()` to check the entire recording. Assertions can be chained and name the expected event type and observed count when they fail. Predicate callbacks run outside framework locks.
+
+To inspect payloads yourself, use `events.dispatched::<OrderPlaced>()`. This returns a `Vec<Event<OrderPlaced>>` in dispatch order. Snapshots share the original payloads and remain valid after the fake is dropped. Events need no `Clone`, `Debug` or serialization implementation.
+
+### Faking Selected Events
+
+Select the types before exercising the application:
+
+```rust
+let events = event::fake()
+    .only::<OrderPlaced>()
+    .only::<OrderCancelled>();
+```
+
+The first `only` switches from all events to selected types; further calls add types. Other events run normally and aren't recorded by this fake. `assert_nothing_dispatched` on a selective fake checks only its selected types.
+
+### Fake Lifetime and Isolation
+
+Keep the handle alive while exercising the application. Dropping it restores normal dispatch for subsequent work, including when a scope unwinds or an async task is cancelled:
+
+```rust
+{
+    let events = event::fake();
+    event::dispatch(order_placed).await?;
+    events.assert_dispatched::<OrderPlaced>();
+}
+
+// Listeners run again.
+event::dispatch(another_order_placed).await?;
+```
+
+Each fake starts with an empty recording. Nested fakes have separate recordings: the newest active fake controls dispatch, and dropping it restores the previous one. A selective inner fake lets its unselected event types run real listeners, even if the outer fake selected them.
+
+Fake state belongs to the application and covers its HTTP requests, commands and application scopes. Separate application tests never share it. Concurrent work using the same application shares its active fake. `#[laravel::test]` supplies application context automatically; with a manually created application, install and use the fake inside `app.scope(async { ... })`.
+
+Awaited dispatch records when its future executes; creating an unpolled future records nothing. Faked background dispatch records synchronously before `dispatch_background` returns success and doesn't spawn listeners. Runtime and shutdown admission checks still apply, and a rejected dispatch isn't recorded. An event already admitted for real background execution continues with real listeners even if a fake is installed afterward.
+
+Fakes test that an operation emits an event. Test listener behavior separately with normal dispatch and test implementations of its injected services.

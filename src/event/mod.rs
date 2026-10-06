@@ -18,6 +18,10 @@
 //! });
 //! ```
 
+mod fake;
+
+pub use fake::{EventFake, fake};
+
 use std::any::{Any, TypeId, type_name};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -103,6 +107,7 @@ type Call = Box<dyn Fn(Payload) -> BoxFuture<'static, Result<()>> + Send + Sync>
 pub struct Dispatcher {
     listeners: HashMap<TypeId, Vec<Call>>,
     discovered: HashSet<String>,
+    fakes: Arc<fake::Fakes>,
 }
 
 impl Dispatcher {
@@ -164,6 +169,13 @@ impl Dispatcher {
     }
 
     async fn run<E: Send + Sync + 'static>(&self, event: E) -> Result<()> {
+        match self.fakes.intercept(event) {
+            Ok(()) => Ok(()),
+            Err(event) => self.run_listeners(event).await,
+        }
+    }
+
+    async fn run_listeners<E: Send + Sync + 'static>(&self, event: E) -> Result<()> {
         if let Some(listeners) = self.listeners.get(&TypeId::of::<E>()) {
             let event: Payload = Arc::new(event);
             for listener in listeners {
@@ -261,6 +273,14 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
             "Background event dispatch cannot start while the application is shutting down",
         )
     })?;
+    let dispatcher = context
+        .services()
+        .and_then(container::inject::<Dispatcher>)
+        .unwrap_or_else(|| panic!("{}", container::missing::<Dispatcher>()));
+    let event = match dispatcher.fakes.intercept(event) {
+        Ok(()) => return Ok(()),
+        Err(event) => event,
+    };
     let cut_off = context.cutting_off();
     runtime.spawn(
         context
@@ -270,7 +290,7 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
                 let result = tokio::select! {
                     biased;
                     () = cut_off => return,
-                    result = AssertUnwindSafe(dispatch(event)).catch_unwind() => result,
+                    result = AssertUnwindSafe(dispatcher.run_listeners(event)).catch_unwind() => result,
                 };
                 let result = result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
                 if let Err(error) = result {
@@ -506,5 +526,35 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn background_fakes_record_only_after_runtime_and_shutdown_admission_succeed() {
+        let app = crate::Application::configure()
+            .with_env(crate::config::Env::default())
+            .create();
+        app.scope(async {
+            let context = Context::current().unwrap();
+            std::thread::spawn(move || {
+                context
+                    .scope(async {
+                        let events = fake();
+                        let error = dispatch_background(()).unwrap_err();
+                        assert!(error.to_string().contains("Tokio runtime"));
+                        events.assert_nothing_dispatched();
+                    })
+                    .now_or_never()
+                    .unwrap();
+            })
+            .join()
+            .unwrap();
+
+            let events = fake();
+            app.begin_shutdown();
+            let error = dispatch_background(()).unwrap_err();
+            assert!(error.to_string().contains("shutting down"));
+            events.assert_nothing_dispatched();
+        })
+        .await;
     }
 }
