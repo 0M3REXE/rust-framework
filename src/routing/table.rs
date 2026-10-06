@@ -138,9 +138,65 @@ impl RouteTable {
 
     /// The path of the route a handler handles, with its parameters filled in.
     pub(crate) fn path(&self, handler: HandlerId, params: Params) -> Result<String> {
-        let handler_name = handler.name;
+        self.handler_path(handler.type_id, handler.name, params)
+    }
+
+    /// The path of the route whose handler's path ends with `name`, such as
+    /// `posts::show` for `app::http::handlers::posts::show`: how templates,
+    /// which can't name a handler, link to its route.
+    #[cfg(feature = "minijinja")]
+    pub(crate) fn path_named(&self, name: &str, params: Params) -> Result<String> {
+        let ends_with = |handler: &str, name: &str| {
+            handler == name || handler.strip_suffix(name).is_some_and(|parent| parent.ends_with("::"))
+        };
+        let mut handlers: Vec<(&str, TypeId)> = self
+            .handlers
+            .iter()
+            .map(|(type_id, indexes)| (self.routes[indexes[0]].handler.as_str(), *type_id))
+            .collect();
+        handlers.sort_unstable_by_key(|(handler, _)| *handler);
+
+        let matches: Vec<_> = handlers
+            .iter()
+            .filter(|(handler, _)| ends_with(handler, name))
+            .collect();
+        match matches.as_slice() {
+            [(handler, type_id)] => self.handler_path(*type_id, handler, params),
+            [] => {
+                let last = name.rsplit("::").next().unwrap_or(name);
+                let similar: Vec<String> = handlers
+                    .iter()
+                    .filter(|(handler, _)| ends_with(handler, last))
+                    .map(|(handler, _)| format!("`{handler}`"))
+                    .collect();
+                let hint = if similar.is_empty() {
+                    "`route:list` lists them".to_owned()
+                } else {
+                    format!("did you mean {}?", similar.join(", "))
+                };
+
+                Err(Error::msg(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("No route's handler is `{name}`: {hint}"),
+                ))
+            }
+            _ => Err(Error::msg(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "`{name}` could be the handler of more than one route: name more of its path, such as {}",
+                    matches
+                        .iter()
+                        .map(|(handler, _)| format!("`{handler}`"))
+                        .collect::<Vec<_>>()
+                        .join(" or ")
+                ),
+            )),
+        }
+    }
+
+    fn handler_path(&self, handler: TypeId, handler_name: &str, params: Params) -> Result<String> {
         let mut uris: Vec<&str> = self
-            .indexes(handler.type_id)
+            .indexes(handler)
             .map(|index| self.routes[index].uri.as_str())
             .collect();
         uris.sort_unstable();

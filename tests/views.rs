@@ -214,6 +214,119 @@ async fn views_build_urls() {
     assert_eq!(html, r#"<a href="http://localhost/about">About</a>"#);
 }
 
+mod posts {
+    pub async fn index() {}
+    pub async fn show() {}
+}
+
+mod comments {
+    pub async fn show() {}
+}
+
+mod admin {
+    pub mod posts {
+        pub async fn show() {}
+    }
+}
+
+/// Render a view in an application with routes to link to.
+async fn render_with_routes(root: &Path, view: View) -> laravel::Result<String> {
+    Application::configure()
+        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/posts", posts::index);
+                route.get("/posts/{post}", posts::show);
+                route.get("/posts/{post}/comments/{comment}", comments::show);
+                route.get("/admin/posts/{post}", admin::posts::show);
+            });
+        })
+        .create()
+        .scope(async move { view.render().map(Html::into_string) })
+        .await
+}
+
+#[tokio::test]
+async fn views_link_to_routes_by_their_handlers_paths() {
+    let root = root(
+        "routes",
+        &[(
+            "resources/views/links.html",
+            r#"{{ route("posts::index") }}
+{{ route("views::posts::show", post) }}
+{{ route("admin::posts::show", 3) }}
+{{ route("comments::show", post, "a b") }}
+{{ route("posts::index", page=2, sort="new") }}
+{{ route("comments::show", post, comment=4) }}"#,
+        )],
+    );
+
+    let html = render_with_routes(
+        &root,
+        view("links", data! { post => data! { id => 1, title => "Hello" } }),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        html.lines().collect::<Vec<_>>(),
+        [
+            "http://localhost/posts",
+            "http://localhost/posts/1",
+            "http://localhost/admin/posts/3",
+            "http://localhost/posts/1/comments/a%20b",
+            "http://localhost/posts?page=2&amp;sort=new",
+            "http://localhost/posts/1/comments/4",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn linking_to_routes_explains_what_went_wrong() {
+    let root = root(
+        "route-errors",
+        &[
+            ("resources/views/ambiguous.html", r#"{{ route("posts::show", 1) }}"#),
+            ("resources/views/unknown.html", r#"{{ route("users::show", 1) }}"#),
+            ("resources/views/missing.html", r#"{{ route("comments::show", 1) }}"#),
+            (
+                "resources/views/no-id.html",
+                r#"{{ route("views::posts::show", post) }}"#,
+            ),
+        ],
+    );
+    let error = |name: &'static str| {
+        let root = &root;
+        async move {
+            render_with_routes(root, view(name, data! { post => data! { title => "Hello" } }))
+                .await
+                .unwrap_err()
+                .to_string()
+        }
+    };
+
+    let ambiguous = error("ambiguous").await;
+    assert!(
+        ambiguous.contains(
+            "`posts::show` could be the handler of more than one route: name more of its path, \
+             such as `views::admin::posts::show` or `views::posts::show`"
+        ),
+        "{ambiguous}"
+    );
+
+    let unknown = error("unknown").await;
+    assert!(
+        unknown.contains("No route's handler is `users::show`: did you mean `views::admin::posts::show`, `views::comments::show`, `views::posts::show`?"),
+        "{unknown}"
+    );
+
+    let missing = error("missing").await;
+    assert!(missing.contains("Missing parameter `comment`"), "{missing}");
+
+    let no_id = error("no-id").await;
+    assert!(no_id.contains("uses its `id`, which this one doesn't have"), "{no_id}");
+}
+
 fn vite_files(hot: bool) -> Vec<(&'static str, &'static str)> {
     let mut files = vec![
         (

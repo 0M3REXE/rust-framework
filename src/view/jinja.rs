@@ -3,6 +3,7 @@
 
 mod attributes;
 mod dates;
+mod routes;
 
 use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, Weak};
@@ -22,6 +23,7 @@ const HELPERS: &[&str] = &[
     "vite",
     "vite_react_refresh",
     "url",
+    "route",
     "vendor_asset",
     "csrf_token",
     "csrf_field",
@@ -47,7 +49,7 @@ impl fmt::Debug for Configures {
 ///
 /// Templates find each other with view names, as in
 /// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the functions
-/// `vite(..)`, `vite_react_refresh()`, `url(..)`, `vendor_asset(..)`, `csrf_token()`,
+/// `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`,
 /// `csrf_field()`, `session(name)` and `attributes(..)`, and the filter `js`.
 /// Strings are escaped as PHP Laravel's `e()` escapes them, `None` prints
 /// nothing, and printing or looping over data a view wasn't given is an
@@ -211,6 +213,7 @@ impl MiniJinja {
             Value::from_safe_string(super::vite_react_refresh().into_string())
         });
         environment.add_function("url", |path: &str| crate::url::to(path));
+        environment.add_function("route", routes::route);
         environment.add_function("attributes", attributes::attributes);
         environment.add_function("htmx_config", || {
             Value::from_safe_string(crate::htmx::config().into_string())

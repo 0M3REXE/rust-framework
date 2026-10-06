@@ -48,6 +48,17 @@ where
     Ok(format!("{}{path}", context.root()))
 }
 
+/// The absolute URL of the route whose handler's path ends with `name`, such
+/// as `posts::show`: templates' `route(..)`, since they can't name the
+/// handler itself.
+#[cfg(feature = "minijinja")]
+pub(crate) fn route_named(name: &str, params: Params) -> Result<String> {
+    let context = Context::expect("route()");
+    let path = context.routes().path_named(name, params)?;
+
+    Ok(format!("{}{path}", context.root()))
+}
+
 /// The absolute URL of a path: `url("/about")` is `http://localhost/about`.
 /// Outside of a request, it starts with `APP_URL`.
 ///

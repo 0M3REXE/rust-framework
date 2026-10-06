@@ -32,6 +32,8 @@ Links follow a route when its URI changes. Because the handler is a real functio
 
 A handler can even link to its own route, such as to its next page.
 
+Templates, which can't name a function, name the handler's path instead: `{{ route("posts::show", post) }}`. See [Templates](templates.md#urls).
+
 <a name="route-parameters"></a>
 ### Route Parameters
 

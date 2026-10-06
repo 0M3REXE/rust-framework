@@ -34,7 +34,7 @@ What's different is the language, and Rust changes a few things about how a fram
 In PHP, many mistakes wait for the line of code to run: a typo in a config key, a route name that no longer exists, a service you forgot to bind. Rust checks your program before it runs, and Laravel Omega leans into that by replacing strings with types wherever it can:
 
 - **Config values are fields**, not dot-notation strings. `config('app.nmae')` quietly returns `null`; `config.app.nmae` doesn't compile.
-- **Routes are identified by their handlers**, not names. `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, and if you rename `users::show`, every link to it fails to compile instead of failing in production.
+- **Routes are identified by their handlers**, not names. `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, and if you rename `users::show`, every link to it fails to compile instead of failing in production. Templates name the handler's path: `{{ route("users::show", user) }}`.
 - **Services are found by type.** `Inject<Stripe>` gives you exactly a `Stripe`, never "whatever was bound to that key".
 - **Middleware parameters are fields.** `'role:editor'` becomes `EnsureUserHasRole::new(Role::Editor)`, and a typo in the role is a compile error.
 
@@ -266,7 +266,7 @@ See [HTTP Tests](testing.md).
 | `php artisan key:generate` | `cargo run -- key:generate` |
 | `Route::get('/', ...)` | `route.get("/", ...)`, in a route file |
 | `->name('users.show')` | Not needed: routes are identified by their handlers |
-| `route('users.show', $user)` | `laravel::url::route(users::show, user.id)?` |
+| `route('users.show', $user)` | `laravel::url::route(users::show, user.id)?`, or `{{ route("users::show", user) }}` in a template |
 | `url('/about')` | `laravel::url::to("/about")` |
 | `URL::signedRoute(...)` | `laravel::url::signed_route(handler, params)?` |
 | `URL::temporarySignedRoute(..., now()->addDay(), ...)` | `laravel::url::temporary_signed_route(handler, 1.day(), params)?` |

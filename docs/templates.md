@@ -410,7 +410,7 @@ MiniJinja's own functions:
 | `namespace(..)` | An object that keeps values set inside loops. See [Setting Variables](#setting-variables). |
 | `debug()` | Everything the template can see. See [Debugging Templates](#debugging-templates). |
 
-Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `session(..)` and `htmx_config()`, and `attributes(..)`, for [components](#component-attributes).
+Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `session(..)` and `htmx_config()`, and `attributes(..)`, for [components](#component-attributes).
 
 <a name="layouts"></a>
 ## Layouts
@@ -611,7 +611,25 @@ The `url` function makes a full URL to a path of your application, like PHP Lara
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
 ```
 
-URLs to your routes are made in your handler, from the handler they route to, with [`laravel::url::route`](urls.md), and passed to the view as data.
+`route` makes the URL of one of your routes. Rust code names a route's handler itself, which a template can't, so a template names the handler's path instead, as `route:list` prints it. Its last segments are enough, as long as only one handler's path ends with them:
+
+```html
+{# route.get("/posts/{post}", posts::show), with app::http::handlers::posts::show #}
+<a href="{{ route("posts::show", post) }}">{{ post.title }}</a>
+```
+
+Its arguments fill the route's `{placeholders}` in order, as with [`laravel::url::route`](urls.md#route-parameters). A string or number is used as it is, and a map, such as a post, uses its `id`; pass another value yourself, such as `post.slug`. Keyword arguments fill placeholders by name, or are added to the query string:
+
+```html
+{{ route("posts::index") }}                       {# http://localhost/posts #}
+{{ route("posts::show", post) }}                  {# http://localhost/posts/1 #}
+{{ route("comments::show", post, comment) }}      {# http://localhost/posts/1/comments/2 #}
+{{ route("posts::index", page=2) }}               {# http://localhost/posts?page=2 #}
+```
+
+A package's handlers are named by their own paths, such as `route("inspire::show")`. When more than one handler's path ends with the segments you name, such as yours and a package's `posts::show`, or none does, rendering the view fails with an error listing the handlers you might mean, so name more of the path.
+
+The compiler can't check these names as it checks `laravel::url::route`. So renaming a handler or its module breaks the templates that name it when they render, as a renamed route breaks Blade's `route(..)`. Tests that render your views catch it.
 
 View data may have the same name as one of Laravel Omega's helpers, such as a `url` you display. In that view, the data takes the function's place, so calling `url(..)` there fails with an error that says so.
 
@@ -750,6 +768,7 @@ To see everything a template can see, display `debug()`, like PHP Laravel's `@du
 | `Js::from($data)` | `{{ data\|js }}` |
 | `session('status')` | `{{ session("status") }}` |
 | `url('/about')` | `{{ url("/about") }}` |
+| `route('posts.show', $post)` | `{{ route("posts::show", post) }}` |
 | `asset('vendor/courier/app.css')` | `{{ vendor_asset("courier", "app.css") }}` |
 | `@dump($var)` | `{{ debug() }}` |
 | `$post->created_at->format('F j, Y')` | `{{ post.created_at\|date("%B %-d, %Y") }}`, or just `\|date` |

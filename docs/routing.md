@@ -170,7 +170,7 @@ let url = laravel::url::route(users::show, 1)?;          // http://localhost/use
 Redirect::route(users::show, user.id)
 ```
 
-This means there's nothing to keep in sync: when a route's URI changes, every link to it follows, and if you rename or remove its handler, every link to it fails to compile. See [URL Generation](urls.md) for the details.
+This means there's nothing to keep in sync: when a route's URI changes, every link to it follows, and if you rename or remove its handler, every link to it fails to compile. Templates name the handler's path, such as `{{ route("users::show", user) }}`, as `route:list` prints it. See [URL Generation](urls.md) for the details.
 
 <a name="route-groups"></a>
 ## Route Groups
