@@ -90,6 +90,8 @@ fn default(rule: &str) -> &'static str {
         "alpha_num" => "The :attribute field must only contain letters and numbers.",
         "lowercase" => "The :attribute field must be lowercase.",
         "uppercase" => "The :attribute field must be uppercase.",
+        "email" => "The :attribute field must be a valid email address.",
+        "url" => "The :attribute field must be a valid URL.",
         "hex_color" => "The :attribute field must be a valid hexadecimal color.",
         "ip" => "The :attribute field must be a valid IP address.",
         "ipv4" => "The :attribute field must be a valid IPv4 address.",

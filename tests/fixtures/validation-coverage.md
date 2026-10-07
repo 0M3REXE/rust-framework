@@ -8,8 +8,8 @@ its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
 The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
-There are 4,192 generated cases across seven behavior fixture files, plus a
-snapshot of all 70 default templates with a Laravel Classic equivalent. The
+There are 4,323 generated cases across eight behavior fixture files, plus a
+snapshot of all 72 default templates with a Laravel Classic equivalent. The
 catalog matrix covers each new rule on missing, null, blank, boolean, numeric,
 string and collection input, both with and without nullable handling. Conditional
 cases distinguish submitted values from missing references, and compare complete
@@ -27,6 +27,7 @@ numeric text conversion, format boundaries, JSON depth and escaped strings.
 | `ValidationValidatorTest`: custom inline messages, attribute names, referenced attribute names, index and position replacement | `validation-messages.json` and `tests/validation_messages.rs`: 20 Classic cases, plus decoding metadata, aliases, independent collection/entry scopes, sparse form keys, custom-rule labels and literal parameters |
 | `ValidationValidatorTest::testFailingOnce` and `Validator::shouldStopValidating` | `validation-bail.json`: 17 Classic cases for rule position, field isolation, required/nullable behavior and sparse entries; `tests/validation_async.rs` covers await order, request context, service failures, cancellation and typed child stopping |
 | `ValidationValidatorTest`: accepted/declined and conditional variants, filled/present/missing families, remaining required/prohibited families, prohibits, text, choice, equality, digit and format rules | `validation-catalog.json` and `tests/validation_catalog.rs`: 4,026 Classic cases, plus JSON/form application flows and sparse typed-list references with aliases; `validation-default-messages.json` audits every built-in default and corresponding decoder message |
+| `ValidationValidatorTest`: email syntax, international domains, URL protocols and valid/invalid URL providers | `validation-addresses.json` and `tests/validation_addresses.rs`: 131 cases, with explicit expected Omega errors for 13 policy differences; byte limits, Unicode mailboxes, parser repairs, scheme restrictions, JSON/form requests, sparse entries and custom messages |
 | `ValidationExceptionTest`: zero/one/two/three-message summaries; integration `RequestValidationTest`: success/failure | `src/validation/invalid_input.rs` summary tests and existing application validation tests for API, browser, htmx and Inertia responses |
 
 The audit also inspected the fluent string/array and required-if/prohibited-if
@@ -36,6 +37,7 @@ macro tests cover invalid declarations and unsupported serde transformations.
 
 ## Deliberate differences
 
+- Email accepts one mailbox with Unicode local parts and IDNA domains, without display names, comments, domain literals or controls. Local parts have a 64-byte limit; complete addresses have a 254-byte limit with an ASCII domain. URL defaults allow HTTP and HTTPS, require explicit `scheme://` plus a host, and reject parser syntax repairs. Neither rule performs network checks or rewrites input.
 - Omega validates decoded types as well as rules. A nonoptional struct field
   can fail decoding when absent even if its ordinary rules skip missing input.
   `Option<T>` supplies nullable behavior. Defaults never replace submitted
@@ -66,7 +68,7 @@ This audit does not claim coverage of Classic's entire validator. Multiple
 comparison values for value-comparison conditional rules, custom confirmation names,
 global fail-fast, dynamic `sometimes`, conditional exclusion, array key
 allowlists, associative traversal, database/file rules and the rest of the rule
-catalog (including date, regex, email, URL, numeric arithmetic and structural
+catalog (including date, regex, numeric arithmetic and structural
 collection rules) remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
 keys, validator mutation and translation APIs are not implemented. Named error
@@ -78,7 +80,7 @@ Run each validation PHP generator with the skeleton's Composer dependencies
 installed, then run:
 
 ```sh
-cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog --test validation_addresses
 ```
 
 The generators retain readable input cases and let Classic supply the expected

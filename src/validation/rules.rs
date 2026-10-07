@@ -79,6 +79,18 @@ pub enum Rule {
     Lowercase,
     /// Require an uppercase string.
     Uppercase,
+    /// Require a single email address, including international local parts and domains.
+    ///
+    /// Display names, comments, domain literals and control characters are rejected.
+    /// The local part permits 64 UTF-8 bytes; the full address permits 254 bytes
+    /// after converting its domain to ASCII for checking. Input is preserved.
+    Email,
+    /// Require an absolute HTTP or HTTPS URL with an explicit scheme and host.
+    Url,
+    /// Require an absolute URL with one of these schemes and a host.
+    ///
+    /// Prefer [`Rule::url`] to configure the schemes.
+    UrlSchemes(Vec<String>),
     /// Require a hexadecimal color with 3, 4, 6, or 8 digits after the hash.
     HexColor,
     /// Require an IPv4 or IPv6 address.
@@ -367,6 +379,22 @@ impl Rule {
         Self::DoesntEndWith(values.into_iter().map(Into::into).collect())
     }
 
+    /// Require an absolute URL with one of the configured schemes and a host.
+    ///
+    /// Scheme comparisons are case-insensitive. An empty list accepts no URLs.
+    /// The submitted string is preserved; malformed syntax is not repaired.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new()
+    ///     .field("email", [Rule::Email])
+    ///     .field("website", [Rule::Url])
+    ///     .field("callback", [Rule::url(["https"])]);
+    /// ```
+    pub fn url(schemes: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::UrlSchemes(schemes.into_iter().map(Into::into).collect())
+    }
+
     /// Require a scalar whose text representation is one of these choices.
     pub fn one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::OneOf(values.into_iter().map(Into::into).collect())
@@ -497,6 +525,9 @@ impl ValidationRule for Rule {
             | Self::AlphaNum
             | Self::Lowercase
             | Self::Uppercase
+            | Self::Email
+            | Self::Url
+            | Self::UrlSchemes(_)
             | Self::HexColor
             | Self::Ip
             | Self::Ipv4

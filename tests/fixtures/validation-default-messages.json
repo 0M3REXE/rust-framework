@@ -18,6 +18,7 @@
     "distinct": "The :attribute field has a duplicate value.",
     "doesnt_end_with": "The :attribute field must not end with one of the following: :values.",
     "doesnt_start_with": "The :attribute field must not start with one of the following: :values.",
+    "email": "The :attribute field must be a valid email address.",
     "ends_with": "The :attribute field must end with one of the following: :values.",
     "filled": "The :attribute field must have a value.",
     "hex_color": "The :attribute field must be a valid hexadecimal color.",
@@ -68,5 +69,6 @@
     "string": "The :attribute field must be a string.",
     "ulid": "The :attribute field must be a valid ULID.",
     "uppercase": "The :attribute field must be uppercase.",
+    "url": "The :attribute field must be a valid URL.",
     "uuid": "The :attribute field must be a valid UUID."
 }

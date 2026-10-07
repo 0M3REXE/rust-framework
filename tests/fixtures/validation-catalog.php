@@ -102,7 +102,7 @@ file_put_contents(__DIR__.'/validation-catalog.json', "[\n".implode(",\n", array
 
 $translations = require __DIR__.'/../../../inspiration/laravel-framework/src/Illuminate/Translation/lang/en/validation.php';
 $defaults = [];
-foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items', 'max_items', 'distinct', 'array', 'integer', 'between', 'numeric', 'boolean', 'selected'])) as $rule) {
+foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items', 'max_items', 'distinct', 'array', 'integer', 'between', 'numeric', 'boolean', 'selected', 'email', 'url'])) as $rule) {
     $defaults[$rule] = match ($rule) {
         'min_length' => $translations['min']['string'],
         'max_length' => $translations['max']['string'],

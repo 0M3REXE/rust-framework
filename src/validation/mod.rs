@@ -9,6 +9,10 @@
 //!     #[validate(required, max_length = 100, label = "display name",
 //!         messages(required = "Please enter your :attribute."))]
 //!     name: String,
+//!     #[validate(required, email)]
+//!     email: String,
+//!     #[validate(url("https"))]
+//!     website: Option<String>,
 //! }
 //!
 //! async fn store(Valid(user): Valid<NewUser>) -> String {
@@ -30,6 +34,7 @@ use crate::http::Request;
 mod invalid_input;
 pub use invalid_input::InvalidInput;
 
+mod addresses;
 pub(crate) mod messages;
 mod presence;
 mod rules;

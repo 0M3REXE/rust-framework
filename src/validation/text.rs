@@ -7,6 +7,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::addresses::{valid_email, valid_url};
 use super::messages::Message;
 use super::{Field, Rule};
 
@@ -51,6 +52,9 @@ impl Rule {
             ),
             Self::Lowercase => simple("lowercase", string.is_some_and(|s| s.to_lowercase() == s)),
             Self::Uppercase => simple("uppercase", string.is_some_and(|s| s.to_uppercase() == s)),
+            Self::Email => simple("email", string.is_some_and(valid_email)),
+            Self::Url => simple("url", string.is_some_and(|s| valid_url(s, &["http", "https"]))),
+            Self::UrlSchemes(schemes) => simple("url", string.is_some_and(|s| valid_url(s, schemes))),
             Self::HexColor => simple(
                 "hex_color",
                 string.is_some_and(|s| {

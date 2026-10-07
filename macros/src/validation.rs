@@ -154,6 +154,31 @@ impl syn::parse::Parse for Entry {
                 let variant = syn::Ident::new(variant, ident.span());
                 let tokens = match kind {
                     Arguments::Bare => quote!(::laravel::validation::Rule::#variant),
+                    Arguments::Schemes => {
+                        if input.peek(syn::token::Paren) {
+                            let content;
+                            syn::parenthesized!(content in input);
+                            let schemes = content.parse_terminated(|input| input.parse::<LitStr>(), Token![,])?;
+                            if schemes.is_empty() {
+                                return Err(content.error("expected at least one URL scheme"));
+                            }
+                            for scheme in &schemes {
+                                let value = scheme.value();
+                                if !value.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                                    || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
+                                {
+                                    return Err(syn::Error::new_spanned(
+                                        scheme,
+                                        "expected a scheme such as https, without ://",
+                                    ));
+                                }
+                            }
+                            let schemes: Vec<_> = schemes.iter().collect();
+                            quote!(::laravel::validation::Rule::url([#(#schemes),*]))
+                        } else {
+                            quote!(::laravel::validation::Rule::#variant)
+                        }
+                    }
                     Arguments::Count => {
                         let _: Token![=] = input.parse()?;
                         let count: LitInt = input.parse()?;
@@ -268,6 +293,7 @@ enum Arguments {
     Reference,
     References,
     Choices,
+    Schemes,
 }
 
 fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
@@ -296,6 +322,8 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "alpha_num" => ("AlphaNum", Bare, false),
         "lowercase" => ("Lowercase", Bare, false),
         "uppercase" => ("Uppercase", Bare, false),
+        "email" => ("Email", Bare, false),
+        "url" => ("Url", Schemes, false),
         "hex_color" => ("HexColor", Bare, false),
         "ip" => ("Ip", Bare, false),
         "ipv4" => ("Ipv4", Bare, false),
@@ -663,6 +691,42 @@ mod tests {
                 struct Input {
                     #[validate(same("other", "another"))]
                     value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(url())]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(url(""))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(url("https://"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(url("1http"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(url("http", "http scheme"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(email("dns"))]
+                    value: String,
                 }
             ),
             quote!(

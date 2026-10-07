@@ -174,6 +174,9 @@ The built-in rules are:
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
+| `email` | `Rule::Email` | A single email address, including international local parts and domains |
+| `url` | `Rule::Url` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
+| `url("https")` | `Rule::url(["https"])` | An absolute URL using one of the configured schemes, with a host |
 | `hex_color` | `Rule::HexColor` | A `#` followed by 3, 4, 6 or 8 hexadecimal digits |
 | `ip` | `Rule::Ip` | An IPv4 or IPv6 address |
 | `ipv4` | `Rule::Ipv4` | An IPv4 address |
@@ -185,6 +188,27 @@ The built-in rules are:
 | `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
 
 Use `required` when an empty format field should fail. Ordinary format rules skip missing values and blank strings. `json` validates a string's contents, without replacing the string with parsed JSON. UUID version restrictions are not available yet.
+
+`email` checks mailbox syntax and validates domain names through IDNA. Plus addressing, quoted local parts and Unicode addresses are accepted. Display names (`Taylor <taylor@example.com>`), comments, bracketed IP domain literals, trailing domain dots and control characters are rejected. A single-label domain such as `localhost` is allowed; there is no list of permitted top-level domains. The local part is limited to 64 UTF-8 bytes, and the complete address to 254 bytes after converting the domain to ASCII for checking.
+
+`url` allows HTTP and HTTPS by default. `url("https", "wss")` replaces those defaults with a case-insensitive scheme list. URLs need an explicit `scheme://` and a host; relative paths and `mailto:` addresses fail. Ports, localhost, IPv4, IPv6, credentials and international domains are supported. Whitespace, control characters, backslashes, malformed percent escapes and missing or extra slashes before the host are rejected instead of repaired by the parser. Percent-encoded spaces such as `%20` are accepted.
+
+Neither rule rewrites the submitted string. Email case and Unicode, URL casing, explicit ports and path segments remain as submitted. These rules check syntax without performing DNS, mailbox or HTTP checks. Use an async custom rule for service checks. Missing and blank values follow ordinary-rule behavior; add `required` when necessary. `Option<T>` remains nullable, and both rules support `each(...)`, labels, `bail` and `messages(email = "...", url = "...")`.
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Contact {
+    #[validate(required, email)]
+    email: String,
+    #[validate(url)]
+    website: Option<String>,
+    #[validate(url("https"), messages(url = "Please enter an HTTPS callback URL."))]
+    callback: String,
+}
+```
 
 ### Presence and Acceptance
 
