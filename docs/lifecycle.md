@@ -26,18 +26,20 @@ Your application begins in `src/app.rs`, with `Application::configure()`. Like P
 When the application is created, by `try_create()` in your `main` function or `create()` in your tests, Laravel Omega puts it together, in this order:
 
 1. **Configuration.** The environment and the working directory's `.env` file are read into an `Env` value. Every service provider sets its config defaults, then your config files run, so your application has the last word. If any environment variable was invalid, the application stops here, listing them all.
-2. **Services.** With the configuration final, every service provider registers its services.
+2. **Events and services.** With the configuration final, providers and your application register event listeners, then declare their services. Services are built later.
 3. **Middleware and routes.** Every provider adds its middleware, then your `with_middleware` runs. Every provider adds its routes, then your `with_routing` runs. Both receive the final configuration.
-4. **Checking.** The encryption key is checked, and every route is validated: two routes for the same method and URI, or paths that conflict, stop the application with a list of every problem.
+4. **Views, logging and exceptions.** Providers configure these systems, with the application's builder callbacks running last in each phase. The encryption key is checked before exception handling is configured.
+5. **Console commands.** Framework commands register first, followed by provider commands, then your `with_commands` callbacks. Command definitions are validated; conflicting names or aliases stop startup.
+6. **Routes are checked.** Two routes for the same method and URI, or paths that conflict, stop the application with a list of every problem.
 
 Because all of this happens when the application is created, it happens in every test, too. A mistake in your routes fails your test suite right away, never in the middle of a request.
 
 <a name="booting"></a>
 ### Booting
 
-Your services are built when the application boots: just before it starts serving, or on the first request a test sends. Each service is built once, in the order its dependencies need, and then every provider's `boot` method runs, with every service built and ready to be wired together.
+Your services are built when the application boots: before any console invocation (including serving, help and listings), or on the first request a test sends. Entering `Application::scope` or resolving a service through the application also boots it. Each service is built once, in the order its dependencies need, then every provider's `boot` method runs, followed by the application's `booted` callbacks.
 
-From then on, requests share the built services. A service that needs mutable state uses its own synchronization.
+From then on, requests and command invocations share the built services. Each gets a fresh context, while the application boots only once. A service that needs mutable state uses its own synchronization.
 
 <a name="handling-a-request"></a>
 ## Handling a Request
