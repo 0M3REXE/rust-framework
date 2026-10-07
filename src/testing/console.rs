@@ -3,7 +3,7 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
 use crate::Application;
-use crate::console::{Answer, Console, ExpectedKind, ExpectedPrompt};
+use crate::console::{Answer, Console, ExpectedKind, ExpectedPrompt, Signal};
 
 /// Invoke registered commands in-process, without installing logging, handling
 /// process signals or exporting `.env` into the process environment.
@@ -55,6 +55,7 @@ impl MakesConsoleRequests for Application {
                 .map(|arguments| arguments.into_iter().map(OsString::from).collect())
                 .ok_or_else(|| "The command line contains an unmatched quote or escape.".to_owned()),
             prompts: Vec::new(),
+            signals: Vec::new(),
         }
     }
 
@@ -67,6 +68,7 @@ impl MakesConsoleRequests for Application {
             application: self.clone(),
             arguments: Ok(arguments.into_iter().map(Into::into).collect()),
             prompts: Vec::new(),
+            signals: Vec::new(),
         }
     }
 }
@@ -78,9 +80,29 @@ pub struct TestCommand {
     application: Application,
     arguments: Result<Vec<OsString>, String>,
     prompts: Vec<ExpectedPrompt>,
+    signals: Vec<Signal>,
 }
 
 impl TestCommand {
+    /// Deliver a simulated signal once a matching trap is registered and the handler yields.
+    ///
+    /// Signals are delivered in the supplied order, to this invocation only.
+    /// No OS handlers are installed and no real process signals are sent.
+    /// Unused signals fail the test after the command ends.
+    ///
+    /// ```no_run
+    /// # async fn example(app: laravel::Application) {
+    /// use laravel::console::Signal;
+    /// use laravel::testing::MakesConsoleRequests;
+    /// app.command("work").sends_signal(Signal::Interrupt).await.assert_successful();
+    /// # }
+    /// ```
+    #[must_use = "use the returned builder"]
+    pub fn sends_signal(mut self, signal: Signal) -> Self {
+        self.signals.push(signal);
+        self
+    }
+
     /// Expect masked password input and supply its answer in invocation order.
     /// The answer is redacted from expectation diagnostics and debug output.
     ///
@@ -168,11 +190,13 @@ impl IntoFuture for TestCommand {
         Box::pin(async move {
             let mut console = Console::captured();
             console.expect_prompts(self.prompts);
+            console.signals.expect(self.signals);
             let exit_code = self
                 .application
                 .run_command(OsString::from("app"), self.arguments, &mut console)
                 .await;
             console.verify_prompts();
+            console.signals.assert_used();
             let questions = console.questions.clone();
             let (output, error_output) = console.into_output();
             TestCommandResult {

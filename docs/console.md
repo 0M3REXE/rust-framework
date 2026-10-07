@@ -4,6 +4,7 @@
 - [Writing Commands](#writing-commands)
 - [Interacting with Users](#interacting-with-users)
 - [Showing Progress](#showing-progress)
+- [Trapping Signals](#trapping-signals)
 - [Registering Commands](#registering-commands)
 - [Inspecting Registered Commands](#inspecting-registered-commands)
 - [Testing Commands](#testing-commands)
@@ -215,37 +216,66 @@ tokio::select! {
 }
 ```
 
-The signal branch drops the work future. For work that needs an asynchronous graceful stop, send it a cancellation signal and await its cleanup before returning. Captured tests never install signal handlers; their shutdown future remains pending, so test service cancellation through application-controlled signals.
+The signal branch drops the work future. Use a [trap callback](#trapping-signals) when work should finish its current item and clean up before stopping. Captured tests never install signal handlers; their `console.shutdown()` future remains pending. Applications using `tokio::select!` directly need a Tokio dependency with the `macros` feature.
 
-To finish the current item before stopping, set a flag and continue awaiting the same work future. The loop checks the flag before starting another item:
+<a name="trapping-signals"></a>
+## Trapping Signals
+
+Use `self.trap(signals, callback)?` to register a callback for a signal. Import the `Command` trait to make this method available. Registrations belong to the current command invocation; no guard or explicit listener is needed.
+
+For example, a Unix worker command can request a graceful stop on Ctrl+C or SIGTERM:
 
 ```rust
-use std::sync::atomic::{AtomicBool, Ordering};
+use laravel::console::{Command, Console, Signal, clap};
+use laravel::container::Inject;
 
-let stopping = AtomicBool::new(false);
-let shutdown = console.shutdown();
-let work = async {
-    for record in records {
-        if stopping.load(Ordering::Relaxed) {
-            break;
-        }
-        importer.import(record).await?;
-    }
-    Ok::<(), laravel::Error>(())
-};
-tokio::pin!(work);
+#[derive(clap::Parser)]
+#[command(name = "work", about = "Process pending jobs")]
+pub struct Work;
 
-tokio::select! {
-    biased;
-    () = shutdown => {
-        stopping.store(true, Ordering::Relaxed);
-        work.await?;
+#[laravel::console::command]
+impl Work {
+    async fn handle(self, worker: Inject<Worker>, console: &mut Console) -> laravel::Result<()> {
+        let stopping_worker = worker.clone();
+
+        self.trap([Signal::Interrupt, Signal::Terminate], move |_| {
+            stopping_worker.request_stop();
+        })?;
+
+        worker.run().await?;
+        worker.flush().await?;
+
+        console.info("Stopped cleanly.")?;
+        Ok(())
     }
-    result = &mut work => result?,
 }
 ```
 
-This follows the same pattern as a Laravel Classic `trap` callback that sets a stop flag. Returning `Ok(())` after the loop exits is a successful graceful stop; returning `PromptError::Cancelled` instead exits with status `130`. Applications using `tokio::select!` directly need a Tokio dependency with the `macros` feature.
+`Worker` is your application's service. Its `request_stop` method tells `run` to finish its current job and return. The callback requests that stop; the handler awaits it and performs asynchronous cleanup through `flush`. The framework does not automatically cancel the handler or choose an exit status. Returning `Ok(())` is a successful graceful stop; returning `PromptError::Cancelled` exits with status `130`.
+
+`Signal::Interrupt` supports Ctrl+C on Unix and Windows. For portable Ctrl+C-only handling, pass that single signal:
+
+```rust
+self.trap(Signal::Interrupt, move |_| worker.request_stop())?;
+```
+
+On Unix, the named signals are `Interrupt`, `Terminate`, `Hangup`, `Quit`, `User1` and `User2`. Pass `Signal::Unix(number)` for another supported Unix signal; numbers matching a named signal are delivered as that named variant. Registration returns an error for an empty selection, an unsupported or uncatchable signal, or an OS failure. Signals such as SIGKILL and SIGSTOP cannot be trapped, and fatal fault signals such as SIGSEGV are rejected.
+
+Traps also support actions other than shutdown:
+
+```rust
+self.trap(Signal::Hangup, move |_| settings.request_reload())?;
+```
+
+Here, `request_reload` is another application-defined method. Signal callbacks are synchronous `FnMut` closures: they may retain mutable state between calls, but must own their captures and cannot borrow the handler's `self` or console. Cloning an injected service shares that service with the callback.
+
+Callbacks run on the command's task, in its [application context](context.md), while it waits for asynchronous work. Framework helpers such as `config` and `resolve` are available. Keep callbacks short and await cleanup in the handler. A synchronous loop that never yields prevents callbacks from running; CPU-intensive loops should yield between batches or move blocking work to a separate worker. Register traps after interactive prompts have finished; trapping Ctrl+C does not change prompt cancellation behavior.
+
+Multiple `trap` calls are additive. Every matching callback runs in registration order, and repeated signals invoke the callbacks again. Selecting the same signal twice in one trap does not duplicate its callback. OS notifications may coalesce, so callbacks should not depend on receiving an exact count of signals. Trapping Ctrl+C does not add an automatic second-press force-exit policy.
+
+Callbacks are removed when the command returns, fails, panics, or its future is cancelled. A callback panic is reported like a handler panic and produces exit status `1`. Async callbacks are not supported; propagate cleanup errors from the handler normally.
+
+Real OS signals affect the process. If several command invocations are active, each receives its matching signals. Nested invocations own separate registrations. When no Omega listener remains, a signal's default OS action applies, including normal termination. Omega retains its underlying OS hooks to coordinate this behavior with the server and `console.shutdown()`; it does not restore previous third-party signal handlers. Use the framework's signal APIs consistently for signals it manages.
 
 <a name="registering-commands"></a>
 ## Registering Commands
@@ -349,6 +379,19 @@ app.command("user:create")
 ```
 
 Autocomplete uses `expects_question`, and searchable single choices use `expects_choice`. Scripted answers must pass the command's validation; invalid answers fail the test even when the command handles the validation error. Notes and progress messages are captured on stderr without terminal styling.
+
+Deliver simulated signals to command traps with `sends_signal`:
+
+```rust
+use laravel::console::Signal;
+
+app.command("work")
+    .sends_signal(Signal::Interrupt)
+    .await
+    .assert_successful();
+```
+
+The runner delivers each signal once a matching trap has registered and the handler yields. Chain `sends_signal` calls to deliver multiple notifications in order, including repeated signals. They reach this invocation's callbacks only; they do not install OS handlers or signal the test process. Unused signals fail the test after the command ends, including when the handler fails. This tests the command's stop request, completion of its current work and cleanup through the normal runner.
 
 Framework, package and application commands share the same runner. For example, test route listing or inspect a generated key without starting a subprocess:
 

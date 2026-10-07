@@ -79,6 +79,7 @@ pub struct Context(Arc<State>);
 struct State {
     app: Arc<Shared>,
     console_definition: OnceLock<clap::Command>,
+    command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
     /// Data shared with every view rendered in this context.
     /// Shared, so reading it for a render is free; `share` copies it only
@@ -145,6 +146,7 @@ impl Context {
         Self(Arc::new(State {
             app,
             console_definition: OnceLock::new(),
+            command_signals: OnceLock::new(),
             memos: Memos::default(),
             view_data: Mutex::default(),
             values: Mutex::default(),
@@ -235,6 +237,14 @@ impl Context {
 
     pub(crate) fn set_console_definition(&self, definition: clap::Command) {
         let _ = self.0.console_definition.set(definition);
+    }
+
+    pub(crate) fn set_command_signals(&self, callbacks: crate::console::signals::Callbacks) {
+        let _ = self.0.command_signals.set(callbacks);
+    }
+
+    pub(crate) fn command_signals(&self) -> Option<&crate::console::signals::Callbacks> {
+        self.0.command_signals.get()
     }
 
     pub(crate) fn console_definition(&self) -> clap::Command {

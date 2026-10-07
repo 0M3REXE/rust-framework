@@ -47,6 +47,7 @@ impl Console {
     /// Captured tests never install signal handlers and this future stays pending.
     /// Create the future before borrowing the console for progress. Use it around
     /// asynchronous work, after prompts have completed.
+    /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
