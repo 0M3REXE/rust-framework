@@ -5,6 +5,7 @@ use std::backtrace::{Backtrace, BacktraceStatus};
 use std::error::Error as StdError;
 use std::fmt;
 use std::panic::Location;
+use std::sync::Arc;
 
 use http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 
@@ -51,8 +52,11 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// }
 /// ```
 #[must_use = "an error does nothing unless it's returned: use `laravel::abort!(403)`, or `return Err(..)`"]
+#[derive(Clone)]
 pub struct Error {
-    inner: anyhow::Error,
+    inner: Arc<anyhow::Error>,
+    /// Boot context is separate so shared failures retain the original cause.
+    boot_context: Vec<Message>,
     type_name: &'static str,
     /// `None` for errors converted with `?`, whose status comes from their type.
     status: Option<StatusCode>,
@@ -85,7 +89,8 @@ impl Error {
         E: Into<anyhow::Error>,
     {
         Self {
-            inner: error.into(),
+            inner: Arc::new(error.into()),
+            boot_context: Vec::new(),
             type_name: type_name::<E>(),
             status: None,
             headers: None,
@@ -181,9 +186,21 @@ impl Error {
     }
 
     /// The error and the errors that caused it, outermost first, starting
-    /// with any context added with anyhow.
+    /// with startup context or any context added with anyhow.
     pub fn chain(&self) -> impl Iterator<Item = &(dyn StdError + 'static)> {
-        self.inner.chain()
+        self.boot_context
+            .iter()
+            .rev()
+            .map(|context| context as &(dyn StdError + 'static))
+            .chain(self.inner.chain())
+    }
+
+    /// Add startup context without replacing the cause or its location.
+    pub(crate) fn for_boot(mut self, context: String) -> Self {
+        self.boot_context.push(Message(context));
+        self.status = Some(StatusCode::INTERNAL_SERVER_ERROR);
+        self.headers = None;
+        self
     }
 
     /// Where the error was made: the `?` that converted it, or the call to
@@ -261,6 +278,9 @@ impl StdError for Boxed {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for context in self.boot_context.iter().rev() {
+            write!(f, "{context}: ")?;
+        }
         fmt::Display::fmt(&self.inner, f)
     }
 }
@@ -270,6 +290,7 @@ impl fmt::Debug for Error {
         f.debug_struct("Error")
             .field("status", &self.status())
             .field("type", &self.type_name)
+            .field("boot_context", &self.boot_context)
             .field("error", &self.inner)
             .finish()
     }
@@ -307,7 +328,7 @@ impl fmt::Display for HttpError {
 impl StdError for HttpError {}
 
 /// A plain message error.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
 struct Message(String);
 

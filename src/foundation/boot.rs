@@ -47,7 +47,7 @@ mod sealed {
 pub(crate) type Booted = Box<dyn FnOnce(&mut Container) -> Result<()> + Send>;
 
 /// How booting went: the services, or why it failed.
-type Outcome = std::result::Result<Arc<Services>, Arc<str>>;
+type Outcome = Result<Arc<Services>>;
 
 /// The application's services, booted on first use.
 pub(crate) struct Boot {
@@ -80,8 +80,8 @@ impl Boot {
         let boot = AssertUnwindSafe(pending.boot())
             .catch_unwind()
             .map(|booted| match booted {
-                Ok(booted) => booted.map(Arc::new).map_err(|error| Arc::from(error.to_string())),
-                Err(panic) => Err(Arc::from(format!("Booting panicked: {}", panic_message(&*panic)))),
+                Ok(booted) => booted.map(Arc::new),
+                Err(panic) => Err(boot_error(format!("Booting panicked: {}", panic_message(&*panic)))),
             });
 
         Self {
@@ -96,7 +96,7 @@ impl Boot {
 
     /// The booted services, booting first if needed.
     pub(crate) async fn services(&self) -> Result<Arc<Services>> {
-        self.boot.clone().await.map_err(|failure| boot_error(&*failure))
+        self.boot.clone().await
     }
 }
 
@@ -116,11 +116,11 @@ impl Pending {
             provider
                 .provider
                 .boot(&mut container)
-                .map_err(|error| boot_error(format!("Booting `{}` failed: {error}", provider.name)))?;
+                .map_err(|error| error.for_boot(format!("Booting `{}` failed", provider.name)))?;
         }
 
         for booted in self.booted {
-            booted(&mut container).map_err(|error| boot_error(format!("Booting the application failed: {error}")))?;
+            booted(&mut container).map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
         }
 
         Ok(container.freeze())

@@ -672,6 +672,126 @@ async fn failing_boots_fail_every_time() {
 }
 
 #[tokio::test]
+async fn boot_failures_keep_their_causes_and_reach_typed_reporters() {
+    use laravel::testing::MakesConsoleRequests;
+    use std::io;
+
+    struct FailingProvider;
+    impl ServiceProvider for FailingProvider {
+        fn boot(&self, _: &mut Container) -> laravel::Result<()> {
+            Err(io::Error::new(io::ErrorKind::PermissionDenied, "provider denied").into())
+        }
+    }
+
+    for phase in ["factory", "provider", "application"] {
+        let reports = Arc::new(AtomicUsize::new(0));
+        let reporter = Arc::clone(&reports);
+        let mut builder = Application::configure()
+            .with_env(Env::default())
+            .with_exceptions(move |exceptions, _| {
+                exceptions.report::<io::Error>(move |_| {
+                    reporter.fetch_add(1, Ordering::SeqCst);
+                });
+            });
+        let (kind, message, context) = match phase {
+            "factory" => {
+                builder = builder.with_services(|services| {
+                    services.singleton(|_| async {
+                        Err::<Database, _>(io::Error::new(io::ErrorKind::ConnectionRefused, "database refused").into())
+                    });
+                });
+                (io::ErrorKind::ConnectionRefused, "database refused", "Building `")
+            }
+            "provider" => {
+                builder = builder.with_providers(|providers| {
+                    providers.add(FailingProvider);
+                });
+                (io::ErrorKind::PermissionDenied, "provider denied", "Booting `")
+            }
+            _ => {
+                builder = builder.booted(|_| {
+                    Err(laravel::Error::new(
+                        403,
+                        io::Error::new(io::ErrorKind::InvalidData, "application invalid"),
+                    ))
+                });
+                (
+                    io::ErrorKind::InvalidData,
+                    "application invalid",
+                    "Booting the application failed",
+                )
+            }
+        };
+        let app = builder.create();
+        for _ in 0..2 {
+            let error = app.boot().await.unwrap_err();
+            assert!(error.is::<io::Error>());
+            assert_eq!(error.downcast_ref::<io::Error>().unwrap().kind(), kind);
+            assert_eq!(error.type_name(), std::any::type_name::<io::Error>());
+            assert_eq!(error.status(), laravel::http::StatusCode::INTERNAL_SERVER_ERROR);
+            assert!(error.to_string().contains(context), "{error}");
+            assert!(error.chain().any(|cause| cause.downcast_ref::<io::Error>().is_some()));
+            assert_eq!(error.chain().last().unwrap().to_string(), message);
+            assert_eq!(error.location().unwrap().file(), file!());
+        }
+        app.command("list")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains(message);
+        assert_eq!(reports.load(Ordering::SeqCst), 1, "{phase}");
+    }
+}
+
+#[tokio::test]
+async fn dependent_factory_failures_keep_startup_and_anyhow_context() {
+    use anyhow::Context;
+    use std::io;
+
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_services(|services| {
+            services.singleton(|resolver| async move {
+                resolver.resolve::<Database>().await?;
+                Ok(Pool)
+            });
+            services.singleton(|_| async {
+                Err::<Database, _>(
+                    Err::<(), _>(io::Error::new(io::ErrorKind::ConnectionRefused, "connection refused"))
+                        .context("Connecting to the primary database")
+                        .unwrap_err()
+                        .into(),
+                )
+            });
+        })
+        .create();
+
+    let first = app.boot().await.unwrap_err();
+    let second = app.boot().await.unwrap_err();
+    assert!(std::ptr::eq(
+        first.downcast_ref::<io::Error>().unwrap(),
+        second.downcast_ref::<io::Error>().unwrap(),
+    ));
+    let chain = first.chain().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        chain,
+        [
+            "Building `integration::container::Pool`, registered by the application, failed",
+            "Building `integration::container::Database`, registered by the application, failed",
+            "Connecting to the primary database",
+            "connection refused",
+        ]
+    );
+    assert_eq!(
+        first.to_string(),
+        concat!(
+            "Building `integration::container::Pool`, registered by the application, failed: ",
+            "Building `integration::container::Database`, registered by the application, failed: ",
+            "Connecting to the primary database",
+        )
+    );
+}
+
+#[tokio::test]
 #[should_panic(expected = "The application failed to boot")]
 async fn test_requests_panic_when_booting_fails() {
     app(|providers| {

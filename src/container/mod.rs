@@ -347,8 +347,8 @@ impl Resolver {
                     };
 
                     factory(resolver).await.map_err(|error| {
-                        boot_error(format!(
-                            "Building `{}`, registered by {registered_by}, failed: {error}",
+                        error.for_boot(format!(
+                            "Building `{}`, registered by {registered_by}, failed",
                             slot.name
                         ))
                     })

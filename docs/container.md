@@ -301,3 +301,5 @@ The container tells you exactly what's wrong, and where. When the application bo
 - **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A."
 - **A factory fails**, naming the service and the provider that registered it, or your application.
 - **A provider's `boot` or your application's `booted` fails**, naming the provider or your application.
+
+Boot failures retain the original error's type, causes and source location, alongside the service or provider context. Typed exception reporters still receive the underlying error, and repeated boot attempts return the same failure without rebuilding services. Startup failures remain server errors, even if the underlying error carries a client status.
