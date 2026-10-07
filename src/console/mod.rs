@@ -49,11 +49,13 @@ use crate::error::Result;
 mod output;
 mod progress;
 mod prompt;
+pub(crate) mod signals;
 
 pub use output::Console;
 pub use progress::Progress;
 pub(crate) use prompt::{Answer, ExpectedKind, ExpectedPrompt};
 pub use prompt::{Prompt, PromptError, Suggest};
+pub use signals::{Signal, Signals};
 
 /// Argument definitions and derives, re-exported so commands need no direct clap dependency.
 pub use clap;
@@ -93,6 +95,59 @@ pub use laravel_omega_macros::command;
 /// Its clap definition supplies the name, description, arguments and options.
 /// Every invocation boots the application and receives a fresh application context.
 pub trait Command: clap::Parser + Send + 'static {
+    /// Register a synchronous callback for one or more signals during this invocation.
+    ///
+    /// Import `Command` to use `self.trap`. Callbacks run on the command's task,
+    /// in its application context, whenever it yields. Keep callbacks short:
+    /// request a stop here, then await cleanup in the handler. Registrations end
+    /// when the handler returns, fails, panics or is cancelled. No guard is needed.
+    ///
+    /// ```no_run
+    /// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    /// use laravel::console::{Command, Signal, clap};
+    ///
+    /// #[derive(clap::Parser)]
+    /// #[command(name = "work")]
+    /// struct Work;
+    ///
+    /// #[laravel::console::command]
+    /// impl Work {
+    ///     async fn handle(self) -> laravel::Result<()> {
+    ///         let stopping = Arc::new(AtomicBool::new(false));
+    ///         let stop = Arc::clone(&stopping);
+    ///         self.trap(Signal::Interrupt, move |_| stop.store(true, Ordering::Relaxed))?;
+    ///         while !stopping.load(Ordering::Relaxed) {
+    ///             // Finish each item before checking whether to stop.
+    ///             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    ///         }
+    ///         Ok(())
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// Multiple traps are additive. Each matching callback receives the signal in
+    /// registration order. A signal does not automatically stop the handler or
+    /// change its exit status. OS notifications can coalesce. Captured tests only
+    /// deliver signals supplied by [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal).
+    ///
+    /// # Errors
+    ///
+    /// Fails for an empty signal selection, an unsupported or uncatchable signal,
+    /// an OS registration failure, or an invocation that has already finished.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a command invocation. Callback panics are handled like
+    /// command panics: reported failures with exit status `1`.
+    #[track_caller]
+    fn trap(&self, signals: impl Into<Signals>, callback: impl FnMut(Signal) + Send + 'static) -> std::io::Result<()> {
+        let context = Context::expect("Command::trap()");
+        let Some(callbacks) = context.command_signals() else {
+            panic!("`Command::trap()` can only be used inside a command invocation");
+        };
+        callbacks.register(signals.into(), callback)
+    }
+
     /// Execute the command, returning a numeric exit status.
     ///
     /// # Errors
@@ -285,8 +340,11 @@ impl Commands {
         let (name, matches) = matches.remove_subcommand().expect("a subcommand is required");
         let registered = &self.0[&name];
         root.build();
-        Context::expect("console command execution").set_console_definition(root);
-        (registered.run)(matches, app, console).await
+        let context = Context::expect("console command execution");
+        context.set_console_definition(root);
+        let (callbacks, signals) = signals::SignalScope::new(console.is_captured(), console.signals.clone());
+        context.set_command_signals(callbacks);
+        signals.run((registered.run)(matches, app, console)).await?
     }
 }
 

@@ -14,6 +14,7 @@ pub struct Console {
     pub(super) interaction: Interaction,
     pub(super) no_interaction: bool,
     pub(crate) questions: Vec<String>,
+    pub(crate) signals: super::signals::ScriptedSignals,
 }
 
 #[derive(Debug)]
@@ -50,6 +51,7 @@ impl Console {
             interaction: Interaction::Terminal,
             no_interaction: false,
             questions: Vec::new(),
+            signals: super::signals::ScriptedSignals::default(),
         }
     }
 
@@ -62,6 +64,7 @@ impl Console {
             interaction: Interaction::Disabled,
             no_interaction: false,
             questions: Vec::new(),
+            signals: super::signals::ScriptedSignals::default(),
         }
     }
 

@@ -71,6 +71,9 @@ tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 laravel-omega-vite = { path = "../laravel-omega-vite" }
 
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3.18", default-features = false }
+
 [dev-dependencies]
 # Axum's own `Multipart`, to prove method spoofing leaves upload bodies for it.
 axum = { version = "0.8", features = ["multipart"] }
