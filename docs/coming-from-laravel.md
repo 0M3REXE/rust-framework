@@ -447,7 +447,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
-| `min` and `max` measure strings, numbers, arrays and files | `min_length` and `max_length` measure string characters; `min_items` and `max_items` count collection entries |
+| `min` and `max` measure strings, numbers, arrays and files | `min_length` and `max_length` measure string characters; `min_items` and `max_items` count collection entries; `min_value`, `max_value` and `between` compare numeric values |
 | Custom rules execute synchronously | Custom rules use `async fn validate`, can await services, and separate invalid input from operational errors |
 | RFC email validation with selectable modes, including DNS checks | Single mailbox syntax with Unicode and IDNA domains; display names, comments, domain literals and controls are rejected, with 64/254-byte limits. DNS checks belong in async custom rules |
 | `url` accepts a broad default protocol list | `url` defaults to HTTP and HTTPS; `url("https", "wss")` selects schemes. An explicit `scheme://` and host are required, and malformed syntax is rejected |

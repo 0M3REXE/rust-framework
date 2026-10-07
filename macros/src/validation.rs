@@ -179,6 +179,25 @@ impl syn::parse::Parse for Entry {
                             quote!(::laravel::validation::Rule::#variant)
                         }
                     }
+                    Arguments::Number => {
+                        let _: Token![=] = input.parse()?;
+                        let value = numeric_literal(input)?;
+                        quote!(::laravel::validation::Rule::#variant((#value).into()))
+                    }
+                    Arguments::Bounds => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let min = numeric_literal(&content)?;
+                        let _: Token![,] = content.parse()?;
+                        let max = numeric_literal(&content)?;
+                        if content.peek(Token![,]) {
+                            let _: Token![,] = content.parse()?;
+                        }
+                        if !content.is_empty() {
+                            return Err(content.error("expected two numeric bounds"));
+                        }
+                        quote!(::laravel::validation::Rule::between(#min, #max))
+                    }
                     Arguments::Count => {
                         let _: Token![=] = input.parse()?;
                         let count: LitInt = input.parse()?;
@@ -284,6 +303,30 @@ impl syn::parse::Parse for Entry {
     }
 }
 
+fn numeric_literal(input: syn::parse::ParseStream<'_>) -> syn::Result<Expr> {
+    let expression: Expr = input.parse()?;
+    let value = match &expression {
+        Expr::Unary(unary) if matches!(unary.op, syn::UnOp::Neg(_)) => unary.expr.as_ref(),
+        value => value,
+    };
+    if let Expr::Lit(literal) = value {
+        match &literal.lit {
+            syn::Lit::Int(value) => {
+                if value.suffix().is_empty() {
+                    let negative = matches!(expression, Expr::Unary(_));
+                    let suffix = if negative { "i128" } else { "u128" };
+                    let value = LitInt::new(&format!("{}{suffix}", value.base10_digits()), value.span());
+                    return syn::parse2(if negative { quote!(-#value) } else { quote!(#value) });
+                }
+                return Ok(expression);
+            }
+            syn::Lit::Float(value) if value.base10_parse::<f64>()?.is_finite() => return Ok(expression),
+            _ => {}
+        }
+    }
+    Err(syn::Error::new_spanned(expression, "expected a finite numeric literal"))
+}
+
 #[derive(Clone, Copy)]
 enum Arguments {
     Bare,
@@ -294,6 +337,8 @@ enum Arguments {
     References,
     Choices,
     Schemes,
+    Number,
+    Bounds,
 }
 
 fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
@@ -302,6 +347,9 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "bail" => ("Bail", Bare, false),
         "required" => ("Required", Bare, true),
         "string" => ("String", Bare, false),
+        "min_value" => ("MinValue", Number, false),
+        "max_value" => ("MaxValue", Number, false),
+        "between" => ("Between", Bounds, false),
         "max_length" => ("MaxLength", Count, false),
         "min_items" => ("MinItems", Count, false),
         "max_items" => ("MaxItems", Count, false),
@@ -691,6 +739,42 @@ mod tests {
                 struct Input {
                     #[validate(same("other", "another"))]
                     value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(min_value = "1")]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(max_value = true)]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(min_value = 1e400)]
+                    value: f64,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(between(1))]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(between(1, 2, 3))]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(between("1", 2))]
+                    value: u32,
                 }
             ),
             quote!(

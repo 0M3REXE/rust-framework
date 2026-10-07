@@ -13,6 +13,8 @@
 //!     email: String,
 //!     #[validate(url("https"))]
 //!     website: Option<String>,
+//!     #[validate(between(0.0, 5.0))]
+//!     rating: Option<f64>,
 //! }
 //!
 //! async fn store(Valid(user): Valid<NewUser>) -> String {
@@ -36,6 +38,8 @@ pub use invalid_input::InvalidInput;
 
 mod addresses;
 pub(crate) mod messages;
+mod numeric;
+pub use numeric::Number;
 mod presence;
 mod rules;
 mod text;

@@ -6,7 +6,7 @@ use futures_util::future::BoxFuture;
 
 use serde_json::Value;
 
-use super::{Field, RuleError, ValidationRule};
+use super::{Field, Number, RuleError, ValidationRule};
 
 /// A built-in or custom input validation rule.
 ///
@@ -30,6 +30,17 @@ pub enum Rule {
     String,
     /// Limit a string's Unicode scalar count, inclusively.
     MaxLength(usize),
+    /// Require a number greater than or equal to this bound.
+    MinValue(Number),
+    /// Require a number less than or equal to this bound.
+    MaxValue(Number),
+    /// Require a number within an inclusive interval.
+    Between {
+        /// The lower numeric bound.
+        min: Number,
+        /// The upper numeric bound.
+        max: Number,
+    },
     /// Require at least this many entries in an array or object.
     MinItems(usize),
     /// Allow at most this many entries in an array or object.
@@ -379,6 +390,41 @@ impl Rule {
         Self::DoesntEndWith(values.into_iter().map(Into::into).collect())
     }
 
+    /// Require a number greater than or equal to the bound.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("quantity", [Rule::min_value(1)]);
+    /// ```
+    pub fn min_value(min: impl Into<Number>) -> Self {
+        Self::MinValue(min.into())
+    }
+
+    /// Require a number less than or equal to the bound.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("count", [Rule::max_value(u64::MAX)]);
+    /// ```
+    pub fn max_value(max: impl Into<Number>) -> Self {
+        Self::MaxValue(max.into())
+    }
+
+    /// Require a number within an inclusive interval.
+    ///
+    /// Reversed intervals and nonfinite bounds fail validation without panicking.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("rating", [Rule::between(0.0, 5.0)]);
+    /// ```
+    pub fn between(min: impl Into<Number>, max: impl Into<Number>) -> Self {
+        Self::Between {
+            min: min.into(),
+            max: max.into(),
+        }
+    }
+
     /// Require an absolute URL with one of the configured schemes and a host.
     ///
     /// Scheme comparisons are case-insensitive. An empty list accepts no URLs.
@@ -466,6 +512,7 @@ impl ValidationRule for Rule {
                 }
                 None => Some(Message::new("string")),
             },
+            Self::MinValue(_) | Self::MaxValue(_) | Self::Between { .. } => self.numeric_failure(field),
             Self::MinItems(min) => match collection_len(field.value) {
                 Some(len) => (len < *min).then(|| Message::new("min_items").with("min", min.to_string())),
                 None => Some(Message::new("array")),

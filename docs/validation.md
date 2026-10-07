@@ -170,6 +170,39 @@ The built-in rules are:
 
 `same` and `different` do not coerce values. Strings and numbers differ, as do integers and floating point values. Object comparisons include key order, as in Laravel Classic. JSON arrays and objects remain distinct shapes in Omega.
 
+### Numeric Bounds
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `min_value = 1` | `Rule::min_value(1)` | Numeric value greater than or equal to the bound |
+| `max_value = 100` | `Rule::max_value(100)` | Numeric value less than or equal to the bound |
+| `between(-0.5, 5.0)` | `Rule::between(-0.5, 5.0)` | Numeric value within the inclusive interval |
+
+These rules measure numbers rather than string length or collection size. They accept JSON numbers and finite numeric strings, including signed values, fractions and scientific notation. Booleans and collections fail with the `numeric` message. Missing values and blank strings follow ordinary-rule behavior; `Option<T>` supplies nullable handling.
+
+Comparisons preserve the submitted decimal digits, including large integers and fractional numeric strings, without converting them to floating point. A JSON floating-point number has already been parsed by the JSON decoder; its available decimal representation is used. Comparisons use original input, so a numeric string is checked before decoding it into a Rust float. Floating-point bounds use Rust's decimal display representation. Scientific exponents must fit `i64`.
+
+The Rust field type still controls decoding. A quantity declared as `u32` rejects negative or fractional input even when it falls within the declared bounds. Use a string field when the application needs to retain decimal text exactly. These rules do not provide decimal-place checks or decimal arithmetic.
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Order {
+    #[validate(required, min_value = 1, max_value = 100)]
+    quantity: u32,
+    #[validate(between(0.0, 5.0))]
+    rating: Option<f64>,
+    #[validate(max_value = 18446744073709551615)]
+    serial: u64,
+}
+```
+
+Attributes accept integer and finite float literals, including negatives. Unsuffixed integer bounds preserve values up to `u128::MAX` or down to `i128::MIN`; explicit Rust numeric suffixes also work. Manual builders accept Rust numeric primitives through `validation::Number`, or use `Rule::MinValue(1.into())` and `Rule::MaxValue(100.into())`. Reversed intervals and nonfinite manual bounds fail validation without panicking.
+
+These rules support labels, `each(...)`, `bail` and custom message keys `min_value`, `max_value` and `between`. Non-numeric values use `numeric`. Messages follow Laravel Classic's numeric branches. Unlike Classic's overloaded `min`, `max` and `between`, no separate `numeric` rule is needed to select numeric measurement.
+
 ### Formats
 
 | Attribute | Builder rule | Behavior |

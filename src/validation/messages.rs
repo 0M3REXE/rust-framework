@@ -78,6 +78,8 @@ impl Message {
 
 fn default(rule: &str) -> &'static str {
     match rule {
+        "min_value" => "The :attribute field must be at least :min.",
+        "max_value" => "The :attribute field must not be greater than :max.",
         "min_length" => "The :attribute field must be at least :min characters.",
         "filled" => "The :attribute field must have a value.",
         "present" => "The :attribute field must be present.",
