@@ -41,6 +41,14 @@ pub enum Rule {
         /// The upper numeric bound.
         max: Number,
     },
+    /// Require a number greater than another field, relative to the current object.
+    Gt(String),
+    /// Require a number greater than or equal to another field, relative to the current object.
+    Gte(String),
+    /// Require a number less than another field, relative to the current object.
+    Lt(String),
+    /// Require a number less than or equal to another field, relative to the current object.
+    Lte(String),
     /// Require at least this many entries in an array or object.
     MinItems(usize),
     /// Allow at most this many entries in an array or object.
@@ -425,6 +433,55 @@ impl Rule {
         }
     }
 
+    /// Require a number greater than another submitted field.
+    ///
+    /// References are relative to the current object. Missing, null or nonnumeric
+    /// references fail the comparison. Both values use their submitted decimal digits.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("maximum", [Rule::gt("minimum")]);
+    /// ```
+    pub fn gt(field: impl Into<String>) -> Self {
+        Self::Gt(field.into())
+    }
+
+    /// Require a number greater than or equal to another submitted field.
+    ///
+    /// Reference resolution and numeric comparison follow [`Rule::gt`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("maximum", [Rule::gte("minimum")]);
+    /// ```
+    pub fn gte(field: impl Into<String>) -> Self {
+        Self::Gte(field.into())
+    }
+
+    /// Require a number less than another submitted field.
+    ///
+    /// Reference resolution and numeric comparison follow [`Rule::gt`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("discount", [Rule::lt("price")]);
+    /// ```
+    pub fn lt(field: impl Into<String>) -> Self {
+        Self::Lt(field.into())
+    }
+
+    /// Require a number less than or equal to another submitted field.
+    ///
+    /// Reference resolution and numeric comparison follow [`Rule::gt`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("discount", [Rule::lte("price")]);
+    /// ```
+    pub fn lte(field: impl Into<String>) -> Self {
+        Self::Lte(field.into())
+    }
+
     /// Require an absolute URL with one of the configured schemes and a host.
     ///
     /// Scheme comparisons are case-insensitive. An empty list accepts no URLs.
@@ -512,7 +569,13 @@ impl ValidationRule for Rule {
                 }
                 None => Some(Message::new("string")),
             },
-            Self::MinValue(_) | Self::MaxValue(_) | Self::Between { .. } => self.numeric_failure(field),
+            Self::MinValue(_)
+            | Self::MaxValue(_)
+            | Self::Between { .. }
+            | Self::Gt(_)
+            | Self::Gte(_)
+            | Self::Lt(_)
+            | Self::Lte(_) => self.numeric_failure(field),
             Self::MinItems(min) => match collection_len(field.value) {
                 Some(len) => (len < *min).then(|| Message::new("min_items").with("min", min.to_string())),
                 None => Some(Message::new("array")),

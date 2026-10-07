@@ -350,6 +350,10 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "min_value" => ("MinValue", Number, false),
         "max_value" => ("MaxValue", Number, false),
         "between" => ("Between", Bounds, false),
+        "gt" => ("Gt", Reference, false),
+        "gte" => ("Gte", Reference, false),
+        "lt" => ("Lt", Reference, false),
+        "lte" => ("Lte", Reference, false),
         "max_length" => ("MaxLength", Count, false),
         "min_items" => ("MinItems", Count, false),
         "max_items" => ("MaxItems", Count, false),
@@ -739,6 +743,30 @@ mod tests {
                 struct Input {
                     #[validate(same("other", "another"))]
                     value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(gt(1))]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(gte("items.*.minimum"))]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(lt())]
+                    value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(lte("first", "second"))]
+                    value: u32,
                 }
             ),
             quote!(

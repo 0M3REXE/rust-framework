@@ -50,6 +50,14 @@ struct Decimal {
 }
 
 impl Decimal {
+    fn from_value(value: Option<&Value>) -> Option<Self> {
+        match value? {
+            Value::String(text) => Self::parse(text),
+            Value::Number(number) => Self::parse(&number.to_string()),
+            _ => None,
+        }
+    }
+
     fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
         if !text.parse::<f64>().ok()?.is_finite() {
@@ -104,12 +112,7 @@ impl Decimal {
 
 impl Rule {
     pub(super) fn numeric_failure(&self, field: &Field<'_>) -> Option<Message> {
-        let value = match field.value {
-            Some(Value::String(text)) => Decimal::parse(text),
-            Some(Value::Number(number)) => Decimal::parse(&number.to_string()),
-            _ => None,
-        };
-        let Some(value) = value else {
+        let Some(value) = Decimal::from_value(field.value) else {
             return Some(Message::new("numeric"));
         };
         let at_least = |bound: &Number| {
@@ -132,6 +135,30 @@ impl Rule {
                     .with("min", min.to_string())
                     .with("max", max.to_string())
             }),
+            Self::Gt(other) | Self::Gte(other) | Self::Lt(other) | Self::Lte(other) => {
+                let reference = field.get(other);
+                let number = Decimal::from_value(reference);
+                let order = number.as_ref().map(|other| value.compare(other));
+                let (rule, valid) = match self {
+                    Self::Gt(_) => ("gt", order.is_some_and(Ordering::is_gt)),
+                    Self::Gte(_) => ("gte", order.is_some_and(Ordering::is_ge)),
+                    Self::Lt(_) => ("lt", order.is_some_and(Ordering::is_lt)),
+                    Self::Lte(_) => ("lte", order.is_some_and(Ordering::is_le)),
+                    _ => unreachable!(),
+                };
+                (!valid).then(|| {
+                    let label = field.other_label(other);
+                    let display = match (number, reference) {
+                        (Some(_), Some(Value::String(text))) => text.trim().to_owned(),
+                        (Some(_), Some(Value::Number(number))) => {
+                            let text = number.to_string();
+                            text.strip_suffix(".0").unwrap_or(&text).to_owned()
+                        }
+                        _ => label.clone(),
+                    };
+                    Message::new(rule).with("value", display).with("other", label)
+                })
+            }
             _ => None,
         }
     }

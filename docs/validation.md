@@ -203,6 +203,36 @@ Attributes accept integer and finite float literals, including negatives. Unsuff
 
 These rules support labels, `each(...)`, `bail` and custom message keys `min_value`, `max_value` and `between`. Non-numeric values use `numeric`. Messages follow Laravel Classic's numeric branches. Unlike Classic's overloaded `min`, `max` and `between`, no separate `numeric` rule is needed to select numeric measurement.
 
+### Comparing Numeric Fields
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `gt("minimum")` | `Rule::gt("minimum")` | Greater than the referenced number |
+| `gte("minimum")` | `Rule::gte("minimum")` | Greater than or equal to the referenced number |
+| `lt("price")` | `Rule::lt("price")` | Less than the referenced number |
+| `lte("price")` | `Rule::lte("price")` | Less than or equal to the referenced number |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct PriceRange {
+    #[validate(required, min_value = 0, label = "minimum price")]
+    minimum: u64,
+    #[validate(required, gte("minimum"), label = "maximum price")]
+    maximum: u64,
+    #[validate(lte("maximum"))]
+    discount: Option<f64>,
+}
+```
+
+These rules use the same precise decimal comparisons as numeric bounds. Both submitted values must be numbers or finite numeric strings; strings are measured numerically rather than by their length. Missing values and blank strings on the field being validated follow ordinary-rule behavior, and `Option<T>` supplies nullable handling. A submitted nonnumeric value fails with `numeric`. A missing, null, blank or nonnumeric reference fails the comparison, including when the referenced field is nullable. Add `required` to a reference when it must be submitted.
+
+References are input paths relative to the declaring object, as with [conditional rules](#conditional-rules). Inside a typed list, `"minimum"` refers to that entry's minimum. Dotted paths such as `"limits.floor"` address children, and declared fields resolve their serde aliases with the primary name taking precedence. In scalar `each(...)` rules, references use the list's enclosing object. The derive checks reference syntax, including rejecting wildcards; it does not check that the referenced field exists. A numeric-looking reference such as `"10"` always names an input field; it is never interpreted as an inline bound. Use `min_value`, `max_value` or `between` for literal limits.
+
+Default messages follow Laravel Classic's numeric wording, such as “The maximum price field must be greater than or equal to 10.” `:value` contains the referenced number, or its friendly label when the reference is invalid or absent; `:other` always contains its friendly label. For example, `messages(gte = "The :attribute must be at least :other (:value).")` works alongside labels, `bail` and `each(...)`. The message keys are `gt`, `gte`, `lt` and `lte`; nonnumeric submitted values use `numeric`.
+
 ### Formats
 
 | Attribute | Builder rule | Behavior |
@@ -380,7 +410,7 @@ A collection error uses the `tags` key; an entry error uses a key such as `tags.
 | `:attribute` | Friendly label, or the submitted path with underscores replaced by spaces |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
-| `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other` |
+| `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, falling back to its label for an invalid or absent reference |
 | `:values` | Referenced labels joined with ` / ` for presence groups; configured choices joined with `, ` for prefixes, suffixes, choices and `*_unless` |
 | `:index`, `:position` | First numeric path segment, zero based or one based |
 

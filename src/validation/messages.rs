@@ -80,6 +80,10 @@ fn default(rule: &str) -> &'static str {
     match rule {
         "min_value" => "The :attribute field must be at least :min.",
         "max_value" => "The :attribute field must not be greater than :max.",
+        "gt" => "The :attribute field must be greater than :value.",
+        "gte" => "The :attribute field must be greater than or equal to :value.",
+        "lt" => "The :attribute field must be less than :value.",
+        "lte" => "The :attribute field must be less than or equal to :value.",
         "min_length" => "The :attribute field must be at least :min characters.",
         "filled" => "The :attribute field must have a value.",
         "present" => "The :attribute field must be present.",

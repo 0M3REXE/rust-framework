@@ -102,7 +102,7 @@ file_put_contents(__DIR__.'/validation-catalog.json', "[\n".implode(",\n", array
 
 $translations = require __DIR__.'/../../../inspiration/laravel-framework/src/Illuminate/Translation/lang/en/validation.php';
 $defaults = [];
-foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items', 'max_items', 'distinct', 'array', 'integer', 'between', 'numeric', 'boolean', 'selected', 'email', 'url', 'min_value', 'max_value'])) as $rule) {
+foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items', 'max_items', 'distinct', 'array', 'integer', 'between', 'numeric', 'boolean', 'selected', 'email', 'url', 'min_value', 'max_value', 'gt', 'gte', 'lt', 'lte'])) as $rule) {
     $defaults[$rule] = match ($rule) {
         'min_length' => $translations['min']['string'],
         'max_length' => $translations['max']['string'],
@@ -112,6 +112,7 @@ foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items',
         'selected' => $translations['enum'],
         'min_value' => $translations['min']['numeric'],
         'max_value' => $translations['max']['numeric'],
+        'gt', 'gte', 'lt', 'lte' => $translations[$rule]['numeric'],
         'one_of' => $translations['in'],
         'not_one_of' => $translations['not_in'],
         default => $translations[$rule],
