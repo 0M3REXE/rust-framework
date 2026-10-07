@@ -107,8 +107,10 @@ impl Rule {
             Self::MaxDigits(max) => {
                 (!digits().is_some_and(|n| n <= *max)).then(|| Message::new("max_digits").with("max", max.to_string()))
             }
-            Self::In(values) => (!choice(values)).then(|| Message::new("in").with("values", values.join(", "))),
-            Self::NotIn(values) => choice(values).then(|| Message::new("not_in").with("values", values.join(", "))),
+            Self::OneOf(values) => (!choice(values)).then(|| Message::new("one_of").with("values", values.join(", "))),
+            Self::NotOneOf(values) => {
+                choice(values).then(|| Message::new("not_one_of").with("values", values.join(", ")))
+            }
             Self::StartsWith(values)
             | Self::EndsWith(values)
             | Self::DoesntStartWith(values)

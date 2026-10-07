@@ -449,6 +449,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
 | `min` and `max` measure strings, numbers, arrays and files | `min_length` and `max_length` measure string characters; `min_items` and `max_items` count collection entries |
 | Custom rules execute synchronously | Custom rules use `async fn validate`, can await services, and separate invalid input from operational errors |
+| `in` and `not_in` compare against configured choices | `one_of` and `not_one_of` preserve that behavior with names that avoid Rust keywords |
 | `bail` stops rules on an attribute | `bail` stops that field; a failed parent also skips typed child validation and decoding messages |
 | Form validation redirects; htmx flows need application handling | htmx failures stay `422`; catch `request.validate().await` errors to render the form fragment |
 | Nested wildcard paths such as `items.*.name` | Bare `#[validate]` on a typed list uses the item type's rules; `each(...)` applies rules to scalar entries. Typed lists require numeric keys |

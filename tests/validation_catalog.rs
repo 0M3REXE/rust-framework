@@ -86,8 +86,8 @@ fn fixture_rule(name: &str, args: &Value) -> Rule {
         "ends_with" => Rule::EndsWith(values()),
         "doesnt_start_with" => Rule::DoesntStartWith(values()),
         "doesnt_end_with" => Rule::DoesntEndWith(values()),
-        "in" => Rule::In(values()),
-        "not_in" => Rule::NotIn(values()),
+        "one_of" => Rule::OneOf(values()),
+        "not_one_of" => Rule::NotOneOf(values()),
         "digits_between" => Rule::DigitsBetween(args[0].as_u64().unwrap() as usize, args[1].as_u64().unwrap() as usize),
         "required" => Rule::Required,
         "string" => Rule::String,
@@ -158,7 +158,7 @@ struct Signup {
     terms: bool,
     #[validate(declined)]
     marketing: bool,
-    #[validate(in("ship", "pickup"))]
+    #[validate(one_of("ship", "pickup"))]
     delivery: String,
     #[validate(required_unless("delivery", "pickup"), starts_with("Street ", "Road "))]
     address: Option<String>,
@@ -232,7 +232,7 @@ async fn signup_rules_validate_json_and_form_input() {
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Shipment {
     #[serde(rename = "delivery", alias = "method")]
-    #[validate(label = "delivery method", in("ship", "pickup"))]
+    #[validate(label = "delivery method", one_of("ship", "pickup"))]
     mode: String,
     #[validate(required_if_accepted("insured"), digits_between(2, 4))]
     insurance_code: Option<String>,
@@ -389,10 +389,10 @@ struct Catalog {
     doesnt_start_with: Option<Value>,
     #[validate(doesnt_end_with("other"), messages(doesnt_end_with = "Custom :attribute."))]
     doesnt_end_with: Option<Value>,
-    #[validate(in("other"), messages(in = "Custom :attribute."))]
-    r#in: Option<Value>,
-    #[validate(not_in("other"), messages(not_in = "Custom :attribute."))]
-    not_in: Option<Value>,
+    #[validate(one_of("other"), messages(one_of = "Custom :attribute."))]
+    one_of: Option<Value>,
+    #[validate(not_one_of("other"), messages(not_one_of = "Custom :attribute."))]
+    not_one_of: Option<Value>,
     #[validate(digits_between(2, 4), messages(digits_between = "Custom :attribute."))]
     digits_between: Option<Value>,
 }
@@ -400,4 +400,13 @@ struct Catalog {
 #[test]
 fn all_catalog_attributes_and_message_names_compile() {
     let _ = Catalog::rules();
+}
+
+#[tokio::test]
+async fn choice_messages_use_the_renamed_rule_keys() {
+    let input = json!({"one_of": "unknown", "not_one_of": "other"});
+    let error = Catalog::rules().validate(input.as_object().unwrap()).await.unwrap_err();
+    let invalid = error.downcast_ref::<laravel::validation::InvalidInput>().unwrap();
+    assert_eq!(invalid.errors()["one_of"], ["Custom one of."]);
+    assert_eq!(invalid.errors()["not_one_of"], ["Custom not one of."]);
 }

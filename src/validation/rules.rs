@@ -17,7 +17,7 @@ use super::{Field, RuleError, ValidationRule};
 ///     .field("terms", [Rule::Accepted])
 ///     .nullable("address")
 ///     .field("address", [Rule::required_unless("delivery", "pickup")])
-///     .field("delivery", [Rule::r#in(["ship", "pickup"])]);
+///     .field("delivery", [Rule::one_of(["ship", "pickup"])]);
 /// ```
 #[derive(Clone, Debug)]
 pub enum Rule {
@@ -130,9 +130,9 @@ pub enum Rule {
     /// Reject these suffixes.
     DoesntEndWith(Vec<String>),
     /// Require a scalar whose text representation is one of these choices.
-    In(Vec<String>),
+    OneOf(Vec<String>),
     /// Reject scalars whose text representation is one of these choices.
-    NotIn(Vec<String>),
+    NotOneOf(Vec<String>),
     /// Require a nonempty value when another field is accepted.
     RequiredIfAccepted(String),
     /// Require a nonempty value when another field is declined.
@@ -368,13 +368,13 @@ impl Rule {
     }
 
     /// Require a scalar whose text representation is one of these choices.
-    pub fn r#in(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::In(values.into_iter().map(Into::into).collect())
+    pub fn one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::OneOf(values.into_iter().map(Into::into).collect())
     }
 
     /// Reject scalars whose text representation is one of these choices.
-    pub fn not_in(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
-        Self::NotIn(values.into_iter().map(Into::into).collect())
+    pub fn not_one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::NotOneOf(values.into_iter().map(Into::into).collect())
     }
 
     /// Require a nonempty value when another field is accepted.
@@ -514,8 +514,8 @@ impl ValidationRule for Rule {
             | Self::EndsWith(_)
             | Self::DoesntStartWith(_)
             | Self::DoesntEndWith(_)
-            | Self::In(_)
-            | Self::NotIn(_)
+            | Self::OneOf(_)
+            | Self::NotOneOf(_)
             | Self::Same(_)
             | Self::Different(_)
             | Self::DigitsBetween(..) => self.text_failure(field),

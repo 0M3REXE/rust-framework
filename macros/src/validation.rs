@@ -335,8 +335,8 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "ends_with" => ("EndsWith", Choices, false),
         "doesnt_start_with" => ("DoesntStartWith", Choices, false),
         "doesnt_end_with" => ("DoesntEndWith", Choices, false),
-        "in" => ("In", Choices, false),
-        "not_in" => ("NotIn", Choices, false),
+        "one_of" => ("OneOf", Choices, false),
+        "not_one_of" => ("NotOneOf", Choices, false),
         "digits_between" => ("DigitsBetween", Range, false),
         _ => return None,
     })
@@ -667,7 +667,7 @@ mod tests {
             ),
             quote!(
                 struct Input {
-                    #[validate(in())]
+                    #[validate(one_of())]
                     value: String,
                 }
             ),
@@ -691,7 +691,7 @@ mod tests {
             ),
             quote!(
                 struct Input {
-                    #[validate(messages(in = "a", in = "b"))]
+                    #[validate(messages(one_of = "a", one_of = "b"))]
                     value: String,
                 }
             ),

@@ -10,6 +10,8 @@ $record = function ($rule, $args, $input, $nullable = false, $labels = []) use (
     $classic = match ($rule) {
         'min_length' => 'min',
         'max_length' => 'max',
+        'one_of' => 'in',
+        'not_one_of' => 'not_in',
         default => $rule,
     };
     $parameters = array_map(fn ($v) => is_null($v) ? 'null' : (is_bool($v) ? ($v ? 'true' : 'false') : (string) $v), $args);
@@ -30,7 +32,7 @@ $rules = [
     'digits' => [3], 'digits_between' => [2, 4], 'min_digits' => [3], 'max_digits' => [3],
     'starts_with' => ['pre', 'yes', ''], 'ends_with' => ['end', 'yes', ''],
     'doesnt_start_with' => ['pre', 'yes', ''], 'doesnt_end_with' => ['end', 'yes', ''],
-    'in' => ['yes', '1', ''], 'not_in' => ['yes', '1', ''],
+    'one_of' => ['yes', '1', ''], 'not_one_of' => ['yes', '1', ''],
 ];
 $values = [null, '', " \t\n", false, true, 0, 1, 1.0, 1.0000000000000002, 1e14, 1e13, 1e-4, 1e-5, -0.0, 123456789012345.0, 99999999999999.9, 12, 123, -123, 123.5, '0', '1', '001', 'yes', 'on', 'true', 'no', 'off', 'false', 'YES', 'lower', 'UPPER', 'pre-end', 'under_score', 'é', "e\u{0301}", '漢字', '²', '😀', [], ['x'], ['a' => 'x']];
 foreach ($rules as $rule => $args) {
@@ -108,6 +110,8 @@ foreach (array_unique(array_merge(array_column($fixtures, 'rule'), ['min_items',
         'max_items' => $translations['max']['array'],
         'between' => $translations['between']['numeric'],
         'selected' => $translations['enum'],
+        'one_of' => $translations['in'],
+        'not_one_of' => $translations['not_in'],
         default => $translations[$rule],
     };
 }

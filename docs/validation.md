@@ -155,8 +155,8 @@ The built-in rules are:
 | `ends_with(".jpg", ".png")` | `Rule::ends_with([".jpg", ".png"])` | At least one configured suffix |
 | `doesnt_start_with("_")` | `Rule::doesnt_start_with(["_"])` | None of the configured prefixes |
 | `doesnt_end_with(".exe")` | `Rule::doesnt_end_with([".exe"])` | None of the configured suffixes |
-| `in("draft", "published")` | `Rule::r#in(["draft", "published"])` | One of the configured choices |
-| `not_in("admin", "root")` | `Rule::not_in(["admin", "root"])` | None of the configured choices |
+| `one_of("draft", "published")` | `Rule::one_of(["draft", "published"])` | One of the configured choices |
+| `not_one_of("admin", "root")` | `Rule::not_one_of(["admin", "root"])` | None of the configured choices |
 | `same("password")` | `Rule::same("password")` | Strictly equal to the referenced submitted value |
 | `different("username")` | `Rule::different("username")` | Different from the referenced submitted value; a missing reference passes |
 | `digits = 3` | `Rule::Digits(3)` | Exactly 3 ASCII digits |
@@ -166,7 +166,7 @@ The built-in rules are:
 
 `alpha`, `alpha_num` and `alpha_dash` accept Unicode characters by default. Combine them with `ascii` when an identifier should use ASCII only. Punctuation and digits alone satisfy both `lowercase` and `uppercase`; these rules check casing rather than requiring letters.
 
-Rust reserves `in`, so its builder is spelled `Rule::r#in`; the attribute uses plain `in(...)`. Choice parameters are strings. As in Laravel Classic, `in` and `not_in` compare a scalar's text representation against those choices: `in("1")` accepts both a string `"1"` and an integer `1`. A typed `String` field still rejects numeric input. Choices apply to scalar values; use `each(in("draft", "published"))` to check a typed list. Empty prefix and suffix parameters never match. Digit rules count ASCII digits, without signs, decimal points or whitespace; string fields preserve leading zeroes.
+`one_of` and `not_one_of` correspond to Laravel Classic's `in` and `not_in` rules. Choice parameters are strings. Both rules compare a scalar's text representation against those choices: `one_of("1")` accepts both a string `"1"` and an integer `1`. A typed `String` field still rejects numeric input. Choices apply to scalar values; use `each(one_of("draft", "published"))` to check a typed list. Empty prefix and suffix parameters never match. Digit rules count ASCII digits, without signs, decimal points or whitespace; string fields preserve leading zeroes.
 
 `same` and `different` do not coerce values. Strings and numbers differ, as do integers and floating point values. Object comparisons include key order, as in Laravel Classic. JSON arrays and objects remain distinct shapes in Omega.
 
