@@ -97,7 +97,7 @@ fn app(debug: bool) -> WithDir {
                 });
                 route.get("/location", || async { htmx::location("/tasks") });
                 route.get("/location-to-route", || async {
-                    laravel::url::route(index, ()).map(|url| htmx::location(url).target("#main"))
+                    htmx::Location::route(index, ()).map(|location| location.target("#main"))
                 });
                 route.get("/location-options", || async {
                     htmx::location("/tasks").target("#main").swap("outerHTML")

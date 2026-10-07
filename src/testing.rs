@@ -775,6 +775,28 @@ impl TestResponse {
         self
     }
 
+    /// Assert that the body contains the texts in the given order, as
+    /// with a list sorted by date.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the assertion fails.
+    #[track_caller]
+    pub fn assert_see_in_order(&self, texts: &[&str]) -> &Self {
+        let body = self.text();
+        let mut rest = body.as_str();
+        for text in texts {
+            let Some(position) = rest.find(text) else {
+                panic!(
+                    "expected the response to contain {texts:?} in order, but not `{text}` after those before it.\n\n{}",
+                    self.summary()
+                );
+            };
+            rest = &rest[position + text.len()..];
+        }
+        self
+    }
+
     /// Assert that the body doesn't contain the text.
     ///
     /// # Panics

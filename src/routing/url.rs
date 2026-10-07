@@ -46,7 +46,7 @@ where
         .routes()
         .destination(HandlerId::of(handler), parameters.into_params(), context.root())?;
 
-    Ok(format!("{}{}", destination.root, destination.path))
+    Ok(destination.url())
 }
 
 /// The absolute URL of the route whose handler's path ends with `name`, such
@@ -57,7 +57,7 @@ pub(crate) fn route_named(name: &str, params: Params) -> Result<String> {
     let context = Context::expect("route()");
     let destination = context.routes().destination_named(name, params, context.root())?;
 
-    Ok(format!("{}{}", destination.root, destination.path))
+    Ok(destination.url())
 }
 
 /// The absolute URL of a path: `url("/about")` is `http://localhost/about`.

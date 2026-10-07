@@ -175,6 +175,26 @@ async fn root_optional_parameters_and_static_routes_work() {
     app.get("/about").await.assert_see("About");
 }
 
+async fn home() -> &'static str {
+    "Home"
+}
+
+#[tokio::test]
+async fn root_route_urls_match_url_to() {
+    let app = configure(|route| {
+        route.get("/", home);
+    })
+    .create();
+    app.scope(async {
+        assert_eq!(laravel::url::route(home, ()).unwrap(), laravel::url::to("/"));
+        assert_eq!(
+            laravel::url::route(home, [("page", 2)]).unwrap(),
+            laravel::url::to("/?page=2")
+        );
+    })
+    .await;
+}
+
 #[derive(Deserialize)]
 struct TenantPage {
     account: String,

@@ -268,6 +268,7 @@ Binding the result of an assertion instead, as in `let response = app.get("/").a
 | `assert_header_missing(name)` | That a header is missing. |
 | `assert_see(text)` | That the body contains the text. |
 | `assert_dont_see(text)` | That the body doesn't contain the text. |
+| `assert_see_in_order(&[..])` | That the body contains the texts in order. |
 | `assert_json(json)` | That the JSON body contains the given JSON. |
 | `assert_json_path(path, value)` | The value at a path of the JSON body. |
 | `assert_inertia()` | That the response is an Inertia page, for assertions on it. |

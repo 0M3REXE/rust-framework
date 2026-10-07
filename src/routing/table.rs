@@ -264,6 +264,16 @@ pub(crate) struct Destination {
     pub(crate) path: String,
 }
 
+impl Destination {
+    /// The absolute URL, without the root path's slash, as `url::to("/")`
+    /// and PHP Laravel's `route()` give it: `http://localhost`, or
+    /// `http://localhost?page=2`.
+    pub(crate) fn url(self) -> String {
+        let path = self.path.strip_prefix('/').filter(|rest| rest.is_empty() || rest.starts_with('?'));
+        format!("{}{}", self.root, path.unwrap_or(&self.path))
+    }
+}
+
 /// Fill a URI's parameters, by name, then in order. Named parameters that
 /// aren't in the URI become the query string.
 ///

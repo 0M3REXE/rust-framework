@@ -174,6 +174,7 @@ fn app(debug: bool, trace: &Trace) -> Application {
                     route.post("/echo/lowercase", echo).middleware(LowercaseNames);
                     route.post("/echo/imported", echo).middleware(TagImported);
                     route.get("/urls", urls);
+                    route.get("/list", || async { "<li>One</li><li>Two</li><li>Three</li>" });
                     route.get("/invoices/invoice-{invoice}", show_invoice);
                     route.post("/back", || async { Redirect::back() });
                     route.get("/broken", broken);
@@ -218,6 +219,21 @@ async fn routes_requests_to_handlers() {
     let app = app(false, &Trace::default());
 
     app.get("/").await.assert_ok().assert_see("Welcome home");
+}
+
+#[tokio::test]
+async fn bodies_are_asserted_to_contain_texts_in_order() {
+    let app = app(false, &Trace::default());
+
+    app.get("/list").await.assert_see_in_order(&["One", "Two", "Three"]);
+}
+
+#[tokio::test]
+#[should_panic(expected = "not `One` after those before it")]
+async fn texts_out_of_order_fail_the_assertion() {
+    let app = app(false, &Trace::default());
+
+    app.get("/list").await.assert_see_in_order(&["Two", "One"]);
 }
 
 #[tokio::test]
