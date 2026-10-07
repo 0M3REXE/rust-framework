@@ -49,6 +49,27 @@ pub enum Rule {
     Lt(String),
     /// Require a number less than or equal to another field, relative to the current object.
     Lte(String),
+    /// Require a real calendar date in `YYYY-MM-DD`, with a year from 0001 through 9999.
+    ///
+    /// The rule checks submitted text. Serde can then decode it into a Jiff date.
+    ///
+    /// ```
+    /// use laravel::validation::Validate;
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Booking {
+    ///     #[validate(required, date)]
+    ///     starts_on: laravel::time::civil::Date,
+    /// }
+    /// ```
+    Date,
+    /// Require a calendar date after another field, relative to the current object.
+    After(String),
+    /// Require a calendar date on or after another field, relative to the current object.
+    AfterOrEqual(String),
+    /// Require a calendar date before another field, relative to the current object.
+    Before(String),
+    /// Require a calendar date on or before another field, relative to the current object.
+    BeforeOrEqual(String),
     /// Require at least this many entries in an array or object.
     MinItems(usize),
     /// Allow at most this many entries in an array or object.
@@ -482,6 +503,56 @@ impl Rule {
         Self::Lte(field.into())
     }
 
+    /// Require a calendar date after another submitted field.
+    ///
+    /// Both values must use `YYYY-MM-DD`, with years 0001 through 9999.
+    /// References are relative to the current object. Missing, null or malformed
+    /// references fail the comparison; arguments always name fields, never literal dates.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("ends_on", [Rule::after("starts_on")]);
+    /// ```
+    pub fn after(field: impl Into<String>) -> Self {
+        Self::After(field.into())
+    }
+
+    /// Require a calendar date on or after another submitted field.
+    ///
+    /// Parsing and reference resolution follow [`Rule::after`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("ends_on", [Rule::after_or_equal("starts_on")]);
+    /// ```
+    pub fn after_or_equal(field: impl Into<String>) -> Self {
+        Self::AfterOrEqual(field.into())
+    }
+
+    /// Require a calendar date before another submitted field.
+    ///
+    /// Parsing and reference resolution follow [`Rule::after`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("starts_on", [Rule::before("ends_on")]);
+    /// ```
+    pub fn before(field: impl Into<String>) -> Self {
+        Self::Before(field.into())
+    }
+
+    /// Require a calendar date on or before another submitted field.
+    ///
+    /// Parsing and reference resolution follow [`Rule::after`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("starts_on", [Rule::before_or_equal("ends_on")]);
+    /// ```
+    pub fn before_or_equal(field: impl Into<String>) -> Self {
+        Self::BeforeOrEqual(field.into())
+    }
+
     /// Require an absolute URL with one of the configured schemes and a host.
     ///
     /// Scheme comparisons are case-insensitive. An empty list accepts no URLs.
@@ -576,6 +647,9 @@ impl ValidationRule for Rule {
             | Self::Gte(_)
             | Self::Lt(_)
             | Self::Lte(_) => self.numeric_failure(field),
+            Self::Date | Self::After(_) | Self::AfterOrEqual(_) | Self::Before(_) | Self::BeforeOrEqual(_) => {
+                self.date_failure(field)
+            }
             Self::MinItems(min) => match collection_len(field.value) {
                 Some(len) => (len < *min).then(|| Message::new("min_items").with("min", min.to_string())),
                 None => Some(Message::new("array")),

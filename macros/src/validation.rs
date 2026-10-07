@@ -354,6 +354,11 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "gte" => ("Gte", Reference, false),
         "lt" => ("Lt", Reference, false),
         "lte" => ("Lte", Reference, false),
+        "date" => ("Date", Bare, false),
+        "after" => ("After", Reference, false),
+        "after_or_equal" => ("AfterOrEqual", Reference, false),
+        "before" => ("Before", Reference, false),
+        "before_or_equal" => ("BeforeOrEqual", Reference, false),
         "max_length" => ("MaxLength", Count, false),
         "min_items" => ("MinItems", Count, false),
         "max_items" => ("MaxItems", Count, false),
@@ -749,6 +754,36 @@ mod tests {
                 struct Input {
                     #[validate(gt(1))]
                     value: u32,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(date("Y-m-d"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(after(""))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(after_or_equal("entries.*.starts_on"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(before(2024))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(before_or_equal("first", "second"))]
+                    value: String,
                 }
             ),
             quote!(

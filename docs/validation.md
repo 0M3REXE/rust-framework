@@ -233,6 +233,42 @@ References are input paths relative to the declaring object, as with [conditiona
 
 Default messages follow Laravel Classic's numeric wording, such as “The maximum price field must be greater than or equal to 10.” `:value` contains the referenced number, or its friendly label when the reference is invalid or absent; `:other` always contains its friendly label. For example, `messages(gte = "The :attribute must be at least :other (:value).")` works alongside labels, `bail` and `each(...)`. The message keys are `gt`, `gte`, `lt` and `lte`; nonnumeric submitted values use `numeric`.
 
+### Calendar Dates
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `date` | `Rule::Date` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
+| `after("starts_on")` | `Rule::after("starts_on")` | A calendar date strictly after the referenced date |
+| `after_or_equal("starts_on")` | `Rule::after_or_equal("starts_on")` | A calendar date on or after the referenced date |
+| `before("ends_on")` | `Rule::before("ends_on")` | A calendar date strictly before the referenced date |
+| `before_or_equal("ends_on")` | `Rule::before_or_equal("ends_on")` | A calendar date on or before the referenced date |
+
+```rust
+use laravel::time::civil::Date;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Booking {
+    #[validate(required, date, label = "arrival date")]
+    starts_on: Date,
+    #[validate(required, date, after_or_equal("starts_on"), label = "departure date")]
+    ends_on: Date,
+}
+
+async fn store(Valid(booking): Valid<Booking>) -> String {
+    format!("Booking starts in {}", booking.starts_on.year())
+}
+```
+
+An HTML `<input type="date" name="starts_on">` submits a string such as `2024-02-29`. Rules check that submitted text, then Serde uses Jiff's `Deserialize` implementation to build a `Date`. The handler receives a typed date, and serialization produces a calendar date string again. `laravel::time` re-exports Jiff, so this example needs no separate dependency. Use `String` instead when the handler needs the submitted text, or `Option<Date>` for nullable dates.
+
+Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by these rules. Jiff's own parser accepts additional date-time representations; the validation rules enforce the calendar-only input contract. Configurable date formats and timestamp validation are not available yet.
+
+Comparisons apply the same date parsing even without a separate `date` rule. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
+
+Default messages follow Laravel Classic's wording, such as “The departure date field must be a date after or equal to arrival date.” `:date` and `:other` contain the referenced field's friendly label, or its submitted path when no label is declared. Use `messages(after_or_equal = "The :attribute must be on or after :date.")` to customize a comparison. Invalid submitted dates use the `date` key, including on comparison rules. Labels, `bail`, nullable entries and custom messages inside `each(...)` work as with other rules. Identical date errors from multiple rules on one field are reported once.
+
 ### Formats
 
 | Attribute | Builder rule | Behavior |
@@ -411,6 +447,7 @@ A collection error uses the `tags` key; an entry error uses a key such as `tags.
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
 | `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, falling back to its label for an invalid or absent reference |
+| `:date` | Referenced field's label for calendar date comparisons; `:other` provides the same label |
 | `:values` | Referenced labels joined with ` / ` for presence groups; configured choices joined with `, ` for prefixes, suffixes, choices and `*_unless` |
 | `:index`, `:position` | First numeric path segment, zero based or one based |
 

@@ -37,6 +37,7 @@ mod invalid_input;
 pub use invalid_input::InvalidInput;
 
 mod addresses;
+mod dates;
 pub(crate) mod messages;
 mod numeric;
 pub use numeric::Number;
