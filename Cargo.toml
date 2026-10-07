@@ -74,6 +74,8 @@ tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
+ulid = { version = "1", default-features = false, features = ["std", "serde"] }
+uuid = { version = "1", default-features = false, features = ["std", "serde"] }
 laravel-omega-vite = { path = "../laravel-omega-vite" }
 
 [target.'cfg(unix)'.dependencies]

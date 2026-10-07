@@ -919,23 +919,24 @@ impl Request {
         let input = &self.input;
         async move {
             let rules = T::rules();
-            let validation = rules.validate_input(input).await?;
+            let mut validation = rules.validate_input(input).await?;
             let decoded = super::typed::deserialize_input_with::<T>(input, &|path, message| {
                 validation.decoding_message(path, message)
             });
-            let mut errors = validation.errors;
+            let mut errors = std::mem::take(&mut validation.errors);
             if let Err(invalid) = &decoded {
                 for (field, messages) in invalid.errors() {
+                    let field = validation.submitted_path(field);
                     // Failed requirements and bail also stop child decoding messages. Other
                     // rules, such as collection limits, still collect child errors.
-                    if !errors.errors().contains_key(field)
+                    if !errors.errors().contains_key(&field)
                         && !validation
                             .stopped
                             .iter()
                             .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')))
                     {
                         for message in messages {
-                            errors.add(field, message);
+                            errors.add(&field, message);
                         }
                     }
                 }

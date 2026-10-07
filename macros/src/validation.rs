@@ -154,6 +154,34 @@ impl syn::parse::Parse for Entry {
                 let variant = syn::Ident::new(variant, ident.span());
                 let tokens = match kind {
                     Arguments::Bare => quote!(::laravel::validation::Rule::#variant),
+                    Arguments::Uuid => {
+                        if input.peek(Token![=]) {
+                            let _: Token![=] = input.parse()?;
+                            let version: LitInt = input.parse()?;
+                            let version: u8 = version.base10_parse()?;
+                            if version > 8 {
+                                return Err(syn::Error::new(ident.span(), "expected UUID version 0 through 8"));
+                            }
+                            quote!(::laravel::validation::Rule::uuid(#version))
+                        } else {
+                            quote!(::laravel::validation::Rule::#variant)
+                        }
+                    }
+                    Arguments::Pattern => {
+                        let _: Token![=] = input.parse()?;
+                        let pattern: LitStr = input.parse()?;
+                        regex::Regex::new(&pattern.value())
+                            .map_err(|error| syn::Error::new_spanned(&pattern, error.to_string()))?;
+                        let constructor = syn::Ident::new(&ident.to_string(), ident.span());
+                        quote!({
+                            static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
+                                ::std::sync::LazyLock::new(|| {
+                                    ::laravel::validation::Rule::#constructor(#pattern)
+                                        .expect("validation pattern checked at compile time")
+                                });
+                            RULE.clone()
+                        })
+                    }
                     Arguments::Schemes => {
                         if input.peek(syn::token::Paren) {
                             let content;
@@ -348,6 +376,8 @@ fn numeric_literal(input: syn::parse::ParseStream<'_>) -> syn::Result<Expr> {
 #[derive(Clone, Copy)]
 enum Arguments {
     Bare,
+    Uuid,
+    Pattern,
     Count,
     Range,
     Conditional,
@@ -409,8 +439,10 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "ipv6" => ("Ipv6", Bare, false),
         "mac_address" => ("MacAddress", Bare, false),
         "json" => ("Json", Bare, false),
-        "uuid" => ("Uuid", Bare, false),
+        "uuid" => ("Uuid", Uuid, false),
         "ulid" => ("Ulid", Bare, false),
+        "regex" => ("Regex", Pattern, false),
+        "not_regex" => ("NotRegex", Pattern, false),
         "base64" => ("Base64", Bare, false),
         "min_length" => ("MinLength", Count, false),
         "digits" => ("Digits", Count, false),
@@ -743,6 +775,43 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(result.contains("Rule :: custom (ascii :: Identifier)"));
+    }
+
+    #[test]
+    fn patterns_are_checked_at_compile_time_and_cached_in_generated_rules() {
+        let result = expand(
+            syn::parse2(quote!(
+                struct Input {
+                    #[validate(uuid = 7)]
+                    id: uuid::Uuid,
+                    #[validate(regex = r"\A[A-Z]+\z", not_regex = "ADMIN", messages(regex = "Bad code."))]
+                    code: String,
+                    #[validate(each(uuid = 0, regex = "a|b", messages(not_regex = "Bad entry.")))]
+                    ids: Vec<String>,
+                }
+            ))
+            .unwrap(),
+        )
+        .unwrap()
+        .to_string();
+        assert!(result.contains("Rule :: uuid (7u8)"));
+        assert!(result.contains("Rule :: uuid (0u8)"));
+        assert_eq!(result.matches("static RULE").count(), 3);
+        assert!(result.contains("LazyLock"));
+        assert!(result.contains("RULE . clone ()"));
+        for attribute in [
+            quote!(#[validate(uuid = 9)]),
+            quote!(#[validate(uuid = -1)]),
+            quote!(#[validate(uuid = "7")]),
+            quote!(#[validate(regex)]),
+            quote!(#[validate(regex = "[")]),
+            quote!(#[validate(not_regex = "(?=admin)")]),
+            quote!(#[validate(regex = r"(a)\1")]),
+            quote!(#[validate(regex = PATTERN)]),
+            quote!(#[validate(each(regex = "["))]),
+        ] {
+            assert!(expand(syn::parse2(quote!(struct Input { #attribute value: String })).unwrap()).is_err());
+        }
     }
 
     #[test]

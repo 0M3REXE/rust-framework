@@ -250,6 +250,7 @@ pub(crate) struct Validation {
     pub errors: InvalidInput,
     pub stopped: Vec<String>,
     presentations: IndexMap<String, Presentation>,
+    submitted_paths: IndexMap<String, String>,
 }
 
 impl Validation {
@@ -257,9 +258,24 @@ impl Validation {
         let path = if path.is_empty() {
             "input".to_owned()
         } else {
-            path.join(".")
+            self.submitted_path(&path.join("."))
         };
         message.render(&path, self.presentations.get(&path).unwrap_or(&Presentation::default()))
+    }
+
+    // Serde can name the declared field when rejecting a recovery placeholder for an alias.
+    pub(crate) fn submitted_path(&self, path: &str) -> String {
+        let mut submitted = String::new();
+        for segment in path.split('.') {
+            if !submitted.is_empty() {
+                submitted.push('.');
+            }
+            submitted.push_str(segment);
+            if let Some(alias) = self.submitted_paths.get(&submitted) {
+                submitted.clone_from(alias);
+            }
+        }
+        submitted
     }
 }
 
@@ -498,16 +514,24 @@ impl Rules {
         input: &Map<String, Value>,
         validation: &mut Validation,
     ) -> anyhow::Result<()> {
-        for (name, definition) in &self.0 {
-            let (name, value) = std::iter::once(name)
+        for (declared_name, definition) in &self.0 {
+            let (name, value) = std::iter::once(declared_name)
                 .chain(definition.aliases.iter())
                 .find_map(|name| crate::http::input::get(object, name).map(|value| (name, Some(value))))
-                .unwrap_or((name, None));
+                .unwrap_or((declared_name, None));
             let path = if prefix.is_empty() {
                 name.clone()
             } else {
                 format!("{prefix}.{name}")
             };
+            if name != declared_name {
+                let declared_path = if prefix.is_empty() {
+                    declared_name.clone()
+                } else {
+                    format!("{prefix}.{declared_name}")
+                };
+                validation.submitted_paths.insert(declared_path, path.clone());
+            }
             if definition.presentation.label.is_some() || !definition.presentation.messages.is_empty() {
                 validation
                     .presentations

@@ -113,6 +113,7 @@ fn default(rule: &str) -> &'static str {
         "json" => "The :attribute field must be a valid JSON string.",
         "uuid" => "The :attribute field must be a valid UUID.",
         "ulid" => "The :attribute field must be a valid ULID.",
+        "regex" | "not_regex" => "The :attribute field format is invalid.",
         "base64" => "The :attribute field must be a valid Base64 string.",
         "digits" => "The :attribute field must be :digits digits.",
         "min_digits" => "The :attribute field must have at least :min digits.",

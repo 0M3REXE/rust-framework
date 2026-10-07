@@ -171,8 +171,17 @@ pub enum Rule {
     Json,
     /// Require a canonical UUID, including nil and max UUIDs.
     Uuid,
+    /// Require a canonical UUID of this version, from 1 through 8, or 0 for nil.
+    /// Invalid version numbers fail validation. Prefer [`Rule::uuid`].
+    UuidVersion(u8),
     /// Require a canonical ULID, case-insensitively.
     Ulid,
+    /// Require a string or number whose text matches a compiled Rust regex.
+    /// Prefer [`Rule::regex`] to compile a pattern.
+    Regex(regex::Regex),
+    /// Require a string or number whose text does not match a compiled Rust regex.
+    /// Prefer [`Rule::not_regex`] to compile a pattern.
+    NotRegex(regex::Regex),
     /// Require a string in canonical padded Base64 encoding.
     Base64,
     /// Require at least this many Unicode scalar values in a string.
@@ -286,6 +295,63 @@ pub enum Rule {
 }
 
 impl Rule {
+    /// Require a canonical UUID of this version (1 through 8), or 0 for nil.
+    /// Other version numbers fail validation without panicking.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Validate};
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Account {
+    ///     #[validate(required, uuid = 7)]
+    ///     id: uuid::Uuid,
+    /// }
+    /// let rule = Rule::uuid(7);
+    /// ```
+    pub fn uuid(version: u8) -> Self {
+        Self::UuidVersion(version)
+    }
+
+    /// Compile a Rust regex that must match submitted string or numeric text.
+    /// Matches may occur anywhere; use anchors to require a whole-value match.
+    /// Retain or clone the rule to reuse the compiled pattern.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("code", [Rule::regex(r"\A[A-Z]{3}-[0-9]{4}\z")?]);
+    /// # Ok::<(), regex::Error>(())
+    /// ```
+    ///
+    /// Invalid derive patterns fail compilation:
+    ///
+    /// ```compile_fail
+    /// #[derive(laravel::validation::Validate)]
+    /// struct Input {
+    ///     #[validate(regex = "[")]
+    ///     code: String,
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the regex compilation error for invalid or unsupported patterns.
+    pub fn regex(pattern: impl AsRef<str>) -> Result<Self, regex::Error> {
+        regex::Regex::new(pattern.as_ref()).map(Self::Regex)
+    }
+
+    /// Compile a Rust regex that must not match submitted string or numeric text.
+    /// Non-string, non-numeric values fail even when the pattern does not match.
+    ///
+    /// ```
+    /// use laravel::validation::Rule;
+    /// let rule = Rule::not_regex(r"(?i)admin|root")?;
+    /// # Ok::<(), regex::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    /// Returns the regex compilation error for invalid or unsupported patterns.
+    pub fn not_regex(pattern: impl AsRef<str>) -> Result<Self, regex::Error> {
+        regex::Regex::new(pattern.as_ref()).map(Self::NotRegex)
+    }
+
     /// Require this field when another field matches a value.
     ///
     /// String values match exactly. Boolean and numeric expectations also
@@ -796,7 +862,10 @@ impl ValidationRule for Rule {
             | Self::MacAddress
             | Self::Json
             | Self::Uuid
+            | Self::UuidVersion(_)
             | Self::Ulid
+            | Self::Regex(_)
+            | Self::NotRegex(_)
             | Self::Base64
             | Self::MinLength(_)
             | Self::Digits(_)

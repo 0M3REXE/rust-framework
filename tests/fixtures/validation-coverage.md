@@ -8,8 +8,8 @@ its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
 The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
-There are 14,089 generated cases across thirteen behavior fixture files, plus a
-snapshot of all 86 default templates with a Laravel Classic equivalent. The
+There are 19,369 generated cases across fourteen behavior fixture files, plus a
+snapshot of all 88 default templates with a Laravel Classic equivalent. The
 catalog matrix covers each new rule on missing, null, blank, boolean, numeric,
 string and collection input, both with and without nullable handling. Conditional
 cases distinguish submitted values from missing references, and compare complete
@@ -28,6 +28,7 @@ numeric text conversion, format boundaries, JSON depth and escaped strings.
 | `ValidationValidatorTest::testFailingOnce` and `Validator::shouldStopValidating` | `validation-bail.json`: 17 Classic cases for rule position, field isolation, required/nullable behavior and sparse entries; `tests/validation_async.rs` covers await order, request context, service failures, cancellation and typed child stopping |
 | `ValidationValidatorTest`: accepted/declined and conditional variants, filled/present/missing families, remaining required/prohibited families, prohibits, text, choice, equality, digit and format rules | `validation-catalog.json` and `tests/validation_catalog.rs`: 4,026 Classic cases, plus JSON/form application flows and sparse typed-list references with aliases; `validation-default-messages.json` audits every built-in default and corresponding decoder message |
 | `ValidationValidatorTest`: email syntax, international domains, URL protocols and valid/invalid URL providers | `validation-addresses.json` and `tests/validation_addresses.rs`: 131 cases, with explicit expected Omega errors for 13 policy differences; byte limits, Unicode mailboxes, parser repairs, scheme restrictions, JSON/form requests, sparse entries and custom messages |
+| `ValidationValidatorTest`: regex, not_regex; `StrTest`: UUID versions, variants and nil | `validation-patterns.json` and `tests/validation_patterns.rs`: 5,280 cases comparing full error maps, with 16 explicit canonical-UUID/Rust-anchor overrides. JSON/form requests decode into UUID, ULID and IP types. Nullable input, sparse/nested lists, aliases, labels, messages, bail, invalid manual patterns and all UUID versions are covered. Macro tests reject invalid UUID versions, malformed regexes, look-around and backreferences, and verify compiled-pattern caching |
 | `ValidationValidatorTest`: numeric branches of min, max and between | `validation-numeric.json` and `tests/validation_numeric.rs`: 1,230 Classic cases with numeric-only measurement; inclusive limits, signed/fractional input, scientific notation, large integer precision, forms, nullable entries and custom messages |
 | `ValidationValidatorTest::testValidateDecimal`, `testValidateMultipleOf` and `multipleOfDataProvider` | `validation-decimals.json` and `tests/validation_decimals.rs`: 1,730 cases comparing full error maps, with explicit Omega errors for 28 JSON-number/finite-domain/raw-format differences. String prices, trailing zeroes, exact/range counts, zero/negative divisors, float remainder pitfalls, large integer precision and scientific notation are covered. Application tests cover JSON/forms, typed decoding, nullable/sparse/nested lists, aliases, labels, custom messages and bail. A separate matrix checks 1,760 divisibility cases against independent scaled integer arithmetic |
 | `ValidationValidatorTest`: greater-than, less-than and inclusive comparison tests, numeric messages and placeholder replacement | `validation-comparisons.json` and `tests/validation_comparisons.rs`: 4,624 Classic cases comparing complete numeric error maps; missing/null references, nullable fields, signed/fractional/scientific input and large numbers. Application tests cover JSON/forms, typed decoding, defaults, aliases, dotted paths, nested/sparse list scopes, labels, custom messages and bail |
@@ -66,6 +67,7 @@ macro tests cover invalid declarations and unsupported serde transformations.
 - `distinct` compares raw JSON values strictly and reports on the collection.
   Object key order is ignored; duplicate nulls count. PHP's loose comparison,
   `ignore_case`, wildcard grouping and per-property uniqueness are not provided.
+- UUID rules consistently require canonical hyphenated text, including versioned checks, unlike Classic's more permissive versioned parser. Versions 1 through 8 require the RFC variant; 0 requires nil. Regex patterns use Rust syntax without PCRE delimiters or look-around/backreferences. Rust's default `$` rejects a terminal newline; `\A` and `\z` provide explicit whole-value anchors.
 - `Valid<T>` returns the declared struct, including fields without annotations.
   Extra submitted keys follow serde's policy; map/value fields keep their
   contents. This differs from selecting an output array from validation rules.
@@ -76,7 +78,7 @@ This audit does not claim coverage of Classic's entire validator. Multiple
 comparison values for value-comparison conditional rules, custom confirmation names,
 global fail-fast, dynamic `sometimes`, conditional exclusion, array key
 allowlists, associative traversal, database/file rules and the rest of the rule
-catalog (including configurable date formats, local or named-zone date-time validation, regex and structural
+catalog (including configurable date formats, local or named-zone date-time validation and structural
 collection rules) remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
 keys, validator mutation and translation APIs are not implemented. Named error
@@ -88,7 +90,7 @@ Run each validation PHP generator with the skeleton's Composer dependencies
 installed, then run:
 
 ```sh
-cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog --test validation_addresses --test validation_numeric --test validation_decimals --test validation_comparisons --test validation_dates --test validation_datetime
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog --test validation_addresses --test validation_numeric --test validation_decimals --test validation_comparisons --test validation_dates --test validation_datetime --test validation_patterns
 ```
 
 The generators retain readable input cases and let Classic supply the expected

@@ -350,10 +350,32 @@ The format message key is `datetime`, with Laravel Classic's date wording: “Th
 | `mac_address` | `Rule::MacAddress` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
 | `json` | `Rule::Json` | Valid JSON text, including scalar JSON such as `null` or `12` |
 | `uuid` | `Rule::Uuid` | A canonical hexadecimal UUID; nil and max UUIDs also pass |
+| `uuid = 7` | `Rule::uuid(7)` | A canonical UUID of the specified version, from 1 through 8; 0 requires nil |
 | `ulid` | `Rule::Ulid` | A canonical ULID, case-insensitively |
 | `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
 
-Use `required` when an empty format field should fail. Ordinary format rules skip missing values and blank strings. `json` validates a string's contents, without replacing the string with parsed JSON. UUID version restrictions are not available yet.
+Use `required` when an empty format field should fail. Ordinary format rules skip missing values and blank strings. `json` validates a string's contents, without replacing the string with parsed JSON.
+
+UUID and ULID fields can be `String`, preserving the normalized submitted text, or `uuid::Uuid` and `ulid::Ulid`, receiving parsed values. IP fields can use `std::net::IpAddr`, `Ipv4Addr` or `Ipv6Addr`; Serde supports these standard library types directly. For identifier types, add `uuid = { version = "1", features = ["serde"] }` or `ulid = { version = "1", features = ["serde"] }` to your application's dependencies.
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct CreateEndpoint {
+    #[validate(required, uuid = 7)]
+    account_id: uuid::Uuid,
+    #[validate(required, ulid)]
+    request_id: ulid::Ulid,
+    #[validate(required, ip)]
+    address: std::net::IpAddr,
+    #[validate(ipv4)]
+    fallback: Option<std::net::Ipv4Addr>,
+}
+```
+
+Rules check submitted text before typed decoding. UUIDs always need the 36-character hyphenated format, without braces or a URN prefix, even though the UUID parser accepts those alternatives. Bare `uuid` checks the format without requiring a particular version or variant. `uuid = 1` through `uuid = 8` also require the RFC variant; `uuid = 0` accepts only the all-zero nil UUID. Invalid version literals fail compilation; unsupported versions in manual builders fail validation. All variants use the `uuid` message key. Parsed UUIDs serialize in lowercase, ULIDs in uppercase, and IP addresses in their standard display format; choose `String` to preserve the submitted spelling. These rules support `each(...)`, nullable fields, labels, custom messages and `bail`.
 
 `email` checks mailbox syntax and validates domain names through IDNA. Plus addressing, quoted local parts and Unicode addresses are accepted. Display names (`Taylor <taylor@example.com>`), comments, bracketed IP domain literals, trailing domain dots and control characters are rejected. A single-label domain such as `localhost` is allowed; there is no list of permitted top-level domains. The local part is limited to 64 UTF-8 bytes, and the complete address to 254 bytes after converting the domain to ASCII for checking.
 
@@ -375,6 +397,34 @@ struct Contact {
     callback: String,
 }
 ```
+
+### Regular Expressions
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `regex = r"\A[A-Z]+\z"` | `Rule::regex(r"\A[A-Z]+\z")?` | Submitted string or numeric text matches the pattern |
+| `not_regex = r"(?i)admin|root"` | `Rule::not_regex(r"(?i)admin|root")?` | Submitted string or numeric text does not match the pattern |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Product {
+    #[validate(required, regex = r"\A[A-Z]{3}-[0-9]{4}\z")]
+    code: String,
+    #[validate(not_regex = r"(?i)admin|root")]
+    username: Option<String>,
+    #[validate(each(required, regex = r"\A\p{L}+\z", messages(regex = "Tag :position needs letters.")))]
+    tags: Vec<String>,
+}
+```
+
+Patterns use the [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax), without PHP delimiters such as `/.../`. Matching searches anywhere in the text by default; use `\A` and `\z` to require the entire value. Inline flags such as `(?i)` enable case-insensitive matching. Unicode classes are supported; look-around and backreferences are not. Rust's `$` does not allow a final newline unless multiline mode is enabled, unlike PCRE's default `$` behavior. Numeric input is checked using the same scalar text conversion as the digit and prefix rules. Booleans and collections fail both rules, including `not_regex`.
+
+Derive attributes require string literals, check patterns during compilation and reuse a compiled pattern across requests. Manual builders return `Result<Rule, regex::Error>`; an invalid pattern is a configuration error when constructing the rule, rather than a submitted-input validation error. Retain or clone a manual rule to reuse its compiled pattern. An already compiled `regex::Regex` can be passed to `Rule::Regex` or `Rule::NotRegex` directly.
+
+Both rules support nullable fields, `each(...)`, `bail`, labels and `messages(regex = "...", not_regex = "...")`. Ordinary presence semantics apply: missing and blank values skip these rules, and nullable null values skip them too. Their default message is Laravel Classic's “The :attribute field format is invalid.”
 
 ### Presence and Acceptance
 

@@ -69,27 +69,32 @@ impl Rule {
             Self::Ipv6 => simple("ipv6", string.is_some_and(|s| s.parse::<Ipv6Addr>().is_ok())),
             Self::MacAddress => simple("mac_address", string.is_some_and(mac_address)),
             Self::Json => simple("json", scalar.as_deref().is_some_and(valid_json)),
-            Self::Uuid => simple(
+            Self::Uuid | Self::UuidVersion(_) => simple(
                 "uuid",
                 string.is_some_and(|s| {
                     s.len() == 36
-                        && s.bytes().enumerate().all(|(i, b)| {
-                            if matches!(i, 8 | 13 | 18 | 23) {
-                                b == b'-'
-                            } else {
-                                b.is_ascii_hexdigit()
+                        && uuid::Uuid::try_parse(s).is_ok_and(|uuid| match self {
+                            Self::UuidVersion(0) => uuid.is_nil(),
+                            Self::UuidVersion(version) => {
+                                (1..=8).contains(version)
+                                    && uuid.get_variant() == uuid::Variant::RFC4122
+                                    && uuid.get_version_num() == usize::from(*version)
                             }
+                            _ => true,
                         })
                 }),
             ),
             Self::Ulid => simple(
                 "ulid",
                 string.is_some_and(|s| {
-                    s.len() == 26
-                        && matches!(s.as_bytes()[0], b'0'..=b'7')
-                        && s.bytes()
-                            .all(|b| b"0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(&b.to_ascii_uppercase()))
+                    // The parser truncates excess high bits; canonical ULIDs must fit 128 bits.
+                    s.len() == 26 && matches!(s.as_bytes()[0], b'0'..=b'7') && ulid::Ulid::from_string(s).is_ok()
                 }),
+            ),
+            Self::Regex(pattern) => simple("regex", numeric_text.as_deref().is_some_and(|s| pattern.is_match(s))),
+            Self::NotRegex(pattern) => simple(
+                "not_regex",
+                numeric_text.as_deref().is_some_and(|s| !pattern.is_match(s)),
             ),
             Self::Base64 => simple(
                 "base64",
