@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -100,6 +101,30 @@ pub enum Rule {
     MinItems(usize),
     /// Allow at most this many entries in an array or object.
     MaxItems(usize),
+    /// Require a collection with consecutive keys starting at zero, in submitted order.
+    /// Arrays and empty objects pass; numeric object keys must use canonical decimal text.
+    ///
+    /// ```
+    /// use laravel::validation::Validate;
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Tags {
+    ///     #[validate(list, each(required))]
+    ///     tags: Vec<String>,
+    /// }
+    /// ```
+    List,
+    /// Allow only the configured literal collection keys.
+    /// Object keys are compared exactly; array indices use decimal strings.
+    AllowedKeys(Vec<String>),
+    /// Require every configured literal collection key to exist, regardless of its value.
+    /// Does not require the field itself to be present; combine with [`Rule::Required`].
+    RequiredKeys(Vec<String>),
+    /// Require every configured value to appear in an array or object's values.
+    /// Uses strict submitted JSON equality, ignoring object key order.
+    Contains(Vec<Value>),
+    /// Reject any configured value appearing in an array or object's values.
+    /// Uses strict submitted JSON equality, ignoring object key order.
+    DoesntContain(Vec<Value>),
     /// Require strictly distinct submitted values in a collection.
     /// Comparison is case-sensitive and does not coerce strings or numbers.
     Distinct,
@@ -706,6 +731,62 @@ impl Rule {
         Self::UrlSchemes(schemes.into_iter().map(Into::into).collect())
     }
 
+    /// Allow only these literal keys in a submitted object or array.
+    ///
+    /// Keys containing dots or asterisks are ordinary names, not paths or wildcards.
+    /// Array indices use canonical decimal strings. An empty allowlist accepts only
+    /// empty collections. Custom messages can use `:values` and `:unexpected`.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("preferences", [Rule::allowed_keys(["theme", "locale"])]);
+    /// ```
+    pub fn allowed_keys(keys: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::AllowedKeys(keys.into_iter().map(Into::into).collect())
+    }
+
+    /// Require these literal keys to exist in a submitted object or array.
+    ///
+    /// Null and blank values still count as present keys. Comparison follows
+    /// [`Rule::allowed_keys`]. An empty requirement list accepts any collection.
+    /// This ordinary rule skips missing fields; use [`Rule::Required`] to require the field.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("preferences", [Rule::Required, Rule::required_keys(["theme"])]);
+    /// ```
+    pub fn required_keys(keys: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::RequiredKeys(keys.into_iter().map(Into::into).collect())
+    }
+
+    /// Require every configured value to appear in a submitted collection.
+    ///
+    /// Comparisons are case-sensitive and preserve JSON types: `1`, `1.0` and `"1"`
+    /// differ. Object key order is ignored. Duplicate requirements need only one match.
+    /// An empty requirement list accepts any array or object.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("roles", [Rule::contains(["editor", "reviewer"])]);
+    /// let numbers = Rules::new().field("values", [Rule::contains([1, 2])]);
+    /// ```
+    pub fn contains(values: impl IntoIterator<Item = impl Into<Value>>) -> Self {
+        Self::Contains(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Reject any configured value appearing in a submitted collection.
+    ///
+    /// Comparisons follow [`Rule::contains`]. An empty forbidden list accepts any
+    /// array or object. Object keys are not compared.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("roles", [Rule::doesnt_contain(["admin", "root"])]);
+    /// ```
+    pub fn doesnt_contain(values: impl IntoIterator<Item = impl Into<Value>>) -> Self {
+        Self::DoesntContain(values.into_iter().map(Into::into).collect())
+    }
+
     /// Require a scalar whose text representation is one of these choices.
     pub fn one_of(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::OneOf(values.into_iter().map(Into::into).collect())
@@ -801,6 +882,55 @@ impl ValidationRule for Rule {
                 Some(len) => (len > *max).then(|| Message::new("max_items").with("max", max.to_string())),
                 None => Some(Message::new("array")),
             },
+            Self::List => (!match field.value {
+                Some(Value::Array(_)) => true,
+                Some(Value::Object(items)) => items.keys().enumerate().all(|(index, key)| *key == index.to_string()),
+                _ => false,
+            })
+            .then(|| Message::new("list")),
+            Self::AllowedKeys(keys) => {
+                let submitted = collection_keys(field.value);
+                let unexpected: Vec<_> = submitted
+                    .as_ref()
+                    .map(|submitted| {
+                        submitted
+                            .iter()
+                            .filter(|key| !keys.iter().any(|allowed| allowed == key.as_ref()))
+                            .map(|key| key.as_ref())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                (submitted.is_none() || !unexpected.is_empty()).then(|| {
+                    Message::new("allowed_keys")
+                        .with("values", keys.join(", "))
+                        .with("unexpected", unexpected.join(", "))
+                })
+            }
+            Self::RequiredKeys(keys) => collection_keys(field.value)
+                .is_none_or(|submitted| {
+                    !keys
+                        .iter()
+                        .all(|key| submitted.iter().any(|actual| key == actual.as_ref()))
+                })
+                .then(|| Message::new("required_keys").with("values", keys.join(", "))),
+            Self::Contains(values) => collection(field.value)
+                .is_none_or(|items| !values.iter().all(|value| items.contains(&value)))
+                .then(|| Message::new("contains")),
+            Self::DoesntContain(values) => collection(field.value)
+                .is_none_or(|items| values.iter().any(|value| items.contains(&value)))
+                .then(|| {
+                    Message::new("doesnt_contain").with(
+                        "values",
+                        values
+                            .iter()
+                            .map(|value| match value {
+                                Value::String(value) => value.clone(),
+                                _ => value.to_string(),
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                    )
+                }),
             Self::Distinct => match collection(field.value) {
                 Some(items) => {
                     let mut seen = HashSet::with_capacity(items.len());
@@ -921,6 +1051,14 @@ fn collection_len(value: Option<&Value>) -> Option<usize> {
     match value? {
         Value::Array(items) => Some(items.len()),
         Value::Object(items) => Some(items.len()),
+        _ => None,
+    }
+}
+
+fn collection_keys(value: Option<&Value>) -> Option<Vec<Cow<'_, str>>> {
+    match value? {
+        Value::Array(items) => Some((0..items.len()).map(|index| Cow::Owned(index.to_string())).collect()),
+        Value::Object(items) => Some(items.keys().map(|key| Cow::Borrowed(key.as_str())).collect()),
         _ => None,
     }
 }

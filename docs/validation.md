@@ -11,6 +11,7 @@
 - [Stopping on a Field's First Failure](#bail)
 - [Nested Objects](#nested-objects)
 - [Validating Lists](#validating-lists)
+- [Collection Keys](#collection-keys)
 - [Errors and Old Input](#errors-and-old-input)
 - [Testing](#testing)
 
@@ -134,6 +135,11 @@ The built-in rules are:
 | `max_length = 100` | `Rule::MaxLength(100)` | A string of at most 100 Unicode scalar values |
 | `min_items = 1` | `Rule::MinItems(1)` | At least this many array or object entries |
 | `max_items = 10` | `Rule::MaxItems(10)` | At most this many array or object entries |
+| `list` | `Rule::List` | Consecutive keys starting at zero, in submitted order |
+| `allowed_keys("theme", "locale")` | `Rule::allowed_keys(["theme", "locale"])` | Only the configured literal keys may appear |
+| `required_keys("theme")` | `Rule::required_keys(["theme"])` | Every configured literal key exists, regardless of its value |
+| `contains("editor", "reviewer")` | `Rule::contains(["editor", "reviewer"])` | Every configured value appears in the collection |
+| `doesnt_contain("admin", "root")` | `Rule::doesnt_contain(["admin", "root"])` | None of the configured values appear in the collection |
 | `distinct` | `Rule::Distinct` | Strictly distinct submitted values throughout a collection |
 | `required_if("delivery", "ship")` | `Rule::required_if("delivery", "ship")` | A nonempty value when another field matches |
 | `required_with("phone", "contact_name")` | `Rule::required_with(["phone", "contact_name"])` | A nonempty value when any named field is nonempty |
@@ -727,13 +733,78 @@ For lists of scalar values, put the item rules inside `each(...)`. Custom rule e
 
 `min_items` and `max_items` constrain the collection itself, independently of its item rules. Counts use the number of submitted entries, so sparse keys do not change the count. These rules also work on typed maps, though `each` currently traverses `Vec` fields only.
 
+Use `contains(...)` to require every configured value and `doesnt_contain(...)` to forbid any configured value. Combine them with counts and item rules:
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct UpdateRoles {
+    #[validate(
+        required,
+        min_items = 2,
+        max_items = 5,
+        contains("editor", "reviewer"),
+        doesnt_contain("admin", "root"),
+        distinct,
+        each(required)
+    )]
+    roles: Vec<String>,
+}
+```
+
+Both membership rules compare whole submitted JSON values strictly, with case-sensitive strings and no type conversion. `contains(1)` matches an integer `1`, but not `"1"` or `1.0`, even when all three could decode into the same numeric field type. Form entries are strings, so use `contains("1")` when requiring that submitted form value. Array and object collections are supported; object **values**, rather than keys, are checked. Nested objects compare without regard to key order; array order and JSON array/object shapes remain significant. Repeating a required value does not demand multiple occurrences.
+
+Parameters can be strings, numbers, booleans or expressions that convert into `serde_json::Value`, such as `contains(serde_json::Value::Null)` or `contains(serde_json::json!({"id": 7}))`. Manual builders accept iterators: `Rule::contains([1, 2])` and `Rule::doesnt_contain(["admin", "root"])`. Derive declarations require at least one parameter; an empty manual parameter list accepts any collection. These are ordinary rules: missing fields, blank strings and nullable nulls skip them; other noncollection values fail.
+
+Failures appear on the collection field. The defaults are `The roles field is missing a required value.` and `The roles field must not contain any of the following: admin, root.` Custom messages use the `contains` and `doesnt_contain` keys; `doesnt_contain` supplies the forbidden list in `:values`, displaying strings directly and other parameters as JSON. Unlike Laravel Classic's loose `contains` comparison, Omega keeps the same strict equality used by `distinct`.
+
 `distinct` checks the collection's original normalized values, using case-sensitive JSON equality. It reports on the collection field, such as `tags`, and matches Laravel Classic's `distinct:strict` comparisons for scalar values. A number `1`, a string `"1"`, and a floating-point number `1.0` are distinct submitted values even if decoding into a numeric type would produce equal results. Repeated null values are duplicates; object key order does not affect equality. For object lists, this compares whole objects rather than selecting an individual property. It does not implement PHP's default loose comparisons or `ignore_case`.
 
 Errors use paths such as `items.2.name` and `tags.3`. Typed lists accept arrays and objects with numeric keys; objects with named keys fail the list's shape check. Bracket form fields work too: `items[7][name]` keeps the submitted key in `items.7.name`, even though decoding produces a `Vec`. Rules and decoding errors across all entries are collected together. Malformed list containers or object entries report an error at their own path without running rules on synthetic child values.
 
+Add `list` when the submitted keys must be consecutive, starting at zero, in that order:
+
+```rust
+#[validate(list, each(required))]
+tags: Vec<String>,
+```
+
+JSON arrays and `tags[]=first&tags[]=second` pass. Numeric-key objects and indexed form fields also pass when their keys are exactly `0`, `1`, and so on in submitted order. Sparse keys, reversed keys and noncanonical keys such as `"00"` fail. The rule checks the original keys before decoding into a `Vec`; it does not sort or renumber them. Empty arrays and empty objects pass, matching Laravel Classic's empty-list behavior; combine with `required` or `min_items` to reject empty lists. `list` also works inside `each(...)` for lists containing further collections.
+
 `Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, skipping their ordinary rules; `each(required, ...)` still rejects null scalar entries. Item structs can contain further lists with `each`, including recursive types. Item schemas are built lazily, so declaring a recursive type's rules does not recurse forever.
 
 Manual rule builders use `.each::<OrderItem>("items")` for object entries and `.each_value("tags", [Rule::Required, Rule::String])` for scalar entries. Use `.nullable("items")` for a nullable list and `.nullable_items("items")` for nullable entries. `each` recognizes `Vec` in the field's type syntax; type aliases need a manual implementation.
+
+<a name="collection-keys"></a>
+## Collection Keys
+
+Use `allowed_keys(...)` to reject unexpected keys and `required_keys(...)` to require specific entries:
+
+```rust
+use std::collections::BTreeMap;
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct UpdatePreferences {
+    #[validate(
+        required,
+        allowed_keys("theme", "locale"),
+        required_keys("theme")
+    )]
+    preferences: BTreeMap<String, String>,
+}
+```
+
+`{"preferences":{"theme":"dark"}}` passes. Adding an `admin` key fails `allowed_keys`; providing only `locale` fails `required_keys`. Allowed keys do not all have to appear. Required keys check presence, so a key with a null or blank value satisfies that rule; the declared value type and other rules still validate its value. Both rules check original submitted keys, including inside typed objects before serde ignores unknown fields. Combine them with bare `#[validate]` or `nested` to run a child struct's rules too.
+
+Key parameters are literal strings. `"a.b"`, `"*"`, commas and empty strings have no path or wildcard meaning and require no escaping. JSON objects use their exact key names; JSON arrays use indices such as `"0"` and `"1"`. Aliases are also literal submitted names: an allowlist must include each spelling it accepts. Manual builders use `Rule::allowed_keys(["theme", "locale"])` and `Rule::required_keys(["theme"])`.
+
+These are ordinary rules, so missing fields, blank strings and nullable nulls skip them. Despite its name, `required_keys` does not require the field itself to be submitted; add `required` for that. Derive declarations require at least one key. Empty manual allowlists accept only empty collections; empty manual requirement lists accept any collection. Noncollection values fail either rule.
+
+Failures use the collection field's label and submitted path. Defaults are `The preferences field must only contain the following keys: theme, locale.` and `The preferences field must contain entries for: theme.` Custom messages use `allowed_keys` and `required_keys`; both supply the configured keys in `:values`. `allowed_keys` also supplies unexpected keys in `:unexpected`, in submitted order, or an empty string for noncollection input. Keys inserted into messages remain literal text, even if they look like placeholders.
 
 <a name="errors-and-old-input"></a>
 ## Errors and Old Input
@@ -774,4 +845,4 @@ app.post("/users")
 
 `assert_invalid(&[])` checks that at least one field failed. `assert_valid(&[])` checks that there are no validation errors. These assertions check JSON errors and session errors; `assert_session_has_errors(&["name"])` specifically checks the session. Field names are literal dotted paths.
 
-Built-in database rules, wildcard path expansion, array key allowlists, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.
+Built-in database rules, wildcard path expansion, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.

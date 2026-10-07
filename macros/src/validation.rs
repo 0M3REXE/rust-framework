@@ -266,6 +266,16 @@ impl syn::parse::Parse for Entry {
                             quote!(::laravel::validation::Rule::decimal_between(#min, #max))
                         }
                     }
+                    Arguments::Values => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let values = content.parse_terminated(|input| input.parse::<Expr>(), Token![,])?;
+                        if values.is_empty() {
+                            return Err(content.error("expected at least one value"));
+                        }
+                        let values: Vec<_> = values.iter().collect();
+                        quote!(::laravel::validation::Rule::#variant(vec![#((#values).into()),*]))
+                    }
                     Arguments::References | Arguments::Choices | Arguments::Reference => {
                         let content;
                         syn::parenthesized!(content in input);
@@ -384,6 +394,7 @@ enum Arguments {
     Reference,
     References,
     Choices,
+    Values,
     Schemes,
     Number,
     Bounds,
@@ -414,6 +425,11 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "max_length" => ("MaxLength", Count, false),
         "min_items" => ("MinItems", Count, false),
         "max_items" => ("MaxItems", Count, false),
+        "list" => ("List", Bare, false),
+        "allowed_keys" => ("AllowedKeys", Choices, false),
+        "required_keys" => ("RequiredKeys", Choices, false),
+        "contains" => ("Contains", Values, false),
+        "doesnt_contain" => ("DoesntContain", Values, false),
         "distinct" => ("Distinct", Bare, false),
         "confirmed" => ("Confirmed", Bare, false),
         "required_if" => ("RequiredIf", Conditional, true),
@@ -775,6 +791,79 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(result.contains("Rule :: custom (ascii :: Identifier)"));
+    }
+
+    #[test]
+    fn collection_shape_rules_use_literal_keys_and_validate_declarations() {
+        let result = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(list, each(required))]
+                tags: Vec<String>,
+                #[validate(
+                    allowed_keys("theme", "a.b", "*", "", "x,y"),
+                    required_keys("theme"),
+                    messages(allowed_keys = "Unexpected :unexpected.", required_keys = "Missing keys.")
+                )]
+                preferences: std::collections::BTreeMap<String, String>,
+                #[validate(each(list, required_keys("0")))]
+                groups: Vec<Vec<String>>,
+                #[validate(list::Custom)]
+                name: String,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        for expected in [
+            "Rule :: List",
+            "Rule :: AllowedKeys",
+            "Rule :: RequiredKeys",
+            "list :: Custom",
+        ] {
+            assert!(result.contains(expected));
+        }
+        for attribute in [
+            quote!(#[validate(list())]),
+            quote!(#[validate(list = true)]),
+            quote!(#[validate(allowed_keys())]),
+            quote!(#[validate(required_keys())]),
+            quote!(#[validate(allowed_keys(0))]),
+            quote!(#[validate(required_keys = "theme")]),
+            quote!(#[validate(each(required_keys()))]),
+            quote!(#[validate(list, list)]),
+        ] {
+            assert!(expand(syn::parse2(quote!(struct Input { #attribute value: Vec<String> })).unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn collection_membership_accepts_typed_values_and_rejects_empty_declarations() {
+        let result = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(contains("editor", "reviewer"), doesnt_contain("admin"))]
+                roles: Vec<String>,
+                #[validate(contains(1, -2, 1.0, true, serde_json::Value::Null,))]
+                values: Vec<serde_json::Value>,
+                #[validate(each(contains("a"), messages(contains = "Missing a.")))]
+                groups: Vec<serde_json::Value>,
+                #[validate(contains::Custom)]
+                name: String,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        assert!(result.contains("Rule :: Contains"));
+        assert!(result.contains("Rule :: DoesntContain"));
+        assert!(result.contains("Rule :: custom (contains :: Custom)"));
+        for attribute in [
+            quote!(#[validate(contains())]),
+            quote!(#[validate(doesnt_contain())]),
+            quote!(#[validate(contains)]),
+            quote!(#[validate(doesnt_contain = "admin")]),
+            quote!(#[validate(each(contains()))]),
+            quote!(#[validate(contains("a"), contains("b"))]),
+        ] {
+            assert!(expand(syn::parse2(quote!(struct Input { #attribute value: Vec<String> })).unwrap()).is_err());
+        }
     }
 
     #[test]
