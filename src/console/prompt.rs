@@ -67,12 +67,58 @@ impl<F: Fn(&str) -> Vec<String> + Send + Sync + 'static> Suggest for F {
     }
 }
 
+/// A menu option with a stored string value, display label and optional hint.
+///
+/// Plain strings passed to `choice` or `multiselect` use the same value and label.
+/// Defaults, validation and scripted answers always use the stored value.
+///
+/// ```no_run
+/// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+/// use laravel::console::Choice;
+/// let environment = console.choice("Environment?", [
+///     Choice::new("production", "Production").hint("Live customer traffic"),
+///     Choice::new("staging", "Staging").hint("Testing environment"),
+/// ]).default("staging").await?;
+/// # Ok(()) }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Choice {
+    value: String,
+    label: String,
+    hint: String,
+}
+
+impl Choice {
+    /// Create an option whose returned value differs from its visible label.
+    pub fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            hint: String::new(),
+        }
+    }
+
+    /// Show additional information alongside this option.
+    #[must_use = "use the returned builder"]
+    pub fn hint(mut self, hint: impl Into<String>) -> Self {
+        self.hint = hint.into();
+        self
+    }
+}
+
+impl<S: AsRef<str>> From<S> for Choice {
+    fn from(value: S) -> Self {
+        Self::new(value.as_ref(), value.as_ref())
+    }
+}
+
 type Validator = Arc<dyn Fn(&Answer) -> Result<(), String> + Send + Sync>;
 
 #[derive(Default)]
 struct Options {
     required: bool,
     searchable: bool,
+    multiline: bool,
     placeholder: Option<String>,
     suggestions: Option<Arc<dyn Suggest>>,
     validator: Option<Validator>,
@@ -82,8 +128,8 @@ struct Options {
 ///
 /// Prompts use stderr and a blocking worker. Without a terminal, or with
 /// `--no-interaction`, an explicit default is required. Tests can supply scripted
-/// answers. Ctrl+C cancels; Escape dismisses visible autocomplete suggestions
-/// or cancels the prompt. Propagating [`PromptError::Cancelled`] from a command
+/// answers. Ctrl+C cancels; Escape dismisses visible autocomplete suggestions,
+/// previews multiline editing, or cancels the prompt. Propagating [`PromptError::Cancelled`] from a command
 /// exits with `130`. Default answers and scripted answers are validated.
 #[must_use = "a prompt does nothing unless awaited"]
 pub struct Prompt<'a, T> {
@@ -110,8 +156,8 @@ pub(super) enum Question {
     Text,
     Password,
     Confirmation,
-    Choice(Vec<String>),
-    Multiselect(Vec<String>),
+    Choice(Vec<Choice>),
+    Multiselect(Vec<Choice>),
 }
 
 pub(crate) enum Answer {
@@ -255,6 +301,21 @@ impl Prompt<'_, String> {
         self
     }
 
+    /// Enable multiline editing for `ask`. Enter inserts a newline; Escape
+    /// opens a preview, then Enter submits. Typing resumes editing.
+    /// Returns a configuration error for passwords or choice menus.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let description = console.ask("Description?").multiline().required(true).await?;
+    /// # Ok(()) }
+    /// ```
+    #[must_use = "use the returned builder"]
+    pub fn multiline(mut self) -> Self {
+        self.options.multiline = true;
+        self
+    }
+
     /// Display a text input hint. The hint is not a default answer.
     /// Only supported by `ask`.
     ///
@@ -299,7 +360,7 @@ impl Prompt<'_, bool> {
 }
 
 impl Prompt<'_, Vec<String>> {
-    pub(super) fn multiple(console: &mut Console, question: String, choices: Vec<String>) -> Prompt<'_, Vec<String>> {
+    pub(super) fn multiple(console: &mut Console, question: String, choices: Vec<Choice>) -> Prompt<'_, Vec<String>> {
         Prompt::new(
             console,
             question,
@@ -399,8 +460,8 @@ impl Question {
             (Self::Multiselect(choices), Answer::Multiple(values)) => Answer::Multiple(
                 choices
                     .iter()
-                    .filter(|choice| values.contains(choice))
-                    .cloned()
+                    .filter(|choice| values.contains(&choice.value))
+                    .map(|choice| choice.value.clone())
                     .collect(),
             ),
             (_, answer) => answer,
@@ -431,6 +492,18 @@ impl Question {
                 "placeholder and autocomplete are only available for text input".to_owned(),
             ));
         }
+        if options.multiline && !matches!(self, Self::Text) {
+            return Err(PromptError::InvalidConfiguration(
+                question.to_owned(),
+                "multiline is only available for text input".to_owned(),
+            ));
+        }
+        if options.multiline && options.suggestions.is_some() {
+            return Err(PromptError::InvalidConfiguration(
+                question.to_owned(),
+                "multiline input cannot use autocomplete".to_owned(),
+            ));
+        }
         Ok(())
     }
 
@@ -443,7 +516,7 @@ impl Question {
         if choices.is_empty() {
             return Err(invalid("provide at least one option".to_owned()));
         }
-        if choices.iter().collect::<HashSet<_>>().len() != choices.len() {
+        if choices.iter().map(|choice| &choice.value).collect::<HashSet<_>>().len() != choices.len() {
             return Err(invalid("provide unique option values".to_owned()));
         }
         let values: &[String] = match answer {
@@ -452,7 +525,7 @@ impl Question {
             _ => return Ok(()),
         };
         for (index, value) in values.iter().enumerate() {
-            if !choices.contains(value) {
+            if !choices.iter().any(|choice| &choice.value == value) {
                 return Err(invalid(format!("{value:?} is not an option")));
             }
             if values[..index].contains(value) {
@@ -533,6 +606,9 @@ fn interact(
                         })
                 } else {
                     let mut prompt = cliclack::input(question).required(false).validate(validate);
+                    if options.multiline {
+                        prompt = prompt.multiline();
+                    }
                     if let Some(Answer::Text(default)) = &default {
                         prompt = prompt.default_input(default);
                     }
@@ -559,7 +635,7 @@ fn interact(
                     prompt = prompt.filter_mode();
                 }
                 for choice in choices {
-                    prompt = prompt.item(choice.clone(), choice, "");
+                    prompt = prompt.item(choice.value.clone(), &choice.label, &choice.hint);
                 }
                 if let Some(Answer::Text(default)) = &default {
                     prompt = prompt.initial_value(default.clone());
@@ -574,7 +650,7 @@ fn interact(
                     prompt = prompt.filter_mode();
                 }
                 for choice in choices {
-                    prompt = prompt.item(choice.clone(), choice, "");
+                    prompt = prompt.item(choice.value.clone(), &choice.label, &choice.hint);
                 }
                 if let Some(Answer::Multiple(default)) = &default {
                     prompt = prompt.initial_values(default.clone());

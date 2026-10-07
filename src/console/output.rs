@@ -2,17 +2,20 @@ use std::io::{self, IsTerminal, Write};
 
 use comfy_table::{ContentArrangement, Table, presets::UTF8_FULL_CONDENSED};
 
-use super::prompt::{Interaction, Prompt, Question};
+use super::Verbosity;
+use super::prompt::{Choice, Interaction, Prompt, Question};
 
 /// A command's output and interactive input.
 ///
-/// Informational output uses stdout; warnings, errors and prompts use stderr.
+/// Plain and informational lines use stdout; diagnostics, success and step messages,
+/// prompts and progress use stderr.
 /// Styling is disabled for redirected streams, `NO_COLOR`, and in-process tests.
 #[derive(Debug)]
 pub struct Console {
     output: Output,
     pub(super) interaction: Interaction,
     pub(super) no_interaction: bool,
+    verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
 }
@@ -50,6 +53,7 @@ impl Console {
             output: Output::Terminal,
             interaction: Interaction::Terminal,
             no_interaction: false,
+            verbosity: Verbosity::Normal,
             questions: Vec::new(),
             signals: super::signals::ScriptedSignals::default(),
         }
@@ -63,6 +67,7 @@ impl Console {
             },
             interaction: Interaction::Disabled,
             no_interaction: false,
+            verbosity: Verbosity::Normal,
             questions: Vec::new(),
             signals: super::signals::ScriptedSignals::default(),
         }
@@ -70,6 +75,76 @@ impl Console {
 
     pub(crate) fn disable_interaction(&mut self) {
         self.no_interaction = true;
+    }
+
+    pub(super) fn set_verbosity(&mut self, verbosity: Verbosity) {
+        self.verbosity = verbosity;
+    }
+
+    /// The exact output level selected by the global quiet and verbose flags.
+    ///
+    /// ```no_run
+    /// # fn example(console: &laravel::console::Console) {
+    /// use laravel::console::Verbosity;
+    /// if console.verbosity() == Verbosity::VeryVerbose {
+    ///     // This branch runs at -vv, but not at -vvv.
+    /// }
+    /// # }
+    /// ```
+    pub fn verbosity(&self) -> Verbosity {
+        self.verbosity
+    }
+
+    /// Whether ordinary output and progress are suppressed (`-q` or `--quiet`).
+    pub fn is_quiet(&self) -> bool {
+        self.verbosity == Verbosity::Quiet
+    }
+
+    /// Whether verbose details are enabled (`-v`, `-vv` or `-vvv`).
+    pub fn is_verbose(&self) -> bool {
+        self.verbosity >= Verbosity::Verbose
+    }
+
+    /// Whether very verbose details are enabled (`-vv` or `-vvv`).
+    pub fn is_very_verbose(&self) -> bool {
+        self.verbosity >= Verbosity::VeryVerbose
+    }
+
+    /// Whether debugging details are enabled (`-vvv` or higher).
+    pub fn is_debug(&self) -> bool {
+        self.verbosity >= Verbosity::Debug
+    }
+
+    /// Write a plain diagnostic line to stderr at verbose verbosity or higher.
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
+    /// console.verbose("Reading configuration...")?;
+    /// console.very_verbose("Checking each configuration entry...")?;
+    /// console.debug("Configuration loaded from .env")?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when enabled output cannot be written.
+    pub fn verbose(&mut self, message: impl AsRef<str>) -> io::Result<()> {
+        self.write_at(message.as_ref(), true, Verbosity::Verbose)
+    }
+
+    /// Write a plain diagnostic line to stderr at very verbose verbosity or higher.
+    ///
+    /// # Errors
+    /// Fails when enabled output cannot be written.
+    pub fn very_verbose(&mut self, message: impl AsRef<str>) -> io::Result<()> {
+        self.write_at(message.as_ref(), true, Verbosity::VeryVerbose)
+    }
+
+    /// Write a plain diagnostic line to stderr at debug verbosity.
+    ///
+    /// # Errors
+    /// Fails when enabled output cannot be written.
+    pub fn debug(&mut self, message: impl AsRef<str>) -> io::Result<()> {
+        self.write_at(message.as_ref(), true, Verbosity::Debug)
     }
 
     pub(crate) fn into_output(self) -> (String, String) {
@@ -90,12 +165,68 @@ impl Console {
         self.write(message.as_ref(), false)
     }
 
+    /// Write a blank line to stdout.
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
+    /// console.info("Import complete.")?;
+    /// console.new_line()?;
+    /// console.line("Next steps...")?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the output cannot be written.
+    pub fn new_line(&mut self) -> io::Result<()> {
+        self.line("")
+    }
+
     /// Write a green informational line to stdout.
     ///
     /// # Errors
     /// Fails when the output cannot be written.
     pub fn info(&mut self, message: impl AsRef<str>) -> io::Result<()> {
         self.styled(message.as_ref(), &console::Style::new().green(), false)
+    }
+
+    /// Display a successful operation on stderr, using Cliclack's success marker.
+    /// Captured, redirected and color-disabled output is a plain line.
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
+    /// console.success("Application installed.")?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the message cannot be written.
+    pub fn success(&mut self, message: impl AsRef<str>) -> io::Result<()> {
+        self.message(message.as_ref(), |message| cliclack::log::success(message))
+    }
+
+    /// Display a step in a process on stderr, using Cliclack's step marker.
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
+    /// console.step("Installing dependencies...")?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    /// Fails when the message cannot be written.
+    pub fn step(&mut self, message: impl AsRef<str>) -> io::Result<()> {
+        self.message(message.as_ref(), |message| cliclack::log::step(message))
+    }
+
+    fn message(&mut self, message: &str, styled: fn(&str) -> io::Result<()>) -> io::Result<()> {
+        if self.is_quiet() {
+            return Ok(());
+        }
+        if !self.is_captured() && io::stderr().is_terminal() && color_allowed() {
+            styled(message)
+        } else {
+            self.write(message, true)
+        }
     }
 
     /// Write a yellow warning to stderr.
@@ -111,7 +242,11 @@ impl Console {
     /// # Errors
     /// Fails when the output cannot be written.
     pub fn error(&mut self, message: impl AsRef<str>) -> io::Result<()> {
-        self.styled(message.as_ref(), &console::Style::new().red(), true)
+        let styled = console::Style::new()
+            .red()
+            .apply_to(message.as_ref())
+            .force_styling(!self.is_captured() && io::stderr().is_terminal() && color_allowed());
+        self.write_at(&styled.to_string(), true, Verbosity::Quiet)
     }
 
     fn styled(&mut self, message: &str, style: &console::Style, stderr: bool) -> io::Result<()> {
@@ -127,6 +262,13 @@ impl Console {
     }
 
     pub(super) fn write(&mut self, message: &str, error: bool) -> io::Result<()> {
+        self.write_at(message, error, Verbosity::Normal)
+    }
+
+    fn write_at(&mut self, message: &str, error: bool, minimum: Verbosity) -> io::Result<()> {
+        if self.verbosity < minimum {
+            return Ok(());
+        }
         match &mut self.output {
             Output::Terminal if error => writeln!(io::stderr().lock(), "{message}"),
             Output::Terminal => writeln!(io::stdout().lock(), "{message}"),
@@ -213,6 +355,9 @@ impl Console {
     /// # Errors
     /// Fails when the note cannot be written.
     pub fn note(&mut self, title: impl AsRef<str>, message: impl AsRef<str>) -> io::Result<()> {
+        if self.is_quiet() {
+            return Ok(());
+        }
         if !self.is_captured() && io::stderr().is_terminal() && color_allowed() {
             cliclack::note(title.as_ref(), message.as_ref())
         } else {
@@ -235,7 +380,8 @@ impl Console {
 
     /// Choose one of the provided values using an arrow-key menu.
     ///
-    /// The result and optional default are the value, rather than its index.
+    /// The result and optional default are the string value, rather than its index
+    /// or label. Pass [`Choice`] options to supply separate labels and hints.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -245,9 +391,9 @@ impl Console {
     pub fn choice<I, S>(&mut self, question: impl Into<String>, choices: I) -> Prompt<'_, String>
     where
         I: IntoIterator<Item = S>,
-        S: AsRef<str>,
+        S: Into<Choice>,
     {
-        let choices = choices.into_iter().map(|choice| choice.as_ref().to_owned()).collect();
+        let choices = choices.into_iter().map(Into::into).collect();
         Prompt::text(self, question.into(), Question::Choice(choices))
     }
 
@@ -264,9 +410,9 @@ impl Console {
     pub fn multiselect<I, S>(&mut self, question: impl Into<String>, choices: I) -> Prompt<'_, Vec<String>>
     where
         I: IntoIterator<Item = S>,
-        S: AsRef<str>,
+        S: Into<Choice>,
     {
-        let choices = choices.into_iter().map(|choice| choice.as_ref().to_owned()).collect();
+        let choices = choices.into_iter().map(Into::into).collect();
         Prompt::multiple(self, question.into(), choices)
     }
 }

@@ -398,6 +398,16 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
         .assert_output_contains("POST")
         .assert_output_contains("/api/posts")
         .assert_output_contains("⇂");
+    for command in [
+        "-vv route:list --path=posts",
+        "route:list --verbose --path=posts",
+        "route:list -vvv --path=posts",
+    ] {
+        app.command(command)
+            .await
+            .assert_successful()
+            .assert_output_contains("⇂");
+    }
     app.command("route:list --path=missing")
         .await
         .assert_successful()

@@ -66,7 +66,7 @@ impl Application {
                         Ok(mut arguments) => {
                             let input = arguments
                                 .iter()
-                                .position(|argument| argument != "-n" && argument != "--no-interaction");
+                                .position(|argument| !crate::console::is_global_option(argument));
                             if input.is_none()
                                 || input.is_some_and(|index| {
                                     arguments[index].to_str().is_some_and(|argument| {

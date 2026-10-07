@@ -63,9 +63,6 @@ struct RouteList {
     /// Only include URIs containing this text.
     #[arg(long)]
     path: Option<String>,
-    /// Show each route's middleware.
-    #[arg(short = 'v', long)]
-    verbose: bool,
 }
 
 #[crate::console::command]
@@ -241,9 +238,10 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         return Ok(());
     }
 
+    let verbose = console.is_verbose();
     let rows = routes.iter().map(|route| {
         let mut handler = route.handler.clone();
-        if options.verbose {
+        if verbose {
             for middleware in &route.middleware {
                 handler.push_str("\n⇂ ");
                 handler.push_str(middleware);
