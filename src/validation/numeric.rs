@@ -1,12 +1,14 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::fmt;
 
+use num_bigint::BigUint;
 use serde_json::Value;
 
 use super::messages::Message;
 use super::{Field, Rule};
 
-/// A numeric validation bound, constructed from Rust integer or float values.
+/// A numeric validation bound or divisor, constructed from Rust integer or float values.
 ///
 /// Integer precision is preserved. Floating-point bounds use their decimal
 /// display representation. Nonfinite bounds fail validation without panicking.
@@ -108,9 +110,67 @@ impl Decimal {
         };
         if self.negative { absolute.reverse() } else { absolute }
     }
+
+    fn multiple_of(&self, divisor: &Self) -> bool {
+        if divisor.digits.is_empty() {
+            return false;
+        }
+        if self.digits.is_empty() {
+            return true;
+        }
+        let exponent =
+            (self.magnitude - self.digits.len() as i128) - (divisor.magnitude - divisor.digits.len() as i128);
+        // Canonical coefficients have no trailing zeroes, so a negative scale cannot divide evenly.
+        if exponent < 0 {
+            return false;
+        }
+        let (Some(numerator), Some(denominator)) = (
+            BigUint::parse_bytes(self.digits.as_bytes(), 10),
+            BigUint::parse_bytes(divisor.digits.as_bytes(), 10),
+        ) else {
+            return false;
+        };
+        // Modular exponentiation avoids allocating padding for large scientific exponents.
+        let factor = BigUint::from(10u8).modpow(&BigUint::from(exponent as u128), &denominator);
+        (numerator % &denominator * factor % denominator) == BigUint::default()
+    }
 }
 
 impl Rule {
+    pub(super) fn decimal_failure(&self, field: &Field<'_>, min: usize, max: Option<usize>) -> Option<Message> {
+        let text = match field.value {
+            Some(Value::String(text)) => Some(Cow::Borrowed(text.as_str())),
+            Some(Value::Number(number)) => Some(Cow::Owned(number.to_string())),
+            _ => None,
+        };
+        let valid = text.is_some_and(|text| {
+            if Decimal::parse(&text).is_none() {
+                return false;
+            }
+            let unsigned = text.strip_prefix(['+', '-']).unwrap_or(&text);
+            let (integer, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+            integer
+                .bytes()
+                .chain(fraction.bytes())
+                .all(|byte| byte.is_ascii_digit())
+                && (min..=max.unwrap_or(min)).contains(&fraction.len())
+        });
+        (!valid).then(|| {
+            let places = match max {
+                None => min.to_string(),
+                Some(max) => format!("{min}-{max}"),
+            };
+            Message::new("decimal").with("decimal", places)
+        })
+    }
+
+    pub(super) fn multiple_failure(&self, field: &Field<'_>, divisor: &Number) -> Option<Message> {
+        let valid = Decimal::from_value(field.value)
+            .zip(divisor.decimal.as_ref())
+            .is_some_and(|(value, divisor)| value.multiple_of(divisor));
+        (!valid).then(|| Message::new("multiple_of").with("value", divisor.to_string()))
+    }
+
     pub(super) fn numeric_failure(&self, field: &Field<'_>) -> Option<Message> {
         let Some(value) = Decimal::from_value(field.value) else {
             return Some(Message::new("numeric"));

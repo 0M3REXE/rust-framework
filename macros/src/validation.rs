@@ -220,6 +220,24 @@ impl syn::parse::Parse for Entry {
                         }
                         quote!(::laravel::validation::Rule::#variant(#min, #max))
                     }
+                    Arguments::Places => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let counts = content.parse_terminated(|input| input.parse::<LitInt>(), Token![,])?;
+                        if !(1..=2).contains(&counts.len()) {
+                            return Err(content.error("expected one decimal count or two inclusive bounds"));
+                        }
+                        let min: usize = counts[0].base10_parse()?;
+                        if counts.len() == 1 {
+                            quote!(::laravel::validation::Rule::decimal(#min))
+                        } else {
+                            let max: usize = counts[1].base10_parse()?;
+                            if min > max {
+                                return Err(content.error("expected inclusive decimal bounds with min <= max"));
+                            }
+                            quote!(::laravel::validation::Rule::decimal_between(#min, #max))
+                        }
+                    }
                     Arguments::References | Arguments::Choices | Arguments::Reference => {
                         let content;
                         syn::parenthesized!(content in input);
@@ -339,6 +357,7 @@ enum Arguments {
     Schemes,
     Number,
     Bounds,
+    Places,
 }
 
 fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
@@ -350,6 +369,8 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "min_value" => ("MinValue", Number, false),
         "max_value" => ("MaxValue", Number, false),
         "between" => ("Between", Bounds, false),
+        "decimal" => ("Decimal", Places, false),
+        "multiple_of" => ("MultipleOf", Number, false),
         "gt" => ("Gt", Reference, false),
         "gte" => ("Gte", Reference, false),
         "lt" => ("Lt", Reference, false),
@@ -766,6 +787,36 @@ mod tests {
             quote!(
                 struct Input {
                     #[validate(datetime("rfc3339"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(decimal())]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(decimal(4, 2))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(decimal(1, 2, 3))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(decimal(-1))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(multiple_of = "0.01")]
                     value: String,
                 }
             ),

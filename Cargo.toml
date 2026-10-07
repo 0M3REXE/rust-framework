@@ -55,6 +55,7 @@ mime_guess = "2"
 multer = "3"
 minijinja = { version = "2", optional = true, features = ["loader", "json", "urlencode", "loop_controls", "preserve_order"] }
 laravel-omega-macros = { path = "macros", version = "0.1.0" }
+num-bigint = "0.5"
 percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }

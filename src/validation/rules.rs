@@ -41,6 +41,18 @@ pub enum Rule {
         /// The upper numeric bound.
         max: Number,
     },
+    /// Require exactly this many written decimal places in a numeric value.
+    ///
+    /// Prefer [`Rule::decimal`] to construct this rule.
+    Decimal(usize),
+    /// Require a number of written decimal places in this inclusive range.
+    ///
+    /// Prefer [`Rule::decimal_between`] to construct this rule.
+    DecimalBetween(usize, usize),
+    /// Require an exact multiple of this number. Zero and nonfinite divisors fail validation.
+    ///
+    /// Prefer [`Rule::multiple_of`] to construct this rule.
+    MultipleOf(Number),
     /// Require a number greater than another field, relative to the current object.
     Gt(String),
     /// Require a number greater than or equal to another field, relative to the current object.
@@ -468,6 +480,49 @@ impl Rule {
         }
     }
 
+    /// Require exactly this many written decimal places in a numeric value.
+    ///
+    /// Numeric strings retain trailing zeroes. Scientific notation is rejected;
+    /// JSON numbers use their decoded representation. The rule does not change the input.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules, Validate};
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Product {
+    ///     #[validate(required, decimal(2))]
+    ///     price: String,
+    /// }
+    /// let rules = Rules::new().field("price", [Rule::decimal(2)]);
+    /// ```
+    pub fn decimal(places: usize) -> Self {
+        Self::Decimal(places)
+    }
+
+    /// Require an inclusive range of written decimal places. Reversed ranges fail validation.
+    ///
+    /// Input handling follows [`Rule::decimal`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("measurement", [Rule::decimal_between(2, 4)]);
+    /// ```
+    pub fn decimal_between(min: usize, max: usize) -> Self {
+        Self::DecimalBetween(min, max)
+    }
+
+    /// Require an exact numeric multiple of this divisor, using decimal digits without floating-point division.
+    ///
+    /// Negative divisors are supported. Zero and nonfinite divisors fail without panicking;
+    /// zero input is a multiple of every finite nonzero divisor.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("price", [Rule::multiple_of(0.01)]);
+    /// ```
+    pub fn multiple_of(divisor: impl Into<Number>) -> Self {
+        Self::MultipleOf(divisor.into())
+    }
+
     /// Require a number greater than another submitted field.
     ///
     /// References are relative to the current object. Missing, null or nonnumeric
@@ -663,6 +718,9 @@ impl ValidationRule for Rule {
             | Self::Gte(_)
             | Self::Lt(_)
             | Self::Lte(_) => self.numeric_failure(field),
+            Self::Decimal(places) => self.decimal_failure(field, *places, None),
+            Self::DecimalBetween(min, max) => self.decimal_failure(field, *min, Some(*max)),
+            Self::MultipleOf(divisor) => self.multiple_failure(field, divisor),
             Self::Date
             | Self::DateTime
             | Self::After(_)

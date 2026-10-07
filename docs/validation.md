@@ -182,7 +182,7 @@ These rules measure numbers rather than string length or collection size. They a
 
 Comparisons preserve the submitted decimal digits, including large integers and fractional numeric strings, without converting them to floating point. A JSON floating-point number has already been parsed by the JSON decoder; its available decimal representation is used. Comparisons use original input, so a numeric string is checked before decoding it into a Rust float. Floating-point bounds use Rust's decimal display representation. Scientific exponents must fit `i64`.
 
-The Rust field type still controls decoding. A quantity declared as `u32` rejects negative or fractional input even when it falls within the declared bounds. Use a string field when the application needs to retain decimal text exactly. These rules do not provide decimal-place checks or decimal arithmetic.
+The Rust field type still controls decoding. A quantity declared as `u32` rejects negative or fractional input even when it falls within the declared bounds. Use a string field when the application needs to retain decimal text exactly. For decimal-place checks and numeric increments, use the [decimal and multiple rules](#decimal-places-and-multiples).
 
 ```rust
 use laravel::validation::Validate;
@@ -202,6 +202,40 @@ struct Order {
 Attributes accept integer and finite float literals, including negatives. Unsuffixed integer bounds preserve values up to `u128::MAX` or down to `i128::MIN`; explicit Rust numeric suffixes also work. Manual builders accept Rust numeric primitives through `validation::Number`, or use `Rule::MinValue(1.into())` and `Rule::MaxValue(100.into())`. Reversed intervals and nonfinite manual bounds fail validation without panicking.
 
 These rules support labels, `each(...)`, `bail` and custom message keys `min_value`, `max_value` and `between`. Non-numeric values use `numeric`. Messages follow Laravel Classic's numeric branches. Unlike Classic's overloaded `min`, `max` and `between`, no separate `numeric` rule is needed to select numeric measurement.
+
+<a name="decimal-places-and-multiples"></a>
+### Decimal Places and Multiples
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `decimal(2)` | `Rule::decimal(2)` | A numeric value with exactly two written decimal places |
+| `decimal(2, 4)` | `Rule::decimal_between(2, 4)` | A numeric value with between two and four written decimal places, inclusively |
+| `multiple_of = 0.01` | `Rule::multiple_of(0.01)` | An exact numeric multiple of the configured divisor |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct NewProduct {
+    #[validate(required, decimal(2))]
+    price: String,
+    #[validate(required, multiple_of = 12)]
+    quantity: u32,
+    #[validate(decimal(2, 4))]
+    measurement: Option<String>,
+}
+```
+
+`decimal(2)` checks the written digits after the decimal point. Strings such as `"12.00"` and `"12.50"` pass; `"12"`, `"12.5"` and `"12.500"` fail. Plain numeric text may have a sign, leading zeroes or an omitted integer part, such as `"-.50"`. Digits are ASCII. Scientific notation fails this rule. `decimal(0)` allows integers and a trailing decimal point such as `"12."`. Add a numeric bound such as `min_value = 0` when negative values should fail too.
+
+Rules check normalized input before decoding into the struct. A `String` price preserves its decimal text in the handler. HTML forms submit strings, and JSON clients can preserve the spelling with `{"price":"12.00"}`. JSON numeric values have already been parsed into numbers: `12.00` becomes `12.0` here, with one decimal place, so it fails `decimal(2)`. JSON numbers use the decoder's available representation; they do not retain the client's trailing zeroes. The same form string can pass its rule and then decode into an `f64` field, but that handler receives a numeric value rather than the original spelling.
+
+`multiple_of` checks the numeric value using exact decimal arithmetic. For amounts expressible in cents, `multiple_of = 0.01` accepts `"12"`, `"12.5"`, `"12.50"` and `"12.500"`, while rejecting `"12.345"`. It supports signed values and scientific notation, following the finite numeric input domain of the bounds rules. Cases such as `0.9` with divisor `0.3` and large integer strings are checked without floating-point division. Floating-point divisor literals use their Rust decimal display representation; unsuffixed integer literals preserve `i128`/`u128` precision.
+
+Negative divisors are allowed. Zero input is a multiple of every finite nonzero divisor; zero or nonfinite divisors fail validation without panicking. The derive rejects reversed decimal ranges and malformed arguments at compile time. Reversed ranges in manual builders fail validation. Neither rule rewrites input, and the Rust type still controls decoding.
+
+Both rules support labels, `each(...)`, `bail`, custom messages and nullable input. Missing values and blank strings skip ordinary rules; add `required` when they must fail. Their message keys remain `decimal` and `multiple_of`, including for nonnumeric submitted values. Default messages follow Laravel Classic: “The price field must have 2 decimal places.” and “The quantity field must be a multiple of 12.” `:decimal` is the exact count or range such as `2-4`; `:value` is the divisor. Use `messages(decimal = "The :attribute needs :decimal decimal places.")` or declare the same override inside `each(...)`.
 
 ### Comparing Numeric Fields
 
