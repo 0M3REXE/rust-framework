@@ -82,17 +82,28 @@ Keep commands focused on coordinating input, services and output. Put reusable a
 
 ### Output and Exit Status
 
-Write ordinary output with `console.line` or `console.info`, and diagnostics with `console.warn` or `console.error`. Each accepts text and returns an I/O result, so use `?` when writing can fail. Informational lines are green, warnings yellow, and errors red on terminals. Redirected streams and captured test output have no added styling. Set `NO_COLOR=1` to disable styling; `console.line` always writes plain text. Use it for JSON and other machine-readable output.
+Use `console.info`, `console.warn` and `console.error` for messages. They use Cliclack's informational, warning and error markers with its sidebar formatting on terminal stderr. Each accepts text and returns an I/O result, so use `?` when writing can fail. Redirected streams and captured test output have no added styling. Set `NO_COLOR=1` to disable styling.
+
+Use `console.line` for stdout results such as JSON and other machine-readable output. Tables also use stdout. Informational messages use stderr, so they do not mix with results when stdout is piped or redirected.
 
 Use `console.step("Installing dependencies...")?` to mark a step and `console.success("Installed.")?` to mark success. Both use Cliclack's message styles on stderr, keeping stdout available for command results. Redirected, captured and color-disabled output uses plain lines.
 
 Use `console.new_line()?` to write a blank line to stdout. Call it again for each additional blank line:
 
 ```rust
-console.info("Import complete.")?;
+console.line("Import complete.")?;
 console.new_line()?;
 console.line("Next steps...")?;
 ```
+
+`line` adds no styling and preserves any escape sequences you supply. For custom colors, add `console = "0.16"` to your application's dependencies and format the text before passing it to `line`:
+
+```rust
+console.line(console::style("Hello!").cyan().bold().to_string())?;
+console.line(format!("Status: {}", console::style("ready").green()))?;
+```
+
+The `console` crate detects stdout color support. Styling you supply is controlled by that crate rather than Omega's message formatting; literal ANSI sequences are also preserved in captured tests.
 
 A handler returning `()` or `Ok(())` succeeds with status `0`. Return `u8` or `laravel::Result<u8>` to choose another status. Returned errors and caught panics produce status `1`, print their message to stderr, and follow the application's [exception reporting](errors.md#reporting-errors) policy. Invalid input to a registered command produces status `2`. Help produces status `0` without invoking `handle`, but still boots the application.
 
@@ -515,12 +526,12 @@ use laravel::testing::MakesConsoleRequests;
 app.command("mail:send 42 --queue=high")
     .await
     .assert_successful()
-    .assert_output_contains("Sent.");
+    .assert_error_output_contains("Sent.");
 ```
 
 Each invocation boots normally, uses a fresh context, and captures stdout and stderr independently. It does not install logging, handle process signals, export `.env` into the process environment or start a subprocess.
 
-The string form supports quoting and escapes without executing a shell or expanding variables. Use `command_args(["mail:send", "42", "--queue=high"])` for exact arguments, including OS strings for non-UTF-8 paths. The result provides `output`, `error_output`, `exit_code`, `assert_exit_code`, `assert_failed` and `assert_error_output_contains`.
+The string form supports quoting and escapes without executing a shell or expanding variables. Use `command_args(["mail:send", "42", "--queue=high"])` for exact arguments, including OS strings for non-UTF-8 paths. The result provides `output`, `error_output`, `exit_code`, `assert_exit_code`, `assert_failed` and `assert_error_output_contains`. Use `output` and `assert_output_contains` for `line` and tables; use `error_output` and `assert_error_output_contains` for `info`, `warn`, `error`, `step` and `success` messages.
 
 Supply prompt answers before awaiting the command:
 
@@ -532,7 +543,7 @@ app.command("mail:send")
     .await
     .assert_successful()
     .assert_asked("Which queue?")
-    .assert_output_contains("Sent.");
+    .assert_error_output_contains("Sent.");
 ```
 
 Expectations match the question text, prompt type and invocation order. Unused expectations, unexpected prompts and answers outside a choice's options fail the test automatically, even if the command catches a prompt error. Without scripted answers, tests use noninteractive defaults. `questions()` returns every requested question in order. Prompt rendering is separate from captured stdout and stderr.

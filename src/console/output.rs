@@ -7,8 +7,8 @@ use super::prompt::{Choice, Interaction, Prompt, Question};
 
 /// A command's output and interactive input.
 ///
-/// Plain and informational lines use stdout; diagnostics, success and step messages,
-/// prompts and progress use stderr.
+/// Plain lines and tables use stdout; informational and diagnostic messages,
+/// success and step messages, prompts and progress use stderr.
 /// Styling is disabled for redirected streams, `NO_COLOR`, and in-process tests.
 #[derive(Debug)]
 pub struct Console {
@@ -157,7 +157,15 @@ impl Console {
         }
     }
 
-    /// Write a plain line to stdout, without styling.
+    /// Write a line to stdout, without adding styling or changing supplied escape sequences.
+    ///
+    /// Applications can format custom colors with the `console` crate:
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
+    /// console.line(console::style("Hello!").cyan().bold().to_string())?;
+    /// # Ok(()) }
+    /// ```
     ///
     /// # Errors
     /// Fails when the output cannot be written.
@@ -181,12 +189,13 @@ impl Console {
         self.line("")
     }
 
-    /// Write a green informational line to stdout.
+    /// Display an informational message on stderr, using Cliclack's info marker.
+    /// Captured, redirected and color-disabled output is a plain line.
     ///
     /// # Errors
     /// Fails when the output cannot be written.
     pub fn info(&mut self, message: impl AsRef<str>) -> io::Result<()> {
-        self.styled(message.as_ref(), &console::Style::new().green(), false)
+        self.message(message.as_ref(), |message| cliclack::log::info(message))
     }
 
     /// Display a successful operation on stderr, using Cliclack's success marker.
@@ -219,46 +228,40 @@ impl Console {
     }
 
     fn message(&mut self, message: &str, styled: fn(&str) -> io::Result<()>) -> io::Result<()> {
-        if self.is_quiet() {
+        self.message_at(message, styled, Verbosity::Normal)
+    }
+
+    fn message_at(&mut self, message: &str, styled: fn(&str) -> io::Result<()>, minimum: Verbosity) -> io::Result<()> {
+        if self.verbosity < minimum {
             return Ok(());
         }
         if !self.is_captured() && io::stderr().is_terminal() && color_allowed() {
             styled(message)
         } else {
-            self.write(message, true)
+            self.write_at(message, true, minimum)
         }
     }
 
-    /// Write a yellow warning to stderr.
+    /// Display a warning on stderr, using Cliclack's warning marker.
+    /// Captured, redirected and color-disabled output is a plain line.
     ///
     /// # Errors
     /// Fails when the output cannot be written.
     pub fn warn(&mut self, message: impl AsRef<str>) -> io::Result<()> {
-        self.styled(message.as_ref(), &console::Style::new().yellow(), true)
+        self.message(message.as_ref(), |message| cliclack::log::warning(message))
     }
 
-    /// Write a red error to stderr.
+    /// Display an error on stderr, using Cliclack's error marker, including in quiet mode.
+    /// Captured, redirected and color-disabled output is a plain line.
     ///
     /// # Errors
     /// Fails when the output cannot be written.
     pub fn error(&mut self, message: impl AsRef<str>) -> io::Result<()> {
-        let styled = console::Style::new()
-            .red()
-            .apply_to(message.as_ref())
-            .force_styling(!self.is_captured() && io::stderr().is_terminal() && color_allowed());
-        self.write_at(&styled.to_string(), true, Verbosity::Quiet)
-    }
-
-    fn styled(&mut self, message: &str, style: &console::Style, stderr: bool) -> io::Result<()> {
-        let terminal = if stderr {
-            io::stderr().is_terminal()
-        } else {
-            io::stdout().is_terminal()
-        };
-        let styled = style
-            .apply_to(message)
-            .force_styling(!self.is_captured() && terminal && color_allowed());
-        self.write(&styled.to_string(), stderr)
+        self.message_at(
+            message.as_ref(),
+            |message| cliclack::log::error(message),
+            Verbosity::Quiet,
+        )
     }
 
     pub(super) fn write(&mut self, message: &str, error: bool) -> io::Result<()> {

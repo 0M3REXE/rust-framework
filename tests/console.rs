@@ -209,7 +209,7 @@ async fn typed_input_and_injected_services_run_after_boot() {
         .command("mail:send 42 --queue=high")
         .await
         .assert_successful()
-        .assert_output_contains("1: user=42 queue=high from=booted@example.com app=Marketing");
+        .assert_error_output_contains("1: user=42 queue=high from=booted@example.com app=Marketing");
 }
 
 #[tokio::test]
@@ -218,11 +218,11 @@ async fn defaults_aliases_and_fresh_contexts_share_the_booted_application() {
     app.command("email:send 1")
         .await
         .assert_successful()
-        .assert_output_contains("1: user=1 queue=default");
+        .assert_error_output_contains("1: user=1 queue=default");
     app.command("mail:send 2")
         .await
         .assert_successful()
-        .assert_output_contains("2: user=2 queue=default");
+        .assert_error_output_contains("2: user=2 queue=default");
     assert!(laravel::context::Context::current().is_none());
 }
 
@@ -539,7 +539,7 @@ async fn provider_commands_see_final_config_and_application_registration_runs_la
         .command("mail:send 42")
         .await
         .assert_successful()
-        .assert_output_contains("from=provider@example.com app=Final configuration");
+        .assert_error_output_contains("from=provider@example.com app=Final configuration");
 
     let app = Application::configure()
         .with_env(Env::default())
@@ -582,11 +582,14 @@ async fn concurrent_commands_share_boot_and_have_separate_contexts() {
     );
     first
         .assert_successful()
-        .assert_output_contains("user=1 queue=default from=booted@example.com");
+        .assert_error_output_contains("user=1 queue=default from=booted@example.com");
     second
         .assert_successful()
-        .assert_output_contains("user=2 queue=default from=booted@example.com");
-    assert_ne!(first.output().split(':').next(), second.output().split(':').next());
+        .assert_error_output_contains("user=2 queue=default from=booted@example.com");
+    assert_ne!(
+        first.error_output().split(':').next(),
+        second.error_output().split(':').next()
+    );
     assert_eq!(builds.load(Ordering::SeqCst), 1);
 }
 
@@ -836,10 +839,10 @@ async fn scripted_prompts_drive_the_real_handler_without_terminal_output() {
         .assert_asked("Queue?")
         .assert_output_contains("Taylor Otwell")
         .assert_output_contains("high")
-        .assert_output_contains("Sent.");
+        .assert_error_output_contains("Sent.");
     assert_eq!(result.questions(), ["Name?", "Queue?", "Send?"]);
     assert!(!result.output().contains('\x1b'));
-    assert!(result.error_output().is_empty());
+    assert_eq!(result.error_output(), "Sent.\n");
 }
 
 #[tokio::test]

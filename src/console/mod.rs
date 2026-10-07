@@ -30,7 +30,7 @@
 //!
 //! laravel::testing::__run(async {
 //!     use laravel::testing::MakesConsoleRequests;
-//!     app.command("greet Taylor").await.assert_successful().assert_output_contains("Hello, Taylor!");
+//!     app.command("greet Taylor").await.assert_successful().assert_error_output_contains("Hello, Taylor!");
 //! });
 //! ```
 

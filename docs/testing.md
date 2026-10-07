@@ -47,7 +47,7 @@ use laravel::testing::MakesConsoleRequests;
 app.command("mail:send 42 --queue=high")
     .await
     .assert_successful()
-    .assert_output_contains("Sent.");
+    .assert_error_output_contains("Sent.");
 ```
 
 See [Testing Commands](console.md#testing-commands) for exact argument vectors, stderr assertions and execution behavior.
