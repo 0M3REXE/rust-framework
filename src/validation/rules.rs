@@ -62,13 +62,27 @@ pub enum Rule {
     /// }
     /// ```
     Date,
-    /// Require a calendar date after another field, relative to the current object.
+    /// Require an RFC 3339 timestamp with seconds and an explicit UTC offset.
+    ///
+    /// Accepts four-digit years and up to nine fractional second digits, within Jiff's timestamp range.
+    /// Leap seconds are rejected. Serde can decode the text into a Jiff timestamp.
+    ///
+    /// ```
+    /// use laravel::validation::Validate;
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Appointment {
+    ///     #[validate(required, datetime)]
+    ///     starts_at: laravel::time::Timestamp,
+    /// }
+    /// ```
+    DateTime,
+    /// Require a date or timestamp after another field of the same kind, relative to the current object.
     After(String),
-    /// Require a calendar date on or after another field, relative to the current object.
+    /// Require a date or timestamp on or after another field of the same kind, relative to the current object.
     AfterOrEqual(String),
-    /// Require a calendar date before another field, relative to the current object.
+    /// Require a date or timestamp before another field of the same kind, relative to the current object.
     Before(String),
-    /// Require a calendar date on or before another field, relative to the current object.
+    /// Require a date or timestamp on or before another field of the same kind, relative to the current object.
     BeforeOrEqual(String),
     /// Require at least this many entries in an array or object.
     MinItems(usize),
@@ -503,9 +517,11 @@ impl Rule {
         Self::Lte(field.into())
     }
 
-    /// Require a calendar date after another submitted field.
+    /// Require a date or timestamp after another submitted field of the same kind.
     ///
-    /// Both values must use `YYYY-MM-DD`, with years 0001 through 9999.
+    /// Both values must be calendar dates accepted by [`Rule::Date`] or timestamps
+    /// accepted by [`Rule::DateTime`]. Timestamps compare instants at nanosecond precision.
+    /// Calendar dates and timestamps cannot be mixed.
     /// References are relative to the current object. Missing, null or malformed
     /// references fail the comparison; arguments always name fields, never literal dates.
     ///
@@ -517,7 +533,7 @@ impl Rule {
         Self::After(field.into())
     }
 
-    /// Require a calendar date on or after another submitted field.
+    /// Require a date or timestamp on or after another submitted field of the same kind.
     ///
     /// Parsing and reference resolution follow [`Rule::after`].
     ///
@@ -529,7 +545,7 @@ impl Rule {
         Self::AfterOrEqual(field.into())
     }
 
-    /// Require a calendar date before another submitted field.
+    /// Require a date or timestamp before another submitted field of the same kind.
     ///
     /// Parsing and reference resolution follow [`Rule::after`].
     ///
@@ -541,7 +557,7 @@ impl Rule {
         Self::Before(field.into())
     }
 
-    /// Require a calendar date on or before another submitted field.
+    /// Require a date or timestamp on or before another submitted field of the same kind.
     ///
     /// Parsing and reference resolution follow [`Rule::after`].
     ///
@@ -647,9 +663,12 @@ impl ValidationRule for Rule {
             | Self::Gte(_)
             | Self::Lt(_)
             | Self::Lte(_) => self.numeric_failure(field),
-            Self::Date | Self::After(_) | Self::AfterOrEqual(_) | Self::Before(_) | Self::BeforeOrEqual(_) => {
-                self.date_failure(field)
-            }
+            Self::Date
+            | Self::DateTime
+            | Self::After(_)
+            | Self::AfterOrEqual(_)
+            | Self::Before(_)
+            | Self::BeforeOrEqual(_) => self.date_failure(field),
             Self::MinItems(min) => match collection_len(field.value) {
                 Some(len) => (len < *min).then(|| Message::new("min_items").with("min", min.to_string())),
                 None => Some(Message::new("array")),

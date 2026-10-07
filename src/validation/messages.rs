@@ -84,7 +84,7 @@ fn default(rule: &str) -> &'static str {
         "gte" => "The :attribute field must be greater than or equal to :value.",
         "lt" => "The :attribute field must be less than :value.",
         "lte" => "The :attribute field must be less than or equal to :value.",
-        "date" => "The :attribute field must be a valid date.",
+        "date" | "datetime" => "The :attribute field must be a valid date.",
         "after" => "The :attribute field must be a date after :date.",
         "after_or_equal" => "The :attribute field must be a date after or equal to :date.",
         "before" => "The :attribute field must be a date before :date.",

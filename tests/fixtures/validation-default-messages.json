@@ -15,6 +15,7 @@
     "boolean": "The :attribute field must be true or false.",
     "confirmed": "The :attribute field confirmation does not match.",
     "date": "The :attribute field must be a valid date.",
+    "datetime": "The :attribute field must be a valid date.",
     "declined": "The :attribute field must be declined.",
     "declined_if": "The :attribute field must be declined when :other is :value.",
     "different": "The :attribute field and :other must be different.",

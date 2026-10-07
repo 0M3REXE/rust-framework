@@ -8,8 +8,8 @@ its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
 The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
-There are 11,867 generated cases across eleven behavior fixture files, plus a
-snapshot of all 83 default templates with a Laravel Classic equivalent. The
+There are 12,359 generated cases across twelve behavior fixture files, plus a
+snapshot of all 84 default templates with a Laravel Classic equivalent. The
 catalog matrix covers each new rule on missing, null, blank, boolean, numeric,
 string and collection input, both with and without nullable handling. Conditional
 cases distinguish submitted values from missing references, and compare complete
@@ -31,6 +31,7 @@ numeric text conversion, format boundaries, JSON depth and escaped strings.
 | `ValidationValidatorTest`: numeric branches of min, max and between | `validation-numeric.json` and `tests/validation_numeric.rs`: 1,230 Classic cases with numeric-only measurement; inclusive limits, signed/fractional input, scientific notation, large integer precision, forms, nullable entries and custom messages |
 | `ValidationValidatorTest`: greater-than, less-than and inclusive comparison tests, numeric messages and placeholder replacement | `validation-comparisons.json` and `tests/validation_comparisons.rs`: 4,624 Classic cases comparing complete numeric error maps; missing/null references, nullable fields, signed/fractional/scientific input and large numbers. Application tests cover JSON/forms, typed decoding, defaults, aliases, dotted paths, nested/sparse list scopes, labels, custom messages and bail |
 | `ValidationValidatorTest`: date and date-format tests, strict/weak before and after comparisons, referenced date labels | `validation-dates.json` and `tests/validation_dates.rs`: 1,690 cases comparing complete error maps, with explicit Omega errors for 128 parsing/reference policy differences. Leap years, impossible dates, canonical year limits, equality, nullable input, missing/malformed references, JSON/forms decoding into Jiff, aliases, dotted paths, nested/sparse list scopes, custom messages and bail are covered |
+| `ValidationValidatorTest`: date parsing and time-zone offsets in before/after comparisons; `ValidatesAttributes::getDateTimestamp` whole-second comparison | `validation-datetime.json` and `tests/validation_datetime.rs`: 492 cases with explicit Omega errors for 62 format/reference/precision differences. RFC 3339 shape, offset equivalence, one-nanosecond boundaries, pre-epoch instants, timestamp range limits, mixed-kind rejection, JSON/forms decoding into Timestamp, UTC serialization, aliases, dotted references, nested/sparse list scopes, custom messages and bail are covered. The `datetime` default uses Classic's `date` template |
 | `ValidationExceptionTest`: zero/one/two/three-message summaries; integration `RequestValidationTest`: success/failure | `src/validation/invalid_input.rs` summary tests and existing application validation tests for API, browser, htmx and Inertia responses |
 
 The audit also inspected the fluent string/array and required-if/prohibited-if
@@ -56,7 +57,7 @@ macro tests cover invalid declarations and unsupported serde transformations.
 - Length and collection counts have separate rules. PHP numeric/file branches
   of overloaded `min` and `max` do not apply to them.
 - `gt`, `gte`, `lt` and `lte` compare only numeric submitted values against field references, never string lengths, collection counts or file sizes. Numeric-looking paths always name fields rather than literal bounds. Missing, null and nonnumeric references fail; invalid references use their label in messages instead of falling back to another measurement. Custom messages also have the referenced label in `:other`.
-- `date` requires a real `YYYY-MM-DD` Gregorian calendar date with a positive four-digit year. Before/after rules enforce the same parsing and compare only scoped field references. Relative dates, other formats, timestamps and literal bounds are not supported. Missing, null or malformed references fail instead of being compared with a null timestamp; malformed submitted dates use the `date` message. `:date` and `:other` carry the referenced field's label.
+- `date` requires a real `YYYY-MM-DD` Gregorian calendar date with a positive four-digit year. `datetime` requires RFC 3339 text with seconds and an explicit offset, including year `0000`, within Jiff's timestamp range. Leap seconds, more than nine fractional digits, offset-less times and named zone annotations are rejected. Before/after rules compare scoped field references of the same kind; timestamps compare instants at nanosecond precision rather than Classic's whole-second precision. Relative dates, other formats and literal bounds are not supported. Missing, null, malformed or mixed-kind references fail. Malformed submitted values on comparisons use `date`; the datetime format rule has its own `datetime` message key. `:date` and `:other` carry the referenced field's label.
 - Conditional strings compare exactly; boolean and numeric expectations use
   the request decoder's conversions. Invalid values never use decoder recovery
   placeholders. References are relative to their declaring object.
@@ -73,7 +74,7 @@ This audit does not claim coverage of Classic's entire validator. Multiple
 comparison values for value-comparison conditional rules, custom confirmation names,
 global fail-fast, dynamic `sometimes`, conditional exclusion, array key
 allowlists, associative traversal, database/file rules and the rest of the rule
-catalog (including configurable date formats, timestamp validation, regex, numeric arithmetic and structural
+catalog (including configurable date formats, local or named-zone date-time validation, regex, numeric arithmetic and structural
 collection rules) remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
 keys, validator mutation and translation APIs are not implemented. Named error
@@ -85,7 +86,7 @@ Run each validation PHP generator with the skeleton's Composer dependencies
 installed, then run:
 
 ```sh
-cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog --test validation_addresses --test validation_numeric --test validation_comparisons --test validation_dates
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog --test validation_addresses --test validation_numeric --test validation_comparisons --test validation_dates --test validation_datetime
 ```
 
 The generators retain readable input cases and let Classic supply the expected

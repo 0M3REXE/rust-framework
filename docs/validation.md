@@ -263,11 +263,44 @@ async fn store(Valid(booking): Valid<Booking>) -> String {
 
 An HTML `<input type="date" name="starts_on">` submits a string such as `2024-02-29`. Rules check that submitted text, then Serde uses Jiff's `Deserialize` implementation to build a `Date`. The handler receives a typed date, and serialization produces a calendar date string again. `laravel::time` re-exports Jiff, so this example needs no separate dependency. Use `String` instead when the handler needs the submitted text, or `Option<Date>` for nullable dates.
 
-Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by these rules. Jiff's own parser accepts additional date-time representations; the validation rules enforce the calendar-only input contract. Configurable date formats and timestamp validation are not available yet.
+Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by `date`. Use [`datetime`](#date-times) for timestamps. Configurable date formats are not available yet.
 
-Comparisons apply the same date parsing even without a separate `date` rule. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
+Comparisons accept two calendar dates or two [timestamps](#date-times), even without a separate format rule. Mixing the kinds fails: a calendar date has no time or offset from which to determine an instant. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
 
 Default messages follow Laravel Classic's wording, such as “The departure date field must be a date after or equal to arrival date.” `:date` and `:other` contain the referenced field's friendly label, or its submitted path when no label is declared. Use `messages(after_or_equal = "The :attribute must be on or after :date.")` to customize a comparison. Invalid submitted dates use the `date` key, including on comparison rules. Labels, `bail`, nullable entries and custom messages inside `each(...)` work as with other rules. Identical date errors from multiple rules on one field are reported once.
+
+<a name="date-times"></a>
+### Date-Times
+
+`datetime`, or `Rule::DateTime` in a builder, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Use [`laravel::time::Timestamp`](time.md) to receive a typed instant:
+
+```rust
+use laravel::time::Timestamp;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Appointment {
+    #[validate(required, datetime, label = "start time")]
+    starts_at: Timestamp,
+    #[validate(bail, required, datetime, after_or_equal("starts_at"), label = "end time")]
+    ends_at: Timestamp,
+}
+
+async fn store(Valid(appointment): Valid<Appointment>) -> String {
+    format!("Appointment starts at {}", appointment.starts_at)
+}
+```
+
+Accepted input has the form `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS+05:30`, optionally with one through nine fractional digits after the seconds. For example, `2024-02-29T09:30:00.123456789-05:00` passes. Years use four ASCII digits, including `0000`; the calendar date must be real, hours are `00`–`23`, and minutes and seconds are `00`–`59`. Offsets are `Z` or signed `HH:MM`, with hours below 24 and minutes below 60. Lowercase `t` and `z` are accepted, as is `-00:00`. The resulting instant must fit Jiff's supported timestamp range.
+
+Offset-less local times, spaces in place of `T`, named time-zone annotations, Unix numbers and alternate date formats fail. Leap seconds and fractions longer than nine digits are rejected. An HTML `<input type="datetime-local">` submits no offset, so its value needs an explicit offset before it can satisfy `datetime`. Validation does not choose a time zone for the application.
+
+Rules check normalized submitted text before Serde decodes it. A `Timestamp` serializes in UTC with `Z`, preserving nanosecond precision; a `String` field keeps its submitted offset and text. Use `Option<Timestamp>` for nullable input, or `each(datetime)` for scalar lists. Jiff's own parser accepts a wider range of representations; `datetime` enforces this input contract.
+
+The existing `after`, `after_or_equal`, `before` and `before_or_equal` rules compare timestamps as instants at nanosecond precision. `2024-02-29T09:30:00-05:00` and `2024-02-29T14:30:00Z` are equal, so inclusive comparisons pass and strict comparisons fail. References, aliases, labels and list scopes work as described for calendar dates.
+
+The format message key is `datetime`, with Laravel Classic's date wording: “The start time field must be a valid date.” Customize it with `messages(datetime = "The :attribute needs a timestamp with an offset.")`, including inside `each(...)`. Comparisons retain their existing keys and wording; malformed submitted values on a comparison use `date`. Add `bail` before a format rule and comparison when only the first failure should be shown, as in the example above.
 
 ### Formats
 

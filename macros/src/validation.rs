@@ -355,6 +355,7 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "lt" => ("Lt", Reference, false),
         "lte" => ("Lte", Reference, false),
         "date" => ("Date", Bare, false),
+        "datetime" => ("DateTime", Bare, false),
         "after" => ("After", Reference, false),
         "after_or_equal" => ("AfterOrEqual", Reference, false),
         "before" => ("Before", Reference, false),
@@ -759,6 +760,12 @@ mod tests {
             quote!(
                 struct Input {
                     #[validate(date("Y-m-d"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(datetime("rfc3339"))]
                     value: String,
                 }
             ),
