@@ -140,11 +140,332 @@ The built-in rules are:
 | `prohibited_if("delivery", "pickup")` | `Rule::prohibited_if("delivery", "pickup")` | An empty or absent value when another field matches |
 | `confirmed` | `Rule::Confirmed` | The same submitted value in `<name>_confirmation` |
 
-Rules run in their declared order. A failed `required`, `required_if`, or `required_with` stops the remaining rules and child traversal for that field, while other fields are still checked. Ordinary rules skip missing fields and blank strings, as in Laravel Classic. A present null value is skipped only when the field is nullable.
+### Text and Choices
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `min_length = 3` | `Rule::MinLength(3)` | A string of at least 3 Unicode scalar values |
+| `ascii` | `Rule::Ascii` | ASCII characters, including control characters |
+| `alpha` | `Rule::Alpha` | Unicode letters and combining marks |
+| `alpha_num` | `Rule::AlphaNum` | Unicode letters, marks and numbers |
+| `alpha_dash` | `Rule::AlphaDash` | Letters, marks, numbers, dashes and underscores |
+| `lowercase` | `Rule::Lowercase` | Unchanged by Unicode lowercasing |
+| `uppercase` | `Rule::Uppercase` | Unchanged by Unicode uppercasing |
+| `starts_with("pre", "alt")` | `Rule::starts_with(["pre", "alt"])` | At least one configured prefix |
+| `ends_with(".jpg", ".png")` | `Rule::ends_with([".jpg", ".png"])` | At least one configured suffix |
+| `doesnt_start_with("_")` | `Rule::doesnt_start_with(["_"])` | None of the configured prefixes |
+| `doesnt_end_with(".exe")` | `Rule::doesnt_end_with([".exe"])` | None of the configured suffixes |
+| `one_of("draft", "published")` | `Rule::one_of(["draft", "published"])` | One of the configured choices |
+| `not_one_of("admin", "root")` | `Rule::not_one_of(["admin", "root"])` | None of the configured choices |
+| `same("password")` | `Rule::same("password")` | Strictly equal to the referenced submitted value |
+| `different("username")` | `Rule::different("username")` | Different from the referenced submitted value; a missing reference passes |
+| `digits = 3` | `Rule::Digits(3)` | Exactly 3 ASCII digits |
+| `digits_between(2, 4)` | `Rule::DigitsBetween(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
+| `min_digits = 3` | `Rule::MinDigits(3)` | At least 3 ASCII digits |
+| `max_digits = 6` | `Rule::MaxDigits(6)` | At most 6 ASCII digits |
+
+`alpha`, `alpha_num` and `alpha_dash` accept Unicode characters by default. Combine them with `ascii` when an identifier should use ASCII only. Punctuation and digits alone satisfy both `lowercase` and `uppercase`; these rules check casing rather than requiring letters.
+
+`one_of` and `not_one_of` correspond to Laravel Classic's `in` and `not_in` rules. Choice parameters are strings. Both rules compare a scalar's text representation against those choices: `one_of("1")` accepts both a string `"1"` and an integer `1`. A typed `String` field still rejects numeric input. Choices apply to scalar values; use `each(one_of("draft", "published"))` to check a typed list. Empty prefix and suffix parameters never match. Digit rules count ASCII digits, without signs, decimal points or whitespace; string fields preserve leading zeroes.
+
+`same` and `different` do not coerce values. Strings and numbers differ, as do integers and floating point values. Object comparisons include key order, as in Laravel Classic. JSON arrays and objects remain distinct shapes in Omega.
+
+### Numeric Bounds
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `min_value = 1` | `Rule::min_value(1)` | Numeric value greater than or equal to the bound |
+| `max_value = 100` | `Rule::max_value(100)` | Numeric value less than or equal to the bound |
+| `between(-0.5, 5.0)` | `Rule::between(-0.5, 5.0)` | Numeric value within the inclusive interval |
+
+These rules measure numbers rather than string length or collection size. They accept JSON numbers and finite numeric strings, including signed values, fractions and scientific notation. Booleans and collections fail with the `numeric` message. Missing values and blank strings follow ordinary-rule behavior; `Option<T>` supplies nullable handling.
+
+Comparisons preserve the submitted decimal digits, including large integers and fractional numeric strings, without converting them to floating point. A JSON floating-point number has already been parsed by the JSON decoder; its available decimal representation is used. Comparisons use original input, so a numeric string is checked before decoding it into a Rust float. Floating-point bounds use Rust's decimal display representation. Scientific exponents must fit `i64`.
+
+The Rust field type still controls decoding. A quantity declared as `u32` rejects negative or fractional input even when it falls within the declared bounds. Use a string field when the application needs to retain decimal text exactly. For decimal-place checks and numeric increments, use the [decimal and multiple rules](#decimal-places-and-multiples).
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Order {
+    #[validate(required, min_value = 1, max_value = 100)]
+    quantity: u32,
+    #[validate(between(0.0, 5.0))]
+    rating: Option<f64>,
+    #[validate(max_value = 18446744073709551615)]
+    serial: u64,
+}
+```
+
+Attributes accept integer and finite float literals, including negatives. Unsuffixed integer bounds preserve values up to `u128::MAX` or down to `i128::MIN`; explicit Rust numeric suffixes also work. Manual builders accept Rust numeric primitives through `validation::Number`, or use `Rule::MinValue(1.into())` and `Rule::MaxValue(100.into())`. Reversed intervals and nonfinite manual bounds fail validation without panicking.
+
+These rules support labels, `each(...)`, `bail` and custom message keys `min_value`, `max_value` and `between`. Non-numeric values use `numeric`. Messages follow Laravel Classic's numeric branches. Unlike Classic's overloaded `min`, `max` and `between`, no separate `numeric` rule is needed to select numeric measurement.
+
+<a name="decimal-places-and-multiples"></a>
+### Decimal Places and Multiples
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `decimal(2)` | `Rule::decimal(2)` | A numeric value with exactly two written decimal places |
+| `decimal(2, 4)` | `Rule::decimal_between(2, 4)` | A numeric value with between two and four written decimal places, inclusively |
+| `multiple_of = 0.01` | `Rule::multiple_of(0.01)` | An exact numeric multiple of the configured divisor |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct NewProduct {
+    #[validate(required, decimal(2))]
+    price: String,
+    #[validate(required, multiple_of = 12)]
+    quantity: u32,
+    #[validate(decimal(2, 4))]
+    measurement: Option<String>,
+}
+```
+
+`decimal(2)` checks the written digits after the decimal point. Strings such as `"12.00"` and `"12.50"` pass; `"12"`, `"12.5"` and `"12.500"` fail. Plain numeric text may have a sign, leading zeroes or an omitted integer part, such as `"-.50"`. Digits are ASCII. Scientific notation fails this rule. `decimal(0)` allows integers and a trailing decimal point such as `"12."`. Add a numeric bound such as `min_value = 0` when negative values should fail too.
+
+Rules check normalized input before decoding into the struct. A `String` price preserves its decimal text in the handler. HTML forms submit strings, and JSON clients can preserve the spelling with `{"price":"12.00"}`. JSON numeric values have already been parsed into numbers: `12.00` becomes `12.0` here, with one decimal place, so it fails `decimal(2)`. JSON numbers use the decoder's available representation; they do not retain the client's trailing zeroes. The same form string can pass its rule and then decode into an `f64` field, but that handler receives a numeric value rather than the original spelling.
+
+`multiple_of` checks the numeric value using exact decimal arithmetic. For amounts expressible in cents, `multiple_of = 0.01` accepts `"12"`, `"12.5"`, `"12.50"` and `"12.500"`, while rejecting `"12.345"`. It supports signed values and scientific notation, following the finite numeric input domain of the bounds rules. Cases such as `0.9` with divisor `0.3` and large integer strings are checked without floating-point division. Floating-point divisor literals use their Rust decimal display representation; unsuffixed integer literals preserve `i128`/`u128` precision.
+
+Negative divisors are allowed. Zero input is a multiple of every finite nonzero divisor; zero or nonfinite divisors fail validation without panicking. The derive rejects reversed decimal ranges and malformed arguments at compile time. Reversed ranges in manual builders fail validation. Neither rule rewrites input, and the Rust type still controls decoding.
+
+Both rules support labels, `each(...)`, `bail`, custom messages and nullable input. Missing values and blank strings skip ordinary rules; add `required` when they must fail. Their message keys remain `decimal` and `multiple_of`, including for nonnumeric submitted values. Default messages follow Laravel Classic: “The price field must have 2 decimal places.” and “The quantity field must be a multiple of 12.” `:decimal` is the exact count or range such as `2-4`; `:value` is the divisor. Use `messages(decimal = "The :attribute needs :decimal decimal places.")` or declare the same override inside `each(...)`.
+
+### Comparing Numeric Fields
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `gt("minimum")` | `Rule::gt("minimum")` | Greater than the referenced number |
+| `gte("minimum")` | `Rule::gte("minimum")` | Greater than or equal to the referenced number |
+| `lt("price")` | `Rule::lt("price")` | Less than the referenced number |
+| `lte("price")` | `Rule::lte("price")` | Less than or equal to the referenced number |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct PriceRange {
+    #[validate(required, min_value = 0, label = "minimum price")]
+    minimum: u64,
+    #[validate(required, gte("minimum"), label = "maximum price")]
+    maximum: u64,
+    #[validate(lte("maximum"))]
+    discount: Option<f64>,
+}
+```
+
+These rules use the same precise decimal comparisons as numeric bounds. Both submitted values must be numbers or finite numeric strings; strings are measured numerically rather than by their length. Missing values and blank strings on the field being validated follow ordinary-rule behavior, and `Option<T>` supplies nullable handling. A submitted nonnumeric value fails with `numeric`. A missing, null, blank or nonnumeric reference fails the comparison, including when the referenced field is nullable. Add `required` to a reference when it must be submitted.
+
+References are input paths relative to the declaring object, as with [conditional rules](#conditional-rules). Inside a typed list, `"minimum"` refers to that entry's minimum. Dotted paths such as `"limits.floor"` address children, and declared fields resolve their serde aliases with the primary name taking precedence. In scalar `each(...)` rules, references use the list's enclosing object. The derive checks reference syntax, including rejecting wildcards; it does not check that the referenced field exists. A numeric-looking reference such as `"10"` always names an input field; it is never interpreted as an inline bound. Use `min_value`, `max_value` or `between` for literal limits.
+
+Default messages follow Laravel Classic's numeric wording, such as “The maximum price field must be greater than or equal to 10.” `:value` contains the referenced number, or its friendly label when the reference is invalid or absent; `:other` always contains its friendly label. For example, `messages(gte = "The :attribute must be at least :other (:value).")` works alongside labels, `bail` and `each(...)`. The message keys are `gt`, `gte`, `lt` and `lte`; nonnumeric submitted values use `numeric`.
+
+### Calendar Dates
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `date` | `Rule::Date` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
+| `after("starts_on")` | `Rule::after("starts_on")` | A calendar date strictly after the referenced date |
+| `after_or_equal("starts_on")` | `Rule::after_or_equal("starts_on")` | A calendar date on or after the referenced date |
+| `before("ends_on")` | `Rule::before("ends_on")` | A calendar date strictly before the referenced date |
+| `before_or_equal("ends_on")` | `Rule::before_or_equal("ends_on")` | A calendar date on or before the referenced date |
+
+```rust
+use laravel::time::civil::Date;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Booking {
+    #[validate(required, date, label = "arrival date")]
+    starts_on: Date,
+    #[validate(required, date, after_or_equal("starts_on"), label = "departure date")]
+    ends_on: Date,
+}
+
+async fn store(Valid(booking): Valid<Booking>) -> String {
+    format!("Booking starts in {}", booking.starts_on.year())
+}
+```
+
+An HTML `<input type="date" name="starts_on">` submits a string such as `2024-02-29`. Rules check that submitted text, then Serde uses Jiff's `Deserialize` implementation to build a `Date`. The handler receives a typed date, and serialization produces a calendar date string again. `laravel::time` re-exports Jiff, so this example needs no separate dependency. Use `String` instead when the handler needs the submitted text, or `Option<Date>` for nullable dates.
+
+Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by `date`. Use [`datetime`](#date-times) for timestamps. Configurable date formats are not available yet.
+
+Comparisons accept two calendar dates or two [timestamps](#date-times), even without a separate format rule. Mixing the kinds fails: a calendar date has no time or offset from which to determine an instant. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
+
+Default messages follow Laravel Classic's wording, such as “The departure date field must be a date after or equal to arrival date.” `:date` and `:other` contain the referenced field's friendly label, or its submitted path when no label is declared. Use `messages(after_or_equal = "The :attribute must be on or after :date.")` to customize a comparison. Invalid submitted dates use the `date` key, including on comparison rules. Labels, `bail`, nullable entries and custom messages inside `each(...)` work as with other rules. Identical date errors from multiple rules on one field are reported once.
+
+<a name="date-times"></a>
+### Date-Times
+
+`datetime`, or `Rule::DateTime` in a builder, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Use [`laravel::time::Timestamp`](time.md) to receive a typed instant:
+
+```rust
+use laravel::time::Timestamp;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Appointment {
+    #[validate(required, datetime, label = "start time")]
+    starts_at: Timestamp,
+    #[validate(bail, required, datetime, after_or_equal("starts_at"), label = "end time")]
+    ends_at: Timestamp,
+}
+
+async fn store(Valid(appointment): Valid<Appointment>) -> String {
+    format!("Appointment starts at {}", appointment.starts_at)
+}
+```
+
+Accepted input has the form `YYYY-MM-DDTHH:MM:SSZ` or `YYYY-MM-DDTHH:MM:SS+05:30`, optionally with one through nine fractional digits after the seconds. For example, `2024-02-29T09:30:00.123456789-05:00` passes. Years use four ASCII digits, including `0000`; the calendar date must be real, hours are `00`–`23`, and minutes and seconds are `00`–`59`. Offsets are `Z` or signed `HH:MM`, with hours below 24 and minutes below 60. Lowercase `t` and `z` are accepted, as is `-00:00`. The resulting instant must fit Jiff's supported timestamp range.
+
+Offset-less local times, spaces in place of `T`, named time-zone annotations, Unix numbers and alternate date formats fail. Leap seconds and fractions longer than nine digits are rejected. An HTML `<input type="datetime-local">` submits no offset, so its value needs an explicit offset before it can satisfy `datetime`. Validation does not choose a time zone for the application.
+
+Rules check normalized submitted text before Serde decodes it. A `Timestamp` serializes in UTC with `Z`, preserving nanosecond precision; a `String` field keeps its submitted offset and text. Use `Option<Timestamp>` for nullable input, or `each(datetime)` for scalar lists. Jiff's own parser accepts a wider range of representations; `datetime` enforces this input contract.
+
+The existing `after`, `after_or_equal`, `before` and `before_or_equal` rules compare timestamps as instants at nanosecond precision. `2024-02-29T09:30:00-05:00` and `2024-02-29T14:30:00Z` are equal, so inclusive comparisons pass and strict comparisons fail. References, aliases, labels and list scopes work as described for calendar dates.
+
+The format message key is `datetime`, with Laravel Classic's date wording: “The start time field must be a valid date.” Customize it with `messages(datetime = "The :attribute needs a timestamp with an offset.")`, including inside `each(...)`. Comparisons retain their existing keys and wording; malformed submitted values on a comparison use `date`. Add `bail` before a format rule and comparison when only the first failure should be shown, as in the example above.
+
+### Formats
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `email` | `Rule::Email` | A single email address, including international local parts and domains |
+| `url` | `Rule::Url` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
+| `url("https")` | `Rule::url(["https"])` | An absolute URL using one of the configured schemes, with a host |
+| `hex_color` | `Rule::HexColor` | A `#` followed by 3, 4, 6 or 8 hexadecimal digits |
+| `ip` | `Rule::Ip` | An IPv4 or IPv6 address |
+| `ipv4` | `Rule::Ipv4` | An IPv4 address |
+| `ipv6` | `Rule::Ipv6` | An IPv6 address |
+| `mac_address` | `Rule::MacAddress` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
+| `json` | `Rule::Json` | Valid JSON text, including scalar JSON such as `null` or `12` |
+| `uuid` | `Rule::Uuid` | A canonical hexadecimal UUID; nil and max UUIDs also pass |
+| `uuid = 7` | `Rule::uuid(7)` | A canonical UUID of the specified version, from 1 through 8; 0 requires nil |
+| `ulid` | `Rule::Ulid` | A canonical ULID, case-insensitively |
+| `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
+
+Use `required` when an empty format field should fail. Ordinary format rules skip missing values and blank strings. `json` validates a string's contents, without replacing the string with parsed JSON.
+
+UUID and ULID fields can be `String`, preserving the normalized submitted text, or `uuid::Uuid` and `ulid::Ulid`, receiving parsed values. IP fields can use `std::net::IpAddr`, `Ipv4Addr` or `Ipv6Addr`; Serde supports these standard library types directly. For identifier types, add `uuid = { version = "1", features = ["serde"] }` or `ulid = { version = "1", features = ["serde"] }` to your application's dependencies.
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct CreateEndpoint {
+    #[validate(required, uuid = 7)]
+    account_id: uuid::Uuid,
+    #[validate(required, ulid)]
+    request_id: ulid::Ulid,
+    #[validate(required, ip)]
+    address: std::net::IpAddr,
+    #[validate(ipv4)]
+    fallback: Option<std::net::Ipv4Addr>,
+}
+```
+
+Rules check submitted text before typed decoding. UUIDs always need the 36-character hyphenated format, without braces or a URN prefix, even though the UUID parser accepts those alternatives. Bare `uuid` checks the format without requiring a particular version or variant. `uuid = 1` through `uuid = 8` also require the RFC variant; `uuid = 0` accepts only the all-zero nil UUID. Invalid version literals fail compilation; unsupported versions in manual builders fail validation. All variants use the `uuid` message key. Parsed UUIDs serialize in lowercase, ULIDs in uppercase, and IP addresses in their standard display format; choose `String` to preserve the submitted spelling. These rules support `each(...)`, nullable fields, labels, custom messages and `bail`.
+
+`email` checks mailbox syntax and validates domain names through IDNA. Plus addressing, quoted local parts and Unicode addresses are accepted. Display names (`Taylor <taylor@example.com>`), comments, bracketed IP domain literals, trailing domain dots and control characters are rejected. A single-label domain such as `localhost` is allowed; there is no list of permitted top-level domains. The local part is limited to 64 UTF-8 bytes, and the complete address to 254 bytes after converting the domain to ASCII for checking.
+
+`url` allows HTTP and HTTPS by default. `url("https", "wss")` replaces those defaults with a case-insensitive scheme list. URLs need an explicit `scheme://` and a host; relative paths and `mailto:` addresses fail. Ports, localhost, IPv4, IPv6, credentials and international domains are supported. Whitespace, control characters, backslashes, malformed percent escapes and missing or extra slashes before the host are rejected instead of repaired by the parser. Percent-encoded spaces such as `%20` are accepted.
+
+Neither rule rewrites the submitted string. Email case and Unicode, URL casing, explicit ports and path segments remain as submitted. These rules check syntax without performing DNS, mailbox or HTTP checks. Use an async custom rule for service checks. Missing and blank values follow ordinary-rule behavior; add `required` when necessary. `Option<T>` remains nullable, and both rules support `each(...)`, labels, `bail` and `messages(email = "...", url = "...")`.
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Contact {
+    #[validate(required, email)]
+    email: String,
+    #[validate(url)]
+    website: Option<String>,
+    #[validate(url("https"), messages(url = "Please enter an HTTPS callback URL."))]
+    callback: String,
+}
+```
+
+### Regular Expressions
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `regex = r"\A[A-Z]+\z"` | `Rule::regex(r"\A[A-Z]+\z")?` | Submitted string or numeric text matches the pattern |
+| `not_regex = r"(?i)admin|root"` | `Rule::not_regex(r"(?i)admin|root")?` | Submitted string or numeric text does not match the pattern |
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Product {
+    #[validate(required, regex = r"\A[A-Z]{3}-[0-9]{4}\z")]
+    code: String,
+    #[validate(not_regex = r"(?i)admin|root")]
+    username: Option<String>,
+    #[validate(each(required, regex = r"\A\p{L}+\z", messages(regex = "Tag :position needs letters.")))]
+    tags: Vec<String>,
+}
+```
+
+Patterns use the [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax), without PHP delimiters such as `/.../`. Matching searches anywhere in the text by default; use `\A` and `\z` to require the entire value. Inline flags such as `(?i)` enable case-insensitive matching. Unicode classes are supported; look-around and backreferences are not. Rust's `$` does not allow a final newline unless multiline mode is enabled, unlike PCRE's default `$` behavior. Numeric input is checked using the same scalar text conversion as the digit and prefix rules. Booleans and collections fail both rules, including `not_regex`.
+
+Derive attributes require string literals, check patterns during compilation and reuse a compiled pattern across requests. Manual builders return `Result<Rule, regex::Error>`; an invalid pattern is a configuration error when constructing the rule, rather than a submitted-input validation error. Retain or clone a manual rule to reuse its compiled pattern. An already compiled `regex::Regex` can be passed to `Rule::Regex` or `Rule::NotRegex` directly.
+
+Both rules support nullable fields, `each(...)`, `bail`, labels and `messages(regex = "...", not_regex = "...")`. Ordinary presence semantics apply: missing and blank values skip these rules, and nullable null values skip them too. Their default message is Laravel Classic's “The :attribute field format is invalid.”
+
+### Presence and Acceptance
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `filled` | `Rule::Filled` | Nonempty if submitted; absence passes |
+| `present` | `Rule::Present` | Submitted, even if null or empty |
+| `missing` | `Rule::Missing` | Absent; even a submitted null fails |
+| `prohibited` | `Rule::Prohibited` | Absent or empty |
+| `accepted` | `Rule::Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true` or `"true"` |
+| `declined` | `Rule::Declined` | `"no"`, `"off"`, `"0"`, `0`, `false` or `"false"` |
+| `accepted_if("delivery", "ship")` | `Rule::accepted_if("delivery", "ship")` | Accepted when the reference matches |
+| `declined_if("delivery", "ship")` | `Rule::declined_if("delivery", "ship")` | Declined when the reference matches |
+| `required_unless("delivery", "pickup")` | `Rule::required_unless("delivery", "pickup")` | Nonempty unless the reference matches |
+| `required_with_all("phone", "email")` | `Rule::required_with_all(["phone", "email"])` | Nonempty when all references are nonempty |
+| `required_without("phone", "email")` | `Rule::required_without(["phone", "email"])` | Nonempty when any reference is empty or absent |
+| `required_without_all("phone", "email")` | `Rule::required_without_all(["phone", "email"])` | Nonempty when all references are empty or absent |
+| `required_if_accepted("terms")` | `Rule::required_if_accepted("terms")` | Nonempty when the reference is accepted |
+| `required_if_declined("terms")` | `Rule::required_if_declined("terms")` | Nonempty when the reference is declined |
+| `present_if("delivery", "ship")` | `Rule::present_if("delivery", "ship")` | Submitted when the reference matches |
+| `present_unless("delivery", "pickup")` | `Rule::present_unless("delivery", "pickup")` | Submitted unless the reference matches |
+| `present_with("phone", "email")` | `Rule::present_with(["phone", "email"])` | Submitted when any reference is submitted |
+| `present_with_all("phone", "email")` | `Rule::present_with_all(["phone", "email"])` | Submitted when all references are submitted |
+| `missing_if("delivery", "pickup")` | `Rule::missing_if("delivery", "pickup")` | Absent when the reference matches |
+| `missing_unless("delivery", "ship")` | `Rule::missing_unless("delivery", "ship")` | Absent unless the reference matches |
+| `missing_with("phone", "email")` | `Rule::missing_with(["phone", "email"])` | Absent when any reference is submitted |
+| `missing_with_all("phone", "email")` | `Rule::missing_with_all(["phone", "email"])` | Absent when all references are submitted |
+| `prohibited_unless("delivery", "ship")` | `Rule::prohibited_unless("delivery", "ship")` | Empty unless the reference matches |
+| `prohibited_if_accepted("terms")` | `Rule::prohibited_if_accepted("terms")` | Empty when the reference is accepted |
+| `prohibited_if_declined("terms")` | `Rule::prohibited_if_declined("terms")` | Empty when the reference is declined |
+| `prohibits("phone", "email")` | `Rule::prohibits(["phone", "email"])` | References must be empty when this field is nonempty |
+
+Presence checks use the submitted input, before serde defaults or conversions. A submitted null counts as present, while `required` and `filled` reject it. Use `Option<T>` when `present` should accept null. `present_with` and `missing_with` check whether references exist, including null or empty values; the `required_with` family checks whether references are nonempty. Prohibition permits empty values; `missing` requires complete absence.
+
+The acceptance rules also run on missing and nullable values when active. Checkbox fields can use `bool`: JSON `true` or form `"on"` satisfies `accepted`, and JSON `false` or form `"off"` satisfies `declined`.
+
+Rules run in their declared order. A failed built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*` or `declined*`) stops the remaining rules and child traversal for that field, while other fields are still checked. Ordinary rules skip missing fields and blank strings, as in Laravel Classic. A present null value is skipped only when the field is nullable.
 
 String lengths count characters with `chars().count()`, matching Laravel Classic's UTF-8 `mb_strlen` behavior for valid string input. Accented characters and emoji are not counted as their UTF-8 bytes; combining characters and multi-code-point emoji may count as several characters. Limits are inclusive.
 
-`max_length` is the string-specific form of Laravel Classic's `max` rule. It requires string input and reports a string error for another type, rather than applying PHP's overloaded numeric, collection and file size behavior. Messages otherwise follow Laravel Classic's defaults, such as “The name field must not be greater than 100 characters.”
+`min_length` and `max_length` are the string-specific forms of Laravel Classic's `min` and `max` rules. They require string input and report a string error for another type, rather than applying PHP's overloaded numeric, collection and file size behavior. Messages otherwise follow Laravel Classic's defaults, such as “The name field must not be greater than 100 characters.”
 
 <a name="conditional-rules"></a>
 ## Conditional Rules
@@ -185,6 +506,8 @@ String comparisons are exact. Boolean and numeric expectations use the request d
 
 `required_if` and `prohibited_if` each accept one comparison value. Laravel Classic's multiple-value parameters and custom confirmation field names are not available yet.
 
+All value-comparison conditions currently accept one comparison value. The `*_unless` variants use that configured value in their messages, while `*_if` variants use the actual submitted reference value. Except for `required_if`, value-comparison conditions treat a missing reference as null; `required_unless("other", serde_json::Value::Null)` therefore permits a missing reference.
+
 These rules validate submitted data; they do not remove fields or implement conditional exclusion. A non-optional Rust field must still decode even when a conditional requirement is inactive.
 
 <a name="custom-messages-and-labels"></a>
@@ -208,7 +531,7 @@ struct NewUser {
 }
 ```
 
-Messages without an override use the default English wording with the label. Labels change message text; error keys keep the submitted field names, including serde aliases and original list indices. Conditional rules also use the referenced fields' labels.
+Every built-in rule uses Laravel Classic's default English wording, with the field label substituted. `min_length` / `max_length` use its string messages, and `min_items` / `max_items` use its array messages. Rust-specific decoding failures such as `finite` and `character` keep their own descriptive messages. Labels change message text; error keys keep the submitted field names, including serde aliases and original list indices. Conditional rules also use the referenced fields' labels.
 
 Collection messages and entry messages have separate scopes. Put collection settings on the field, and scalar entry settings inside `each(...)`:
 
@@ -239,9 +562,10 @@ A collection error uses the `tags` key; an entry error uses a key such as `tags.
 | --- | --- |
 | `:attribute` | Friendly label, or the submitted path with underscores replaced by spaces |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
-| `:min`, `:max` | The rule's limit, or an integer type's bounds |
-| `:other`, `:value` | Referenced field's label and submitted value for `required_if` / `prohibited_if` |
-| `:values` | Referenced field labels joined with ` / ` for `required_with` |
+| `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
+| `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, falling back to its label for an invalid or absent reference |
+| `:date` | Referenced field's label for calendar date comparisons; `:other` provides the same label |
+| `:values` | Referenced labels joined with ` / ` for presence groups; configured choices joined with `, ` for prefixes, suffixes, choices and `*_unless` |
 | `:index`, `:position` | First numeric path segment, zero based or one based |
 
 Sparse lists retain their original keys. In `orders.7.tags.2`, `:index` is `7` and `:position` is `8`, matching Laravel Classic's first-index behavior. Deeper index placeholders and ordinal positions are not available yet. Unknown placeholders remain literal text, as do placeholder-looking text in labels and submitted values.
@@ -297,7 +621,7 @@ A custom rule is a Rust expression: a unit struct such as `Slug`, a package path
 
 `Field` provides `name`, the full submitted path; `value`, the submitted value or `None` if absent; `input`, the complete normalized input; and `scope`, the current object's path. Use `field.get("other")` to look up another field within that object. In a typed list, `name` might be `items.7.slug`; `input` still contains the full request. Rules return `Ok(())` or `Err(RuleError::invalid(message))`, which adds a literal message for that field. Custom rules must implement `Send + Sync`, own their configuration, and return a `Send` future. Write `async fn validate` even for rules that return immediately.
 
-Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in required rules stop later rules. Rules are awaited sequentially in declaration order, including inside nested objects and typed lists. They run within the request's application context, so they can resolve services with `laravel::resolve::<Service>()`. Dropping validation drops the current rule future; validation does not spawn background tasks.
+Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in presence and acceptance rules stop later rules. Rules are awaited sequentially in declaration order, including inside nested objects and typed lists. They run within the request's application context, so they can resolve services with `laravel::resolve::<Service>()`. Dropping validation drops the current rule future; validation does not spawn background tasks.
 
 <a name="async-rules"></a>
 ## Asynchronous Checks
@@ -342,7 +666,7 @@ Use `bail` to stop later rules on a field after its first failure. It applies re
 email: String,
 ```
 
-Inside `each(...)`, `bail` applies independently to each submitted entry. On a nested object or collection, a failing parent rule with `bail` also skips child validation and child decoding messages. Without `bail`, collection limits continue collecting child errors. Failed built-in required rules already stop their field and children without `bail`. Stopping the whole validator on the first field failure is not available yet.
+Inside `each(...)`, `bail` applies independently to each submitted entry. On a nested object or collection, a failing parent rule with `bail` also skips child validation and child decoding messages. Without `bail`, collection limits continue collecting child errors. Failed built-in presence and acceptance rules already stop their field and children without `bail`. Stopping the whole validator on the first field failure is not available yet.
 
 <a name="nested-objects"></a>
 ## Nested Objects
@@ -450,4 +774,4 @@ app.post("/users")
 
 `assert_invalid(&[])` checks that at least one field failed. `assert_valid(&[])` checks that there are no validation errors. These assertions check JSON errors and session errors; `assert_session_has_errors(&["name"])` specifically checks the session. Field names are literal dotted paths.
 
-Async database rules, wildcard path expansion, array key allowlists, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.
+Built-in database rules, wildcard path expansion, array key allowlists, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.

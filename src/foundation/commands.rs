@@ -63,9 +63,6 @@ struct RouteList {
     /// Only include URIs containing this text.
     #[arg(long)]
     path: Option<String>,
-    /// Show each route's middleware.
-    #[arg(short = 'v', long)]
-    verbose: bool,
 }
 
 #[crate::console::command]
@@ -164,14 +161,14 @@ impl Help {
 /// yet: a fresh checkout starts from it, as a new PHP Laravel project's
 /// Composer scripts copy it.
 ///
-/// Only a missing `.env` falls back. Any other failure, such as a file that
-/// isn't UTF-8, is an error: the example would be written over the real
-/// file, losing its secrets.
+/// Only missing files fall back. Other read failures must not discard the
+/// real file's secrets or the example's settings.
 fn read_env_file(path: &Path, example: &Path) -> std::io::Result<String> {
     match std::fs::read_to_string(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Ok(std::fs::read_to_string(example).unwrap_or_default())
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => match std::fs::read_to_string(example) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+            result => result,
+        },
         result => result,
     }
 }
@@ -241,9 +238,10 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         return Ok(());
     }
 
+    let verbose = console.is_verbose();
     let rows = routes.iter().map(|route| {
         let mut handler = route.handler.clone();
-        if options.verbose {
+        if verbose {
             for middleware in &route.middleware {
                 handler.push_str("\n⇂ ");
                 handler.push_str(middleware);
@@ -327,6 +325,27 @@ mod tests {
         let result = read_env_file(&directory.join(".env"), &directory.join(".env.example"));
 
         assert!(result.is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn an_example_file_that_cant_be_read_is_an_error() {
+        let directory = directory("unreadable-example");
+        std::fs::write(directory.join(".env.example"), b"APP_KEY=\n# caf\xe9\n").unwrap();
+
+        let result = read_env_file(&directory.join(".env"), &directory.join(".env.example"));
+
+        assert!(result.is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn missing_env_and_example_files_start_empty() {
+        let directory = directory("missing-both");
+
+        let contents = read_env_file(&directory.join(".env"), &directory.join(".env.example")).unwrap();
+
+        assert!(contents.is_empty());
         let _ = std::fs::remove_dir_all(directory);
     }
 }

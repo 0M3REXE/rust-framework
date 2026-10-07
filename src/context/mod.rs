@@ -35,7 +35,6 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
 use crate::container::Services;
-use crate::cookie::Jar;
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
@@ -70,15 +69,13 @@ tokio::task_local! {
 ///     Ok(())
 /// }
 /// ```
-///
-/// Once a response is sent, its context can still be read, but cookies
-/// queued from then on are dropped.
 #[derive(Clone)]
 pub struct Context(Arc<State>);
 
 struct State {
     app: Arc<Shared>,
     console_definition: OnceLock<clap::Command>,
+    command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
     /// Data shared with every view rendered in this context.
     /// Shared, so reading it for a render is free; `share` copies it only
@@ -110,7 +107,6 @@ pub(crate) struct RequestState {
     /// The scheme and host of the request, such as `https://example.com`.
     root: String,
     referer: Option<String>,
-    cookies: Jar,
     /// The session, once `StartSession` has started it: the innermost's,
     /// as with the `Session` extractor, should there be two.
     session: Mutex<Option<Session>>,
@@ -121,11 +117,10 @@ pub(crate) struct RequestState {
 }
 
 impl RequestState {
-    pub(crate) fn new(root: String, referer: Option<String>, cookies: Jar) -> Self {
+    pub(crate) fn new(root: String, referer: Option<String>) -> Self {
         Self {
             root,
             referer,
-            cookies,
             session: Mutex::default(),
             htmx_vary: AtomicU8::new(0),
             reports: None,
@@ -145,6 +140,7 @@ impl Context {
         Self(Arc::new(State {
             app,
             console_definition: OnceLock::new(),
+            command_signals: OnceLock::new(),
             memos: Memos::default(),
             view_data: Mutex::default(),
             values: Mutex::default(),
@@ -235,6 +231,14 @@ impl Context {
 
     pub(crate) fn set_console_definition(&self, definition: clap::Command) {
         let _ = self.0.console_definition.set(definition);
+    }
+
+    pub(crate) fn set_command_signals(&self, callbacks: crate::console::signals::Callbacks) {
+        let _ = self.0.command_signals.set(callbacks);
+    }
+
+    pub(crate) fn command_signals(&self) -> Option<&crate::console::signals::Callbacks> {
+        self.0.command_signals.get()
     }
 
     pub(crate) fn console_definition(&self) -> clap::Command {
@@ -344,11 +348,6 @@ impl Context {
 
     pub(crate) fn memos(&self) -> &Memos {
         &self.0.memos
-    }
-
-    /// The request's cookie jar.
-    pub(crate) fn cookies(&self) -> Option<&Jar> {
-        Some(&self.0.request.as_ref()?.cookies)
     }
 }
 

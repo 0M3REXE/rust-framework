@@ -66,7 +66,7 @@ impl Application {
                         Ok(mut arguments) => {
                             let input = arguments
                                 .iter()
-                                .position(|argument| argument != "-n" && argument != "--no-interaction");
+                                .position(|argument| !crate::console::is_global_option(argument));
                             if input.is_none()
                                 || input.is_some_and(|index| {
                                     arguments[index].to_str().is_some_and(|argument| {
@@ -209,15 +209,23 @@ const CLOSING: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Wait to be told to stop: Ctrl+C, or `SIGTERM` where there are signals.
 pub(crate) async fn shutdown_signal() {
+    #[cfg(unix)]
+    let interrupt = async {
+        if let Ok(interrupt) = crate::console::signals::Listener::new(crate::console::Signal::Interrupt) {
+            let _ = interrupt.receive().await;
+        }
+    };
+
+    #[cfg(not(unix))]
     let interrupt = async {
         let _ = tokio::signal::ctrl_c().await;
     };
 
     #[cfg(unix)]
     let terminate = async {
-        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                terminate.recv().await;
+        match crate::console::signals::Listener::new(crate::console::Signal::Terminate) {
+            Ok(terminate) => {
+                let _ = terminate.receive().await;
             }
             Err(_) => std::future::pending().await,
         }

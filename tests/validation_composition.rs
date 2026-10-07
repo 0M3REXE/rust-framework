@@ -78,7 +78,7 @@ async fn nested_and_list_rules_collect_errors_with_scoped_conditions() {
         "shipments.0.destination.city":["The shipments.0.destination.city field must not be greater than 5 characters."],
         "shipments.0.destination.postal_code":["The shipments.0.destination.postal code field is required when shipments.0.destination.country is US."],
         "shipments.1.instructions":["The shipments.1.instructions field is prohibited when shipments.1.delivery is pickup."],
-        "tags":["The tags field must contain distinct values."],
+        "tags":["The tags field has a duplicate value."],
         "contact_code":["The contact code field is required when phone / contact name is present."],
         "password":["The password field confirmation does not match."]
     }}));

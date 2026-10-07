@@ -34,6 +34,7 @@ comfy-table = { version = "7.2", default-features = false }
 console = "0.16"
 deunicode = "1"
 dotenvy = "0.15"
+email_address = { version = "0.2.9", default-features = false }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 getrandom = "0.4"
 hex = "0.4"
@@ -41,6 +42,7 @@ hmac = "0.13"
 http = "1"
 http-body = "1"
 http-body-util = "0.1"
+idna = "1"
 indexmap = { version = "2", features = ["serde"] }
 infer = "0.19"
 inertia-omega = { path = "../inertia-omega", default-features = false, features = ["axum", "ssr"], optional = true }
@@ -53,6 +55,7 @@ mime_guess = "2"
 multer = "3"
 minijinja = { version = "2", optional = true, features = ["loader", "json", "urlencode", "loop_controls", "preserve_order"] }
 laravel-omega-macros = { path = "macros", version = "0.1.0" }
+num-bigint = "0.5"
 percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -70,7 +73,13 @@ tower-http = { version = "0.7", features = ["catch-panic", "cors", "fs"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+url = "2"
+ulid = { version = "1", default-features = false, features = ["std", "serde"] }
+uuid = { version = "1", default-features = false, features = ["std", "serde"] }
 laravel-omega-vite = { path = "../laravel-omega-vite" }
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = { version = "0.3.18", default-features = false }
 
 [dev-dependencies]
 # Axum's own `Multipart`, to prove method spoofing leaves upload bodies for it.
