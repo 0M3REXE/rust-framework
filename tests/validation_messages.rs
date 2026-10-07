@@ -1,5 +1,5 @@
 #[cfg(feature = "minijinja")]
-mod support;
+use crate::support;
 
 use laravel::Application;
 use laravel::config::{Env, session::Driver};

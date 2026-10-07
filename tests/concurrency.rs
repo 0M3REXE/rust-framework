@@ -15,7 +15,7 @@ use laravel::{Application, Request};
 use rstest::rstest;
 use serde_json::json;
 
-mod support;
+use crate::support;
 
 use support::TempDir;
 

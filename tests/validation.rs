@@ -11,8 +11,6 @@ use laravel::{Application, Redirect, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-mod support;
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct NewUser {
     #[validate(required, max_length = 5)]
@@ -388,7 +386,7 @@ async fn dotted_rule_and_decoding_paths_share_one_report() {
 #[tokio::test]
 async fn html_and_htmx_can_render_the_same_field_errors() {
     use laravel::http::IntoResponse;
-    let root = support::TempDir::with_files(
+    let root = crate::support::TempDir::with_files(
         "validation",
         &[(
             "resources/views/form.html",

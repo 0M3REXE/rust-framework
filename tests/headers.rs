@@ -1,6 +1,6 @@
 //! Headers sent with any response: `with_header` and `with_headers`.
 
-mod support;
+use crate::support;
 
 use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};

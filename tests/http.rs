@@ -372,7 +372,7 @@ async fn requests_expose_json_input_and_the_route() {
         .await
         .assert_ok()
         .assert_json(
-            json!({ "name": "Taylor", "tags": ["a", "b"], "admin": true, "handler": "http::echo", "is_echo": true }),
+            json!({ "name": "Taylor", "tags": ["a", "b"], "admin": true, "handler": "integration::http::echo", "is_echo": true }),
         );
 }
 
@@ -428,16 +428,16 @@ async fn redirects_to_routes() {
 }
 
 #[rstest]
-#[case::no_route("/unrouted", "`http::unrouted` doesn't handle any route")]
-#[case::redirecting_to_no_route("/redirect-unrouted", "`http::unrouted` doesn't handle any route")]
+#[case::no_route("/unrouted", "`integration::http::unrouted` doesn't handle any route")]
+#[case::redirecting_to_no_route("/redirect-unrouted", "`integration::http::unrouted` doesn't handle any route")]
 #[case::several_routes(
     "/ambiguous",
-    "`http::home` handles more than one route (/, /admin/open): give each its own handler, or make the others \
+    "`integration::http::home` handles more than one route (/, /admin/open): give each its own handler, or make the others \
      redirects with `route.redirect(..)`"
 )]
 #[case::missing_parameter(
     "/missing-parameter",
-    "Missing parameter `user` for `http::show_user` (/users/{user})"
+    "Missing parameter `user` for `integration::http::show_user` (/users/{user})"
 )]
 #[tokio::test]
 async fn urls_need_a_handler_of_one_route_and_its_parameters(#[case] uri: &str, #[case] message: &str) {

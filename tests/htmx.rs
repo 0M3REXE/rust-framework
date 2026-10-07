@@ -14,7 +14,7 @@ use laravel::validation::InvalidInput;
 use laravel::view::{Html, View, data, view};
 use laravel::{Application, Redirect};
 
-mod support;
+use crate::support;
 
 use support::{TempDir, WithDir};
 
