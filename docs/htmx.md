@@ -368,7 +368,7 @@ app.post("/tasks")
     .assert_hx_redirect_to_route(tasks::index, ());
 ```
 
-A redirect after an htmx request reaches it as [`HX-Redirect`](#redirects), so assert it with `assert_hx_redirect_to_route` or `assert_hx_redirect`, where a request without htmx uses `assert_redirect_to_route` or `assert_redirect_to`.
+A redirect after an htmx request reaches it as [`HX-Redirect`](#redirects), so assert it with `assert_hx_redirect_to_route` or `assert_hx_redirect`, where a request without htmx uses `assert_redirect_to_route` or `assert_redirect_to`. Assert an [`htmx::location`](#redirects) with `assert_hx_location_to_route` or `assert_hx_location`.
 
 | Request | |
 | --- | --- |
@@ -382,5 +382,6 @@ A redirect after an htmx request reaches it as [`HX-Redirect`](#redirects), so a
 | `assert_fragment_is(block)` | That the view rendered only the block. |
 | `assert_hx_redirect(path)` | That htmx is told to navigate to the path or URL, with `HX-Redirect`. A path is at the request's own scheme and host. |
 | `assert_hx_redirect_to_route(handler, params)` | That htmx is told to navigate to the route a handler handles. |
-| `assert_hx_location(path)` | That htmx is told to load the path, with `HX-Location`. |
+| `assert_hx_location(path)` | That htmx is told to load the path or URL, with `HX-Location`. A path is at the request's own scheme and host. |
+| `assert_hx_location_to_route(handler, params)` | That htmx is told to load the route a handler handles, with `HX-Location`. |
 | `assert_hx_trigger(event)` | That htmx is told to trigger the event. |
