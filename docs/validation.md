@@ -140,11 +140,92 @@ The built-in rules are:
 | `prohibited_if("delivery", "pickup")` | `Rule::prohibited_if("delivery", "pickup")` | An empty or absent value when another field matches |
 | `confirmed` | `Rule::Confirmed` | The same submitted value in `<name>_confirmation` |
 
-Rules run in their declared order. A failed `required`, `required_if`, or `required_with` stops the remaining rules and child traversal for that field, while other fields are still checked. Ordinary rules skip missing fields and blank strings, as in Laravel Classic. A present null value is skipped only when the field is nullable.
+### Text and Choices
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `min_length = 3` | `Rule::MinLength(3)` | A string of at least 3 Unicode scalar values |
+| `ascii` | `Rule::Ascii` | ASCII characters, including control characters |
+| `alpha` | `Rule::Alpha` | Unicode letters and combining marks |
+| `alpha_num` | `Rule::AlphaNum` | Unicode letters, marks and numbers |
+| `alpha_dash` | `Rule::AlphaDash` | Letters, marks, numbers, dashes and underscores |
+| `lowercase` | `Rule::Lowercase` | Unchanged by Unicode lowercasing |
+| `uppercase` | `Rule::Uppercase` | Unchanged by Unicode uppercasing |
+| `starts_with("pre", "alt")` | `Rule::starts_with(["pre", "alt"])` | At least one configured prefix |
+| `ends_with(".jpg", ".png")` | `Rule::ends_with([".jpg", ".png"])` | At least one configured suffix |
+| `doesnt_start_with("_")` | `Rule::doesnt_start_with(["_"])` | None of the configured prefixes |
+| `doesnt_end_with(".exe")` | `Rule::doesnt_end_with([".exe"])` | None of the configured suffixes |
+| `in("draft", "published")` | `Rule::r#in(["draft", "published"])` | One of the configured choices |
+| `not_in("admin", "root")` | `Rule::not_in(["admin", "root"])` | None of the configured choices |
+| `same("password")` | `Rule::same("password")` | Strictly equal to the referenced submitted value |
+| `different("username")` | `Rule::different("username")` | Different from the referenced submitted value; a missing reference passes |
+| `digits = 3` | `Rule::Digits(3)` | Exactly 3 ASCII digits |
+| `digits_between(2, 4)` | `Rule::DigitsBetween(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
+| `min_digits = 3` | `Rule::MinDigits(3)` | At least 3 ASCII digits |
+| `max_digits = 6` | `Rule::MaxDigits(6)` | At most 6 ASCII digits |
+
+`alpha`, `alpha_num` and `alpha_dash` accept Unicode characters by default. Combine them with `ascii` when an identifier should use ASCII only. Punctuation and digits alone satisfy both `lowercase` and `uppercase`; these rules check casing rather than requiring letters.
+
+Rust reserves `in`, so its builder is spelled `Rule::r#in`; the attribute uses plain `in(...)`. Choice parameters are strings. As in Laravel Classic, `in` and `not_in` compare a scalar's text representation against those choices: `in("1")` accepts both a string `"1"` and an integer `1`. A typed `String` field still rejects numeric input. Choices apply to scalar values; use `each(in("draft", "published"))` to check a typed list. Empty prefix and suffix parameters never match. Digit rules count ASCII digits, without signs, decimal points or whitespace; string fields preserve leading zeroes.
+
+`same` and `different` do not coerce values. Strings and numbers differ, as do integers and floating point values. Object comparisons include key order, as in Laravel Classic. JSON arrays and objects remain distinct shapes in Omega.
+
+### Formats
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `hex_color` | `Rule::HexColor` | A `#` followed by 3, 4, 6 or 8 hexadecimal digits |
+| `ip` | `Rule::Ip` | An IPv4 or IPv6 address |
+| `ipv4` | `Rule::Ipv4` | An IPv4 address |
+| `ipv6` | `Rule::Ipv6` | An IPv6 address |
+| `mac_address` | `Rule::MacAddress` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
+| `json` | `Rule::Json` | Valid JSON text, including scalar JSON such as `null` or `12` |
+| `uuid` | `Rule::Uuid` | A canonical hexadecimal UUID; nil and max UUIDs also pass |
+| `ulid` | `Rule::Ulid` | A canonical ULID, case-insensitively |
+| `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
+
+Use `required` when an empty format field should fail. Ordinary format rules skip missing values and blank strings. `json` validates a string's contents, without replacing the string with parsed JSON. UUID version restrictions are not available yet.
+
+### Presence and Acceptance
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `filled` | `Rule::Filled` | Nonempty if submitted; absence passes |
+| `present` | `Rule::Present` | Submitted, even if null or empty |
+| `missing` | `Rule::Missing` | Absent; even a submitted null fails |
+| `prohibited` | `Rule::Prohibited` | Absent or empty |
+| `accepted` | `Rule::Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true` or `"true"` |
+| `declined` | `Rule::Declined` | `"no"`, `"off"`, `"0"`, `0`, `false` or `"false"` |
+| `accepted_if("delivery", "ship")` | `Rule::accepted_if("delivery", "ship")` | Accepted when the reference matches |
+| `declined_if("delivery", "ship")` | `Rule::declined_if("delivery", "ship")` | Declined when the reference matches |
+| `required_unless("delivery", "pickup")` | `Rule::required_unless("delivery", "pickup")` | Nonempty unless the reference matches |
+| `required_with_all("phone", "email")` | `Rule::required_with_all(["phone", "email"])` | Nonempty when all references are nonempty |
+| `required_without("phone", "email")` | `Rule::required_without(["phone", "email"])` | Nonempty when any reference is empty or absent |
+| `required_without_all("phone", "email")` | `Rule::required_without_all(["phone", "email"])` | Nonempty when all references are empty or absent |
+| `required_if_accepted("terms")` | `Rule::required_if_accepted("terms")` | Nonempty when the reference is accepted |
+| `required_if_declined("terms")` | `Rule::required_if_declined("terms")` | Nonempty when the reference is declined |
+| `present_if("delivery", "ship")` | `Rule::present_if("delivery", "ship")` | Submitted when the reference matches |
+| `present_unless("delivery", "pickup")` | `Rule::present_unless("delivery", "pickup")` | Submitted unless the reference matches |
+| `present_with("phone", "email")` | `Rule::present_with(["phone", "email"])` | Submitted when any reference is submitted |
+| `present_with_all("phone", "email")` | `Rule::present_with_all(["phone", "email"])` | Submitted when all references are submitted |
+| `missing_if("delivery", "pickup")` | `Rule::missing_if("delivery", "pickup")` | Absent when the reference matches |
+| `missing_unless("delivery", "ship")` | `Rule::missing_unless("delivery", "ship")` | Absent unless the reference matches |
+| `missing_with("phone", "email")` | `Rule::missing_with(["phone", "email"])` | Absent when any reference is submitted |
+| `missing_with_all("phone", "email")` | `Rule::missing_with_all(["phone", "email"])` | Absent when all references are submitted |
+| `prohibited_unless("delivery", "ship")` | `Rule::prohibited_unless("delivery", "ship")` | Empty unless the reference matches |
+| `prohibited_if_accepted("terms")` | `Rule::prohibited_if_accepted("terms")` | Empty when the reference is accepted |
+| `prohibited_if_declined("terms")` | `Rule::prohibited_if_declined("terms")` | Empty when the reference is declined |
+| `prohibits("phone", "email")` | `Rule::prohibits(["phone", "email"])` | References must be empty when this field is nonempty |
+
+Presence checks use the submitted input, before serde defaults or conversions. A submitted null counts as present, while `required` and `filled` reject it. Use `Option<T>` when `present` should accept null. `present_with` and `missing_with` check whether references exist, including null or empty values; the `required_with` family checks whether references are nonempty. Prohibition permits empty values; `missing` requires complete absence.
+
+The acceptance rules also run on missing and nullable values when active. Checkbox fields can use `bool`: JSON `true` or form `"on"` satisfies `accepted`, and JSON `false` or form `"off"` satisfies `declined`.
+
+Rules run in their declared order. A failed built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*` or `declined*`) stops the remaining rules and child traversal for that field, while other fields are still checked. Ordinary rules skip missing fields and blank strings, as in Laravel Classic. A present null value is skipped only when the field is nullable.
 
 String lengths count characters with `chars().count()`, matching Laravel Classic's UTF-8 `mb_strlen` behavior for valid string input. Accented characters and emoji are not counted as their UTF-8 bytes; combining characters and multi-code-point emoji may count as several characters. Limits are inclusive.
 
-`max_length` is the string-specific form of Laravel Classic's `max` rule. It requires string input and reports a string error for another type, rather than applying PHP's overloaded numeric, collection and file size behavior. Messages otherwise follow Laravel Classic's defaults, such as “The name field must not be greater than 100 characters.”
+`min_length` and `max_length` are the string-specific forms of Laravel Classic's `min` and `max` rules. They require string input and report a string error for another type, rather than applying PHP's overloaded numeric, collection and file size behavior. Messages otherwise follow Laravel Classic's defaults, such as “The name field must not be greater than 100 characters.”
 
 <a name="conditional-rules"></a>
 ## Conditional Rules
@@ -185,6 +266,8 @@ String comparisons are exact. Boolean and numeric expectations use the request d
 
 `required_if` and `prohibited_if` each accept one comparison value. Laravel Classic's multiple-value parameters and custom confirmation field names are not available yet.
 
+All value-comparison conditions currently accept one comparison value. The `*_unless` variants use that configured value in their messages, while `*_if` variants use the actual submitted reference value. Except for `required_if`, value-comparison conditions treat a missing reference as null; `required_unless("other", serde_json::Value::Null)` therefore permits a missing reference.
+
 These rules validate submitted data; they do not remove fields or implement conditional exclusion. A non-optional Rust field must still decode even when a conditional requirement is inactive.
 
 <a name="custom-messages-and-labels"></a>
@@ -208,7 +291,7 @@ struct NewUser {
 }
 ```
 
-Messages without an override use the default English wording with the label. Labels change message text; error keys keep the submitted field names, including serde aliases and original list indices. Conditional rules also use the referenced fields' labels.
+Every built-in rule uses Laravel Classic's default English wording, with the field label substituted. `min_length` / `max_length` use its string messages, and `min_items` / `max_items` use its array messages. Rust-specific decoding failures such as `finite` and `character` keep their own descriptive messages. Labels change message text; error keys keep the submitted field names, including serde aliases and original list indices. Conditional rules also use the referenced fields' labels.
 
 Collection messages and entry messages have separate scopes. Put collection settings on the field, and scalar entry settings inside `each(...)`:
 
@@ -239,9 +322,9 @@ A collection error uses the `tags` key; an entry error uses a key such as `tags.
 | --- | --- |
 | `:attribute` | Friendly label, or the submitted path with underscores replaced by spaces |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
-| `:min`, `:max` | The rule's limit, or an integer type's bounds |
-| `:other`, `:value` | Referenced field's label and submitted value for `required_if` / `prohibited_if` |
-| `:values` | Referenced field labels joined with ` / ` for `required_with` |
+| `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
+| `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other` |
+| `:values` | Referenced labels joined with ` / ` for presence groups; configured choices joined with `, ` for prefixes, suffixes, choices and `*_unless` |
 | `:index`, `:position` | First numeric path segment, zero based or one based |
 
 Sparse lists retain their original keys. In `orders.7.tags.2`, `:index` is `7` and `:position` is `8`, matching Laravel Classic's first-index behavior. Deeper index placeholders and ordinal positions are not available yet. Unknown placeholders remain literal text, as do placeholder-looking text in labels and submitted values.
@@ -297,7 +380,7 @@ A custom rule is a Rust expression: a unit struct such as `Slug`, a package path
 
 `Field` provides `name`, the full submitted path; `value`, the submitted value or `None` if absent; `input`, the complete normalized input; and `scope`, the current object's path. Use `field.get("other")` to look up another field within that object. In a typed list, `name` might be `items.7.slug`; `input` still contains the full request. Rules return `Ok(())` or `Err(RuleError::invalid(message))`, which adds a literal message for that field. Custom rules must implement `Send + Sync`, own their configuration, and return a `Send` future. Write `async fn validate` even for rules that return immediately.
 
-Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in required rules stop later rules. Rules are awaited sequentially in declaration order, including inside nested objects and typed lists. They run within the request's application context, so they can resolve services with `laravel::resolve::<Service>()`. Dropping validation drops the current rule future; validation does not spawn background tasks.
+Custom rules follow Laravel Classic's presence behavior: missing fields and blank strings skip ordinary rules, and null skips them on nullable fields. To check these empty values, override `fn implicit(&self) -> bool { true }`. Being implicit controls when a rule runs; it does not make it require a value or stop later rules. Failed built-in presence and acceptance rules stop later rules. Rules are awaited sequentially in declaration order, including inside nested objects and typed lists. They run within the request's application context, so they can resolve services with `laravel::resolve::<Service>()`. Dropping validation drops the current rule future; validation does not spawn background tasks.
 
 <a name="async-rules"></a>
 ## Asynchronous Checks
@@ -342,7 +425,7 @@ Use `bail` to stop later rules on a field after its first failure. It applies re
 email: String,
 ```
 
-Inside `each(...)`, `bail` applies independently to each submitted entry. On a nested object or collection, a failing parent rule with `bail` also skips child validation and child decoding messages. Without `bail`, collection limits continue collecting child errors. Failed built-in required rules already stop their field and children without `bail`. Stopping the whole validator on the first field failure is not available yet.
+Inside `each(...)`, `bail` applies independently to each submitted entry. On a nested object or collection, a failing parent rule with `bail` also skips child validation and child decoding messages. Without `bail`, collection limits continue collecting child errors. Failed built-in presence and acceptance rules already stop their field and children without `bail`. Stopping the whole validator on the first field failure is not available yet.
 
 <a name="nested-objects"></a>
 ## Nested Objects
@@ -450,4 +533,4 @@ app.post("/users")
 
 `assert_invalid(&[])` checks that at least one field failed. `assert_valid(&[])` checks that there are no validation errors. These assertions check JSON errors and session errors; `assert_session_has_errors(&["name"])` specifically checks the session. Field names are literal dotted paths.
 
-Async database rules, wildcard path expansion, array key allowlists, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.
+Built-in database rules, wildcard path expansion, array key allowlists, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.

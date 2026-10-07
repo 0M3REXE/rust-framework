@@ -1,5 +1,6 @@
 use proc_macro2::TokenStream;
 use quote::quote;
+use syn::ext::IdentExt;
 use syn::{Attribute, Data, DeriveInput, Expr, Fields, LitInt, LitStr, Token, Type};
 
 #[derive(Default)]
@@ -134,17 +135,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 }
 
 enum Entry {
-    Bail,
-    Required,
-    String,
-    MaxLength(usize),
-    MinItems(usize),
-    MaxItems(usize),
-    Distinct,
-    Confirmed,
+    Builtin(syn::Ident, TokenStream, bool),
     Nested,
-    Conditional(syn::Ident, LitStr, Expr),
-    RequiredWith(Vec<LitStr>),
     Custom(Expr),
     Each(Option<Vec<Entry>>),
     Label(LitStr),
@@ -154,55 +146,82 @@ enum Entry {
 impl syn::parse::Parse for Entry {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         let lookahead = input.fork();
-        if let Ok(ident) = lookahead.parse::<syn::Ident>() {
+        if let Ok(ident) = lookahead.call(syn::Ident::parse_any) {
+            if !lookahead.peek(Token![::])
+                && let Some((variant, kind, implicit)) = builtin(&ident.to_string())
+            {
+                let ident = input.call(syn::Ident::parse_any)?;
+                let variant = syn::Ident::new(variant, ident.span());
+                let tokens = match kind {
+                    Arguments::Bare => quote!(::laravel::validation::Rule::#variant),
+                    Arguments::Count => {
+                        let _: Token![=] = input.parse()?;
+                        let count: LitInt = input.parse()?;
+                        let count: usize = count.base10_parse()?;
+                        quote!(::laravel::validation::Rule::#variant(#count))
+                    }
+                    Arguments::Range => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let min: LitInt = content.parse()?;
+                        let _: Token![,] = content.parse()?;
+                        let max: LitInt = content.parse()?;
+                        let min: usize = min.base10_parse()?;
+                        let max: usize = max.base10_parse()?;
+                        if content.peek(Token![,]) {
+                            let _: Token![,] = content.parse()?;
+                        }
+                        if !content.is_empty() || min > max {
+                            return Err(content.error("expected inclusive digit bounds with min <= max"));
+                        }
+                        quote!(::laravel::validation::Rule::#variant(#min, #max))
+                    }
+                    Arguments::References | Arguments::Choices | Arguments::Reference => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let values = content.parse_terminated(|input| input.parse::<LitStr>(), Token![,])?;
+                        if values.is_empty() {
+                            return Err(content.error("expected at least one value"));
+                        }
+                        if matches!(kind, Arguments::Reference) && values.len() != 1 {
+                            return Err(content.error("expected one field reference"));
+                        }
+                        if !matches!(kind, Arguments::Choices) {
+                            for value in &values {
+                                check_reference(value)?;
+                            }
+                        }
+                        let values: Vec<_> = values.iter().collect();
+                        if matches!(kind, Arguments::Reference) {
+                            let value = values[0];
+                            quote!(::laravel::validation::Rule::#variant(#value.into()))
+                        } else {
+                            quote!(::laravel::validation::Rule::#variant(vec![#(#values.into()),*]))
+                        }
+                    }
+                    Arguments::Conditional => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let other: LitStr = content.parse()?;
+                        check_reference(&other)?;
+                        let _: Token![,] = content.parse()?;
+                        let value: Expr = content.parse()?;
+                        if content.peek(Token![,]) {
+                            let _: Token![,] = content.parse()?;
+                        }
+                        if !content.is_empty() {
+                            return Err(content.error("expected one comparison value"));
+                        }
+                        quote!(::laravel::validation::Rule::#variant { field: #other.into(), value: (#value).into() })
+                    }
+                };
+                return Ok(Self::Builtin(ident, tokens, implicit));
+            }
             let bare = lookahead.is_empty() || lookahead.peek(Token![,]);
             match ident.to_string().as_str() {
-                "bail" | "required" | "string" | "distinct" | "confirmed" | "nested" if bare => {
+                "nested" if bare => {
                     let _: syn::Ident = input.parse()?;
-                    return Ok(match ident.to_string().as_str() {
-                        "bail" => Self::Bail,
-                        "required" => Self::Required,
-                        "string" => Self::String,
-                        "distinct" => Self::Distinct,
-                        "confirmed" => Self::Confirmed,
-                        _ => Self::Nested,
-                    });
-                }
-                "max_length" | "min_items" | "max_items" if lookahead.peek(Token![=]) => {
-                    let _: syn::Ident = input.parse()?;
-                    let _: Token![=] = input.parse()?;
-                    let count: LitInt = input.parse()?;
-                    let count = count.base10_parse()?;
-                    return Ok(match ident.to_string().as_str() {
-                        "max_length" => Self::MaxLength(count),
-                        "min_items" => Self::MinItems(count),
-                        _ => Self::MaxItems(count),
-                    });
-                }
-                "required_if" | "prohibited_if" if lookahead.peek(syn::token::Paren) => {
-                    let ident: syn::Ident = input.parse()?;
-                    let content;
-                    syn::parenthesized!(content in input);
-                    let other: LitStr = content.parse()?;
-                    let _: Token![,] = content.parse()?;
-                    let value: Expr = content.parse()?;
-                    if content.peek(Token![,]) {
-                        let _: Token![,] = content.parse()?;
-                    }
-                    if !content.is_empty() {
-                        return Err(content.error("expected one comparison value"));
-                    }
-                    return Ok(Self::Conditional(ident, other, value));
-                }
-                "required_with" if lookahead.peek(syn::token::Paren) => {
-                    let _: syn::Ident = input.parse()?;
-                    let content;
-                    syn::parenthesized!(content in input);
-                    let others = content.parse_terminated(|input| input.parse::<LitStr>(), Token![,])?;
-                    if others.is_empty() {
-                        return Err(content.error("required_with needs at least one field"));
-                    }
-                    return Ok(Self::RequiredWith(others.into_iter().collect()));
+                    return Ok(Self::Nested);
                 }
                 "label" if lookahead.peek(Token![=]) => {
                     let _: syn::Ident = input.parse()?;
@@ -240,6 +259,89 @@ impl syn::parse::Parse for Entry {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Arguments {
+    Bare,
+    Count,
+    Range,
+    Conditional,
+    Reference,
+    References,
+    Choices,
+}
+
+fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
+    use Arguments::*;
+    Some(match name {
+        "bail" => ("Bail", Bare, false),
+        "required" => ("Required", Bare, true),
+        "string" => ("String", Bare, false),
+        "max_length" => ("MaxLength", Count, false),
+        "min_items" => ("MinItems", Count, false),
+        "max_items" => ("MaxItems", Count, false),
+        "distinct" => ("Distinct", Bare, false),
+        "confirmed" => ("Confirmed", Bare, false),
+        "required_if" => ("RequiredIf", Conditional, true),
+        "prohibited_if" => ("ProhibitedIf", Conditional, false),
+        "required_with" => ("RequiredWith", References, true),
+        "filled" => ("Filled", Bare, true),
+        "present" => ("Present", Bare, true),
+        "missing" => ("Missing", Bare, true),
+        "prohibited" => ("Prohibited", Bare, false),
+        "accepted" => ("Accepted", Bare, true),
+        "declined" => ("Declined", Bare, true),
+        "ascii" => ("Ascii", Bare, false),
+        "alpha" => ("Alpha", Bare, false),
+        "alpha_dash" => ("AlphaDash", Bare, false),
+        "alpha_num" => ("AlphaNum", Bare, false),
+        "lowercase" => ("Lowercase", Bare, false),
+        "uppercase" => ("Uppercase", Bare, false),
+        "hex_color" => ("HexColor", Bare, false),
+        "ip" => ("Ip", Bare, false),
+        "ipv4" => ("Ipv4", Bare, false),
+        "ipv6" => ("Ipv6", Bare, false),
+        "mac_address" => ("MacAddress", Bare, false),
+        "json" => ("Json", Bare, false),
+        "uuid" => ("Uuid", Bare, false),
+        "ulid" => ("Ulid", Bare, false),
+        "base64" => ("Base64", Bare, false),
+        "min_length" => ("MinLength", Count, false),
+        "digits" => ("Digits", Count, false),
+        "min_digits" => ("MinDigits", Count, false),
+        "max_digits" => ("MaxDigits", Count, false),
+        "accepted_if" => ("AcceptedIf", Conditional, true),
+        "declined_if" => ("DeclinedIf", Conditional, true),
+        "present_if" => ("PresentIf", Conditional, true),
+        "present_unless" => ("PresentUnless", Conditional, true),
+        "missing_if" => ("MissingIf", Conditional, true),
+        "missing_unless" => ("MissingUnless", Conditional, true),
+        "required_unless" => ("RequiredUnless", Conditional, true),
+        "prohibited_unless" => ("ProhibitedUnless", Conditional, false),
+        "required_if_accepted" => ("RequiredIfAccepted", Reference, true),
+        "required_if_declined" => ("RequiredIfDeclined", Reference, true),
+        "prohibited_if_accepted" => ("ProhibitedIfAccepted", Reference, false),
+        "prohibited_if_declined" => ("ProhibitedIfDeclined", Reference, false),
+        "same" => ("Same", Reference, false),
+        "different" => ("Different", Reference, false),
+        "required_with_all" => ("RequiredWithAll", References, true),
+        "required_without" => ("RequiredWithout", References, true),
+        "required_without_all" => ("RequiredWithoutAll", References, true),
+        "present_with" => ("PresentWith", References, true),
+        "present_with_all" => ("PresentWithAll", References, true),
+        "missing_with" => ("MissingWith", References, true),
+        "missing_with_all" => ("MissingWithAll", References, true),
+        "prohibits" => ("Prohibits", References, false),
+        "starts_with" => ("StartsWith", Choices, false),
+        "ends_with" => ("EndsWith", Choices, false),
+        "doesnt_start_with" => ("DoesntStartWith", Choices, false),
+        "doesnt_end_with" => ("DoesntEndWith", Choices, false),
+        "in" => ("In", Choices, false),
+        "not_in" => ("NotIn", Choices, false),
+        "digits_between" => ("DigitsBetween", Range, false),
+        _ => return None,
+    })
+}
+
 struct MessageEntry {
     rule: syn::Ident,
     text: LitStr,
@@ -247,30 +349,23 @@ struct MessageEntry {
 
 impl syn::parse::Parse for MessageEntry {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
-        let rule: syn::Ident = input.parse()?;
-        if !matches!(
-            rule.to_string().as_str(),
-            "required"
-                | "string"
-                | "max_length"
-                | "min_items"
-                | "max_items"
-                | "distinct"
-                | "required_if"
-                | "required_with"
-                | "prohibited_if"
-                | "confirmed"
-                | "array"
-                | "integer"
-                | "between"
-                | "numeric"
-                | "finite"
-                | "boolean"
-                | "character"
-                | "prohibited"
-                | "selected"
-                | "invalid"
-        ) {
+        let rule = input.call(syn::Ident::parse_any)?;
+        let name = rule.to_string();
+        if name == "bail"
+            || (builtin(&name).is_none()
+                && !matches!(
+                    name.as_str(),
+                    "array"
+                        | "integer"
+                        | "between"
+                        | "numeric"
+                        | "finite"
+                        | "boolean"
+                        | "character"
+                        | "selected"
+                        | "invalid"
+                ))
+        {
             return Err(syn::Error::new_spanned(rule, "unknown built-in validation message"));
         }
         let _: Token![=] = input.parse()?;
@@ -284,15 +379,8 @@ impl syn::parse::Parse for MessageEntry {
 #[derive(Default)]
 struct ParsedRules {
     rules: Vec<TokenStream>,
-    bail: bool,
-    required: bool,
+    builtins: std::collections::HashSet<String>,
     required_position: usize,
-    string: bool,
-    max_length: bool,
-    min_items: bool,
-    max_items: bool,
-    distinct: bool,
-    confirmed: bool,
     nested: bool,
     each: Option<Option<Vec<Entry>>>,
     label: Option<LitStr>,
@@ -320,56 +408,20 @@ impl ParsedRules {
     fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) -> syn::Result<()> {
         for entry in entries {
             match entry {
-                Entry::Bail => {
-                    unique(&mut self.bail, "bail")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::Bail));
-                }
-                Entry::Required => {
-                    unique(&mut self.required, "required")?;
-                    self.required_position = self.rules.len() + 1;
-                    self.rules.push(quote!(::laravel::validation::Rule::Required));
-                }
-                Entry::String => {
-                    unique(&mut self.string, "string")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::String));
-                }
-                Entry::MaxLength(max) => {
-                    unique(&mut self.max_length, "max_length")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::MaxLength(#max)));
-                }
-                Entry::MinItems(min) => {
-                    unique(&mut self.min_items, "min_items")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::MinItems(#min)));
-                }
-                Entry::MaxItems(max) => {
-                    unique(&mut self.max_items, "max_items")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::MaxItems(#max)));
-                }
-                Entry::Distinct => {
-                    unique(&mut self.distinct, "distinct")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::Distinct));
-                }
-                Entry::Confirmed => {
-                    unique(&mut self.confirmed, "confirmed")?;
-                    self.rules.push(quote!(::laravel::validation::Rule::Confirmed));
-                }
-                Entry::Nested => unique(&mut self.nested, "nested")?,
-                Entry::Conditional(rule, other, value) => {
-                    check_reference(&other)?;
-                    self.rules
-                        .push(quote!(::laravel::validation::Rule::#rule(#other, #value)));
-                    if rule == "required_if" {
+                Entry::Builtin(name, tokens, implicit) => {
+                    let repeated = matches!(
+                        builtin(&name.to_string()),
+                        Some((_, Arguments::Conditional | Arguments::References, _))
+                    );
+                    if !self.builtins.insert(name.to_string()) && !repeated {
+                        return Err(syn::Error::new_spanned(name, "duplicate validation rule"));
+                    }
+                    self.rules.push(tokens);
+                    if implicit {
                         self.required_position = self.rules.len();
                     }
                 }
-                Entry::RequiredWith(others) => {
-                    for other in &others {
-                        check_reference(other)?;
-                    }
-                    self.rules
-                        .push(quote!(::laravel::validation::Rule::required_with([#(#others),*])));
-                    self.required_position = self.rules.len();
-                }
+                Entry::Nested => unique(&mut self.nested, "nested")?,
                 Entry::Custom(expression) => self
                     .rules
                     .push(quote!(::laravel::validation::Rule::custom(#expression))),
@@ -400,7 +452,7 @@ impl ParsedRules {
 
     fn infer_string(&mut self, ty: &Type) {
         if matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "String"))
-            && !self.string
+            && !self.builtins.contains("string")
         {
             self.rules
                 .insert(self.required_position, quote!(::laravel::validation::Rule::String));
@@ -574,11 +626,93 @@ mod tests {
     use super::*;
 
     #[test]
+    fn custom_rule_paths_can_start_with_a_builtin_name() {
+        let result = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(ascii::Identifier)]
+                name: String,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        assert!(result.contains("Rule :: custom (ascii :: Identifier)"));
+    }
+
+    #[test]
     fn rejects_rules_it_cannot_apply_reliably() {
         for input in [
-            quote!(struct Input { #[validate(bail, bail)] name: String }),
-            quote!(struct Input { #[validate(each(bail, bail))] names: Vec<String> }),
-            quote!(struct Input { #[validate(messages(bail = "No."))] name: String }),
+            quote!(
+                struct Input {
+                    #[validate(accepted, accepted)]
+                    value: bool,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(present_with())]
+                    value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(missing_if("items.*.name", "x"))]
+                    value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(same("other", "another"))]
+                    value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(in())]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(digits_between(4, 2))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(min_length = -1)]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(present_if("other", "a", "b"))]
+                    value: Option<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(messages(in = "a", in = "b"))]
+                    value: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(bail, bail)]
+                    name: String,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(each(bail, bail))]
+                    names: Vec<String>,
+                }
+            ),
+            quote!(
+                struct Input {
+                    #[validate(messages(bail = "No."))]
+                    name: String,
+                }
+            ),
             quote!(
                 struct Input {
                     #[validate(label = "a", label = "b")]

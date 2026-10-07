@@ -447,7 +447,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
-| `max` measures strings, numbers, arrays and files | `max_length` measures string characters; `min_items` and `max_items` count collection entries |
+| `min` and `max` measure strings, numbers, arrays and files | `min_length` and `max_length` measure string characters; `min_items` and `max_items` count collection entries |
 | Custom rules execute synchronously | Custom rules use `async fn validate`, can await services, and separate invalid input from operational errors |
 | `bail` stops rules on an attribute | `bail` stops that field; a failed parent also skips typed child validation and decoding messages |
 | Form validation redirects; htmx flows need application handling | htmx failures stay `422`; catch `request.validate().await` errors to render the form fragment |
@@ -455,9 +455,10 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | Nested object rules use dotted paths | Bare `#[validate]` runs the child type's rules; object and list traversal build child rules lazily. Explicit `nested` and `each` remain supported |
 | `validated()` selects fields from the rule set | `Valid<T>` returns the struct's declared fields; serde ignores extra keys by default. Maps and `serde_json::Value` keep their contents |
 | `distinct` uses loose comparisons by default and applies to item paths | `distinct` checks the whole collection with strict JSON equality and reports on the collection field; object key order is ignored |
+| `same` and `different` compare PHP arrays strictly | Strict submitted JSON comparisons, including object key order; JSON arrays and objects retain distinct shapes |
 | Conditional rule parameters use PHP's loose comparisons | String expectations match exactly; boolean and numeric expectations use the typed request decoder's scalar conversions. References are relative to the current input object |
 | Custom messages and attribute names | Field `messages(...)` and `label` declarations, with separate settings inside scalar `each(...)`; typed children own their settings. Error keys preserve submitted names and indices |
-| A large rule catalog and translations | Built-in shape, collection and conditional rules plus application and package `ValidationRule` implementations; translation catalogs and application-wide message overrides are not yet available |
+| A large rule catalog and translations | Built-in shape, text, format, collection, presence and conditional rules plus application and package `ValidationRule` implementations; translation catalogs and application-wide message overrides are not yet available |
 
 <a name="differs-views"></a>
 ### Views and Templates

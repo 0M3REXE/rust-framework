@@ -147,7 +147,7 @@ async fn distinct_in_typed_list_items_stays_within_each_items_collection() {
     assert_eq!(
         response.json()["errors"],
         json!({
-            "groups.0.values":["The groups.0.values field must contain distinct values."]
+            "groups.0.values":["The groups.0.values field has a duplicate value."]
         })
     );
 }
@@ -171,7 +171,7 @@ async fn distinct_values_are_scoped_to_each_declared_collection_and_can_be_reval
     assert_eq!(
         serde_json::to_value(errors).unwrap(),
         json!({
-            "first":["The first field must contain distinct values."]
+            "first":["The first field has a duplicate value."]
         })
     );
     rules

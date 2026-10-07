@@ -6,10 +6,20 @@ use futures_util::future::BoxFuture;
 
 use serde_json::Value;
 
-use super::{Field, RuleError, ValidationRule, filled};
+use super::{Field, RuleError, ValidationRule};
 
 /// A built-in or custom input validation rule.
-#[derive(Clone)]
+///
+/// ```
+/// use laravel::validation::{Rule, Rules};
+/// let rules = Rules::new()
+///     .field("username", [Rule::Required, Rule::Ascii, Rule::AlphaDash, Rule::MinLength(3)])
+///     .field("terms", [Rule::Accepted])
+///     .nullable("address")
+///     .field("address", [Rule::required_unless("delivery", "pickup")])
+///     .field("delivery", [Rule::r#in(["ship", "pickup"])]);
+/// ```
+#[derive(Clone, Debug)]
 pub enum Rule {
     /// Stop this field and its children after its first validation failure.
     /// Its position in the rule list does not affect when it takes effect.
@@ -45,35 +55,156 @@ pub enum Rule {
     },
     /// Require the same submitted value in `<name>_confirmation`.
     Confirmed,
+    /// Require a nonempty value if this field is submitted.
+    Filled,
+    /// Require this field to be submitted, including null or empty values.
+    Present,
+    /// Require this field to be absent.
+    Missing,
+    /// Require an absent or empty value.
+    Prohibited,
+    /// Require yes, on, 1, true, or their accepted string representations.
+    Accepted,
+    /// Require no, off, 0, false, or their declined string representations.
+    Declined,
+    /// Require a string containing only ASCII bytes.
+    Ascii,
+    /// Require a string containing only Unicode letters and combining marks.
+    Alpha,
+    /// Require Unicode letters, marks, numbers, dashes, or underscores.
+    AlphaDash,
+    /// Require Unicode letters, marks, or numbers.
+    AlphaNum,
+    /// Require a lowercase string.
+    Lowercase,
+    /// Require an uppercase string.
+    Uppercase,
+    /// Require a hexadecimal color with 3, 4, 6, or 8 digits after the hash.
+    HexColor,
+    /// Require an IPv4 or IPv6 address.
+    Ip,
+    /// Require an IPv4 address.
+    Ipv4,
+    /// Require an IPv6 address.
+    Ipv6,
+    /// Require a MAC address with colon, hyphen, or dotted group separators.
+    MacAddress,
+    /// Require valid JSON text.
+    Json,
+    /// Require a canonical UUID, including nil and max UUIDs.
+    Uuid,
+    /// Require a canonical ULID, case-insensitively.
+    Ulid,
+    /// Require a string in canonical padded Base64 encoding.
+    Base64,
+    /// Require at least this many Unicode scalar values in a string.
+    MinLength(usize),
+    /// Require exactly this many ASCII digits.
+    Digits(usize),
+    /// Require at least this many ASCII digits.
+    MinDigits(usize),
+    /// Allow at most this many ASCII digits.
+    MaxDigits(usize),
+    /// Require a nonempty value when all referenced fields are nonempty.
+    RequiredWithAll(Vec<String>),
+    /// Require a nonempty value when any referenced field is empty or absent.
+    RequiredWithout(Vec<String>),
+    /// Require a nonempty value when all referenced fields are empty or absent.
+    RequiredWithoutAll(Vec<String>),
+    /// Require presence when any referenced field is submitted.
+    PresentWith(Vec<String>),
+    /// Require presence when all referenced fields are submitted.
+    PresentWithAll(Vec<String>),
+    /// Require absence when any referenced field is submitted.
+    MissingWith(Vec<String>),
+    /// Require absence when all referenced fields are submitted.
+    MissingWithAll(Vec<String>),
+    /// Require referenced fields to be empty when this field is nonempty.
+    Prohibits(Vec<String>),
+    /// Require one of these prefixes.
+    StartsWith(Vec<String>),
+    /// Require one of these suffixes.
+    EndsWith(Vec<String>),
+    /// Reject these prefixes.
+    DoesntStartWith(Vec<String>),
+    /// Reject these suffixes.
+    DoesntEndWith(Vec<String>),
+    /// Require a scalar whose text representation is one of these choices.
+    In(Vec<String>),
+    /// Reject scalars whose text representation is one of these choices.
+    NotIn(Vec<String>),
+    /// Require a nonempty value when another field is accepted.
+    RequiredIfAccepted(String),
+    /// Require a nonempty value when another field is declined.
+    RequiredIfDeclined(String),
+    /// Require an empty value when another field is accepted.
+    ProhibitedIfAccepted(String),
+    /// Require an empty value when another field is declined.
+    ProhibitedIfDeclined(String),
+    /// Require the same submitted value as another field.
+    Same(String),
+    /// Require a different submitted value from another field.
+    Different(String),
+    /// Require acceptance when another field matches.
+    AcceptedIf {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require decline when another field matches.
+    DeclinedIf {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require presence when another field matches.
+    PresentIf {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require presence unless another field matches.
+    PresentUnless {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require absence when another field matches.
+    MissingIf {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require absence unless another field matches.
+    MissingUnless {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require a nonempty value unless another field matches.
+    RequiredUnless {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require an empty value unless another field matches.
+    ProhibitedUnless {
+        /// Another input path, relative to the current object.
+        field: String,
+        /// The comparison value.
+        value: Value,
+    },
+    /// Require an inclusive range of ASCII digit counts.
+    DigitsBetween(usize, usize),
     /// A rule supplied by an application or package. Use [`Rule::custom`].
     Custom(CustomRule),
-}
-
-impl std::fmt::Debug for Rule {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Bail => f.write_str("Bail"),
-            Self::Required => f.write_str("Required"),
-            Self::String => f.write_str("String"),
-            Self::MaxLength(max) => f.debug_tuple("MaxLength").field(max).finish(),
-            Self::MinItems(min) => f.debug_tuple("MinItems").field(min).finish(),
-            Self::MaxItems(max) => f.debug_tuple("MaxItems").field(max).finish(),
-            Self::Distinct => f.write_str("Distinct"),
-            Self::RequiredIf { field, value } => f
-                .debug_struct("RequiredIf")
-                .field("field", field)
-                .field("value", value)
-                .finish(),
-            Self::RequiredWith(fields) => f.debug_tuple("RequiredWith").field(fields).finish(),
-            Self::ProhibitedIf { field, value } => f
-                .debug_struct("ProhibitedIf")
-                .field("field", field)
-                .field("value", value)
-                .finish(),
-            Self::Confirmed => f.write_str("Confirmed"),
-            Self::Custom(_) => f.write_str("Custom(..)"),
-        }
-    }
 }
 
 impl Rule {
@@ -112,8 +243,172 @@ impl Rule {
         }
     }
 
+    /// Require acceptance when another field matches. Comparison follows [`Rule::required_if`].
+    pub fn accepted_if(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::AcceptedIf {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require decline when another field matches. Comparison follows [`Rule::required_if`].
+    pub fn declined_if(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::DeclinedIf {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require presence when another field matches. Comparison follows [`Rule::required_if`].
+    pub fn present_if(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::PresentIf {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require presence unless another field matches. Comparison follows [`Rule::required_if`].
+    pub fn present_unless(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::PresentUnless {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require absence when another field matches. Comparison follows [`Rule::required_if`].
+    pub fn missing_if(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::MissingIf {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require absence unless another field matches. Comparison follows [`Rule::required_if`].
+    pub fn missing_unless(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::MissingUnless {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require a nonempty value unless another field matches. Comparison follows [`Rule::required_if`].
+    pub fn required_unless(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::RequiredUnless {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require an empty value unless another field matches. Comparison follows [`Rule::required_if`].
+    pub fn prohibited_unless(field: impl Into<String>, value: impl Into<Value>) -> Self {
+        Self::ProhibitedUnless {
+            field: field.into(),
+            value: value.into(),
+        }
+    }
+
+    /// Require a nonempty value when all referenced fields are nonempty.
+    pub fn required_with_all(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::RequiredWithAll(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require a nonempty value when any referenced field is empty or absent.
+    pub fn required_without(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::RequiredWithout(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require a nonempty value when all referenced fields are empty or absent.
+    pub fn required_without_all(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::RequiredWithoutAll(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require presence when any referenced field is submitted.
+    pub fn present_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::PresentWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require presence when all referenced fields are submitted.
+    pub fn present_with_all(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::PresentWithAll(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require absence when any referenced field is submitted.
+    pub fn missing_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::MissingWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require absence when all referenced fields are submitted.
+    pub fn missing_with_all(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::MissingWithAll(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require referenced fields to be empty when this field is nonempty.
+    pub fn prohibits(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::Prohibits(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require one of these prefixes.
+    pub fn starts_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::StartsWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require one of these suffixes.
+    pub fn ends_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::EndsWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Reject these prefixes.
+    pub fn doesnt_start_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::DoesntStartWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Reject these suffixes.
+    pub fn doesnt_end_with(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::DoesntEndWith(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require a scalar whose text representation is one of these choices.
+    pub fn r#in(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::In(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Reject scalars whose text representation is one of these choices.
+    pub fn not_in(values: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::NotIn(values.into_iter().map(Into::into).collect())
+    }
+
+    /// Require a nonempty value when another field is accepted.
+    pub fn required_if_accepted(field: impl Into<String>) -> Self {
+        Self::RequiredIfAccepted(field.into())
+    }
+
+    /// Require a nonempty value when another field is declined.
+    pub fn required_if_declined(field: impl Into<String>) -> Self {
+        Self::RequiredIfDeclined(field.into())
+    }
+
+    /// Require an empty value when another field is accepted.
+    pub fn prohibited_if_accepted(field: impl Into<String>) -> Self {
+        Self::ProhibitedIfAccepted(field.into())
+    }
+
+    /// Require an empty value when another field is declined.
+    pub fn prohibited_if_declined(field: impl Into<String>) -> Self {
+        Self::ProhibitedIfDeclined(field.into())
+    }
+
+    /// Require the same submitted value as another field.
+    pub fn same(field: impl Into<String>) -> Self {
+        Self::Same(field.into())
+    }
+
+    /// Require a different submitted value from another field.
+    pub fn different(field: impl Into<String>) -> Self {
+        Self::Different(field.into())
+    }
+
     pub(super) fn stops_on_failure(&self) -> bool {
-        matches!(self, Self::Required | Self::RequiredIf { .. } | Self::RequiredWith(_))
+        !matches!(self, Self::Custom(_)) && ValidationRule::implicit(self)
     }
 
     /// Wrap an application or package rule for use in a [`super::Rules`] builder.
@@ -136,7 +431,6 @@ impl ValidationRule for Rule {
         use super::messages::Message;
         let failure = match self {
             Self::Bail => None,
-            Self::Required => (!filled(field.value)).then(|| Message::new("required")),
             Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::new("string")),
             Self::MaxLength(max) => match field.value.and_then(Value::as_str) {
                 Some(text) => {
@@ -162,38 +456,69 @@ impl ValidationRule for Rule {
                 }
                 None => Some(Message::new("array")),
             },
-            Self::RequiredIf { field: other, value } => {
-                (field.get(other).is_some_and(|actual| condition_matches(actual, value)) && !filled(field.value)).then(
-                    || {
-                        Message::new("required_if")
-                            .with("other", field.other_label(other))
-                            .with("value", display_value(field.get(other).unwrap_or(&Value::Null)))
-                    },
-                )
-            }
-            Self::RequiredWith(others) => (others.iter().any(|other| filled(field.get(other))) && !filled(field.value))
-                .then(|| {
-                    Message::new("required_with").with(
-                        "values",
-                        others
-                            .iter()
-                            .map(|other| field.other_label(other))
-                            .collect::<Vec<_>>()
-                            .join(" / "),
-                    )
-                }),
-            Self::ProhibitedIf { field: other, value } => {
-                (condition_matches(field.get(other).unwrap_or(&Value::Null), value) && filled(field.value)).then(|| {
-                    Message::new("prohibited_if")
-                        .with("other", field.other_label(other))
-                        .with("value", display_value(field.get(other).unwrap_or(&Value::Null)))
-                })
-            }
             Self::Confirmed => {
                 let confirmation = crate::http::input::get(field.input, &format!("{}_confirmation", field.name))
                     .unwrap_or(&Value::Null);
                 (Some(confirmation) != field.value).then(|| Message::new("confirmed"))
             }
+            Self::Required
+            | Self::RequiredIf { .. }
+            | Self::RequiredWith(_)
+            | Self::ProhibitedIf { .. }
+            | Self::Filled
+            | Self::Present
+            | Self::Missing
+            | Self::Prohibited
+            | Self::Accepted
+            | Self::Declined
+            | Self::AcceptedIf { .. }
+            | Self::DeclinedIf { .. }
+            | Self::PresentIf { .. }
+            | Self::PresentUnless { .. }
+            | Self::MissingIf { .. }
+            | Self::MissingUnless { .. }
+            | Self::RequiredUnless { .. }
+            | Self::ProhibitedUnless { .. }
+            | Self::RequiredWithAll(_)
+            | Self::RequiredWithout(_)
+            | Self::RequiredWithoutAll(_)
+            | Self::PresentWith(_)
+            | Self::PresentWithAll(_)
+            | Self::MissingWith(_)
+            | Self::MissingWithAll(_)
+            | Self::Prohibits(_)
+            | Self::RequiredIfAccepted(_)
+            | Self::RequiredIfDeclined(_)
+            | Self::ProhibitedIfAccepted(_)
+            | Self::ProhibitedIfDeclined(_) => self.presence_failure(field),
+            Self::Ascii
+            | Self::Alpha
+            | Self::AlphaDash
+            | Self::AlphaNum
+            | Self::Lowercase
+            | Self::Uppercase
+            | Self::HexColor
+            | Self::Ip
+            | Self::Ipv4
+            | Self::Ipv6
+            | Self::MacAddress
+            | Self::Json
+            | Self::Uuid
+            | Self::Ulid
+            | Self::Base64
+            | Self::MinLength(_)
+            | Self::Digits(_)
+            | Self::MinDigits(_)
+            | Self::MaxDigits(_)
+            | Self::StartsWith(_)
+            | Self::EndsWith(_)
+            | Self::DoesntStartWith(_)
+            | Self::DoesntEndWith(_)
+            | Self::In(_)
+            | Self::NotIn(_)
+            | Self::Same(_)
+            | Self::Different(_)
+            | Self::DigitsBetween(..) => self.text_failure(field),
             Self::Custom(rule) => return rule.0.validate(field).await,
         };
         failure.map_or(Ok(()), |failure| Err(RuleError::invalid(field.message(&failure))))
@@ -201,7 +526,30 @@ impl ValidationRule for Rule {
 
     fn implicit(&self) -> bool {
         match self {
-            Self::Required | Self::RequiredIf { .. } | Self::RequiredWith(_) => true,
+            Self::Required
+            | Self::RequiredIf { .. }
+            | Self::RequiredWith(_)
+            | Self::Filled
+            | Self::Present
+            | Self::Missing
+            | Self::Accepted
+            | Self::Declined
+            | Self::AcceptedIf { .. }
+            | Self::DeclinedIf { .. }
+            | Self::PresentIf { .. }
+            | Self::PresentUnless { .. }
+            | Self::MissingIf { .. }
+            | Self::MissingUnless { .. }
+            | Self::RequiredUnless { .. }
+            | Self::RequiredWithAll(_)
+            | Self::RequiredWithout(_)
+            | Self::RequiredWithoutAll(_)
+            | Self::PresentWith(_)
+            | Self::PresentWithAll(_)
+            | Self::MissingWith(_)
+            | Self::MissingWithAll(_)
+            | Self::RequiredIfAccepted(_)
+            | Self::RequiredIfDeclined(_) => true,
             Self::Custom(rule) => rule.0.implicit(),
             _ => false,
         }
@@ -224,7 +572,7 @@ fn collection(value: Option<&Value>) -> Option<Vec<&Value>> {
     }
 }
 
-fn display_value(value: &Value) -> String {
+pub(super) fn display_value(value: &Value) -> String {
     match value {
         Value::Null => "empty".to_owned(),
         Value::Array(_) | Value::Object(_) => "array".to_owned(),
@@ -235,7 +583,7 @@ fn display_value(value: &Value) -> String {
 
 // Parse only the expected scalar type, using the request decoder's existing
 // form conversions. Failed decoding never contributes a recovery value.
-fn condition_matches(actual: &Value, expected: &Value) -> bool {
+pub(super) fn condition_matches(actual: &Value, expected: &Value) -> bool {
     match expected {
         Value::Bool(expected) => crate::http::typed::deserialize::<bool>(actual, &[]).ok() == Some(*expected),
         Value::Number(expected) if expected.is_i64() => {
@@ -318,5 +666,11 @@ impl<T: ValidationRule> ErasedRule for T {
 
     fn implicit(&self) -> bool {
         ValidationRule::implicit(self)
+    }
+}
+
+impl std::fmt::Debug for CustomRule {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CustomRule(..)")
     }
 }

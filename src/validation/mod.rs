@@ -31,7 +31,9 @@ mod invalid_input;
 pub use invalid_input::InvalidInput;
 
 pub(crate) mod messages;
+mod presence;
 mod rules;
+mod text;
 use messages::{Message, Presentation};
 pub use rules::{CustomRule, Rule};
 

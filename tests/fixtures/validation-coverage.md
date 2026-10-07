@@ -8,9 +8,13 @@ its `Validator.php` and `ValidatesAttributes.php` match the reference checkout.
 The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
-There are 166 generated cases across the six fixture files. The audit added
-59 cases, plus application regressions for key handling, collection scope and
-typed output, and the missing error-summary boundaries.
+There are 4,192 generated cases across seven behavior fixture files, plus a
+snapshot of all 70 default templates with a Laravel Classic equivalent. The
+catalog matrix covers each new rule on missing, null, blank, boolean, numeric,
+string and collection input, both with and without nullable handling. Conditional
+cases distinguish submitted values from missing references, and compare complete
+messages with friendly labels. Additional cases cover Unicode categories,
+numeric text conversion, format boundaries, JSON depth and escaped strings.
 
 | Classic tests reviewed | Omega coverage |
 | --- | --- |
@@ -22,6 +26,7 @@ typed output, and the missing error-summary boundaries.
 | `ValidationValidatorTest`: distinct, revalidation, validated data selection; `ValidationForEachTest`: segmented distinct rules | Strict distinct fixtures, independent collection/revalidation tests, and typed struct output tests; object equality and per-list scoping are also covered in `tests/validation_composition.rs` |
 | `ValidationValidatorTest`: custom inline messages, attribute names, referenced attribute names, index and position replacement | `validation-messages.json` and `tests/validation_messages.rs`: 20 Classic cases, plus decoding metadata, aliases, independent collection/entry scopes, sparse form keys, custom-rule labels and literal parameters |
 | `ValidationValidatorTest::testFailingOnce` and `Validator::shouldStopValidating` | `validation-bail.json`: 17 Classic cases for rule position, field isolation, required/nullable behavior and sparse entries; `tests/validation_async.rs` covers await order, request context, service failures, cancellation and typed child stopping |
+| `ValidationValidatorTest`: accepted/declined and conditional variants, filled/present/missing families, remaining required/prohibited families, prohibits, text, choice, equality, digit and format rules | `validation-catalog.json` and `tests/validation_catalog.rs`: 4,026 Classic cases, plus JSON/form application flows and sparse typed-list references with aliases; `validation-default-messages.json` audits every built-in default and corresponding decoder message |
 | `ValidationExceptionTest`: zero/one/two/three-message summaries; integration `RequestValidationTest`: success/failure | `src/validation/invalid_input.rs` summary tests and existing application validation tests for API, browser, htmx and Inertia responses |
 
 The audit also inspected the fluent string/array and required-if/prohibited-if
@@ -36,11 +41,13 @@ macro tests cover invalid declarations and unsupported serde transformations.
   `Option<T>` supplies nullable behavior. Defaults never replace submitted
   values before rules run.
 - `nested` and `each` explicitly traverse typed children. A failed built-in
-  requirement or any failing rule with `bail` stops that field and its
+  presence or acceptance rule or any failing rule with `bail` stops that field and its
   descendants. A malformed object or list reports at its parent. Classic expands independent wildcard paths instead.
 - Dots identify nested paths. The derive rejects literal dots in serde field
   names. Lists require numeric keys; associative map-entry traversal and
   escaped literal-dot paths are not provided.
+- `same` and `different` preserve distinct JSON array and object shapes. Object
+  key order matters in these comparisons, as in Classic strict array equality.
 - Length and collection counts have separate rules. PHP numeric/file branches
   of overloaded `min` and `max` do not apply to them.
 - Conditional strings compare exactly; boolean and numeric expectations use
@@ -56,10 +63,11 @@ macro tests cover invalid declarations and unsupported serde transformations.
 ## Unsupported Classic behavior
 
 This audit does not claim coverage of Classic's entire validator. Multiple
-comparison values for `required_if`/`prohibited_if`, custom confirmation names,
+comparison values for value-comparison conditional rules, custom confirmation names,
 global fail-fast, dynamic `sometimes`, conditional exclusion, array key
 allowlists, associative traversal, database/file rules and the rest of the rule
-catalog remain outside the current API. Custom rules currently return one
+catalog (including date, regex, email, URL, numeric arithmetic and structural
+collection rules) remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
 keys, validator mutation and translation APIs are not implemented. Named error
 bags, translation catalogs, application-wide message overrides, deeper index placeholders and ordinal positions remain future work.
@@ -70,7 +78,7 @@ Run each validation PHP generator with the skeleton's Composer dependencies
 installed, then run:
 
 ```sh
-cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async
+cargo test --test validation --test validation_rules --test validation_composition --test validation_classic --test validation_messages --test validation_async --test validation_catalog
 ```
 
 The generators retain readable input cases and let Classic supply the expected
