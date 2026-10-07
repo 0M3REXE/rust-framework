@@ -54,8 +54,8 @@ mod verbosity;
 
 pub use output::Console;
 pub use progress::{Progress, ProgressGroup, ProgressUpdate};
-pub(crate) use prompt::{Answer, ExpectedKind, ExpectedPrompt};
-pub use prompt::{Choice, Prompt, PromptError, Suggest};
+pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedKind, ExpectedPrompt};
+pub use prompt::{Choice, ChoicePrompt, MultiselectPrompt, Prompt, PromptError, Suggest};
 pub use signals::{Signal, Signals};
 pub use verbosity::Verbosity;
 

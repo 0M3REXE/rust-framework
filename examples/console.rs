@@ -61,6 +61,18 @@ impl InteractiveGreet {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Environment {
+    Local,
+    Production,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Feature {
+    Mail,
+    Search,
+}
+
 /// Try the console's prompts, message styles and progress displays.
 #[derive(clap::Parser)]
 #[command(name = "console:showcase")]
@@ -78,26 +90,23 @@ impl ConsoleShowcase {
             .choice(
                 "Environment?",
                 [
-                    Choice::new("local", "Local").hint("Your development machine"),
-                    Choice::new("production", "Production").hint("Live customer traffic"),
+                    Choice::new(Environment::Local, "Local").hint("Your development machine"),
+                    Choice::new(Environment::Production, "Production").hint("Live customer traffic"),
                 ],
             )
-            .default("local")
+            .default(Environment::Local)
             .await?;
         let features = console
             .multiselect(
                 "Features?",
                 [
-                    Choice::new("mail", "Email").hint("Send notifications"),
-                    Choice::new("search", "Search").hint("Find records"),
+                    Choice::new(Feature::Mail, "Email").hint("Send notifications"),
+                    Choice::new(Feature::Search, "Search").hint("Find records"),
                 ],
             )
-            .default(["mail"])
+            .default([Feature::Mail])
             .await?;
-        console.note(
-            "Configuration",
-            format!("{description}\n{environment}: {}", features.join(", ")),
-        )?;
+        console.note("Configuration", format!("{description}\n{environment:?}: {features:?}"))?;
         console.step("Preparing application...")?;
         let group = console.progress_group("Preparation")?;
         let mut assets = group.spinner("Building assets...")?;
@@ -116,7 +125,7 @@ impl ConsoleShowcase {
         let prepared = console
             .progress_each("Preparing features", features, |feature, mut progress| async move {
                 progress
-                    .with_message(format!("Preparing {feature}"))
+                    .with_message(format!("Preparing {feature:?}"))
                     .with_hint("Checking feature configuration");
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 Ok(feature)

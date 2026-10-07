@@ -52,7 +52,7 @@ app.command("mail:send 42 --queue=high")
 
 See [Testing Commands](console.md#testing-commands) for exact argument vectors, stderr assertions and execution behavior.
 
-Script interactive input with `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password` and `expects_multiselect` before awaiting the command. Answers must pass the command's validation. Expectations are checked automatically, and notes and progress messages are captured on stderr.
+Script interactive input with `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password` and `expects_multiselect` before awaiting the command. For typed choices, supply the actual enum variants or IDs; string menus also accept string literals. Answers must pass the command's validation. Expectations are checked automatically, and notes and progress messages are captured on stderr.
 
 <a name="unit-and-application-tests"></a>
 ## Unit and Application Tests

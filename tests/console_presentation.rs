@@ -38,8 +38,12 @@ impl Describe {
             .choice(
                 "Environment?",
                 [
-                    Choice::new("production", "Production").hint("Live traffic"),
-                    Choice::new(if self.duplicate { "production" } else { "staging" }, "Staging").hint("Test traffic"),
+                    Choice::new("production".to_owned(), "Production").hint("Live traffic"),
+                    Choice::new(
+                        if self.duplicate { "production" } else { "staging" }.to_owned(),
+                        "Staging",
+                    )
+                    .hint("Test traffic"),
                 ],
             )
             .searchable()
@@ -225,10 +229,6 @@ async fn unsupported_multiline_combinations_return_configuration_errors() {
         async fn handle(self, console: &mut Console) -> laravel::Result<()> {
             let prompt = match self.kind.as_str() {
                 "password" => console.password("Value?"),
-                "choice" => {
-                    let choices = ["a", "b"];
-                    console.choice("Value?", choices.as_slice())
-                }
                 _ => console.ask("Value?").autocomplete(["a"]),
             };
             prompt.multiline().default("a").await?;
@@ -241,7 +241,7 @@ async fn unsupported_multiline_combinations_return_configuration_errors() {
             commands.add::<Invalid>();
         })
         .create();
-    for kind in ["password", "choice", "autocomplete"] {
+    for kind in ["password", "autocomplete"] {
         application
             .command(&format!("invalid {kind} -n"))
             .await

@@ -3,7 +3,7 @@ use std::io::{self, IsTerminal, Write};
 use comfy_table::{ContentArrangement, Table, presets::UTF8_FULL_CONDENSED};
 
 use super::Verbosity;
-use super::prompt::{Choice, Interaction, Prompt, Question};
+use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Prompt};
 
 /// A command's output and interactive input.
 ///
@@ -332,7 +332,7 @@ impl Console {
     /// # Ok(()) }
     /// ```
     pub fn ask(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
-        Prompt::text(self, question.into(), Question::Text)
+        Prompt::text(self, question.into(), false)
     }
 
     /// Ask for masked text. Empty input is accepted unless `required(true)` is set.
@@ -344,7 +344,7 @@ impl Console {
     /// # Ok(()) }
     /// ```
     pub fn password(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
-        Prompt::text(self, question.into(), Question::Password)
+        Prompt::text(self, question.into(), true)
     }
 
     /// Display a titled note on stderr. Redirected and captured output is plain text.
@@ -383,21 +383,23 @@ impl Console {
 
     /// Choose one of the provided values using an arrow-key menu.
     ///
-    /// The result and optional default are the string value, rather than its index
-    /// or label. Pass [`Choice`] options to supply separate labels and hints.
+    /// Plain strings return an owned `String`. Pass [`Choice<T>`](Choice) options
+    /// for typed values with separate labels and hints. Defaults and validators
+    /// use the stored value, rather than its index or label.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
     /// let queue = console.choice("Which queue?", ["default", "high"]).default("default").await?;
     /// # Ok(()) }
     /// ```
-    pub fn choice<I, S>(&mut self, question: impl Into<String>, choices: I) -> Prompt<'_, String>
+    pub fn choice<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> ChoicePrompt<'_, T>
     where
         I: IntoIterator<Item = S>,
-        S: Into<Choice>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
     {
         let choices = choices.into_iter().map(Into::into).collect();
-        Prompt::text(self, question.into(), Question::Choice(choices))
+        ChoicePrompt::new(self, question.into(), choices)
     }
 
     /// Choose multiple values. Space toggles an option; Enter submits.
@@ -410,13 +412,14 @@ impl Console {
     ///     .searchable().default(["editor"]).await?;
     /// # Ok(()) }
     /// ```
-    pub fn multiselect<I, S>(&mut self, question: impl Into<String>, choices: I) -> Prompt<'_, Vec<String>>
+    pub fn multiselect<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> MultiselectPrompt<'_, T>
     where
         I: IntoIterator<Item = S>,
-        S: Into<Choice>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
     {
         let choices = choices.into_iter().map(Into::into).collect();
-        Prompt::multiple(self, question.into(), choices)
+        MultiselectPrompt::new(self, question.into(), choices)
     }
 }
 

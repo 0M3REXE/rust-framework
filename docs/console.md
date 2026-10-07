@@ -231,7 +231,52 @@ let environment = console.choice("Environment?", [
 ]).default("staging").await?;
 ```
 
-The returned string is `production` or `staging`. Defaults, validators and scripted test answers use these values, rather than labels. `Choice` also works with `multiselect`; options may share a label but must have unique values. Plain string options remain shorthand for matching values and labels.
+The returned value is `"production"` or `"staging"`. Defaults, validators and scripted test answers use these values, rather than labels. `Choice` also works with `multiselect`; options may share a label but must have unique values. Plain string options remain shorthand for matching values and labels.
+
+### Typed Choices
+
+`Choice<T>` preserves the stored value's type. Use enum variants, numeric IDs, or application values directly:
+
+```rust
+use laravel::console::Choice;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Environment {
+    Production,
+    Staging,
+}
+
+let environment: Environment = console.choice("Environment?", [
+    Choice::new(Environment::Production, "Production").hint("Live customer traffic"),
+    Choice::new(Environment::Staging, "Staging").hint("Testing environment"),
+])
+    .default(Environment::Staging)
+    .searchable()
+    .validate(|environment: &Environment| {
+        if *environment == Environment::Production {
+            Err("Use staging for this operation.")
+        } else {
+            Ok(())
+        }
+    })
+    .await?;
+```
+
+The menu returns `Environment` directly. Defaults and validators use the same type; selecting an option never parses its label. Values must implement `Clone + Eq + Send + 'static`. They don't need `Display`, `Debug`, `Hash`, or serialization traits. Options must have unique values; labels may repeat.
+
+Typed values also work with `multiselect`, which returns `Vec<T>` in menu order:
+
+```rust
+let ids: Vec<u64> = console.multiselect("Records?", [
+    Choice::new(10u64, "Taylor"),
+    Choice::new(20u64, "Jess"),
+])
+    .default([20u64])
+    .required(true)
+    .await?;
+```
+
+Plain string options such as `["default", "high"]` still return owned `String` values. An explicit `Choice::new("high", "High")` now stores `&str`; use `Choice::new("high".to_owned(), "High")` when you need a `String`. Use owned values for text or objects borrowed from temporary data. Menu builders expose selection options; multiline, placeholders, and autocomplete belong to `ask`.
 
 ### Multiple and Searchable Choices
 
@@ -244,7 +289,7 @@ let roles = console.multiselect("Which roles?", ["admin", "editor", "viewer"])
     .await?;
 ```
 
-`multiselect` returns a `Vec<String>` in menu order, including in tests and with defaults. Default and scripted selections must belong to the menu and cannot contain duplicates. To select nothing without interaction, provide an explicit empty default, such as `.default(Vec::<String>::new())`.
+With plain string options, `multiselect` returns a `Vec<String>` in menu order, including in tests and with defaults. Default and scripted selections must belong to the menu and cannot contain duplicates. To select nothing without interaction, provide an explicit empty default, such as `.default(Vec::<String>::new())`.
 
 Add `.searchable()` to either `choice` or `multiselect` to filter the options by typing. You can also validate a selected value or set of values with `.validate(...)`; a rejected terminal selection reopens the menu with the previous selection.
 
@@ -559,6 +604,18 @@ app.command("user:create")
 ```
 
 Autocomplete uses `expects_question`, and searchable single choices use `expects_choice`. Scripted answers must pass the command's validation; invalid answers fail the test even when the command handles the validation error. Notes and progress messages are captured on stderr without terminal styling.
+
+For typed menus, supply the actual stored values. These examples use the `Environment` enum above and a command that asks both questions:
+
+```rust
+app.command("setup")
+    .expects_choice("Environment?", Environment::Staging)
+    .expects_multiselect("Records?", [10u64, 20u64])
+    .await
+    .assert_successful();
+```
+
+Typed expectations must use the menu's value type, including the numeric type (`20u64`, rather than `20u32`). Wrong types fail with a diagnostic naming the question and both types, including for empty multiselect answers. String expectations work with both owned and borrowed string menus. Test answers must be owned or static; convert dynamically borrowed text with `.to_owned()`. Invalid values, duplicates, and rejected validation still fail automatically.
 
 Deliver simulated signals to command traps with `sends_signal`:
 
