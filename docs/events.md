@@ -1,6 +1,6 @@
 # Events
 
-Events describe something that happened. A plain Rust struct carries the data, and async listener functions do the work that follows. Register listeners explicitly or discover functions marked with `#[listener]`.
+Events describe something that happened. A plain Rust struct carries the data, and async listener functions do the work that follows. Application functions marked with `#[listener]` are discovered automatically; functions and closures can also be registered explicitly.
 
 ## Defining Events and Listeners
 
@@ -34,7 +34,7 @@ Listeners inherit the dispatching task's application context, including configur
 
 ## Registering Listeners
 
-Register listeners in `src/app.rs` with `with_events`. The event type is inferred from the function's first argument:
+To register listeners explicitly, use `with_events` in `src/app.rs`. The event type is inferred from the function's first argument:
 
 ```rust
 Application::configure()
@@ -56,7 +56,7 @@ fn events(&self, events: &mut Dispatcher, config: &Config) {
 }
 ```
 
-Every provider's `events` hook runs in provider order, then the application's `with_events` callbacks run in the order they were added. Configuration is final, but services have not been built. Listeners resolve their dependencies when they execute. The framework registers the configured dispatcher as a service before providers register services.
+Every provider's `events` hook runs in provider order, then tagged listeners in the `app` crate are discovered, then the application's `with_events` callbacks run in the order they were added. Configuration is final, but services have not been built. Listeners resolve their dependencies when they execute. The framework registers the configured dispatcher as a service before providers register services.
 
 Registration happens during startup. Runtime dispatch reads the registry, so independent requests may dispatch concurrently. Registering the same listener twice runs it twice.
 
@@ -73,7 +73,11 @@ async fn record_order(event: Event<OrderPlaced>, audit: Inject<AuditLog>) {
 }
 ```
 
-Enable discovery from the crate containing those listeners:
+Laravel Omega automatically discovers tagged functions compiled into the application library named `app`, as configured by `[lib] name = "app"` in the skeleton's `Cargo.toml`. No discovery callback is needed in `src/app.rs`.
+
+You can put tagged functions in any compiled application module, such as `src/listeners/`; declare modules with `mod` as usual. An unreferenced source file is not compiled and cannot be discovered. Generic, unsafe and non-async listeners are unsupported.
+
+If your application uses a different library name, enable discovery from that crate:
 
 ```rust
 Application::configure()
@@ -82,11 +86,9 @@ Application::configure()
     })
 ```
 
-The application skeleton enables this in `src/app.rs`. You can put tagged functions in any compiled application module, such as `src/listeners/`; declare modules with `mod` as usual. An unreferenced source file is not compiled and cannot be discovered. Generic, unsafe and non-async listeners are unsupported.
+Package discovery remains opt-in. A package may discover its own tagged functions by calling `discover(env!("CARGO_CRATE_NAME"))` from its provider's `events` hook. Tagged functions from other crate names aren't activated automatically.
 
-Discovery is opt-in per crate, per application. It doesn't activate tagged listeners from dependency crates. A package may opt into its own tagged functions by calling `discover(env!("CARGO_CRATE_NAME"))` from its provider's `events` hook. An unregistered package provider doesn't activate those listeners.
-
-Each discovery call appends listeners in fully qualified Rust-path order. Repeating discovery for the same crate does nothing. Explicit listeners before or after that call retain their registration order. Register a tagged function either through discovery or explicitly; doing both runs it twice.
+Discovery appends listeners in fully qualified Rust-path order, once per crate per application. Calling `discover("app")` again in a builder callback doesn't register the automatic listeners twice. Explicit listeners retain their registration order. Avoid also passing a discovered tagged function to `listen`; doing so runs it twice.
 
 ## Dispatching Events
 

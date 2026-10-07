@@ -296,7 +296,8 @@ impl ApplicationBuilder {
     }
 
     /// Register event listeners with the final configuration, after every provider's
-    /// `events` hook. Listeners run in the order they are registered.
+    /// `events` hook and automatic discovery of tagged listeners in the `app` crate.
+    /// Listeners run in the order they are registered.
     ///
     /// ```
     /// use laravel::{Application, event::Event};
@@ -469,6 +470,7 @@ impl ApplicationBuilder {
         for provider in providers.iter() {
             provider.provider.events(&mut events, &config);
         }
+        events.discover("app");
         for configure in self.events {
             configure(&mut events, &config);
         }

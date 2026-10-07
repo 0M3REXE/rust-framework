@@ -1,6 +1,7 @@
 //! Typed events, async listeners and service injection.
 //!
-//! Register listeners with [`ApplicationBuilder::with_events`](crate::foundation::ApplicationBuilder::with_events).
+//! Tagged listeners in the `app` crate are discovered automatically. Register
+//! other listeners with [`ApplicationBuilder::with_events`](crate::foundation::ApplicationBuilder::with_events).
 //! Dispatching awaits listeners in registration order and returns the first failure.
 //!
 //! ```
@@ -38,7 +39,10 @@ use crate::Result;
 use crate::container::{self, Inject};
 use crate::context::Context;
 
-/// Mark an async function for opt-in, crate-scoped [`Dispatcher::discover`].
+/// Mark an async function as an event listener.
+///
+/// Applications automatically discover tagged functions in their `app` library
+/// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
 /// The first argument is an [`Event<T>`](Event), followed by up to fifteen
 /// `Inject<T>` arguments. Return `()` or `laravel::Result<()>`.
@@ -49,9 +53,7 @@ use crate::context::Context;
 /// struct OrderPlaced;
 /// #[listener]
 /// async fn record_order(_: Event<OrderPlaced>) {}
-/// laravel::Application::configure().with_events(|events, _| {
-///     events.discover(env!("CARGO_CRATE_NAME"));
-/// });
+/// laravel::Application::configure();
 /// ```
 ///
 /// ```compile_fail
@@ -101,7 +103,8 @@ type Call = Box<dyn Fn(Payload) -> BoxFuture<'static, Result<()>> + Send + Sync>
 
 /// Listeners configured during application setup, then shared read-only.
 ///
-/// Providers register first, followed by the application's `with_events` hooks.
+/// Providers register first, then tagged listeners in `app` are discovered,
+/// followed by the application's `with_events` hooks.
 /// Registering a listener twice runs it twice; repeated discovery of a crate is ignored.
 #[derive(Default)]
 pub struct Dispatcher {
@@ -145,9 +148,10 @@ impl Dispatcher {
 
     /// Append this crate's `#[listener]` functions in fully qualified Rust-path order.
     ///
-    /// Pass `env!("CARGO_CRATE_NAME")` from your application crate. Discovery only
-    /// includes compiled modules in that crate, and runs once per crate per dispatcher.
-    /// Other crates, including packages with unregistered providers, are excluded.
+    /// Applications discover the `app` crate automatically, after providers register
+    /// listeners and before `with_events` hooks. Pass `env!("CARGO_CRATE_NAME")` from
+    /// a package provider or an application with a custom library name to opt in.
+    /// Only compiled modules in that crate are included, once per dispatcher.
     ///
     /// ```
     /// laravel::Application::configure().with_events(|events, _| {
@@ -417,6 +421,59 @@ mod tests {
         }
     }
 
+    struct ApplicationEvent;
+    #[derive(Default)]
+    struct Registrations(std::sync::Mutex<Vec<&'static str>>);
+
+    async fn application_listener(_: Event<ApplicationEvent>, registrations: Inject<Registrations>) {
+        registrations.0.lock().unwrap().push("discovered app");
+    }
+    inventory::submit! {
+        __Registration {
+            crate_name: "app",
+            name: || "app::application_listener",
+            register: |events| { events.listen(application_listener); },
+        }
+    }
+
+    #[tokio::test]
+    async fn app_discovery_runs_between_providers_and_builder_hooks_once_per_application() {
+        struct PackageProvider;
+        impl crate::foundation::ServiceProvider for PackageProvider {
+            fn events(&self, events: &mut Dispatcher, _: &crate::config::Config) {
+                events.listen(
+                    |_: Event<ApplicationEvent>, registrations: Inject<Registrations>| async move {
+                        registrations.0.lock().unwrap().push("provider");
+                    },
+                );
+            }
+        }
+        for _ in 0..2 {
+            let app = crate::Application::configure()
+                .with_env(crate::config::Env::default())
+                .with_services(|services| {
+                    services.instance(Registrations::default());
+                })
+                .with_providers(|providers| {
+                    providers.add(PackageProvider);
+                })
+                .with_events(|events, _| {
+                    events.listen(
+                        |_: Event<ApplicationEvent>, registrations: Inject<Registrations>| async move {
+                            registrations.0.lock().unwrap().push("builder hook");
+                        },
+                    );
+                    events.discover("app").discover("app");
+                })
+                .create();
+            app.scope(dispatch(ApplicationEvent)).await.unwrap();
+            assert_eq!(
+                *app.resolve::<Registrations>().await.0.lock().unwrap(),
+                ["provider", "discovered app", "builder hook"]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn dependency_records_only_activate_when_their_provider_discovers_them() {
         struct PackageProvider;
@@ -437,9 +494,6 @@ mod tests {
                     if enabled {
                         providers.add(PackageProvider);
                     }
-                })
-                .with_events(|events, _| {
-                    events.discover("application");
                 })
                 .create();
             app.scope(dispatch(DependencyEvent)).await.unwrap();

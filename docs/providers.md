@@ -155,7 +155,7 @@ fn events(&self, events: &mut Dispatcher, _config: &Config) {
 }
 ```
 
-Listeners resolve their `Inject<T>` arguments when an event is dispatched. Providers run first, then the application's `with_events` callbacks. Packages may discover their own `#[listener]` functions by calling `events.discover(env!("CARGO_CRATE_NAME"))` here.
+Listeners resolve their `Inject<T>` arguments when an event is dispatched. Providers run first, then tagged listeners in the `app` crate are discovered automatically, then the application's `with_events` callbacks run. Packages may discover their own `#[listener]` functions by calling `events.discover(env!("CARGO_CRATE_NAME"))` here.
 
 <a name="the-commands-method"></a>
 ### The Commands Method
@@ -227,7 +227,7 @@ When a closure grows past a few lines, give it a name, as the route files do: `.
 Providers run in the order they're added, one hook at a time:
 
 1. Every provider's `config` sets its defaults, then the application's `with_config` runs.
-2. Every provider's `events`, then the application's `with_events`, with the final configuration.
+2. Every provider's `events`, then automatic listener discovery in the `app` crate, then the application's `with_events`, with the final configuration.
 3. Every provider's `register`, then the application's `with_services`.
 4. Every provider's `middleware`, then the application's `with_middleware`.
 5. Every provider's `routes`, then the application's `with_routing`.

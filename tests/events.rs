@@ -379,7 +379,7 @@ mod discovered {
 }
 
 #[tokio::test]
-async fn discovery_is_opt_in_scoped_sorted_idempotent_and_per_application() {
+async fn custom_crate_discovery_is_opt_in_scoped_sorted_idempotent_and_per_application() {
     let manual = configure()
         .with_events(|events, _| {
             events.listen(record);

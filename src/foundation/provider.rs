@@ -100,7 +100,8 @@ pub trait ServiceProvider: Send + Sync + 'static {
     }
 
     /// Register event listeners with the final configuration, before services build.
-    /// The application's `with_events` hooks run after every provider's.
+    /// Tagged listeners in `app` are discovered after every provider's hook,
+    /// followed by the application's `with_events` hooks.
     ///
     /// ```
     /// use laravel::{prelude::*, event::{Dispatcher, Event}};

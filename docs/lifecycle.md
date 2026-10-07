@@ -26,9 +26,10 @@ Your application begins in `src/app.rs`, with `Application::configure()`. Like P
 When the application is created, by `try_create()` in your `main` function or `create()` in your tests, Laravel Omega puts it together, in this order:
 
 1. **Configuration.** The environment and the working directory's `.env` file are read into an `Env` value. Every service provider sets its config defaults, then your config files run, so your application has the last word. If any environment variable was invalid, the application stops here, listing them all.
-2. **Services.** With the configuration final, every service provider registers its services.
-3. **Middleware and routes.** Every provider adds its middleware, then your `with_middleware` runs. Every provider adds its routes, then your `with_routing` runs. Both receive the final configuration.
-4. **Checking.** The encryption key is checked, and every route is validated: two routes for the same method and URI, or paths that conflict, stop the application with a list of every problem.
+2. **Events.** Every provider's `events` hook runs, tagged listeners in the `app` crate are discovered automatically, then your `with_events` callbacks run, with the final configuration.
+3. **Services.** Every service provider registers its services, then your `with_services` callbacks run.
+4. **Middleware and routes.** Every provider adds its middleware, then your `with_middleware` runs. Every provider adds its routes, then your `with_routing` runs. Both receive the final configuration.
+5. **Checking.** The encryption key is checked, and every route is validated: two routes for the same method and URI, or paths that conflict, stop the application with a list of every problem.
 
 Because all of this happens when the application is created, it happens in every test, too. A mistake in your routes fails your test suite right away, never in the middle of a request.
 

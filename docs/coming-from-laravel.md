@@ -5,7 +5,7 @@
     - [The Compiler Is Your First Test](#the-compiler-is-your-first-test)
     - [Errors Are Values](#errors-are-values)
     - [Everything Is Async](#everything-is-async)
-    - [Nothing Is Discovered, Everything Is Declared](#nothing-is-discovered-everything-is-declared)
+    - [Modules and Dependencies Are Explicit](#nothing-is-discovered-everything-is-declared)
     - [Your Application Has No Service Providers](#your-application-has-no-service-providers)
     - [Mistakes Stop the Application From Starting](#mistakes-stop-the-application-from-starting)
 - [A Little Rust for PHP Developers](#a-little-rust-for-php-developers)
@@ -76,7 +76,7 @@ let user = users.find(id).await?;
 The good news is that `.await` reads like ordinary sequential code, and it marks exactly where your code might wait. Your handlers are `async fn`s, and that's most of what you need to know to begin.
 
 <a name="nothing-is-discovered-everything-is-declared"></a>
-### Nothing Is Discovered, Everything Is Declared
+### Modules and Dependencies Are Explicit
 
 PHP Laravel finds things for you: package discovery, reflection-based dependency injection, controllers resolved from strings. Rust has no runtime reflection, so in Laravel Omega things are declared instead:
 
@@ -85,6 +85,8 @@ PHP Laravel finds things for you: package discovery, reflection-based dependency
 - **Dependencies** are asked for explicitly: a handler names the services it needs as its arguments, rather than having them injected into a constructor.
 
 It's a little more typing, and it makes dependencies visible where they are used.
+
+Event listeners are discovered automatically when a compiled function in the `app` crate has `#[listener]`. Package listeners and applications with other library names opt into discovery explicitly. See [Events](events.md#discovering-tagged-listeners).
 
 <a name="your-application-has-no-service-providers"></a>
 ### Your Application Has No Service Providers
@@ -500,7 +502,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 
 | PHP Laravel | Laravel Omega |
 | --- | --- |
-| Events can use string names, wildcards and propagation controls | [Events](events.md) are typed structs with async listeners; discovery is opt-in per crate, and errors stop dispatch |
+| Events can use string names, wildcards and propagation controls | [Events](events.md) are typed structs with async listeners; tagged listeners in `app` are discovered automatically, other crates opt in, and errors stop dispatch |
 | Event facade fakes remain active until replaced or a scoped callback ends | [Event fakes](events.md#testing-events) belong to an application and remain active while their handle is alive; assertions inspect typed payloads |
 | The container autowires classes, resolves interfaces, and has `bind`, `scoped`, `extend` and tags | Services are registered instances and singletons, found by type and built at boot |
 | `once` is keyed by its call site and captured variables, per object | By call site, per request, and a closure can't capture: use `once_for` with a key. A result that's an error is kept too |
