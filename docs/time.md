@@ -143,6 +143,8 @@ From [input](requests.md#typed-input-values), deserialize them like any other va
 
 For validated input, declare [`date`](validation.md#calendar-dates) on a `civil::Date` field or [`datetime`](validation.md#date-times) on a `Timestamp` field. These rules check the submitted format before Serde builds the typed value; before/after rules can compare two dates or two timestamp instants.
 
+For alternate formats, use [`date_format`](validation.md#date-formats) on a `String` field, then parse it with `civil::Date::strptime("%d/%m/%Y", &input.birthday)?`. The validation rule does not change the type's Serde decoder.
+
 <a name="storing-and-serializing-dates"></a>
 ## Storing and Serializing Dates
 

@@ -278,6 +278,7 @@ Default messages follow Laravel Classic's numeric wording, such as “The maximu
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
 | `date` | `Rule::Date` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
+| `date_equals("starts_on")` | `Rule::date_equals("starts_on")` | A calendar date equal to the referenced date, or a timestamp representing the same instant |
 | `after("starts_on")` | `Rule::after("starts_on")` | A calendar date strictly after the referenced date |
 | `after_or_equal("starts_on")` | `Rule::after_or_equal("starts_on")` | A calendar date on or after the referenced date |
 | `before("ends_on")` | `Rule::before("ends_on")` | A calendar date strictly before the referenced date |
@@ -303,7 +304,7 @@ async fn store(Valid(booking): Valid<Booking>) -> String {
 
 An HTML `<input type="date" name="starts_on">` submits a string such as `2024-02-29`. Rules check that submitted text, then Serde uses Jiff's `Deserialize` implementation to build a `Date`. The handler receives a typed date, and serialization produces a calendar date string again. `laravel::time` re-exports Jiff, so this example needs no separate dependency. Use `String` instead when the handler needs the submitted text, or `Option<Date>` for nullable dates.
 
-Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by `date`. Use [`datetime`](#date-times) for timestamps. Configurable date formats are not available yet.
+Parsing requires ASCII digits, a four-digit positive year, two-digit month and day, and a real Gregorian calendar date. Leap years are checked; `2024-02-29` passes while `2023-02-29` and `2024-04-31` fail. Rules operate on normalized input. Relative dates, alternate formats, timestamps and time zones are not accepted by `date`. Use [`datetime`](#date-times) for timestamps or [`date_format`](#date-formats) for alternate formats.
 
 Comparisons accept two calendar dates or two [timestamps](#date-times), even without a separate format rule. Mixing the kinds fails: a calendar date has no time or offset from which to determine an instant. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
 
@@ -338,9 +339,55 @@ Offset-less local times, spaces in place of `T`, named time-zone annotations, Un
 
 Rules check normalized submitted text before Serde decodes it. A `Timestamp` serializes in UTC with `Z`, preserving nanosecond precision; a `String` field keeps its submitted offset and text. Use `Option<Timestamp>` for nullable input, or `each(datetime)` for scalar lists. Jiff's own parser accepts a wider range of representations; `datetime` enforces this input contract.
 
-The existing `after`, `after_or_equal`, `before` and `before_or_equal` rules compare timestamps as instants at nanosecond precision. `2024-02-29T09:30:00-05:00` and `2024-02-29T14:30:00Z` are equal, so inclusive comparisons pass and strict comparisons fail. References, aliases, labels and list scopes work as described for calendar dates.
+The `date_equals`, `after`, `after_or_equal`, `before` and `before_or_equal` rules compare timestamps as instants at nanosecond precision. `2024-02-29T09:30:00-05:00` and `2024-02-29T14:30:00Z` are equal, so equality and inclusive comparisons pass and strict comparisons fail. References, aliases, labels and list scopes work as described for calendar dates.
 
 The format message key is `datetime`, with Laravel Classic's date wording: “The start time field must be a valid date.” Customize it with `messages(datetime = "The :attribute needs a timestamp with an offset.")`, including inside `each(...)`. Comparisons retain their existing keys and wording; malformed submitted values on a comparison use `date`. Add `bail` before a format rule and comparison when only the first failure should be shown, as in the example above.
+
+<a name="date-formats"></a>
+### Date Formats
+
+`date_format(...)` checks text against one or more Jiff strftime formats. Formats use percent directives, such as `%Y` for the year, `%m` for the month and `%d` for the day:
+
+```rust
+use laravel::time::civil::Date;
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct Profile {
+    #[validate(required, date_format("%d/%m/%Y", "%Y-%m-%d"))]
+    birthday: String,
+    #[validate(date_format("%H:%M"))]
+    reminder: Option<String>,
+    #[validate(date_format("%Y-%m-%dT%H:%M"))]
+    local_meeting: Option<String>,
+}
+
+// After validation, parse an alternate format explicitly:
+let birthday = Date::strptime("%d/%m/%Y", "29/02/2024")?;
+```
+
+Input must describe a real calendar date or a time with an hour, and must round-trip to exactly the same text using its format. Thus `%d/%m/%Y` rejects `29/02/2023` and `1/02/2024`. When a format includes both date and time, both must be valid. Request normalization happens first. A local time does not select a timezone or determine an instant.
+
+Formats are checked at compile time in the derive. Manual rules use the fallible `Rule::date_format(["%d/%m/%Y", "%Y-%m-%d"])?` builder. Incomplete dates such as `%Y-%m`, literal-only formats, and format-only directives such as `%Z` are rejected. Use numeric offsets for formatted timestamps and the separate `timezone` rule for named zones. See [Jiff's strftime reference](https://docs.rs/jiff/latest/jiff/fmt/strtime/index.html) for directives.
+
+This rule validates text; it does not change Serde's decoding format. Keep alternate-format fields as `String` and parse them afterward with Jiff. `date_equals` and before/after comparisons still require canonical calendar dates or RFC 3339 timestamps; they do not infer formats from `date_format`. Usually choose `date_format` instead of combining it with `date` or `datetime`.
+
+The default message is “The birthday field must match the format %d/%m/%Y, %Y-%m-%d.” The `:format` placeholder lists all accepted formats. Customize it with `messages(date_format = "Use day/month/year for :attribute.")`. Nullable fields, labels, `bail` and `each(date_format(...))` work as with other rules.
+
+### Timezones
+
+`timezone`, or `Rule::Timezone`, requires a name recognized by Jiff's bundled IANA timezone database, such as `America/Chicago`, `Europe/Paris` or `UTC`. Database aliases such as `US/Central` and case-insensitive names are accepted. Numeric offsets and POSIX timezone expressions fail. The rule does not rewrite submitted names or restrict them by country or region.
+
+```rust
+#[derive(serde::Deserialize, laravel::validation::Validate)]
+struct Preferences {
+    #[validate(required, timezone)]
+    timezone: String,
+}
+```
+
+Use the name with `laravel::time::tz::TimeZone::get(&preferences.timezone)` when a handler needs a timezone. The default message is “The timezone field must be a valid timezone.” Lists can use `each(timezone)`.
 
 ### Formats
 
@@ -570,7 +617,8 @@ A collection error uses the `tags` key; an entry error uses a key such as `tags.
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
 | `:other`, `:value` | Referenced field's label and conditional comparison value; `same` / `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, falling back to its label for an invalid or absent reference |
-| `:date` | Referenced field's label for calendar date comparisons; `:other` provides the same label |
+| `:date` | Referenced field's label for date and timestamp comparisons; `:other` provides the same label |
+| `:format` | Accepted `date_format` formats joined with `, ` |
 | `:values` | Referenced labels joined with ` / ` for presence groups; configured choices joined with `, ` for prefixes, suffixes, choices and `*_unless` |
 | `:index`, `:position` | First numeric path segment, zero based or one based |
 

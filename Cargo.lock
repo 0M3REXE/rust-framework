@@ -1338,6 +1338,7 @@ dependencies = [
 name = "laravel-omega-macros"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "proc-macro2",
  "quote",
  "regex",

@@ -182,6 +182,19 @@ impl syn::parse::Parse for Entry {
                             RULE.clone()
                         })
                     }
+                    Arguments::DateFormats => {
+                        let content;
+                        syn::parenthesized!(content in input);
+                        let formats = content.parse_terminated(|input| input.parse::<LitStr>(), Token![,])?;
+                        if formats.is_empty() {
+                            return Err(content.error("expected at least one date format"));
+                        }
+                        for format in &formats {
+                            check_date_format(format)?;
+                        }
+                        let formats: Vec<_> = formats.iter().collect();
+                        quote!(::laravel::validation::Rule::DateFormat(vec![#(#formats.into()),*]))
+                    }
                     Arguments::Schemes => {
                         if input.peek(syn::token::Paren) {
                             let content;
@@ -388,6 +401,7 @@ enum Arguments {
     Bare,
     Uuid,
     Pattern,
+    DateFormats,
     Count,
     Range,
     Conditional,
@@ -418,6 +432,9 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         "lte" => ("Lte", Reference, false),
         "date" => ("Date", Bare, false),
         "datetime" => ("DateTime", Bare, false),
+        "timezone" => ("Timezone", Bare, false),
+        "date_equals" => ("DateEquals", Reference, false),
+        "date_format" => ("DateFormat", DateFormats, false),
         "after" => ("After", Reference, false),
         "after_or_equal" => ("AfterOrEqual", Reference, false),
         "before" => ("Before", Reference, false),
@@ -626,6 +643,43 @@ fn unique(seen: &mut bool, name: &str) -> syn::Result<()> {
     Ok(())
 }
 
+fn check_date_format(format: &LitStr) -> syn::Result<()> {
+    let value = format.value();
+    let check = || -> Result<(), jiff::Error> {
+        let sample = jiff::fmt::strtime::format(&value, jiff::Timestamp::UNIX_EPOCH)?;
+        let parsed = jiff::fmt::strtime::BrokenDownTime::parse(&value, &sample)?;
+        let has_date = parsed.year().is_some()
+            || parsed.iso_week_year().is_some()
+            || parsed.month().is_some()
+            || parsed.day().is_some()
+            || parsed.day_of_year().is_some()
+            || parsed.iso_week().is_some()
+            || parsed.weekday().is_some();
+        if !has_date && parsed.hour().is_none() {
+            return Err(jiff::Error::from_args(format_args!(
+                "expected a complete date or a time with an hour"
+            )));
+        }
+        let time = parsed.to_time()?;
+        let mut normalized = if has_date {
+            jiff::fmt::strtime::BrokenDownTime::from(jiff::civil::DateTime::from_parts(parsed.to_date()?, time))
+        } else {
+            jiff::fmt::strtime::BrokenDownTime::from(time)
+        };
+        normalized.set_offset(parsed.offset());
+        if has_date && parsed.offset().is_some() {
+            parsed.to_timestamp()?;
+        }
+        if normalized.to_string(&value)? != sample {
+            return Err(jiff::Error::from_args(format_args!(
+                "date format cannot reproduce its parsed text"
+            )));
+        }
+        Ok(())
+    };
+    check().map_err(|error| syn::Error::new_spanned(format, error.to_string()))
+}
+
 fn check_reference(name: &LitStr) -> syn::Result<()> {
     let value = name.value();
     if value
@@ -791,6 +845,46 @@ mod tests {
         .unwrap()
         .to_string();
         assert!(result.contains("Rule :: custom (ascii :: Identifier)"));
+    }
+
+    #[test]
+    fn date_formats_are_checked_at_compile_time_and_date_references_reject_wildcards() {
+        let result = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(timezone)]
+                zone: String,
+                #[validate(date_equals("starts_at"))]
+                ends_at: String,
+                #[validate(
+                    date_format("%d/%m/%Y", "%Y-%m-%dT%H:%M", "%H:%M",),
+                    messages(date_format = "Use :format.")
+                )]
+                text: String,
+                #[validate(each(timezone, date_equals("date"), date_format("%F")))]
+                values: Vec<String>,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        assert!(result.contains("Rule :: Timezone"));
+        assert!(result.contains("Rule :: DateEquals"));
+        assert!(result.contains("Rule :: DateFormat"));
+        for attribute in [
+            quote!(#[validate(date_format())]),
+            quote!(#[validate(date_format("%"))]),
+            quote!(#[validate(date_format("%K"))]),
+            quote!(#[validate(date_format("%Y-%m"))]),
+            quote!(#[validate(date_format("%m %H"))]),
+            quote!(#[validate(date_format("%M"))]),
+            quote!(#[validate(date_format("literal"))]),
+            quote!(#[validate(date_format("%Z"))]),
+            quote!(#[validate(date_format = "%F")]),
+            quote!(#[validate(date_equals("items.*.date"))]),
+            quote!(#[validate(date_equals(""))]),
+            quote!(#[validate(timezone("US"))]),
+        ] {
+            assert!(expand(syn::parse2(quote!(struct Input { #attribute value: String })).unwrap()).is_err());
+        }
     }
 
     #[test]

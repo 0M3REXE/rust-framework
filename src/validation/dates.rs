@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 
 use jiff::Timestamp;
 use jiff::civil::Date;
+use jiff::fmt::strtime::BrokenDownTime;
 use serde_json::Value;
 
 use super::messages::Message;
@@ -72,6 +73,39 @@ enum Temporal {
     Instant(Timestamp),
 }
 
+pub(super) fn formatted(format: &str, text: &str) -> Result<(), jiff::Error> {
+    let parsed = BrokenDownTime::parse(format, text)?;
+    let has_date = parsed.year().is_some()
+        || parsed.iso_week_year().is_some()
+        || parsed.month().is_some()
+        || parsed.day().is_some()
+        || parsed.day_of_year().is_some()
+        || parsed.iso_week().is_some()
+        || parsed.weekday().is_some();
+    if !has_date && parsed.hour().is_none() {
+        return Err(jiff::Error::from_args(format_args!(
+            "expected a complete date or a time with an hour"
+        )));
+    }
+    let time = parsed.to_time()?;
+    // Rebuild from real components so redundant directives cannot disagree.
+    let mut normalized = if has_date {
+        BrokenDownTime::from(jiff::civil::DateTime::from_parts(parsed.to_date()?, time))
+    } else {
+        BrokenDownTime::from(time)
+    };
+    normalized.set_offset(parsed.offset());
+    if has_date && parsed.offset().is_some() {
+        parsed.to_timestamp()?;
+    }
+    if normalized.to_string(format)? != text {
+        return Err(jiff::Error::from_args(format_args!(
+            "input does not match the date format exactly"
+        )));
+    }
+    Ok(())
+}
+
 impl Temporal {
     fn parse(value: Option<&Value>) -> Option<Self> {
         calendar(value)
@@ -93,7 +127,26 @@ impl Rule {
         let other = match self {
             Self::Date => return calendar(field.value).is_none().then(|| Message::new("date")),
             Self::DateTime => return datetime(field.value).is_none().then(|| Message::new("datetime")),
-            Self::After(other) | Self::AfterOrEqual(other) | Self::Before(other) | Self::BeforeOrEqual(other) => other,
+            Self::Timezone => {
+                return field
+                    .value
+                    .and_then(Value::as_str)
+                    .and_then(|name| jiff::tz::TimeZone::get(name).ok())
+                    .is_none()
+                    .then(|| Message::new("timezone"));
+            }
+            Self::DateFormat(formats) => {
+                return (!field
+                    .value
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| formats.iter().any(|format| formatted(format, text).is_ok())))
+                .then(|| Message::new("date_format").with("format", formats.join(", ")));
+            }
+            Self::DateEquals(other)
+            | Self::After(other)
+            | Self::AfterOrEqual(other)
+            | Self::Before(other)
+            | Self::BeforeOrEqual(other) => other,
             _ => return None,
         };
         let Some(value) = Temporal::parse(field.value) else {
@@ -101,6 +154,7 @@ impl Rule {
         };
         let order = Temporal::parse(field.get(other)).and_then(|other| value.compare(other));
         let (rule, valid) = match self {
+            Self::DateEquals(_) => ("date_equals", order.is_some_and(Ordering::is_eq)),
             Self::After(_) => ("after", order.is_some_and(Ordering::is_gt)),
             Self::AfterOrEqual(_) => ("after_or_equal", order.is_some_and(Ordering::is_ge)),
             Self::Before(_) => ("before", order.is_some_and(Ordering::is_lt)),

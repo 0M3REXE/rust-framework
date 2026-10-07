@@ -89,6 +89,20 @@ pub enum Rule {
     /// }
     /// ```
     DateTime,
+    /// Require an IANA timezone name recognized by Jiff's bundled database.
+    /// Includes aliases and `UTC`; numeric offsets and POSIX timezone expressions fail.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("timezone", [Rule::Required, Rule::Timezone]);
+    /// ```
+    Timezone,
+    /// Require a date or timestamp equal to another field of the same kind.
+    /// Timestamps compare instants at nanosecond precision, regardless of their written offsets.
+    DateEquals(String),
+    /// Require text matching one of these Jiff strftime formats exactly.
+    /// Prefer [`Rule::date_format`] to check the formats before use.
+    DateFormat(Vec<String>),
     /// Require a date or timestamp after another field of the same kind, relative to the current object.
     After(String),
     /// Require a date or timestamp on or after another field of the same kind, relative to the current object.
@@ -679,6 +693,48 @@ impl Rule {
         Self::After(field.into())
     }
 
+    /// Require a date or timestamp equal to another submitted field of the same kind.
+    ///
+    /// References follow [`Rule::after`]. Missing, malformed or mixed-kind references fail.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("confirmed_at", [Rule::date_equals("starts_at")]);
+    /// ```
+    pub fn date_equals(field: impl Into<String>) -> Self {
+        Self::DateEquals(field.into())
+    }
+
+    /// Require submitted text to match one of these Jiff strftime formats exactly.
+    ///
+    /// Each format must describe a complete calendar date or a civil time with an hour.
+    /// Date and time components are validated, then formatting must reproduce the original text.
+    /// Alternate formats do not change serde's decoding; use a `String` field and parse it afterward.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an empty list, invalid directives, incomplete dates or formats
+    /// that cannot be parsed, such as timezone abbreviations (`%Z`).
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("birthday", [Rule::date_format(["%d/%m/%Y", "%Y-%m-%d"])?]);
+    /// # Ok::<(), laravel::time::Error>(())
+    /// ```
+    pub fn date_format(formats: impl IntoIterator<Item = impl Into<String>>) -> Result<Self, jiff::Error> {
+        let formats: Vec<String> = formats.into_iter().map(Into::into).collect();
+        if formats.is_empty() {
+            return Err(jiff::Error::from_args(format_args!(
+                "expected at least one date format"
+            )));
+        }
+        for format in &formats {
+            let sample = jiff::fmt::strtime::format(format, jiff::Timestamp::UNIX_EPOCH)?;
+            super::dates::formatted(format, &sample)?;
+        }
+        Ok(Self::DateFormat(formats))
+    }
+
     /// Require a date or timestamp on or after another submitted field of the same kind.
     ///
     /// Parsing and reference resolution follow [`Rule::after`].
@@ -870,6 +926,9 @@ impl ValidationRule for Rule {
             Self::MultipleOf(divisor) => self.multiple_failure(field, divisor),
             Self::Date
             | Self::DateTime
+            | Self::Timezone
+            | Self::DateFormat(_)
+            | Self::DateEquals(_)
             | Self::After(_)
             | Self::AfterOrEqual(_)
             | Self::Before(_)

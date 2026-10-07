@@ -8,7 +8,7 @@ The Rust suites compare complete error maps, or pass/fail for `distinct`, whose
 error placement deliberately differs.
 
 There are 4,472 generated cases across sixteen behavior fixture files, plus a
-snapshot of all 93 default templates with a Laravel Classic equivalent. Fixtures
+snapshot of all 96 default templates with a Laravel Classic equivalent. Fixtures
 use representative input shapes and rule-specific boundaries instead of exhaustive
 cross-products. Ordinary rules exercise nullable null input without repeating
 non-null cases; implicit and conditional rules retain their presence distinctions.
@@ -50,6 +50,9 @@ The audit also inspected the fluent string/array and required-if/prohibited-if
 rule tests. Their builders and predicate forms are separate APIs; Omega's
 corresponding supported behavior is covered by the matrices above. Existing
 macro tests cover invalid declarations and unsupported serde transformations.
+`tests/validation_time.rs` adds focused Rust coverage for timezone names and aliases,
+date equality, alternate strftime formats, exact text and real date/time components,
+JSON/forms, typed list scopes and default messages. Macro tests reject invalid formats.
 
 ## Deliberate differences
 
@@ -70,7 +73,7 @@ macro tests cover invalid declarations and unsupported serde transformations.
   of overloaded `min` and `max` do not apply to them.
 - `gt`, `gte`, `lt` and `lte` compare only numeric submitted values against field references, never string lengths, collection counts or file sizes. Numeric-looking paths always name fields rather than literal bounds. Missing, null and nonnumeric references fail; invalid references use their label in messages instead of falling back to another measurement. Custom messages also have the referenced label in `:other`.
 - `decimal` counts plain numeric strings or the JSON decoder's available number text, rejecting scientific notation. JSON integral floats retain `.0`, unlike PHP's number-to-string conversion; strings preserve submitted zeroes. Raw decimal strings must match the whole format, without PCRE's terminal-newline allowance; request normalization runs first. `multiple_of` uses exact decimal digits and modular integer arithmetic within the same finite numeric input domain as bounds. Overflowing values such as `1e999`, zero divisors and nonfinite manual divisors fail; scientific exponents must fit `i64`.
-- `date` requires a real `YYYY-MM-DD` Gregorian calendar date with a positive four-digit year. `datetime` requires RFC 3339 text with seconds and an explicit offset, including year `0000`, within Jiff's timestamp range. Leap seconds, more than nine fractional digits, offset-less times and named zone annotations are rejected. Before/after rules compare scoped field references of the same kind; timestamps compare instants at nanosecond precision rather than Classic's whole-second precision. Relative dates, other formats and literal bounds are not supported. Missing, null, malformed or mixed-kind references fail. Malformed submitted values on comparisons use `date`; the datetime format rule has its own `datetime` message key. `:date` and `:other` carry the referenced field's label.
+- `date` requires a real `YYYY-MM-DD` Gregorian calendar date with a positive four-digit year. `datetime` requires RFC 3339 text with seconds and an explicit offset, including year `0000`, within Jiff's timestamp range. Leap seconds, more than nine fractional digits, offset-less times and named zone annotations are rejected. Before/after and equality rules compare scoped field references of the same kind; timestamps compare instants at nanosecond precision rather than Classic's whole-second precision. Relative dates, alternate formats in comparisons and literal bounds are not supported. Missing, null, malformed or mixed-kind references fail. Malformed submitted values on comparisons use `date`; the datetime format rule has its own `datetime` message key. `:date` and `:other` carry the referenced field's label.
 - Conditional strings compare exactly; boolean and numeric expectations use
   the request decoder's conversions. Invalid values never use decoder recovery
   placeholders. References are relative to their declaring object.
@@ -90,7 +93,7 @@ This audit does not claim coverage of Classic's entire validator. Multiple
 comparison values for value-comparison conditional rules, custom confirmation names,
 global fail-fast, dynamic `sometimes`, conditional exclusion,
 associative traversal, database/file rules and the rest of the rule
-catalog (including configurable date formats, local or named-zone date-time validation and
+catalog (including named-zone date-time validation and
 cross-collection references) remain outside the current API. Custom rules currently return one
 message on their field; Classic's multiple-message callbacks, alternate error
 keys, validator mutation and translation APIs are not implemented. Named error
