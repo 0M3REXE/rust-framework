@@ -405,4 +405,4 @@ To read a cookie the browser sent, use `cookie`. With the `web` middleware group
 let theme = request.cookie("theme");     // Option<String>
 ```
 
-To also see cookies queued for the response, and to queue cookies of your own, use [`laravel::cookie`](cookies.md)'s functions.
+To set or delete browser cookies, attach them to the response with [`with_cookie` and `without_cookie`](cookies.md#sending-cookies). Response cookies do not change the values on the incoming request.

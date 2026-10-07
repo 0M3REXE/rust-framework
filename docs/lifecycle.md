@@ -49,13 +49,13 @@ Every request first passes through Laravel Omega's HTTP kernel, which does the w
 
 1. **Trusted proxies.** `X-Forwarded-*` headers are removed unless the request came through a [trusted proxy](middleware.md#trusting-proxies), so clients can't pretend to be on another host, scheme or IP address.
 2. **The request ID and log span.** The request gets its [ID](logging.md#request-ids), and everything that follows runs in a span that tags every log line with it.
-3. **The context.** The request gets its [context](context.md), which helpers such as `laravel::url::route` and `laravel::cookie::get` read.
+3. **The context.** The request gets its [context](context.md), which helpers such as `laravel::url::route` and `laravel::resolve` read.
 4. **Errors and panics.** Failures are [rendered as responses](errors.md), with route boundaries handling errors close to their source. The kernel catches any remaining panics and renders a `500`.
 5. **Services.** The application boots, if it hasn't yet, and the request gets its services.
 
 Requests for the [health route](routing.md#the-health-route) are answered here, once the application has booted, before any middleware runs.
 
-On the way back out, the kernel sends any cookies you queued, returns the request's ID in `X-Request-Id`, and logs a line with the method, path, status and duration.
+On the way back out, the kernel returns the request's ID in `X-Request-Id`, and logs a line with the method, path, status and duration.
 
 <a name="global-middleware-and-routing"></a>
 ### Global Middleware and Routing

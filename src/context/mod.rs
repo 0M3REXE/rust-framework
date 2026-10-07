@@ -35,7 +35,6 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
 use crate::container::Services;
-use crate::cookie::Jar;
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
@@ -70,9 +69,6 @@ tokio::task_local! {
 ///     Ok(())
 /// }
 /// ```
-///
-/// Once a response is sent, its context can still be read, but cookies
-/// queued from then on are dropped.
 #[derive(Clone)]
 pub struct Context(Arc<State>);
 
@@ -111,7 +107,6 @@ pub(crate) struct RequestState {
     /// The scheme and host of the request, such as `https://example.com`.
     root: String,
     referer: Option<String>,
-    cookies: Jar,
     /// The session, once `StartSession` has started it: the innermost's,
     /// as with the `Session` extractor, should there be two.
     session: Mutex<Option<Session>>,
@@ -122,11 +117,10 @@ pub(crate) struct RequestState {
 }
 
 impl RequestState {
-    pub(crate) fn new(root: String, referer: Option<String>, cookies: Jar) -> Self {
+    pub(crate) fn new(root: String, referer: Option<String>) -> Self {
         Self {
             root,
             referer,
-            cookies,
             session: Mutex::default(),
             htmx_vary: AtomicU8::new(0),
             reports: None,
@@ -354,11 +348,6 @@ impl Context {
 
     pub(crate) fn memos(&self) -> &Memos {
         &self.0.memos
-    }
-
-    /// The request's cookie jar.
-    pub(crate) fn cookies(&self) -> Option<&Jar> {
-        Some(&self.0.request.as_ref()?.cookies)
     }
 }
 

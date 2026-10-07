@@ -434,8 +434,8 @@ impl Request {
     }
 
     /// A cookie's value, as the browser sent it. With the `web` group,
-    /// values are already decrypted. [`laravel::cookie`](crate::cookie) also sees
-    /// the cookies queued for the response.
+    /// values are already decrypted. Cookies attached to a response do not
+    /// change the request's values.
     pub fn cookie(&self, name: &str) -> Option<String> {
         crate::cookie::parse(&self.parts.headers)
             .find(|cookie| cookie.name() == name)
