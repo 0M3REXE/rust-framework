@@ -7,7 +7,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -105,7 +105,7 @@ fn app() -> Application {
 async fn collection_and_entry_messages_have_independent_scopes() {
     let response = app()
         .post("/api/messages")
-        .json(&json!({"email": "abc", "tags": ["", "long"], "age": "bad"}))
+        .json(json!({"email": "abc", "tags": ["", "long"], "age": "bad"}))
         .await;
     response.assert_status(422).assert_nothing_reported();
     assert_eq!(
@@ -124,7 +124,7 @@ async fn collection_and_entry_messages_have_independent_scopes() {
 async fn labels_apply_to_default_messages_and_conditional_references() {
     let response = app()
         .post("/api/messages")
-        .json(&json!({"name": "ok", "delivery": "ship"}))
+        .json(json!({"name": "ok", "delivery": "ship"}))
         .await;
     assert_eq!(
         response.json()["errors"],
@@ -135,7 +135,7 @@ async fn labels_apply_to_default_messages_and_conditional_references() {
     );
     let response = app()
         .post("/api/messages")
-        .json(&json!({"name": "ok", "tags": "bad", "age": 256}))
+        .json(json!({"name": "ok", "tags": "bad", "age": 256}))
         .await;
     assert_eq!(
         response.json()["errors"],
@@ -149,7 +149,7 @@ async fn labels_apply_to_default_messages_and_conditional_references() {
 async fn child_labels_follow_aliases_and_original_sparse_form_keys() {
     let response = app()
         .post("/api/children")
-        .form(&[
+        .form([
             ("members[7][nickname]", ""),
             ("members[7][quantity]", "bad"),
             ("members[2][nickname]", "ok"),
@@ -175,7 +175,7 @@ async fn customized_errors_are_flashed_without_changing_keys_or_old_input() {
     let response = app()
         .post("/messages")
         .header("referer", "/form")
-        .form(&[("email", ""), ("tags[7]", "")])
+        .form([("email", ""), ("tags[7]", "")])
         .await;
     response.assert_redirect_to("/form").assert_nothing_reported();
     assert_eq!(
@@ -210,17 +210,11 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
             .unwrap(),
     );
     request.load_input().await.unwrap();
+    let ValidationError::Invalid(errors) = request.validate::<Decode>().await.unwrap_err() else {
+        panic!("expected field errors");
+    };
     assert_eq!(
-        serde_json::to_value(
-            request
-                .validate::<Decode>()
-                .await
-                .unwrap_err()
-                .downcast_ref::<laravel::validation::InvalidInput>()
-                .unwrap()
-                .clone()
-        )
-        .unwrap(),
+        serde_json::to_value(errors).unwrap(),
         json!({
             "number": ["Supply your account number."], "enabled": ["Pick yes or no."],
             "text": ["Send text."], "scores.0": ["Score #1 must be whole."]
@@ -428,17 +422,11 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
             .unwrap(),
     );
     request.load_input().await.unwrap();
+    let ValidationError::Invalid(errors) = request.validate::<Decode>().await.unwrap_err() else {
+        panic!("expected field errors");
+    };
     assert_eq!(
-        serde_json::to_value(
-            request
-                .validate::<Decode>()
-                .await
-                .unwrap_err()
-                .downcast_ref::<laravel::validation::InvalidInput>()
-                .unwrap()
-                .clone()
-        )
-        .unwrap(),
+        serde_json::to_value(errors).unwrap(),
         json!({
             "letter": ["One character, please."], "amount": ["Send a number."], "small": ["Number is too large."],
             "choice": ["Choose yes."], "nonzero": ["Choose a nonzero value."], "enabled": ["Pick something."]
@@ -476,7 +464,7 @@ async fn customized_messages_reach_inertia_page_errors() {
         .post("/form")
         .header("x-inertia", "true")
         .header("referer", "/form")
-        .form(&[("email", ""), ("tags[7]", "")])
+        .form([("email", ""), ("tags[7]", "")])
         .await;
     invalid.assert_redirect_to("/form").assert_nothing_reported();
     app.get("/form")
@@ -494,7 +482,7 @@ async fn customized_messages_reach_inertia_page_errors() {
 async fn child_condition_labels_and_nested_positions_use_the_declaring_scope() {
     let response = app()
         .post("/api/children")
-        .form(&[
+        .form([
             ("members[7][name]", "ok"),
             ("members[7][quantity]", "1"),
             ("members[7][kind]", "ship"),
@@ -541,23 +529,19 @@ async fn customized_messages_render_in_form_fragments() {
                 route.post("/form", |request: Request| async move {
                     match request.validate::<Input>().await {
                         Ok(_) => Ok("saved".into_response()),
-                        Err(error) => {
-                            let Some(errors) = error.downcast_ref::<laravel::validation::InvalidInput>() else {
-                                return Err(error);
-                            };
-                            Ok((
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                laravel::view("form", ()).with_errors(errors).fragment("form"),
-                            )
-                                .into_response())
-                        }
+                        Err(ValidationError::Invalid(errors)) => Ok((
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            laravel::view("form", ()).with_errors(&errors).fragment("form"),
+                        )
+                            .into_response()),
+                        Err(ValidationError::Failed(error)) => Err(error),
                     }
                 });
             });
         })
         .create();
     app.post("/form")
-        .form(&[("email", "")])
+        .form([("email", "")])
         .await
         .assert_status(422)
         .assert_fragment_is("form")

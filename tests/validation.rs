@@ -6,7 +6,7 @@ use laravel::http::Json;
 use laravel::http::StatusCode;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate};
+use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate, ValidationError};
 use laravel::{Application, Redirect, Request};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -63,7 +63,7 @@ fn app() -> Application {
 async fn typed_input_normalizes_and_accepts_unicode_and_nullable_fields() {
     app()
         .post("/api/users")
-        .json(&json!({ "name": " ééééé ", "email": " hi ", "nickname": " " }))
+        .json(json!({ "name": " ééééé ", "email": " hi ", "nickname": " " }))
         .await
         .assert_ok()
         .assert_valid(&[])
@@ -78,7 +78,7 @@ async fn query_and_form_input_use_the_same_typed_rules() {
         .assert_ok()
         .assert_json(json!({ "name": "Alice", "email": "alice", "nickname": null }));
     app.post("/api/users")
-        .form(&[("name", "Alice"), ("email", "alice")])
+        .form([("name", "Alice"), ("email", "alice")])
         .await
         .assert_ok()
         .assert_valid(&[]);
@@ -101,17 +101,10 @@ async fn required_overrides_inferred_nullable_input() {
                 .unwrap(),
         );
         request.load_input().await.unwrap();
-        assert_eq!(
-            request
-                .validate::<RequiredOption>()
-                .await
-                .unwrap_err()
-                .downcast_ref::<laravel::validation::InvalidInput>()
-                .unwrap()
-                .clone()
-                .errors()["value"],
-            ["The value field is required."]
-        );
+        let ValidationError::Invalid(errors) = request.validate::<RequiredOption>().await.unwrap_err() else {
+            panic!("expected field errors");
+        };
+        assert_eq!(errors.errors()["value"], ["The value field is required."]);
     }
 }
 
@@ -119,7 +112,7 @@ async fn required_overrides_inferred_nullable_input() {
 async fn rules_and_decoding_errors_are_reported_together() {
     app()
         .post("/api/users")
-        .json(&json!({ "name": "longer", "email": 123, "nickname": [] }))
+        .json(json!({ "name": "longer", "email": 123, "nickname": [] }))
         .await
         .assert_status(422)
         .assert_invalid(&["name", "email", "nickname"])
@@ -138,7 +131,7 @@ async fn rules_and_decoding_errors_are_reported_together() {
 async fn required_errors_do_not_cascade_and_api_forms_receive_json() {
     app()
         .post("/api/users")
-        .form(&[("name", "  ")])
+        .form([("name", "  ")])
         .await
         .assert_status(422)
         .assert_json(json!({ "errors": {
@@ -152,7 +145,7 @@ async fn browser_forms_redirect_with_errors_and_old_input_for_one_request() {
     let response = app
         .post("/manual")
         .header("referer", "/form")
-        .form(&[
+        .form([
             ("name", "longer"),
             ("email", ""),
             ("password", "secret"),
@@ -183,7 +176,7 @@ async fn unrelated_headers_do_not_bypass_the_validation_redirect() {
         .post("/manual")
         .header("referer", "/form")
         .header("hx-request", "true")
-        .form(&[("name", "longer"), ("email", "")])
+        .form([("name", "longer"), ("email", "")])
         .await
         .assert_redirect_to("/form")
         .assert_session_has_errors(&["name", "email"])
@@ -194,7 +187,7 @@ async fn unrelated_headers_do_not_bypass_the_validation_redirect() {
 async fn extractor_forms_and_manual_errors_use_the_same_session_contract() {
     app()
         .post("/users")
-        .form(&[("name", "longer")])
+        .form([("name", "longer")])
         .await
         .assert_redirect()
         .assert_session_has_errors(&["name", "email"]);
@@ -332,13 +325,9 @@ async fn rules_use_serde_names_aliases_and_submitted_values_before_defaults() {
             .body(laravel::axum::body::Body::empty())
             .unwrap(),
     );
-    let errors = request
-        .validate::<Renamed>()
-        .await
-        .unwrap_err()
-        .downcast_ref::<laravel::validation::InvalidInput>()
-        .unwrap()
-        .clone();
+    let ValidationError::Invalid(errors) = request.validate::<Renamed>().await.unwrap_err() else {
+        panic!("expected field errors");
+    };
     assert!(errors.errors().contains_key("firstName"));
     assert_eq!(errors.errors()["label"], ["The label field is required."]);
     let request = Request::from_http(
@@ -346,17 +335,10 @@ async fn rules_use_serde_names_aliases_and_submitted_values_before_defaults() {
             .body(laravel::axum::body::Body::empty())
             .unwrap(),
     );
-    assert_eq!(
-        request
-            .validate::<Renamed>()
-            .await
-            .unwrap_err()
-            .downcast_ref::<laravel::validation::InvalidInput>()
-            .unwrap()
-            .clone()
-            .errors()["defaulted"],
-        ["The defaulted field is required."]
-    );
+    let ValidationError::Invalid(errors) = request.validate::<Renamed>().await.unwrap_err() else {
+        panic!("expected field errors");
+    };
+    assert_eq!(errors.errors()["defaulted"], ["The defaulted field is required."]);
 }
 
 #[derive(Debug, Deserialize)]
@@ -386,7 +368,7 @@ async fn dotted_rule_and_decoding_paths_share_one_report() {
         })
         .create();
     app.post("/api/items")
-        .json(&json!({"items":[{"name":"long"},{}]}))
+        .json(json!({"items":[{"name":"long"},{}]}))
         .await
         .assert_invalid(&["items.0.name", "items.1.name"])
         .assert_json(json!({"errors": {
@@ -421,28 +403,24 @@ async fn pages_and_fragments_can_render_the_same_field_errors() {
                 route.post("/fragment", |request: Request| async move {
                     match request.validate::<NewUser>().await {
                         Ok(_) => Ok("saved".into_response()),
-                        Err(error) => {
-                            let Some(errors) = error.downcast_ref::<laravel::validation::InvalidInput>() else {
-                                return Err(error);
-                            };
-                            Ok((
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                laravel::view("form", ()).with_errors(errors).fragment("form"),
-                            )
-                                .into_response())
-                        }
+                        Err(ValidationError::Invalid(errors)) => Ok((
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            laravel::view("form", ()).with_errors(&errors).fragment("form"),
+                        )
+                            .into_response()),
+                        Err(ValidationError::Failed(error)) => Err(error),
                     }
                 });
             });
         })
         .create();
     app.get("/form").await.assert_see("Guest");
-    let invalid = app.post("/form").form(&[("name", "longer")]).await;
+    let invalid = app.post("/form").form([("name", "longer")]).await;
     let page = app.get("/form").with_cookies_from(&invalid).await;
     page.assert_see("longer")
         .assert_see("The name field must not be greater than 5 characters.");
     app.post("/fragment")
-        .form(&[("name", "")])
+        .form([("name", "")])
         .await
         .assert_status(422)
         .assert_fragment_is("form")
@@ -486,7 +464,7 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
             .request(method, "/form")
             .header("x-inertia", "true")
             .header("referer", "/form")
-            .form(&[("name", "longer")])
+            .form([("name", "longer")])
             .await;
         invalid
             .assert_status(303)
