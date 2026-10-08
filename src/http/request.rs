@@ -403,11 +403,6 @@ impl Request {
             .trim()
     }
 
-    /// What htmx says about the request, from its `HX-*` headers.
-    pub fn htmx(&self) -> crate::htmx::Htmx {
-        crate::htmx::Htmx::from_headers(self.headers())
-    }
-
     /// All request headers.
     pub fn headers(&self) -> &HeaderMap {
         &self.parts.headers
@@ -894,7 +889,7 @@ impl Request {
     ///
     /// Both rule and decoding errors are collected, even when another field
     /// prevents the type from being constructed. Catch the errors to render
-    /// an htmx form with `422`, or use `?` for the normal validation response.
+    /// a form with `422`, or use `?` for the normal validation response.
     ///
     /// # Errors
     ///
