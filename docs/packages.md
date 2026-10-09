@@ -292,12 +292,6 @@ cargo package --list
 
 Check that the output lists `dist/app.js`, `dist/style.css` if present, and every other required build file. Rebuild the assets before each release; Cargo doesn't run Vite for you.
 
-#### Hashed Filenames and Multiple Chunks
-
-Packages can also keep Vite's hashed filenames and code splitting. Embed and ship every emitted chunk and asset, and generate your view's script and stylesheet tags from the package's own manifest. Laravel Omega's application-level `vite(...)` helper reads the application's manifest under `public/build`; it doesn't automatically discover an embedded package manifest.
-
-If you embed a manifest, set Vite's `build.manifest` to `'manifest.json'`. The default `.vite/manifest.json` is inside a dot-directory, which `embed!` leaves out. A manifest maps source entry points to built filenames and their associated CSS and imports; registering it with `routing.assets` doesn't itself generate HTML tags.
-
 <a name="logging"></a>
 ## Logging
 
