@@ -224,6 +224,80 @@ Its URL has a hash of the file in it, `/vendor/inspire/inspire.css?id=34b6aba9â€
 
 An application replaces one of your assets with its own file in `public/vendor/inspire`, which is served first.
 
+<a name="building-assets-with-vite"></a>
+### Building Assets with Vite
+
+A package can have its own Vite setup. Build its JavaScript and CSS before publishing the crate, include the finished files in the crate, and embed them when the consuming application compiles. Applications don't need Node or Vite to use those built assets, and deployed binaries don't need the package's source directory.
+
+For a single JavaScript entry point, this Vite 8 configuration produces a predictable `dist/app.js` and, if the entry imports CSS, `dist/style.css`:
+
+```js
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+    base: '/vendor/dashboard/',
+    publicDir: false,
+    build: {
+        outDir: 'dist',
+        cssCodeSplit: false,
+        rolldownOptions: {
+            input: 'resources/js/app.js',
+            output: {
+                entryFileNames: 'app.js',
+                assetFileNames: '[name][extname]',
+                codeSplitting: false,
+            },
+        },
+    },
+});
+```
+
+Import your stylesheet from the entry point, for example `import '../css/app.css'`. Disabling code splitting puts dynamically imported JavaScript in the same bundle, giving up lazy loading; use one entry point for this setup. CSS is extracted into a separate stylesheet, not put inside the JavaScript. With Vite 7, use `rollupOptions` instead of `rolldownOptions`, and `inlineDynamicImports: true` instead of `codeSplitting: false`.
+
+The `base` matches the URL prefix where the package serves its files, so generated references to fonts, images and other assets resolve correctly. `publicDir: false` disables Vite's separate public-directory copying; import assets from your source files instead. Include the whole build directory, since images, fonts and workers may still be separate files.
+
+Register the built directory in your provider:
+
+```rust
+fn routes(&self, routing: &mut Routing, _config: &Config) {
+    routing.assets("dashboard", laravel::embed!("dist"));
+}
+```
+
+Your package view can link to the known filenames without a manifest:
+
+```html
+<link rel="stylesheet" href="{{ vendor_asset("dashboard", "style.css") }}">
+<script type="module" src="{{ vendor_asset("dashboard", "app.js") }}"></script>
+```
+
+Omit the stylesheet tag if your build doesn't produce CSS. `vendor_asset` adds a content hash to each URL, so these stable filenames still get cache-busting URLs when the package updates.
+
+#### Including the Build in the Published Crate
+
+Building the files isn't enough: Cargo must include them in the published crate so `embed!` can read them when an application compiles your package. Add an explicit `include` list under your existing `[package]` section in `Cargo.toml`, adapting it to cover all files your crate needs:
+
+```toml
+[package]
+# Keep your existing name, version and other metadata.
+include = ["src/**", "resources/views/**", "dist/**", "Cargo.toml", "README.md", "LICENSE"]
+```
+
+An explicit list includes `dist` even if it is Git-ignored. If your crate has a build script or other compile-time files, include those too. Run your Vite build, then inspect the package contents before publishing:
+
+```bash
+npx vite build
+cargo package --list
+```
+
+Check that the output lists `dist/app.js`, `dist/style.css` if present, and every other required build file. Rebuild the assets before each release; Cargo doesn't run Vite for you.
+
+#### Hashed Filenames and Multiple Chunks
+
+Packages can also keep Vite's hashed filenames and code splitting. Embed and ship every emitted chunk and asset, and generate your view's script and stylesheet tags from the package's own manifest. Laravel Omega's application-level `vite(...)` helper reads the application's manifest under `public/build`; it doesn't automatically discover an embedded package manifest.
+
+If you embed a manifest, set Vite's `build.manifest` to `'manifest.json'`. The default `.vite/manifest.json` is inside a dot-directory, which `embed!` leaves out. A manifest maps source entry points to built filenames and their associated CSS and imports; registering it with `routing.assets` doesn't itself generate HTML tags.
+
 <a name="logging"></a>
 ## Logging
 
