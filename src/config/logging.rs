@@ -19,7 +19,7 @@ use super::{Env, UnknownValue};
 /// | `path` | | `storage/logs` |
 /// | `days` | `LOG_DAILY_DAYS` | `14` |
 ///
-/// Lines are written to every channel, like PHP Laravel's `stack`. A channel
+/// Lines are written to every channel. A channel
 /// may have a level and format of its own:
 ///
 /// ```
@@ -84,6 +84,18 @@ impl Logging {
             ..default
         }
     }
+
+    /// A destination two channels write to, if there is one: each may have
+    /// one channel, since every line at both channels' levels would be
+    /// written twice.
+    pub(crate) fn duplicate_destination(&self) -> Option<Destination> {
+        self.channels.iter().enumerate().find_map(|(index, channel)| {
+            self.channels[..index]
+                .iter()
+                .any(|earlier| earlier.destination == channel.destination)
+                .then_some(channel.destination)
+        })
+    }
 }
 
 /// What's logged: a level, or a filter of levels per module, checked when
@@ -116,8 +128,7 @@ impl FromStr for LogLevel {
     fn from_str(filter: &str) -> Result<Self, Self::Err> {
         const LEVELS: [&str; 6] = ["trace", "debug", "info", "warn", "error", "off"];
 
-        // PHP Laravel's levels are Monolog's, so a `.env` brought from PHP
-        // Laravel may name one `tracing` doesn't have.
+        // Map conventional severity names to the levels supported by `tracing`...
         let filter = match filter.to_ascii_lowercase().as_str() {
             "notice" => "info",
             "warning" => "warn",
@@ -136,6 +147,7 @@ impl FromStr for LogLevel {
         }
 
         EnvFilter::try_new(filter).map_err(|error| InvalidLogLevel(error.to_string()))?;
+
         Ok(Self(filter.to_owned()))
     }
 }
@@ -197,20 +209,6 @@ pub enum Destination {
     Daily,
 }
 
-impl Logging {
-    /// A destination two channels write to, if there is one: each may have
-    /// one channel, since every line at both channels' levels would be
-    /// written twice.
-    pub(crate) fn duplicate_destination(&self) -> Option<Destination> {
-        self.channels.iter().enumerate().find_map(|(index, channel)| {
-            self.channels[..index]
-                .iter()
-                .any(|earlier| earlier.destination == channel.destination)
-                .then_some(channel.destination)
-        })
-    }
-}
-
 impl Destination {
     /// Its name, as `LOG_CHANNEL` lists it.
     pub fn name(self) -> &'static str {
@@ -243,6 +241,7 @@ impl LogChannel {
     fn with_env_level(mut self, env: &Env) -> Self {
         let key = format!("LOG_{}_LEVEL", self.destination.name().to_ascii_uppercase());
         self.level = env.get(&key).or(self.level);
+
         self
     }
 
@@ -267,12 +266,14 @@ impl LogChannel {
             Ok(level) => self.level = Some(level),
             Err(error) => panic!("{error}"),
         }
+
         self
     }
 
     /// Write lines in this format, instead of the default one.
     pub fn format(mut self, format: LogFormat) -> Self {
         self.format = Some(format);
+
         self
     }
 }

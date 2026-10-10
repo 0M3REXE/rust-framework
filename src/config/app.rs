@@ -43,7 +43,7 @@ pub struct App {
     pub cipher: Cipher,
     /// Query parameters every [signed URL](crate::url::signed_route) may have
     /// added or changed, such as the `utm_source` an email service adds to
-    /// links. PHP Laravel's `ValidateSignature::except()`.
+    /// links.
     pub signed_url_ignore: Vec<String>,
     /// The application's root directory, which its `public`, `storage`
     /// and `resources` directories, and relative paths given to
@@ -51,7 +51,7 @@ pub struct App {
     /// isn't started from its root, such as by a process manager.
     pub base_path: PathBuf,
     /// Whether the application runs on [Laravel Cloud](https://cloud.laravel.com),
-    /// which sets `LARAVEL_CLOUD=1`: PHP Laravel's `laravel_cloud()`. Its
+    /// which sets `LARAVEL_CLOUD=1`. Its
     /// load balancers are trusted as proxies unless the application says
     /// which to trust.
     pub laravel_cloud: bool,
@@ -91,11 +91,11 @@ impl App {
             key: env.get("APP_KEY").or(default.key),
             previous_keys: env
                 .get::<String>("APP_PREVIOUS_KEYS")
-                .map_or(default.previous_keys, |keys| list(&keys)),
+                .map_or(default.previous_keys, |keys| comma_separated(&keys)),
             cipher: env.get("APP_CIPHER").unwrap_or(default.cipher),
             signed_url_ignore: env
                 .get::<String>("APP_SIGNED_URL_IGNORE")
-                .map_or(default.signed_url_ignore, |parameters| list(&parameters)),
+                .map_or(default.signed_url_ignore, |parameters| comma_separated(&parameters)),
             base_path: env.get("APP_BASE_PATH").unwrap_or(default.base_path),
             laravel_cloud: env.get("LARAVEL_CLOUD").unwrap_or(default.laravel_cloud),
         }
@@ -171,8 +171,27 @@ impl Environment {
     }
 }
 
-/// Any name is an environment: the known ones by name, as PHP Laravel compares
-/// them, and the rest as [`Environment::Other`].
+/// Parse known environment names, preserving other names as [`Environment::Other`].
+impl FromStr for Environment {
+    type Err = Infallible;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Ok(match name {
+            "local" => Self::Local,
+            "testing" => Self::Testing,
+            "staging" => Self::Staging,
+            "production" => Self::Production,
+            other => Self::Other(other.to_owned()),
+        })
+    }
+}
+
+impl fmt::Display for Environment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// A timezone, by its name in the IANA database, such as `UTC` or
 /// `America/Chicago`. The database is part of Laravel Omega, so every name
 /// works wherever the application runs, even without the system's.
@@ -235,28 +254,8 @@ impl fmt::Display for Timezone {
     }
 }
 
-impl FromStr for Environment {
-    type Err = Infallible;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        Ok(match name {
-            "local" => Self::Local,
-            "testing" => Self::Testing,
-            "staging" => Self::Staging,
-            "production" => Self::Production,
-            other => Self::Other(other.to_owned()),
-        })
-    }
-}
-
-impl fmt::Display for Environment {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
 /// A comma-separated list: `a, b,c` is `["a", "b", "c"]`.
-fn list(value: &str) -> Vec<String> {
+fn comma_separated(value: &str) -> Vec<String> {
     value
         .split(',')
         .map(str::trim)

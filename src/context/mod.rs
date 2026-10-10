@@ -14,7 +14,7 @@
 //!
 //! The application adds values of its own with [`add`], such as the user a
 //! request is for, and every log line written in the context carries
-//! them, as with PHP Laravel's `Context` facade.
+//! them.
 
 mod body;
 mod once;
@@ -126,6 +126,7 @@ impl RequestState {
     /// Keep the errors the request reports, for a test's assertions.
     pub(crate) fn recording_reports(mut self, reports: Option<RecordReports>) -> Self {
         self.reports = reports;
+
         self
     }
 }
@@ -157,14 +158,14 @@ impl Context {
     /// service that was never registered, it's a mistake in the code.
     #[track_caller]
     pub(crate) fn expect(helper: &str) -> Self {
-        // Not `unwrap_or_else`: a panic in a closure reports the closure's
-        // location, not the caller's.
+        // Avoid `unwrap_or_else` so panics report the caller's location...
         let Some(context) = Self::current() else {
             panic!(
                 "`{helper}` can only be used inside the application: while it handles a request, \
                  or in `Application::scope`"
             )
         };
+
         context
     }
 
@@ -229,14 +230,6 @@ impl Context {
         let _ = self.0.console_definition.set(definition);
     }
 
-    pub(crate) fn set_command_signals(&self, callbacks: crate::console::signals::Callbacks) {
-        let _ = self.0.command_signals.set(callbacks);
-    }
-
-    pub(crate) fn command_signals(&self) -> Option<&crate::console::signals::Callbacks> {
-        self.0.command_signals.get()
-    }
-
     pub(crate) fn console_definition(&self) -> clap::Command {
         let mut definition = self
             .0
@@ -245,11 +238,18 @@ impl Context {
             .cloned()
             .unwrap_or_else(|| self.0.app.commands.definition());
         definition.build();
+
         definition
     }
 
-    /// The scheme and host URLs start with: the request's, or else the
-    /// application's URL, from `APP_URL`.
+    pub(crate) fn set_command_signals(&self, callbacks: crate::console::signals::Callbacks) {
+        let _ = self.0.command_signals.set(callbacks);
+    }
+
+    pub(crate) fn command_signals(&self) -> Option<&crate::console::signals::Callbacks> {
+        self.0.command_signals.get()
+    }
+
     pub(crate) fn clock(&self) -> &Clock {
         &self.0.app.clock
     }
@@ -270,8 +270,7 @@ impl Context {
 
     /// Share data with every view rendered in this context.
     pub(crate) fn share_with_views(&self, name: &str, value: impl Serialize) {
-        // Serialized before locking, since a value's `Serialize` may share
-        // data itself.
+        // Serialize before locking because serialization may share data itself...
         let value = serde_json::to_value(value);
 
         let mut data = self.0.view_data.lock().unwrap_or_else(PoisonError::into_inner);
@@ -301,6 +300,8 @@ impl Context {
         }
     }
 
+    /// The scheme and host URLs start with: the request's, or else the
+    /// application's URL, from `APP_URL`.
     pub(crate) fn root(&self) -> &str {
         self.0
             .request
