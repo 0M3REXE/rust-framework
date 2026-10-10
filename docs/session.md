@@ -147,42 +147,133 @@ The session also holds the user's [CSRF token](csrf.md), available as `session.t
 <a name="session-stores-of-your-own"></a>
 ## Session Stores of Your Own
 
-If none of the built-in drivers fit your needs, such as when you'd like to keep sessions in Redis, implement the `SessionStore` trait:
+If none of the built-in drivers fit your needs, such as when you'd like to keep sessions in Redis, implement the `laravel::session::SessionStore` trait. It is the storage contract, analogous to Laravel Classic's `SessionHandlerInterface`:
+
+| Method | Contract |
+| --- | --- |
+| `read(id, lifetime)` | Return the opaque stored payload as `Some(String)`, or `None` for a missing or expired session. Storage failures return an error. |
+| `write(id, payload, lifetime)` | Persist the payload and refresh its lifetime. Storage failures return an error. |
+| `destroy(id)` | Remove the session. An already-missing session succeeds. |
+| `collect_garbage(lifetime)` | Optionally remove expired sessions. The default does nothing; failures are logged without failing the request. |
+
+The first three methods are required. All methods are asynchronous. Stores must be `Send + Sync + 'static` because they are shared across concurrent requests. Laravel Omega handles serialization, optional encryption, cookies, IDs and flash data; return payloads unchanged. There are no `open` or `close` methods: construction belongs to the container and cleanup follows Rust ownership.
+
+### Example: Cloudflare Workers KV
+
+The following example sketches a package using a **hypothetical** `cloudflare_kv::Client`. This is not an existing SDK API or a production-ready driver. Assume the client is `Send + Sync`, supports async `get`, `put` with a TTL, and idempotent `delete`, and returns errors that convert into `laravel::Error`. A real package would adapt its chosen SDK's authentication, namespace bindings, expiration limits and error types.
+
+> [!WARNING]
+> [Workers KV is eventually consistent](https://developers.cloudflare.com/kv/concepts/how-kv-works/#consistency): writes and deletes are not guaranteed to be immediately visible, even at the location making them. It is not suitable when sessions require immediate read-after-write consistency or immediate invalidation, such as security-sensitive logout flows. This example illustrates the extension API, not a recommendation to use KV for authentication sessions.
+
+Start with the package's configuration and storage implementation:
 
 ```rust
+use std::sync::Arc;
 use std::time::Duration;
 
-use laravel::session::SessionStore;
+use cloudflare_kv::Client as KvClient;
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+use laravel::session::{Drivers, SessionStore};
 
-pub struct RedisStore {
-    // A connection pool...
+#[derive(Clone)]
+pub struct KvSessionConfig {
+    pub namespace: String,
+    pub prefix: String,
 }
 
-impl SessionStore for RedisStore {
-    async fn read(&self, id: &str, lifetime: Duration) -> laravel::Result<Option<String>> {
-        // GET session:{id}
+pub struct KvSessionStore {
+    client: Arc<KvClient>,
+    prefix: String,
+}
+
+impl SessionStore for KvSessionStore {
+    async fn read(&self, id: &str, _lifetime: Duration) -> laravel::Result<Option<String>> {
+        Ok(self.client.get(&format!("{}{id}", self.prefix)).await?)
     }
 
     async fn write(&self, id: &str, payload: String, lifetime: Duration) -> laravel::Result<()> {
-        // SET session:{id} payload EX lifetime
+        self.client.put(&format!("{}{id}", self.prefix), payload, lifetime).await?;
+        Ok(())
     }
 
     async fn destroy(&self, id: &str) -> laravel::Result<()> {
-        // DEL session:{id}
+        self.client.delete(&format!("{}{id}", self.prefix)).await?;
+        Ok(())
     }
 }
 ```
 
-Stores that expire data themselves, like Redis, don't need to clean up expired sessions. Stores that don't, like files, also implement `collect_garbage`, which Laravel Omega calls now and then, as the session's `lottery` setting decides.
+The hypothetical client expires keys using the lifetime passed to `put`, so `read` relies on expiration and this store uses the default no-op `collect_garbage`. Stores without automatic expiration must check age in `read` and implement garbage collection, which Laravel Omega runs according to the session's `lottery` setting.
 
-Then, tell `StartSession` to use your store:
+Register the client and store as ordinary singletons. The store factory resolves the client; the named driver factory resolves the store:
+
+```rust
+pub struct KvSessionProvider;
+
+impl ServiceProvider for KvSessionProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.set(KvSessionConfig {
+            namespace: env.get("KV_SESSION_NAMESPACE").unwrap_or_else(|| "sessions".to_owned()),
+            prefix: env.get("KV_SESSION_PREFIX").unwrap_or_else(|| "session:".to_owned()),
+        });
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.singleton(|app| async move {
+            let config = app.config().section::<KvSessionConfig>();
+            Ok(KvClient::new(&config.namespace)?)
+        });
+
+        app.singleton(|app| async move {
+            let client = app.resolve::<KvClient>().await?;
+            let config = app.config().section::<KvSessionConfig>();
+
+            Ok(KvSessionStore { client, prefix: config.prefix.clone() })
+        });
+    }
+
+    fn sessions(&self, sessions: &mut Drivers, _: &Config) {
+        sessions.extend("cloudflare-kv", |app| async move {
+            app.resolve::<KvSessionStore>().await
+        });
+    }
+}
+```
+
+Add the provider and, if needed, override its typed configuration:
+
+```rust
+laravel::Application::configure()
+    .with_providers(|providers| {
+        providers.add(KvSessionProvider);
+    })
+    .with_config(|config, _| {
+        config.section_mut::<KvSessionConfig>().prefix = "my-app:session:".to_owned();
+    })
+    .create();
+```
+
+Select the driver through the environment:
+
+```dotenv
+SESSION_DRIVER=cloudflare-kv
+KV_SESSION_NAMESPACE=sessions
+```
+
+The named factory receives `laravel::container::Resolver`, the same resolver used by singleton factories. It can access final configuration through `app.config()` and resolve services asynchronously. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory returns the existing singleton without copying or rebuilding it. Only the selected named factory runs, once during application boot, before provider `boot` hooks. An unregistered name fails `.try_create()`; a factory error or missing service fails `.boot()`. Serving and test requests boot automatically. All registered singletons still build during boot, as usual; register services conditionally if an unused driver's dependencies should not be built.
+
+Names are case-insensitive. Later registrations replace earlier ones, including built-in drivers; the application's `with_sessions` callbacks run after every provider's `sessions` hook. To select a custom driver in Rust rather than the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`. `Driver` is cloneable, but no longer `Copy` because it owns custom names.
+
+You can also tell `StartSession` to use a store directly, overriding the selected store:
 
 ```rust
 use laravel::session::StartSession;
 
 .with_middleware(|middleware, _| {
-    middleware.replace(StartSession::with_store(RedisStore::new()));
+    middleware.replace(StartSession::with_store(laravel::session::ArrayStore::default()));
 })
 ```
 
-Laravel Omega's own stores, `FileStore` and `ArrayStore`, are built on the same trait.
+This overrides request storage, but does not remove the selected backend's container binding or skip its boot-time construction. Laravel Omega's own stores, `FileStore` and `ArrayStore`, are built on the same trait.

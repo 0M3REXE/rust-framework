@@ -13,8 +13,9 @@ use crate::error::Result;
 /// Keeps session payloads by session ID.
 ///
 /// Laravel Omega has [`FileStore`] and [`ArrayStore`]. A package adds another,
-/// such as Redis, by implementing this trait, and an application uses it
-/// with [`StartSession::with_store`](super::StartSession::with_store):
+/// such as Redis, by implementing this trait and registering a named factory
+/// with [`Drivers::extend`](super::Drivers::extend). Applications can also
+/// use [`StartSession::with_store`](super::StartSession::with_store) directly:
 ///
 /// ```
 /// use std::time::Duration;
@@ -76,6 +77,24 @@ pub trait SessionStore: Send + Sync + 'static {
     fn collect_garbage(&self, lifetime: Duration) -> impl Future<Output = Result<()>> + Send {
         let _ = lifetime;
         async { Ok(()) }
+    }
+}
+
+impl<S: SessionStore> SessionStore for Arc<S> {
+    async fn read(&self, id: &str, lifetime: Duration) -> Result<Option<String>> {
+        self.as_ref().read(id, lifetime).await
+    }
+
+    async fn write(&self, id: &str, payload: String, lifetime: Duration) -> Result<()> {
+        self.as_ref().write(id, payload, lifetime).await
+    }
+
+    async fn destroy(&self, id: &str) -> Result<()> {
+        self.as_ref().destroy(id).await
+    }
+
+    async fn collect_garbage(&self, lifetime: Duration) -> Result<()> {
+        self.as_ref().collect_garbage(lifetime).await
     }
 }
 
