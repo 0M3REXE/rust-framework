@@ -532,12 +532,12 @@ Keep existing registrations, such as `Inspire`, alongside your new command.
 Packages register commands through their [service provider](providers.md#the-commands-method):
 
 ```rust
-fn commands(&self, commands: &mut laravel::console::Commands, _config: &Config) {
-    commands.add::<SendEmails>();
+fn register(&self, app: &mut Registrar) {
+    app.commands().add::<SendEmails>();
 }
 ```
 
-Configuration is final when these hooks run, but services have not booted yet. Framework commands register first, then every provider's hook runs before the application's `with_commands` callbacks, wherever those callbacks appear in the builder. Registering a command name again replaces its definition, handler and aliases, including its entry in listings and help.
+Configuration is final during registration, but services have not booted yet. Framework commands register first, then every provider's `register` runs before the application's `with_commands` callbacks, wherever those callbacks appear in the builder. Registering a command name again replaces its definition, handler and aliases, including its entry in listings and help.
 
 `cargo run -- list` includes registered commands and their descriptions. `cargo run -- help mail:send` displays a registered command's help.
 

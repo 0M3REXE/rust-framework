@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::config::{Config, Env};
-use laravel::console::{Commands, Console, clap};
+use laravel::console::{Console, clap};
 use laravel::container::{Inject, Registrar};
 use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesConsoleRequests;
@@ -273,10 +273,15 @@ async fn missing_services_are_errors_and_are_reported() {
 
 #[tokio::test]
 async fn boot_failures_prevent_execution_and_help() {
+    let builds = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&builds);
     let app = Application::configure()
         .with_env(Env::default())
-        .with_services(|services| {
-            services.singleton(|_| async { Err::<Mailer, _>(std::io::Error::other("database unavailable").into()) });
+        .with_services(move |services| {
+            services.singleton(move |_| async move {
+                counter.fetch_add(1, Ordering::SeqCst);
+                Err::<Mailer, _>(std::io::Error::other("database unavailable").into())
+            });
         })
         .with_commands(|commands, _| {
             commands.add::<SendEmails>();
@@ -291,6 +296,11 @@ async fn boot_failures_prevent_execution_and_help() {
         "key:generate --show",
         "serve --help",
         "--help",
+        "mail:send not-a-number",
+        "mail:send",
+        "mail:send 42 --unknown",
+        "unknown",
+        "mail:send '",
     ] {
         let result = app.command(command).await;
         result
@@ -298,6 +308,7 @@ async fn boot_failures_prevent_execution_and_help() {
             .assert_error_output_contains("database unavailable");
         assert!(result.output().is_empty());
     }
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -522,11 +533,9 @@ impl ServiceProvider for MailProvider {
             from: "provider@example.com".to_owned(),
         });
         services.instance(Sequence(AtomicUsize::new(0)));
-    }
 
-    fn commands(&self, commands: &mut Commands, config: &Config) {
-        assert_eq!(config.app.name, "Final configuration");
-        commands.add::<SendEmails>();
+        assert_eq!(services.config().app.name, "Final configuration");
+        services.commands().add::<SendEmails>();
     }
 }
 

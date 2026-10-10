@@ -5,8 +5,8 @@ use laravel::config::session::Driver;
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::foundation::{Routing, ServiceProvider};
-use laravel::http::{HeaderValue, Middleware, MiddlewareConfig, Next, Response};
+use laravel::foundation::ServiceProvider;
+use laravel::http::{HeaderValue, Middleware, Next, Response};
 use laravel::testing::MakesHttpRequests;
 use laravel::{Application, Request};
 
@@ -63,10 +63,8 @@ impl ServiceProvider for DatabaseProvider {
                 url: app.config().section::<DatabaseConfig>().url.clone(),
             })
         });
-    }
 
-    fn routes(&self, routing: &mut Routing, _: &Config) {
-        routing.web(|route| {
+        app.routing().web(|route| {
             route.get("/mailer", mailer);
         });
     }
@@ -163,12 +161,7 @@ impl ServiceProvider for ReportsProvider {
     fn register(&self, app: &mut Registrar) {
         if app.config().section::<ReportsConfig>().enabled {
             app.instance(Reports);
-        }
-    }
-
-    fn routes(&self, routing: &mut Routing, config: &Config) {
-        if config.section::<ReportsConfig>().enabled {
-            routing.routes(|route| {
+            app.routing().routes(|route| {
                 route.get("/reports", |_: Inject<Reports>| async { "reports" });
             });
         }
@@ -217,10 +210,8 @@ impl ServiceProvider for Counted {
             builds.fetch_add(1, Ordering::SeqCst);
             Ok(Counter)
         });
-    }
 
-    fn routes(&self, routing: &mut Routing, _: &Config) {
-        routing.routes(|route| {
+        app.routing().routes(|route| {
             route.get("/counter", |_: Inject<Counter>| async { "counted" });
         });
     }
@@ -911,8 +902,8 @@ impl Middleware for Signed {
 struct SignedProvider;
 
 impl ServiceProvider for SignedProvider {
-    fn middleware(&self, middleware: &mut MiddlewareConfig, _: &Config) {
-        middleware.web(|web| {
+    fn register(&self, app: &mut Registrar) {
+        app.middleware().web(|web| {
             web.append(Signed);
         });
     }
@@ -993,8 +984,8 @@ async fn the_application_adds_routes_and_middleware_from_the_final_config() {
 struct FallbackProvider;
 
 impl ServiceProvider for FallbackProvider {
-    fn routes(&self, routing: &mut Routing, _: &Config) {
-        routing.routes(|route| {
+    fn register(&self, app: &mut Registrar) {
+        app.routing().routes(|route| {
             route.fallback(|| async { "the package's fallback" });
         });
     }
