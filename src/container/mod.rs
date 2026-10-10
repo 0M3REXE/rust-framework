@@ -202,7 +202,7 @@ impl Registrar {
 
     /// Register a service that's already built.
     pub fn instance<T: Send + Sync + 'static>(&mut self, service: T) -> &mut Self {
-        self.instance_shared(Arc::new(service))
+        self.instance_as(Arc::new(service))
     }
 
     /// Register an existing shared service under `T`, including a trait object.
@@ -218,13 +218,13 @@ impl Registrar {
     /// impl Greeting for Hello { fn text(&self) -> &str { "Hello" } }
     /// let app = Application::configure().with_env(Env::default())
     ///     .with_services(|app| {
-    ///         app.instance_shared(Arc::new(Hello) as Arc<dyn Greeting>);
+    ///         app.instance_as(Arc::new(Hello) as Arc<dyn Greeting>);
     ///     }).create();
     /// laravel::testing::__run(async {
     ///     assert_eq!(app.resolve::<dyn Greeting>().await.text(), "Hello");
     /// });
     /// ```
-    pub fn instance_shared<T: ?Sized + Send + Sync + 'static>(&mut self, service: Arc<T>) -> &mut Self {
+    pub fn instance_as<T: ?Sized + Send + Sync + 'static>(&mut self, service: Arc<T>) -> &mut Self {
         self.bind::<T>(Source::Instance(Arc::new(service)))
     }
 
@@ -240,7 +240,7 @@ impl Registrar {
         F: FnOnce(Resolver) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
-        self.singleton_shared(move |app| async move { factory(app).await.map(Arc::new) })
+        self.singleton_as(move |app| async move { factory(app).await.map(Arc::new) })
     }
 
     /// Register a shared service built once during boot, including a trait object.
@@ -258,7 +258,7 @@ impl Registrar {
     /// let app = Application::configure().with_env(Env::default())
     ///     .with_services(|app| {
     ///         app.singleton(|_| async { Ok(Hello) });
-    ///         app.singleton_shared(|app| async move {
+    ///         app.singleton_as(|app| async move {
     ///             Ok(app.resolve::<Hello>().await? as Arc<dyn Greeting>)
     ///         });
     ///     }).with_routing(|routing, _| {
@@ -273,7 +273,7 @@ impl Registrar {
     ///     app.get("/").await.assert_see("Hello");
     /// });
     /// ```
-    pub fn singleton_shared<T, F, Fut>(&mut self, factory: F) -> &mut Self
+    pub fn singleton_as<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: ?Sized + Send + Sync + 'static,
         F: FnOnce(Resolver) -> Fut + Send + 'static,
@@ -518,7 +518,7 @@ impl Resolver {
 
         boot_error(format!(
             "There's no `{name}` service{needed_by}: register it with `app.singleton(..)` or `app.instance(..)` \
-             (use `app.singleton_shared(..)` or `app.instance_shared(..)` for trait objects)"
+             (use `app.singleton_as(..)` or `app.instance_as(..)` for trait objects)"
         ))
     }
 }
@@ -679,7 +679,7 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> Inject<T> {
 /// ```
 ///
 /// `T` may be a trait object, such as `Inject<dyn CacheStore>`, registered
-/// with [`Registrar::instance_shared`] or [`Registrar::singleton_shared`].
+/// with [`Registrar::instance_as`] or [`Registrar::singleton_as`].
 /// Cloning an injection shares the same service and does not require `T: Clone`.
 ///
 /// Responds with a server error when no provider registered the service.
@@ -731,7 +731,7 @@ pub(crate) fn inject<T: ?Sized + Send + Sync + 'static>(services: &Services) -> 
 pub(crate) fn missing<T: ?Sized>() -> String {
     format!(
         "There's no `{}` service: register it with `app.singleton(..)` or `app.instance(..)` \
-         (use `app.singleton_shared(..)` or `app.instance_shared(..)` for trait objects)",
+         (use `app.singleton_as(..)` or `app.instance_as(..)` for trait objects)",
         type_name::<T>()
     )
 }

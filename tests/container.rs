@@ -435,7 +435,7 @@ async fn trait_bindings_use_application_overrides_and_share_the_concrete_singlet
     impl ServiceProvider for SequenceProvider {
         fn register(&self, app: &mut Registrar) {
             app.singleton(|app| async move { Ok(SequenceReader(app.resolve::<dyn SequenceStore>().await?)) });
-            app.singleton_shared(|_| async {
+            app.singleton_as(|_| async {
                 Err::<Arc<dyn SequenceStore>, _>(anyhow::anyhow!("the replaced factory must not run").into())
             });
         }
@@ -447,9 +447,7 @@ async fn trait_bindings_use_application_overrides_and_share_the_concrete_singlet
         .with_env(Env::default())
         .with_config(testing)
         .with_services(move |app| {
-            app.singleton_shared(
-                |app| async move { Ok(app.resolve::<AtomicSequence>().await? as Arc<dyn SequenceStore>) },
-            );
+            app.singleton_as(|app| async move { Ok(app.resolve::<AtomicSequence>().await? as Arc<dyn SequenceStore>) });
             app.singleton(move |_| async move {
                 counter.fetch_add(1, Ordering::SeqCst);
                 Ok(AtomicSequence::default())
@@ -521,7 +519,7 @@ async fn shared_trait_instances_are_injected_into_commands_and_tagged_listeners(
         .with_env(Env::default())
         .with_services(move |app| {
             app.instance(Arc::clone(&registered));
-            app.instance_shared(registered as Arc<dyn SequenceStore>);
+            app.instance_as(registered as Arc<dyn SequenceStore>);
             app.instance(Box::new(AtomicSequence(AtomicUsize::new(100))) as Box<dyn SequenceStore>);
         })
         .with_commands(|commands, _| {
@@ -552,7 +550,7 @@ async fn trait_factory_failures_preserve_their_error_type_and_contract_name() {
     let app = Application::configure()
         .with_env(Env::default())
         .with_services(|app| {
-            app.singleton_shared(|_| async {
+            app.singleton_as(|_| async {
                 Err::<Arc<dyn SequenceStore>, _>(std::io::Error::other("store unavailable").into())
             });
         })
@@ -564,6 +562,49 @@ async fn trait_factory_failures_preserve_their_error_type_and_contract_name() {
         assert!(error.to_string().contains(std::any::type_name::<dyn SequenceStore>()));
         assert!(error.to_string().contains("store unavailable"));
     }
+}
+
+#[tokio::test]
+async fn async_trait_contracts_are_injected_into_http_handlers() {
+    #[async_trait::async_trait]
+    trait CacheStore: Send + Sync {
+        async fn get(&self, key: &str) -> Option<String>;
+    }
+
+    struct MemoryCache;
+
+    #[async_trait::async_trait]
+    impl CacheStore for MemoryCache {
+        async fn get(&self, key: &str) -> Option<String> {
+            tokio::task::yield_now().await;
+            (key == "greeting").then(|| "Hello from the cache".to_owned())
+        }
+    }
+
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(testing)
+        .with_services(|app| {
+            app.singleton_as(|_| async { Ok(Arc::new(MemoryCache) as Arc<dyn CacheStore>) });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get(
+                    "/cache/{key}",
+                    |cache: Inject<dyn CacheStore>, request: Request| async move {
+                        let key = request.route("key").unwrap().to_owned();
+                        cache.get(&key).await.unwrap_or_else(|| "Missing".to_owned())
+                    },
+                );
+            });
+        })
+        .create();
+
+    app.get("/cache/greeting")
+        .await
+        .assert_ok()
+        .assert_see("Hello from the cache");
+    app.get("/cache/unknown").await.assert_ok().assert_see("Missing");
 }
 
 #[tokio::test]
