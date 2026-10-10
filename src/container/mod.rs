@@ -202,6 +202,29 @@ impl Registrar {
 
     /// Register a service that's already built.
     pub fn instance<T: Send + Sync + 'static>(&mut self, service: T) -> &mut Self {
+        self.instance_shared(Arc::new(service))
+    }
+
+    /// Register an existing shared service under `T`, including a trait object.
+    ///
+    /// The key is `T`, not `Arc<T>`. Consumers resolve `T` or take `Inject<T>`.
+    /// Later registrations under the same key replace this one.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use laravel::{Application, config::Env};
+    /// trait Greeting: Send + Sync { fn text(&self) -> &str; }
+    /// struct Hello;
+    /// impl Greeting for Hello { fn text(&self) -> &str { "Hello" } }
+    /// let app = Application::configure().with_env(Env::default())
+    ///     .with_services(|app| {
+    ///         app.instance_shared(Arc::new(Hello) as Arc<dyn Greeting>);
+    ///     }).create();
+    /// laravel::testing::__run(async {
+    ///     assert_eq!(app.resolve::<dyn Greeting>().await.text(), "Hello");
+    /// });
+    /// ```
+    pub fn instance_shared<T: ?Sized + Send + Sync + 'static>(&mut self, service: Arc<T>) -> &mut Self {
         self.bind::<T>(Source::Instance(Arc::new(service)))
     }
 
@@ -217,13 +240,52 @@ impl Registrar {
         F: FnOnce(Resolver) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
+        self.singleton_shared(move |app| async move { factory(app).await.map(Arc::new) })
+    }
+
+    /// Register a shared service built once during boot, including a trait object.
+    ///
+    /// The factory returns `Arc<T>` and the key is `T`. It may resolve a concrete
+    /// singleton and return its handle as a trait object without rebuilding it.
+    /// The trait must support dynamic dispatch and be `Send + Sync + 'static`.
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use laravel::{Application, config::Env, container::Inject};
+    /// trait Greeting: Send + Sync { fn text(&self) -> &str; }
+    /// struct Hello;
+    /// impl Greeting for Hello { fn text(&self) -> &str { "Hello" } }
+    /// let app = Application::configure().with_env(Env::default())
+    ///     .with_services(|app| {
+    ///         app.singleton(|_| async { Ok(Hello) });
+    ///         app.singleton_shared(|app| async move {
+    ///             Ok(app.resolve::<Hello>().await? as Arc<dyn Greeting>)
+    ///         });
+    ///     }).with_routing(|routing, _| {
+    ///         routing.routes(|route| {
+    ///             route.get("/", |greeting: Inject<dyn Greeting>| async move {
+    ///                 greeting.text().to_owned()
+    ///             });
+    ///         });
+    ///     }).create();
+    /// laravel::testing::__run(async {
+    ///     use laravel::testing::MakesHttpRequests;
+    ///     app.get("/").await.assert_see("Hello");
+    /// });
+    /// ```
+    pub fn singleton_shared<T, F, Fut>(&mut self, factory: F) -> &mut Self
+    where
+        T: ?Sized + Send + Sync + 'static,
+        F: FnOnce(Resolver) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<Arc<T>>> + Send + 'static,
+    {
         let factory: Factory =
             Box::new(move |resolver| Box::pin(async move { Ok(Arc::new(factory(resolver).await?) as Shared) }));
 
         self.bind::<T>(Source::Factory(factory))
     }
 
-    fn bind<T: 'static>(&mut self, source: Source) -> &mut Self {
+    fn bind<T: ?Sized + 'static>(&mut self, source: Source) -> &mut Self {
         let binding = Binding {
             type_id: TypeId::of::<T>(),
             name: type_name::<T>(),
@@ -329,7 +391,7 @@ impl Resolver {
     ///
     /// Fails when no provider registered the service, when building it
     /// fails, or when it depends on itself.
-    pub async fn resolve<T: Send + Sync + 'static>(&self) -> Result<Arc<T>> {
+    pub async fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
         let Some(&index) = self.building.index.get(&TypeId::of::<T>()) else {
             return Err(self.missing_service(type_name::<T>()));
         };
@@ -339,7 +401,7 @@ impl Resolver {
         self.building.slots[index]
             .value
             .get()
-            .and_then(|value| Arc::clone(value).downcast().ok())
+            .and_then(|value| value.downcast_ref::<Arc<T>>().cloned())
             .ok_or_else(|| self.missing_service(type_name::<T>()))
     }
 
@@ -455,7 +517,8 @@ impl Resolver {
         };
 
         boot_error(format!(
-            "There's no `{name}` service{needed_by}: register it with `app.singleton(..)` or `app.instance(..)`"
+            "There's no `{name}` service{needed_by}: register it with `app.singleton(..)` or `app.instance(..)` \
+             (use `app.singleton_shared(..)` or `app.instance_shared(..)` for trait objects)"
         ))
     }
 }
@@ -541,8 +604,8 @@ impl Container {
     }
 
     /// A shared service, or `None` when no provider registered it.
-    pub fn try_resolve<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        self.services.shared()
+    pub fn try_resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.services.service()
     }
 
     /// A shared service, the same instance factories and requests receive.
@@ -551,7 +614,7 @@ impl Container {
     ///
     /// Panics when no provider registered it.
     #[track_caller]
-    pub fn resolve<T: Send + Sync + 'static>(&self) -> Arc<T> {
+    pub fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Arc<T> {
         let Some(service) = self.try_resolve() else {
             panic!("{}", missing::<T>())
         };
@@ -591,10 +654,10 @@ pub(crate) type Services = TypeMap;
 /// Panics outside of the application (see [`Context`](crate::context::Context)),
 /// or when no service provider registered it.
 #[track_caller]
-pub fn resolve<T: Send + Sync + 'static>() -> Inject<T> {
+pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> Inject<T> {
     let context = Context::expect("laravel::resolve()");
 
-    let Some(service) = context.services().and_then(Services::shared) else {
+    let Some(service) = context.services().and_then(Services::service) else {
         panic!("{}", missing::<T>())
     };
 
@@ -615,10 +678,14 @@ pub fn resolve<T: Send + Sync + 'static>() -> Inject<T> {
 /// }
 /// ```
 ///
+/// `T` may be a trait object, such as `Inject<dyn CacheStore>`, registered
+/// with [`Registrar::instance_shared`] or [`Registrar::singleton_shared`].
+/// Cloning an injection shares the same service and does not require `T: Clone`.
+///
 /// Responds with a server error when no provider registered the service.
-pub struct Inject<T>(Arc<T>);
+pub struct Inject<T: ?Sized>(Arc<T>);
 
-impl<T> Deref for Inject<T> {
+impl<T: ?Sized> Deref for Inject<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
@@ -626,13 +693,13 @@ impl<T> Deref for Inject<T> {
     }
 }
 
-impl<T> Clone for Inject<T> {
+impl<T: ?Sized> Clone for Inject<T> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for Inject<T> {
+impl<T: ?Sized + fmt::Debug> fmt::Debug for Inject<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
@@ -641,7 +708,7 @@ impl<T: fmt::Debug> fmt::Debug for Inject<T> {
 impl<S, T> FromRequestParts<S> for Inject<T>
 where
     S: Send + Sync,
-    T: Send + Sync + 'static,
+    T: ?Sized + Send + Sync + 'static,
 {
     type Rejection = Error;
 
@@ -649,21 +716,22 @@ where
         parts
             .extensions
             .get::<Arc<Services>>()
-            .and_then(|services| services.shared())
+            .and_then(|services| services.service())
             .map(Inject)
             .ok_or_else(|| boot_error(missing::<T>()))
     }
 }
 
 /// A booted service, as [`Inject`] holds it.
-pub(crate) fn inject<T: Send + Sync + 'static>(services: &Services) -> Option<Inject<T>> {
-    services.shared().map(Inject)
+pub(crate) fn inject<T: ?Sized + Send + Sync + 'static>(services: &Services) -> Option<Inject<T>> {
+    services.service().map(Inject)
 }
 
 /// Why a service can't be found, and how to register it.
-pub(crate) fn missing<T>() -> String {
+pub(crate) fn missing<T: ?Sized>() -> String {
     format!(
-        "There's no `{}` service: register it with `app.singleton(..)` or `app.instance(..)`",
+        "There's no `{}` service: register it with `app.singleton(..)` or `app.instance(..)` \
+         (use `app.singleton_shared(..)` or `app.instance_shared(..)` for trait objects)",
         type_name::<T>()
     )
 }

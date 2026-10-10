@@ -7,6 +7,7 @@
     - [Singletons](#singletons)
     - [Depending on Other Services](#depending-on-other-services)
     - [Replacing a Service](#replacing-a-service)
+    - [Trait Contracts](#trait-contracts)
     - [Choosing an Implementation](#choosing-an-implementation)
 - [Configuring and Booting Services](#wiring-services-together)
 - [Using Services](#using-services)
@@ -107,6 +108,68 @@ Registering the same type again replaces it. Your application's `with_services` 
 })
 ```
 
+<a name="trait-contracts"></a>
+### Trait Contracts
+
+When packages or applications need to replace a service with a different implementation, register a trait contract rather than only a concrete struct. Consumers take `Inject<dyn Trait>` without specifying a box or another shared handle:
+
+```rust
+use std::sync::Arc;
+use laravel::prelude::*;
+
+pub trait CacheStore: Send + Sync {
+    fn get(&self, key: &str) -> Option<String>;
+}
+
+impl ServiceProvider for CacheProvider {
+    fn register(&self, app: &mut Registrar) {
+        app.singleton_shared(|_| async {
+            Ok(Arc::new(FileCache::new()) as Arc<dyn CacheStore>)
+        });
+    }
+}
+
+async fn greeting(cache: Inject<dyn CacheStore>) -> String {
+    cache.get("greeting").unwrap_or_default()
+}
+```
+
+`singleton_shared` runs once during boot, just like `singleton`. Its factory returns `Arc<T>` and registers under `T`, so the example's container key is `dyn CacheStore`, not `Arc<dyn CacheStore>`.
+
+The application's `with_services` can replace that binding with another implementation. If the concrete implementation is already a singleton, return its shared handle as the contract rather than constructing it again:
+
+```rust
+.with_services(|app| {
+    app.singleton(|app| async move {
+        Ok(RedisCache::connect(app.config()).await?)
+    });
+    app.singleton_shared(|app| async move {
+        Ok(app.resolve::<RedisCache>().await? as Arc<dyn CacheStore>)
+    });
+})
+```
+
+The original contract factory is replaced before construction starts and never runs. Resolving `RedisCache` and `dyn CacheStore` now gives handles to the same instance. Registering `RedisCache` alone does **not** replace a contract binding: Omega does not automatically discover or bind the traits a struct implements.
+
+For a ready shared instance, use `instance_shared`:
+
+```rust
+app.instance_shared(Arc::new(MemoryCache::new()) as Arc<dyn CacheStore>);
+```
+
+| Registration | Input or factory result | Container key |
+| --- | --- | --- |
+| `instance` | `T` | `T` |
+| `singleton` | `Result<T>` | `T` |
+| `instance_shared` | `Arc<T>` | `T` |
+| `singleton_shared` | `Result<Arc<T>>` | `T` |
+
+The existing value registrations keep their behavior: `instance(arc)` registers the value's type, `Arc<T>`. Use the `_shared` methods when the handle's target `T` should be the key. Existing boxed-trait registrations remain valid, but their consumers must still request the matching boxed type.
+
+Trait contracts work throughout the container: factory and boot resolution, `Application::resolve`, `laravel::resolve`, HTTP handlers, console commands and event listeners. Cloning `Inject<dyn Trait>` shares the same service; the trait need not implement `Clone` or `Debug`.
+
+The trait must support dynamic dispatch and its object must be `Send + Sync + 'static`. Methods called through the trait object cannot be generic or use native `async fn`; for asynchronous contracts, use object-safe methods returning boxed futures. Trait bindings use the same eager construction, dependency-cycle detection and error handling as concrete services.
+
 <a name="choosing-an-implementation"></a>
 ### Choosing an Implementation
 
@@ -120,7 +183,7 @@ fn register(&self, app: &mut Registrar) {
 }
 ```
 
-To choose between implementations of the same service, choose inside the factory. An enum is the idiomatic shape when the implementations are known; wrap a `Box<dyn Trait>` in a type of your own when they aren't:
+To choose between implementations of the same service, choose inside the factory. An enum works when the implementations form a closed set; a [trait contract](#trait-contracts) lets packages and applications supply additional implementations:
 
 ```rust
 pub enum Cache {
