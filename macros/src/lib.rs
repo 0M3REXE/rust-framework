@@ -3,7 +3,11 @@
 //! `#[laravel::event::listener]` and `laravel::validation::Validate`.
 
 mod command;
+mod database_enum;
+mod from_row;
+mod json;
 mod listener;
+mod query;
 mod testing;
 mod validation;
 
@@ -12,6 +16,36 @@ use std::path::{Path, PathBuf};
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{LitStr, parse_macro_input};
+
+/// Decode a named-field struct by column name. Use through `laravel::db::FromRow`.
+#[proc_macro_derive(FromRow, attributes(db))]
+pub fn from_row(input: TokenStream) -> TokenStream {
+    from_row::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Opt a serializable type into direct JSON binding. Use through `laravel::db::Json`.
+#[proc_macro_derive(Json)]
+pub fn json(input: TokenStream) -> TokenStream {
+    json::expand(parse_macro_input!(input as syn::DeriveInput)).into()
+}
+
+/// Bind and decode a fieldless enum as Serde string text. Use through `laravel::db::Enum`.
+#[proc_macro_derive(Enum, attributes(serde))]
+pub fn database_enum(input: TokenStream) -> TokenStream {
+    database_enum::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Bind captured variables in a SQL literal. Use through `laravel::db::query!`.
+#[proc_macro]
+pub fn query(input: TokenStream) -> TokenStream {
+    query::expand(parse_macro_input!(input as query::Input))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
 
 /// Declare typed request input rules. Use through `laravel::validation::Validate`.
 #[proc_macro_derive(Validate, attributes(validate, serde))]

@@ -91,6 +91,38 @@ struct FloatPrice {
     price: f64,
 }
 
+#[tokio::test]
+async fn decimal_fields_preserve_numeric_json_without_binary_float_conversion() {
+    use laravel::numeric::Decimal;
+
+    #[derive(Deserialize, Serialize, Validate)]
+    struct Payment {
+        #[validate(required, decimal(2))]
+        amount: Decimal,
+        #[validate(decimal(2))]
+        discount: Option<Decimal>,
+        parts: Vec<Decimal>,
+    }
+
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/payment", |Valid(payment): Valid<Payment>| async { Json(payment) });
+            });
+        })
+        .create();
+    let input: Value =
+        serde_json::from_str(r#"{"amount":19.99,"discount":0.29,"parts":[0.1,12.00,1234567890.1234567890123456789]}"#)
+            .unwrap();
+    let response = app.post("/api/payment").json(input).await;
+    response.assert_ok();
+    assert_eq!(
+        response.json(),
+        json!({"amount":"19.99","discount":"0.29","parts":["0.1","12.00","1234567890.1234567890123456789"]})
+    );
+}
+
 fn app() -> Application {
     Application::configure()
         .with_env(Env::default())
@@ -165,7 +197,12 @@ async fn rules_inspect_submitted_places_before_float_decoding_and_json_number_no
         response.json()["errors"],
         json!({"price": ["The unit price field must be a string."]})
     );
-    for (body, valid) in [(r#"{"price":12.00}"#, false), (r#"{"price":"12.00"}"#, true)] {
+    for (body, valid) in [
+        (r#"{"price":12.00}"#, true),
+        (r#"{"price":"12.00"}"#, true),
+        (r#"{"price":12.0}"#, false),
+        (r#"{"price":12.000}"#, false),
+    ] {
         let mut request = Request::from_http(
             http::Request::post("/")
                 .header("content-type", "application/json")

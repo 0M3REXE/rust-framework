@@ -69,13 +69,19 @@ tokio::task_local! {
 /// }
 /// ```
 #[derive(Clone)]
-pub struct Context(Arc<State>);
+pub struct Context(
+    Arc<State>,
+    #[cfg(feature = "database")] Option<Arc<crate::db::callbacks::Frame>>,
+    #[cfg(feature = "database")] crate::db::defaults::Defaults,
+);
 
 struct State {
     app: Arc<Shared>,
     console_definition: OnceLock<clap::Command>,
     command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
+    #[cfg(feature = "database")]
+    database_routing: crate::db::routing::States,
     /// Data shared with every view rendered in this context.
     /// Shared, so reading it for a render is free; `share` copies it only
     /// while a render still holds the last version.
@@ -134,20 +140,35 @@ impl RequestState {
 impl Context {
     /// A fresh context in the application: a request's, or with no request.
     pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
-        Self(Arc::new(State {
-            app,
-            console_definition: OnceLock::new(),
-            command_signals: OnceLock::new(),
-            memos: Memos::default(),
-            view_data: Mutex::default(),
-            values: Mutex::default(),
-            request,
-        }))
+        Self(
+            Arc::new(State {
+                app,
+                console_definition: OnceLock::new(),
+                command_signals: OnceLock::new(),
+                memos: Memos::default(),
+                #[cfg(feature = "database")]
+                database_routing: crate::db::routing::States::default(),
+                view_data: Mutex::default(),
+                values: Mutex::default(),
+                request,
+            }),
+            #[cfg(feature = "database")]
+            None,
+            #[cfg(feature = "database")]
+            crate::db::defaults::Defaults::default(),
+        )
     }
 
     /// The context of the work this task is doing, if any.
     pub fn current() -> Option<Self> {
-        CURRENT.try_with(Self::clone).ok()
+        let context = CURRENT.try_with(Self::clone).ok();
+        #[cfg(feature = "database")]
+        let context = context.map(|mut context| {
+            context.1 = crate::db::callbacks::current();
+            context.2 = crate::db::defaults::current();
+            context
+        });
+        context
     }
 
     /// The current context, for helpers that can't work without one.
@@ -170,13 +191,24 @@ impl Context {
     }
 
     /// Run a future in this context, so helpers work inside it.
-    pub async fn scope<F: Future>(self, future: F) -> F::Output {
-        CURRENT.scope(self, future).await
+    pub fn scope<F: Future>(self, future: F) -> impl Future<Output = F::Output> {
+        #[cfg(feature = "database")]
+        return crate::db::defaults::scope(
+            self.2.clone(),
+            crate::db::callbacks::scope(self.1.clone(), CURRENT.scope(self, future)),
+        );
+        #[cfg(not(feature = "database"))]
+        CURRENT.scope(self, future)
     }
 
     /// Run a function in this context: for polling something, such as a
     /// response's body, outside the future the context was scoped to.
     pub(crate) fn sync_scope<R>(self, function: impl FnOnce() -> R) -> R {
+        #[cfg(feature = "database")]
+        return crate::db::defaults::sync_scope(self.2.clone(), || {
+            crate::db::callbacks::sync_scope(self.1.clone(), || CURRENT.sync_scope(self, function))
+        });
+        #[cfg(not(feature = "database"))]
         CURRENT.sync_scope(self, function)
     }
 
@@ -330,6 +362,17 @@ impl Context {
 
     pub(crate) fn memos(&self) -> &Memos {
         &self.0.memos
+    }
+
+    #[cfg(feature = "database")]
+    pub(crate) fn database_routing(&self, id: u64) -> Arc<crate::db::routing::RoutingState> {
+        self.0.database_routing.get(id)
+    }
+
+    #[cfg(feature = "database")]
+    pub(crate) fn without_database_transaction(mut self) -> Self {
+        self.1 = None;
+        self
     }
 }
 

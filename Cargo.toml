@@ -2,7 +2,7 @@
 name = "laravel-omega"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.91"
+rust-version = "1.94"
 description = "Laravel Omega: a full-stack Rust web framework, inspired by PHP Laravel"
 license = "MIT"
 repository = "https://github.com/laravel/omega-framework"
@@ -29,20 +29,31 @@ name = "testing_attribute"
 path = "tests/testing_attribute.rs"
 
 [features]
-default = ["inertia", "minijinja"]
+default = ["inertia", "minijinja", "database-sqlite", "database-postgres", "database-mysql"]
 ## First-party Inertia support: `laravel::inertia`.
 inertia = ["dep:inertia-omega"]
 ## The built-in view engine: MiniJinja, for `.html` views in Jinja's syntax.
 minijinja = ["dep:minijinja"]
+## Named, lazy database connections: `laravel::db`.
+database = ["dep:sqlx", "dep:sqlx-core", "dep:async-stream", "dep:chrono"]
+## SQLite database connections.
+database-sqlite = ["database", "sqlx/sqlite"]
+## PostgreSQL database connections.
+database-postgres = ["database", "sqlx/postgres"]
+## MySQL and MariaDB database connections.
+database-mysql = ["database", "sqlx/mysql"]
 
 [dependencies]
 aes = "0.9"
 aes-gcm = "0.11"
 anyhow = "1"
+async-stream = { version = "0.3", optional = true }
 axum = { version = "0.8", features = ["original-uri", "matched-path"] }
 base64 = "0.23"
+bigdecimal = { version = "0.4", default-features = false, features = ["std", "serde"] }
 bytes = "1"
 cbc = { version = "0.2", features = ["alloc"] }
+chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
 cookie = { version = "0.18", features = ["percent-encode"] }
 clap = { version = "4.5", features = ["derive"] }
 cliclack = "0.5"
@@ -76,11 +87,13 @@ num-bigint = "0.5"
 percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_urlencoded = "0.7"
 sha1 = "0.11"
 sha2 = "0.11"
 shlex = "2"
+sqlx = { version = "0.9", optional = true, default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "chrono", "bigdecimal", "uuid", "json"] }
+sqlx-core = { version = "0.9", optional = true, default-features = false }
 subtle = "2"
 tempfile = "3"
 thiserror = "2"

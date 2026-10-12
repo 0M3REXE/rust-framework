@@ -47,6 +47,8 @@ pub mod container;
 pub mod context;
 pub mod cookie;
 pub mod crypt;
+#[cfg(feature = "database")]
+pub mod db;
 pub mod embed;
 mod error;
 pub mod event;
@@ -56,6 +58,7 @@ mod html;
 pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
+pub mod numeric;
 pub mod prelude;
 pub mod routing;
 pub mod schedule;

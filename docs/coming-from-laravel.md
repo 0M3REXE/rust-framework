@@ -367,7 +367,9 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 
 | PHP Laravel | Laravel Omega |
 | --- | --- |
-| The default session driver is `database` | `cookie`, since there's no database yet |
+| The default session driver is `database` | `cookie`; a database session driver is not yet implemented |
+| Database connections use individual `DB_HOST`, `DB_DATABASE` and credential settings | Named SQLx URL definitions; `DB_CONNECTION` and `DATABASE_URL` configure the default |
+| Connection lookup and query results are dynamically typed | Driver-neutral lookup and primitive decoding by default; typed SQLx access remains available through `connection_for` or `typed` |
 | Logs go to `storage/logs/laravel.log` at `debug` | Logs go to standard error at `info`; `LOG_CHANNEL` lists channels, such as `daily,stderr`, rather than naming a `stack` |
 | Daily files are named `laravel-2026-10-05.log` | `laravel.2026-10-05.log` |
 | `yes`, `on`, `no` and `off` are just strings | They're booleans, as are `1` and `0` |
@@ -379,6 +381,30 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | CORS also covers `sanctum/csrf-cookie`, sends `Max-Age: 0`, and answers preflights with `204` | `api/*` only, no `Max-Age`, and `200` |
 | CORS origin patterns match anywhere in the origin, unless they say otherwise | They match the whole origin |
 | Inertia's SSR is on by default, with `INERTIA_SSR_ENABLED` | Off by default, with `INERTIA_SSR` |
+
+<a name="differs-database"></a>
+### Database Connections
+
+Read/write operation routing, sticky reads, zero-row update behavior and sticky state after rollback follow Laravel Classic. The [database guide](database.md) explains the API. These differences adapt connection ownership to an async, pooled server:
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| Sticky and forced-write flags live on a mutable connection object | Flags are scoped to one request, command or application scope, keyed by logical connection identity; shared pools never leak them between requests |
+| Queries through a connection automatically join its active transaction | Participating queries explicitly borrow `Transaction`; independent pool queries never join it, though reads route to the writer while a transaction is active in their scope |
+| `statement` marks modified after PDO preparation/binding, before execution | SQLx combines server preparation and execution; Omega marks after acquisition/value encoding, before that combined operation, so a server preparation failure can conservatively enable sticky reads too |
+| Lost-connection handling may replay a query, including a write | Acquisition can fail over; `.retry_on_lost_connection()` explicitly permits one replay of an idempotent non-streaming query outside transactions. Root begin can reconnect once; ambiguous commits never replay |
+| `purge` disconnects the cached connection object | Purge gives future lookups a new identity; already held handles and transactions stay usable. Disconnect/reconnect retire pools on the existing identity without canceling checked-out transactions |
+| A cached PDO holds one successful read/write host | A writer pool group caches its working host; reader host selection is cached per scope. Capacity and acquisition timeout apply per host pool |
+| `name::read` aliases can also send writes and transactions to a replica | Names are literal; use explicit query writer overrides or native pool access. Omega's normal writes and transactions always use the writer |
+| Inner commit only decrements logical transaction depth | Inner commit releases the SQLx savepoint; only outer commit makes data durable |
+| The transaction helper accepts an ordinary synchronous callback | The async callback returns `Box::pin(async move { ... })`, pinning its future while borrowing the transaction across awaits |
+| `DB::transaction($callback, attempts: 3)` retries the synchronous callback | `transaction_with_attempts(3, callback)` creates a new async future per attempt; concurrency errors use driver codes rather than message matching, with retries only at the outermost callback scope |
+| After-commit registration targets the manager's last pending transaction | `db::after_commit` targets a task-local, transaction-owned callback frame; concurrent branches never borrow another branch's ownership. Manual transactions use `tx.scope` or direct `tx.after_commit` registration |
+| Callback exceptions propagate after commit | Deferred failures return a distinct `AfterCommitError`; data is already committed and the database transaction is never retried |
+| PDO connection state follows transaction depth | Omega retains the physical pool lease and uses SQLx's transaction manager; an InnoDB deadlock invalidates all savepoints and discards that lease instead of masking the deadlock with stale savepoint cleanup errors |
+| Connector policy applies Laravel session defaults | Native SQLx builders and ordered `initialize` SQL expose session policy on every new physical connection; SQLx defaults remain unless explicitly configured |
+| Connections retain query logs and cumulative duration with threshold handlers | Listeners expose individual query metadata/timing; history and aggregation belong to application tooling. Bindings redact values unless explicitly disclosed with `bind_visible` |
+| Rollback callbacks run synchronously during rollback | Async `after_rollback` callbacks run on awaited rollback, including failed retry attempts; drop/cancellation/unknown commit outcomes discard them. Callback failures return `AfterRollbackError` |
 
 <a name="differs-routing"></a>
 ### Routing and URLs
@@ -450,7 +476,7 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers nullable input from `Option<T>`; manual rules use `.nullable("field")` |
 | `min` and `max` measure strings, numbers, arrays and files | `min_length` and `max_length` measure string characters; `min_items` and `max_items` count collection entries; `min_value`, `max_value` and `between` compare numeric values |
-| `decimal` counts places after converting numeric input to PHP text | `decimal` counts the submitted numeric string or the JSON decoder's number representation. JSON integral floats retain `.0` here; use strings to preserve trailing zeroes. `multiple_of` uses exact decimal digits within Omega's finite numeric domain; zero or nonfinite divisors fail |
+| `decimal` counts places after converting numeric input to PHP text | `decimal` counts the submitted numeric string or the original JSON number representation, including trailing zeroes. JSON `12.00` passes `decimal(2)` here. `multiple_of` uses exact decimal digits within Omega's finite numeric domain; zero or nonfinite divisors fail |
 | `gt`, `gte`, `lt` and `lte` compare numbers, string lengths, collection counts or file sizes, and can accept literal numeric bounds | These rules compare submitted numeric values against another input field, relative to the declaring object. Missing, null or nonnumeric references fail; messages use the reference's label when it is invalid or absent. Literal bounds use `min_value`, `max_value` or `between` |
 | `date` accepts multiple formats; before/after rules also accept date-time values, literal bounds and relative expressions | `date` requires a real `YYYY-MM-DD` calendar date with a year from `0001` through `9999`. `datetime` requires an RFC 3339 timestamp with an explicit offset, rejecting leap seconds and fractions longer than nine digits. Before/after rules compare scoped field references of the same kind; timestamps compare instants with nanosecond precision. Missing, null or malformed references fail. Typed values use `laravel::time::civil::Date` and `laravel::time::Timestamp` |
 | `date_equals` can compare parsed dates against literal dates or field references | `date_equals` compares scoped field references using the same canonical formats as before/after rules, including nanosecond precision for timestamps |
@@ -546,4 +572,4 @@ The [scheduler](scheduling.md) retains the one-minute `schedule:run` cron entry,
 <a name="what-isnt-here-yet"></a>
 ## What Isn't Here Yet
 
-Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and the database, the rest of the validation rule catalog, queues, cache-backed scheduler locks, authentication and more. The [documentation index](README.md#whats-next) keeps the list. You can use Rust crates for these areas in the meantime, integrating them through services and middleware.
+Laravel Omega is young, and a few things you'll reach for aren't here yet: Eloquent and a database query builder, the rest of the validation rule catalog, queues, cache-backed scheduler locks, authentication and more. [Database support](database.md) provides named, lazy SQLx connections for raw SQL. The [documentation index](README.md#whats-next) keeps the list. You can use Rust crates for the remaining areas in the meantime, integrating them through services and middleware.
