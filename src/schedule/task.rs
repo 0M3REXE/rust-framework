@@ -19,12 +19,15 @@ use crate::{Application, Result};
 /// One scheduled callback, application command, or external process.
 ///
 /// Configure through [`Schedule`](super::Schedule). Invalid definitions fail
-/// application creation. All tasks execute in the foreground, in registration order.
+/// application creation. Tasks run concurrently unless marked [`sequential`](Self::sequential).
+/// The scheduler waits for all admitted tasks and their hooks before exiting.
 pub struct Task {
     pub(super) description: String,
     pub(super) name: Option<String>,
     pub(super) fields: [String; 5],
     pub(super) invalid: Option<String>,
+    pub(super) repeat_seconds: Option<u8>,
+    pub(super) sequential: bool,
     action: Action,
     arguments: Vec<OsString>,
     expression: Option<Expression>,
@@ -45,6 +48,8 @@ impl Task {
             action,
             fields: std::array::from_fn(|_| "*".to_owned()),
             invalid: None,
+            repeat_seconds: None,
+            sequential: false,
             arguments: Vec::new(),
             expression: None,
             environments: Vec::new(),
@@ -62,6 +67,19 @@ impl Task {
         let name = name.into();
         self.description = name.clone();
         self.name = Some(name);
+        self
+    }
+
+    /// Wait for this task and its hooks before admitting subsequent tasks.
+    /// Does not wait for previously admitted concurrent tasks.
+    ///
+    /// ```
+    /// laravel::Application::configure().with_schedule(|schedule, _| {
+    ///     schedule.call(|| async {}).hourly().sequential();
+    /// });
+    /// ```
+    pub fn sequential(&mut self) -> &mut Self {
+        self.sequential = true;
         self
     }
 
@@ -280,6 +298,20 @@ impl Task {
     }
 
     pub(super) fn next_run(&self, timestamp: Timestamp) -> Option<Zoned> {
+        if let Some(seconds) = self.repeat_seconds
+            && self
+                .expression
+                .as_ref()
+                .expect("task expression was validated")
+                .matches(timestamp)
+        {
+            // Listings predict the next whole interval boundary, independently of execution history...
+            let seconds = i64::from(seconds);
+            let next = (timestamp.as_second().div_euclid(seconds) + 1) * seconds;
+            return Timestamp::from_second(next)
+                .ok()
+                .map(|time| time.to_zoned(jiff::tz::TimeZone::UTC));
+        }
         self.expression
             .as_ref()
             .expect("task expression was validated")
