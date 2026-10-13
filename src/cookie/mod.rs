@@ -24,6 +24,9 @@ mod builder;
 
 pub use self::builder::Cookie;
 pub use crate::config::session::SameSite;
+
+use std::sync::Arc;
+
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
@@ -42,12 +45,26 @@ use crate::http::{Request, Response};
 /// the browser hadn't sent them.
 #[derive(Debug, Clone, Default)]
 pub struct EncryptCookies {
-    except: Vec<String>,
+    except: Arc<[String]>,
 }
 
-/// Marks a request whose cookies were decrypted.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CookiesDecrypted;
+/// Marks a request whose cookies were decrypted, with the cookies left as sent.
+#[derive(Debug, Clone)]
+pub(crate) struct CookiesDecrypted {
+    except: Arc<[String]>,
+}
+
+impl CookiesDecrypted {
+    /// Whether a cookie was decrypted, rather than excepted from encryption.
+    pub(crate) fn decrypted(&self, name: &str) -> bool {
+        !excepts(&self.except, name)
+    }
+}
+
+/// Whether a cookie is among those excepted from encryption.
+fn excepts(except: &[String], name: &str) -> bool {
+    except.iter().any(|except| except == name)
+}
 
 impl EncryptCookies {
     /// Encrypt every cookie except these.
@@ -62,7 +79,7 @@ impl EncryptCookies {
     }
 
     fn is_excepted(&self, name: &str) -> bool {
-        self.except.iter().any(|except| except == name)
+        excepts(&self.except, name)
     }
 
     /// Decrypt the request's cookies.
@@ -150,7 +167,9 @@ impl Middleware for EncryptCookies {
         let encrypter = request.encrypter()?.clone();
 
         self.decrypt(&mut request, &encrypter);
-        request.extensions_mut().insert(CookiesDecrypted);
+        request.extensions_mut().insert(CookiesDecrypted {
+            except: Arc::clone(&self.except),
+        });
 
         let mut response = next.run(request).await;
         self.encrypt(response.headers_mut(), &encrypter)?;
@@ -208,6 +227,15 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     target_headers.append(header::SET_COOKIE, value);
 }
 
+/// Whether the application's cookies are only sent over HTTPS: as the
+/// session section says, or else when `APP_URL` is `https://`.
+pub(crate) fn secure(config: &crate::config::Config) -> bool {
+    config
+        .session
+        .secure
+        .unwrap_or_else(|| config.app.url.starts_with("https://"))
+}
+
 fn apply_defaults(cookie: &mut ::cookie::Cookie<'_>, config: &crate::config::Config) {
     let session = &config.session;
 
@@ -222,7 +250,7 @@ fn apply_defaults(cookie: &mut ::cookie::Cookie<'_>, config: &crate::config::Con
     }
 
     if cookie.secure().is_none() {
-        cookie.set_secure(session.secure.unwrap_or_else(|| config.app.url.starts_with("https://")));
+        cookie.set_secure(secure(config));
     }
 
     if cookie.http_only().is_none() {

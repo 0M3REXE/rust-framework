@@ -97,7 +97,7 @@ route.delete(uri, handler);
 route.options(uri, handler);
 ```
 
-A `GET` route also responds to `HEAD`. Use `on` for several methods, or `any` for all methods supported by the router:
+A `GET` route also responds to `HEAD`. Use `on` for several methods, or `any` for all of the methods above, along with `HEAD`:
 
 ```rust
 use laravel::http::Method;
@@ -125,6 +125,7 @@ The destination may use the route's parameters, which are filled in from the req
 
 ```rust
 route.permanent_redirect("/posts/{post}", "/articles/{post}");
+route.permanent_redirect("/blog/{*slug}", "https://blog.example.com/{*slug}");
 ```
 
 <a name="route-parameters"></a>
@@ -151,13 +152,15 @@ pub async fn show_comment(Params((post, comment)): Params<(u64, u64)>) -> String
 }
 ```
 
-If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. Laravel Omega's `Params` includes domain parameters and understands optional parameters. Axum's own `Path` reads only path parameters and rejects invalid values with a plain-text `400`.
+If a parameter doesn't parse into its type, such as `/users/taylor` for a `u64`, there's no such page, so the request is a `404` before your handler runs, as when a route's `where` constraint doesn't match in PHP Laravel. A type that doesn't fit the route at all, such as two values for one parameter, or a struct field the route has no parameter for, is a mistake in your code, so it's a `500` that names the problem. Laravel Omega's `Params` includes domain parameters and understands optional parameters. Axum's own `Path` reads only path parameters and rejects invalid values with a plain-text `400`.
 
 A wildcard parameter, written `{*path}`, captures the rest of the URI, slashes and all:
 
 ```rust
 route.get("/files/{*path}", files::show);
 ```
+
+When several routes could match a URI, the most specific one wins, whatever order they're registered in: a static segment beats a parameter, which beats a wildcard. So `/users/create` reaches a `/users/create` route even if `/users/{user}` was registered first.
 
 Middleware, which don't have extractors, can read a parameter from the request with `request.route("user")`.
 
@@ -398,7 +401,7 @@ pub fn configure(config: &mut Config, env: &Env) {
 | `max_age` | How long browsers may cache a preflight's answer | none |
 | `credentials` | Whether requests may carry cookies | `false` |
 
-With `credentials` on, browsers refuse a wildcard, so "any" allows the requesting origin, method and headers instead.
+With `credentials` on, browsers refuse a wildcard, so "any" allows the requesting origin, method and headers instead. A list with `*` in it, as in PHP Laravel's `config/cors.php`, allows anything, too.
 
 An origin pattern must match the whole origin, as if it began with `^` and ended with `$`. PHP Laravel's match anywhere unless they say otherwise, so there, one written as `example\.com` also allows `https://example.com.attacker.dev`.
 

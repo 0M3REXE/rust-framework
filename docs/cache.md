@@ -602,7 +602,7 @@ cargo run -- cache:clear
 cargo run -- cache:clear reports
 ```
 
-The `memory` store lives in the application's process, so clearing it from a command clears only the command's own, empty store.
+The `memory` store lives in the application's process, so clearing it from a command changes only the command's own, empty store.
 
 <a name="testing"></a>
 ## Testing
@@ -622,4 +622,4 @@ async fn reports_are_cached(app: Application) -> laravel::Result<()> {
 }
 ```
 
-Tags, cache events, `funnel`, `without_overlapping`, and Redis, file and Memcached stores aren't available yet.
+Tags, `funnel`, `without_overlapping`, and Redis, file and Memcached stores aren't available yet.

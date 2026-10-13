@@ -69,7 +69,7 @@ Channels decide where log lines are written:
 | --- | --- |
 | `stderr` | Standard error, where process managers and containers collect logs. The default. |
 | `stdout` | Standard output. |
-| `daily` | A file per day in `storage/logs`, such as `laravel.2026-10-04.log`, keeping the last `LOG_DAILY_DAYS` days. |
+| `daily` | A file per day in `storage/logs`, such as `laravel.2026-10-04.log`, keeping the last `LOG_DAILY_DAYS` days, or every day with `LOG_DAILY_DAYS=0`. |
 
 To write to more than one, list them. Every line goes to every channel, like PHP Laravel's `stack` channel. A new application writes to both your terminal and a daily file:
 
@@ -228,7 +228,7 @@ Failures your handlers return are logged by the [error handler](errors.md), with
 
 ```text
 ERROR request{id=… method=GET path=/reports}: error reported error=No such file or directory (os error 2) type="core::io::error::Error" location=src/http/handlers/reports.rs:42:31 causes=[]
-ERROR request{id=… method=GET path=/reports}: error reported error=Panic at src/http/handlers/reports.rs:42:9: the disk is full type="laravel::error::Message" causes=[]
+ERROR request{id=… method=GET path=/reports}: error reported error=Panic at src/http/handlers/reports.rs:42:9: the disk is full type="laravel::exceptions::panic::Panic" causes=[]
 ```
 
 Type names are diagnostic strings from Rust's `std::any::type_name` and can change between compiler versions. For example, Rust 1.99 names `std::io::Error` as `core::io::error::Error`; older versions may use `std::io::error::Error`. Match error types with `error.is::<E>()`, not these strings.
@@ -282,7 +282,7 @@ impl ServiceProvider for TelemetryServiceProvider {
 <a name="installing-the-logger-yourself"></a>
 ## Installing the Logger Yourself
 
-Your application's binary installs the logger for every [console command](console.md), including `serve`. If you serve your application from code of your own, install it yourself, and hold on to the guard it returns: dropping it flushes the lines still waiting to be written.
+Your application's binary installs the logger for every [console command](console.md), including `serve`, and won't run a command when a channel can't be written, such as a `daily` channel whose directory isn't writable. If you serve your application from code of your own, install it yourself, and hold on to the guard it returns: dropping it flushes the lines still waiting to be written.
 
 ```rust
 let app = app::create();

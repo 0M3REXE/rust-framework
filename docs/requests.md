@@ -101,6 +101,7 @@ Links that change one query parameter of the current page, such as sorting or pa
 
 ```rust
 request.full_url_with_query([("sort", "name")]);   // "https://example.com/users?page=2&sort=name"
+request.full_url_with_query([("page", 3)]);        // "https://example.com/users?page=3"
 request.full_url_without_query(["page"]);          // "https://example.com/users"
 ```
 
@@ -118,7 +119,7 @@ let headers = request.headers();                   // every header
 
 ```rust
 request.wants_json();     // the client's preferred type is JSON
-request.expects_json();   // an `api` route, or the client asked for JSON, or made an AJAX request without preferring HTML
+request.expects_json();   // an `api` route, or the client asked for JSON, or made an AJAX request preferring no type in particular
 request.ajax();           // an `X-Requested-With: XMLHttpRequest` request
 request.prefetch();       // the browser is prefetching the page (`Purpose: prefetch`)
 ```
@@ -245,7 +246,7 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 
 Forms send every value as text, so text is read as whatever the type asks for: `age=42` is a `u32`, and a checked checkbox's `on` (or `1`, `true` or `yes`) is `true`. Nested fields, such as `address[city]` or `items[0][sku]`, deserialize into nested structs and lists.
 
-If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.md#invalid-input), a `422 Unprocessable Content` naming every field that doesn't fit, with PHP Laravel's messages: a missing `email` is "The email field is required.", and `age=forty` is "The age field must be an integer." A field that's `null`, as `ConvertEmptyStringsToNull` leaves an empty one, is missing too, unless its type is an `Option`.
+If the input doesn't match the type, `parse` fails with [`InvalidInput`](errors.md#invalid-input), a `422 Unprocessable Content` naming every field that doesn't fit, with PHP Laravel's messages: a missing `email` is "The email field is required.", and `age=forty` is "The age field must be an integer." A field that's `null`, as `ConvertEmptyStringsToNull` leaves an empty one, is missing too, unless its type is an `Option`. Each missing field means reading the input again, so in input of more than a thousand or so values, only the first missing fields are named, and a large request can't make reading it slow.
 
 <a name="the-raw-body-and-json"></a>
 ### The Raw Body and JSON
@@ -281,7 +282,7 @@ In a [middleware](#input-in-middleware), load the input first.
 <a name="body-size"></a>
 ### Body Size
 
-Non-multipart bodies up to 16 MB are read into memory, unless the route has a [`BodyLimit`](middleware.md#body-size) of its own. A larger body is rejected with a `413 Payload Too Large` response, and a body that isn't valid for its content type, such as malformed JSON, with a `400 Bad Request`.
+Bodies other than multipart forms are read into memory, up to 2 MB unless the route has a [`LimitBody`](middleware.md#body-size) of its own. A larger body is rejected with a `413 Payload Too Large` response, as is a form with more than 1,000 fields, which the `server` section's [`max_input_vars`](configuration.md) changes, and a body that isn't valid for its content type, such as malformed JSON, with a `400 Bad Request`.
 
 <a name="files"></a>
 ## Files
@@ -318,7 +319,7 @@ for photo in request.files("photos") {
 
 `all_files` gives every uploaded file, with its name.
 
-Uploads count toward the route's [body size](#body-size) limit, 16 MB by default, so give a route that takes large files a larger one, such as `.middleware(BodyLimit::megabytes(100))`. As with PHP's `max_file_uploads` and `max_input_vars`, a form may upload at most 20 files and send at most 1,000 other fields; the `server` section's [`max_file_uploads` and `max_input_vars`](configuration.md) change that. A form over any of these limits is a `413`.
+A form with uploads may be up to 16 MB, so give a route that takes large files a [`LimitUploads`](middleware.md#body-size) of its own, such as `.middleware(LimitUploads::megabytes(100))`. As with PHP's `max_file_uploads` and `max_input_vars`, a form may upload at most 20 files and send at most 1,000 other fields; the `server` section's [`max_file_uploads` and `max_input_vars`](configuration.md) change that. A form over any of these limits is a `413`.
 
 <a name="file-names-types-and-extensions"></a>
 ### File Names, Types and Extensions

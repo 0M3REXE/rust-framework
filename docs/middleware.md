@@ -280,20 +280,33 @@ If your application is served at other hosts too, list them, where `*.example.co
 <a name="limits"></a>
 ## Limits
 
-Every route has two limits: how large a request's body may be, and how long handling it may take. Each is a middleware value you may set anywhere middleware go (on every request, a group, or a single route), and the one closest to the route wins.
+Every route has limits on how large a request's body may be, and how long handling it may take. Each is a middleware value you may set anywhere middleware go (on every request, a group, or a single route), and the one closest to the route wins.
 
 <a name="body-size"></a>
 ### Body Size
 
-Request bodies may be up to 16 MB. A larger body is rejected with a `413 Payload Too Large`, whether it's read as [input](requests.md#input) or by an extractor such as `Json`. To allow larger bodies, such as uploads, set a `BodyLimit`:
+A body read into memory, such as JSON, a URL-encoded form or a raw body, may be up to 2 MB, since parsed JSON takes many times its size in memory. A multipart form, whose files stream to disk, may be up to 16 MB. A larger body is rejected with a `413 Payload Too Large`, whether it's read as [input](requests.md#input) or by an extractor such as `Json`.
+
+A `LimitBody` sets the limit for bodies read into memory, and a `LimitUploads` the limit for multipart forms, so a route that takes large uploads doesn't take JSON that large too:
 
 ```rust
-use laravel::http::middleware::BodyLimit;
+use laravel::http::middleware::{LimitBody, LimitUploads};
 
-route.post("/videos", videos::store).middleware(BodyLimit::megabytes(500));
+route.post("/videos", videos::store).middleware(LimitUploads::megabytes(500));
+route.post("/imports", imports::store).middleware(LimitBody::megabytes(10));
 ```
 
-`BodyLimit::bytes(..)` takes an exact size, and `BodyLimit::none()` removes the limit, for a route that streams a body itself. To change the limit for every route, append one to the global middleware.
+Both take `bytes(..)` for an exact size, and `none()` to remove the limit, such as for a route that streams a body itself. The [application skeleton](installation.md) sets both for every route in its `src/app.rs`, where you may change them:
+
+```rust
+.with_middleware(|middleware, _| {
+    middleware
+        .append(LimitBody::megabytes(2))
+        .append(LimitUploads::megabytes(16));
+})
+```
+
+Where a limit sits among the middleware doesn't matter: it applies before any middleware in its group can read the body, so appending and prepending it are the same.
 
 A route's limit applies to everything that reads its body, including its group's middleware, such as `PreventRequestForgery` reading a form's `_token`. The global middleware run before the request is routed, so they can't know it: `SpoofMethods` leaves a form body over the global limit unread, for the route to read under its own.
 
@@ -327,7 +340,7 @@ route
     .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
 ```
 
-Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for complete `200` responses with a known body length of at most 1 MB, such as small views and JSON responses. Streams and files are left alone.
+Only successful responses to `GET` and `HEAD` requests are changed, so an error page is never cached, and a `Cache-Control` header your handler sets itself wins. `ETag`s are made for complete `200` responses with a known body length of at most 1 MB, such as small views, JSON responses and [Inertia](inertia.md) pages. Streams and files are left alone.
 
 > [!WARNING]
 > The `web` group sets cookies, such as the session's, on its responses, and shared caches shouldn't keep a response that sets cookies. Use `public` on routes outside it, such as your API's.

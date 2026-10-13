@@ -84,6 +84,14 @@ fn routes(route: &mut Router) {
         session.invalidate()?;
         session.invalidate()
     });
+    route.get("/id", |request: Request| async move {
+        Ok::<_, laravel::Error>(request.session()?.id())
+    });
+    route.post("/login", |request: Request| async move {
+        let session = request.session()?;
+        session.regenerate()?;
+        Ok::<_, laravel::Error>(session.id())
+    });
     route.post("/regenerate-then-logout", |request: Request| async move {
         let session = request.session()?;
         session.regenerate()?;
@@ -186,6 +194,26 @@ async fn sessions_keep_values_with_semicolons_and_non_ascii_text(#[case] driver:
         .with_cookies_from(&first)
         .await
         .assert_json(json!({ "name": "Café; ¿qué?", "status": "Saved!" }));
+}
+
+#[tokio::test]
+async fn cookie_sessions_refuse_a_session_cookie_left_unencrypted() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Cookie))
+        .with_routing(|routing, _| {
+            routing.web(routes);
+        })
+        .with_middleware(|middleware, _| {
+            middleware.replace(laravel::cookie::EncryptCookies::except(["laravel_session"]));
+        })
+        .create();
+    let forged = json!({ "id": "", "data": { "name": "Admin" }, "expires": u64::MAX }).to_string();
+
+    let response = app.get("/show").cookie("laravel_session", &forged).await;
+
+    response.assert_status(500);
+    assert!(!response.text().contains("Admin"), "{}", response.text());
 }
 
 #[tokio::test]
@@ -457,6 +485,22 @@ async fn flash_data_is_gone_the_request_after(#[case] driver: Driver) {
         .with_cookies_from(&second)
         .await
         .assert_json(json!({ "name": "Taylor", "status": null }));
+}
+
+#[rstest]
+#[case::memory(Driver::Memory)]
+#[case::file(Driver::File)]
+#[case::cookie(Driver::Cookie)]
+#[tokio::test]
+async fn session_ids_last_until_theyre_regenerated(#[case] driver: Driver) {
+    let app = app(driver);
+    let first = app.get("/id").await;
+    let second = app.get("/id").with_cookies_from(&first).await;
+    assert_eq!(second.text(), first.text());
+
+    let login = app.post("/login").with_cookies_from(&second).await;
+    assert_ne!(login.text(), first.text());
+    assert_eq!(app.get("/id").with_cookies_from(&login).await.text(), login.text());
 }
 
 #[rstest]

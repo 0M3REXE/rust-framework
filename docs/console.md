@@ -74,7 +74,7 @@ cargo run -- mail:send --help
 
 Import `clap` from `laravel::console` in each module using its derives. Your application does not need a separate clap dependency. Optional values use `Option<T>`, switches use `bool` with `#[arg(long)]`, and repeated values use `Vec<T>`. Clap also supports enum values and reusable argument groups.
 
-The `command` attribute adapts your async `handle` method to the runner. It consumes `self`, and may take one `&mut Console` and any number of `Inject<T>` service parameters, in any order. Services resolve from the booted application's container; a missing service fails the command with instructions to register it. Generic command impls and generic `handle` methods are not supported.
+The `command` attribute adapts your async `handle` method to the runner. It consumes `self`, and may take one `&mut Console`, one `&Application` and any number of `Inject<T>` service parameters, in any order. Services resolve from the booted application's container; a missing service fails the command with instructions to register it. Other parameter types, generic command impls and generic `handle` methods are compile errors.
 
 Framework commands use this same attribute and `commands.add`, registered by an internal service provider.
 
@@ -105,7 +105,7 @@ console.line(format!("Status: {}", console::style("ready").green()))?;
 
 The `console` crate detects stdout color support. Styling you supply is controlled by that crate rather than Omega's message formatting; literal ANSI sequences are also preserved in captured tests.
 
-A handler returning `()` or `Ok(())` succeeds with status `0`. Return `u8` or `laravel::Result<u8>` to choose another status. Returned errors and caught panics produce status `1`, print their message to stderr, and follow the application's [exception reporting](errors.md#reporting-errors) policy. Invalid input to a registered command produces status `2`. Help produces status `0` without invoking `handle`, but still boots the application.
+A handler returning `()` or `Ok(())` succeeds with status `0`. Return `u8` or `laravel::Result<u8>` to choose another status. Returned errors and caught panics produce status `1`, print their message to stderr, and follow the application's [exception reporting](errors.md#reporting-errors) policy. Invalid input to a registered command produces status `2`. Output nobody reads, such as `cargo run -- route:list | head`, ends the command quietly with status `141`, as `SIGPIPE` would, without reporting an error. Help produces status `0` without invoking `handle`, but still boots the application.
 
 Use `console.table` to format headers and rows, including Unicode and multiline cells. Each row must have as many cells as the header. Tables wrap to terminal width; redirected and captured output uses the full content width:
 
@@ -174,7 +174,7 @@ if console.is_verbose() {
 
 Quiet suppresses ordinary output on both streams, including `line`, `new_line`, `info`, `warn`, `success`, `step`, notes, tables, help, command listings and JSON results. `console.error` and runner errors remain visible. Progress is hidden, but `spin` closures and `progress_each` callbacks still execute normally. Output settings do not change command exit statuses, error reporting or the application's [logging configuration](logging.md).
 
-Quiet and verbose flags cannot be combined. The names `quiet` and `verbose`, their long options and their short options `q` and `v`, are reserved by the framework; commands must not define their own copies. The `route:list` command uses the shared verbose setting to show middleware.
+Quiet and verbose flags cannot be combined. The names `quiet`, `verbose` and `no-interaction`, their long options and their short options `q`, `v` and `n`, are reserved by the framework; commands must not define their own copies. The `route:list` command uses the shared verbose setting to show middleware.
 
 Quiet does not disable prompts. Use `--no-interaction` as well when a command must run unattended:
 
@@ -214,7 +214,7 @@ Multiline answers are strings and use the same defaults, validation and `expects
 
 ### Passwords and Validation
 
-Use `password` for masked input. Text and passwords accept empty answers unless you require input with `required(true)`. Required text also rejects whitespace-only answers. Add a synchronous `validate` callback to check submitted input:
+Use `password` for masked input. Text and passwords accept empty answers unless you require input with `required(true)`. Required text also rejects whitespace-only answers, and a required confirmation must be answered "Yes". Add a synchronous `validate` callback to check submitted input:
 
 ```rust
 let email = console.ask("Email?")
@@ -293,7 +293,7 @@ let ids: Vec<u64> = console.multiselect("Records?", [
     .await?;
 ```
 
-Plain string options such as `["default", "high"]` still return owned `String` values. An explicit `Choice::new("high", "High")` now stores `&str`; use `Choice::new("high".to_owned(), "High")` when you need a `String`. Use owned values for text or objects borrowed from temporary data. Menu builders expose selection options; multiline, placeholders, and autocomplete belong to `ask`.
+Plain string options such as `["default", "high"]` return owned `String` values. An explicit `Choice::new("high", "High")` stores `&str`; use `Choice::new("high".to_owned(), "High")` when you need a `String`. Use owned values for text or objects borrowed from temporary data. Menu builders expose selection options; multiline, placeholders, and autocomplete belong to `ask`.
 
 ### Multiple and Searchable Choices
 
@@ -331,7 +331,7 @@ Down selects a suggestion, Tab accepts it, and Enter submits the answer. Suggest
 
 Use `console.note("Next steps", "Review your configuration, then run the import.")?` for a titled message on stderr. Notes use Cliclack's terminal presentation and plain text when redirected, captured, or color is disabled.
 
-Prompts write to stderr, leaving stdout available for command results. They require terminal stdin and stderr, so piping stdout still permits interaction. Input runs on a blocking worker, leaving the async runtime free for application services.
+Prompts write to stderr, leaving stdout available for command results. They require terminal stdin and stderr, so piping stdout still permits interaction. Input runs on a blocking worker, leaving the async runtime free for application services. Await each prompt to completion: the worker can't be interrupted, so a prompt future dropped early, such as by `tokio::time::timeout`, leaves the terminal prompt waiting for input.
 
 Pass the global `--no-interaction` option (or `-n`) to use defaults without asking. When stdin or stderr is redirected, the same behavior applies automatically. Every prompt requires an explicit `.default(...)` in this mode; without one, it returns `PromptError::NonInteractive`, which produces status `1` when propagated. This includes confirmations: specify `.default(false)` when declining is appropriate for unattended execution.
 
@@ -610,7 +610,7 @@ app.command("mail:send")
     .assert_error_output_contains("Sent.");
 ```
 
-Expectations match the question text, prompt type and invocation order. Unused expectations, unexpected prompts and answers outside a choice's options fail the test automatically, even if the command catches a prompt error. Without scripted answers, tests use noninteractive defaults. `questions()` returns every requested question in order. Prompt rendering is separate from captured stdout and stderr.
+Expectations match the question text, prompt type and invocation order. Unused expectations, unexpected prompts, answers outside a choice's options and other prompt errors, such as an invalid default, fail the test automatically, even if the command catches the error. The failure includes the command's exit status and both output streams, so an invalid argument or boot failure that kept the command from asking is visible. Without scripted answers, tests use noninteractive defaults. `questions()` returns every requested question in order. Prompt rendering is separate from captured stdout and stderr.
 
 Use `expects_password` and `expects_multiselect` for the additional input types:
 
@@ -686,12 +686,12 @@ INFO laravel::server: Stopped
 
 Initialized [database pools](database.md#laziness-and-dynamic-connections) close after requests and admitted background work finish, using the same grace period. At the deadline, pool admission closes and remaining work gets up to one additional second to release connections. A native lease held by application code cannot prevent the server from returning indefinitely. Unused database definitions are never opened for cleanup.
 
-`Application::run` also closes pools before its runtime exits after a console command, once the command's [background work](#background-work) finishes or is cut off. Nested commands and captured command tests leave the application usable. When serving an extracted Axum router yourself, drain your work and call `DatabaseManager::shutdown()` with your own deadline.
+`Application::run` also closes pools before its runtime exits after a console command, once the command's [background work](#background-work) finishes or is cut off. Blocking work, such as a `task::spawn_blocking` closure, can't be cut off; the process waits up to one more second for it, then exits without it. Nested commands and captured command tests leave the application usable. When serving an extracted Axum router yourself, drain your work and call `DatabaseManager::shutdown()` with your own deadline.
 
 <a name="logging"></a>
 ## Logging
 
-Every command installs your application's [logger](logging.md) first, from its `logging` configuration. While serving, your application logs a line for every request, with its status and duration, along with any failures. `LOG_LEVEL`, or `RUST_LOG`, controls what's shown, `info` by default:
+Every command installs your application's [logger](logging.md) first, from its `logging` configuration. If a channel can't be written, such as a `daily` channel whose `storage/logs` directory isn't writable, the command stops with exit status `1` and says why, rather than running without logs. While serving, your application logs a line for every request, with its status and duration, along with any failures. `LOG_LEVEL`, or `RUST_LOG`, controls what's shown, `info` by default:
 
 ```shell
 LOG_LEVEL=debug cargo run

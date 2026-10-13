@@ -261,6 +261,8 @@ See [HTTP Tests](testing.md).
 | `config/*.php` | `.env`, and `src/config/*.rs` when you need code: functions returning typed sections |
 | `config('app.name')` | `laravel::config().app.name` |
 | `env('KEY', $default)` | `env.get("KEY").unwrap_or(default)`, in a config file |
+| `Env::getOrFail('KEY')` | `env.require("KEY")`, which stops startup when it's missing |
+| `Str::snake($value)`, `Str::slug($value)` | `value.snake()`, `value.slug()`, from the [`Str`](strings.md) trait in the prelude |
 | `App\` namespace | the `app` crate |
 | `base_path()`, `storage_path(..)` | `config.app.base_path`, `config.app.storage_path(..)` |
 | `php artisan serve` | `cargo run`, which stops gracefully on `SIGTERM` |
@@ -360,6 +362,8 @@ See [HTTP Tests](testing.md).
 | `now()` | `laravel::now()`, a `laravel::time::Zoned`: see [Dates and Time](time.md) |
 | `$this->travel(5)->minutes()`, `travelTo`, `freezeTime`, `travelBack` | `app.travel(5.minutes())`, `travel_to`, `freeze_time`, `travel_back` |
 | `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
+| `$this->followingRedirects()->post(...)` | `app.post(..).follow_redirects().await` |
+| `assertCookie`, `assertCookieExpired` | `assert_cookie(name, value)`, `assert_cookie_expired(name)` |
 | `dd($value)` | `dbg!(value)` |
 
 <a name="behavior-that-differs"></a>
@@ -374,16 +378,17 @@ Laravel Omega isn't a copy of PHP Laravel: it aims to feel like it, with the sam
 | --- | --- |
 | The default session driver is `database` | `cookie`; a database session driver is not yet implemented |
 | The in-memory session and cache drivers are named `array` | They're named `memory`: `SESSION_DRIVER=memory` and `CACHE_STORE=memory` |
-| Database connections use individual `DB_HOST`, `DB_DATABASE` and credential settings | Named SQLx URL definitions; `DB_CONNECTION` and `DATABASE_URL` configure the default |
+| Database connections use individual `DB_HOST`, `DB_DATABASE` and credential settings, or `DB_URL` | Each named connection has a SQLx URL or SQLx's typed options; `DB_CONNECTION` and `DATABASE_URL`, not `DB_URL`, configure the default |
 | Connection lookup and query results are dynamically typed | Driver-neutral lookup and primitive decoding by default; typed SQLx access remains available through `connection_for` or `typed` |
 | Logs go to `storage/logs/laravel.log` at `debug` | Logs go to standard error at `info`; `LOG_CHANNEL` lists channels, such as `daily,stderr`, rather than naming a `stack` |
 | Daily files are named `laravel-2026-10-05.log` | `laravel.2026-10-05.log` |
+| A log file that can't be written fails the request that logs | It stops every command, including `serve`, from starting |
 | `yes`, `on`, `no` and `off` are just strings | They're booleans, as are `1` and `0` |
 | `.env` replaces only `${NAME}`; a `$` is otherwise kept | `.env` also replaces `$NAME`, in unquoted and double-quoted values: single-quote a value with a `$`, such as a password |
 | `APP_NAME=` is an empty string | An empty value is no value, so the default applies |
 | `.env.testing` is read when `APP_ENV=testing`, and `--env` picks another | Startup reads `.env` in the working directory; the skeleton's test factory supplies an independent environment |
 | A broken setting fails when it's used | A broken setting or route stops the application, and every command, from starting, including `key:generate`; a missing or invalid `APP_KEY` only fails what needs encryption |
-| The session cookie is named `Str::snake(APP_NAME)`, or `laravel-session` in a new application | `laravel_session`, from a simpler snake case: `MyApp` is `myapp_session` |
+| The session cookie is named `Str::slug(APP_NAME)` and `-session`, as `laravel-session` | The app's name as `slug_with("_")`, without letters outside ASCII, and `_session`, as `laravel_session` |
 | Cookies are `Secure` when the request is HTTPS, unless `SESSION_SECURE_COOKIE` says | When `APP_URL` is `https://`, unless `SESSION_SECURE_COOKIE` says |
 | CORS also covers `sanctum/csrf-cookie`, sends `Max-Age: 0`, and answers preflights with `204` | `api/*` only, no `Max-Age`, and `200` |
 | CORS origin patterns match anywhere in the origin, unless they say otherwise | They match the whole origin |
@@ -447,8 +452,10 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | The fallback route answers `GET` requests only | It answers every method |
+| Routes match in registration order, so an earlier `/users/{user}` hides `/users/create` | The most specific route matches, whatever the order: static segments beat parameters, and domain routes beat routes on any host |
 | `where` constraints restrict route matching | Not yet; a parameter that does not parse into its `Params` type is a `404` |
 | `route()` can be relative | URLs from `route()` are always absolute |
+| Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong; query parameters are passed by name |
 | Query strings encode spaces as `%20`; parameters keep `/` and `@` | Spaces are `+`; `/` and `@` in a parameter are encoded |
 | Signed URLs can be relative, and their parameters are sorted | They're absolute, in the order given; links PHP Laravel signs absolutely validate here, and the other way around |
 | Optional route parameters can have defaults on handler arguments | Trailing whole segments are optional; handlers use `Option` fields or `Params<Option<T>>` and choose defaults in Rust |
@@ -462,7 +469,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | `$file->store('avatars')` saves an upload to a disk | Not yet: copy the file from its `path` |
-| Invalid input in a form redirects back with its errors and old input | It's a `422` page, until `Valid<T>` arrives; JSON requests get the same `422` JSON as PHP Laravel's |
+| Invalid input in a form redirects back with its errors and old input | [`Valid<T>`](validation.md) and `request.validate()` do too; `request.parse()` only decodes, so its errors are a `422` page. JSON requests get the same `422` JSON as PHP Laravel's |
 | A body that isn't valid JSON is ignored | It's a `400`; `application/json` and `+json` media types are parsed as JSON |
 | A JSON body that's a list or a single value is input, keyed `0`, `1`, … | It isn't input: read it with `request.json::<T>()?` |
 | `items[0][name]` is an array | It's an object keyed `"0"` |
@@ -474,8 +481,8 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | A returned string is `text/html` | It's `text/plain`; return `Html` for markup |
-| Time and body size are limited by `php.ini` | Every route has a 30 second timeout (`503`) and a 16 MB body limit (`413`), each configurable per route |
-| HTTP exceptions are never reported, even `abort(500)`; other exceptions always are | Server statuses are reported and client statuses aren't, whatever the error's type |
+| Time and body size are limited by `php.ini`, as `post_max_size` and `upload_max_filesize` | Every route has a 30 second timeout (`503`), and a `413` for a body over its `LimitBody`, 2 MB, or a multipart form over its `LimitUploads`, 16 MB, each configurable per route |
+| HTTP exceptions are never reported, even `abort(500)`; other exceptions always are | Server statuses are reported and others, such as client statuses, aren't, whatever the error's type |
 | `Context` values are a log record's `extra` | They're a JSON line's `context`, and follow the message's fields in text |
 | `Context` has stacks, counters, `remember` and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, `all` and hidden twins, for the request or scope; there are no queues yet |
 | An error page's message is the status's ("Not Found"), and `abort(404)` JSON has an empty message | A client error's message is shown on its page, and is "Not Found" in JSON; a server error's is hidden, in JSON too |
@@ -492,6 +499,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | Cookies can be queued independently of the returned response | Attach cookies directly with `with_cookie` or `without_cookie`; discarded responses do not send cookies. Outside `web`, cookies are unencrypted |
 | CSRF protection is off in tests | It's on: the test client sends requests as the same site, so they pass |
 | `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
+| The `cookie` driver keeps the session ID in the session cookie and the data in a second cookie, named by the ID | The session cookie holds both, so cookie sessions can't be shared with a PHP Laravel application; other drivers' session cookies can |
 
 <a name="differs-middleware"></a>
 ### Middleware and Proxies
@@ -516,7 +524,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | `date` accepts multiple formats; before/after rules also accept date-time values, literal bounds and relative expressions | `date` requires a real `YYYY-MM-DD` calendar date with a year from `0001` through `9999`. `datetime` requires an RFC 3339 timestamp with an explicit offset, rejecting leap seconds and fractions longer than nine digits. Before/after rules compare scoped field references of the same kind; timestamps compare instants with nanosecond precision. Missing, null or malformed references fail. Typed values use `laravel::time::civil::Date` and `laravel::time::Timestamp` |
 | `date_equals` can compare parsed dates against literal dates or field references | `date_equals` compares scoped field references using the same canonical formats as before/after rules, including nanosecond precision for timestamps |
 | `date_format` uses PHP date-format characters and its default message names the first format | `date_format` uses Jiff strftime directives, checks real components and exact text round-tripping, and lists all accepted formats in the message. Alternate-format input stays `String`; handlers parse it explicitly |
-| `timezone` can filter timezone identifiers by region or country | `timezone` uses Jiff's bundled IANA database, including aliases and case-insensitive names, without region or country filters |
+| `timezone` can filter timezone identifiers by region or country | `timezone` uses the IANA database Jiff reads, including aliases and case-insensitive names, without region or country filters |
 | Custom rules execute synchronously | Custom rules use `async fn validate`, can await services, and separate invalid input from operational errors |
 | RFC email validation with selectable modes, including DNS checks | Single mailbox syntax with Unicode and IDNA domains; display names, comments, domain literals and controls are rejected, with 64/254-byte limits. DNS checks belong in async custom rules |
 | `url` accepts a broad default protocol list | `url` defaults to HTTP and HTTPS; `url("https", "wss")` selects schemes. An explicit `scheme://` and host are required, and malformed syntax is rejected |
@@ -571,6 +579,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | `route:list` sorts by URI, filters with `--action`, `--method`, `--name` and more | Routes are listed in order, filtered with `--handler` and `--path` |
 | `serve` tries the next port when one is taken | It fails |
 | `confirm` defaults to declining | Every prompt needs an explicit default when interaction is disabled, including confirmations |
+| `info`, `warn` and `error` write to stdout, and `expectsOutput` checks them | Messages, notes and progress write to stderr, keeping stdout for `line` and tables; test them with `assert_error_output_contains` |
 | A `trap` callback can change fields on the command directly | `self.trap(signals, callback)?` uses an owned synchronous callback; share a service or stop flag with the handler, and await cleanup there |
 | `untrap` restores previous signal handlers | Traps end with the invocation; Omega retains its OS hooks and applies the default signal action when no Omega listener remains |
 
@@ -581,9 +590,11 @@ The [scheduler](scheduling.md) retains the one-minute `schedule:run` cron entry,
 | PHP Laravel | Laravel Omega |
 | --- | --- |
 | Scheduled closures are synchronous; command strings can include arguments | Callbacks are async with `Inject<T>` services; command names and exact process arguments are separate |
+| `exec('node script.js')` runs a shell command line | `exec("node").args(["script.js"])` runs a program directly, without a shell; `shell("...")` runs a trusted command line |
 | Tasks block subsequent tasks by default | Tasks run concurrently by default, owned and awaited by the invocation. `sequential()` waits through completion hooks before admitting later tasks, without waiting for earlier concurrent tasks |
 | Schedules use the app timezone with per-task overrides; listings can convert expressions into a display timezone | Schedules and listings always use UTC, with no timezone override or expression conversion |
-| `schedule:list --json` describes PHP commands and callback locations | Same 13.x JSON fields and UTC date formatting; commands use an `app` prefix and callbacks use Rust names. Human next-due labels are English |
+| `between` compares the moment the schedule was defined, so a run starting just after its end time is excluded | `between` and `unless_between` compare the invocation's minute, including both boundary minutes |
+| `schedule:list --json` describes PHP commands and callback locations | Same 13.x JSON fields and UTC date formatting; commands use an `app` prefix, functions their Rust path, and closures their location, as in `Closure at: src/console/mod.rs:12`. Human next-due labels are English |
 | `runInBackground` starts commands independently | No task-background API; dispatch durable jobs from callbacks once queues are available |
 | `thenPing`, ping hooks and `emailOutputTo` integrate external notifications | No ping or email-output API; use typed hooks and application services |
 | `onOneServer` elects one invocation for a minute and reuses the result for sub-minute repeats | `on_one_runner()` uses [cache locks](cache.md#atomic-locks) with the same election lifetime; `Schedule::use_cache` selects a store. Callbacks require explicit names. JSON retains the `on_one_server` field |
@@ -607,10 +618,13 @@ The [scheduler](scheduling.md) retains the one-minute `schedule:run` cron entry,
 | Events can use string names, wildcards and propagation controls | [Events](events.md) are typed structs with async listeners; tagged listeners in `app` are discovered automatically, other crates opt in, and errors stop dispatch |
 | Events implementing `ShouldDispatchAfterCommit` wait for the transaction; listeners implementing `ShouldHandleEventsAfterCommit` wait individually | Event types marked [`#[after_commit]`](events.md#database-transactions) hold their whole dispatch until commit; listeners marked `#[listener(after_commit)]` or registered with `listen_after_commit` wait individually |
 | Event facade fakes remain active until replaced or a scoped callback ends | [Event fakes](events.md#testing-events) belong to an application and remain active while their handle is alive; assertions inspect typed payloads |
+| `Event::fake([OrderPlaced::class])` and `Event::fakeExcept([OrderShipped::class])` | `event::fake().only::<OrderPlaced>()` and `event::fake().except::<OrderShipped>()`, chained once per type |
 | The container autowires classes, resolves interfaces, and has `bind`, `scoped`, `extend` and tags | Services are registered instances and singletons, found by type and built at boot |
 | Singleton services can be configured by changing their fields during boot | Services are shared from construction onward; factories and boot hooks resolve `Arc<T>`, and boot hooks receive a read-only container. Configure settings in factories, and keep per-user or per-tenant request state out of singleton fields |
 | `once` is keyed by its call site and captured variables, per object | By call site, per request, and a closure can't capture: use `once_for` with a key. A result that's an error is kept too |
 | `assertSee` escapes its text, and `assertViewHas` sees shared data | `assert_see` matches the raw text, and `assert_view_has` sees the view's own data |
+| `assertJson` compares values loosely, so `'1'` matches `1` | [`assert_json`](testing.md#testing-json-apis) matches keys and lists the same way, but compares values exactly, as `assert_exact_json` and `assert_similar_json` do: a string never matches a number |
+| `followingRedirects` follows every redirect with a `GET` | `follow_redirects` repeats the method and body for a `307` or `308`, and stops at a redirect to another scheme or host |
 
 <a name="what-isnt-here-yet"></a>
 ## What Isn't Here Yet

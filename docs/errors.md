@@ -185,7 +185,7 @@ return Err(InvalidInput::new()
 Laravel Omega treats errors differently depending on what their status says about them:
 
 - **Failures**, errors with a server status such as a `500` or a `503`, mean something went wrong in your application. They're reported, which means logged and passed to your [reporters](#reporting-errors), and their details are hidden from users.
-- **Expected outcomes**, errors with a client status such as a `404`, a `403` or invalid input's `422`, mean the request couldn't be fulfilled, through no fault of your application. They aren't reported, and their message is shown, since you wrote it for the user.
+- **Expected outcomes**, errors with a client status such as a `404`, a `403` or invalid input's `422`, mean the request couldn't be fulfilled, through no fault of your application. They aren't reported, and their message is shown, since you wrote it for the user. Errors with any other status that isn't a server's, such as an `abort(304)`, are expected outcomes too.
 
 PHP Laravel draws a similar line by type rather than status: it never reports its HTTP exceptions, not even an `abort(500)`, which Laravel Omega does report, since it's a failure.
 
@@ -230,7 +230,7 @@ The built-in debug page ports Laravel Classic's exception-page layout, adapting 
 
 The **Application frame** inspector selects the first readable application source frame from a native backtrace captured when an error is converted into an Omega error within a debug-enabled application context. It skips files outside `config.app.base_path`, the framework's source, and the base path's `vendor` and `target` directories. Capture happens only in debug mode, and symbol resolution is deferred until HTML rendering. The heading above the inspector and JSON responses retain the original error-conversion location.
 
-Native traces describe the current thread's stack, not a reconstructed async task history: spawned tasks cannot recover their spawning caller, and optimized builds or missing debug symbols can limit available frames. When no suitable frame is found, the **Caller location** inspector shows the recorded conversion location instead. Relative caller paths resolve against `config.app.base_path`; missing source files show “Source unavailable”. Template failures also show the template's source. Full stack-frame and database-query inspectors are not included yet.
+Native traces describe the current thread's stack, not a reconstructed async task history: spawned tasks cannot recover their spawning caller, and optimized builds or missing debug symbols can limit available frames. When no suitable frame is found, the **Caller location** inspector shows the recorded conversion location instead, and for a [panic](#panics), the **Panic location** inspector shows the line that panicked. Relative caller paths resolve against `config.app.base_path`; missing source files show “Source unavailable”. Template failures also show the template's source. Full stack-frame and database-query inspectors are not included yet.
 
 > [!WARNING]
 > Never enable debug mode in production. The details it shows are for you, not your users.
@@ -267,6 +267,8 @@ The component receives the error's `status` and `message` as props, along with y
 ### Panics
 
 If a handler panics, the panic is caught and rendered as a `500` like any other failure, where the handler's errors are, so your middleware, and the error pages they set up (such as [Inertia's](inertia.md#error-pages)), see it as a response. It's [logged](logging.md#errors-and-panics) with the file and line it happened at, and your application carries on serving other requests.
+
+A response that [streams](responses.md#streamed-responses) is read after its status has been sent, so a panic while it's read can't become an error page: it's reported the same way, and the response ends abruptly, so the client can tell it was cut short.
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the Error Handler

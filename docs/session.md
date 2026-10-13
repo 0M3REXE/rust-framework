@@ -26,7 +26,9 @@ Your application's session configuration is the `session` section of its [config
 - `file` keeps sessions in `storage/framework/sessions`;
 - `memory` keeps sessions in memory, and is primarily used during testing.
 
-Sessions last for `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted. `SESSION_ENCRYPT=true` also encrypts the data stored by other drivers.
+Sessions last for `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted: a request whose session cookie is excepted from [`EncryptCookies`](cookies.md#excluding-cookies-from-encryption) fails rather than trust a cookie the browser could write. `SESSION_ENCRYPT=true` also encrypts the data stored by other drivers.
+
+Browsers ignore cookies larger than 4 KB, and encryption makes a cookie session's cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Laravel Omega logs a warning when a session's cookie gets close to the limit; when you see it, switch to another driver.
 
 > [!NOTE]
 > A database session driver will arrive with Laravel Omega's database layer. Until then, you may [write a store of your own](#session-stores-of-your-own).
@@ -144,6 +146,8 @@ session.invalidate()?;
 
 The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. Both methods give the session a new token, and `regenerate_token` replaces just the token.
 
+Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next, whichever driver keeps it.
+
 <a name="session-stores-of-your-own"></a>
 ## Session Stores of Your Own
 
@@ -156,7 +160,7 @@ If none of the built-in drivers fit your needs, such as when you'd like to keep 
 | `destroy(id)` | Remove the session. An already-missing session succeeds. |
 | `collect_garbage(lifetime)` | Optionally remove expired sessions. The default does nothing; failures are logged without failing the request. |
 
-The first three methods are required. All methods are asynchronous. Stores must be `Send + Sync + 'static` because they are shared across concurrent requests. Laravel Omega handles serialization, optional encryption, cookies, IDs and flash data; return payloads unchanged. There are no `open` or `close` methods: construction belongs to the container and cleanup follows Rust ownership.
+The first three methods are required. All methods are asynchronous. Stores must be `Send + Sync + 'static` because they are shared across concurrent requests. Laravel Omega handles serialization, optional encryption, cookies, IDs and flash data; return payloads unchanged. Session IDs are 40 ASCII letters and digits, so they're safe to use in keys and file names. There are no `open` or `close` methods: construction belongs to the container and cleanup follows Rust ownership.
 
 ### Example: Cloudflare Workers KV
 
@@ -262,7 +266,7 @@ KV_SESSION_NAMESPACE=sessions
 
 The named factory receives `laravel::container::Resolver`, the same resolver used by singleton factories. It can access final configuration through `app.config()` and resolve services asynchronously. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory returns the existing singleton without copying or rebuilding it. Only the selected named factory runs, once during application boot, before provider `boot` hooks. An unregistered name fails `.try_create()`; a factory error or missing service fails `.boot()`. Serving and test requests boot automatically. All registered singletons still build during boot, as usual; register services conditionally if an unused driver's dependencies should not be built.
 
-Names are case-insensitive. Later registrations replace earlier ones, including built-in drivers; the application's `with_sessions` callbacks run after every provider's `register`. To select a custom driver in Rust rather than the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`. `Driver` is cloneable, but no longer `Copy` because it owns custom names.
+Names are case-insensitive. Later registrations replace earlier ones, including built-in drivers; the application's `with_sessions` callbacks run after every provider's `register`. To select a custom driver in Rust rather than the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`. `Driver` is cloneable, but not `Copy`, because it owns custom names.
 
 You can also tell `StartSession` to use a store directly, overriding the selected store:
 

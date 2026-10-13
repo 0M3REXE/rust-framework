@@ -9,11 +9,13 @@ mod logging;
 mod provider;
 mod shutdown;
 
-use std::sync::Arc;
+use std::process::ExitCode;
+use std::sync::{Arc, Weak};
 
 pub(crate) use self::boot::Boot;
 pub use self::boot::BootResult;
 use self::kernel::Kernel;
+pub(crate) use self::kernel::RecordRoot;
 pub use self::logging::{LogGuard, LogLayers, LoggingError};
 pub use self::provider::{Providers, ServiceProvider};
 pub(crate) use self::shutdown::{Background, Shutdown};
@@ -51,7 +53,6 @@ use crate::view::ViewConfig;
 ///         .with_routing(|routing, _| {
 ///             routing.web(web);
 ///         })
-///         .create()
 ///         .run()
 /// }
 /// ```
@@ -223,10 +224,6 @@ impl Application {
 
     pub(crate) fn router(&self) -> &axum::Router {
         &self.router
-    }
-
-    pub(crate) fn route_table(&self) -> Arc<RouteTable> {
-        Arc::clone(&self.shared.routes)
     }
 }
 
@@ -448,7 +445,8 @@ impl ApplicationBuilder {
     }
 
     /// Append scheduled tasks after every provider's registrations, with final configuration.
-    /// Tasks execute sequentially in the application's `schedule:run` command.
+    /// The application's `schedule:run` command runs due tasks concurrently, unless they're
+    /// marked [`sequential`](crate::schedule::Task::sequential).
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -460,9 +458,33 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Build the application, then run the console command given on the
+    /// command line, serving the application by default, as
+    /// [`Application::run`] does. This is a binary's `main`:
+    ///
+    /// ```no_run
+    /// use std::process::ExitCode;
+    ///
+    /// fn main() -> ExitCode {
+    ///     laravel::Application::configure().run()
+    /// }
+    /// ```
+    ///
+    /// When the application can't be built, the [`StartupError`] is printed
+    /// and the process exits with status `1`.
+    pub fn run(self) -> ExitCode {
+        match self.try_create() {
+            Ok(application) => application.run(),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        }
+    }
+
     /// Build the application, for tests and anywhere a startup failure
-    /// may panic. A binary's `main` uses [`ApplicationBuilder::try_create`],
-    /// to print the failure instead.
+    /// may panic. A binary's `main` uses [`ApplicationBuilder::run`], which
+    /// prints the failure instead.
     ///
     /// # Panics
     ///
@@ -476,27 +498,28 @@ impl ApplicationBuilder {
         }
     }
 
-    /// Build the application.
+    /// Build the application, or say why it can't be built, such as in a
+    /// test that a mistake stops it from starting:
     ///
-    /// ```no_run
-    /// use std::process::ExitCode;
+    /// ```
+    /// use laravel::config::Env;
+    /// use laravel::foundation::StartupError;
     ///
-    /// fn main() -> ExitCode {
-    ///     match laravel::Application::configure().try_create() {
-    ///         Ok(app) => app.run(),
-    ///         Err(error) => {
-    ///             eprintln!("{error}");
-    ///             ExitCode::FAILURE
-    ///         }
-    ///     }
-    /// }
+    /// let error = laravel::Application::configure()
+    ///     .with_env(Env::from_iter([("APP_DEBUG", "maybe")]))
+    ///     .try_create()
+    ///     .unwrap_err();
+    ///
+    /// assert!(matches!(error, StartupError::Env(_)));
     /// ```
     ///
     /// # Errors
     ///
     /// Fails when environment variables are invalid for their settings,
     /// such as `APP_DEBUG=maybe`, or when routes are invalid, such as two
-    /// routes for the same method and URI. Each lists every problem of its kind.
+    /// routes for the same method and URI. Each lists every problem of its
+    /// kind. Console commands, scheduled tasks, log channels, the session
+    /// driver and cache stores are checked too: see [`StartupError`].
     pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
 
@@ -597,19 +620,13 @@ impl ApplicationBuilder {
         let health_path = routing.health.clone();
         let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
         let files = routing.collect();
-        let (router, table) = table::compile(
-            files,
-            &middleware,
-            &boundary,
-            &config.app.public_path(""),
-            Arc::clone(&assets),
-        )
-        .map_err(StartupError::Routes)?;
+        let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
+            .map_err(StartupError::Routes)?;
 
-        let shared = Arc::new(Shared {
+        let shared = Arc::new_cyclic(|shared| Shared {
             commands,
             routes: Arc::new(table),
-            boot: Arc::new(Boot::new(Arc::clone(&config), bindings, providers, self.booted)),
+            boot: Arc::new(Boot::new(Weak::clone(shared), bindings, providers, self.booted)),
             encrypter: AppEncrypter::new(encrypter),
             config,
             views,

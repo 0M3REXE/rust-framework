@@ -152,7 +152,7 @@ pub struct Services {
 
 pub fn configure(config: &mut Config, env: &Env) {
     config.set(Services {
-        stripe_key: env.get("STRIPE_KEY").expect("STRIPE_KEY is required"),
+        stripe_key: env.require("STRIPE_KEY"),
     });
 }
 ```
@@ -181,7 +181,7 @@ config.section_mut::<InspireConfig>().header = false;
 
 `get_mut` is its twin returning an `Option`, like `get`.
 
-Since config files run when the application starts, a required variable that's missing stops the application right away, not on the first request that happens to need it.
+`require` reads a variable the application can't run without. When it's missing, the application refuses to start, listing it with any [invalid values](#invalid-values), rather than failing on the first request that happens to need it.
 
 <a name="the-built-in-sections"></a>
 ## The Built-In Sections
@@ -211,7 +211,7 @@ Here are the variables Laravel Omega's own sections read, and their defaults.
 | `port` | `SERVER_PORT` | `8000` |
 | `shutdown_timeout` | `SERVER_SHUTDOWN_TIMEOUT`, in seconds | 20 seconds |
 | `max_file_uploads` | `SERVER_MAX_FILE_UPLOADS`, PHP's `max_file_uploads` | `20` |
-| `max_input_vars` | `SERVER_MAX_INPUT_VARS`, PHP's `max_input_vars`, for multipart forms | `1000` |
+| `max_input_vars` | `SERVER_MAX_INPUT_VARS`, PHP's `max_input_vars`, for form bodies | `1000` |
 
 See [Serving Your Application](console.md#serving-your-application).
 

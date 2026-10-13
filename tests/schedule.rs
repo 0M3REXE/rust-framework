@@ -694,6 +694,8 @@ async fn tasks_have_fresh_contexts_and_once_memos() {
                     |records: Inject<Records>, barrier: Inject<tokio::sync::Barrier>| async move {
                         barrier.wait().await;
                         assert!(!laravel::context::has("task-only"));
+                        let task = laravel::context::get::<String>("scheduled_task");
+                        assert_eq!(task.as_deref(), Some("second"));
                         records.add(number().await.to_string());
                     },
                 )
@@ -708,7 +710,7 @@ async fn tasks_have_fresh_contexts_and_once_memos() {
 }
 
 #[tokio::test]
-async fn due_selection_is_frozen_even_if_a_task_crosses_the_minute_boundary() {
+async fn due_selection_and_time_windows_keep_the_starting_minute_after_a_task_crosses_it() {
     struct Advance(Mutex<Option<Application>>);
     let app = configure()
         .with_services(|services| {
@@ -720,13 +722,15 @@ async fn due_selection_is_frozen_even_if_a_task_crosses_the_minute_boundary() {
                     let app = clock.0.lock().unwrap().take().unwrap();
                     at(&app, "2026-10-05T09:01:00Z");
                 })
-                .name("advance");
+                .name("advance")
+                .sequential();
             schedule
                 .call(|records: Inject<Records>| async move {
                     records.add("snapshot");
                 })
                 .name("snapshot")
-                .daily_at("09:00");
+                .daily_at("09:00")
+                .between("09:00", "09:00");
             schedule
                 .call(|records: Inject<Records>| async move {
                     records.add("not-due-at-start");
@@ -780,13 +784,15 @@ async fn filters_use_utc_inclusive_overnight_windows_and_injected_services() {
         ("2026-10-05T22:59:59Z", "day"),
         ("2026-10-05T23:00:00Z", "night"),
         ("2026-10-06T04:00:00Z", "night"),
-        ("2026-10-06T04:00:01Z", "day"),
+        ("2026-10-06T04:00:00.250Z", "night"),
+        ("2026-10-06T04:00:59Z", "night"),
+        ("2026-10-06T04:01:00Z", "day"),
     ] {
         at(&app, time);
         app.command("schedule:run").await.assert_successful();
-        assert_eq!(records(&app).await.last().unwrap(), expected);
+        assert_eq!(records(&app).await.last().unwrap(), expected, "{time}");
     }
-    assert_eq!(records(&app).await, ["day", "night", "night", "day"]);
+    assert_eq!(records(&app).await, ["day", "night", "night", "night", "night", "day"]);
 }
 
 #[tokio::test]
@@ -982,6 +988,8 @@ async fn application_commands_preserve_exact_arguments_and_write_or_append_outpu
 #[tokio::test]
 async fn external_processes_use_base_path_merge_output_and_report_nonzero_exit_codes() {
     let directory = tempfile::tempdir().unwrap();
+    // A link avoids exec failing on a freshly written file another test's fork still holds open...
+    std::os::unix::fs::symlink("/bin/sh", directory.path().join("shell")).unwrap();
     let path = directory.path().to_owned();
     let app = configure()
         .with_config(move |config, _| {
@@ -993,6 +1001,10 @@ async fn external_processes_use_base_path_merge_output_and_report_nonzero_exit_c
                 .args(["%s", "literal; $HOME"])
                 .sequential()
                 .send_output_to("out.txt");
+            schedule
+                .exec("./shell")
+                .args(["-c", "printf 'from base path' > relative"])
+                .sequential();
             schedule
                 .shell("printf ':stderr' >&2; printf ':stdout'; printf 'cwd' > marker; exit 7")
                 .name("failure")
@@ -1017,6 +1029,10 @@ async fn external_processes_use_base_path_merge_output_and_report_nonzero_exit_c
         "literal; $HOME:stderr:stdout"
     );
     assert_eq!(std::fs::read_to_string(directory.path().join("marker")).unwrap(), "cwd");
+    assert_eq!(
+        std::fs::read_to_string(directory.path().join("relative")).unwrap(),
+        "from base path"
+    );
     assert_eq!(records(&app).await, ["exit-7", "last"]);
 }
 
@@ -1063,6 +1079,25 @@ async fn definitions_and_listings_stay_in_utc_across_local_dst_transitions() {
     assert_eq!(list[1]["next_due_date"], "2026-03-09 02:30:00 +00:00");
 }
 
+async fn prune() {}
+
+#[tokio::test]
+async fn closures_are_listed_by_where_theyre_scheduled_and_functions_by_their_path() {
+    let line = line!() + 4;
+    let app = configure()
+        .with_schedule(|schedule, _| {
+            schedule.call(prune).daily();
+            schedule.call(|| async {}).hourly();
+        })
+        .create();
+
+    let listing = app.command("schedule:list --json").await;
+    let listing: serde_json::Value = serde_json::from_str(listing.output()).unwrap();
+
+    assert_eq!(listing[0]["command"], "integration::schedule::prune");
+    assert_eq!(listing[1]["command"], format!("Closure at: tests/schedule.rs:{line}"));
+}
+
 #[tokio::test]
 async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
     let app = configure()
@@ -1070,6 +1105,11 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
             schedule.call(|| async {}).name("weekly").weekly().mondays().at("13:17");
             schedule.call(|| async {}).name("month-end").last_day_of_month("15:00");
             schedule.call(|| async {}).name("leap").yearly_on(2, 29, "09:00");
+            schedule
+                .call(|| async {})
+                .name("month-days")
+                .hourly()
+                .days_of_month([1, 15]);
         })
         .create();
     at(&app, "2027-02-01T00:00:00Z");
@@ -1080,6 +1120,8 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
     assert_eq!(listing[0]["next_due_date"], "2027-02-01 13:17:00 +00:00");
     assert_eq!(listing[1]["next_due_date"], "2027-02-28 15:00:00 +00:00");
     assert_eq!(listing[2]["next_due_date"], "2028-02-29 09:00:00 +00:00");
+    assert_eq!(listing[3]["expression"], "0 0 1,15 * *");
+    assert_eq!(listing[3]["next_due_date"], "2027-02-15 00:00:00 +00:00");
     let empty = configure().create();
     empty
         .command("schedule:list --json")
@@ -1132,7 +1174,7 @@ async fn json_listing_matches_classic_fixtures_without_evaluating_tasks_or_filte
 }
 
 #[tokio::test]
-async fn json_listing_preserves_command_arguments_and_nullable_descriptions() {
+async fn listings_quote_command_arguments_and_keep_unnamed_descriptions_null() {
     async fn named_callback() {}
     let app = configure()
         .with_commands(|commands, _| {
@@ -1145,6 +1187,7 @@ async fn json_listing_preserves_command_arguments_and_nullable_descriptions() {
             schedule.call(named_callback);
         })
         .create();
+    at(&app, "2026-10-05T08:00:30Z");
     let listing = app.command("schedule:list --json").await;
     listing.assert_successful();
     let rows: serde_json::Value = serde_json::from_str(listing.output()).unwrap();
@@ -1156,6 +1199,12 @@ async fn json_listing_preserves_command_arguments_and_nullable_descriptions() {
     assert_eq!(rows[2]["description"], "shell");
     assert!(rows[3]["command"].as_str().unwrap().ends_with("::named_callback"));
     assert_eq!(rows[3]["description"], serde_json::Value::Null);
+    app.command("schedule:list")
+        .await
+        .assert_successful()
+        .assert_output_contains("app greet 'O'\\''Neil'")
+        .assert_output_contains("printf '%s' 'two words'")
+        .assert_output_contains("2026-10-05 08:01:00 +00:00");
     let impossible = configure()
         .with_schedule(|schedule, _| {
             schedule.call(|| async {}).name("impossible").cron("0 0 31 2 *");
@@ -1454,6 +1503,41 @@ async fn slow_sequential_repeats_admit_later_due_definitions_before_starting_aga
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn interrupts_stop_admitting_repeats_and_drain_active_attempts_through_hooks() {
+    use laravel::console::Signal;
+    use std::time::Duration;
+
+    let started = tokio::time::Instant::now();
+    let app = configure()
+        .with_schedule(move |schedule, _| {
+            schedule
+                .call(move |records: Inject<Records>| async move {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    records.add(format!("slow:{}", started.elapsed().as_secs()));
+                })
+                .every_second()
+                .after(move |result: Event<TaskResult>, records: Inject<Records>| async move {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let duration = result.duration.as_secs();
+                    records.add(format!("hook:{}:{duration}", started.elapsed().as_secs()));
+                });
+            schedule
+                .call(move |records: Inject<Records>| async move {
+                    records.add(format!("fast:{}", started.elapsed().as_secs()));
+                })
+                .every_second();
+        })
+        .create();
+    at(&app, "2026-10-05T12:00:10Z");
+    app.command("schedule:run")
+        .sends_signal(Signal::Interrupt)
+        .await
+        .assert_successful();
+    assert_eq!(records(&app).await, ["fast:0", "slow:3", "hook:4:3"]);
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
+}
+
 #[tokio::test]
 async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppresses_progress() {
     let app = configure()
@@ -1533,4 +1617,14 @@ fn invalid_times_and_process_options_fail_at_startup() {
                 .is_err()
         );
     }
+    let error = configure()
+        .with_commands(|commands, _| {
+            commands.add::<Greet>();
+        })
+        .with_schedule(|schedule, _| {
+            schedule.command("greet Taylor");
+        })
+        .try_create()
+        .unwrap_err();
+    assert!(error.to_string().contains("pass its arguments separately with `args`"));
 }

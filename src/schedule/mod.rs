@@ -29,7 +29,6 @@ use std::any::type_name;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -83,19 +82,24 @@ impl Schedule {
     ///     schedule.call(|| async { tracing::info!("heartbeat"); }).every_five_minutes();
     /// });
     /// ```
+    ///
+    /// `schedule:list` shows a function by its path, and a closure by where
+    /// it's scheduled, such as `Closure at: src/console/mod.rs:12`.
+    #[track_caller]
     pub fn call<H, Args>(&mut self, callback: H) -> &mut Task
     where
         H: Callback<Args>,
         H::Output: CallbackResult,
     {
-        let callback = Arc::new(callback);
-        self.push(
-            type_name::<H>().to_owned(),
-            Action::Call(Box::new(move || {
-                let callback = Arc::clone(&callback);
-                Box::pin(async move { callback.call().await?.into_result() })
-            })),
-        )
+        let description = match type_name::<H>() {
+            name if name.ends_with("{{closure}}") => {
+                let location = std::panic::Location::caller();
+                format!("Closure at: {}:{}", location.file(), location.line())
+            }
+            name => name.to_owned(),
+        };
+
+        self.push(description, Action::Call(callback::boxed_call(callback)))
     }
 
     /// Schedule a registered application command in a fresh application process.

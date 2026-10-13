@@ -1,4 +1,4 @@
-//! The cache: helpers, named stores, the memory and null drivers, locks, and `cache:clear`.
+//! The cache: helpers, named stores, the memory and null drivers, locks, and the cache commands.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -282,7 +282,7 @@ async fn the_null_store_keeps_nothing() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn each_application_has_its_own_array_store() -> laravel::Result<()> {
+async fn each_application_has_its_own_memory_store() -> laravel::Result<()> {
     let first = app().resolve::<CacheManager>().await.default_store()?;
     let second = app().resolve::<CacheManager>().await.default_store()?;
 

@@ -81,7 +81,7 @@ Every task defaults to every minute. All cron expressions, frequency helpers, ti
 | `twice_daily(1, 13)`, `twice_daily_at(1, 13, 15)` | Two hours, at minute zero or the given minute |
 | `weekly()`, `weekly_on(1, "08:00")` | Sunday midnight, or the given weekday and time |
 | `monthly()`, `monthly_on(4, "15:00")` | First day at midnight, or the given day and time |
-| `days_of_month([1, 10, 20])` | Given month days, retaining current time fields |
+| `days_of_month([1, 10, 20])` | Given month days at midnight |
 | `twice_monthly(1, 16, "13:00")` | Two month days at the given time |
 | `last_day_of_month("15:00")` | Calendar month's final day, including leap years |
 | `quarterly()`, `quarterly_on(4, "14:00")` | January, April, July and October |
@@ -109,7 +109,7 @@ schedule.command("reports:generate")
     .skip(|| async { false });
 ```
 
-`between` and `unless_between` use inclusive UTC boundaries and support overnight windows such as `23:00` to `04:00`. Boundaries are exact times: `04:00:00` is included, `04:00:01` is outside. These windows are checked at execution time. `when` and `skip` are async predicates returning `bool` or `laravel::Result<bool>`, with optional injected services. All `when` predicates must pass, then all `skip` predicates must be false; evaluation short-circuits.
+`between` and `unless_between` use inclusive UTC boundaries and support overnight windows such as `23:00` to `04:00`. They compare whole minutes, using the minute the invocation started: a window ending at `04:00` includes the `04:00` run and its sub-minute repeats, though `schedule:run` starts a moment into that minute, and excludes `04:01`. Admissions delayed by a sequential task keep that minute. `when` and `skip` are async predicates returning `bool` or `laravel::Result<bool>`, with optional injected services. All `when` predicates must pass, then all `skip` predicates must be false; evaluation short-circuits.
 
 Malformed expressions, times and unsupported option combinations fail application creation with a task-specific error.
 
@@ -128,7 +128,7 @@ cargo run -- schedule:work
 [{"expression":"* * * * *","command":"probe","description":"probe","next_due_date":"2026-10-05 08:01:00 +00:00","next_due_date_human":"1 minute from now","timezone":"UTC","has_mutex":false,"repeat_seconds":null,"environments":[],"on_one_server":false}]
 ```
 
-`description` is the explicit `name(...)`, or `null` for unnamed tasks. Application commands use a portable `app` prefix, such as `app emails:send 'Taylor' '--force'`; arguments are quoted for display only. External programs and shell scripts retain their command text. Callbacks use their explicit name, or the Rust callback type/function name, rather than PHP closure locations.
+`description` is the explicit `name(...)`, or `null` for unnamed tasks. Application commands use a portable `app` prefix, such as `app emails:send 'Taylor' '--force'`; arguments are quoted for display only. External programs and shell scripts retain their command text. Callbacks show a function's path, such as `app::console::prune`, or for a closure where it was scheduled, such as `Closure at: src/console/mod.rs:12`.
 
 `next_due_date` uses `YYYY-MM-DD HH:MM:SS +00:00`, and `next_due_date_human` uses English calendar-relative text like Classic's default Carbon output. For minute-only definitions, the next occurrence is strictly after the current minute; [sub-minute definitions](#sub-minute-tasks) also predict repeat boundaries. Every row uses the original UTC expression. `on_one_server` reflects the definition's election setting. `has_mutex` reports whether its overlap lock currently exists, not whether overlap prevention is configured. Listing reads the cache only for overlap-protected definitions, never acquires a lock or election, and fails if those lock reads fail. The human table's Mutex column shows `Locked` for occupied locks. `repeat_seconds` is an integer for repeating definitions, otherwise `null`. `environments` contains the configured environment names, with an empty array meaning unrestricted. Execution concurrency does not add fields to the compatible JSON format.
 
@@ -254,7 +254,7 @@ Sub-minute methods set the cron minute field to `*`, preserving other fields. Cr
 
 `schedule:run` first admits all due tasks in definition order, including sub-minute tasks. If any due task repeats, the invocation then stays alive until the next minute boundary. Starting at `12:00:23` admits an `every_ten_seconds` task immediately, then roughly at `:33`, `:43` and `:53` if it has finished; it does not align execution to `:30` or replay earlier ticks.
 
-Intervals are measured from admission of each eligibility check, not task completion. Every admitted repeat rechecks time windows, `when` and `skip` with injected services and a fresh application context. Skipped and failed checks advance the interval too, as do ticks skipped because the definition is active. Failures remain reported and contribute to exit status `1`, but later attempts continue.
+Intervals are measured from admission of each eligibility check, not task completion. Every admitted repeat rechecks `when` and `skip` with injected services and a fresh application context; time windows keep comparing the invocation's minute. Skipped and failed checks advance the interval too, as do ticks skipped because the definition is active. Failures remain reported and contribute to exit status `1`, but later attempts continue.
 
 Execution is best-effort. A slow concurrent attempt skips its own occupied ticks without delaying other definitions. A `sequential` attempt delays later admissions until its hooks finish. Missed ticks are skipped, never replayed in a catch-up burst. No new repeat is admitted at or after the minute cutoff; all admitted attempts and their hooks finish normally, even beyond the cutoff. The initial pass still admits every due task unless shutdown is requested.
 

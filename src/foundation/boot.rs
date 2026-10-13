@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -13,7 +13,9 @@ use super::provider::Providers;
 use crate::cache::CacheManager;
 use crate::config::Config;
 use crate::container::{Binding, Container, Resolver, Services, boot_error};
+use crate::context::{self, Context};
 use crate::error::Result;
+use crate::exceptions::panic;
 
 /// What a [`booted`](super::ApplicationBuilder::booted) callback may
 /// return: nothing, or an [`laravel::Result`](crate::Result) when it can
@@ -59,7 +61,8 @@ pub(crate) struct Boot {
 
 /// What's needed to boot.
 struct Pending {
-    config: Arc<Config>,
+    /// The application, held weakly since it holds the boot.
+    app: Weak<context::Shared>,
     bindings: Vec<Binding>,
     providers: Providers,
     /// The application's own `booted` callbacks, which run last.
@@ -67,9 +70,14 @@ struct Pending {
 }
 
 impl Boot {
-    pub(crate) fn new(config: Arc<Config>, bindings: Vec<Binding>, providers: Providers, booted: Vec<Booted>) -> Self {
+    pub(crate) fn new(
+        app: Weak<context::Shared>,
+        bindings: Vec<Binding>,
+        providers: Providers,
+        booted: Vec<Booted>,
+    ) -> Self {
         let pending = Pending {
-            config,
+            app,
             bindings,
             providers,
             booted,
@@ -109,17 +117,28 @@ fn panic_message(panic: &(dyn Any + Send)) -> &str {
 
 impl Pending {
     async fn boot(self) -> Result<Services> {
-        let container = Resolver::new(self.config, self.bindings).build_all().await?;
+        let app = self
+            .app
+            .upgrade()
+            .ok_or_else(|| boot_error("The application was dropped before it booted"))?;
+        let config = Arc::clone(&app.config);
+
+        // Hooks get a context without a request, whether a request, a health check or a test boots first...
+        Context::new(app, None).scope(self.build_and_boot(config)).await
+    }
+
+    /// Build every service, then boot the providers and the application.
+    async fn build_and_boot(self, config: Arc<Config>) -> Result<Services> {
+        let container = Resolver::new(config, self.bindings).build_all().await?;
 
         for provider in self.providers.iter() {
-            provider
-                .provider
-                .boot(&container)
+            run_hook(|| provider.provider.boot(&container))
                 .map_err(|error| error.for_boot(format!("Booting `{}` failed", provider.name)))?;
         }
 
         for booted in self.booted {
-            booted(&container).map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
+            run_hook(|| booted(&container))
+                .map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
         }
 
         // Boot hooks may add the default cache store, so it's checked once they've all run...
@@ -132,10 +151,33 @@ impl Pending {
     }
 }
 
+/// Run a boot hook, its panic becoming an error that says where it happened, as a failure would.
+fn run_hook(hook: impl FnOnce() -> Result<()>) -> Result<()> {
+    std::panic::catch_unwind(AssertUnwindSafe(hook)).unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+}
+
 impl fmt::Debug for Boot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Boot")
             .field("services", &self.get())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Application;
+    use crate::config::Env;
+
+    #[tokio::test]
+    async fn the_boot_lets_go_of_the_application_once_its_done() {
+        let app = Application::configure().with_env(Env::default()).create();
+        app.boot().await.unwrap();
+        let shared = Arc::downgrade(&app.shared);
+
+        drop(app);
+
+        assert!(shared.upgrade().is_none(), "the application is freed");
     }
 }

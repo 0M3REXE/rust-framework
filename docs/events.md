@@ -117,6 +117,8 @@ Outside a request or command, run dispatch inside an application scope:
 app.scope(event::dispatch(order_placed)).await?;
 ```
 
+Service factories and boot hooks run before the application is ready, so dispatching from them panics, saying so.
+
 ## Failures and Cancellation
 
 The first listener error stops dispatch and returns unchanged to the caller. Later listeners do not run, and earlier side effects are not undone. Returning the error from an HTTP handler uses the normal exception reporting and rendering behavior.
@@ -214,7 +216,7 @@ async fn placing_an_order_dispatches_an_event(app: Application) {
 }
 ```
 
-`assert_dispatched` requires at least one event of that exact type; `assert_dispatched_where` requires at least one payload matching its predicate. Use `assert_not_dispatched::<T>()` to check that a type wasn't dispatched, or `assert_nothing_dispatched()` to check the entire recording. Assertions can be chained and name the expected event type and observed count when they fail. Predicate callbacks run outside framework locks.
+`assert_dispatched` requires at least one event of that exact type; `assert_dispatched_where` requires at least one payload matching its predicate. Use `assert_not_dispatched::<T>()` to check that a type wasn't dispatched, `assert_not_dispatched_where` to check that no payload matches a predicate, or `assert_nothing_dispatched()` to check the entire recording. Assertions can be chained and name the expected event type and observed count when they fail. Predicate callbacks run outside framework locks.
 
 To inspect payloads yourself, use `events.dispatched::<OrderPlaced>()`. This returns a `Vec<Event<OrderPlaced>>` in dispatch order. Snapshots share the original payloads and remain valid after the fake is dropped. Events need no `Clone`, `Debug` or serialization implementation.
 
@@ -229,6 +231,12 @@ let events = event::fake()
 ```
 
 The first `only` switches from all events to selected types; further calls add types. Other events run normally and aren't recorded by this fake. `assert_nothing_dispatched` on a selective fake checks only its selected types.
+
+To fake every event except some, which run their listeners as usual, use `except`:
+
+```rust
+let events = event::fake().except::<OrderShipped>();
+```
 
 ### Fake Lifetime and Isolation
 

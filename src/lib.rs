@@ -27,7 +27,6 @@
 //!         .with_routing(|routing, _| {
 //!             routing.web(web);
 //!         })
-//!         .create()
 //!         .run()
 //! }
 //! ```
@@ -64,6 +63,7 @@ pub mod prelude;
 pub mod routing;
 pub mod schedule;
 pub mod session;
+pub mod str;
 pub mod stream;
 pub mod task;
 pub mod testing;

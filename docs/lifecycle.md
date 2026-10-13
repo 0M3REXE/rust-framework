@@ -23,12 +23,12 @@ This guide follows an application from startup through a request and back out wi
 
 Your application begins in `src/app.rs`, with `Application::configure()`. Like PHP Laravel's `bootstrap/app.php`, it describes your application: its config files, service providers, routes, middleware and error handling. The builder collects your choices; event listeners are registered during configuration, and services are built later, during boot.
 
-When the application is created, by `try_create()` in your `main` function or `create()` in your tests, Laravel Omega puts it together, in this order:
+When the application is created, by `run()` in your `main` function or `create()` in your tests, Laravel Omega puts it together, in this order:
 
 1. **Configuration.** The environment and the working directory's `.env` file are read into an `Env` value. Every service provider sets its config defaults, then your config files run, so your application has the last word. If any environment variable was invalid, the application stops here, listing them all.
-2. **Providers register.** Each provider's `register` runs in provider order with final configuration. Its `Registrar` declares services and exposes mutable builders for events, sessions, routing, middleware, views, logging, exceptions and commands. Services are not built yet.
+2. **Providers register.** Each provider's `register` runs in provider order with final configuration. Its `Registrar` declares services and exposes mutable builders for events, sessions, the cache, routing, middleware, views, logging, exceptions, commands and the schedule. Services are not built yet.
 3. **Application overrides.** All application registration callbacks run after all providers, wherever their `with_*` calls appear in the builder. Tagged listeners in the `app` crate are discovered before `with_events`. Configuration overrides belong to the earlier configuration phase.
-4. **Definitions freeze.** `try_create` validates and freezes the service and subsystem definitions. Invalid command definitions or conflicting aliases, an unknown session driver, and conflicting routes stop creation. Registering the same command name replaces its earlier definition rather than causing a conflict.
+4. **Definitions freeze.** `try_create` validates and freezes the service and subsystem definitions. Invalid command definitions or conflicting aliases, scheduled tasks for unknown commands, two log channels writing to the same place, an unknown session driver or cache store driver, and conflicting routes stop creation. Registering the same command name replaces its earlier definition rather than causing a conflict.
 
 Because all of this happens when the application is created, it happens in every test, too. A mistake in your routes fails your test suite right away, never in the middle of a request.
 
@@ -36,6 +36,8 @@ Because all of this happens when the application is created, it happens in every
 ### Booting
 
 Asynchronous boot builds every registered singleton once, in dependency order, then runs every provider's `boot` method in provider order, followed by the application's `booted` callbacks. Serving and ordinary commands boot before execution; the first test request, `Application::scope` and application service resolution also trigger boot.
+
+Booting runs in an [application context](context.md) of its own, without a request, whichever request, health check, command or test starts it. A task a boot hook starts with `laravel::task::spawn` keeps that context, rather than the request's that happened to boot the application.
 
 Every console invocation boots before argument parsing, including help, route listing and key generation. A service construction or boot-hook failure stops the invocation before it can run.
 

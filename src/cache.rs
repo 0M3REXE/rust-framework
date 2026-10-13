@@ -222,12 +222,16 @@ impl CacheManager {
     /// });
     /// ```
     pub fn add_store(&self, name: impl Into<String>, store: impl Store) {
-        let old = self
+        let name = name.into();
+        let slot = Slot::created(Arc::new(store));
+        let replaced = self
             .stores
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(name.into(), Slot::created(Arc::new(store)));
-        drop(old);
+            .insert(name, slot);
+
+        // The replaced store is dropped outside the lock...
+        drop(replaced);
     }
 
     /// Keep a store a driver's factory created at boot.
@@ -302,7 +306,7 @@ impl fmt::Debug for CacheManager {
 ///
 /// # Panics
 ///
-/// Panics outside an application context.
+/// Panics outside an application context, or while the application boots.
 #[track_caller]
 pub fn manager() -> Inject<CacheManager> {
     crate::resolve()
@@ -316,7 +320,7 @@ pub fn manager() -> Inject<CacheManager> {
 ///
 /// # Panics
 ///
-/// Panics outside an application context.
+/// Panics outside an application context, or while the application boots.
 #[track_caller]
 pub fn store(name: &str) -> Result<Repository> {
     manager().store(name)
@@ -331,7 +335,7 @@ pub fn store(name: &str) -> Result<Repository> {
 ///
 /// # Panics
 ///
-/// Panics outside an application context.
+/// Panics outside an application context, or while the application boots.
 #[track_caller]
 pub fn memo() -> Result<Repository> {
     Ok(manager().default_store()?.memo())
@@ -342,6 +346,10 @@ pub fn memo() -> Result<Repository> {
 /// # Errors
 ///
 /// Fails when the store can't be read, or when the value can't be read as a `T`.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn get<T: DeserializeOwned>(key: &str) -> Result<Option<T>> {
     default_store()?.get(key).await
 }
@@ -351,6 +359,10 @@ pub async fn get<T: DeserializeOwned>(key: &str) -> Result<Option<T>> {
 /// # Errors
 ///
 /// Fails when the store can't be read.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn has(key: &str) -> Result<bool> {
     default_store()?.has(key).await
 }
@@ -360,6 +372,10 @@ pub async fn has(key: &str) -> Result<bool> {
 /// # Errors
 ///
 /// Fails when the store can't be read, or when a value can't be read as a `T`.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn many<T: DeserializeOwned>(keys: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Vec<Option<T>>> {
     default_store()?.many(keys).await
 }
@@ -369,6 +385,10 @@ pub async fn many<T: DeserializeOwned>(keys: impl IntoIterator<Item = impl AsRef
 /// # Errors
 ///
 /// Fails when the store can't be read or written, or when the value can't be read as a `T`.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn pull<T: DeserializeOwned>(key: &str) -> Result<Option<T>> {
     default_store()?.pull(key).await
 }
@@ -378,6 +398,10 @@ pub async fn pull<T: DeserializeOwned>(key: &str) -> Result<Option<T>> {
 /// # Errors
 ///
 /// Fails when the value can't be serialized, or the store can't be written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn put(key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmetic>) -> Result<()> {
     default_store()?.put(key, value, ttl).await
 }
@@ -387,6 +411,10 @@ pub async fn put(key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmeti
 /// # Errors
 ///
 /// Fails when a value can't be serialized, or the store can't be written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn put_many<K: AsRef<str>, V: Serialize>(
     values: impl IntoIterator<Item = (K, V)>,
     ttl: impl Into<ZonedArithmetic>,
@@ -399,6 +427,10 @@ pub async fn put_many<K: AsRef<str>, V: Serialize>(
 /// # Errors
 ///
 /// Fails when the value can't be serialized, or the store can't be written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn add(key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
     default_store()?.add(key, value, ttl).await
 }
@@ -408,6 +440,10 @@ pub async fn add(key: &str, value: impl Serialize, ttl: impl Into<ZonedArithmeti
 /// # Errors
 ///
 /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn increment(key: &str, by: i64) -> Result<Option<i64>> {
     default_store()?.increment(key, by).await
 }
@@ -418,6 +454,10 @@ pub async fn increment(key: &str, by: i64) -> Result<Option<i64>> {
 /// # Errors
 ///
 /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn increment_or_add(key: &str, by: i64, ttl: impl Into<ZonedArithmetic>) -> Result<i64> {
     default_store()?.increment_or_add(key, by, ttl).await
 }
@@ -427,6 +467,10 @@ pub async fn increment_or_add(key: &str, by: i64, ttl: impl Into<ZonedArithmetic
 /// # Errors
 ///
 /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn decrement(key: &str, by: i64) -> Result<Option<i64>> {
     default_store()?.decrement(key, by).await
 }
@@ -436,6 +480,10 @@ pub async fn decrement(key: &str, by: i64) -> Result<Option<i64>> {
 /// # Errors
 ///
 /// Fails when the store can't be written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn forget(key: &str) -> Result<bool> {
     default_store()?.forget(key).await
 }
@@ -445,6 +493,10 @@ pub async fn forget(key: &str) -> Result<bool> {
 /// # Errors
 ///
 /// Fails when the store can't be read or written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn touch(key: &str, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
     default_store()?.touch(key, ttl).await
 }
@@ -455,6 +507,10 @@ pub async fn touch(key: &str, ttl: impl Into<ZonedArithmetic>) -> Result<bool> {
 ///
 /// Fails when the store can't be read or written, when the cached value can't be read
 /// as a `T`, or with the callback's error.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn remember<T, F, Fut>(key: &str, ttl: impl Into<ZonedArithmetic>, callback: F) -> Result<T>
 where
     T: Serialize + DeserializeOwned,
@@ -471,6 +527,10 @@ where
 ///
 /// Fails when the store can't be read or written, when the cached value can't be read
 /// as a `T`, or with the callback's error when it runs before returning.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn flexible<T, F, Fut>(
     key: &str,
     fresh: impl Into<ZonedArithmetic>,
@@ -493,7 +553,7 @@ where
 ///
 /// # Panics
 ///
-/// Panics outside an application context.
+/// Panics outside an application context, or while the application boots.
 #[track_caller]
 pub fn lock(name: &str, ttl: impl Into<ZonedArithmetic>) -> Result<Lock> {
     Ok(manager().default_store()?.lock(name, ttl))
@@ -507,7 +567,7 @@ pub fn lock(name: &str, ttl: impl Into<ZonedArithmetic>) -> Result<Lock> {
 ///
 /// # Panics
 ///
-/// Panics outside an application context.
+/// Panics outside an application context, or while the application boots.
 #[track_caller]
 pub fn restore_lock(name: &str, owner: &str) -> Result<Lock> {
     Ok(manager().default_store()?.restore_lock(name, owner))
@@ -518,6 +578,10 @@ pub fn restore_lock(name: &str, owner: &str) -> Result<Lock> {
 /// # Errors
 ///
 /// Fails when the store can't be written.
+///
+/// # Panics
+///
+/// Panics outside an application context, or while the application boots.
 pub async fn flush() -> Result<()> {
     default_store()?.flush().await
 }
@@ -546,10 +610,7 @@ struct Clear {
 #[crate::console::command]
 impl Clear {
     async fn handle(self, cache: Inject<CacheManager>, console: &mut Console) -> Result<()> {
-        let store = match &self.store {
-            Some(name) => cache.store(name)?,
-            None => cache.default_store()?,
-        };
+        let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.flush().await?;
 
         console.info(format!("The `{}` cache store was cleared.", store.name()))?;
@@ -568,10 +629,7 @@ struct Prune {
 #[crate::console::command]
 impl Prune {
     async fn handle(self, cache: Inject<CacheManager>, console: &mut Console) -> Result<()> {
-        let store = match &self.store {
-            Some(name) => cache.store(name)?,
-            None => cache.default_store()?,
-        };
+        let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.prune().await?;
 
         console.info(format!(

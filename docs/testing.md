@@ -7,6 +7,7 @@
     - [Customizing Request Headers](#customizing-request-headers)
     - [Sending Input](#sending-input)
     - [Cookies and Sessions](#cookies-and-sessions)
+    - [Following Redirects](#following-redirects)
 - [Testing JSON APIs](#testing-json-apis)
 - [Testing Inertia Pages](#testing-inertia-pages)
 - [Testing Views](#testing-views)
@@ -115,7 +116,7 @@ app.get("/users")
     .assert_ok();
 ```
 
-The test client sends requests to the host in your `APP_URL`, and with `Sec-Fetch-Site: same-origin`, like a browser on your application's own pages, so [CSRF protection](csrf.md) lets your test requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+The test client sends requests to the host in your `APP_URL`, or a full URL's own host, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing), and with `Sec-Fetch-Site: same-origin`, like a browser on your application's own pages, so [CSRF protection](csrf.md) lets your test requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
 
 Requests come from `127.0.0.1`, as in PHP Laravel. To send one from another address, such as a load balancer's, so you can test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
 
@@ -168,7 +169,15 @@ app.get("/cart")
     .assert_see("1 item");
 ```
 
-To send a cookie of your own, use `cookie`. To read a cookie a response set, use the response's `cookie` method, which returns its value as the browser receives it: encrypted, unless the cookie is [excluded from encryption](cookies.md#excluding-cookies-from-encryption).
+Cookies the response removed, such as with `without_cookie`, aren't sent back, as a browser wouldn't. To send a cookie of your own, use `cookie`. To assert a cookie a response set, use `assert_cookie`, which compares the value your application gave it, decrypted if it's encrypted, and `assert_cookie_expired` to assert that the response removes one:
+
+```rust
+app.post("/theme").await.assert_cookie("theme", "dark");
+
+app.post("/tour/dismiss").await.assert_cookie_expired("tour");
+```
+
+The response's `cookie` method returns a cookie's value as the browser receives it: encrypted, unless the cookie is [excluded from encryption](cookies.md#excluding-cookies-from-encryption).
 
 To start a request's session with some values, as if the user had been browsing, use `with_session`, PHP Laravel's `withSession`. And to check what a request left in the session, including what it flashed for the next request, such as a redirect's status message, use `assert_session_has` and `assert_session_missing`:
 
@@ -183,10 +192,26 @@ app.post("/cart/checkout")
 
 Keys may use "dot" notation, such as `cart.0`. `session(key)` returns a value for assertions of your own. A route must start a session, as the `web` group does, for these to work.
 
+<a name="following-redirects"></a>
+### Following Redirects
+
+A form usually redirects once it's saved, and the page it redirects to shows what happened. To test the page, `follow_redirects`, as a browser would:
+
+```rust
+app.post("/posts")
+    .form([("title", "Hello")])
+    .follow_redirects()
+    .await
+    .assert_ok()
+    .assert_see("Post created!");
+```
+
+Each redirect is followed with a `GET`, sending the cookies the responses set, so the session and its flashed data carry on; a `307` or `308` repeats the request's method and body instead. A redirect to another scheme or host, such as a payment provider's, isn't followed: the response is that redirect, for `assert_redirect_to`. More than ten redirects fail the test, as a redirect loop.
+
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`assert_json` asserts that the response's JSON contains the given JSON. The response may contain more than you asserted, so your tests only need to mention what they care about:
+`assert_json` asserts that the response's JSON contains the given JSON. Objects may have keys you don't mention, so your tests only need to mention what they care about:
 
 ```rust
 app.get("/api/users/1")
@@ -195,12 +220,32 @@ app.get("/api/users/1")
     .assert_json(json!({ "name": "Taylor" }));
 ```
 
-To assert on a single value, use `assert_json_path` with a "dot" notation path:
+Lists are matched item by item, from the first, as in PHP Laravel: the response's list must start with the items you give, in that order, although it may have more after them, and each item, if it's an object, may have more keys. So this asserts the first users are Taylor and Abigail:
+
+```rust
+app.get("/api/users")
+    .await
+    .assert_json(json!({ "data": [{ "name": "Taylor" }, { "name": "Abigail" }] }));
+```
+
+When it fails, it says where the JSON first differs, such as at `data.1.name`. To assert on a single value, use `assert_json_path` with a "dot" notation path:
 
 ```rust
 app.get("/api/users")
     .await
     .assert_json_path("0.name", "Taylor");
+```
+
+To assert the whole response, use `assert_exact_json`, which allows no other keys or items, with lists in the same order, or `assert_similar_json`, which allows lists in any order:
+
+```rust
+app.get("/api/users")
+    .await
+    .assert_exact_json(json!({ "data": [{ "id": 1, "name": "Taylor" }, { "id": 2, "name": "Abigail" }] }));
+
+app.get("/api/tags")
+    .await
+    .assert_similar_json(json!(["rust", "laravel"]));
 ```
 
 For anything else, the response's `json` method returns its body as a `serde_json::Value`.
@@ -236,7 +281,7 @@ app.get("/users")
 <a name="available-assertions"></a>
 ## Available Assertions
 
-`TestResponse` has a variety of assertions you may use when testing your application. Each returns the response, so assertions chain, and each failure explains itself, showing the start of the response's body.
+`TestResponse` has a variety of assertions you may use when testing your application. Each returns the response, so assertions chain, and each failure explains itself, showing the response's status and the start of its body (an HTML page's from its `<body>`), and the error it was rendered for, if any.
 
 Assertions borrow the response rather than taking it, so to keep using a response after asserting on it, such as to read its body or send its cookies with the next request, bind it first:
 
@@ -262,21 +307,33 @@ Binding the result of an assertion instead, as in `let response = app.get("/").a
 | `assert_unprocessable()` | A `422 Unprocessable Content`. |
 | `assert_server_error()` | A `500 Internal Server Error`. |
 | `assert_redirect()` | A redirect. |
-| `assert_redirect_to(path)` | A redirect to the given path or URL. A path is at the request's own scheme and host. |
+| `assert_redirect_to(path)` | A redirect to the given path or URL. A path is at the request's own scheme and host, as the application saw it. |
 | `assert_redirect_to_route(handler, params)` | A redirect to the route a handler handles. |
 | `assert_header(name, value)` | A header's value. |
 | `assert_header_missing(name)` | That a header is missing. |
+| `assert_cookie(name, value)` | The value the application gave a cookie, decrypted. |
+| `assert_cookie_expired(name)` | That the response removes a cookie. |
 | `assert_see(text)` | That the body contains the text. |
 | `assert_dont_see(text)` | That the body doesn't contain the text. |
 | `assert_see_in_order(&[..])` | That the body contains the texts in order. |
-| `assert_json(json)` | That the JSON body contains the given JSON. |
+| `assert_json(json)` | That the JSON body contains the given JSON, with lists matched item by item from the first. |
+| `assert_exact_json(json)` | That the JSON body is exactly the given JSON, with lists in order. |
+| `assert_similar_json(json)` | That the JSON body is the given JSON, with lists in any order. |
 | `assert_json_path(path, value)` | The value at a path of the JSON body. |
 | `assert_inertia()` | That the response is an Inertia page, for assertions on it. |
 | `assert_view_is(name)` | That the response rendered the view. |
 | `assert_view_has(name, value)` | That the view was given the value, compared as it serializes. |
 | `assert_view_missing(name)` | That the view wasn't given a value with the name. |
+| `assert_fragment_is(block)` | That the view rendered only the block. |
+| `assert_invalid(&[..])` | Validation errors for the fields, in the JSON or the session; `&[]` for any. |
+| `assert_invalid_messages(&[(field, text)])` | A validation error for each field containing its text, such as `("email", "required")`. |
+| `assert_valid(&[..])` | No validation errors for the fields; `&[]` for none at all. |
 | `assert_session_has(key, value)` | That the session has the value, as the request left it. |
 | `assert_session_missing(key)` | That the session has no value for the key. |
+| `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session. |
+| `assert_reported::<E>()` | That an error of the type was [reported](#testing-errors). |
+| `assert_nothing_reported()` | That no error was reported. |
+| `assert_body_failed()` | That the body failed part way, as a broken stream's does. |
 
 The response also has `status`, `header`, `headers`, `cookie`, `cookies`, `text`, `json` and `view_data`, for anything the assertions don't cover.
 
@@ -292,6 +349,15 @@ assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
 ```
 
 `assert_reported::<E>()` asserts that a failure of a type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on), and `assert_nothing_reported()` that nothing was. And when any assertion fails on an error's response, the failure message includes the error and its causes.
+
+A [streamed](responses.md#streamed-responses) body can fail part way, after the status and headers are sent, as when a stream yields an error: the browser gets a broken response. That fails your test, unless the test expects it with `assert_body_failed()`, and `text()` then returns what was sent before the failure:
+
+```rust
+let response = app.get("/export").await;
+
+response.assert_ok().assert_body_failed();
+assert_eq!(response.text(), "id,name\n");
+```
 
 <a name="testing-events"></a>
 ## Testing Events

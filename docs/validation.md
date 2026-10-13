@@ -122,7 +122,7 @@ impl Validate for NewUser {
 }
 ```
 
-Use this implementation instead of deriving `Validate`. Field paths use dot notation, such as `address.city` and `items.0.name`. `Rules::validate(input).await` checks a normalized JSON object directly. Its `anyhow::Error` contains `InvalidInput` for field failures or the original operational error; it does not decode a type or capture input for an automatic form redirect.
+Use this implementation instead of deriving `Validate`. Field paths use dot notation, such as `address.city` and `items.0.name`. `Rules::validate(input).await` checks a normalized JSON object directly and returns the same `ValidationError` as `request.validate()`; it does not decode a type or capture input for an automatic form redirect.
 
 <a name="rules"></a>
 ## Rules
@@ -312,7 +312,7 @@ Parsing requires ASCII digits, a four-digit positive year, two-digit month and d
 
 Comparisons accept two calendar dates or two [timestamps](#date-times), even without a separate format rule. Mixing the kinds fails: a calendar date has no time or offset from which to determine an instant. References use the [same object-relative paths](#conditional-rules) as other field comparisons, including declared serde aliases and dotted paths. References in typed list entries stay within that entry; scalar `each(...)` rules use the list's enclosing object. Missing, null or malformed references fail the comparison, including when the referenced field is nullable. Parameters always name fields, never literal dates or expressions such as `"tomorrow"`.
 
-Default messages follow Laravel Classic's wording, such as “The departure date field must be a date after or equal to arrival date.” `:date` and `:other` contain the referenced field's friendly label, or its submitted path when no label is declared. Use `messages(after_or_equal = "The :attribute must be on or after :date.")` to customize a comparison. Invalid submitted dates use the `date` key, including on comparison rules. Labels, `bail`, nullable entries and custom messages inside `each(...)` work as with other rules. Identical date errors from multiple rules on one field are reported once.
+Default messages follow Laravel Classic's wording, such as “The departure date field must be a date after or equal to arrival date.” `:date` and `:other` contain the referenced field's friendly label, or its referenced path with underscores replaced by spaces when no label is declared. Use `messages(after_or_equal = "The :attribute must be on or after :date.")` to customize a comparison. Invalid submitted dates use the `date` key, including on comparison rules. Labels, `bail`, nullable entries and custom messages inside `each(...)` work as with other rules. Identical date errors from multiple rules on one field are reported once.
 
 <a name="date-times"></a>
 ### Date-Times
@@ -381,7 +381,7 @@ The default message is “The birthday field must match the format %d/%m/%Y, %Y-
 
 ### Timezones
 
-`timezone`, or `Rule::Timezone`, requires a name recognized by Jiff's bundled IANA timezone database, such as `America/Chicago`, `Europe/Paris` or `UTC`. Database aliases such as `US/Central` and case-insensitive names are accepted. Numeric offsets and POSIX timezone expressions fail. The rule does not rewrite submitted names or restrict them by country or region.
+`timezone`, or `Rule::Timezone`, requires a name in the IANA timezone database Jiff reads, such as `America/Chicago`, `Europe/Paris` or `UTC`. Jiff reads the system's copy of the database, falling back to its bundled copy when the system has none. Database aliases such as `US/Central` and case-insensitive names are accepted. Numeric offsets and POSIX timezone expressions fail. The rule does not rewrite submitted names or restrict them by country or region.
 
 ```rust
 #[derive(serde::Deserialize, laravel::validation::Validate)]
@@ -675,7 +675,7 @@ struct NewArticle {
 }
 ```
 
-A custom rule is a Rust expression: a unit struct such as `Slug`, a package path such as `my_package::Slug`, or a configured value such as `my_package::Slug::new().max_length(50)`. There is no registration step or `custom =` prefix. Manual builders wrap a rule with `Rule::custom(Slug)`.
+A custom rule is a Rust expression: a unit struct such as `Slug`, a package path such as `my_package::Slug`, or a configured value such as `my_package::Slug::new().max_length(50)`. There is no registration step or `custom =` prefix. Manual builders wrap a rule with `Rule::custom(Slug)`. A bare lowercase name is never a custom rule: a misspelling such as `requird` fails to compile with a suggestion, and malformed built-in arguments name the expected syntax, such as `max_length = 10`.
 
 `Field` provides `name`, the full submitted path; `value`, the submitted value or `None` if absent; `input`, the complete normalized input; and `scope`, the current object's path. Use `field.get("other")` to look up another field within that object. In a typed list, `name` might be `items.7.slug`; `input` still contains the full request. Rules return `Ok(())` or `Err(RuleError::invalid(message))`, which adds a literal message for that field. Custom rules must implement `Send + Sync`, own their configuration, and return a `Send` future. Write `async fn validate` even for rules that return immediately.
 
@@ -712,7 +712,7 @@ struct NewUser {
 
 Register the service through your application's providers or `with_services`. This example is an application rule; built-in `unique` and `exists` rules are not available yet.
 
-Use `RuleError::invalid` only when the input fails the rule. `?` converts service and I/O errors into `RuleError::Failed`; these abort validation immediately, even if earlier fields already failed validation. A database outage therefore becomes an operational failure rather than an “email taken” message. `request.validate::<T>().await` returns it as `ValidationError::Failed`; use `?` for the normal exception response, or handle it explicitly as described in [Validating in a Handler](#validating-in-a-handler).
+Use `RuleError::invalid` only when the input fails the rule. `?` converts service, database and I/O errors into `RuleError::Failed`, including `laravel::Result` failures, which keep their status, headers and location. These abort validation immediately, even if earlier fields already failed validation. A database outage therefore becomes an operational failure rather than an “email taken” message. `request.validate::<T>().await` returns it as `ValidationError::Failed`; use `?` for the normal exception response, or handle it explicitly as described in [Validating in a Handler](#validating-in-a-handler).
 
 <a name="bail"></a>
 ## Stopping on a Field's First Failure
@@ -879,7 +879,7 @@ MiniJinja templates read old input with `old`, optionally supplying a default:
 {% if errors.name %}<p>{{ errors.name[0] }}</p>{% endif %}
 ```
 
-Rust handlers and alternate view engines can use `request.old("name")`, which returns `Option<serde_json::Value>` and understands dotted paths. It returns `None` when the field was absent or the request has no session. Reading old input does not consume it. Old input and errors last for the next request. The top-level `password`, `password_confirmation` and `current_password` fields are never flashed by validation or `Redirect::with_input`, following Laravel Classic's defaults. Uploaded files are not part of the flashed input.
+Rust handlers can use `request.old("name")`, and other view engines `template.session()` and `session.old("name")`, which return `Option<serde_json::Value>` and understand dotted paths. They return `None` when the field was absent or the request has no session. Reading old input does not consume it. Old input and errors last for the next request. The top-level `password`, `password_confirmation` and `current_password` fields are never flashed by validation or `Redirect::with_input`, following Laravel Classic's defaults. Uploaded files are not part of the flashed input.
 
 <a name="testing"></a>
 ## Testing
@@ -892,9 +892,10 @@ app.post("/users")
     .await
     .assert_status(422)
     .assert_invalid(&["name"])
+    .assert_invalid_messages(&[("name", "required")])
     .assert_valid(&["nickname"]);
 ```
 
-`assert_invalid(&[])` checks that at least one field failed. `assert_valid(&[])` checks that there are no validation errors. These assertions check JSON errors and session errors; `assert_session_has_errors(&["name"])` specifically checks the session. Field names are literal dotted paths.
+`assert_invalid(&[])` checks that at least one field failed. `assert_invalid_messages` checks what the errors say: each field must have an error containing its text, as PHP Laravel's `assertInvalid(['name' => 'required'])` does. `assert_valid(&[])` checks that there are no validation errors. These assertions check JSON errors and session errors; `assert_session_has_errors(&["name"])` specifically checks the session. Field names are literal dotted paths.
 
 Built-in database rules, wildcard path expansion, map-entry rule traversal, conditional exclusion, named error bags for framework redirects, translations and application-wide message overrides are not implemented in this slice. Inertia's existing `validator` and `garde` error conversions remain available for applications that validate Rust values with those crates.
