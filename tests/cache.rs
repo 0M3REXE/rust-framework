@@ -223,6 +223,50 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn an_undefined_default_store_stops_the_application_booting() {
+    async fn boot_error(store: &str) -> String {
+        let app = Application::configure()
+            .with_env(Env::from_iter([("CACHE_STORE", store)]))
+            .create();
+
+        app.boot().await.unwrap_err().to_string()
+    }
+
+    let file = boot_error("file").await;
+    assert!(file.contains("The default cache store `file` isn't defined"), "{file}");
+
+    let array = boot_error("array").await;
+    assert!(
+        array.contains("The default cache store `array` isn't defined: the in-memory store is `memory`"),
+        "{array}"
+    );
+}
+
+#[tokio::test]
+async fn the_default_store_may_be_added_while_booting() -> laravel::Result<()> {
+    let shared = MemoryStore::default();
+    let app = Application::configure()
+        .with_env(Env::from_iter([("CACHE_STORE", "shared")]))
+        .booted({
+            let shared = shared.clone();
+            move |app| app.resolve::<CacheManager>().add_store("shared", shared)
+        })
+        .create();
+
+    app.resolve::<CacheManager>()
+        .await
+        .default_store()?
+        .put("key", "value", MINUTE)
+        .await?;
+
+    assert_eq!(
+        Store::get(&shared, "laravel_cache_key").await?.as_deref(),
+        Some("\"value\"")
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_null_store_keeps_nothing() -> laravel::Result<()> {
     let null = app().resolve::<CacheManager>().await.store("null")?;
 
