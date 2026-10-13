@@ -31,6 +31,7 @@ Different helpers need different things from the context. Most only need the app
 | --- | --- | --- |
 | `laravel::config`, `laravel::resolve`, `laravel::crypt::*` | The application | Any context |
 | `laravel::url::route`, `laravel::url::to` | The application | Any context. URLs start with the request's host, or else `APP_URL`. |
+| `laravel::now` | The application | Any context, at the time a test traveled to, if any |
 | `laravel::once`, `laravel::once_for` | A context | Any context, memoizing until it ends |
 | `laravel::view`'s `render`, `laravel::view::vite`, `laravel::view::exists` | The application | Any context |
 | `laravel::view::share` | A context | Any context, for the views it renders |
@@ -132,7 +133,9 @@ See [Concurrency and Tasks](tasks.md) for concurrent operations, blocking work a
 Calling one of these helpers outside the application entirely, such as in a task you spawned without its context, is a bug in your code rather than something that can go wrong at runtime. So the helper panics and names itself:
 
 ```text
-`laravel::url::to()` can only be used inside the application: while it handles a request, or in `Application::scope`
+`laravel::url::to()` can only be used inside the application: while it handles a request or runs a command, in `Application::scope`, or in a task spawned with `laravel::task::spawn`
 ```
+
+That includes `laravel::now` and `once`: rather than quietly reading the system's clock, which a test can't move, or computing again, they tell you the context is missing. The same goes for a test without an `Application` argument, so give the test one when the code it calls uses these helpers.
 
 Failures that *can* happen at runtime are errors instead: `laravel::url::route` returns an `Err` when a route parameter is missing, for example.

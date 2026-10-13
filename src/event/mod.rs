@@ -318,12 +318,7 @@ pub fn dispatch<E: Send + Sync + 'static>(event: E) -> impl Future<Output = Resu
     // Resolve on first poll so `app.scope(event::dispatch(...))` works...
     let caller = std::panic::Location::caller();
     async move {
-        let context = Context::current().unwrap_or_else(|| {
-            panic!(
-                "`laravel::event::dispatch()` can only be used inside the application: while it handles a request, \
-             or in `Application::scope` (called at {caller})"
-            )
-        });
+        let context = Context::expect_for("laravel::event::dispatch()", caller);
         let dispatcher = Dispatcher::of(context.services());
         #[cfg(feature = "database")]
         if waits_for_commit::<E>() {

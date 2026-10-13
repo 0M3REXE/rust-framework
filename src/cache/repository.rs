@@ -733,7 +733,7 @@ impl Repository {
 /// A lifetime as an exact duration from now, on the application's clock. Calendar units count
 /// in UTC; a negative lifetime is zero, and one too long to represent is the longest duration.
 pub(crate) fn exact_duration(lifetime: impl Into<ZonedArithmetic>) -> Duration {
-    let now = crate::now();
+    let now = crate::clock::system_now_in_utc();
     let Ok(later) = now.checked_add(lifetime) else {
         return Duration::MAX;
     };

@@ -21,6 +21,7 @@ mod once;
 mod values;
 
 use std::fmt;
+use std::panic::Location;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde::Serialize;
@@ -205,13 +206,33 @@ impl Context {
     pub(crate) fn expect(helper: &str) -> Self {
         // Avoid `unwrap_or_else` so panics report the caller's location...
         let Some(context) = Self::current() else {
-            panic!(
-                "`{helper}` can only be used inside the application: while it handles a request, \
-                 or in `Application::scope`"
-            )
+            Self::missing(helper, None)
         };
 
         context
+    }
+
+    /// The current context, for a helper's future that looks for it when
+    /// first polled, naming where the helper was called.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside of the application, like [`Context::expect`].
+    pub(crate) fn expect_for(helper: &str, caller: &'static Location<'static>) -> Self {
+        Self::current().unwrap_or_else(|| Self::missing(helper, Some(caller)))
+    }
+
+    #[cold]
+    #[track_caller]
+    fn missing(helper: &str, caller: Option<&Location>) -> ! {
+        let called_at = caller
+            .map(|caller| format!(" (called at {caller})"))
+            .unwrap_or_default();
+
+        panic!(
+            "`{helper}` can only be used inside the application: while it handles a request or runs a command, \
+             in `Application::scope`, or in a task spawned with `laravel::task::spawn`{called_at}"
+        )
     }
 
     /// Run a future in this context, so helpers work inside it.
