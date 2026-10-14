@@ -47,7 +47,6 @@ pub(super) async fn drive(
         ..
     } = invocation;
     let started = Instant::now();
-    // A limit too far away to represent is no limit...
     let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
     let mut idle_deadline = idle_timeout.and_then(|timeout| started.checked_add(timeout));
     let mut stdout = child.stdout.take();
@@ -250,7 +249,6 @@ impl Sink {
         if let Some(chunks) = &self.chunks
             && chunks.send(output).is_err()
         {
-            // No one can read the chunks any more, so stop queueing them...
             self.chunks = None;
         }
     }

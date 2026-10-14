@@ -581,7 +581,6 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         second.travel_to(start + offset);
     };
 
-    // Another server pruned at the start, and holds the prune lock for an hour...
     let started = start.as_second();
     connection
         .query(db::sqlx::AssertSqlSafe(format!(
@@ -598,7 +597,6 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         .statement()
         .await?;
 
-    // Neither server prunes again within the hour...
     travel(Duration::from_secs(2));
     second.scope(laravel::cache::put("new", 1, HOUR * 2)).await?;
     first.scope(laravel::cache::put("newer", 1, HOUR * 2)).await?;
@@ -609,7 +607,6 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         "the expired value is still there"
     );
 
-    // After the hour, the next write prunes...
     travel(HOUR + Duration::from_secs(3));
     first.scope(laravel::cache::put("latest", 1, HOUR)).await?;
     assert!(

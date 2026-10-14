@@ -109,7 +109,6 @@ impl MiniJinja {
             })
         };
 
-        // Fresh environments pick up template edits without a restart...
         if template.debug() {
             return prepare();
         }
@@ -152,7 +151,6 @@ impl MiniJinja {
         environment.set_auto_escape_callback(|_| AutoEscape::Html);
         environment.set_formatter(format);
 
-        // Undefined variables fail when printed or iterated, but remain usable in conditions...
         environment.set_undefined_behavior(UndefinedBehavior::SemiStrict);
 
         environment.add_filter("date", dates::date);
@@ -240,7 +238,6 @@ impl Engine for MiniJinja {
         let layers = template.data_layers();
         let prepared = self.prepared(template);
 
-        // Precedence is shared data, request data, view data, then trusted markup...
         let markup: std::collections::BTreeMap<&str, Value> = layers
             .markup
             .iter()
@@ -329,7 +326,6 @@ fn load(finder: &Weak<ViewFinder>, extension: &str, name: &str) -> Result<Option
 /// attributes as their markup, and strings escaped for HTML.
 fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Result<(), minijinja::Error> {
     if value.is_none() {
-        // Null renders as empty output rather than "None"...
         return Ok(());
     }
     if let Some(attributes) = value.downcast_object_ref::<attributes::TemplateAttributes>() {

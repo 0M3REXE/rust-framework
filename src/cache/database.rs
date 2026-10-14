@@ -99,7 +99,6 @@ impl DatabaseStore {
             return;
         };
 
-        // Only the caller that moves the next check forward starts a prune in this process...
         let now = now();
         let next = self.next_prune_check.load(Ordering::Relaxed);
         let following = now.saturating_add(i64::try_from(interval.as_secs()).unwrap_or(i64::MAX));
@@ -119,7 +118,6 @@ impl DatabaseStore {
             return;
         }
 
-        // Once the server is shutting down, pruning waits for the next process...
         let _ = crate::task::background(async move {
             if let Err(error) = store.prune_once_per_interval(interval).await {
                 tracing::warn!(%error, table = %store.table, "The cache couldn't prune expired entries");
@@ -222,7 +220,6 @@ impl Store for DatabaseStore {
         self.prune_when_due();
         let connection = self.connection()?;
 
-        // An expired row would otherwise make the insert below a conflict...
         self.query(&connection, "DELETE FROM {table} WHERE {key} = ? AND {expiration} <= ?")
             .bind(key)
             .bind(now())
@@ -247,7 +244,6 @@ impl Store for DatabaseStore {
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let connection = self.connection()?;
 
-        // Compare-and-swap rather than lock: an update only lands on the value it was computed from...
         loop {
             let row = self
                 .query(&connection, "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?")
@@ -409,7 +405,6 @@ impl Store for DatabaseStore {
             .insert()
             .await?;
 
-        // A lock that's held by no one but still has a row, because it expired, can be taken over...
         let acquired = inserted.rows_affected() > 0
             || self
                 .query(

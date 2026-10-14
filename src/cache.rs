@@ -148,7 +148,6 @@ impl CacheManager {
         creating.pop();
         let created = created?;
 
-        // Keep the first store created, should two callers create it at once...
         let mut stores = self.stores.lock().unwrap_or_else(PoisonError::into_inner);
         let slot = stores.entry(name.to_owned()).or_insert(Slot::Defined(config));
         if let Slot::Defined(_) = slot {
@@ -233,7 +232,6 @@ impl CacheManager {
     }
 
     fn create(&self, name: &str, config: &StoreConfig, creating: &mut Vec<String>) -> Result<Arc<dyn ErasedStore>> {
-        // A registered driver replaces a built-in one, and its factory runs on the store's first operation...
         if let Some(factory) = self.drivers.0.get(&config.driver().to_ascii_lowercase()) {
             let definition = StoreDefinition::new(name, config.clone());
             return Ok(Arc::new(lazy::LazyStore::new(
@@ -595,7 +593,6 @@ pub(crate) struct CacheServiceProvider;
 
 impl ServiceProvider for CacheServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        // The manager is registered with the drivers once every registration has run...
         app.commands().add::<Clear>().add::<Prune>();
     }
 }

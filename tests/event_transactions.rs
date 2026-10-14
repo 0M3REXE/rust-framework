@@ -15,7 +15,6 @@ struct OrderPlaced {
     id: i64,
 }
 
-// An excluded event leaves nothing behind that refers to it...
 #[after_commit]
 #[cfg(any())]
 struct Excluded(DoesNotExist);

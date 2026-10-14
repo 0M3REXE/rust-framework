@@ -136,7 +136,6 @@ impl Frame {
             )
         };
         let mut ready = Vec::new();
-        // A still-pending child has not confirmed its commit, even when its parent has...
         for child in children {
             ready.extend(child.finish(outcome, level + 1));
         }

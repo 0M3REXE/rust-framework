@@ -87,7 +87,6 @@ pub struct ConnectionError {
 
 impl ConnectionError {
     pub(super) fn new(url: &Url, error: reqwest::Error) -> Self {
-        // The innermost cause says what went wrong, such as a refused connection...
         let mut reason: &dyn StdError = &error;
         while let Some(source) = reason.source() {
             reason = source;

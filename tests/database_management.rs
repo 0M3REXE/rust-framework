@@ -144,7 +144,6 @@ async fn shutdown_closes_all_generations_and_native_handles_without_opening_unus
         assert!(pool.is_closed());
         assert!(matches!(pool.acquire().await, Err(db::sqlx::Error::PoolClosed)));
     }
-    // Native pools outliving every handle of their connection belong to the application...
     for pool in [purged, native] {
         assert!(!pool.is_closed());
         pool.close().await;
@@ -165,7 +164,6 @@ async fn shutdown_closes_all_generations_and_native_handles_without_opening_unus
         assert!(connection.pool().await.unwrap_err().is::<db::sqlx::Error>());
     }
 
-    // Closing admission must not interrupt a transaction that already owns its connection...
     assert_eq!(transaction.query("SELECT 42").scalar::<i64>().await?, Some(42));
     transaction.commit().await?;
     let mut waiting = Box::pin(manager.shutdown());

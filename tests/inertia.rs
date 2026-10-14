@@ -219,7 +219,6 @@ async fn a_failing_prop_renders_as_any_error_does() {
 
 #[tokio::test]
 async fn panics_render_as_the_error_page() {
-    // Its group's middleware see a panic as a response, like any failure.
     app()
         .get("/explode")
         .header("x-inertia", "true")
@@ -316,7 +315,6 @@ async fn renderers_render_json_for_json_requests_and_api_routes() {
         .assert_status(402)
         .assert_json(expected.clone());
 
-    // No `Accept` header, as from `curl`: API routes expect JSON regardless.
     billing_app()
         .post("/api/charges")
         .await
@@ -438,7 +436,6 @@ async fn lazy_shared_props_see_what_the_handler_stored() {
 
 #[tokio::test]
 async fn failing_to_share_fails_the_request_with_the_plain_error_page() {
-    // The error page would share the same props, so the plain page renders instead...
     sharing_app()
         .get("/share/forbidden")
         .header("x-inertia", "true")

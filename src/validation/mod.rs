@@ -238,7 +238,6 @@ struct Definition {
 }
 
 impl Definition {
-    // The declared name wins over its serde aliases...
     fn names<'a>(&'a self, declared: &'a str) -> impl Iterator<Item = &'a str> {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
     }
@@ -564,7 +563,6 @@ impl Rules {
         Ok(())
     }
 
-    // Resolve presentation lazily, including submitted aliases and sparse list keys...
     fn label_for(&self, path: &str) -> Option<String> {
         for (declared_name, definition) in &self.0 {
             for name in definition.names(declared_name) {
@@ -645,7 +643,6 @@ fn child_path(prefix: &str, name: &str) -> String {
     }
 }
 
-// List entries keep their submitted keys, so sparse form lists report their original indices...
 fn list_entries(value: &Value) -> Option<Vec<(String, &Value)>> {
     match value {
         Value::Array(items) => Some(
@@ -666,7 +663,6 @@ fn shape_message(value: &Value) -> Message {
     Message::new(if value.is_null() { "required" } else { "array" })
 }
 
-// Failed requirements and bail stop this field and its children...
 async fn validate_rules(
     rules: &[Rule],
     nullable: bool,
@@ -707,7 +703,6 @@ fn add_error(errors: &mut InvalidInput, path: &str, message: String) {
     }
 }
 
-// Blank input uses this ASCII set rather than broader Unicode whitespace...
 fn blank(value: &str) -> bool {
     value.trim_matches([' ', '\t', '\n', '\r', '\0', '\u{b}']).is_empty()
 }

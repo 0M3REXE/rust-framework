@@ -132,7 +132,6 @@ impl FromStr for LogLevel {
         // `tracing` reads spaces around a comma as part of a module's name, which matches nothing...
         let filter = filter.split(',').map(str::trim).collect::<Vec<_>>().join(",");
 
-        // Map conventional severity names to the levels supported by `tracing`...
         let filter = match filter.to_ascii_lowercase().as_str() {
             "notice" => "info",
             "warning" => "warn",

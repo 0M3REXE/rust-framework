@@ -296,7 +296,6 @@ fn file_path(name: &str, files: &[(String, UploadedFile)]) -> String {
 }
 
 fn multipart_error(error: &multer::Error) -> Error {
-    // The limit may be this read's, or the route's, around the body...
     let too_large = matches!(error, multer::Error::StreamReadFailed(source) if is_over_limit(&**source));
 
     if too_large {
@@ -384,7 +383,6 @@ impl Peeking {
 
             match Pin::new(&mut self.body).poll_frame(cx) {
                 Poll::Ready(Some(Ok(frame))) => {
-                    // Trailers carry no form data...
                     if let Ok(data) = frame.into_data() {
                         self.length += data.len();
                         self.read.push(data.clone());

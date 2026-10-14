@@ -330,7 +330,6 @@ async fn timeouts_and_refused_connections_are_connection_errors() {
             .unwrap_err();
         assert!(error.is_timeout(), "{error:?}");
 
-        // A port nothing listens on, once its listener is dropped...
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);

@@ -290,7 +290,6 @@ impl ExceptionHandler {
     }
 
     fn render(&self, error: &Error, status: StatusCode, request: &Request) -> Response {
-        // Hide server failure details outside debug mode; client errors remain visible...
         let is_failure = status.is_server_error();
         let message = if is_failure && !self.debug {
             "Server Error".to_owned()
@@ -375,7 +374,6 @@ pub fn report(error: impl Into<Error>) {
 
     match crate::context::Context::current() {
         Some(context) => context.report(error),
-        // Without application reporters, log the error rather than losing it or panicking...
         None => log(&error),
     }
 }
@@ -528,7 +526,6 @@ where
         let handler = Arc::clone(&self.handler);
 
         Box::pin(async move {
-            // Preserve the consumed request's head for error rendering and conditional file responses...
             let (parts, body) = request.into_parts();
             let snapshot = parts.clone();
 
@@ -548,7 +545,6 @@ where
                 match file.serve(request).await {
                     Some(mut served) => {
                         keep_headers(response.headers(), served.headers_mut());
-                        // Headers given the file itself replace the response's own...
                         crate::http::response_headers::apply(served.headers_mut(), file.headers());
                         return Ok(served);
                     }

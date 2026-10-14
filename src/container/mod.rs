@@ -808,7 +808,6 @@ impl Services {
                 .await
                 .map_err(|error| error.for_boot(format!("Building `{name}`, registered by {registered_by}, failed")));
 
-            // A failure isn't kept, so the next resolution tries again...
             if let Some(slot) = slot.upgrade() {
                 *slot.state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {
                     Ok(service) => State::Built(Arc::clone(service)),
@@ -856,7 +855,6 @@ async fn run_factory<T>(
         .upgrade()
         .ok_or_else(|| boot_error("The application was dropped before its services were built"))?;
 
-    // A panicking factory fails like an erring one, naming where it panicked...
     Context::building(app, product)
         .scope(AssertUnwindSafe(factory).catch_unwind())
         .await

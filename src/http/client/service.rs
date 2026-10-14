@@ -333,7 +333,6 @@ impl Client {
                 && let Some(retry) = pending.retry
                 && should_retry(pending, &outcome, attempt)
             {
-                // Faked requests don't wait, so tests of retries stay fast...
                 if fake.is_none() {
                     tokio::time::sleep(retry.backoff.delay(attempt)).await;
                 }
@@ -553,7 +552,6 @@ impl Opened {
     fn into_response(self) -> Response {
         let body = match self.body {
             Body::Read(body) => body,
-            // Only streaming requests leave a body unread...
             Body::Network(..) => Bytes::new(),
         };
 

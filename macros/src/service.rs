@@ -66,7 +66,6 @@ pub(crate) fn expand_singleton(contracts: Contracts, function: ItemFn) -> syn::R
     let name = &signature.ident;
     let register = register(quote!(#name(#(#dependencies),*).await), &contracts.0);
 
-    // The compiler evaluates `cfg` and `cfg_attr` before expanding this, so an excluded function never arrives...
     Ok(quote! {
         #function
         ::laravel::container::__inventory::submit! {

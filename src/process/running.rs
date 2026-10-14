@@ -256,7 +256,6 @@ impl RunningProcess {
     ///
     /// Resumes a panic from the [`on_output`](super::Process::on_output) callback.
     pub async fn wait(self) -> Result<ProcessResult> {
-        // Unread chunks are no longer wanted...
         drop(self.chunks);
 
         match self.outcome {

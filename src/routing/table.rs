@@ -287,7 +287,6 @@ impl RouteTable {
         let path = fill(uri, &mut params)
             .map_err(|param| Error::msg(500, format!("Missing parameter `{param}` for `{handler_name}` ({uri})")))?;
 
-        // A value left over was meant for a placeholder the route doesn't have, so the link would be wrong...
         if let Some(unused) = params.positional.first() {
             return Err(Error::msg(
                 500,
@@ -389,7 +388,6 @@ impl<'a> Segment<'a> {
         while let Some((index, character)) = characters.next() {
             match character {
                 '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => text.push(character),
-                // The router only accepts a parameter at the segment's end...
                 '{' => {
                     let parameter = segment[index + 1..].strip_suffix('}');
                     return Self { text, parameter };
@@ -576,7 +574,6 @@ fn compile_paths(
         let uri = route.uri.clone();
         let compiled = compile_route(route, group, &group_middleware, boundary);
 
-        // Routes for other methods on the same URI share one method router...
         for uri in super::pattern::paths(&uri).expect("validated route") {
             let method_router = by_uri.entry(uri).or_default();
             *method_router = std::mem::take(method_router).merge(compiled.clone());

@@ -246,7 +246,6 @@ impl ViewFinder {
         let invalid = || ViewError::InvalidName { name: name.to_owned() };
         let (locations, view) = self.locations(name)?;
 
-        // Names with an explicit extension use path separators, such as users/index.html...
         let explicit = extensions.iter().find_map(|extension| {
             let stem = view.strip_suffix(extension)?.strip_suffix('.')?;
             Some((stem, *extension))
@@ -309,7 +308,6 @@ impl ViewFinder {
             });
         };
 
-        // Application views in resources/views/vendor/<namespace> override the namespace's source...
         let overrides = Location::Directory(Cow::Owned(self.directory.join("vendor").join(namespace)));
         let source = match source {
             ViewSource::Directory(directory) => Location::Directory(Cow::Borrowed(directory)),

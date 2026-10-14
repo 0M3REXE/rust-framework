@@ -85,7 +85,6 @@ impl LazyStore {
                 .await
                 .map_err(|error| error.for_boot(format!("Failed to create the cache store `{name}`")));
 
-            // A failure isn't kept, so the next operation calls the factory again...
             if let Some(state) = state.upgrade() {
                 *state.lock().unwrap_or_else(PoisonError::into_inner) = match &created {
                     Ok(store) => State::Created(Arc::clone(store)),

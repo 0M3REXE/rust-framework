@@ -47,7 +47,6 @@ impl Middleware for HandleCors {
             *request.method_mut() = Method::GET;
         }
 
-        // A preflight is answered without calling the application at all...
         let mut next = Some(next);
         let application = tower::service_fn(move |mut request: http::Request<_>| {
             let next = next.take().expect("CORS calls the application at most once");

@@ -63,7 +63,6 @@ fn diagnostics(error: &Error, base_path: &Path) -> String {
         } else {
             "Caller location"
         };
-        // Resolve relative tracked-caller paths against the configured base path, not the working directory...
         diagnostics.push_str(&source_panel(
             title,
             read(&base_path.join(file)).as_deref(),

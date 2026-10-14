@@ -106,7 +106,6 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
             });
             routing.api(|route: &mut Router| {
                 route.delete("/posts/1", || async { "deleted" });
-                // Axum's own extractor, streaming the body itself.
                 route.put("/stream", |mut multipart: axum::extract::Multipart| async move {
                     let mut fields = Vec::new();
                     while let Some(field) = multipart.next_field().await.unwrap() {
@@ -143,7 +142,6 @@ async fn files_are_uploaded_with_the_forms_fields() {
             "extension": "png",
             "size": PNG.len(),
         },
-        // Fields are input like any form's, trimmed by `TrimStrings`.
         "name": "Taylor",
         "has_avatar": true,
     }));
@@ -267,7 +265,6 @@ async fn the_query_string_may_spoof_the_method() {
 
 #[tokio::test]
 async fn malformed_multipart_bodies_are_bad_requests() {
-    // A form's body, said to be multipart.
     app()
         .post("/avatar")
         .form([("not", "multipart")])
@@ -278,7 +275,6 @@ async fn malformed_multipart_bodies_are_bad_requests() {
 
 #[tokio::test]
 async fn method_spoofing_leaves_the_upload_for_the_route() {
-    // Axum's own `Multipart` streams the whole body, `_method` and all.
     app()
         .post("/api/stream")
         .form([("_method", "PUT")])
@@ -301,7 +297,6 @@ async fn uploads_over_the_global_limit_are_spoofed_under_the_routes() {
 
 #[tokio::test]
 async fn a_method_after_a_file_isnt_seen() {
-    // Fields after the first file aren't read before routing.
     let body = concat!(
         "--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"a.png\"\r\n\r\npng\r\n",
         "--b\r\nContent-Disposition: form-data; name=\"_method\"\r\n\r\nPUT\r\n",
@@ -320,7 +315,6 @@ async fn a_method_after_a_file_isnt_seen() {
         .to_bytes();
     let json: Value = serde_json::from_slice(&bytes).unwrap();
 
-    // The `POST` route handled it, with every field, `_method` included.
     assert_eq!(json["has_avatar"], true, "{json}");
     assert!(json.get("method").is_none(), "{json}");
 }

@@ -2,13 +2,11 @@
 //! retaining the logical route's URI.
 
 pub(super) fn paths(uri: &str) -> Result<Vec<String>, String> {
-    // Report other routers' parameter syntax, such as `:id`, which Axum refuses to register...
     if let Some(segment) = uri.split('/').find(|segment| segment.starts_with([':', '*'])) {
         return Err(format!(
             "`{segment}` isn't a parameter: parameters are written in braces, such as `{{id}}` or `{{*path}}`"
         ));
     }
-    // The router would report this as more than one parameter in the segment...
     if let Some(segment) = uri.split('/').find(|segment| has_text_after_parameter(segment)) {
         return Err(format!(
             "`{segment}` has text after a parameter: a parameter must end its segment, \

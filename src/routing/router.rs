@@ -127,7 +127,6 @@ impl Router {
         H: Handler<T, ()>,
         T: 'static,
     {
-        // An unroutable method gets no handler; validation reports it...
         let handler =
             method_filter(methods).map_or_else(MethodRouter::new, |filter| axum::routing::on(filter, handler));
         let mut route = self.route(methods, uri, handler, type_name::<H>());

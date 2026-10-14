@@ -31,7 +31,6 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let table = fields.iter().map(Field::row);
     let name = &input.ident;
 
-    // The compiler evaluates `cfg` and `cfg_attr` before expanding this, so an excluded section never arrives...
     Ok(quote! {
         impl ::std::default::Default for #name {
             fn default() -> Self {
@@ -125,7 +124,6 @@ impl<'a> Field<'a> {
         };
 
         let unit = self.env.as_ref().and_then(|env| env.unit.as_ref());
-        // A string literal becomes the field's own type, such as a `String` or a `PathBuf`...
         let value = match (unit, default) {
             (Some(Unit::Seconds), _) => quote!(::std::time::Duration::from_secs(#default)),
             (Some(Unit::Minutes), _) => quote!(::std::time::Duration::from_mins(#default)),

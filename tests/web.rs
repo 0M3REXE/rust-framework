@@ -178,7 +178,6 @@ async fn sessions_expire_after_their_lifetime(#[case] driver: Driver) {
     let app = app(driver);
     let first = remember_taylor(&app).await;
 
-    // The default lifetime is two hours.
     app.travel(Duration::from_secs(121 * 60));
     app.get("/show")
         .with_cookies_from(&first)
@@ -273,7 +272,6 @@ impl SessionStore for CountingStore {
 async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
     let store = CountingStore::default();
     let app = Application::configure()
-        // The file driver is configured, but the app's store wins.
         .with_config(|config, _| configure(config, Driver::File))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -509,7 +507,6 @@ async fn redirects_flash_nothing_without_a_session() {
         })
         .create();
 
-    // The data has nowhere to go: the redirect still happens, and the kernel logs a warning.
     app.get("/api/saved").await.assert_redirect_to("/");
 }
 
@@ -569,7 +566,6 @@ async fn the_previous_url_is_the_page_before_this_one() {
     let second = app.get("/previous").with_cookies_from(&first).await;
     second.assert_see("http://localhost/show");
 
-    // Without a `Referer`, back goes to the last page the session saw.
     app.post("/go-back")
         .with_cookies_from(&second)
         .await
@@ -603,7 +599,6 @@ async fn tests_start_sessions_with_values_and_assert_what_they_saved(#[case] dri
         .assert_json(json!({ "name": "Abigail", "status": null }))
         .assert_session_has("cart.items.1", 2);
 
-    // Flashed for the next request, as a redirect's status message is.
     remember_taylor(&app)
         .await
         .assert_session_has("name", "Taylor")
@@ -744,7 +739,6 @@ async fn cookies_added_by_outer_middleware_are_sent_unencrypted() {
     assert!(deleted.starts_with("tour=;"));
     assert!(deleted.contains("Max-Age=0"));
 
-    // Without the `web` group, cookies are sent as they are...
     assert_eq!(
         received_cookie(&app.get("/api/response-cookie").await, "theme").as_deref(),
         Some("light")
@@ -880,7 +874,6 @@ async fn the_token_field_comes_before_the_headers() {
 
 #[tokio::test]
 async fn raw_bodies_are_left_for_the_route_to_read() {
-    // Only forms and JSON hold a `_token`, so a body the route streams isn't read into memory first...
     let app = app(Driver::Memory);
     let page = app.get("/token").await;
 
