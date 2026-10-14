@@ -165,9 +165,8 @@ pub trait Middleware: Send + Sync + 'static {
     /// The page component that renders errors, such as `Error`, with
     /// `status` and `message` props and the shared props. `None`, the
     /// default, renders errors as outside Inertia: with the application's
-    /// error views, or the built-in page. Requests that expect
-    /// JSON still get JSON, and server errors in debug mode still get the
-    /// debug page.
+    /// error views, or the built-in page. Requests that expect JSON still
+    /// get JSON, and server errors in debug mode still get the debug page.
     fn error_page(&self) -> Option<&str> {
         None
     }
@@ -231,14 +230,23 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
 ///
 /// # Errors
 ///
-/// Fails as [`render`] does.
+/// Fails as [`render`] does, or when the value can't be serialized to JSON.
 ///
 /// # Panics
 ///
 /// Panics outside of the application.
 #[track_caller]
 pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()> {
-    current("laravel::inertia::flash()")?.flash(key, value);
+    let inertia = current("laravel::inertia::flash()")?;
+    let key = key.into();
+    let value = serde_json::to_value(value).map_err(|error| {
+        Error::msg(
+            500,
+            format!("The Inertia flash data `{key}` can't be serialized: {error}"),
+        )
+    })?;
+
+    inertia.flash(key, value);
     Ok(())
 }
 
@@ -331,7 +339,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 
                     Ok::<_, Infallible>(response.into_http())
                 },
-                |error| prop_failed(Error::from_boxed(error.into_inner()), handled.get()),
+                |error| render_prop_failure(Error::from_boxed(error.into_inner()), handled.get()),
             )
             .await;
         if let Some(context) = Context::current() {
@@ -354,7 +362,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
 /// application's error pages, which may be Inertia pages themselves. A
 /// prop's error may be a `laravel::Error` with a status of its own, such as
 /// an `abort(404)`.
-fn prop_failed(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
+fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
             let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
@@ -526,6 +534,7 @@ impl ::inertia::Session for crate::session::Session {
             return stored;
         }
 
+        // Failed validation flashes `errors`, which pages receive in Inertia's default error bag...
         let Some(errors) = Self::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors") else {
             return stored;
         };

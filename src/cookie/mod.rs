@@ -23,16 +23,14 @@
 mod builder;
 
 use std::borrow::Cow;
-
-pub use self::builder::Cookie;
-pub use crate::config::session::SameSite;
-
 use std::sync::Arc;
 
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
 
+pub use self::builder::Cookie;
+pub use crate::config::session::SameSite;
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::http::middleware::{Middleware, Next};
@@ -63,6 +61,19 @@ impl CookiesDecrypted {
     }
 }
 
+/// The cookies a test request sends as plain text, which `EncryptCookies`
+/// passes on as they are.
+#[derive(Debug, Clone)]
+pub(crate) struct PlaintextCookies(pub(crate) Vec<(String, String)>);
+
+impl PlaintextCookies {
+    fn contains(&self, name: &str, value: &str) -> bool {
+        self.0
+            .iter()
+            .any(|(sent, sent_value)| sent == name && sent_value == value)
+    }
+}
+
 /// Whether a cookie is among those excepted from encryption.
 fn excepts(except: &[String], name: &str) -> bool {
     except.iter().any(|except| except == name)
@@ -86,10 +97,15 @@ impl EncryptCookies {
 
     /// Decrypt the request's cookies.
     fn decrypt(&self, request: &mut Request, encrypter: &Encrypter) {
+        let plaintext = request.extension::<PlaintextCookies>();
         let cookies: Vec<(String, String)> = parse(request.headers())
             .filter_map(|cookie| {
                 let (name, value) = cookie.name_value();
-                let value = self.decrypt_value(name, value, encrypter)?;
+                let value = if plaintext.is_some_and(|plaintext| plaintext.contains(name, value)) {
+                    value.to_owned()
+                } else {
+                    self.decrypt_value(name, value, encrypter)?
+                };
 
                 Some((name.to_owned(), value))
             })
@@ -143,7 +159,6 @@ impl EncryptCookies {
 
             if self.is_excepted(cookie.name()) {
                 headers.append(header::SET_COOKIE, value);
-
                 continue;
             }
 
@@ -198,7 +213,6 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
 
     let Some(value) = to_header(&cookie) else {
         target.fail(format!("The `{}` cookie isn't a valid header", cookie.name()));
-
         return;
     };
 

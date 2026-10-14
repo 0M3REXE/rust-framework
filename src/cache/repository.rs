@@ -12,6 +12,7 @@ use serde::de::DeserializeOwned;
 use super::events::{CacheFlushed, CacheHit, CacheMissed, KeyForgotten, KeyWritten};
 use super::lock::Lock;
 use super::store::ErasedStore;
+use crate::clock::exact_duration;
 use crate::context::Context;
 use crate::error::Result;
 
@@ -696,7 +697,7 @@ impl Repository {
         Ok(())
     }
 
-    /// Recompute a stale flexible value, in the background inside the application...
+    /// Recompute a stale flexible value in the background.
     async fn refresh_flexible<T, F, Fut>(&self, key: &str, created: i64, stale: Duration, callback: F) -> Result<()>
     where
         T: Serialize + DeserializeOwned + Send + 'static,
@@ -738,19 +739,8 @@ impl Repository {
 
 /// The context an operation runs in, checked before it touches the store.
 #[track_caller]
-fn context() -> Context {
+pub(super) fn context() -> Context {
     Context::expect("laravel::cache")
-}
-
-/// A lifetime as an exact duration from now, on the application's clock. Calendar units count
-/// in UTC; a negative lifetime is zero, and one too long to represent is the longest duration.
-pub fn exact_duration(lifetime: impl Into<ZonedArithmetic>) -> Duration {
-    let now = crate::clock::system_now_in_utc();
-    let Ok(later) = now.checked_add(lifetime) else {
-        return Duration::MAX;
-    };
-
-    Duration::try_from(later.timestamp().duration_since(now.timestamp())).unwrap_or(Duration::ZERO)
 }
 
 /// The key holding when a flexible value was computed, in milliseconds since the Unix epoch.

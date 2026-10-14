@@ -10,7 +10,7 @@ use jiff::ZonedArithmetic;
 
 use super::{App, Env};
 
-/// The cache: any number of named stores, each using one of the built-in drivers.
+/// The cache: any number of named stores, each using a built-in or registered driver.
 ///
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
@@ -340,7 +340,7 @@ impl DatabaseStore {
     /// ```
     #[must_use]
     pub fn prune_every(mut self, interval: impl Into<ZonedArithmetic>) -> Self {
-        self.prune_every = Some(crate::cache::exact_duration(interval)).filter(|interval| !interval.is_zero());
+        self.prune_every = Some(crate::clock::exact_duration(interval)).filter(|interval| !interval.is_zero());
         self
     }
 

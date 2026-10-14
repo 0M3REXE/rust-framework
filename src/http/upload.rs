@@ -16,6 +16,7 @@ use tempfile::TempPath;
 use tokio::io::AsyncWriteExt;
 
 use super::input;
+use super::request::is_over_limit;
 use crate::error::{Error, Result};
 
 /// A file uploaded with a request, from a `multipart/form-data` form.
@@ -47,9 +48,9 @@ pub struct UploadedFile {
 
 impl UploadedFile {
     /// The file's name on the user's computer: the part of what the browser
-    /// sent after its last `/` or `\`, so it's
-    /// never a path to somewhere else. It's still the user's choice, such as
-    /// `..`, so never use it as a file name as it is.
+    /// sent after its last `/` or `\`, so it's never a path to somewhere
+    /// else. It's still the user's choice, such as `..`, so never use it as
+    /// a file name as it is.
     #[must_use]
     pub fn client_name(&self) -> &str {
         &self.client_name
@@ -118,8 +119,8 @@ impl fmt::Debug for UploadedFile {
 }
 
 /// A file name sent by a client, without the directories it may have sent
-/// with it: `C:\Users\taylor\photo.jpg` is
-/// `photo.jpg`, and `../../.env` is `.env`.
+/// with it: `C:\Users\taylor\photo.jpg` is `photo.jpg`, and `../../.env`
+/// is `.env`.
 fn base_name(name: &str) -> String {
     name.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
 }
@@ -190,11 +191,10 @@ pub async fn read(
             fields.push((name, text));
             continue;
         };
-        let client_content_type = field.content_type().map(ToString::to_string);
-        let mut chunk = next_chunk(&mut field).await?;
+        let first_chunk = next_chunk(&mut field).await?;
 
         // A file input left empty still sends a part, without a name or content...
-        if client_name.is_empty() && chunk.is_none() {
+        if client_name.is_empty() && first_chunk.is_none() {
             continue;
         }
 
@@ -209,46 +209,51 @@ pub async fn read(
             ));
         }
 
-        let temporary = tempfile::Builder::new()
-            .prefix("laravel-upload-")
-            .tempfile()
-            .map_err(|error| {
-                Error::msg(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("Can't store the upload: {error}"),
-                )
-            })?;
-        let (file, path) = temporary.into_parts();
-        let mut file = tokio::fs::File::from_std(file);
-
-        let mut size = 0;
-        let mut sniffed = Vec::new();
-        while let Some(data) = chunk {
-            if sniffed.len() < SNIFFED {
-                let wanted = (SNIFFED - sniffed.len()).min(data.len());
-                sniffed.extend_from_slice(&data[..wanted]);
-            }
-            size += data.len();
-            file.write_all(&data).await?;
-            chunk = next_chunk(&mut field).await?;
-        }
-        file.flush().await?;
-        read += size;
-
-        let path_of_file = file_path(&name, &files);
-        files.push((
-            path_of_file,
-            UploadedFile {
-                path,
-                client_name,
-                client_content_type,
-                size: size as u64,
-                detected: infer::get(&sniffed),
-            },
-        ));
+        let file = store(field, first_chunk, client_name).await?;
+        read += file.size as usize;
+        files.push((file_path(&name, &files), file));
     }
 
     Ok((input::parse_pairs(fields), Files(Arc::new(files)), read))
+}
+
+/// Write a file part to a temporary file as it arrives, keeping its first
+/// bytes to recognize its format.
+async fn store(mut field: multer::Field<'_>, first_chunk: Option<Bytes>, client_name: String) -> Result<UploadedFile> {
+    let client_content_type = field.content_type().map(ToString::to_string);
+    let temporary = tempfile::Builder::new()
+        .prefix("laravel-upload-")
+        .tempfile()
+        .map_err(|error| {
+            Error::msg(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Can't store the upload: {error}"),
+            )
+        })?;
+    let (file, path) = temporary.into_parts();
+    let mut file = tokio::fs::File::from_std(file);
+
+    let mut size = 0;
+    let mut sniffed = Vec::new();
+    let mut chunk = first_chunk;
+    while let Some(data) = chunk {
+        if sniffed.len() < SNIFFED {
+            let wanted = (SNIFFED - sniffed.len()).min(data.len());
+            sniffed.extend_from_slice(&data[..wanted]);
+        }
+        size += data.len();
+        file.write_all(&data).await?;
+        chunk = next_chunk(&mut field).await?;
+    }
+    file.flush().await?;
+
+    Ok(UploadedFile {
+        path,
+        client_name,
+        client_content_type,
+        size: size as u64,
+        detected: infer::get(&sniffed),
+    })
 }
 
 /// A file's next chunk of content, skipping empty ones, so a part without
@@ -292,15 +297,7 @@ fn file_path(name: &str, files: &[(String, UploadedFile)]) -> String {
 
 fn multipart_error(error: &multer::Error) -> Error {
     // The limit may be this read's, or the route's, around the body...
-    let too_large = match error {
-        multer::Error::StreamReadFailed(source) => {
-            std::iter::successors(Some(&**source as &(dyn std::error::Error + 'static)), |&error| {
-                error.source()
-            })
-            .any(<dyn std::error::Error>::is::<http_body_util::LengthLimitError>)
-        }
-        _ => false,
-    };
+    let too_large = matches!(error, multer::Error::StreamReadFailed(source) if is_over_limit(&**source));
 
     if too_large {
         Error::msg(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded")

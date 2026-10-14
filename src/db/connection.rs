@@ -26,6 +26,7 @@ impl<DB: Backend> Connection<DB> {
                 format!("Database connection `{}` does not use {}", entry.name, DB::NAME),
             ));
         }
+
         Ok(Self {
             entry,
             backend: std::marker::PhantomData,
@@ -52,7 +53,8 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Get a cheap clone of the native writer pool. No physical connection opens until acquired.
-    /// Native queries bypass modification bookkeeping and host failover.
+    /// Native queries bypass modification bookkeeping and host failover. A clone that outlives every
+    /// handle to this connection is no longer closed by Omega; it closes when its last clone drops.
     ///
     /// # Errors
     /// Fails when the writer source or pool settings are invalid, or the pool is closed.
@@ -115,17 +117,30 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Begin a transaction pinned to one writer connection. Use `transaction.query` for participating queries.
+    /// Inside another connection's transaction closure it is a separate physical transaction, so its
+    /// after-commit and after-rollback callbacks follow its own outcome. Use `Transaction::begin` to nest.
     /// Canceling its creation discards the physical connection instead of returning uncertain state to the pool.
     ///
     /// # Errors
-    /// Fails when acquiring the writer or starting the transaction fails.
+    /// Fails when acquiring the writer or starting the transaction fails, or when this task already runs
+    /// inside a pending transaction of this connection, which a second writer would wait on.
     pub async fn begin(&self) -> Result<Transaction<'static, DB>> {
+        if super::callbacks::is_inside(self.entry.id) {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "Database connection `{}` already has a transaction open around this one; \
+                     nest with `Transaction::begin` instead",
+                    self.entry.name
+                ),
+            ));
+        }
         self.entry.before_transaction(0)?;
         for attempt in 0..2 {
             let result = Transaction::new(
                 self.clone(),
                 super::transaction::Lease::Owned(self.acquire().await?),
-                super::callbacks::current(),
+                None,
                 Arc::default(),
             )
             .await;
@@ -162,7 +177,8 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Retry the complete transaction after a database deadlock, serialization failure or SQLite busy error.
-    /// `attempts` counts the initial attempt and must be positive. Only outermost callbacks may retry.
+    /// `attempts` counts the initial attempt and must be positive. This works inside another connection's
+    /// transaction closure too, since this transaction commits independently of it.
     /// Each failed attempt rolls back and discards callbacks before another attempt begins.
     ///
     /// ```no_run

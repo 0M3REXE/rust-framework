@@ -34,7 +34,7 @@ pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hid
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
-use crate::container::Services;
+use crate::container::{Product, Services};
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
@@ -72,6 +72,8 @@ tokio::task_local! {
 #[derive(Clone)]
 pub struct Context {
     state: Arc<State>,
+    /// What the factory waiting for this work builds, if any.
+    building: Option<Product>,
     /// The database transaction the task is in, if any.
     #[cfg(feature = "database")]
     transaction: Option<Arc<crate::db::callbacks::Frame>>,
@@ -96,8 +98,6 @@ struct State {
     /// without copying.
     values: Mutex<Arc<Values>>,
     request: Option<RequestState>,
-    /// Whether a service's factory runs in this context.
-    building: bool,
 }
 
 /// What every context of an application shares.
@@ -156,15 +156,6 @@ impl RequestState {
 impl Context {
     /// A fresh context in the application: a request's, or with no request.
     pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
-        Self::fresh(app, request, false)
-    }
-
-    /// A fresh context for a service's factory.
-    pub(crate) fn building(app: Arc<Shared>) -> Self {
-        Self::fresh(app, None, true)
-    }
-
-    fn fresh(app: Arc<Shared>, request: Option<RequestState>, building: bool) -> Self {
         Self {
             state: Arc::new(State {
                 app,
@@ -177,8 +168,8 @@ impl Context {
                 view_data: Mutex::default(),
                 values: Mutex::default(),
                 request,
-                building,
             }),
+            building: None,
             #[cfg(feature = "database")]
             transaction: None,
             #[cfg(feature = "database")]
@@ -186,9 +177,23 @@ impl Context {
         }
     }
 
-    /// Whether a service's factory runs in this context.
-    pub(crate) fn is_building(&self) -> bool {
-        self.state.building
+    /// A fresh context for a factory, such as a service's.
+    pub(crate) fn building(app: Arc<Shared>, product: Product) -> Self {
+        Self {
+            building: Some(product),
+            ..Self::new(app, None)
+        }
+    }
+
+    /// What the factory waiting for this work builds, if any.
+    pub(crate) fn being_built(&self) -> Option<&Product> {
+        self.building.as_ref()
+    }
+
+    /// This context, for work no factory waits for, such as background work.
+    pub(crate) fn without_factory(mut self) -> Self {
+        self.building = None;
+        self
     }
 
     /// The context of the work this task is doing, if any.

@@ -128,7 +128,7 @@ impl Task {
     /// });
     /// ```
     pub fn without_overlapping_for(&mut self, duration: impl Into<ZonedArithmetic>) -> &mut Self {
-        self.overlap_expiration = Some(crate::cache::exact_duration(duration));
+        self.overlap_expiration = Some(crate::clock::exact_duration(duration));
         self
     }
 
@@ -454,6 +454,7 @@ impl Task {
             self.run_action(app, captured).await
         })
         .await;
+
         let mut result = TaskResult {
             task: self.info(),
             exit_code: None,
@@ -481,6 +482,7 @@ impl Task {
                 Context::expect("scheduled task failure").report(error);
             }
         }
+
         let succeeded = result.succeeded();
         let completion = Event(Arc::new(result.clone()));
         for (success, hook) in &self.after {
@@ -491,6 +493,7 @@ impl Task {
                 Context::expect("scheduled hook failure").report(error);
             }
         }
+
         result
     }
 
@@ -541,6 +544,7 @@ impl Task {
                 command
             }
         };
+
         command
             .current_dir(&app.config().app.base_path)
             .stdin(Stdio::null())
@@ -554,6 +558,7 @@ impl Task {
         } else {
             command.stdout(Stdio::null()).stderr(Stdio::null());
         }
+
         Ok(command.status().await?.code())
     }
 }
