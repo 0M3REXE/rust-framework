@@ -661,6 +661,7 @@ impl ApplicationBuilder {
             shutdown: Shutdown::new(),
             clock: Clock::default(),
             process_fakes: Arc::default(),
+            http_client_fakes: Arc::default(),
         });
         if let Some(drivers) = cache_drivers {
             let manager = CacheManager::new(&shared.config.cache, drivers, shared.services.resolver());

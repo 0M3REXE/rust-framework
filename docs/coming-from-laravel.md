@@ -379,6 +379,11 @@ See [HTTP Tests](testing.md).
 | `$this->withSession([...])`, `assertSessionHas`, `assertSessionMissing` | `.with_session(json!({ .. }))`, `assert_session_has(key, value)`, `assert_session_missing` |
 | `$this->followingRedirects()->post(...)` | `app.post(..).follow_redirects().await` |
 | `assertCookie`, `assertCookieExpired` | `assert_cookie(name, value)`, `assert_cookie_expired(name)` |
+| `Http::withToken($token)->get($url)` | `client::get(url).with_token(token).await?`, from `laravel::http::client` |
+| `Http::post($url, [...])`, `Http::asForm()->post(...)` | `client::post(url).json(..)`, `.form(..)` |
+| `Http::macro('github', fn () => Http::baseUrl(...))` | A function or service holding `client::base_url(..)`, started with `.get(..)` |
+| `$response->throw()->json()` | `response.ensure_successful()?.json::<T>()?` |
+| `Http::fake([...])`, `Http::assertSent(...)` | `client::fake().with(..)`, `http.assert_sent(..)` |
 | `dd($value)` | `dbg!(value)` |
 
 <a name="behavior-that-differs"></a>
@@ -460,6 +465,31 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | `Cache::memo()` forgets a value written through the memoized repository, but not one written through `Cache::put` | Any write to the store forgets the memoized value, so a request always reads its own writes |
 | A `failover` store whose stores aren't defined fails on first use | Unknown stores, and failover stores that lead back to themselves, stop the application from starting |
 | Tags, `funnel`, `withoutOverlapping`, and file, Redis, Memcached and DynamoDB stores | Not yet implemented |
+
+<a name="differs-http-client"></a>
+### HTTP Client
+
+The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retries and fakes, as a builder you await:
+
+| PHP Laravel | Laravel Omega |
+| --- | --- |
+| Options come before the verb: `Http::withToken($t)->post($url, $data)` | The verb comes first, like test requests: `client::post(url).with_token(t).json(data).await?`; a request without a URL is a template for others |
+| `post`, `put` and `patch` take the data, sent as JSON unless `asForm` | Bodies are explicit: `json`, `form` or `body`; query parameters use `query` |
+| `timeout(3)` and `retry(3, 100)` take seconds and milliseconds, and `retry([100, 200])` lists the waits | `timeout(3.seconds())` and `retry(3, 100.milliseconds())` take spans or a `Duration`, and `Backoff::exponential(..)` grows the waits |
+| `throw()` fails on `4xx` and `5xx` responses | `ensure_successful()`, named like processes' and failing on any status outside `2xx` |
+| `ConnectionException` and `RequestException` | One `Error` enum: `Connection`, `Status` (holding the response), `Decode` and `Invalid` |
+| `RequestException` messages show the start of the body, 120 characters by default | The same, with the URL, without its query string; the length is fixed |
+| Each response check has a method: `notFound()`, `tooManyRequests()` | Compare the status: `response.status() == 404`; `successful`, `failed`, `client_error`, `server_error` and `redirect` remain |
+| `$response['name']` | `response.json::<Value>()?["name"]`, or decode into your own type |
+| Faked requests sleep between retries, unless `Sleep` is faked | Faked requests never wait between retries |
+| Once faked, unmatched URLs reach the network unless `preventStrayRequests` is called | Unmatched URLs get an empty `200`, as unmatched faked processes get empty results. `prevent_stray_requests()` fails them, and `allow_stray_requests` lets chosen URLs reach the network |
+| `Http::fake()` lasts until the test ends | A fake lasts while its handle is alive, and belongs to one application |
+| `Http::response(...)`, `Http::sequence()`, `Http::failedConnection()` | `client::response()`, `client::sequence()`, `client::failed_connection()`; a fake may also be a status number, a string, a JSON value or a closure |
+| `Http::pool`, `Http::batch` | `task::try_join!`, or a stream's `buffered(n)` |
+| `RequestSending`, `ResponseReceived` and `ConnectionFailed` events | A `debug` log line and tracing span for each request, and the client's `before_sending` and `after_response` hooks |
+| `withUrlParameters([...])` with RFC 6570 templates | `url_parameters(..)` with `{name}`, encoded as one path segment, and `{+name}`, inserted as it is. Other template forms aren't supported, and a missing value or a `..` segment is an error |
+| A Guzzle `stream` option and `toPsrResponse()->getBody()` to read a body as it arrives | `.stream()` returns a `StreamedResponse` with `chunks()` and parsed server-sent `events()`. Its timeout limits each wait, not the whole stream |
+| Guzzle options and middleware, `attach`, `connectTimeout` per request, `withoutRedirecting`, `withoutVerifying`, cookies, `sink` and digest authentication | Not yet implemented; `connect_timeout` is set on the client |
 
 <a name="differs-routing"></a>
 ### Routing and URLs
