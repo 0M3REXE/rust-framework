@@ -80,12 +80,11 @@ impl Middleware for StartSession {
         let shared = request.shared_config();
         let config = &shared.session;
         let resolved;
-        let backend = match &self.store {
-            Some(backend) => backend,
-            None => {
-                resolved = crate::resolve::<Backend>().await?;
-                &resolved
-            }
+        let backend = if let Some(backend) = &self.store {
+            backend
+        } else {
+            resolved = crate::resolve::<Backend>().await?;
+            &resolved
         };
         let encrypter = config.encrypt.then(|| request.encrypter().cloned()).transpose()?;
 
@@ -148,11 +147,10 @@ impl Middleware for StartSession {
 
         let value = backend.save(saved, config, encrypter.as_ref(), &identity).await?;
         let cookie = session_cookie(&shared, &config.cookie, value).build();
-        match crate::cookie::to_header(&cookie) {
-            Some(value) => {
-                response.headers_mut().append(header::SET_COOKIE, value);
-            }
-            None => tracing::error!(cookie = cookie.name(), "the session cookie isn't a valid header"),
+        if let Some(value) = crate::cookie::to_header(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        } else {
+            tracing::error!(cookie = cookie.name(), "the session cookie isn't a valid header")
         }
 
         Ok(response)

@@ -157,10 +157,10 @@ impl Group {
                     return Err(Error::msg(500, "Database max_connections must be greater than zero"));
                 }
 
-                let mut hosts: Vec<Option<&str>> = endpoint
-                    .filter(|endpoint| !endpoint.hosts.is_empty())
-                    .map(|endpoint| endpoint.hosts.iter().map(|host| Some(host.as_str())).collect())
-                    .unwrap_or_else(|| vec![None]);
+                let mut hosts: Vec<Option<&str>> = endpoint.filter(|endpoint| !endpoint.hosts.is_empty()).map_or_else(
+                    || vec![None],
+                    |endpoint| endpoint.hosts.iter().map(|host| Some(host.as_str())).collect(),
+                );
                 for last in (1..hosts.len()).rev() {
                     hosts.swap(last, random_index(last + 1)?);
                 }

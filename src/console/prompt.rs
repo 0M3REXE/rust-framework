@@ -71,7 +71,7 @@ impl<F: Fn(&str) -> Vec<String> + Send + Sync + 'static> Suggest for F {
 
 mod menu;
 
-pub(crate) use menu::ChoiceAnswer;
+pub use menu::ChoiceAnswer;
 pub use menu::{Choice, ChoicePrompt, MultiselectPrompt};
 
 type Validator<T> = Arc<dyn Fn(&T) -> Result<(), String> + Send + Sync>;
@@ -113,7 +113,7 @@ impl<T> fmt::Debug for Prompt<'_, T> {
     }
 }
 
-pub(crate) enum Answer {
+pub enum Answer {
     Text(String),
     Secret(String),
     Confirmation(bool),
@@ -134,7 +134,7 @@ impl fmt::Debug for Answer {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ExpectedKind {
+pub enum ExpectedKind {
     Text,
     Password,
     Confirmation,
@@ -142,7 +142,7 @@ pub(crate) enum ExpectedKind {
     Multiselect,
 }
 
-pub(crate) struct ExpectedPrompt {
+pub struct ExpectedPrompt {
     pub question: String,
     pub kind: ExpectedKind,
     pub answer: Answer,
@@ -187,7 +187,7 @@ impl<'a, T: 'static> Prompt<'a, T> {
     /// # Ok(()) }
     /// ```
     #[must_use = "use the returned builder"]
-    pub fn required(mut self, required: bool) -> Self {
+    pub const fn required(mut self, required: bool) -> Self {
         self.options.required = required;
         self
     }
@@ -239,7 +239,7 @@ impl Prompt<'_, String> {
     /// # Ok(()) }
     /// ```
     #[must_use = "use the returned builder"]
-    pub fn multiline(mut self) -> Self {
+    pub const fn multiline(mut self) -> Self {
         self.options.multiline = true;
         self
     }
@@ -275,7 +275,7 @@ impl Prompt<'_, bool> {
 
     /// Use this answer on Enter, or when interaction is disabled.
     #[must_use = "use the returned builder"]
-    pub fn default(mut self, value: bool) -> Self {
+    pub const fn default(mut self, value: bool) -> Self {
         self.default = Some(value);
         self
     }
@@ -324,13 +324,12 @@ impl<T> Options<T> {
             None
         };
 
-        match error {
-            Some(message) => Err(PromptError::InvalidConfiguration(
+        error.map_or(Ok(()), |message| {
+            Err(PromptError::InvalidConfiguration(
                 question.to_owned(),
                 message.to_owned(),
-            )),
-            None => Ok(()),
-        }
+            ))
+        })
     }
 
     fn validate(&self, question: &str, input: &dyn Input<T>, value: &T) -> Result<(), PromptError> {

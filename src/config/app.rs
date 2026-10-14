@@ -146,6 +146,7 @@ pub enum Environment {
 
 impl Environment {
     /// The environment's name, as `APP_ENV` spells it.
+    #[must_use]
     pub fn as_str(&self) -> &str {
         match self {
             Self::Local => "local",
@@ -157,11 +158,13 @@ impl Environment {
     }
 
     /// Whether this is the local environment.
+    #[must_use]
     pub fn is_local(&self) -> bool {
         *self == Self::Local
     }
 
     /// Whether this is production.
+    #[must_use]
     pub fn is_production(&self) -> bool {
         *self == Self::Production
     }

@@ -25,10 +25,7 @@ pub(super) fn simple(status: StatusCode, message: &str) -> String {
 /// The page shown with `APP_DEBUG` on: the error, its causes and the request.
 pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> String {
     let config = crate::config();
-    let location = error
-        .location()
-        .map(|location| location.to_string())
-        .unwrap_or_default();
+    let location = error.location().map(ToString::to_string).unwrap_or_default();
     let mut diagnostics = String::new();
 
     if let Some((path, line)) = application_frame(error, &config.app.base_path) {
@@ -127,7 +124,7 @@ fn application_frame(error: &Error, base_path: &Path) -> Option<(PathBuf, u32)> 
     let mut trace = error.trace.as_deref()?.clone();
     trace.resolve();
 
-    for symbol in trace.frames().iter().flat_map(|frame| frame.symbols()) {
+    for symbol in trace.frames().iter().flat_map(backtrace::BacktraceFrame::symbols) {
         let (Some(file), Some(line)) = (symbol.filename(), symbol.lineno()) else {
             continue;
         };
@@ -157,10 +154,7 @@ fn read(path: &Path) -> Option<String> {
 }
 
 fn source_panel(title: &str, source: Option<&str>, display_path: &str, line: Option<usize>, language: &str) -> String {
-    let location = match line {
-        Some(line) => format!("{display_path}:{line}"),
-        None => display_path.to_owned(),
-    };
+    let location = line.map_or_else(|| display_path.to_owned(), |line| format!("{display_path}:{line}"));
     let mut panel = format!(
         r#"<div class="flex flex-col gap-3"><h2 class="text-lg font-semibold">{}</h2><details open class="source-panel rounded-lg border border-neutral-200 dark:border-white/10 overflow-hidden shadow-xs"><summary class="flex items-center gap-3 bg-white dark:bg-white/3 font-mono text-xs"><span class="source-dot bg-rose-500" aria-hidden="true"></span><span>{}</span></summary>"#,
         escape(title),

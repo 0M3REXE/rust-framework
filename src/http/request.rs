@@ -31,7 +31,7 @@ use crate::url::InvalidSignature;
 static DEFAULT_CONFIG: LazyLock<Arc<Config>> = LazyLock::new(Arc::default);
 
 /// The configuration of the application handling a request.
-pub(crate) fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
+pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
     extensions.get::<Arc<Config>>().unwrap_or(&DEFAULT_CONFIG)
 }
 
@@ -79,7 +79,7 @@ enum Loaded {
 }
 
 impl Loaded {
-    fn length(&self) -> usize {
+    const fn length(&self) -> usize {
         match self {
             Self::Bytes(bytes) => bytes.len(),
             Self::Multipart { length } => *length,
@@ -100,15 +100,14 @@ impl Request {
     pub fn from_http(request: http::Request<Body>) -> Self {
         let (mut parts, body) = request.into_parts();
 
-        let (input, loaded, files) = match parts.extensions.remove::<LoadedInput>() {
-            Some(loaded) => (loaded.input, Some(loaded.body), loaded.files),
-            None => {
-                let mut input = parts.uri.query().map(input::parse_form).unwrap_or_default();
-                if let Some(transforms) = Transforms::of(&parts.extensions) {
-                    transforms.apply(&mut input);
-                }
-                (input, None, Files::default())
+        let (input, loaded, files) = if let Some(loaded) = parts.extensions.remove::<LoadedInput>() {
+            (loaded.input, Some(loaded.body), loaded.files)
+        } else {
+            let mut input = parts.uri.query().map(input::parse_form).unwrap_or_default();
+            if let Some(transforms) = Transforms::of(&parts.extensions) {
+                transforms.apply(&mut input);
             }
+            (input, None, Files::default())
         };
 
         Self {
@@ -142,7 +141,7 @@ impl Request {
     }
 
     /// Whether the body has been read into input.
-    pub(crate) fn is_loaded(&self) -> bool {
+    pub(crate) const fn is_loaded(&self) -> bool {
         self.loaded.is_some()
     }
 
@@ -192,7 +191,7 @@ impl Request {
 
         let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
             let too_large = std::iter::successors(Some(&error as &(dyn StdError + 'static)), |&error| error.source())
-                .any(|error| error.is::<LengthLimitError>());
+                .any(<dyn StdError>::is::<LengthLimitError>);
 
             if too_large {
                 Error::msg(StatusCode::PAYLOAD_TOO_LARGE, error.to_string())
@@ -309,12 +308,12 @@ impl Request {
     }
 
     /// The request method.
-    pub fn method(&self) -> &Method {
+    pub const fn method(&self) -> &Method {
         &self.parts.method
     }
 
     /// The request method, to change before routing, as method spoofing does.
-    pub(crate) fn method_mut(&mut self) -> &mut Method {
+    pub(crate) const fn method_mut(&mut self) -> &mut Method {
         &mut self.parts.method
     }
 
@@ -425,12 +424,12 @@ impl Request {
     }
 
     /// All request headers.
-    pub fn headers(&self) -> &HeaderMap {
+    pub const fn headers(&self) -> &HeaderMap {
         &self.parts.headers
     }
 
     /// All request headers, to change them for the rest of the request.
-    pub fn headers_mut(&mut self) -> &mut HeaderMap {
+    pub const fn headers_mut(&mut self) -> &mut HeaderMap {
         &mut self.parts.headers
     }
 
@@ -473,7 +472,7 @@ impl Request {
         Ok(encrypter.get()?)
     }
 
-    /// Whether this is an XMLHttpRequest (`X-Requested-With`).
+    /// Whether this is an `XMLHttpRequest` (`X-Requested-With`).
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
     }
@@ -566,7 +565,7 @@ impl Request {
 
     /// Whether a JSON response is expected: the request is for a route in
     /// the `api` group, the client asked for JSON, or it made an
-    /// XMLHttpRequest preferring no type in particular, such as with
+    /// `XMLHttpRequest` preferring no type in particular, such as with
     /// `Accept: */*`.
     pub fn expects_json(&self) -> bool {
         // API routes return JSON errors even without an Accept header...
@@ -679,7 +678,7 @@ impl Request {
     }
 
     /// The request extensions.
-    pub fn extensions_mut(&mut self) -> &mut http::Extensions {
+    pub const fn extensions_mut(&mut self) -> &mut http::Extensions {
         &mut self.parts.extensions
     }
 
@@ -707,7 +706,7 @@ impl Request {
     /// Like input, it's read right away in a handler, and in a middleware
     /// once it calls [`Request::load_input`]; it's `None` until then. A
     /// multipart body's files go to disk rather than memory, so it has none.
-    pub fn content(&self) -> Option<&Bytes> {
+    pub const fn content(&self) -> Option<&Bytes> {
         match &self.loaded {
             Some(Loaded::Bytes(bytes)) => Some(bytes),
             Some(Loaded::Multipart { .. }) | None => None,
@@ -779,7 +778,7 @@ impl Request {
     }
 
     /// All input: query string parameters, merged with the body's.
-    pub fn all(&self) -> &Map<String, Value> {
+    pub const fn all(&self) -> &Map<String, Value> {
         &self.input
     }
 
@@ -1033,8 +1032,7 @@ fn matches_type(accept: &str, kind: &str) -> bool {
     let (accept_type, accept_subtype) = accept.split_once('/').unwrap_or((accept, ""));
     let (kind_type, kind_subtype) = kind.split_once('/').unwrap_or((kind, ""));
 
-    (accept_subtype == "*" && accept_type == kind_type)
-        || (accept_type == kind_type && kind_subtype.ends_with(&format!("+{accept_subtype}")))
+    accept_type == kind_type && (accept_subtype == "*" || kind_subtype.ends_with(&format!("+{accept_subtype}")))
 }
 
 /// A value as input: a JSON object, or nothing.
@@ -1059,7 +1057,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in
 /// [`TrustHosts`](crate::http::middleware::TrustHosts) while every URL built
 /// from it pointed at `evil.com`.
-pub(crate) fn root(headers: &HeaderMap, uri: &Uri) -> String {
+pub fn root(headers: &HeaderMap, uri: &Uri) -> String {
     let forwarded = |name: &str| {
         headers
             .get(name)
@@ -1084,7 +1082,7 @@ pub(crate) fn root(headers: &HeaderMap, uri: &Uri) -> String {
         })
         .or_else(|| {
             uri.authority()
-                .map(|authority| authority.as_str())
+                .map(http::uri::Authority::as_str)
                 .filter(|host| is_valid_host(host))
         })
         .unwrap_or("localhost");
@@ -1105,10 +1103,9 @@ fn is_valid_host(value: &str) -> bool {
             }
             None => return false,
         },
-        None => match value.rfind(':') {
-            Some(colon) => (Some(&value[..colon]), &value[colon..]),
-            None => (Some(value), ""),
-        },
+        None => value
+            .rfind(':')
+            .map_or((Some(value), ""), |colon| (Some(&value[..colon]), &value[colon..])),
     };
 
     let host_is_valid = host.is_none_or(|host| {

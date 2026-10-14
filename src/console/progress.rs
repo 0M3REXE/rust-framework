@@ -66,7 +66,7 @@ impl Console {
         let captured = self.is_captured();
         async move {
             if captured {
-                std::future::pending().await
+                std::future::pending::<()>().await;
             } else {
                 crate::foundation::shutdown_signal().await;
             }
@@ -211,10 +211,7 @@ impl Console {
 impl<'a> Progress<'a> {
     fn new(console: &'a mut Console, length: Option<u64>, message: String) -> io::Result<Self> {
         let display = if !console.is_quiet() && console.is_interactive() && color_allowed() {
-            let display = match length {
-                Some(total) => cliclack::progress_bar(total),
-                None => cliclack::spinner(),
-            };
+            let display = length.map_or_else(cliclack::spinner, cliclack::progress_bar);
             display.start(&message);
             Some(display)
         } else {
@@ -260,11 +257,13 @@ impl<'a> Progress<'a> {
     }
 
     /// The current completed count, or zero for a spinner.
+    #[must_use]
     pub fn position(&self) -> u64 {
         self.updates.position()
     }
 
     /// The total count, or `None` for a spinner.
+    #[must_use]
     pub fn length(&self) -> Option<u64> {
         self.updates.length()
     }
@@ -436,10 +435,7 @@ impl<'a> ProgressGroup<'a> {
 
     fn add(&self, length: Option<u64>, message: String) -> io::Result<Progress<'_>> {
         let display = if let Some(group) = &self.display {
-            let bar = match length {
-                Some(total) => cliclack::progress_bar(total),
-                None => cliclack::spinner(),
-            };
+            let bar = length.map_or_else(cliclack::spinner, cliclack::progress_bar);
             let bar = group.add(bar);
             bar.start(&message);
             Some(bar)

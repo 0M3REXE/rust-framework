@@ -243,6 +243,7 @@ pub struct TestCommandResult {
 impl TestCommandResult {
     /// Questions requested by the command, in invocation order.
     /// Includes prompts answered by defaults or rejected as noninteractive.
+    #[must_use]
     pub fn questions(&self) -> &[String] {
         &self.questions
     }
@@ -262,16 +263,19 @@ impl TestCommandResult {
     }
 
     /// The command's numeric exit status.
-    pub fn exit_code(&self) -> u8 {
+    #[must_use]
+    pub const fn exit_code(&self) -> u8 {
         self.exit_code
     }
 
     /// The command's stdout, without terminal styling.
+    #[must_use]
     pub fn output(&self) -> &str {
         &self.output
     }
 
     /// The command's stderr, without terminal styling.
+    #[must_use]
     pub fn error_output(&self) -> &str {
         &self.error_output
     }

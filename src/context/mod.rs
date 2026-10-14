@@ -302,6 +302,7 @@ impl Context {
     }
 
     /// Whether this is a request's context.
+    #[must_use]
     pub fn is_request(&self) -> bool {
         self.state.request.is_some()
     }

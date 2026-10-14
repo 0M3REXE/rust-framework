@@ -124,12 +124,14 @@ impl AnyConnection {
     }
 
     /// The logical connection name, without opening the database.
+    #[must_use]
     pub fn name(&self) -> &str {
         dispatch!(self, AnyConnection, connection => connection.name())
     }
 
     /// The selected dialect, without opening the database.
-    pub fn driver(&self) -> Driver {
+    #[must_use]
+    pub const fn driver(&self) -> Driver {
         match self {
             #[cfg(feature = "database-postgres")]
             Self::Postgres(_) => Driver::Postgres,
@@ -141,11 +143,13 @@ impl AnyConnection {
     }
 
     /// The native driver's name, without opening the database.
-    pub fn driver_name(&self) -> &'static str {
+    #[must_use]
+    pub const fn driver_name(&self) -> &'static str {
         dispatch!(self, AnyConnection, connection => connection.driver_name())
     }
 
     /// This handle's immutable connection definition. Credentials must not be logged.
+    #[must_use]
     pub fn configuration(&self) -> &ConnectionConfig {
         dispatch!(self, AnyConnection, connection => connection.configuration())
     }
@@ -219,6 +223,7 @@ impl AnyConnection {
     }
 
     /// Whether this logical connection is marked modified in the current scope.
+    #[must_use]
     pub fn has_modified_records(&self) -> bool {
         dispatch!(self, AnyConnection, connection => connection.has_modified_records())
     }

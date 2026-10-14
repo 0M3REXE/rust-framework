@@ -151,7 +151,7 @@ impl CacheManager {
 
         // Keep the first store created, should two callers create it at once...
         let mut stores = self.stores.lock().unwrap_or_else(PoisonError::into_inner);
-        let slot = stores.entry(name.to_owned()).or_insert_with(|| Slot::Defined(config));
+        let slot = stores.entry(name.to_owned()).or_insert(Slot::Defined(config));
         if let Slot::Defined(_) = slot {
             *slot = Slot::created(created);
         }
@@ -159,7 +159,10 @@ impl CacheManager {
             unreachable!("the store was just created");
         };
 
-        Ok((*id, Arc::clone(store)))
+        let resolved = (*id, Arc::clone(store));
+        drop(stores);
+
+        Ok(resolved)
     }
 
     /// The default store, named by `config.cache.default`.
@@ -305,6 +308,7 @@ impl fmt::Debug for CacheManager {
 /// # Panics
 ///
 /// Panics outside an application context.
+#[must_use]
 #[track_caller]
 pub fn manager() -> Inject<CacheManager> {
     crate::container::built("laravel::cache::manager()")

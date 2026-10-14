@@ -233,13 +233,13 @@ impl JsonStream {
 
 impl IntoResponse for JsonStream {
     fn into_response(self) -> Response {
-        let (open, close) = match &self.key {
-            Some(key) => {
+        let (open, close) = self.key.as_ref().map_or_else(
+            || ("[".to_owned(), "]"),
+            |key| {
                 let key = serde_json::to_string(key).unwrap_or_else(|_| "\"data\"".to_owned());
                 (format!("{{{key}:["), "]}")
-            }
-            None => ("[".to_owned(), "]"),
-        };
+            },
+        );
 
         let chunks = stream::once(async move { Ok(Bytes::from(open)) })
             .chain(self.items)

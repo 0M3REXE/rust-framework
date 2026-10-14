@@ -8,10 +8,11 @@ use jiff::{Timestamp, Zoned};
 
 use crate::context::Context;
 
-/// The current time in UTC:
-/// the system's time, unless a test has
-/// [traveled](crate::Application::travel) to another. Laravel Omega reads the
-/// time through it, for signed URLs and sessions, and your code should too,
+/// The current time in UTC
+///
+/// The system's time, unless a test has [traveled](crate::Application::travel) to another.
+///
+/// Laravel Omega reads the time through it, for signed URLs and sessions, and your code should too,
 /// so tests can move it rather than wait.
 ///
 /// It's a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),
@@ -32,6 +33,7 @@ use crate::context::Context;
 /// Panics outside of the application, such as in a task spawned without its
 /// [`Context`], whose time a test can't move.
 #[track_caller]
+#[must_use]
 pub fn now() -> Zoned {
     utc(Context::expect("laravel::now()").clock().now())
 }
@@ -39,12 +41,12 @@ pub fn now() -> Zoned {
 /// The application's time as an instant, for the framework's own expiry
 /// checks, which need no timezone. Stores, sessions and configuration may be
 /// used outside of the application, where it's the system's time.
-pub(crate) fn system_now() -> SystemTime {
+pub fn system_now() -> SystemTime {
     Context::current().map_or_else(SystemTime::now, |context| context.clock().now())
 }
 
 /// [`system_now`] in UTC, for the framework's calendar arithmetic.
-pub(crate) fn system_now_in_utc() -> Zoned {
+pub fn system_now_in_utc() -> Zoned {
     utc(system_now())
 }
 
@@ -56,7 +58,7 @@ fn utc(time: SystemTime) -> Zoned {
 
 /// An application's clock: the system's, or a time a test stopped it at.
 #[derive(Debug, Default)]
-pub(crate) struct Clock {
+pub struct Clock {
     /// Nanoseconds since the Unix epoch, or `0` for the system's time. An
     /// atomic, rather than a lock, since every request reads it.
     stopped_at: AtomicU64,

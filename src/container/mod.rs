@@ -128,7 +128,7 @@ impl Registrar {
 
     /// Attribute what's registered next to a provider, or to the
     /// application with `None`, for error messages.
-    pub(crate) fn provider(&mut self, provider: Option<&'static str>) {
+    pub(crate) const fn provider(&mut self, provider: Option<&'static str>) {
         self.provider = provider;
     }
 
@@ -144,17 +144,18 @@ impl Registrar {
     }
 
     /// The application's configuration, after every config file has run.
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
 
     /// Register event listeners before automatic application discovery and application callbacks.
-    pub fn events(&mut self) -> &mut Dispatcher {
+    pub const fn events(&mut self) -> &mut Dispatcher {
         &mut self.events
     }
 
     /// Register named session factories; only the selected factory runs, when a request first uses the session.
-    pub fn sessions(&mut self) -> &mut Drivers {
+    pub const fn sessions(&mut self) -> &mut Drivers {
         &mut self.sessions
     }
 
@@ -169,32 +170,32 @@ impl Registrar {
     ///     }
     /// }
     /// ```
-    pub fn cache(&mut self) -> &mut crate::cache::Drivers {
+    pub const fn cache(&mut self) -> &mut crate::cache::Drivers {
         &mut self.cache
     }
 
     /// Register routes and package assets before application routing callbacks.
-    pub fn routing(&mut self) -> &mut Routing {
+    pub const fn routing(&mut self) -> &mut Routing {
         &mut self.routing
     }
 
     /// Configure middleware before application middleware callbacks.
-    pub fn middleware(&mut self) -> &mut MiddlewareConfig {
+    pub const fn middleware(&mut self) -> &mut MiddlewareConfig {
         &mut self.middleware
     }
 
     /// Register view engines, namespaces and shared data before application view callbacks.
-    pub fn views(&mut self) -> &mut ViewConfig {
+    pub const fn views(&mut self) -> &mut ViewConfig {
         &mut self.views
     }
 
     /// Register tracing layers before application logging callbacks.
-    pub fn logging(&mut self) -> &mut LogLayers {
+    pub const fn logging(&mut self) -> &mut LogLayers {
         &mut self.logging
     }
 
     /// Register error reporting and rendering before application exception callbacks.
-    pub fn exceptions(&mut self) -> &mut Exceptions {
+    pub const fn exceptions(&mut self) -> &mut Exceptions {
         &mut self.exceptions
     }
 
@@ -215,7 +216,7 @@ impl Registrar {
     ///     }
     /// }
     /// ```
-    pub fn commands(&mut self) -> &mut Commands {
+    pub const fn commands(&mut self) -> &mut Commands {
         &mut self.commands
     }
 
@@ -230,7 +231,7 @@ impl Registrar {
     ///     }
     /// }
     /// ```
-    pub fn schedule(&mut self) -> &mut Schedule {
+    pub const fn schedule(&mut self) -> &mut Schedule {
         &mut self.schedule
     }
 
@@ -622,6 +623,7 @@ pub struct Resolver {
 
 impl Resolver {
     /// The application's configuration, after every config file has run.
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.config
     }
@@ -728,11 +730,12 @@ pub struct Container {
 }
 
 impl Container {
-    pub(crate) fn new(services: Services) -> Self {
+    pub(crate) const fn new(services: Services) -> Self {
         Self { services }
     }
 
     /// The application's configuration.
+    #[must_use]
     pub fn config(&self) -> &Config {
         &self.services.0.config
     }
@@ -819,7 +822,7 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
 pub struct Inject<T: ?Sized>(Arc<T>);
 
 impl<T: ?Sized> Inject<T> {
-    pub(crate) fn new(service: Arc<T>) -> Self {
+    pub(crate) const fn new(service: Arc<T>) -> Self {
         Self(service)
     }
 }
