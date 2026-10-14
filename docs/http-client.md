@@ -4,6 +4,7 @@
 - [Making Requests](#making-requests)
     - [Responses](#responses)
     - [Request Data](#request-data)
+    - [Attaching Files](#attaching-files)
     - [Headers](#headers)
     - [Authentication](#authentication)
     - [Base URLs and Reusable Requests](#base-urls-and-reusable-requests)
@@ -136,6 +137,54 @@ client::post("https://example.com/users")
 
 client::put("https://example.com/photo").body(photo, "image/jpeg").await?;
 ```
+
+A large file doesn't need to fit in memory. `body_file` streams it from disk as the request is sent, with its length, as storage services such as S3 expect. A relative path is in your application's base path:
+
+```rust
+client::put(upload_url).body_file("storage/app/backup.zip", "application/zip").await?;
+```
+
+<a name="attaching-files"></a>
+### Attaching Files
+
+To upload files as a multipart form, give `attach` the form field's name and an `Attachment`. Any `form` fields are sent alongside the files:
+
+```rust
+use laravel::http::client::{self, Attachment};
+
+client::post("https://example.com/photos")
+    .attach("photo", Attachment::from_data(png, "taylor.png"))
+    .form([("caption", "At Laracon")])
+    .await?;
+```
+
+An attachment is made from contents you have in memory, or from a file on disk:
+
+```rust
+// Contents you have in memory, with the file name to send...
+Attachment::from_data(png, "taylor.png")
+
+// A file on disk, streamed as the request is sent, rather than read into memory first...
+Attachment::from_path("storage/app/reports/q3.pdf")
+```
+
+To forward a file your application just received, attach it as it is. It's streamed from where it was uploaded to, with its original name:
+
+```rust
+let photo = request.file("photo").or_abort(422)?;
+
+client::post(storage_url).attach("photo", photo).await?;
+```
+
+A file on disk is sent with its own name, and a relative path is in your application's base path. Each file's content type is guessed from its name, such as `image/png` for `taylor.png`. A received file's content type comes from its bytes, when they're a format that's recognized. To send something else, use `named` and `with_mime`, converting a received file with `Attachment::from(photo)` first:
+
+```rust
+Attachment::from_path("storage/app/exports/1234.tmp").named("export.csv")
+
+Attachment::from_data(bytes, "blob").with_mime("image/webp")
+```
+
+Call `attach` again for more files, using the same field name to send several under it. Files are read again for each [retry](#retries), and a file that can't be read fails the request with an `Error::Invalid` naming it. Files can't be attached alongside a `json` or raw `body`, so give other fields to `form`.
 
 <a name="headers"></a>
 ### Headers
@@ -593,7 +642,15 @@ http.assert_sent_count(5);
 http.assert_nothing_sent();
 ```
 
-A request's `url` is the full URL, with its base URL and query string. `data` returns a JSON or form body as a `serde_json::Value`, or `Null` when there's no body. To decode the body as your own type, use `json::<T>()`, and for its raw bytes, use `body`.
+A request's `url` is the full URL, with its base URL and query string. `data` returns a JSON or form body, including a multipart form's text fields, as a `serde_json::Value`, or `Null` when there's no body. To decode the body as your own type, use `json::<T>()`, and for its raw bytes, use `body`.
+
+To check attached files, use `has_file` with the field and file name, or `files()`, which gives each file's `name`, `file_name`, `content_type` and `contents`. Files attached from disk are read, so their contents are there too:
+
+```rust
+http.assert_sent(|request| {
+    request.has_file("photo", "taylor.png") && request.files()[0].contents() == png.as_slice()
+});
+```
 
 For anything else, `sent()` returns every request that was sent. `recorded()` returns the requests that got a response, paired with their responses:
 
