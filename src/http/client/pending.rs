@@ -13,9 +13,12 @@ use http::{HeaderMap, Method};
 use jiff::ZonedArithmetic;
 use serde::Serialize;
 use serde_json::Value;
+use url::Url;
 
 use super::body::{FilePart, Payload, encode};
 use super::retry::{Backoff, Retry, RetryWhen};
+use super::service::ConfigureTransport;
+use super::template;
 use super::{Attachment, Client, Error, Response, StreamedResponse};
 use crate::clock::exact_duration;
 
@@ -29,6 +32,8 @@ use crate::clock::exact_duration;
 #[derive(Clone)]
 #[must_use = "a pending request does nothing unless it's awaited"]
 pub struct PendingRequest {
+    pub(super) client: Option<Arc<Client>>,
+    pub(super) configure_transport: Vec<ConfigureTransport>,
     pub(super) method: Method,
     pub(super) base_url: Option<String>,
     pub(super) url: Option<String>,
@@ -51,6 +56,8 @@ impl PendingRequest {
     /// A `GET` request without a URL, to configure as a template.
     pub fn new() -> Self {
         Self {
+            client: None,
+            configure_transport: Vec::new(),
             method: Method::GET,
             base_url: None,
             url: None,
@@ -64,6 +71,95 @@ impl PendingRequest {
             retry_when: None,
             ensure_successful: false,
             invalid: None,
+        }
+    }
+
+    /// The request's method, for inspecting it in a [`Client::before_sending`] hook.
+    pub fn method(&self) -> &Method {
+        &self.method
+    }
+
+    /// The resolved URL, with its base URL, placeholders and query parameters applied.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no URL was given, it isn't absolute, or its parameters can't be expanded.
+    ///
+    /// ```
+    /// use laravel::http::client;
+    ///
+    /// let request = client::base_url("https://example.com/v1").get("/users").query([("page", 2)]);
+    /// assert_eq!(request.url()?.as_str(), "https://example.com/v1/users?page=2");
+    /// # Ok::<(), laravel::http::client::Error>(())
+    /// ```
+    pub fn url(&self) -> Result<Url, Error> {
+        let Some(url) = &self.url else {
+            return Err(Error::Invalid(
+                "The HTTP request has no URL: start it with a verb, such as `get(url)`".to_owned(),
+            ));
+        };
+        let joined = match &self.base_url {
+            Some(base_url) if !url.starts_with("http://") && !url.starts_with("https://") => {
+                format!("{}/{}", base_url.trim_end_matches('/'), url.trim_start_matches('/'))
+            }
+            _ => url.to_owned(),
+        };
+        let expanded = template::expand(&joined, &self.url_parameters).map_err(Error::Invalid)?;
+        let mut url = Url::parse(&expanded).map_err(|error| match error {
+            url::ParseError::RelativeUrlWithoutBase => Error::Invalid(format!(
+                "The HTTP request's URL `{expanded}` isn't absolute, and the request has no base URL"
+            )),
+            error => Error::Invalid(format!("The HTTP request's URL `{expanded}` isn't valid: {error}")),
+        })?;
+        if !self.query.is_empty() {
+            let query: Vec<&str> = url
+                .query()
+                .filter(|existing| !existing.is_empty())
+                .into_iter()
+                .chain(self.query.iter().map(String::as_str))
+                .collect();
+            url.set_query(Some(&query.join("&")));
+        }
+
+        Ok(url)
+    }
+
+    /// A configured header's value, if it's text. Client defaults and generated body headers
+    /// are applied when sending, so they aren't included here.
+    pub fn header_value(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|value| value.to_str().ok())
+    }
+
+    /// The configured headers, before client defaults and generated body headers are applied.
+    pub fn header_map(&self) -> &HeaderMap {
+        &self.headers
+    }
+
+    /// The buffered body, for inspecting or signing JSON, raw bytes or URL-encoded forms.
+    /// Returns empty bytes when no body was given, and `None` for file or multipart bodies,
+    /// which are streamed rather than buffered.
+    ///
+    /// ```
+    /// use laravel::http::{Method, client};
+    ///
+    /// let request = client::post("https://example.com/users")
+    ///     .header("x-version", "v2")
+    ///     .form([("name", "Taylor Otwell")]);
+    /// assert_eq!(request.method(), Method::POST);
+    /// assert_eq!(request.header_value("x-version"), Some("v2"));
+    /// assert_eq!(request.header_map()["x-version"], "v2");
+    /// assert_eq!(request.body_bytes().unwrap(), "name=Taylor+Otwell");
+    /// ```
+    pub fn body_bytes(&self) -> Option<Bytes> {
+        if !self.attachments.is_empty() {
+            return None;
+        }
+
+        match &self.payload {
+            Payload::Empty => Some(Bytes::new()),
+            Payload::Bytes(body) => Some(body.clone()),
+            Payload::Form(fields) => Some(encode(fields).into()),
+            Payload::File(_) => None,
         }
     }
 
@@ -342,6 +438,29 @@ impl PendingRequest {
         self
     }
 
+    /// Configure a transport just for this request, after the selected client's transport
+    /// configuration. This does not change the client or rebuild the request's options.
+    /// Retries reuse the same transport; separate requests build separate transports.
+    /// Fully faked requests don't build one.
+    ///
+    /// ```no_run
+    /// use laravel::http::client;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// let response = client::get("https://example.com")
+    ///     .with_token("secret")
+    ///     .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()))
+    ///     .await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn configure_transport(
+        mut self,
+        configure: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder + Send + Sync + 'static,
+    ) -> Self {
+        self.configure_transport.push(Arc::new(configure));
+        self
+    }
+
     /// Make up to `times` attempts, waiting between them, while the request fails to connect
     /// or responds with a status outside `2xx`.
     ///
@@ -392,7 +511,8 @@ impl PendingRequest {
         self
     }
 
-    /// Send the request with the application's [`Client`]. Awaiting the request does the same.
+    /// Send the request with its explicit [`Client`], or the application's client when none was
+    /// selected. Awaiting the request does the same.
     ///
     /// # Errors
     ///
@@ -402,13 +522,18 @@ impl PendingRequest {
     ///
     /// # Panics
     ///
-    /// Panics outside the application, or when its [`Client`] isn't registered as an instance.
+    /// Panics outside the application, or when no explicit client was selected and the
+    /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn send(self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
+    pub fn send(mut self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
         // Resolve on first poll, so `app.scope(request.send())` uses that application...
         let caller = Location::caller();
 
-        async move { Client::current("laravel::http::client", caller).send(self).await }
+        async move {
+            Client::current("laravel::http::client", caller, self.client.take())
+                .send(self)
+                .await
+        }
     }
 
     /// Send the request, and return its response once it begins, to read its body as it
@@ -416,21 +541,28 @@ impl PendingRequest {
     /// server-sent events. See [`StreamedResponse`].
     ///
     /// Retries, [`ensure_successful`](Self::ensure_successful) and fakes work as for
-    /// [`send`](Self::send). A failed response's body is read straight away, so errors can
-    /// show it.
+    /// [`send`](Self::send). Without status enforcement, every status leaves its body unread.
+    /// For status errors, up to 8 KiB of the body is read for diagnostics. If that read fails
+    /// or times out, the error keeps the status, headers and body read so far.
     ///
     /// # Errors
     ///
-    /// Fails as [`send`](Self::send) does, before any of the body is read.
+    /// Fails as [`send`](Self::send) does, before handing the body to the caller. Status errors
+    /// may include a diagnostic prefix rather than the whole body.
     ///
     /// # Panics
     ///
-    /// Panics outside the application, or when its [`Client`] isn't registered as an instance.
+    /// Panics outside the application, or when no explicit client was selected and the
+    /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn stream(self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
+    pub fn stream(mut self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
         let caller = Location::caller();
 
-        async move { Client::current("laravel::http::client", caller).stream(self).await }
+        async move {
+            Client::current("laravel::http::client", caller, self.client.take())
+                .stream(self)
+                .await
+        }
     }
 
     fn invalidate(&mut self, reason: String) {

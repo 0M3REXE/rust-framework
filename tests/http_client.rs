@@ -365,21 +365,23 @@ async fn retries_wait_between_attempts_until_one_succeeds() {
 
 #[tokio::test]
 async fn exhausted_retries_return_the_last_error() {
-    let (url, hits) = server().await;
-    let app = application();
-    app.scope(async {
-        let error = client::get(format!("{url}/flaky"))
-            .retry(2, Backoff::exponential(1.millisecond()))
-            .await
-            .unwrap_err();
+    for times in [0, 1, 2] {
+        let (url, hits) = server().await;
+        let app = application();
+        app.scope(async {
+            let error = client::get(format!("{url}/flaky"))
+                .retry(times, Backoff::exponential(1.millisecond()))
+                .await
+                .unwrap_err();
 
-        assert_eq!(
-            error.response().map(|response| response.status()),
-            Some(StatusCode::SERVICE_UNAVAILABLE)
-        );
-        assert_eq!(hits.load(Ordering::SeqCst), 2);
-    })
-    .await;
+            assert_eq!(
+                error.response().map(|response| response.status()),
+                Some(StatusCode::SERVICE_UNAVAILABLE)
+            );
+            assert_eq!(hits.load(Ordering::SeqCst), times.max(1) as usize);
+        })
+        .await;
+    }
 }
 
 #[tokio::test]
@@ -443,6 +445,328 @@ async fn the_applications_client_sets_defaults_and_hooks() {
         assert_eq!(responses.load(Ordering::SeqCst), 5, "every attempt's response is seen");
     })
     .await;
+}
+
+#[tokio::test]
+async fn transport_configuration_controls_redirects_without_bypassing_fakes() {
+    let url = serve(
+        axum::Router::new()
+            .route(
+                "/redirect",
+                get(|| async { axum::response::Redirect::temporary("/destination") }),
+            )
+            .route("/destination", get(|| async { "arrived" })),
+    )
+    .await;
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_services(|app| {
+            app.instance(
+                Client::new().configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none())),
+            );
+        })
+        .create();
+    app.scope(async {
+        let response = client::get(format!("{url}/redirect")).await.unwrap();
+        assert_eq!(response.status(), 307);
+        assert_eq!(response.header("location"), Some("/destination"));
+
+        let response = client::get(format!("{url}/redirect"))
+            .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::limited(5)))
+            .await
+            .unwrap();
+        assert_eq!(response.text(), "arrived");
+        assert_eq!(client::get(format!("{url}/redirect")).await.unwrap().status(), 307);
+
+        let http = client::fake().with("*", "faked");
+        let response = client::get(format!("{url}/redirect"))
+            .configure_transport(|_| panic!("a fully faked request must not build its transport"))
+            .await
+            .unwrap();
+        assert_eq!(response.text(), "faked");
+        http.assert_sent_count(1);
+    })
+    .await;
+
+    application()
+        .scope(async {
+            let response = client::get(format!("{url}/redirect")).await.unwrap();
+            assert_eq!(response.status(), 200);
+            assert_eq!(response.text(), "arrived");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn transport_overrides_keep_request_options_and_the_selected_clients_hooks() {
+    let (url, _) = server().await;
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_services(|app| {
+            app.instance(Client::new().before_sending(|request| request.header("x-tenant", "application")));
+        })
+        .create();
+    let dedicated = Client::new()
+        .user_agent("Integration/1.0")
+        .before_sending(|request| request.header("x-tenant", "integration"));
+    let template = dedicated
+        .base_url(&url)
+        .with_token("secret")
+        .url_parameters([("user", "taylor")])
+        .query([("source", "before")])
+        .timeout(100.milliseconds())
+        .retry(2, Duration::ZERO)
+        .ensure_successful()
+        .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()));
+    app.scope(async {
+        let response = template
+            .post("/users/{user}")
+            .query([("page", 3)])
+            .json(json!({"name": "Taylor"}))
+            .await
+            .unwrap();
+        let echoed = response.json::<Value>().unwrap();
+        assert_eq!(echoed["method"], "POST");
+        assert_eq!(echoed["path"], "/users/taylor");
+        assert_eq!(echoed["query"], "source=before&page=3");
+        assert_eq!(echoed["body"], r#"{"name":"Taylor"}"#);
+        assert_eq!(echoed["authorization"], "Bearer secret");
+        assert_eq!(echoed["tenant"], "integration");
+        assert_eq!(echoed["user_agent"], "Integration/1.0");
+        assert!(template.get("/slow").await.unwrap_err().is_timeout());
+
+        let application: Value = client::get(format!("{url}/normal")).await.unwrap().json().unwrap();
+        assert_eq!(application["tenant"], "application");
+
+        let http = client::fake().with("*", client::sequence().push(503).push("one\ntwo\n"));
+        let response = template
+            .patch("/users/{user}")
+            .form([("name", "Taylor")])
+            .stream()
+            .await
+            .unwrap()
+            .into_response()
+            .await
+            .unwrap();
+        assert_eq!(response.text(), "one\ntwo\n");
+        http.assert_sent_count(2).assert_sent(|request| {
+            request.method() == Method::PATCH
+                && request.url() == format!("{url}/users/taylor?source=before")
+                && request.has_header("x-tenant", "integration")
+                && request.has_header("authorization", "Bearer secret")
+                && request.data()["name"] == "Taylor"
+        });
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn explicit_clients_share_connections_and_detach_changed_transport_settings() {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+
+    let peers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&peers);
+    let router = axum::Router::new()
+        .route(
+            "/connection",
+            get(|ConnectInfo(peer): ConnectInfo<SocketAddr>| async move { peer.port().to_string() }),
+        )
+        .route(
+            "/redirect",
+            get(|| async { axum::response::Redirect::temporary("/connection") }),
+        )
+        .route(
+            "/flaky",
+            get(move |ConnectInfo(peer): ConnectInfo<SocketAddr>| {
+                let mut peers = recorded.lock().unwrap();
+                peers.push(peer.port());
+                let status = if peers.len() == 1 {
+                    StatusCode::SERVICE_UNAVAILABLE
+                } else {
+                    StatusCode::OK
+                };
+                let peers = peers.clone();
+                async move { (status, Json(peers)) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
+            .await
+            .unwrap();
+    });
+    let client = Client::new();
+    let cloned = client.clone();
+    let app = application();
+    app.scope(async {
+        let first = cloned.get(format!("{url}/connection")).await.unwrap();
+        let second = client.get(format!("{url}/connection")).await.unwrap();
+        assert_eq!(
+            first.text(),
+            second.text(),
+            "cold clones share their eventual connection pool"
+        );
+        let renamed = client.clone().user_agent("Other/1.0");
+        assert_eq!(
+            renamed.get(format!("{url}/connection")).await.unwrap().text(),
+            first.text()
+        );
+
+        let changed = client
+            .clone()
+            .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()));
+        assert_eq!(changed.get(format!("{url}/redirect")).await.unwrap().status(), 307);
+        assert_eq!(
+            client.get(format!("{url}/redirect")).await.unwrap().text(),
+            first.text()
+        );
+        let reconnected = client.clone().connect_timeout(2.seconds());
+        assert_ne!(
+            reconnected.get(format!("{url}/connection")).await.unwrap().text(),
+            first.text()
+        );
+
+        let overridden = client
+            .get(format!("{url}/connection"))
+            .configure_transport(|transport| transport)
+            .await
+            .unwrap();
+        assert_ne!(overridden.text(), first.text());
+        assert_eq!(
+            client.get(format!("{url}/connection")).await.unwrap().text(),
+            first.text()
+        );
+
+        let retried: Vec<u16> = client
+            .get(format!("{url}/flaky"))
+            .configure_transport(|transport| transport)
+            .retry(2, Duration::ZERO)
+            .await
+            .unwrap()
+            .json()
+            .unwrap();
+        assert_eq!(retried.len(), 2);
+        assert_eq!(
+            retried[0], retried[1],
+            "retries reuse the request-specific connection pool"
+        );
+
+        let temporary = Client::new().get(format!("{url}/connection"));
+        assert!(
+            temporary
+                .stream()
+                .await
+                .unwrap()
+                .into_response()
+                .await
+                .unwrap()
+                .successful()
+        );
+    })
+    .await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn explicit_clients_use_the_current_applications_fakes() {
+    let client = Client::new().configure_transport(|_| panic!("fakes don't build a transport"));
+    let pending = client.get("https://example.com");
+    for body in ["first application", "second application"] {
+        let app = application();
+        app.scope(async {
+            let http = client::fake().with("*", body);
+            assert_eq!(pending.clone().await.unwrap().text(), body);
+            assert_eq!(
+                client
+                    .get("https://example.com")
+                    .stream()
+                    .await
+                    .unwrap()
+                    .into_response()
+                    .await
+                    .unwrap()
+                    .text(),
+                body
+            );
+            http.assert_sent_count(2);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn hooks_can_scope_credentials_and_sign_the_buffered_request() {
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_services(|app| {
+            app.instance(Client::new().before_sending(|request| {
+                if request.url().is_ok_and(|url| url.host_str() == Some("api.example.com")) {
+                    let signature = format!(
+                        "{}:{}:{}",
+                        request.method(),
+                        request.header_value("x-version").unwrap(),
+                        String::from_utf8_lossy(&request.body_bytes().unwrap()),
+                    );
+                    request.with_token("secret").header("x-signature", signature)
+                } else {
+                    request
+                }
+            }));
+        })
+        .create();
+    app.scope(async {
+        let http = client::fake();
+        let request = client::base_url("https://{host}/v1")
+            .url_parameters([("host", "api.example.com"), ("user", "Taylor Otwell")])
+            .post("/users/{user}?source=app")
+            .query([("page", 2)])
+            .header("x-version", "v2")
+            .form([("name", "Taylor Otwell")]);
+        assert_eq!(request.header_map()["x-version"], "v2");
+        request.await.unwrap();
+        client::get("https://other.example.com").await.unwrap();
+
+        http.assert_sent(|request| {
+            request.url() == "https://api.example.com/v1/users/Taylor%20Otwell?source=app&page=2"
+                && request.has_header("authorization", "Bearer secret")
+                && request.has_header("x-signature", "POST:v2:name=Taylor+Otwell")
+                && request.body() == b"name=Taylor+Otwell"
+        });
+        http.assert_sent(|request| {
+            request.url() == "https://other.example.com/" && request.header("authorization").is_none()
+        });
+    })
+    .await;
+
+    assert_eq!(
+        client::post("https://example.com")
+            .json(json!({"a": 3}))
+            .body_bytes()
+            .unwrap(),
+        r#"{"a":3}"#
+    );
+    assert_eq!(
+        client::put("https://example.com")
+            .body("raw", "text/plain")
+            .body_bytes()
+            .unwrap(),
+        "raw"
+    );
+    assert_eq!(client::get("https://example.com").body_bytes().unwrap(), Bytes::new());
+    assert!(
+        client::post("https://example.com")
+            .body_file("not-read", "text/plain")
+            .body_bytes()
+            .is_none()
+    );
+    assert!(
+        client::post("https://example.com")
+            .attach("file", client::Attachment::from_path("not-read"))
+            .body_bytes()
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -954,6 +1278,107 @@ async fn failed_streams_read_their_body_for_errors() {
         assert_eq!(response.status(), 404);
         let response = response.into_response().await.unwrap();
         assert_eq!(response.json::<Value>().unwrap()["message"], "Not found");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn streamed_error_statuses_survive_stalled_broken_and_large_bodies() {
+    let url = serve(
+        axum::Router::new()
+            .route(
+                "/stalls",
+                get(|| async {
+                    (
+                        StatusCode::TOO_MANY_REQUESTS,
+                        [("retry-after", "10")],
+                        body_of(&["first\n", "never\n"], 2_000),
+                    )
+                }),
+            )
+            .route(
+                "/large",
+                get(|| async { (StatusCode::BAD_GATEWAY, "x".repeat(16 * 1024)) }),
+            )
+            .route(
+                "/breaks",
+                get(|| async {
+                    let chunks = futures_util::stream::unfold(0, |index| async move {
+                        match index {
+                            0 => Some((Ok(Bytes::from_static(b"first\n")), 1)),
+                            1 => {
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                                Some((Err(std::io::Error::other("broken body")), 2))
+                            }
+                            _ => None,
+                        }
+                    });
+                    (StatusCode::BAD_GATEWAY, axum::body::Body::from_stream(chunks))
+                }),
+            ),
+    )
+    .await;
+    let app = application();
+    app.scope(async {
+        let response = client::get(format!("{url}/stalls"))
+            .timeout(100.milliseconds())
+            .stream()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 429);
+        assert_eq!(response.header("retry-after"), Some("10"));
+        let mut chunks = response.chunks();
+        assert_eq!(chunks.next().await.unwrap().unwrap(), "first\n");
+        assert!(chunks.next().await.unwrap().unwrap_err().is_timeout());
+
+        for path in ["stalls", "breaks"] {
+            let error = client::get(format!("{url}/{path}"))
+                .ensure_successful()
+                .timeout(100.milliseconds())
+                .stream()
+                .await
+                .unwrap_err();
+            let response = error.response().expect("the status survives a body failure");
+            assert_eq!(response.status(), if path == "stalls" { 429 } else { 502 });
+            assert_eq!(response.text(), "first\n");
+        }
+
+        let error = client::get(format!("{url}/large"))
+            .ensure_successful()
+            .stream()
+            .await
+            .unwrap_err();
+        assert_eq!(error.response().unwrap().bytes().len(), 8 * 1024);
+        assert!(error.response().unwrap().bytes().iter().all(|byte| *byte == b'x'));
+
+        let error = client::get(format!("{url}/stalls"))
+            .retry(1, Duration::ZERO)
+            .timeout(100.milliseconds())
+            .stream()
+            .await
+            .unwrap_err();
+        assert_eq!(error.response().unwrap().status(), 429);
+        assert_eq!(error.response().unwrap().header("retry-after"), Some("10"));
+
+        let http = client::fake().with("*", client::response().status(502).body("x".repeat(16 * 1024)));
+        let error = client::get("https://example.com")
+            .retry(1, Duration::ZERO)
+            .stream()
+            .await
+            .unwrap_err();
+        assert_eq!(error.response().unwrap().bytes().len(), 8 * 1024);
+        assert_eq!(error.response().unwrap().status(), 502);
+        let response = client::get("https://example.com")
+            .stream()
+            .await
+            .unwrap()
+            .into_response()
+            .await
+            .unwrap();
+        assert_eq!(response.bytes().len(), 16 * 1024);
+        let response = client::get("https://example.com").await.unwrap();
+        assert_eq!(response.bytes().len(), 16 * 1024);
+        http.assert_sent_count(3);
     })
     .await;
 }
