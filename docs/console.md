@@ -393,7 +393,7 @@ progress.with_message("Importing users").with_hint("Saving profiles...");
 
 `position` and `length` report progress so far and the total. End a display with `finish`, `cancel` or `fail`. These only change what's displayed; return a status or error from your handler to set the exit status.
 
-A progress display borrows the console until it ends, so other output can't interrupt it. If it's dropped unfinished, such as when an error is returned, it cleans up and shows a cancellation message. When output is redirected or captured, progress prints plain start and finish lines.
+A progress display borrows the console until it ends, so other output can't interrupt it. If it's dropped unfinished, such as when an error is returned, it cleans up and shows a cancellation message. When stderr is redirected or captured, or with `--no-interaction`, progress prints plain start and finish lines. Input doesn't matter, so `cat users.csv | cargo run -- users:import` still animates in a terminal.
 
 <a name="processing-collections"></a>
 ### Processing Collections

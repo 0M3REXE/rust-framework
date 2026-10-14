@@ -123,6 +123,11 @@ impl Console {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
+    /// Whether progress displays may animate: someone is watching stderr, whatever stdin is.
+    pub(super) fn can_animate(&self) -> bool {
+        !self.is_captured() && !self.no_interaction && io::stderr().is_terminal()
+    }
+
     /// The exact output level selected by the global quiet and verbose flags.
     ///
     /// ```no_run
