@@ -480,6 +480,7 @@ async fn missing_tables_and_invalid_table_names_are_errors() -> laravel::Result<
         .with_env(Env::from_iter([("CACHE_STORE", "database")]))
         .with_config(move |config, _| {
             config.database.add_connection("sqlite", connection);
+            config.database.default = "sqlite".into();
             config
                 .cache
                 .add_store("invalid", DatabaseStore::new().table("cache; DROP TABLE users"));
@@ -521,6 +522,7 @@ fn server(directory: &TempDir, store: DatabaseStore) -> Application {
         .with_env(Env::from_iter([("CACHE_STORE", "database")]))
         .with_config(move |config, _| {
             config.database.add_connection("sqlite", connection);
+            config.database.default = "sqlite".into();
             config
                 .cache
                 .add_store("database", store.table("omega_cache").lock_table("omega_cache_locks"));

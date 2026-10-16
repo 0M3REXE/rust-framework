@@ -38,7 +38,7 @@ pub struct Database {
 impl Default for Database {
     fn default() -> Self {
         Self {
-            default: "sqlite".into(),
+            default: "postgres".into(),
             connections: BTreeMap::new(),
         }
     }
@@ -220,6 +220,8 @@ impl fmt::Debug for ConnectionConfig {
 /// let mut connection = ConnectionConfig::new("sqlite::memory:");
 /// connection.source = Source::Url("postgres://app:secret@localhost/app".into());
 /// ```
+// Connection settings are built once at boot, so boxing the typed options would only cost callers...
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Source {

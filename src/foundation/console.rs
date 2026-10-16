@@ -659,6 +659,7 @@ mod tests {
                         .database
                         .connections
                         .insert("sqlite".into(), ConnectionConfig::new("sqlite::memory:"));
+                    config.database.default = "sqlite".into();
                 })
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
@@ -755,6 +756,7 @@ mod tests {
                 .database
                 .connections
                 .insert("sqlite".into(), ConnectionConfig::new("sqlite::memory:"));
+            config.database.default = "sqlite".into();
         })
         .create();
         let pool = app

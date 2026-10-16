@@ -39,14 +39,28 @@ There's no query builder, ORM, or migration runner yet. For now, you write SQL y
 <a name="drivers"></a>
 ### Drivers
 
-The SQLite, PostgreSQL, and MySQL drivers are all enabled by default, and the MySQL driver also serves MariaDB, so you don't need any feature flags. If you disable the framework's default features, enable whichever of `database-sqlite`, `database-postgres`, or `database-mysql` you need. Laravel Omega re-exports SQLx itself as `laravel::db::sqlx`.
+The PostgreSQL driver is enabled by default. Each driver adds to your build's compile time and size, so the SQLite and MySQL drivers are opt-in, and the MySQL driver also serves MariaDB. Enable the `database-sqlite` or `database-mysql` feature to use them, or turn off the default features and keep only the drivers you need:
+
+```toml
+[dependencies]
+laravel-omega = { path = "../omega-framework", features = ["database-sqlite"] }
+```
+
+Laravel Omega re-exports SQLx itself as `laravel::db::sqlx`.
 
 A connection URL's scheme picks its driver, using the schemes SQLx accepts: `sqlite:`, `postgres://` or `postgresql://`, and `mysql://` or `mariadb://`.
 
 <a name="configuration"></a>
 ## Configuration
 
-Your application's database settings live in `src/config/database.rs`. The skeleton defines three connections, named `sqlite`, `mysql`, and `postgres`. The `DB_CONNECTION` environment variable chooses the default connection, which is `sqlite` out of the box. `DATABASE_URL` replaces that connection's URL while keeping its other settings:
+Your application's database settings live in `src/config/database.rs`. The skeleton defines a `postgres` connection. The `DB_CONNECTION` environment variable chooses the default connection, which is `postgres` out of the box. `DATABASE_URL` replaces that connection's URL while keeping its other settings, or defines the connection if the config file doesn't:
+
+```ini
+DB_CONNECTION=postgres
+DATABASE_URL=postgres://postgres@127.0.0.1/laravel
+```
+
+To use SQLite instead, enable the `database-sqlite` feature and point both variables at it:
 
 ```ini
 DB_CONNECTION=sqlite

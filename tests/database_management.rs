@@ -30,7 +30,7 @@ fn application() -> Application {
 #[test]
 fn introspection_is_lazy_and_tracks_runtime_definitions() -> laravel::Result<()> {
     let manager = DatabaseManager::new(&Database::default(), ".");
-    assert_eq!(manager.default_connection(), "sqlite");
+    assert_eq!(manager.default_connection(), "postgres");
     assert!(manager.connection_names().is_empty());
     manager.add_connection("invalid", ConnectionConfig::new("not a URL"));
     assert_eq!(manager.connection_names(), ["invalid"]);
@@ -69,7 +69,7 @@ async fn defaults_restore_and_concurrent_branches_are_isolated() -> laravel::Res
                     tokio::task::yield_now().await;
                     assert_eq!(manager.default_connection(), name);
                     assert_eq!(manager.connection_for::<Sqlite>()?.name(), name);
-                    assert_eq!(other.default_connection(), "sqlite");
+                    assert_eq!(other.default_connection(), "postgres");
                     Ok::<_, laravel::Error>(())
                 })
                 .await

@@ -244,6 +244,7 @@ async fn cli_boot_and_pool_lookup_do_not_touch_the_database_and_sqlite_uses_the_
                 .database
                 .connections
                 .insert("sqlite".into(), ConnectionConfig::new("sqlite://lazy.sqlite?mode=rwc"));
+            config.database.default = "sqlite".into();
             config
                 .database
                 .connections
@@ -758,6 +759,7 @@ async fn configured_reader_failures_do_not_fall_back_to_the_writer_and_unused_si
             let mut database = memory();
             database.read = Some(Endpoint::new("sqlite://missing/reader.sqlite"));
             config.database.connections.insert("sqlite".into(), database);
+            config.database.default = "sqlite".into();
         })
         .create();
     app.command("route:list --json").await.assert_successful();
