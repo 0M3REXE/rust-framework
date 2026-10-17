@@ -22,6 +22,13 @@ struct NewUser {
     nickname: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Serialize, Validate)]
+struct Address {
+    #[validate(required)]
+    city: String,
+    country: String,
+}
+
 async fn store(Valid(user): Valid<NewUser>) -> Json<NewUser> {
     Json(user)
 }
@@ -43,6 +50,10 @@ fn app() -> Application {
                 route.post("/users", store);
                 route.get("/users", store);
                 route.post("/manual", manual);
+                route.post(
+                    "/addresses",
+                    |Valid(address): Valid<Address>| async move { Json(address) },
+                );
             });
             routing.web(|route: &mut Router| {
                 route.post("/users", store);
@@ -52,6 +63,14 @@ fn app() -> Application {
                         "errors": request.session().unwrap().get::<Value>("errors"),
                         "old": request.old("name"),
                     }))
+                });
+                route.post("/login", |request: Request| async move {
+                    let _email = request.string("email");
+                    Err::<(), laravel::Error>(
+                        InvalidInput::new()
+                            .with("email", "These credentials do not match our records.")
+                            .into(),
+                    )
                 });
                 route.post("/custom", || async {
                     Redirect::back().with_errors(InvalidInput::new().with("name", "Already used."))
@@ -109,6 +128,28 @@ async fn rules_and_decoding_errors_are_reported_together() {
 }
 
 #[tokio::test]
+async fn blank_and_null_strings_without_rules_are_required() {
+    let app = app();
+    let required = json!({ "country": ["The country field is required."] });
+
+    app.post("/api/addresses")
+        .form([("city", "Paris"), ("country", "")])
+        .await
+        .assert_status(422)
+        .assert_json_path("errors", &required);
+    app.post("/api/addresses")
+        .json(json!({ "city": "Paris", "country": null }))
+        .await
+        .assert_status(422)
+        .assert_json_path("errors", &required);
+    app.post("/api/addresses")
+        .json(json!({ "city": "Paris", "country": 33 }))
+        .await
+        .assert_status(422)
+        .assert_json_path("errors", json!({ "country": ["The country field must be a string."] }));
+}
+
+#[tokio::test]
 async fn browser_forms_redirect_with_errors_and_old_input_for_one_request() {
     let app = app();
     let response = app
@@ -137,6 +178,26 @@ async fn browser_forms_redirect_with_errors_and_old_input_for_one_request() {
         .with_cookies_from(&next)
         .await
         .assert_json(json!({ "errors": null, "old": null }));
+}
+
+#[tokio::test]
+async fn invalid_input_from_a_handler_redirects_like_validation_does() {
+    let app = app();
+    let response = app
+        .post("/login")
+        .header("referer", "/form")
+        .form([("email", "taylor@laravel.com"), ("password", "secret")])
+        .await;
+
+    response
+        .assert_redirect_to("/form")
+        .assert_session_has_errors(&["email"])
+        .assert_session_has("_old_input.email", "taylor@laravel.com")
+        .assert_session_missing("_old_input.password");
+    app.post("/api/manual")
+        .json(json!({ "name": "longer" }))
+        .await
+        .assert_status(422);
 }
 
 #[tokio::test]

@@ -34,7 +34,7 @@ default = ["inertia", "minijinja"]
 inertia = ["dep:inertia-omega"]
 ## The built-in view engine: MiniJinja, for `.html` views in Jinja's syntax.
 minijinja = ["dep:minijinja"]
-## Named, lazy database connections: `laravel::db`.
+## Named, lazy database connections: `laravel::db`. Enable it through a driver feature below.
 database = ["dep:sqlx", "dep:sqlx-core", "dep:async-stream", "dep:chrono"]
 ## SQLite database connections.
 database-sqlite = ["database", "sqlx/sqlite"]
@@ -123,6 +123,7 @@ async-trait = "0.1"
 axum = { version = "0.8", features = ["multipart"] }
 rstest = { version = "0.26", default-features = false }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "test-util"] }
+uuid = "1"
 
 # Line tables keep file and line numbers in backtraces, with smaller binaries
 # that link faster than full debug info.

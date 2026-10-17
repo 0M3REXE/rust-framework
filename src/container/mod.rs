@@ -857,10 +857,15 @@ async fn run_factory<T>(
         .upgrade()
         .ok_or_else(|| boot_error("The application was dropped before its services were built"))?;
 
-    Context::building(app, product)
+    let context = Context::building(app, product);
+    let result = context
+        .clone()
         .scope(AssertUnwindSafe(factory).catch_unwind())
         .await
-        .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+        .unwrap_or_else(|panic| Err(panic::into_error(&*panic)));
+    context.finish_building();
+
+    result
 }
 
 /// Note that the factory `context` runs for, if any, waits for `work`'s factory, so a cycle
@@ -985,11 +990,7 @@ impl Resolver {
     }
 
     /// A service that's already built, for code that can't wait for one to be built.
-    #[cfg(any(
-        feature = "database-sqlite",
-        feature = "database-postgres",
-        feature = "database-mysql"
-    ))]
+    #[cfg(feature = "database")]
     pub(crate) fn built<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
         Services(self.services.upgrade()?).built()
     }
