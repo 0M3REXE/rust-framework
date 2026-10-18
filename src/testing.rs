@@ -23,7 +23,7 @@ mod console;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 
-use std::fmt::Write;
+use std::fmt::{self, Write};
 use std::future::{Future, IntoFuture};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -1589,19 +1589,86 @@ impl TestResponse {
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// let response = app.post("/checkout").await;
+    ///
+    /// let message = response.error().map(ToString::to_string);
+    /// # }
+    /// ```
+    pub fn error(&self) -> Option<&Error> {
+        self.handled.as_ref().map(|handled| &*handled.error)
+    }
+
+    /// Assert that the response was rendered for an error of the given type,
+    /// including one wrapped in context.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
     /// # #[derive(Debug)] struct PaymentFailed;
     /// # impl std::fmt::Display for PaymentFailed {
     /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("The payment failed") }
     /// # }
     /// # impl std::error::Error for PaymentFailed {}
     /// # async fn test(app: laravel::Application) {
-    /// let response = app.post("/checkout").await;
-    ///
-    /// assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+    /// app.post("/checkout").await.assert_status(402).assert_error::<PaymentFailed>();
     /// # }
     /// ```
-    pub fn error(&self) -> Option<&Error> {
-        self.handled.as_ref().map(|handled| &*handled.error)
+    ///
+    /// # Panics
+    ///
+    /// Panics when the response has no error, or an error of another type.
+    #[track_caller]
+    pub fn assert_error<E>(&self) -> &Self
+    where
+        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+    {
+        self.assert_error_where(|_: &E| true)
+    }
+
+    /// Assert that the response was rendered for an error of the given type
+    /// that passes a check, such as on its fields.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # #[derive(Debug)] struct PaymentFailed { reason: String }
+    /// # impl std::fmt::Display for PaymentFailed {
+    /// #     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("The payment failed") }
+    /// # }
+    /// # impl std::error::Error for PaymentFailed {}
+    /// # async fn test(app: laravel::Application) {
+    /// app.post("/checkout")
+    ///     .await
+    ///     .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the response has no error, an error of another type, or
+    /// one that fails the check.
+    #[track_caller]
+    pub fn assert_error_where<E>(&self, check: impl FnOnce(&E) -> bool) -> &Self
+    where
+        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+    {
+        let expected = std::any::type_name::<E>();
+
+        match self.error().map(|error| error.downcast_ref::<E>()) {
+            None => panic!(
+                "expected the response's error to be a `{expected}`, but it has no error.\n\n{}",
+                self.summary()
+            ),
+            Some(None) => panic!(
+                "expected the response's error to be a `{expected}`.\n\n{}",
+                self.summary()
+            ),
+            Some(Some(error)) => assert!(
+                check(error),
+                "expected the response's `{expected}` to pass the check, but it was {error:?}.\n\n{}",
+                self.summary()
+            ),
+        }
+        self
     }
 
     /// Every error reported while responding: the one the response was

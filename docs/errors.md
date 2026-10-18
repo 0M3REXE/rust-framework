@@ -449,8 +449,10 @@ In [HTTP tests](testing.md), a response keeps the error it was rendered from, so
 ```rust
 let response = app.post("/checkout").await;
 
-response.assert_status(402).assert_nothing_reported();
-assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+response
+    .assert_status(402)
+    .assert_error::<PaymentFailed>()
+    .assert_nothing_reported();
 
 app.get("/reports").await.assert_server_error().assert_reported::<DiskFull>();
 ```

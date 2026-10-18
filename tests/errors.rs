@@ -815,3 +815,56 @@ async fn variants_without_a_status_are_server_errors() {
 
     app.post("/unreachable").await.assert_server_error();
 }
+
+fn bookings() -> Application {
+    Application::configure()
+        .with_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/bookings", || async {
+                    Err::<(), _>(BookingConflict).context("Booking failed")?;
+                    Ok::<_, laravel::Error>(())
+                });
+                route.post("/refunds", || async {
+                    Err::<(), _>(Refund::Declined { reason: "expired" })?;
+                    Ok::<_, laravel::Error>(())
+                });
+                route.post("/paid", || async { "paid" });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn tests_assert_the_type_and_fields_of_a_response_error() {
+    let app = bookings();
+
+    app.post("/bookings")
+        .await
+        .assert_status(409)
+        .assert_error::<BookingConflict>();
+    app.post("/refunds")
+        .await
+        .assert_error_where(|error: &Refund| matches!(error, Refund::Declined { reason: "expired" }));
+}
+
+#[tokio::test]
+#[should_panic(expected = "Ledger`.\n\n409 Conflict")]
+async fn error_assertions_fail_for_another_type() {
+    bookings().post("/bookings").await.assert_error::<Ledger>();
+}
+
+#[tokio::test]
+#[should_panic(expected = "Refund` to pass the check, but it was Declined { reason: \"expired\" }")]
+async fn error_assertions_fail_when_the_check_does() {
+    bookings()
+        .post("/refunds")
+        .await
+        .assert_error_where(|error: &Refund| matches!(error, Refund::Closed));
+}
+
+#[tokio::test]
+#[should_panic(expected = "BookingConflict`, but it has no error.\n\n200 OK")]
+async fn error_assertions_fail_without_an_error() {
+    bookings().post("/paid").await.assert_error::<BookingConflict>();
+}

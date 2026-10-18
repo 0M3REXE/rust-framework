@@ -355,6 +355,8 @@ let html = response.text();
 | `assert_session_has(key, value)` | That the session has the value, as the request left it. |
 | `assert_session_missing(key)` | That the session has no value for the key. |
 | `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session. |
+| `assert_error::<E>()` | That the response was rendered for an error of the type, including one wrapped in context. |
+| `assert_error_where(\|error: &E\| ..)` | That the response's error is of the type and passes the check. |
 | `assert_reported::<E>()` | That an error of the type was [reported](#testing-errors). |
 | `assert_nothing_reported()` | That no error was reported. |
 | `assert_body_failed()` | That the body failed part way, as a broken stream's body does. |
@@ -364,13 +366,17 @@ For anything the assertions don't cover, the response also has `status`, `header
 <a name="testing-errors"></a>
 ## Testing errors
 
-A response rendered for an error keeps the error, so your tests can check the error itself instead of reading its page:
+A response rendered for an error keeps the error, so your tests can check the error itself instead of reading its page. `assert_error` checks its type, and `assert_error_where` checks its fields too:
 
 ```rust
-let response = app.post("/checkout").await;
+app.post("/checkout").await.assert_status(402).assert_error::<PaymentFailed>();
 
-assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
+app.post("/checkout")
+    .await
+    .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
 ```
+
+Both match an error wrapped in context, as `error.is::<E>()` does. When the response has no error, or an error of another type, the failure message says which and shows the actual error. `response.error()` returns the error itself.
 
 `assert_reported::<E>()` asserts that an error of that type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was. When any assertion fails on an error's response, the failure message includes the error and its causes.
 
