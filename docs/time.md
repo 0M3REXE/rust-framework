@@ -25,6 +25,8 @@ You'll mostly use three of its types:
 | `Timestamp` | A moment without a timezone, for storing and comparing, like a Unix timestamp. |
 | `civil::Date` | A date on the calendar, without a time, such as a birthday. |
 
+The `Dates` trait adds everyday helpers to all three: checks such as `is_past`, arithmetic with `plus` and `minus`, differences, and formatting. It's in `laravel::time`, and the [prelude](README.md#the-prelude) imports it.
+
 <a name="the-current-time"></a>
 ## The current time
 
@@ -43,7 +45,7 @@ Always read the time with `laravel::now()`, not Jiff's `Zoned::now()` or the sta
 <a name="formatting-dates"></a>
 ## Formatting dates
 
-The `Dates` trait adds everyday helpers to `Zoned`, `Timestamp`, and `civil::Date`. It's in `laravel::time`, and the [prelude](README.md#the-prelude) imports it for you. To format a date, call `format` with `strftime`'s `%` directives:
+To format a date, call `format` with `strftime`'s `%` directives:
 
 ```rust
 use laravel::time::Dates;
@@ -56,7 +58,7 @@ now.format("%A, %-I:%M %p");     // Monday, 2:30 PM
 now.format("%Y-%m-%d");          // 2026-10-05
 ```
 
-Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fmt/strtime/). A `Timestamp` is formatted in UTC. A format that's invalid, or that asks for a time of day from a `civil::Date`, panics with a message that names the format. When you print a `Zoned` with `Display`, it uses RFC 9557, which is ISO 8601 plus the timezone's name, such as `2026-10-05T14:30:00-05:00[America/Chicago]`. A `Timestamp` uses RFC 3339, such as `2026-10-05T19:30:00Z`.
+Jiff's documentation lists [every directive](https://docs.rs/jiff/latest/jiff/fmt/strtime/). `format` writes a `Timestamp` in UTC. It panics on an invalid format, or on one that asks a `civil::Date` for a time of day, and the message names the format. When you print a `Zoned` with `Display`, it uses RFC 9557, which is ISO 8601 plus the timezone's name, such as `2026-10-05T14:30:00-05:00[America/Chicago]`. A `Timestamp` uses RFC 3339, such as `2026-10-05T19:30:00Z`.
 
 <a name="date-arithmetic"></a>
 ## Date arithmetic
@@ -77,7 +79,7 @@ invitation.created_at.plus(7.days());   // a Timestamp, counted in UTC
 
 Calendar units follow the date's timezone, so adding a day across a daylight saving change still gives the same time of day, even when that day is 23 or 25 hours long. A `Timestamp` counts calendar units in UTC.
 
-`plus` and `minus` panic when the result is outside the years -9999 to 9999. For dates from user input, which may be near those limits, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
+`plus` and `minus` panic when the result is outside the years -9999 to 9999. For dates from user input, use Jiff's `checked_add` and `checked_sub`, which return an error instead.
 
 To move to the start or end of a period, use these methods:
 
@@ -100,14 +102,14 @@ if invitation.expires_at.is_past() {
 }
 ```
 
-The other checks are `is_today`, `is_tomorrow`, `is_yesterday`, `is_weekend`, and `is_weekday`. A `Zoned` answers them in its own timezone, and a `Timestamp` in UTC. To ask about a user's day, convert first: `post.created_at.in_tz("America/Chicago")?.is_today()`.
+The other checks are `is_today`, `is_tomorrow`, `is_yesterday`, `is_weekend`, and `is_weekday`. They use a `Zoned`'s own timezone, and UTC for a `Timestamp`. To ask about a user's day, convert first: `post.created_at.in_tz("America/Chicago")?.is_today()`.
 
 To compare two dates, use the usual operators, `is_same_day(&other)`, or `is_between(&start, &end)`, which includes both ends. `laravel::time::today()` returns today's date in UTC as a `civil::Date`.
 
 <a name="the-time-between-dates"></a>
 ### The time between dates
 
-`diff_in_days`, `diff_in_hours`, `diff_in_minutes`, and `diff_in_seconds` return the whole units from one date to another. The result is negative when the other date is earlier:
+`diff_in_days`, `diff_in_hours`, `diff_in_minutes`, and `diff_in_seconds` count the whole units from one date to another. The result is negative when the other date is earlier:
 
 ```rust
 let days_left = laravel::now().diff_in_days(&deadline);
@@ -173,7 +175,7 @@ Dates from `chrono` or `time` serialize the same way, so the view filters work w
 <a name="dates-in-views"></a>
 ## Dates in views
 
-In templates, the `date` filter formats a date with `strftime` directives, and `for_humans` describes how long ago it was, as `Dates::for_humans` does in Rust. Dates display in UTC unless you pass a timezone, as in `date(tz="America/Chicago")`:
+In templates, the `date` filter formats a date with `strftime` directives, and `for_humans` describes how long ago or until it is, as `Dates::for_humans` does in Rust. Dates display in UTC unless you pass a timezone, as in `date(tz="America/Chicago")`:
 
 ```html
 <time datetime="{{ post.created_at }}">{{ post.created_at|date }}</time>   {# October 5, 2026 #}

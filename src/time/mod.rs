@@ -1,6 +1,7 @@
-//! Dates and times: [Jiff](https://docs.rs/jiff), re-exported, so applications
-//! use the same version as Laravel Omega without depending on it, with
-//! [`Dates`] for everyday checks and arithmetic. See [`now`](crate::now).
+//! Dates and times. This module re-exports [Jiff](https://docs.rs/jiff), so
+//! applications use Laravel Omega's version without adding the dependency.
+//! [`Dates`] adds everyday checks, arithmetic and formatting. See
+//! [`now`](crate::now).
 
 pub use jiff::*;
 

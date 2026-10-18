@@ -24,14 +24,14 @@ use jiff::{Span, Timestamp, Unit, Zoned};
 /// # });
 /// ```
 ///
-/// A [`Zoned`] answers calendar questions, such as [`is_today`](Self::is_today),
-/// in its own timezone. A [`Timestamp`] answers them in UTC, so convert it
-/// for a local answer: `timestamp.in_tz("America/Chicago")?.is_today()`.
+/// Calendar checks, such as [`is_today`](Self::is_today), use a [`Zoned`]'s
+/// own timezone and UTC for a [`Timestamp`]. To check a user's day, convert
+/// first: `timestamp.in_tz("America/Chicago")?.is_today()`.
 pub trait Dates: Sized {
-    /// Whether it's before now. A date is past from the day after.
+    /// Whether it's before now. A [`civil::Date`](Date) is past once its day ends.
     fn is_past(&self) -> bool;
 
-    /// Whether it's after now. A date is future until the day before.
+    /// Whether it's after now. A [`civil::Date`](Date) is future until its day starts.
     fn is_future(&self) -> bool;
 
     /// Whether it's on today's date.
@@ -66,7 +66,7 @@ pub trait Dates: Sized {
     /// # Panics
     ///
     /// Panics when the result is outside the years -9999 to 9999. For dates
-    /// from user input, which may be near the limits, use `checked_add`.
+    /// from user input, use `checked_add`, which returns an error instead.
     #[must_use]
     fn plus(&self, span: Span) -> Self;
 
@@ -79,7 +79,7 @@ pub trait Dates: Sized {
     fn minus(&self, span: Span) -> Self;
 
     /// The whole days from this to another, negative when the other is
-    /// earlier. Days follow the calendar, so a 23 hour day still counts as
+    /// earlier. Days follow the calendar, so a 23-hour day still counts as
     /// one.
     fn diff_in_days(&self, other: &Self) -> i64;
 
@@ -93,13 +93,13 @@ pub trait Dates: Sized {
     fn diff_in_seconds(&self, other: &Self) -> i64;
 
     /// How long ago, or until, in words, from now: "3 minutes ago",
-    /// "in 2 hours" or "just now". Dates say "today", "2 days ago" or
-    /// "in 1 week". Templates' `for_humans` filter says the same.
+    /// "in 2 hours" or "just now". A [`civil::Date`](Date) says "today",
+    /// "2 days ago" or "in 1 week". Templates' `for_humans` filter says the same.
     fn for_humans(&self) -> String;
 
     /// The date in strftime's format: `format("%B %-d, %Y")` is
-    /// `October 5, 2026`. See [Jiff's directives](jiff::fmt::strtime). A
-    /// [`Timestamp`] is formatted in UTC.
+    /// `October 5, 2026`. See [Jiff's directives](jiff::fmt::strtime). It
+    /// writes a [`Timestamp`] in UTC.
     ///
     /// # Panics
     ///
@@ -123,7 +123,7 @@ pub trait Dates: Sized {
 ///
 /// # Panics
 ///
-/// Panics outside of the application, as [`now`](crate::now) does.
+/// Panics outside the application, as [`now`](crate::now) does.
 #[track_caller]
 #[must_use]
 pub fn today() -> Date {
