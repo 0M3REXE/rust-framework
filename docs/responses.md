@@ -2,6 +2,7 @@
 
 - [Creating responses](#creating-responses)
     - [Strings and JSON](#strings-and-json)
+    - [Created and no content](#created-and-no-content)
     - [Status codes and headers](#status-codes-and-headers)
     - [Cookies](#cookies)
     - [HTML](#html)
@@ -42,6 +43,39 @@ pub async fn index(users: Inject<Users>) -> Json<Vec<User>> {
 }
 ```
 
+<a name="created-and-no-content"></a>
+### Created and no content
+
+When an API stores a resource, it usually responds with `201 Created` and the new resource. When it deletes one, it responds with `204 No Content`. `Created` and `NoContent` send those responses:
+
+```rust
+use laravel::http::{Created, NoContent};
+
+pub async fn store(users: Inject<Users>, Valid(user): Valid<NewUser>) -> laravel::Result<Created<User>> {
+    let user = users.create(user).await?;
+
+    Ok(Created(user))
+}
+
+pub async fn destroy(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<NoContent> {
+    users.delete(id).await?;
+
+    Ok(NoContent)
+}
+```
+
+`Created` sends its value as JSON. `NoContent` sends no body. Both are in `laravel::prelude`.
+
+To give the new resource's URL, add a `Location` header:
+
+```rust
+use laravel::http::{Created, header};
+
+let url = laravel::url::route(users::show, user.id)?;
+
+Ok(Created(user).with_header(header::LOCATION, url))
+```
+
 <a name="status-codes-and-headers"></a>
 ### Status codes and headers
 
@@ -50,10 +84,10 @@ Anything that implements `IntoResponse` can be a response, including tuples that
 ```rust
 use laravel::http::{Json, StatusCode, header};
 
-pub async fn store(request: Request) -> laravel::Result<(StatusCode, Json<User>)> {
-    let user = create_user(request.parse()?).await?;
+pub async fn import(request: Request) -> laravel::Result<(StatusCode, Json<Import>)> {
+    let import = queue_import(request.parse()?).await?;
 
-    Ok((StatusCode::CREATED, Json(user)))
+    Ok((StatusCode::ACCEPTED, Json(import)))
 }
 
 pub async fn feed() -> impl IntoResponse {
@@ -376,11 +410,11 @@ Any type can become a response by implementing `IntoResponse`. A response type o
 ```rust
 use laravel::http::{HttpResponse, IntoResponse, Json, StatusCode};
 
-pub struct Created<T>(pub T);
+pub struct Accepted<T>(pub T);
 
-impl<T: Serialize> IntoResponse for Created<T> {
+impl<T: Serialize> IntoResponse for Accepted<T> {
     fn into_response(self) -> HttpResponse {
-        (StatusCode::CREATED, Json(self.0)).into_response()
+        (StatusCode::ACCEPTED, Json(self.0)).into_response()
     }
 }
 ```
