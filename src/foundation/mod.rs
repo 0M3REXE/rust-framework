@@ -12,6 +12,7 @@ pub(crate) mod reload;
 mod shutdown;
 
 use std::future::Future;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Weak};
 
@@ -31,7 +32,7 @@ use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
 use crate::container::{self, Container, Inject, Registrar, Services};
 use crate::context::{Context, Shared};
-use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
 use crate::embed::Embedded;
 use crate::error::Result;
 use crate::event::Dispatcher;
@@ -86,6 +87,7 @@ impl Application {
     pub fn configure() -> ApplicationBuilder {
         ApplicationBuilder {
             env: None,
+            env_vars: Vec::new(),
             config_files: Vec::new(),
             middleware: Vec::new(),
             logging: Vec::new(),
@@ -307,6 +309,7 @@ type TicksFile = Box<dyn FnOnce(&mut Ticks, &Config)>;
 #[must_use = "an application builder does nothing until `.create()` is called"]
 pub struct ApplicationBuilder {
     env: Option<Env>,
+    env_vars: Vec<(String, String)>,
     config_files: Vec<ConfigFile>,
     middleware: Vec<MiddlewareFile>,
     logging: Vec<LoggingFile>,
@@ -326,10 +329,93 @@ pub struct ApplicationBuilder {
 }
 
 impl ApplicationBuilder {
-    /// Read configuration from this environment, instead of the process's
-    /// and `.env`: for tests that need specific variables.
-    pub fn with_env(mut self, env: Env) -> Self {
+    /// Read configuration from this environment alone, instead of the
+    /// process's and `.env`: for tests that need full control over the
+    /// variables. To add variables instead, use [`with_env`](Self::with_env)
+    /// or [`with_envs`](Self::with_envs).
+    pub fn replace_env(mut self, env: Env) -> Self {
         self.env = Some(env);
+        self
+    }
+
+    /// Configure the application for tests. It reads a fixed environment
+    /// instead of the process's and `.env`, with a fresh `APP_KEY`, debug
+    /// mode, sessions and cache in memory, and fast password hashing.
+    /// `base_path` is usually the crate's directory, so views and other files
+    /// resolve from it:
+    ///
+    /// ```
+    /// use laravel::config::app::Environment;
+    ///
+    /// let app = laravel::Application::configure()
+    ///     .for_testing(env!("CARGO_MANIFEST_DIR"))
+    ///     .with_envs([("APP_NAME", "Bookings")])
+    ///     .create();
+    ///
+    /// assert!(matches!(app.config().app.env, Environment::Testing));
+    /// assert_eq!(app.config().app.name, "Bookings");
+    /// ```
+    ///
+    /// | Variable | Value |
+    /// | --- | --- |
+    /// | `APP_ENV` | `testing` |
+    /// | `APP_DEBUG` | `true` |
+    /// | `APP_KEY` | A new key for each application |
+    /// | `APP_BASE_PATH` | `base_path` |
+    /// | `SESSION_DRIVER` | `memory` |
+    /// | `CACHE_STORE` | `memory` |
+    /// | `BCRYPT_ROUNDS` | `4` |
+    ///
+    /// To set other variables, or replace these, use
+    /// [`with_env`](Self::with_env) or [`with_envs`](Self::with_envs).
+    pub fn for_testing(self, base_path: impl AsRef<Path>) -> Self {
+        let key = Encrypter::generate_key(Cipher::Aes256Cbc);
+
+        self.replace_env(Env::from_iter([
+            ("APP_ENV", "testing"),
+            ("APP_DEBUG", "true"),
+            ("APP_KEY", key.as_str()),
+            ("APP_BASE_PATH", &base_path.as_ref().to_string_lossy()),
+            ("SESSION_DRIVER", "memory"),
+            ("CACHE_STORE", "memory"),
+            ("BCRYPT_ROUNDS", "4"),
+        ]))
+    }
+
+    /// Set an environment variable on top of the ones the application reads,
+    /// replacing any with the same name, as [`with_envs`](Self::with_envs) does:
+    ///
+    /// ```
+    /// let app = laravel::Application::configure()
+    ///     .for_testing(env!("CARGO_MANIFEST_DIR"))
+    ///     .with_env("APP_NAME", "Bookings")
+    ///     .create();
+    ///
+    /// assert_eq!(app.config().app.name, "Bookings");
+    /// ```
+    pub fn with_env(self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.with_envs([(key, value)])
+    }
+
+    /// Set environment variables on top of the ones the application reads,
+    /// replacing any with the same name. They apply to
+    /// [`for_testing`](Self::for_testing)'s environment,
+    /// [`replace_env`](Self::replace_env)'s, or the process's and `.env`, whichever
+    /// is used and in any order:
+    ///
+    /// ```
+    /// use laravel::config::Env;
+    ///
+    /// let app = laravel::Application::configure()
+    ///     .with_envs([("APP_DEBUG", "true")])
+    ///     .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
+    ///     .create();
+    ///
+    /// assert!(app.config().app.debug);
+    /// ```
+    pub fn with_envs<K: Into<String>, V: Into<String>>(mut self, vars: impl IntoIterator<Item = (K, V)>) -> Self {
+        self.env_vars
+            .extend(vars.into_iter().map(|(key, value)| (key.into(), value.into())));
         self
     }
 
@@ -594,7 +680,7 @@ impl ApplicationBuilder {
     /// use laravel::foundation::StartupError;
     ///
     /// let error = laravel::Application::configure()
-    ///     .with_env(Env::from_iter([("APP_DEBUG", "maybe")]))
+    ///     .replace_env(Env::from_iter([("APP_DEBUG", "maybe")]))
     ///     .try_create()
     ///     .unwrap_err();
     ///
@@ -615,6 +701,7 @@ impl ApplicationBuilder {
         providers.extend(self.providers.clone());
 
         let mut env = self.env.unwrap_or_else(Env::from_process);
+        env.set(self.env_vars);
         let mut config = Config::from_env(&env);
         for provider in providers.iter() {
             provider.provider.config(&mut config, &env);
