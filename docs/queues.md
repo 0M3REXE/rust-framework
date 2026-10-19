@@ -4,6 +4,7 @@
 - [Configuration](#configuration)
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
+    - [The failed jobs table](#the-failed-jobs-table)
 - [Creating jobs](#creating-jobs)
     - [Job options](#job-options)
     - [Job names](#job-names)
@@ -14,9 +15,17 @@
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
+- [Running the worker](#running-the-worker)
+    - [Worker options](#worker-options)
+    - [Running jobs at the same time](#running-jobs-at-the-same-time)
+    - [Running workers in production](#running-workers-in-production)
+- [How jobs are retried](#how-jobs-are-retried)
+- [Failed jobs](#failed-jobs)
+- [Events](#events)
 - [Testing](#testing)
     - [Faking the queue](#faking-the-queue)
     - [Testing a job](#testing-a-job)
+    - [Testing the worker](#testing-the-worker)
 - [Current scope](#current-scope)
 
 <a name="introduction"></a>
@@ -30,7 +39,11 @@ In Laravel Omega, a job is a plain struct whose fields are the job's data, with 
 ProcessPodcast { podcast_id: podcast.id }.dispatch().await?;
 ```
 
-A job is stored as JSON until it runs, so it carries IDs and other plain data rather than connections or open files.
+A job is stored as JSON until a worker runs it, so it carries IDs and other plain data rather than connections or open files. Start a worker with the `queue:work` command:
+
+```shell
+cargo run -- queue:work
+```
 
 <a name="configuration"></a>
 ## Configuration
@@ -43,6 +56,8 @@ The queue's configuration names the default connection and the connections thems
 | `connections["database"]` connection | `DB_QUEUE_CONNECTION` | the default database connection |
 | `connections["database"]` table | `DB_QUEUE_TABLE` | `jobs` |
 | `connections["database"]` queue | `DB_QUEUE` | `default` |
+| `failed` connection | `DB_QUEUE_FAILED_CONNECTION` | the default database connection |
+| `failed` table | `DB_QUEUE_FAILED_TABLE` | `failed_jobs` |
 
 Laravel Omega defines `database`, `sync`, and `null` connections by default. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
 
@@ -65,15 +80,27 @@ pub fn config(env: &Env) -> Queue {
 
 `DatabaseQueue::new()` uses the default database connection, the `jobs` table, and the `default` queue. The `connection`, `table`, and `queue` methods change these settings, and `DatabaseQueue::from_env` reads them from the `DB_QUEUE_*` variables above. `add_connection` replaces any connection with the same name.
 
+`queue.failed` says where [failed jobs](#failed-jobs) are kept. It defaults to the `failed_jobs` table on the default database connection. To keep them in another table, set `queue.failed` in the same file. To discard them, set it to `FailedJobs::Null`:
+
+```rust
+use laravel::config::queue::{DatabaseFailedJobs, FailedJobs};
+
+// Keep failed jobs in another table...
+queue.failed = DatabaseFailedJobs::new().connection("reporting").table("failed_report_jobs").into();
+
+// Or discard them...
+queue.failed = FailedJobs::Null;
+```
+
 > [!NOTE]
-> The default connection must exist, and a database connection's table can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed, so an unreachable database never stops the application from booting.
+> The default connection must exist. The table names of database connections and of failed jobs can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed, so an unreachable database never stops the application from booting.
 
 <a name="drivers"></a>
 ### Drivers
 
 | Driver | Keeps jobs |
 | --- | --- |
-| `database` | In a table, through a [database connection](database.md), for a worker to run. Every process and server that uses the table shares the jobs. |
+| `database` | In a table, through a [database connection](database.md), for [`queue:work`](#running-the-worker) to run. Every process and server that uses the table shares the jobs. |
 | `sync` | Nowhere. Each job runs as it's dispatched, in the dispatching process, and its error is returned from the dispatch. |
 | `null` | Nowhere. Each job is discarded. |
 
@@ -119,19 +146,65 @@ CREATE INDEX jobs_queue_index ON jobs (queue);
 ```sql
 -- MySQL and MariaDB
 CREATE TABLE jobs (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
     queue VARCHAR(255) NOT NULL,
     payload LONGTEXT NOT NULL,
-    attempts INT UNSIGNED NOT NULL DEFAULT 0,
-    failures INT UNSIGNED NOT NULL DEFAULT 0,
-    reserved_at BIGINT UNSIGNED NULL,
-    available_at BIGINT UNSIGNED NOT NULL,
-    created_at BIGINT UNSIGNED NOT NULL,
+    attempts INT NOT NULL DEFAULT 0,
+    failures INT NOT NULL DEFAULT 0,
+    reserved_at BIGINT NULL,
+    available_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
     INDEX jobs_queue_index (queue)
 );
 ```
 
-Times are Unix timestamps in seconds, on the application's clock, so [time travel](testing.md#time-travel) in tests moves them too. A connection without its own database `connection` uses whichever connection is the default when the job is pushed, so a scoped default from [`db::using_connection`](database.md#scoped-default-connections) applies to it.
+`attempts` counts how many times a worker has taken the job, and `failures` counts how many of those runs failed. While a worker runs the job, it renews `reserved_at` every 15 seconds. Otherwise `reserved_at` is `NULL`. Times are Unix timestamps in seconds, on the application's clock, so [time travel](testing.md#time-travel) in tests moves them too. A connection without its own database `connection` uses whichever connection is the default when the job is pushed, so a scoped default from [`db::using_connection`](database.md#scoped-default-connections) applies to it.
+
+<a name="the-failed-jobs-table"></a>
+### The failed jobs table
+
+When a job fails for good, the worker moves it to the failed jobs table, so you can [retry it](#failed-jobs) later. Create this table too, with your table name if you changed `DB_QUEUE_FAILED_TABLE`:
+
+```sql
+-- SQLite
+CREATE TABLE failed_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id VARCHAR(36) NOT NULL UNIQUE,
+    connection VARCHAR(255) NOT NULL,
+    queue VARCHAR(255) NOT NULL,
+    payload TEXT NOT NULL,
+    error TEXT NOT NULL,
+    failed_at BIGINT NOT NULL
+);
+```
+
+```sql
+-- PostgreSQL
+CREATE TABLE failed_jobs (
+    id BIGSERIAL PRIMARY KEY,
+    job_id VARCHAR(36) NOT NULL UNIQUE,
+    connection VARCHAR(255) NOT NULL,
+    queue VARCHAR(255) NOT NULL,
+    payload TEXT NOT NULL,
+    error TEXT NOT NULL,
+    failed_at BIGINT NOT NULL
+);
+```
+
+```sql
+-- MySQL and MariaDB
+CREATE TABLE failed_jobs (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    job_id VARCHAR(36) NOT NULL UNIQUE,
+    connection VARCHAR(255) NOT NULL,
+    queue VARCHAR(255) NOT NULL,
+    payload LONGTEXT NOT NULL,
+    error LONGTEXT NOT NULL,
+    failed_at BIGINT NOT NULL
+);
+```
+
+`job_id` is the `JobId` the dispatch returned, and `error` is the error the job failed with. If this table is missing when a job fails for good, the worker reports that it couldn't keep the job, and the job is lost.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -168,24 +241,22 @@ Put jobs in any module, such as `src/jobs/`, as long as the module is compiled. 
 `#[job]` takes options for the job's queue and how it's retried:
 
 ```rust
-use laravel::time::ToSpan;
-
 #[job(queue = "podcasts", tries = 3, backoff = [10.seconds(), 1.minutes()], timeout = 2.minutes(), retry_for = 1.hours())]
 impl ProcessPodcast {
     // ...
 }
 ```
 
-| Option | Meaning |
-| --- | --- |
-| `queue = "podcasts"` | The queue the job joins, unless its dispatch names another. Otherwise, it joins the connection's default queue |
-| `tries = 3` | How many failed attempts the job gets before it fails for good |
-| `backoff = 30.seconds()` | How long to wait before each retry. A list, such as `[10.seconds(), 1.minutes()]`, gives each retry its own wait, and the last one repeats |
-| `timeout = 2.minutes()` | How long one attempt may run |
-| `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried |
-| `name = "podcasts.process"` | The name the job is stored under. See [Job names](#job-names) |
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `queue = "podcasts"` | The queue the job joins, unless its dispatch names another | The connection's queue |
+| `tries = 3` | How many failures fail the job for good | `1` |
+| `backoff = 30.seconds()` | How long to wait before each retry. A list, such as `[10.seconds(), 1.minutes()]`, gives each retry its own wait, and the last one repeats | No wait |
+| `timeout = 2.minutes()` | How long one attempt may run | 60 seconds |
+| `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried | No limit |
+| `name = "podcasts.process"` | The name the job is stored under. See [Job names](#job-names) | The type's path |
 
-Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. `ProcessPodcast::options()` returns them, which is useful in tests.
+Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. `ProcessPodcast::options()` returns them, which is useful in tests.
 
 <a name="job-names"></a>
 ### Job names
@@ -300,7 +371,7 @@ async fn handle(self, audio: Inject<AudioProcessor>, attempt: &Attempt) -> larav
 }
 ```
 
-- `release(delay)` puts the job back on its queue, to run again once the delay passes. A release isn't a failure, so it doesn't count toward the job's `tries`.
+- `release(delay)` puts the job back on its queue, to run again once the delay passes. A release isn't a failure, so it doesn't count toward the job's `tries`. To stop a job that keeps releasing itself, give it a `retry_for`.
 - `delete()` removes the job without running it again or failing it.
 - `fail(error)` fails the job for good, without retrying it, and runs its `failed` hook with the error.
 
@@ -326,7 +397,162 @@ impl ProcessPodcast {
 
 `failed` receives a fresh copy of the job, decoded from its stored data, so any changes `handle` made to its own copy are gone. It takes the error as an `&laravel::Error`, plus the same kinds of arguments as `handle`, and returns `()` or `laravel::Result<()>`. If `failed` itself fails, the error goes to your [exception reporting](errors.md#reporting-errors).
 
-A job that can't be decoded, such as one whose type was renamed after it was queued, fails without running `failed`, since there's no job to call it on.
+A job that can't be decoded, such as one whose type was renamed after it was queued, fails for good without running `failed`, since there's no job to call it on.
+
+<a name="running-the-worker"></a>
+## Running the worker
+
+The `queue:work` command runs jobs from a `database` connection as they become available:
+
+```shell
+cargo run -- queue:work
+```
+
+The worker takes the oldest available job, runs it, and then takes the next. After each attempt, it prints a line with the time, the job's name, how long the attempt ran, and how it ended:
+
+```text
+  2026-10-19 14:00:01 app::jobs::ProcessPodcast ............................... 412.35ms DONE
+  2026-10-19 14:00:02 app::jobs::SendInvoice ................................... 18.20ms RETRYING
+```
+
+An attempt ends as `DONE`, `RELEASED`, `DELETED`, `RETRYING`, or `FAILED`. The worker also logs `Job processed` for each attempt, inside the job's `job` span, with the outcome and the duration in milliseconds.
+
+The worker runs the code it was compiled with. In development, the skeleton's `npm run dev` runs a worker alongside the server and restarts both when your code changes.
+
+<a name="worker-options"></a>
+### Worker options
+
+By default, the worker works the default connection's queue. Name another connection, or list queues in priority order:
+
+```shell
+cargo run -- queue:work reports
+cargo run -- queue:work --queue=high,default
+```
+
+With several queues, the worker takes a job from `high` whenever one is available, and from `default` only when `high` is empty.
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `[connection]` | The connection to work | The default connection |
+| `--queue=high,default` | The queues to work, in priority order | The connection's queue |
+| `--concurrency=4` | How many jobs to run at the same time | `1` |
+| `--sleep=3` | How many seconds to wait before checking again when no job is available | `3` |
+| `--max-jobs=1000` | Stop after taking this many jobs | No limit |
+| `--max-time=3600` | Stop after this many seconds | No limit |
+| `--stop-when-empty` | Stop once no job is available | Off |
+
+Before it stops, the worker waits for the jobs it's running to finish.
+
+`queue:work` accepts only connections that use the `database` driver, and fails for any other. The `sync` connection runs its jobs as they're dispatched, and the `null` connection discards them.
+
+If the database is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
+
+<a name="running-jobs-at-the-same-time"></a>
+### Running jobs at the same time
+
+By default, a worker runs one job at a time. To run more, raise `--concurrency`:
+
+```shell
+cargo run -- queue:work --concurrency=8
+```
+
+The jobs share one process and the application's services. Concurrency suits jobs that spend their time waiting on the network or the database. Run code that blocks the thread, such as image processing, in [`task::spawn_blocking`](tasks.md#blocking-work). Otherwise it stalls the other jobs.
+
+You can also run several workers, on one server or many. A worker claims a job with a conditional `UPDATE`, so only one worker takes each job.
+
+<a name="running-workers-in-production"></a>
+### Running workers in production
+
+In production, run the worker under a process manager, such as systemd or Supervisor, that starts it again when it exits:
+
+```ini
+# /etc/systemd/system/app-worker.service
+[Unit]
+Description=Queue worker
+After=network.target
+
+[Service]
+WorkingDirectory=/srv/app
+ExecStart=/srv/app/app queue:work --concurrency=4
+Restart=always
+KillSignal=SIGTERM
+TimeoutStopSec=150
+
+[Install]
+WantedBy=multi-user.target
+```
+
+When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. Restart the worker on each deploy so it runs your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`: a job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
+
+While the worker runs a job, it renews the job's reservation every 15 seconds. If the worker is killed or its server shuts down, the reservation lapses a minute after its last renewal, and another worker takes the job. The interrupted run counts as one of the job's failures, so a job that keeps crashing its worker runs out of tries.
+
+<a name="how-jobs-are-retried"></a>
+## How jobs are retried
+
+An attempt fails when `handle` returns an error, panics, runs past its `timeout`, or calls `attempt.fail`. The worker then decides what happens to the job:
+
+1. If the job called `attempt.fail`, or can't be decoded, it fails for good.
+2. If the job has now failed `tries` times, it fails for good.
+3. If its `retry_for` has passed since it was dispatched, it fails for good.
+4. Otherwise, the worker reports the error and puts the job back on its queue, to run again after its `backoff`.
+
+With `tries = 3` and `backoff = [10.seconds(), 1.minutes()]`, a job that keeps failing runs three times. It waits 10 seconds before the second run and a minute before the third, then fails for good.
+
+Releases don't count toward `tries`, so a job can wait on a rate limit or another job without using them up. `retry_for` limits how long a job may keep releasing itself. A job without `retry_for` fails for good if it releases itself on its hundredth run.
+
+A timeout stops the job at its next `.await`, and counts as a failure with a `JobTimedOut` error. A job that blocks the thread without awaiting can't be stopped this way.
+
+When a job fails for good, the worker:
+
+1. Removes it from the jobs table.
+2. Keeps it in the [failed jobs table](#the-failed-jobs-table).
+3. Runs its [`failed` hook](#handling-failures).
+4. Dispatches [`JobFailed`](#events).
+5. Reports its error through your [exception reporting](errors.md#reporting-errors).
+
+<a name="failed-jobs"></a>
+## Failed jobs
+
+The `queue:failed` command lists the jobs in the failed jobs table, the most recent first:
+
+```shell
+cargo run -- queue:failed
+```
+
+To run a failed job again, pass its ID to `queue:retry`, or pass `all` to retry every failed job. The job goes back onto its connection and queue with all its tries, and its `retry_for` starts again:
+
+```shell
+cargo run -- queue:retry 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
+cargo run -- queue:retry all
+```
+
+A retried job keeps its ID, so `attempt.id()` reports the same ID on every run.
+
+To delete failed jobs, use `queue:forget` with an ID, or `queue:flush` to delete them all. `queue:flush --hours=48` deletes only the jobs that failed more than 48 hours ago. To delete the jobs waiting on a queue, use `queue:clear`, which takes a connection and a single `--queue`.
+
+<a name="events"></a>
+## Events
+
+The worker dispatches [events](events.md) as it runs jobs:
+
+| Event | Dispatched |
+| --- | --- |
+| `JobProcessed` | After each attempt, with the job, its `outcome`, and its `duration` |
+| `JobFailed` | When a job fails for good, after its `failed` hook, with the job and its `error` |
+
+Both are in `laravel::queue::events`, and their `job` field holds the job's ID, name, connection, queue, and attempt number. Listeners run in the job's context, so they see the context values it was dispatched with:
+
+```rust
+use laravel::event::{Event, listener};
+use laravel::queue::events::JobFailed;
+
+#[listener]
+async fn alert_on_failure(event: Event<JobFailed>, slack: Inject<Slack>) -> laravel::Result<()> {
+    slack.post(format!("{} failed: {}", event.job.name, event.error)).await
+}
+```
+
+The `sync` connection and `dispatch_sync` don't dispatch these events. Neither does a job whose stored payload can't be read: the worker moves it to the failed jobs table and reports its error.
 
 <a name="testing"></a>
 ## Testing
@@ -389,9 +615,28 @@ The job is serialized and decoded, then runs in a fresh context of the applicati
 
 In tests, you'll usually set the default connection to `sync`, so jobs that aren't faked run as they're dispatched. The skeleton's `src/testing.rs` does this for you.
 
+<a name="testing-the-worker"></a>
+### Testing the worker
+
+To test jobs end to end, create the jobs table in your test database, dispatch jobs to the `database` connection, and run the worker until the queue is empty:
+
+```rust
+use laravel::testing::MakesConsoleRequests;
+
+#[laravel::test]
+async fn imported_podcasts_are_processed(app: Application) -> laravel::Result<()> {
+    ProcessPodcast { podcast_id: 42 }.dispatch().on_connection("database").await?;
+
+    app.command("queue:work database --stop-when-empty").await.assert_successful().assert_output_contains("DONE");
+    Ok(())
+}
+```
+
+The worker reads the application's clock, so after a failure you can [travel](testing.md#time-travel) past the job's backoff and run the worker again.
+
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega doesn't have a queue worker yet, so jobs on the `database` connection wait in their table until one arrives. Until then, use the `sync` connection to run jobs as they're dispatched. Failed job storage, unique jobs, job middleware, chains, batches, and the Redis and SQS drivers aren't available yet either.
+Unique jobs, job middleware, chains, batches, and the Redis and SQS drivers aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

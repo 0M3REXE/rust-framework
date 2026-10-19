@@ -61,6 +61,8 @@ mod once_attribute;
 mod postgres_proxy;
 mod processes;
 mod queue;
+#[cfg(feature = "database")]
+mod queue_worker;
 mod requests;
 mod resources;
 mod root_views;

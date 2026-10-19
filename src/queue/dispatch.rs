@@ -8,7 +8,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
-use super::payload::{Outcome, Payload};
+use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::Result;
 use crate::context::Context;
@@ -135,10 +135,7 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
         return Ok(());
     }
 
-    match payload.run("sync", queue, 1, true).await {
-        Outcome::Failed(error) => Err(error),
-        Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => Ok(()),
-    }
+    payload.run_once("sync", queue).await
 }
 
 /// How long a dispatched job waits before it may run: for a while, or until a time.

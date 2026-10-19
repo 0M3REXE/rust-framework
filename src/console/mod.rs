@@ -307,6 +307,20 @@ impl<T: Send + Sync + 'static> __Dependency for Section<T> {
     }
 }
 
+/// Trap SIGINT and SIGTERM for a command's invocation, flagging the returned receiver when either
+/// arrives, so a long-running command can finish its current work and stop.
+pub(crate) fn trap_stop(command: &impl Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
+    let mut signals = vec![Signal::Interrupt];
+    #[cfg(unix)]
+    signals.push(Signal::Terminate);
+
+    let (stop, stopping) = tokio::sync::watch::channel(false);
+    command.trap(signals, move |_| {
+        stop.send_replace(true);
+    })?;
+    Ok(stopping)
+}
+
 mod sealed {
     pub trait Result {}
     impl Result for () {}

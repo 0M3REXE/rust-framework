@@ -314,8 +314,9 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | --- | --- | --- |
 | `default` | `QUEUE_CONNECTION` | `database` |
 | `connections` | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, for the `database` connection | `database`, `sync`, and `null` |
+| `failed` | `DB_QUEUE_FAILED_CONNECTION` and `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table on the default connection |
 
-[Queues](queues.md#configuration) describes the connections.
+[Queues](queues.md#configuration) describes the connections and failed jobs.
 
 [Database](database.md#configuration) covers `config.database`, [Logging](logging.md#configuration) covers `config.logging`, and [CORS](routing.md#cors) covers `config.cors`.
 

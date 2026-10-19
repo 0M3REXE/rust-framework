@@ -793,7 +793,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | --- | --- |
 | A job is a class implementing `ShouldQueue`, with `Queueable` and a `handle` method | A job is a struct deriving `Serialize` and `Deserialize`, with `#[job]` on the `impl` holding its async `handle`. Services are `Inject<T>` arguments |
 | `$tries`, `$backoff`, `$timeout`, `retryUntil()`, and `#[Queue]` are properties, methods, or attributes | They're `#[job(tries = 3, backoff = [..], timeout = 2.minutes(), retry_for = 1.hours(), queue = "..")]` options, read from the job's type when it runs rather than stored with it |
-| The `jobs` table comes from a migration | There's no migration yet, so create the table from the [schema](queues.md#the-jobs-table). It has a `failures` column too |
+| The `jobs` and `failed_jobs` tables come from migrations | There's no migration yet, so create the tables from the [jobs](queues.md#the-jobs-table) and [failed jobs](queues.md#the-failed-jobs-table) schemas. `jobs` has a `failures` column, and `failed_jobs` has `job_id` and `error` where Laravel Classic has `uuid` and `exception`, with `failed_at` as a Unix timestamp |
 | Jobs are stored with PHP's serialization, under their class name | Jobs are stored as JSON, under their type's path or the `#[job(name = "..")]` you give them. Payloads aren't compatible with Laravel Classic's workers |
 | `ProcessPodcast::dispatch($podcast)` dispatches when the pending dispatch is destroyed | `ProcessPodcast { .. }.dispatch().await?` dispatches when it's awaited, and returns the job's ID |
 | `afterCommit`, `beforeCommit`, and the connection's `after_commit` choose whether jobs wait for transactions | Every dispatch inside a transaction waits for it to commit, and is discarded on rollback. `dispatch_sync` doesn't wait |
@@ -804,7 +804,14 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `QUEUE_CONNECTION=null` selects the `null` connection | `null` counts as unset for every environment variable, so set `config.queue.default` instead |
 | `Queue::fake()` and `Bus::fake()`, with `assertPushedOn` and job class names | `queue::fake()`, with typed assertions such as `assert_pushed_where::<T>(\|job\| job.queue() == "podcasts")` |
 | `withFakeQueueInteractions()` and `assertReleased` | `app.job(job).await.assert_released()`, from the `RunsJobs` testing trait |
-| `queue:work`, failed job storage, unique jobs, job middleware, chains, batches, and the Redis, SQS, and Beanstalkd drivers | Not yet |
+| `queue:work` checks a job against the connection's `retry_after`, so `--timeout` must be shorter, or a long job runs twice | The worker renews a running job's reservation every 15 seconds, so there's no `retry_after`. Another worker takes a job a minute after its worker dies, and the interrupted run counts as a failure |
+| `queue:work --tries`, `--backoff`, and `--timeout` set defaults for every job | Each job sets its own. A job without them gets one try, no backoff, and a 60-second timeout |
+| `queue:work --memory`, `--rest`, `--name`, and `--force` | Not available. `--concurrency=N` runs several jobs in one worker |
+| `queue:listen` runs each job in a fresh process, so code changes apply | There's no `queue:listen`. A worker runs the code it was compiled with. In development, `npm run dev` restarts the worker when your code changes |
+| `queue:restart` signals workers through the cache | Not yet. Restart workers with your process manager. On `SIGTERM`, a worker finishes its running jobs before it exits |
+| `queue:retry` takes IDs, `all`, `--queue`, and `--range`, and `queue:prune-failed` deletes old failed jobs | `queue:retry` takes IDs or `all`. `queue:flush --hours=N` deletes old failed jobs, and there's no `queue:prune-failed` or `queue:flush --queue` |
+| `Queue::before`, `Queue::after`, `Queue::failing`, and the `JobProcessing` family of events | Listen for `JobProcessed`, which has the attempt's outcome and duration, and `JobFailed` |
+| Unique jobs, job middleware, chains, batches, `queue:monitor`, `queue:pause`, and the Redis, SQS, and Beanstalkd drivers | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing
@@ -839,4 +846,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, a queue worker, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique and chained queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.

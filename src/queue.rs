@@ -6,7 +6,6 @@
 //! ```no_run
 //! use laravel::container::Inject;
 //! use laravel::queue::job;
-//! use laravel::time::ToSpan;
 //! # pub struct AudioProcessor;
 //! # impl AudioProcessor { async fn process(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
 //!
@@ -31,16 +30,17 @@
 //! driver. Looking a connection up never opens its backend.
 
 mod attempt;
-#[cfg(any(
-    feature = "database-sqlite",
-    feature = "database-postgres",
-    feature = "database-mysql"
-))]
+#[cfg(feature = "database")]
+pub(crate) mod commands;
+#[cfg(feature = "database")]
 mod database;
 mod dispatch;
+pub mod events;
 mod fake;
 mod job;
 mod payload;
+#[cfg(feature = "database")]
+mod worker;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -51,7 +51,7 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 
-use crate::config::queue::{ConnectionConfig, Queue as QueueConfig};
+use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
 use crate::container::{self, Inject, Resolver, Services};
 use crate::context::Context;
 use crate::{Error, Result};
@@ -61,8 +61,8 @@ pub use self::dispatch::{Delay, PendingDispatch};
 pub use self::fake::{Pushed, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
-pub use self::job::{Job, JobId, JobOptions, JobResult};
-pub(crate) use self::payload::{Outcome, Payload};
+pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
+pub(crate) use self::payload::{Outcome, Payload, Place};
 
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
@@ -89,7 +89,6 @@ pub(crate) use self::payload::{Outcome, Payload};
 /// ```no_run
 /// use laravel::container::Inject;
 /// use laravel::queue::{Attempt, job};
-/// use laravel::time::ToSpan;
 /// # pub struct Mailer;
 /// # impl Mailer { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
 /// # impl Mailer { async fn alert(&self, error: &laravel::Error) {} }
@@ -131,16 +130,11 @@ pub use laravel_omega_macros::job;
 pub struct QueueManager {
     default: String,
     connections: BTreeMap<String, ConnectionConfig>,
+    #[cfg_attr(not(feature = "database"), allow(dead_code))]
+    failed: FailedJobs,
     fakes: Arc<fake::Fakes>,
     /// Gives the database driver the application's database manager.
-    #[cfg_attr(
-        not(any(
-            feature = "database-sqlite",
-            feature = "database-postgres",
-            feature = "database-mysql"
-        )),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(feature = "database"), allow(dead_code))]
     services: Resolver,
 }
 
@@ -149,6 +143,7 @@ impl QueueManager {
         Self {
             default: config.default.clone(),
             connections: config.connections.clone(),
+            failed: config.failed.clone(),
             fakes: Arc::default(),
             services,
         }
@@ -181,36 +176,33 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("The queue connection `{name}` is not defined")))
     }
 
+    /// The queue a connection's jobs join when neither the job nor its dispatch names one.
+    fn connection_queue(connection: &ConnectionConfig) -> String {
+        match connection {
+            ConnectionConfig::Database(database) => database.queue.clone(),
+            ConnectionConfig::Sync | ConnectionConfig::Null => "default".to_owned(),
+        }
+    }
+
     /// The queue a job joins on a connection when its dispatch doesn't name one: the job's own,
     /// or else the connection's.
     fn default_queue<J: Job>(&self, connection: &str) -> Result<String> {
         let connection = self.connection(connection)?;
-        if let Some(queue) = J::options().queue {
-            return Ok(queue.to_owned());
-        }
 
-        Ok(match connection {
-            ConnectionConfig::Database(database) => database.queue.clone(),
-            ConnectionConfig::Sync | ConnectionConfig::Null => "default".to_owned(),
-        })
+        Ok(J::options()
+            .queue
+            .map_or_else(|| Self::connection_queue(connection), str::to_owned))
     }
 
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
         match self.connection(connection)? {
             ConnectionConfig::Null => Ok(()),
-            ConnectionConfig::Sync => match payload.run(connection, queue, 1, true).await {
-                Outcome::Failed(error) => Err(error),
-                Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => Ok(()),
-            },
+            ConnectionConfig::Sync => payload.run_once(connection, queue).await,
             ConnectionConfig::Database(config) => self.push_to_database(config, queue, payload, delay).await,
         }
     }
 
-    #[cfg(any(
-        feature = "database-sqlite",
-        feature = "database-postgres",
-        feature = "database-mysql"
-    ))]
+    #[cfg(feature = "database")]
     async fn push_to_database(
         &self,
         config: &crate::config::queue::DatabaseQueue,
@@ -218,18 +210,14 @@ impl QueueManager {
         payload: &Payload,
         delay: Duration,
     ) -> Result<()> {
-        let Some(database) = self.services.built::<crate::db::DatabaseManager>() else {
-            return Err(Error::msg(500, "The database queue needs the database manager"));
-        };
+        let database = self.database()?;
 
-        database::push(&database, config, queue, payload.encode()?, delay).await
+        database::Jobs::new(&database, config)?
+            .push(queue, payload.encode()?, delay)
+            .await
     }
 
-    #[cfg(not(any(
-        feature = "database-sqlite",
-        feature = "database-postgres",
-        feature = "database-mysql"
-    )))]
+    #[cfg(not(feature = "database"))]
     #[allow(clippy::unused_async)]
     async fn push_to_database(
         &self,
@@ -242,6 +230,43 @@ impl QueueManager {
             500,
             "The database queue needs a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`",
         ))
+    }
+
+    #[cfg(feature = "database")]
+    fn database(&self) -> Result<Arc<crate::db::DatabaseManager>> {
+        self.services
+            .built::<crate::db::DatabaseManager>()
+            .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))
+    }
+
+    /// A database connection's jobs table and its default queue, for a worker or command.
+    #[cfg(feature = "database")]
+    pub(crate) fn jobs(&self, connection: &str) -> Result<(database::Jobs, String)> {
+        match self.connection(connection)? {
+            ConnectionConfig::Database(config) => {
+                let database = self.database()?;
+                Ok((database::Jobs::new(&database, config)?, config.queue.clone()))
+            }
+            other => Err(Error::msg(
+                500,
+                format!(
+                    "The queue connection `{connection}` uses the `{}` driver, which keeps no jobs to work",
+                    other.driver()
+                ),
+            )),
+        }
+    }
+
+    /// The failed jobs table, or `None` when failed jobs aren't kept.
+    #[cfg(feature = "database")]
+    pub(crate) fn failed(&self) -> Result<Option<database::Failed>> {
+        match &self.failed {
+            FailedJobs::Database(config) => {
+                let database = self.database()?;
+                Ok(Some(database::Failed::new(&database, config)?))
+            }
+            FailedJobs::Null => Ok(None),
+        }
     }
 }
 
@@ -263,11 +288,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
         ));
     }
 
-    #[cfg(any(
-        feature = "database-sqlite",
-        feature = "database-postgres",
-        feature = "database-mysql"
-    ))]
+    #[cfg(feature = "database")]
     for (name, connection) in &config.connections {
         if let ConnectionConfig::Database(database) = connection
             && !database::is_valid_table(&database.table)
@@ -278,6 +299,15 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
                 database.table
             ));
         }
+    }
+    #[cfg(feature = "database")]
+    if let FailedJobs::Database(failed) = &config.failed
+        && !database::is_valid_table(&failed.table)
+    {
+        return Err(format!(
+            "failed jobs use the table `{}`, which must be letters, digits and underscores, optionally schema-qualified",
+            failed.table
+        ));
     }
 
     job::check_names()

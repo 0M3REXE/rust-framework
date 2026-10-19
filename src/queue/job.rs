@@ -139,6 +139,33 @@ impl FromStr for JobId {
     }
 }
 
+/// A job ran longer than its `timeout`, and was stopped.
+///
+/// The attempt counts as a failure, so the job is retried while it has tries left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub struct JobTimedOut {
+    after: Duration,
+}
+
+impl JobTimedOut {
+    #[cfg(feature = "database")]
+    pub(crate) const fn new(after: Duration) -> Self {
+        Self { after }
+    }
+
+    /// How long the attempt was allowed to run.
+    #[must_use]
+    pub const fn after(&self) -> Duration {
+        self.after
+    }
+}
+
+impl fmt::Display for JobTimedOut {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "The job ran longer than its timeout of {:?}", self.after)
+    }
+}
+
 /// The return types `handle` and `failed` support: `()` and `laravel::Result<()>`.
 pub trait JobResult: sealed::Result {
     /// Normalize the method's result.
@@ -172,6 +199,8 @@ type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, 
 pub struct __Registration {
     name: &'static str,
     type_name: fn() -> &'static str,
+    #[cfg_attr(not(feature = "database"), allow(dead_code))]
+    options: fn() -> JobOptions,
     run: Run,
     failed: Failed,
 }
@@ -182,6 +211,7 @@ impl __Registration {
         Self {
             name: J::NAME,
             type_name: std::any::type_name::<J>,
+            options: J::options,
             run: run::<J>,
             failed: failed::<J>,
         }
@@ -228,6 +258,12 @@ impl Registered {
     /// The job's name.
     pub(crate) const fn name(&self) -> &'static str {
         self.0.name
+    }
+
+    /// The job's queue, retries and timeout.
+    #[cfg(feature = "database")]
+    pub(crate) fn options(&self) -> JobOptions {
+        (self.0.options)()
     }
 
     /// Decode the job and start its handler.

@@ -12,14 +12,14 @@ use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
 
 #[derive(Default)]
-struct Records(Mutex<Vec<String>>);
+pub(crate) struct Records(Mutex<Vec<String>>);
 
 impl Records {
-    fn push(&self, value: impl Into<String>) {
+    pub(crate) fn push(&self, value: impl Into<String>) {
         self.0.lock().unwrap().push(value.into());
     }
 
-    fn all(&self) -> Vec<String> {
+    pub(crate) fn all(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
 }
@@ -412,12 +412,8 @@ fn connections_are_configured_by_name() {
     assert_eq!(config.connections["database"].driver(), "database");
 }
 
-#[cfg(any(
-    feature = "database-sqlite",
-    feature = "database-postgres",
-    feature = "database-mysql"
-))]
-mod database {
+#[cfg(feature = "database")]
+pub(crate) mod database {
     use laravel::config::database::ConnectionConfig;
     use laravel::db::{self, AnyConnection, Driver};
     use serde_json::Value;
@@ -425,7 +421,7 @@ mod database {
     use super::*;
 
     /// The jobs table as the queue docs give it for each database.
-    fn create_table(driver: Driver) -> &'static str {
+    pub(crate) fn create_table(driver: Driver) -> &'static str {
         match driver {
             Driver::Postgres => {
                 "CREATE TABLE jobs (
@@ -441,14 +437,14 @@ mod database {
             }
             Driver::MySql => {
                 "CREATE TABLE jobs (
-                    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
                     queue VARCHAR(255) NOT NULL,
                     payload LONGTEXT NOT NULL,
-                    attempts INT UNSIGNED NOT NULL DEFAULT 0,
-                    failures INT UNSIGNED NOT NULL DEFAULT 0,
-                    reserved_at BIGINT UNSIGNED NULL,
-                    available_at BIGINT UNSIGNED NOT NULL,
-                    created_at BIGINT UNSIGNED NOT NULL,
+                    attempts INT NOT NULL DEFAULT 0,
+                    failures INT NOT NULL DEFAULT 0,
+                    reserved_at BIGINT NULL,
+                    available_at BIGINT NOT NULL,
+                    created_at BIGINT NOT NULL,
                     INDEX jobs_queue_index (queue)
                 )"
             }
@@ -467,7 +463,7 @@ mod database {
         }
     }
 
-    async fn application(url: impl Into<String>) -> Application {
+    pub(crate) async fn application(url: impl Into<String>) -> Application {
         let url = url.into();
         let app = configure("database")
             .with_config(move |config, _| {
@@ -501,19 +497,50 @@ mod database {
     }
 
     async fn rows(connection: &AnyConnection) -> Vec<Row> {
-        let columns = ["attempts", "failures", "reserved_at", "available_at", "created_at"];
-        let columns: Vec<_> = match connection.driver() {
-            Driver::MySql => columns
-                .map(|column| format!("CAST({column} AS SIGNED) AS {column}"))
-                .into(),
-            _ => columns.map(str::to_owned).into(),
-        };
-        let sql = format!("SELECT queue, payload, {} FROM jobs ORDER BY id", columns.join(", "));
         connection
-            .query(db::sqlx::AssertSqlSafe(sql))
+            .query("SELECT queue, payload, attempts, failures, reserved_at, available_at, created_at FROM jobs ORDER BY id")
             .select_as()
             .await
             .unwrap()
+    }
+
+    /// The failed jobs table as the queue docs give it for each database.
+    pub(crate) fn create_failed_table(driver: Driver) -> &'static str {
+        match driver {
+            Driver::Postgres => {
+                "CREATE TABLE failed_jobs (
+                    id BIGSERIAL PRIMARY KEY,
+                    job_id VARCHAR(36) NOT NULL UNIQUE,
+                    connection VARCHAR(255) NOT NULL,
+                    queue VARCHAR(255) NOT NULL,
+                    payload TEXT NOT NULL,
+                    error TEXT NOT NULL,
+                    failed_at BIGINT NOT NULL
+                )"
+            }
+            Driver::MySql => {
+                "CREATE TABLE failed_jobs (
+                    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                    job_id VARCHAR(36) NOT NULL UNIQUE,
+                    connection VARCHAR(255) NOT NULL,
+                    queue VARCHAR(255) NOT NULL,
+                    payload LONGTEXT NOT NULL,
+                    error LONGTEXT NOT NULL,
+                    failed_at BIGINT NOT NULL
+                )"
+            }
+            _ => {
+                "CREATE TABLE failed_jobs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    job_id VARCHAR(36) NOT NULL UNIQUE,
+                    connection VARCHAR(255) NOT NULL,
+                    queue VARCHAR(255) NOT NULL,
+                    payload TEXT NOT NULL,
+                    error TEXT NOT NULL,
+                    failed_at BIGINT NOT NULL
+                )"
+            }
+        }
     }
 
     #[tokio::test]
@@ -535,7 +562,7 @@ mod database {
     }
 
     /// The behavior every database the driver supports shares.
-    async fn push_contract(app: &Application) {
+    pub(crate) async fn push_contract(app: &Application) {
         let now = laravel::time::Timestamp::from_second(1_800_000_000).unwrap();
         app.travel_to(now);
         let now = now.as_second();
@@ -583,7 +610,7 @@ mod database {
         );
     }
 
-    async fn transaction_contract(app: &Application) {
+    pub(crate) async fn transaction_contract(app: &Application) {
         let (during, after) = app
             .scope(async {
                 db::connection()?.query("DELETE FROM jobs").statement().await?;
@@ -620,24 +647,6 @@ mod database {
     #[tokio::test]
     async fn sqlite_stores_jobs_with_their_queue_delay_and_context() {
         let app = application("sqlite::memory:").await;
-        push_contract(&app).await;
-        transaction_contract(&app).await;
-    }
-
-    #[cfg(feature = "database-postgres")]
-    #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-    async fn postgres_stores_jobs_with_their_queue_delay_and_context() {
-        let app = application(std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap()).await;
-        push_contract(&app).await;
-        transaction_contract(&app).await;
-    }
-
-    #[cfg(feature = "database-mysql")]
-    #[tokio::test]
-    #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
-    async fn mysql_stores_jobs_with_their_queue_delay_and_context() {
-        let app = application(std::env::var("OMEGA_TEST_MYSQL_URL").unwrap()).await;
         push_contract(&app).await;
         transaction_contract(&app).await;
     }

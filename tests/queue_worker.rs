@@ -1,0 +1,725 @@
+//! The queue worker and the failed job commands, on SQLite, and on PostgreSQL and MySQL when
+//! they're available.
+
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::config::database::ConnectionConfig;
+use laravel::container::Inject;
+use laravel::db;
+use laravel::event::Event;
+use laravel::queue::events::{JobFailed, JobProcessed};
+use laravel::queue::{Attempt, JobId, job};
+use laravel::testing::{MakesConsoleRequests, TestCommandResult};
+use laravel::time::{Timestamp, ToSpan};
+use serde::{Deserialize, Serialize};
+
+use crate::queue::Records;
+use crate::queue::database::{create_failed_table, create_table};
+
+/// Fails its first `failures` runs, then succeeds.
+#[derive(Serialize, Deserialize)]
+struct Flaky {
+    id: u32,
+    failures: u32,
+}
+
+#[job(tries = 3, backoff = [10.seconds(), 1.minutes()])]
+impl Flaky {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
+        records.push(format!("flaky {} ran as attempt {}", self.id, attempt.number()));
+        if attempt.number() <= self.failures {
+            return Err(laravel::Error::msg(500, format!("flaky {} broke", self.id)));
+        }
+
+        Ok(())
+    }
+
+    async fn failed(self, error: &laravel::Error, records: Inject<Records>) {
+        records.push(format!("failed hook for flaky {}: {error}", self.id));
+    }
+}
+
+/// Releases itself whenever it runs.
+#[derive(Serialize, Deserialize)]
+struct Poll;
+
+#[job(queue = "polls")]
+impl Poll {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) {
+        records.push(format!("poll ran as attempt {}", attempt.number()));
+        attempt.release(30.seconds());
+    }
+}
+
+/// Releases itself whenever it runs, for at most an hour.
+#[derive(Serialize, Deserialize)]
+struct PollForAnHour;
+
+#[job(queue = "polls", retry_for = 1.hours())]
+impl PollForAnHour {
+    async fn handle(self, attempt: &Attempt) {
+        attempt.release(30.seconds());
+    }
+}
+
+/// Records its name, on the queue its dispatch chooses.
+#[derive(Serialize, Deserialize)]
+struct Note(String);
+
+#[job]
+impl Note {
+    async fn handle(self, records: Inject<Records>) {
+        records.push(self.0);
+    }
+}
+
+/// Runs past its timeout.
+#[derive(Serialize, Deserialize)]
+struct Slow;
+
+#[job(timeout = 100.milliseconds())]
+impl Slow {
+    async fn handle(self) {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+    }
+}
+
+/// Waits for another `Meet` to be running at the same time.
+#[derive(Serialize, Deserialize)]
+struct Meet(u32);
+
+/// How many `Meet` jobs are running, and whether two ever ran at once.
+#[derive(Default)]
+struct Meeting(tokio::sync::watch::Sender<(usize, bool)>);
+
+/// Counts a `Meet` job as running until it's dropped, including by its timeout.
+struct Present<'a>(&'a Meeting);
+
+impl Drop for Present<'_> {
+    fn drop(&mut self) {
+        self.0.0.send_modify(|(present, _)| *present -= 1);
+    }
+}
+
+#[job(timeout = 1.seconds())]
+impl Meet {
+    async fn handle(self, meeting: Inject<Meeting>, records: Inject<Records>) {
+        meeting.0.send_modify(|(present, met)| {
+            *present += 1;
+            *met |= *present >= 2;
+        });
+        let _present = Present(&meeting);
+        let _ = meeting.0.subscribe().wait_for(|(_, met)| *met).await;
+        records.push(format!("met {}", self.0));
+    }
+}
+
+/// Runs until the test opens its `Gate`.
+#[derive(Serialize, Deserialize)]
+struct Hold;
+
+/// Whether `Hold` jobs may finish.
+#[derive(Default)]
+struct Gate(tokio::sync::watch::Sender<bool>);
+
+#[job(timeout = 30.seconds())]
+impl Hold {
+    async fn handle(self, gate: Inject<Gate>) {
+        let _ = gate.0.subscribe().wait_for(|open| *open).await;
+    }
+}
+
+/// What the worker's events said, kept apart from what jobs record.
+#[derive(Default)]
+struct Seen(Records);
+
+const NOW: i64 = 1_800_000_000;
+
+/// An application working the `database` connection on `url`, with fresh jobs and failed jobs
+/// tables, at a fixed time.
+async fn application(url: impl Into<String>) -> Application {
+    let url = url.into();
+    let app = Application::configure()
+        .with_env(Env::default())
+        .with_config(move |config, _| {
+            config.queue.default = "database".into();
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), ConnectionConfig::new(url));
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+            services.instance(Seen::default());
+            services.instance(Meeting::default());
+            services.instance(Gate::default());
+        })
+        .with_events(|events, _| {
+            events.listen(|event: Event<JobProcessed>, seen: Inject<Seen>| async move {
+                seen.0.push(format!("{} {}", event.job.name, event.outcome));
+            });
+            events.listen(|event: Event<JobFailed>, seen: Inject<Seen>| async move {
+                seen.0
+                    .push(format!("{} failed for good: {}", event.job.name, event.error));
+            });
+        })
+        .create();
+    app.scope(async {
+        let connection = db::connection()?;
+        for table in ["jobs", "failed_jobs"] {
+            connection
+                .query(db::sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
+                .statement()
+                .await?;
+        }
+        connection.query(create_table(connection.driver())).statement().await?;
+        connection
+            .query(create_failed_table(connection.driver()))
+            .statement()
+            .await
+    })
+    .await
+    .unwrap();
+    app.travel_to(Timestamp::from_second(NOW).unwrap());
+
+    app
+}
+
+#[cfg(feature = "database-sqlite")]
+fn sqlite(name: &str) -> (crate::support::TempDir, String) {
+    let directory = crate::support::TempDir::new(name);
+    let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
+
+    (directory, url)
+}
+
+/// Run the worker until no job is available.
+async fn work(app: &Application, options: &str) -> TestCommandResult {
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        app.command(&format!("queue:work --stop-when-empty {options}")),
+    )
+    .await
+    .expect("the worker should stop once no job is available")
+}
+
+async fn dispatch<J: laravel::queue::Job>(app: &Application, job: J) -> JobId {
+    app.scope(async { laravel::queue::dispatch(job).await }).await.unwrap()
+}
+
+async fn statement(app: &Application, sql: &str) {
+    app.scope(async {
+        db::connection()?
+            .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
+            .statement()
+            .await
+    })
+    .await
+    .unwrap();
+}
+
+#[derive(Debug, PartialEq, Eq, db::FromRow)]
+struct Row {
+    queue: String,
+    attempts: i64,
+    failures: i64,
+    reserved_at: Option<i64>,
+    available_at: i64,
+}
+
+async fn rows(app: &Application) -> Vec<Row> {
+    app.scope(async {
+        db::connection()?
+            .query("SELECT queue, attempts, failures, reserved_at, available_at FROM jobs ORDER BY id")
+            .select_as()
+            .await
+    })
+    .await
+    .unwrap()
+}
+
+#[derive(Debug, db::FromRow)]
+struct FailedRow {
+    job_id: String,
+    connection: String,
+    queue: String,
+    error: String,
+}
+
+async fn failed(app: &Application) -> Vec<FailedRow> {
+    app.scope(async {
+        db::connection()?
+            .query("SELECT job_id, connection, queue, error FROM failed_jobs ORDER BY id")
+            .select_as()
+            .await
+    })
+    .await
+    .unwrap()
+}
+
+async fn records(app: &Application) -> Vec<String> {
+    app.resolve::<Records>().await.all()
+}
+
+async fn seen(app: &Application) -> Vec<String> {
+    app.resolve::<Seen>().await.0.all()
+}
+
+fn row(queue: &str, attempts: i64, failures: i64, available_in: i64) -> Row {
+    Row {
+        queue: queue.into(),
+        attempts,
+        failures,
+        reserved_at: None,
+        available_at: NOW + available_in,
+    }
+}
+
+/// The behavior every database the worker supports shares: retrying after the backoff, failing
+/// for good once tries run out, recovering an abandoned job, and retrying a failed job.
+async fn worker_contract(app: &Application) {
+    let flaky = "integration::queue_worker::Flaky";
+    let first = dispatch(app, Flaky { id: 1, failures: 2 }).await;
+    let second = dispatch(app, Flaky { id: 2, failures: 5 }).await;
+
+    let result = work(app, "").await;
+    result.assert_successful();
+    assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+    assert_eq!(
+        rows(app).await,
+        [row("default", 1, 1, 10), row("default", 1, 1, 10)],
+        "a failure waits out the first backoff"
+    );
+
+    app.travel(10.seconds());
+    work(app, "").await.assert_successful();
+    assert_eq!(
+        rows(app).await,
+        [row("default", 2, 2, 10 + 60), row("default", 2, 2, 10 + 60)],
+        "the second failure waits out the second backoff"
+    );
+
+    app.travel(1.minutes());
+    let result = work(app, "").await;
+    assert!(result.output().contains(" DONE"), "{}", result.output());
+    assert!(result.output().contains(" FAILED"), "{}", result.output());
+    assert!(rows(app).await.is_empty());
+    assert_eq!(
+        records(app).await,
+        [
+            "flaky 1 ran as attempt 1",
+            "flaky 2 ran as attempt 1",
+            "flaky 1 ran as attempt 2",
+            "flaky 2 ran as attempt 2",
+            "flaky 1 ran as attempt 3",
+            "flaky 2 ran as attempt 3",
+            "failed hook for flaky 2: flaky 2 broke",
+        ]
+    );
+    assert_eq!(
+        seen(app).await,
+        [
+            format!("{flaky} retrying"),
+            format!("{flaky} retrying"),
+            format!("{flaky} retrying"),
+            format!("{flaky} retrying"),
+            format!("{flaky} succeeded"),
+            format!("{flaky} failed for good: flaky 2 broke"),
+            format!("{flaky} failed"),
+        ]
+    );
+    let failures = failed(app).await;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(
+        (
+            failures[0].job_id.as_str(),
+            failures[0].connection.as_str(),
+            failures[0].queue.as_str()
+        ),
+        (second.to_string().as_str(), "database", "default")
+    );
+    assert_eq!(failures[0].error, "flaky 2 broke");
+    assert_ne!(first, second);
+
+    app.command("queue:failed")
+        .await
+        .assert_successful()
+        .assert_output_contains(&second.to_string())
+        .assert_output_contains(flaky);
+    app.command(&format!("queue:retry {second}"))
+        .await
+        .assert_successful()
+        .assert_error_output_contains("back onto the `default` queue");
+    assert!(failed(app).await.is_empty());
+    assert_eq!(rows(app).await, [row("default", 0, 0, 70)], "a retried job starts over");
+    app.command("queue:clear").await.assert_successful();
+
+    // A job whose worker stopped mid-run is reserved again, and the run counts as a failure...
+    dispatch(app, Flaky { id: 3, failures: 0 }).await;
+    dispatch(app, Poll).await;
+    statement(
+        app,
+        &format!("UPDATE jobs SET attempts = 1, reserved_at = {}", NOW - 120),
+    )
+    .await;
+    let result = work(app, "--queue=default,polls").await;
+    result.assert_successful();
+    let records = records(app).await;
+    assert_eq!(records.last().unwrap(), "flaky 3 ran as attempt 2", "{records:?}");
+    assert!(
+        !records.iter().any(|record| record.starts_with("poll")),
+        "a job without tries left doesn't run again"
+    );
+    let failures = failed(app).await;
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].error.contains("worker stopped"), "{}", failures[0].error);
+
+    // A running job's reservation is renewed, so it doesn't lapse and go to another worker...
+    dispatch(app, Hold).await;
+    let held = async {
+        let reserved_at = wait_for_reservation(app, |_| true).await;
+        app.travel(45.seconds());
+        wait_for_reservation(app, |renewed| renewed == reserved_at + 45).await;
+        app.travel(30.seconds());
+        work(app, "").await.assert_successful();
+        assert_eq!(rows(app).await[0].attempts, 1, "another worker took the running job");
+        app.resolve::<Gate>().await.0.send_replace(true);
+    };
+    let (holding, ()) = tokio::join!(work(app, ""), held);
+    holding
+        .assert_successful()
+        .assert_output_contains("Hold")
+        .assert_output_contains("DONE");
+
+    // Workers racing for the same jobs each claim different ones...
+    for note in 0..40 {
+        dispatch(app, Note(format!("note {note:02}"))).await;
+    }
+    let (first, second) = tokio::join!(work(app, "--concurrency=4"), work(app, "--concurrency=4"));
+    first.assert_successful();
+    second.assert_successful();
+    let mut notes: Vec<_> = records_after(app, "note").await;
+    notes.sort();
+    assert_eq!(notes, (0..40).map(|note| format!("note {note:02}")).collect::<Vec<_>>());
+    assert!(rows(app).await.is_empty());
+}
+
+/// Wait until the first job is reserved at a time that satisfies `expected`, returning the time.
+async fn wait_for_reservation(app: &Application, expected: impl Fn(i64) -> bool) -> i64 {
+    let reserved_at = async {
+        loop {
+            if let Some(reserved_at) = rows(app).await.first().and_then(|row| row.reserved_at)
+                && expected(reserved_at)
+            {
+                return reserved_at;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+
+    tokio::time::timeout(Duration::from_secs(20), reserved_at)
+        .await
+        .expect("the worker should renew the job's reservation")
+}
+
+async fn records_after(app: &Application, prefix: &str) -> Vec<String> {
+    records(app)
+        .await
+        .into_iter()
+        .filter(|record| record.starts_with(prefix))
+        .collect()
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn sqlite_workers_retry_fail_and_recover_jobs() {
+    let (_directory, url) = sqlite("queue-worker");
+    worker_contract(&application(url).await).await;
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_queues_push_and_work_jobs() {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL").unwrap();
+    database_contracts(url).await;
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_queues_push_and_work_jobs() {
+    let url = std::env::var("OMEGA_TEST_MYSQL_URL").unwrap();
+    database_contracts(url).await;
+}
+
+/// Every queue contract on one database, in turn, since they share its tables.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+async fn database_contracts(url: String) {
+    let app = crate::queue::database::application(url.clone()).await;
+    crate::queue::database::push_contract(&app).await;
+    crate::queue::database::transaction_contract(&app).await;
+    worker_contract(&application(url).await).await;
+}
+
+#[cfg(feature = "database-sqlite")]
+mod sqlite {
+    use super::*;
+
+    #[tokio::test]
+    async fn workers_take_queues_in_priority_order_and_stop_after_max_jobs() {
+        let (_directory, url) = sqlite("queue-priority");
+        let app = application(url).await;
+        for (name, queue) in [
+            ("low 1", "low"),
+            ("high 1", "high"),
+            ("low 2", "low"),
+            ("high 2", "high"),
+        ] {
+            app.scope(async { Note(name.into()).dispatch().on_queue(queue).await })
+                .await
+                .unwrap();
+        }
+
+        let result = work(&app, "--queue=high,low --max-jobs=3").await;
+        result.assert_successful().assert_error_output_contains(
+            "Processing jobs from the `high`, `low` queues on the `database` connection.",
+        );
+        assert_eq!(records(&app).await, ["high 1", "high 2", "low 1"]);
+        assert_eq!(result.output().matches("integration::queue_worker::Note").count(), 3);
+        assert_eq!(rows(&app).await, [row("low", 0, 0, 0)]);
+    }
+
+    #[tokio::test]
+    async fn a_job_running_past_its_timeout_fails() {
+        let (_directory, url) = sqlite("queue-timeout");
+        let app = application(url).await;
+        dispatch(&app, Slow).await;
+
+        work(&app, "")
+            .await
+            .assert_successful()
+            .assert_output_contains(" FAILED");
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].error, "The job ran longer than its timeout of 100ms");
+    }
+
+    #[tokio::test]
+    async fn concurrent_workers_run_jobs_at_the_same_time() {
+        let (_directory, url) = sqlite("queue-concurrency");
+        let app = application(url).await;
+        dispatch(&app, Meet(1)).await;
+        dispatch(&app, Meet(2)).await;
+
+        work(&app, "--concurrency=2").await.assert_successful();
+        let mut met = records(&app).await;
+        met.sort();
+        assert_eq!(met, ["met 1", "met 2"]);
+        assert!(failed(&app).await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_single_worker_runs_one_job_at_a_time() {
+        let (_directory, url) = sqlite("queue-sequential");
+        let app = application(url).await;
+        dispatch(&app, Meet(1)).await;
+        dispatch(&app, Meet(2)).await;
+
+        work(&app, "").await.assert_successful();
+        assert!(records(&app).await.is_empty(), "neither job met the other");
+        assert_eq!(failed(&app).await.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn releases_dont_use_tries_but_are_bounded() {
+        let (_directory, url) = sqlite("queue-releases");
+        let app = application(url).await;
+        dispatch(&app, Poll).await;
+
+        let result = work(&app, "--queue=polls").await;
+        result.assert_successful().assert_output_contains(" RELEASED");
+        app.travel(30.seconds());
+        work(&app, "--queue=polls").await.assert_successful();
+        assert_eq!(
+            rows(&app).await,
+            [row("polls", 2, 0, 30 + 30)],
+            "releases count as runs, not failures"
+        );
+
+        statement(&app, "UPDATE jobs SET attempts = 99").await;
+        app.travel(30.seconds());
+        work(&app, "--queue=polls").await.assert_output_contains(" FAILED");
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].error.contains("has run 100 times"), "{}", failures[0].error);
+
+        dispatch(&app, PollForAnHour).await;
+        statement(&app, "UPDATE jobs SET attempts = 500").await;
+        work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
+        app.travel(2.hours());
+        work(&app, "--queue=polls").await.assert_output_contains(" FAILED");
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 2);
+        assert!(
+            failures[1].error.contains("after its `retry_for` passed"),
+            "{}",
+            failures[1].error
+        );
+    }
+
+    #[tokio::test]
+    async fn unreadable_jobs_fail_for_good() {
+        let (_directory, url) = sqlite("queue-unreadable");
+        let app = application(url).await;
+        let id = "0199f3c2-0000-7000-8000-000000000000";
+        statement(
+            &app,
+            &format!(
+                "INSERT INTO jobs (queue, payload, attempts, failures, available_at, created_at) VALUES \
+                 ('default', 'not json', 0, 0, 0, 0), \
+                 ('default', '{{\"version\":1,\"id\":\"{id}\",\"job\":\"removed.job\",\"data\":null,\"dispatched_at\":0}}', 0, 0, 0, 0)"
+            ),
+        )
+        .await;
+
+        let result = work(&app, "").await;
+        result
+            .assert_successful()
+            .assert_output_contains("removed.job")
+            .assert_output_contains("an unreadable job");
+        assert!(rows(&app).await.is_empty());
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 2);
+        assert!(failures[0].error.contains("couldn't be read"), "{}", failures[0].error);
+        assert_eq!(failures[1].job_id, id);
+        assert!(
+            failures[1].error.contains("No job named `removed.job`"),
+            "{}",
+            failures[1].error
+        );
+
+        // Retrying every failed job skips the one that can't be read, rather than stopping at it...
+        app.command("queue:retry all")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains(&format!("Failed job `{}` couldn't be retried", failures[0].job_id))
+            .assert_error_output_contains(&format!("Pushed failed job `{id}`"));
+        assert_eq!(rows(&app).await.len(), 1);
+        assert_eq!(failed(&app).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn failed_jobs_can_be_listed_retried_forgotten_and_flushed() {
+        let (_directory, url) = sqlite("queue-failed");
+        let app = application(url).await;
+        app.command("queue:failed")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("No failed jobs.");
+
+        let ids = [
+            dispatch(&app, Flaky { id: 1, failures: 9 }).await,
+            dispatch(&app, Flaky { id: 2, failures: 9 }).await,
+            dispatch(&app, Flaky { id: 3, failures: 9 }).await,
+        ];
+        statement(&app, "UPDATE jobs SET failures = 2").await;
+        work(&app, "").await.assert_successful();
+        statement(&app, &format!("UPDATE failed_jobs SET failed_at = {}", NOW - 7200)).await;
+        statement(
+            &app,
+            &format!("UPDATE failed_jobs SET failed_at = {NOW} WHERE job_id = '{}'", ids[2]),
+        )
+        .await;
+        assert_eq!(failed(&app).await.len(), 3);
+
+        app.command(&format!("queue:forget {}", ids[0]))
+            .await
+            .assert_successful()
+            .assert_error_output_contains(format!("Deleted failed job `{}`.", ids[0]).as_str());
+        app.command(&format!("queue:forget {}", ids[0]))
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains("No failed job has the ID");
+        app.command("queue:flush --hours=1")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Deleted 1 failed job.");
+        assert_eq!(failed(&app).await[0].job_id, ids[2].to_string());
+
+        app.command("queue:retry nonsense all")
+            .await
+            .assert_successful()
+            .assert_error_output_contains(format!("Pushed failed job `{}`", ids[2]).as_str());
+        assert!(failed(&app).await.is_empty());
+        assert_eq!(rows(&app).await.len(), 1);
+        app.command("queue:retry nonsense")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains("No failed job has the ID `nonsense`.");
+
+        app.command("queue:clear")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Cleared 1 job from the `default` queue on the `database` connection.");
+        assert!(rows(&app).await.is_empty());
+        app.command("queue:flush").await.assert_successful();
+    }
+
+    #[tokio::test]
+    async fn without_a_failed_jobs_table_failures_are_discarded() {
+        let (_directory, url) = sqlite("queue-discard");
+        drop(application(url.clone()).await);
+        let app = Application::configure()
+            .with_env(Env::default())
+            .with_config(move |config, _| {
+                config.queue.failed = laravel::config::queue::FailedJobs::Null;
+                config.database.default = "primary".into();
+                config
+                    .database
+                    .connections
+                    .insert("primary".into(), ConnectionConfig::new(url));
+            })
+            .with_services(|services| {
+                services.instance(Records::default());
+            })
+            .create();
+        dispatch(&app, Flaky { id: 1, failures: 9 }).await;
+        statement(&app, "UPDATE jobs SET failures = 2").await;
+
+        work(&app, "")
+            .await
+            .assert_successful()
+            .assert_output_contains(" FAILED");
+        assert!(rows(&app).await.is_empty());
+        app.command("queue:failed")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Failed jobs aren't kept");
+    }
+
+    #[tokio::test]
+    async fn only_database_connections_can_be_worked() {
+        let (_directory, url) = sqlite("queue-sync");
+        let app = application(url).await;
+
+        app.command("queue:work sync --stop-when-empty")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains(
+                "The queue connection `sync` uses the `sync` driver, which keeps no jobs to work",
+            );
+    }
+
+    #[tokio::test]
+    async fn a_missing_table_stops_a_worker_that_stops_when_empty() {
+        let (_directory, url) = sqlite("queue-missing");
+        let app = application(url).await;
+        statement(&app, "DROP TABLE jobs").await;
+
+        work(&app, "").await.assert_exit_code(1);
+    }
+}

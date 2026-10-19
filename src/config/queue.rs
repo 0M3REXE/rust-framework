@@ -1,4 +1,5 @@
-//! The `queue` configuration section: named connections that keep queued jobs.
+//! The `queue` configuration section: named connections that keep queued jobs, and where failed
+//! jobs are kept.
 
 use std::collections::BTreeMap;
 
@@ -10,6 +11,7 @@ use super::Env;
 /// | --- | --- | --- |
 /// | `default` | `QUEUE_CONNECTION` | `database` |
 /// | `connections` | | `database`, `sync` and `null` |
+/// | `failed` | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table |
 ///
 /// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`.
 /// No connection is opened while reading configuration.
@@ -32,6 +34,8 @@ pub struct Queue {
     pub default: String,
     /// Connection definitions, keyed by arbitrary application-defined names.
     pub connections: BTreeMap<String, ConnectionConfig>,
+    /// Where jobs that have failed for good are kept, so they can be retried.
+    pub failed: FailedJobs,
 }
 
 impl Default for Queue {
@@ -39,6 +43,7 @@ impl Default for Queue {
         let mut queue = Self {
             default: "database".into(),
             connections: BTreeMap::new(),
+            failed: FailedJobs::default(),
         };
         queue
             .add_connection("database", DatabaseQueue::new())
@@ -55,6 +60,7 @@ impl Queue {
         let mut queue = Self::default();
         queue.default = env.get("QUEUE_CONNECTION").unwrap_or(queue.default);
         queue.add_connection("database", DatabaseQueue::from_env(env));
+        queue.failed = DatabaseFailedJobs::from_env(env).into();
 
         queue
     }
@@ -172,6 +178,84 @@ impl Default for DatabaseQueue {
     }
 }
 
+/// Where jobs that have failed for good are kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FailedJobs {
+    /// In a database table, which the application creates with the failed jobs table schema.
+    Database(DatabaseFailedJobs),
+    /// Nowhere: a job that fails for good is reported, then discarded.
+    Null,
+}
+
+impl Default for FailedJobs {
+    fn default() -> Self {
+        Self::Database(DatabaseFailedJobs::new())
+    }
+}
+
+impl From<DatabaseFailedJobs> for FailedJobs {
+    fn from(failed: DatabaseFailedJobs) -> Self {
+        Self::Database(failed)
+    }
+}
+
+/// Failed jobs kept in a database table.
+///
+/// ```
+/// use laravel::config::queue::DatabaseFailedJobs;
+///
+/// let failed = DatabaseFailedJobs::new().connection("reporting").table("failed_report_jobs");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseFailedJobs {
+    /// The database connection's name, or `None` for the default connection.
+    pub connection: Option<String>,
+    /// The table, optionally qualified by its schema, as `queue.failed_jobs`.
+    pub table: String,
+}
+
+impl DatabaseFailedJobs {
+    /// Failed jobs in the `failed_jobs` table of the default database connection.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            connection: None,
+            table: "failed_jobs".into(),
+        }
+    }
+
+    /// Failed jobs using `DB_QUEUE_FAILED_CONNECTION` and `DB_QUEUE_FAILED_TABLE`, when they're set.
+    pub fn from_env(env: &Env) -> Self {
+        let failed = Self::new();
+
+        Self {
+            connection: env.get("DB_QUEUE_FAILED_CONNECTION").or(failed.connection),
+            table: env.get("DB_QUEUE_FAILED_TABLE").unwrap_or(failed.table),
+        }
+    }
+
+    /// Use a named database connection rather than the default one.
+    #[must_use]
+    pub fn connection(mut self, name: impl Into<String>) -> Self {
+        self.connection = Some(name.into());
+        self
+    }
+
+    /// Use another table.
+    #[must_use]
+    pub fn table(mut self, table: impl Into<String>) -> Self {
+        self.table = table.into();
+        self
+    }
+}
+
+impl Default for DatabaseFailedJobs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +267,8 @@ mod tests {
             ("DB_QUEUE_CONNECTION", "jobs"),
             ("DB_QUEUE_TABLE", "queued_jobs"),
             ("DB_QUEUE", "emails"),
+            ("DB_QUEUE_FAILED_CONNECTION", "audit"),
+            ("DB_QUEUE_FAILED_TABLE", "dead_jobs"),
         ]);
         let queue = Queue::from_env(&env);
 
@@ -193,6 +279,13 @@ mod tests {
                 connection: Some("jobs".into()),
                 table: "queued_jobs".into(),
                 queue: "emails".into(),
+            })
+        );
+        assert_eq!(
+            queue.failed,
+            FailedJobs::Database(DatabaseFailedJobs {
+                connection: Some("audit".into()),
+                table: "dead_jobs".into(),
             })
         );
         assert_eq!(Queue::from_env(&Env::default()), Queue::default());

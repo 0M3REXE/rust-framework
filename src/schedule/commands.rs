@@ -7,13 +7,13 @@ use futures_util::FutureExt;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use jiff::{Timestamp, Unit, Zoned};
 use serde::Serialize;
-use tokio::sync::{OnceCell, mpsc, watch};
+use tokio::sync::{OnceCell, mpsc};
 use tokio::time::Instant;
 
 use super::events::{ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting};
 use super::{Schedule, Task, TaskResult};
 use crate::cache::Lock;
-use crate::console::{Command, Commands, Console, Signal, clap};
+use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::Context;
 use crate::event;
@@ -510,19 +510,6 @@ fn until_next_minute() -> Duration {
 fn remaining_minute(now: Timestamp) -> Duration {
     let nanos = now.as_nanosecond().rem_euclid(60_000_000_000);
     Duration::from_nanos((60_000_000_000 - nanos) as u64)
-}
-
-/// Trap SIGINT and SIGTERM for this invocation, flagging the returned receiver when either arrives.
-fn trap_stop(command: &impl Command) -> std::io::Result<watch::Receiver<bool>> {
-    let mut signals = vec![Signal::Interrupt];
-    #[cfg(unix)]
-    signals.push(Signal::Terminate);
-
-    let (stop, stopping) = watch::channel(false);
-    command.trap(signals, move |_| {
-        stop.send_replace(true);
-    })?;
-    Ok(stopping)
 }
 
 pub(super) async fn catch<F, T>(future: F) -> Result<T>

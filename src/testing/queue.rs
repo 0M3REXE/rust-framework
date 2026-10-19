@@ -5,7 +5,7 @@ use std::pin::Pin;
 use jiff::ZonedArithmetic;
 
 use crate::context::Context;
-use crate::queue::{Job, Outcome, Payload};
+use crate::queue::{Job, Outcome, Payload, Place};
 use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
@@ -82,8 +82,15 @@ impl<J: Job> TestJob<J> {
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
                 let outcome = match Payload::new(&job, &context) {
-                    Ok(payload) => payload.run(&connection, queue, attempt, false).await,
-                    Err(error) => Outcome::Failed(error),
+                    Ok(payload) => {
+                        let place = Place {
+                            connection: &connection,
+                            queue,
+                            number: attempt,
+                        };
+                        payload.run(place).await
+                    }
+                    Err(error) => Outcome::Failed { error, retry: false },
                 };
 
                 TestJobResult { job: J::NAME, outcome }
@@ -113,7 +120,7 @@ impl TestJobResult {
     #[must_use]
     pub const fn error(&self) -> Option<&Error> {
         match &self.outcome {
-            Outcome::Failed(error) => Some(error),
+            Outcome::Failed { error, .. } => Some(error),
             Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => None,
         }
     }
@@ -221,7 +228,7 @@ impl TestJobResult {
             Outcome::Succeeded => "succeeded".to_owned(),
             Outcome::Released(delay) => format!("was released for {delay:?}"),
             Outcome::Deleted => "was deleted".to_owned(),
-            Outcome::Failed(error) => format!("failed: {error}"),
+            Outcome::Failed { error, .. } => format!("failed: {error}"),
         }
     }
 }
