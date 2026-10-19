@@ -33,6 +33,7 @@
     - [Vite and Inertia](#differs-vite-inertia)
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
+    - [Queues](#differs-queues)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
 - [What isn't here yet](#what-isnt-here-yet)
@@ -283,6 +284,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `tests/TestCase.php` | `src/testing.rs` |
 | `app/Console/Commands`, `routes/console.php` | `src/console/` |
 | `app/Events`, `app/Listeners` | `src/events/`, `src/listeners/` |
+| `app/Jobs` | Any module, such as `src/jobs/`, with `#[job]` on each job's `impl` |
 | `routes/web.php`, `routes/api.php` | `src/routes/web.rs`, `src/routes/api.rs` |
 | `app/Http/Controllers` | `src/http/handlers/` |
 | `app/Http/Middleware` | `src/http/middleware/` |
@@ -646,7 +648,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `php.ini` limits time and body size, with `post_max_size` and `upload_max_filesize` | Every route has a 30 second timeout (`503`). A body over its `LimitBody`, 2 MB, or a multipart form over its `LimitUploads`, 16 MB, is a `413`. Each is configurable per route |
 | HTTP exceptions, even `abort(500)`, and expected types such as validation and authorization failures are never reported, but other exceptions are | Server error statuses are reported and other statuses, such as client errors, aren't, whatever the error's type |
 | `Context` values are a log record's `extra` | They're a JSON line's `context`, and follow the message's fields in text |
-| `Context` has stacks, counters, `remember`, and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, and `all`, and hidden twins of `add`, `get`, and `forget`, for the request or scope. There are no queues yet |
+| `Context` has stacks, counters, `remember`, and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, and `all`, and hidden twins of `add`, `get`, and `forget`, for the request or scope. Its values, hidden ones included, travel with queued jobs |
 | An error page's message is the status's ("Not Found"), and `abort(404)` JSON has an empty message | A client error's page shows its message, and its JSON message is "Not Found". A server error's message is hidden, in JSON too |
 | A `419` page reads "Page Expired" | It reads "CSRF token mismatch.", as the JSON does in both |
 | `response()->file()` of a missing file is a `500` | It's a `404` |
@@ -770,7 +772,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Schedules use the app timezone, with per-task overrides, and listings can convert expressions into a display timezone | Schedules and listings always use UTC, without timezone overrides or conversion |
 | `between` compares the moment the schedule was defined, so a run starting just after its end time is excluded | `between` and `unless_between` compare the invocation's minute, including both boundary minutes |
 | `schedule:list --json` describes PHP commands and callback locations | The same 13.x JSON fields and UTC date formatting. Commands have an `app` prefix, functions their Rust path, and closures their location, as in `Closure at: src/console/mod.rs:12`. Human-readable next-due labels are in English |
-| `runInBackground` starts commands independently | There's no background option for tasks. Dispatch durable jobs from callbacks once queues are available |
+| `runInBackground` starts commands independently | There's no background option for tasks. [Dispatch a queued job](queues.md#dispatching-jobs) from a callback instead |
 | `thenPing`, ping hooks, and `emailOutputTo` send external notifications | There's no ping or email-output API. Use typed hooks and your own services |
 | `onOneServer` elects one invocation for a minute and reuses the result for sub-minute repeats | `on_one_runner()` uses [cache locks](cache.md#atomic-locks) with the same election lifetime, in the store `Schedule::use_cache` selects. Callbacks need explicit names, and the JSON keeps the `on_one_server` field |
 | Callback election identities use their names, and process identities use the cron expression and command | Identities include the name, cron expression, repeat interval, action kind, and exact process arguments, and keys include the full UTC minute, so they aren't shared with Laravel Classic. Names can tell identical process definitions apart |
@@ -781,6 +783,28 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Maintenance-mode controls | Not yet |
 | Callback failures may stop the rest of `schedule:run`, and command failures don't set its exit status | Failing tasks, filters, hooks, and events are reported, later tasks still run, and the invocation exits with status `1` |
 | Command completion hooks receive the captured output | Hooks receive `Event<TaskResult>`, with the status, duration, and an optional output file path. Output isn't loaded into memory |
+
+<a name="differs-queues"></a>
+### Queues
+
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*` variables, and the `database`, `sync`, and `null` drivers. These differences follow from Rust's types:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A job is a class implementing `ShouldQueue`, with `Queueable` and a `handle` method | A job is a struct deriving `Serialize` and `Deserialize`, with `#[job]` on the `impl` holding its async `handle`. Services are `Inject<T>` arguments |
+| `$tries`, `$backoff`, `$timeout`, `retryUntil()`, and `#[Queue]` are properties, methods, or attributes | They're `#[job(tries = 3, backoff = [..], timeout = 2.minutes(), retry_for = 1.hours(), queue = "..")]` options, read from the job's type when it runs rather than stored with it |
+| The `jobs` table comes from a migration | There's no migration yet, so create the table from the [schema](queues.md#the-jobs-table). It has a `failures` column too |
+| Jobs are stored with PHP's serialization, under their class name | Jobs are stored as JSON, under their type's path or the `#[job(name = "..")]` you give them. Payloads aren't compatible with Laravel Classic's workers |
+| `ProcessPodcast::dispatch($podcast)` dispatches when the pending dispatch is destroyed | `ProcessPodcast { .. }.dispatch().await?` dispatches when it's awaited, and returns the job's ID |
+| `afterCommit`, `beforeCommit`, and the connection's `after_commit` choose whether jobs wait for transactions | Every dispatch inside a transaction waits for it to commit, and is discarded on rollback. `dispatch_sync` doesn't wait |
+| `delay` takes seconds or a `DateTime` | `delay` takes a span, a duration, a `Timestamp`, or a `Zoned` |
+| `$this->release()`, `$this->delete()`, and `$this->fail()` act on the job straight away | `attempt.release(..)`, `attempt.delete()`, and `attempt.fail(..)` on an `&Attempt` argument take effect when `handle` returns |
+| A release counts as an attempt, so jobs that release themselves need high `$tries` and a `$maxExceptions` | A release doesn't count toward `tries`, which counts failures, so there's no `max_exceptions` |
+| Closures can be dispatched as jobs | A closure can't be serialized, so make it a job, or use [`task::background`](tasks.md#managed-background-work) for in-process work |
+| `QUEUE_CONNECTION=null` selects the `null` connection | `null` counts as unset for every environment variable, so set `config.queue.default` instead |
+| `Queue::fake()` and `Bus::fake()`, with `assertPushedOn` and job class names | `queue::fake()`, with typed assertions such as `assert_pushed_where::<T>(\|job\| job.queue() == "podcasts")` |
+| `withFakeQueueInteractions()` and `assertReleased` | `app.job(job).await.assert_released()`, from the `RunsJobs` testing trait |
+| `queue:work`, failed job storage, unique jobs, job middleware, chains, batches, and the Redis, SQS, and Beanstalkd drivers | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing
@@ -815,4 +839,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, queues, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, a queue worker, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.

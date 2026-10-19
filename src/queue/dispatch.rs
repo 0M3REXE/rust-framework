@@ -1,0 +1,204 @@
+//! Dispatching a job: choosing its connection, queue and delay, then pushing it.
+
+use std::any::TypeId;
+use std::future::IntoFuture;
+use std::panic::Location;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use jiff::{SignedDuration, Span, Timestamp, Zoned};
+
+use super::payload::{Outcome, Payload};
+use super::{Job, JobId, QueueManager};
+use crate::Result;
+use crate::context::Context;
+
+/// A job on its way to the queue. Await it to push the job, after choosing where it goes.
+///
+/// Inside a database transaction, the job is held until the transaction commits, and discarded if
+/// it rolls back, so a worker never runs it against data that isn't committed. Awaiting then
+/// returns as soon as the job is held.
+///
+/// ```no_run
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # pub struct ProcessPodcast { pub podcast_id: i64 }
+/// # #[laravel::queue::job]
+/// # impl ProcessPodcast { async fn handle(self) {} }
+/// use laravel::time::ToSpan;
+///
+/// # async fn example() -> laravel::Result<()> {
+/// ProcessPodcast { podcast_id: 42 }.dispatch().await?;
+/// ProcessPodcast { podcast_id: 42 }
+///     .dispatch()
+///     .on_connection("database")
+///     .on_queue("podcasts")
+///     .delay(10.minutes())
+///     .await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "a job is dispatched only when the dispatch is awaited"]
+pub struct PendingDispatch<J> {
+    job: J,
+    connection: Option<String>,
+    queue: Option<String>,
+    delay: Option<Delay>,
+    caller: &'static Location<'static>,
+}
+
+impl<J: Job> PendingDispatch<J> {
+    #[track_caller]
+    pub(super) fn new(job: J) -> Self {
+        Self {
+            job,
+            connection: None,
+            queue: None,
+            delay: None,
+            caller: Location::caller(),
+        }
+    }
+
+    /// Push the job to this connection rather than the default one.
+    pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
+        self.connection = Some(connection.into());
+        self
+    }
+
+    /// Push the job to this queue rather than the one its options or connection choose.
+    pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = Some(queue.into());
+        self
+    }
+
+    /// Keep the job from running for a while, as `10.minutes()`, or until a time, as a
+    /// [`Timestamp`]. The `sync` connection runs the job straight away regardless.
+    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+        self.delay = Some(delay.into());
+        self
+    }
+
+    async fn send(self) -> Result<JobId> {
+        let context = Context::expect_for("laravel::queue::dispatch()", self.caller);
+        let manager = QueueManager::of(context.services());
+        let connection = self
+            .connection
+            .unwrap_or_else(|| manager.default_connection().to_owned());
+        let queue = match self.queue {
+            Some(queue) => queue,
+            None => manager.default_queue::<J>(&connection)?,
+        };
+        let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+        let payload = Payload::new(&self.job, &context)?;
+        let id = payload.id;
+
+        let push = move || async move {
+            if manager
+                .fakes
+                .record(TypeId::of::<J>(), &payload, &connection, &queue, delay)
+            {
+                return Ok(());
+            }
+
+            manager.push(&connection, &queue, &payload, delay).await
+        };
+        #[cfg(feature = "database")]
+        crate::db::after_commit(push).await?;
+        #[cfg(not(feature = "database"))]
+        push().await?;
+
+        Ok(id)
+    }
+}
+
+impl<J: Job> IntoFuture for PendingDispatch<J> {
+    type Output = Result<JobId>;
+    type IntoFuture = BoxFuture<'static, Result<JobId>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.send())
+    }
+}
+
+/// Run a job straight away in this process, rather than queueing it, and return its error.
+///
+/// The job runs as a worker would run it, in a fresh context of the application with the
+/// dispatching context's values. A failure runs its `failed` hook. Unlike a dispatch, this
+/// doesn't wait for a database transaction to commit.
+pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) -> Result<()> {
+    let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
+    let manager = QueueManager::of(context.services());
+    let queue = J::options().queue.unwrap_or("default");
+    let payload = Payload::new(&job, &context)?;
+    if manager
+        .fakes
+        .record(TypeId::of::<J>(), &payload, "sync", queue, Duration::ZERO)
+    {
+        return Ok(());
+    }
+
+    match payload.run("sync", queue, 1, true).await {
+        Outcome::Failed(error) => Err(error),
+        Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => Ok(()),
+    }
+}
+
+/// How long a dispatched job waits before it may run: for a while, or until a time.
+///
+/// Spans such as `10.minutes()`, durations and timestamps convert into one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delay(Kind);
+
+#[derive(Debug, Clone, PartialEq)]
+enum Kind {
+    For(Duration),
+    Until(Timestamp),
+}
+
+impl Delay {
+    /// How long is left to wait, from now on the application's clock.
+    fn remaining(&self) -> Duration {
+        match &self.0 {
+            Kind::For(duration) => *duration,
+            Kind::Until(time) => {
+                let now = Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH);
+
+                Duration::try_from(time.duration_since(now)).unwrap_or(Duration::ZERO)
+            }
+        }
+    }
+}
+
+impl From<Span> for Delay {
+    fn from(span: Span) -> Self {
+        Self(Kind::For(crate::clock::exact_duration(span)))
+    }
+}
+
+impl From<SignedDuration> for Delay {
+    fn from(duration: SignedDuration) -> Self {
+        Self(Kind::For(Duration::try_from(duration).unwrap_or(Duration::ZERO)))
+    }
+}
+
+impl From<Duration> for Delay {
+    fn from(duration: Duration) -> Self {
+        Self(Kind::For(duration))
+    }
+}
+
+impl From<Timestamp> for Delay {
+    fn from(time: Timestamp) -> Self {
+        Self(Kind::Until(time))
+    }
+}
+
+impl From<Zoned> for Delay {
+    fn from(time: Zoned) -> Self {
+        Self(Kind::Until(time.timestamp()))
+    }
+}
+
+impl From<&Zoned> for Delay {
+    fn from(time: &Zoned) -> Self {
+        Self(Kind::Until(time.timestamp()))
+    }
+}

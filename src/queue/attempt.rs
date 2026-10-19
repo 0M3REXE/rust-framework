@@ -1,0 +1,127 @@
+//! One run of a job, and what the job asks the queue to do once it returns.
+
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use jiff::ZonedArithmetic;
+
+use super::JobId;
+use crate::Error;
+
+/// One run of a job: which job, where it came from, and how many times it has run.
+///
+/// A job's `handle` may take `&Attempt` to ask the queue to release it for later, delete it, or
+/// fail it without retrying. Each request takes effect once `handle` returns, and a later
+/// request replaces an earlier one:
+///
+/// ```no_run
+/// use laravel::container::Inject;
+/// use laravel::queue::{Attempt, job};
+/// use laravel::time::ToSpan;
+/// # pub struct AudioProcessor;
+/// # impl AudioProcessor { async fn is_busy(&self) -> bool { false } }
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// pub struct ProcessPodcast {
+///     pub podcast_id: i64,
+/// }
+///
+/// #[job]
+/// impl ProcessPodcast {
+///     async fn handle(self, audio: Inject<AudioProcessor>, attempt: &Attempt) {
+///         if audio.is_busy().await {
+///             attempt.release(30.seconds());
+///         }
+///     }
+/// }
+/// ```
+#[derive(Debug)]
+pub struct Attempt {
+    id: JobId,
+    name: &'static str,
+    connection: String,
+    queue: String,
+    number: u32,
+    requested: Mutex<Option<Requested>>,
+}
+
+/// What a job asked the queue to do once it returns.
+#[derive(Debug)]
+pub(crate) enum Requested {
+    Release(Duration),
+    Delete,
+    Fail(Error),
+}
+
+impl Attempt {
+    pub(crate) fn new(id: JobId, name: &'static str, connection: &str, queue: &str, number: u32) -> Self {
+        Self {
+            id,
+            name,
+            connection: connection.to_owned(),
+            queue: queue.to_owned(),
+            number,
+            requested: Mutex::new(None),
+        }
+    }
+
+    /// The job's ID, assigned when it was dispatched.
+    #[must_use]
+    pub const fn id(&self) -> JobId {
+        self.id
+    }
+
+    /// The job's name, as `#[job]` registered it.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The connection the job came from, such as `database`.
+    #[must_use]
+    pub fn connection(&self) -> &str {
+        &self.connection
+    }
+
+    /// The queue the job came from, such as `default`.
+    #[must_use]
+    pub fn queue(&self) -> &str {
+        &self.queue
+    }
+
+    /// Which run this is, starting at 1.
+    #[must_use]
+    pub const fn number(&self) -> u32 {
+        self.number
+    }
+
+    /// Put the job back on its queue, to run again after `delay`. A release isn't a failure, so it
+    /// doesn't count toward the job's tries. The `sync` connection doesn't run jobs again.
+    pub fn release(&self, delay: impl Into<ZonedArithmetic>) {
+        self.request(Requested::Release(crate::clock::exact_duration(delay)));
+    }
+
+    /// Remove the job from its queue without running it again or failing it.
+    pub fn delete(&self) {
+        self.request(Requested::Delete);
+    }
+
+    /// Fail the job for good, without retrying it: its `failed` hook runs with `error`.
+    pub fn fail(&self, error: impl Into<Error>) {
+        self.request(Requested::Fail(error.into()));
+    }
+
+    fn request(&self, requested: Requested) {
+        let replaced = self
+            .requested
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(requested);
+        drop(replaced);
+    }
+
+    /// What the job asked for, taken once it returns.
+    pub(crate) fn take_request(&self) -> Option<Requested> {
+        self.requested.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+}

@@ -20,8 +20,10 @@
 //! ```
 
 mod console;
+mod queue;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
+pub use self::queue::{RunsJobs, TestJob, TestJobResult};
 
 use std::fmt::{self, Write};
 use std::future::{Future, IntoFuture};

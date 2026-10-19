@@ -215,6 +215,11 @@ impl Context {
         }
     }
 
+    /// A fresh context in this context's application, with no request, such as a queued job's.
+    pub(crate) fn fresh(&self) -> Self {
+        Self::new(Arc::clone(&self.state.app), None)
+    }
+
     /// This context, for work no factory waits for, such as background work.
     pub(crate) fn without_factory(mut self) -> Self {
         self.building = None;

@@ -1,0 +1,319 @@
+//! What makes a type a job: its name, options and handler, and the registry the queue finds it in.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::future::Future;
+use std::str::FromStr;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use jiff::ZonedArithmetic;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::Attempt;
+use crate::{Error, Result};
+
+/// A unit of work the queue keeps and runs later: a serializable struct with a handler.
+///
+/// Implement it with [`#[job]`](macro@super::job) on the struct's `impl`, which names the job,
+/// reads its options and resolves the handler's services. The struct's fields are the job's data,
+/// stored as JSON until it runs, so they must be `Serialize` and `Deserialize`.
+pub trait Job: Serialize + DeserializeOwned + Send + 'static {
+    /// The name the queue stores the job under and finds it by. It defaults to the type's path,
+    /// so moving or renaming the type orphans jobs already queued, unless `#[job(name = "..")]`
+    /// keeps it.
+    const NAME: &'static str;
+
+    /// The job's queue, retries and timeout.
+    #[must_use]
+    fn options() -> JobOptions {
+        JobOptions::new()
+    }
+
+    /// Run the job.
+    fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
+
+    /// Clean up once the job has failed for good. It receives a copy decoded from the payload, so
+    /// changes `handle` made to its own copy are gone.
+    fn failed(self, error: &Error, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send {
+        let _ = (error, attempt);
+        async { Ok(()) }
+    }
+}
+
+/// A job's queue, retries and timeout, from [`#[job(..)]`](macro@super::job)'s options.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct JobOptions {
+    /// The queue the job joins unless its dispatch names another.
+    pub queue: Option<&'static str>,
+    /// How many times the job may fail before it fails for good, or `None` for the worker's default.
+    pub tries: Option<u32>,
+    /// How long to wait before each retry, in order: the last repeats once the list runs out.
+    pub backoff: Vec<Duration>,
+    /// How long one attempt may run, or `None` for the worker's default.
+    pub timeout: Option<Duration>,
+    /// How long after dispatch the job may keep being retried, or `None` for no limit.
+    pub retry_for: Option<Duration>,
+}
+
+impl JobOptions {
+    /// No options: the worker's defaults apply.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Join this queue unless the dispatch names another.
+    #[must_use]
+    pub const fn queue(mut self, queue: &'static str) -> Self {
+        self.queue = Some(queue);
+        self
+    }
+
+    /// Fail for good after this many failed attempts; at least one.
+    #[must_use]
+    pub fn tries(mut self, tries: u32) -> Self {
+        self.tries = Some(tries.max(1));
+        self
+    }
+
+    /// Wait this long before each retry, in order.
+    #[must_use]
+    pub fn backoff(mut self, delays: impl IntoIterator<Item = impl Into<ZonedArithmetic>>) -> Self {
+        self.backoff = delays.into_iter().map(crate::clock::exact_duration).collect();
+        self
+    }
+
+    /// Let one attempt run at most this long.
+    #[must_use]
+    pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
+        self.timeout = Some(crate::clock::exact_duration(timeout));
+        self
+    }
+
+    /// Keep retrying for at most this long after dispatch.
+    #[must_use]
+    pub fn retry_for(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
+        self.retry_for = Some(crate::clock::exact_duration(lifetime));
+        self
+    }
+}
+
+/// A dispatched job's unique ID: a time-ordered UUID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct JobId(uuid::Uuid);
+
+impl JobId {
+    /// A new ID, ordered by the time it's generated.
+    pub(crate) fn generate() -> Result<Self> {
+        let mut random = [0_u8; 10];
+        getrandom::fill(&mut random)
+            .map_err(|error| Error::msg(500, format!("Couldn't generate a job ID: {error}")))?;
+        let millis = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+
+        Ok(Self(
+            uuid::Builder::from_unix_timestamp_millis(u64::try_from(millis).unwrap_or(u64::MAX), &random).into_uuid(),
+        ))
+    }
+}
+
+impl fmt::Display for JobId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.hyphenated().fmt(f)
+    }
+}
+
+impl FromStr for JobId {
+    type Err = uuid::Error;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        id.parse().map(Self)
+    }
+}
+
+/// The return types `handle` and `failed` support: `()` and `laravel::Result<()>`.
+pub trait JobResult: sealed::Result {
+    /// Normalize the method's result.
+    #[doc(hidden)]
+    fn into_result(self) -> Result<()>;
+}
+
+impl JobResult for () {
+    fn into_result(self) -> Result<()> {
+        Ok(())
+    }
+}
+
+impl JobResult for Result<()> {
+    fn into_result(self) -> Result<()> {
+        self
+    }
+}
+
+mod sealed {
+    pub trait Result {}
+    impl Result for () {}
+    impl Result for crate::Result<()> {}
+}
+
+type Run = for<'a> fn(Value, &'a Attempt) -> Result<BoxFuture<'a, Result<()>>>;
+type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, Result<()>>>;
+
+/// A job type the queue can run from a payload, registered by [`#[job]`](macro@super::job).
+#[doc(hidden)]
+pub struct __Registration {
+    name: &'static str,
+    type_name: fn() -> &'static str,
+    run: Run,
+    failed: Failed,
+}
+
+impl __Registration {
+    #[must_use]
+    pub const fn new<J: Job>() -> Self {
+        Self {
+            name: J::NAME,
+            type_name: std::any::type_name::<J>,
+            run: run::<J>,
+            failed: failed::<J>,
+        }
+    }
+}
+
+inventory::collect!(__Registration);
+
+fn run<J: Job>(data: Value, attempt: &Attempt) -> Result<BoxFuture<'_, Result<()>>> {
+    let job = decode::<J>(data)?;
+
+    Ok(Box::pin(job.handle(attempt)))
+}
+
+fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {
+    let job = decode::<J>(data)?;
+
+    Ok(Box::pin(job.failed(error, attempt)))
+}
+
+fn decode<J: Job>(data: Value) -> Result<J> {
+    serde_json::from_value(data)
+        .map_err(|error| Error::msg(500, format!("The job `{}` couldn't be decoded: {error}", J::NAME)))
+}
+
+/// A registered job type, found by its name.
+pub(crate) struct Registered(&'static __Registration);
+
+impl Registered {
+    /// The job registered under this name.
+    ///
+    /// # Errors
+    ///
+    /// Fails when no job has the name, such as one renamed since it was dispatched.
+    pub(crate) fn find(name: &str) -> Result<Self> {
+        registry().get(name).copied().map(Self).ok_or_else(|| {
+            Error::msg(
+                500,
+                format!("No job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
+            )
+        })
+    }
+
+    /// The job's name.
+    pub(crate) const fn name(&self) -> &'static str {
+        self.0.name
+    }
+
+    /// Decode the job and start its handler.
+    pub(crate) fn run<'a>(&self, data: Value, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {
+        (self.0.run)(data, attempt)
+    }
+
+    /// Decode a fresh copy of the job and start its `failed` hook.
+    pub(crate) fn failed<'a>(
+        &self,
+        data: Value,
+        error: &'a Error,
+        attempt: &'a Attempt,
+    ) -> Result<BoxFuture<'a, Result<()>>> {
+        (self.0.failed)(data, error, attempt)
+    }
+}
+
+/// Every registered job, by name. Duplicates are found by [`check_names`] before the application starts.
+fn registry() -> &'static HashMap<&'static str, &'static __Registration> {
+    static REGISTRY: LazyLock<HashMap<&'static str, &'static __Registration>> = LazyLock::new(|| {
+        inventory::iter::<__Registration>
+            .into_iter()
+            .map(|registration| (registration.name, registration))
+            .collect()
+    });
+
+    &REGISTRY
+}
+
+/// Check that no two job types share a name, since a payload names the type to decode.
+pub(crate) fn check_names() -> Result<(), String> {
+    duplicate_names(
+        inventory::iter::<__Registration>
+            .into_iter()
+            .map(|registration| (registration.name, (registration.type_name)())),
+    )
+}
+
+/// Fail on the first name, alphabetically, that several job types share.
+fn duplicate_names<'a>(jobs: impl Iterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
+    let mut types: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, ty) in jobs {
+        types.entry(name).or_default().push(ty);
+    }
+
+    let mut duplicates: Vec<_> = types.into_iter().filter(|(_, types)| types.len() > 1).collect();
+    duplicates.sort_unstable();
+    match duplicates.first() {
+        None => Ok(()),
+        Some((name, types)) => Err(format!(
+            "the jobs {} are all named `{name}`: give each its own `#[job(name = \"..\")]`",
+            types
+                .iter()
+                .map(|ty| format!("`{ty}`"))
+                .collect::<Vec<_>>()
+                .join(" and "),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_shared_by_several_jobs_are_rejected() {
+        assert_eq!(duplicate_names([("a", "app::A"), ("b", "app::B")].into_iter()), Ok(()));
+
+        let error =
+            duplicate_names([("send", "app::Send"), ("ship", "app::Ship"), ("send", "billing::Send")].into_iter())
+                .unwrap_err();
+        assert_eq!(
+            error,
+            "the jobs `app::Send` and `billing::Send` are all named `send`: give each its own `#[job(name = \"..\")]`"
+        );
+    }
+
+    #[test]
+    fn job_ids_are_ordered_by_time_and_round_trip_as_text() {
+        let first = JobId::generate().unwrap();
+        std::thread::sleep(Duration::from_millis(2));
+        let second = JobId::generate().unwrap();
+
+        assert!(first < second);
+        assert_eq!(first.to_string().parse::<JobId>().unwrap(), first);
+        assert_eq!(first.0.get_version_num(), 7);
+    }
+}

@@ -1,12 +1,13 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`,
-//! `#[laravel::event::listener]`, `laravel::event::Event`,
+//! `#[laravel::event::listener]`, `laravel::event::Event`, `#[laravel::queue::job]`,
 //! `laravel::validation::Validate`, and `laravel::db::{query!, FromRow, Json, Enum}`.
 
 mod command;
 mod database_enum;
 mod event;
 mod from_row;
+mod job;
 mod json;
 mod listener;
 mod middleware;
@@ -107,6 +108,16 @@ pub fn status(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn resource(input: TokenStream) -> TokenStream {
     resource::expand(parse_macro_input!(input as syn::UseTree))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make a serializable struct a queued job, from the impl holding its async `handle` method:
+/// `#[job]` or `#[job(queue = "podcasts", tries = 3)]`. Use through `laravel::queue::job`.
+#[proc_macro_attribute]
+pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
+    let options = parse_macro_input!(args as job::Options);
+    job::expand(options, parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

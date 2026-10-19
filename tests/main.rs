@@ -60,6 +60,7 @@ mod once_attribute;
 #[path = "fixtures/postgres_proxy.rs"]
 mod postgres_proxy;
 mod processes;
+mod queue;
 mod requests;
 mod resources;
 mod root_views;

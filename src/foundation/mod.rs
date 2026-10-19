@@ -663,6 +663,8 @@ impl ApplicationBuilder {
         let cache_drivers = std::mem::take(&mut registrar.cache)
             .register(&registrar)
             .map_err(|error| StartupError::Cache(error.to_string()))?;
+        crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
+        let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
 
         for configure in self.middleware {
             configure(&mut registrar.middleware, &config);
@@ -744,6 +746,10 @@ impl ApplicationBuilder {
             let manager = CacheManager::new(&shared.config.cache, drivers, shared.services.resolver());
             shared.services.insert(Arc::new(manager));
         }
+        if !queue_bound {
+            let manager = crate::queue::QueueManager::new(&shared.config.queue, shared.services.resolver());
+            shared.services.insert(Arc::new(manager));
+        }
         crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
         let router = middleware.global.apply_to_router(router);
         let kernel = Kernel {
@@ -782,6 +788,9 @@ pub enum StartupError {
     /// A cache store uses a driver that is not registered.
     #[error("The application's cache stores are invalid: {0}")]
     Cache(String),
+    /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
+    #[error("The application's queue is invalid: {0}")]
+    Queue(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
