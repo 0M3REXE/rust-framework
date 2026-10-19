@@ -77,6 +77,8 @@ pub fn config(env: &Env) -> Queue {
 | `sync` | Nowhere. Each job runs as it's dispatched, in the dispatching process, and its error is returned from the dispatch. |
 | `null` | Nowhere. Each job is discarded. |
 
+The `database` driver needs one of the [database driver features](database.md#drivers); without one, dispatching to it returns an error that names them.
+
 The `sync` connection is handy for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
 
 <a name="the-jobs-table"></a>

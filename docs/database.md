@@ -54,7 +54,7 @@ No driver is on by default, so your application compiles only the drivers it ena
 laravel-omega = { path = "../omega-framework", features = ["database-postgres", "database-sqlite"] }
 ```
 
-Without a driver feature, the `laravel::db` module doesn't exist. The `database` session driver then stops the application at startup, and the `database` cache store returns an error on first use. Both errors name the driver features.
+Without a driver feature, the `laravel::db` module doesn't exist. The `database` session driver then stops the application at startup, and the `database` cache store and queue connection return an error on first use. Each error names the driver features.
 
 Laravel Omega re-exports SQLx as `laravel::db::sqlx`.
 

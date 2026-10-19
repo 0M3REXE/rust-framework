@@ -228,7 +228,7 @@ async fn dispatching_to_an_undefined_connection_fails() {
 }
 
 #[tokio::test]
-async fn the_application_refuses_to_start_with_an_undefined_default_connection_or_invalid_table() {
+async fn the_application_refuses_to_start_with_an_undefined_default_connection() {
     let undefined = Application::configure()
         .with_env(Env::from_iter([("QUEUE_CONNECTION", "redis")]))
         .try_create()
@@ -236,21 +236,6 @@ async fn the_application_refuses_to_start_with_an_undefined_default_connection_o
     assert_eq!(
         undefined,
         StartupError::Queue("the default queue connection `redis` isn't defined".into())
-    );
-
-    let invalid = Application::configure()
-        .with_env(Env::default())
-        .with_config(|config, _| {
-            config.queue.add_connection(
-                "jobs",
-                laravel::config::queue::DatabaseQueue::new().table("jobs; DROP TABLE users"),
-            );
-        })
-        .try_create()
-        .unwrap_err();
-    assert!(
-        matches!(&invalid, StartupError::Queue(message) if message.contains("the queue connection `jobs` uses the table")),
-        "{invalid:?}"
     );
 }
 
@@ -529,6 +514,24 @@ mod database {
             .select_as()
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_application_refuses_to_start_with_an_invalid_table() {
+        let invalid = Application::configure()
+            .with_env(Env::default())
+            .with_config(|config, _| {
+                config.queue.add_connection(
+                    "jobs",
+                    laravel::config::queue::DatabaseQueue::new().table("jobs; DROP TABLE users"),
+                );
+            })
+            .try_create()
+            .unwrap_err();
+        assert!(
+            matches!(&invalid, StartupError::Queue(message) if message.contains("the queue connection `jobs` uses the table")),
+            "{invalid:?}"
+        );
     }
 
     /// The behavior every database the driver supports shares.
