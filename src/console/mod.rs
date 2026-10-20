@@ -407,7 +407,7 @@ impl Commands {
             let name = (command.definition)().get_name().to_owned();
             if let Some(previous) = names.insert(name.clone(), (command.name)()) {
                 self.conflicts.push(format!(
-                    "`{name}` is registered by both `{previous}` and `{}`",
+                    "`{name}` is registered by both `{previous}` and `{}`.",
                     (command.name)()
                 ));
             }
@@ -515,7 +515,7 @@ impl Commands {
 
             for name in std::iter::once(owner).chain(command.definition.get_all_aliases()) {
                 if let Some(previous) = names.insert(name, owner) {
-                    return Err(format!("`{name}` is registered by both `{previous}` and `{owner}`"));
+                    return Err(format!("`{name}` is registered by both `{previous}` and `{owner}`."));
                 }
             }
         }
@@ -542,11 +542,11 @@ impl Commands {
         if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "the argument '--quiet' cannot be used with '--verbose'",
+                "Argument '--quiet' cannot be used with '--verbose'.",
             )
             .format(&mut root);
 
-            console.error(error.to_string().trim_end());
+            console.argument_error(&error);
 
             return Ok(2);
         }
@@ -581,7 +581,7 @@ fn render_parse_error(
     let code = error.exit_code() as u8;
 
     if error.use_stderr() {
-        console.error(error.to_string().trim_end());
+        console.argument_error(error);
 
         return code;
     }
@@ -812,7 +812,7 @@ mod tests {
         assert_eq!(
             error,
             StartupError::Commands(
-                "`discovered:probe` is registered by both `conflicting_package::first` and `conflicting_package::second`"
+                "`discovered:probe` is registered by both `conflicting_package::first` and `conflicting_package::second`."
                     .to_owned()
             )
         );

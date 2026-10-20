@@ -179,6 +179,8 @@ console.table(["Name", "Queue"], [["Taylor", "high"], ["Jess", "default"]]);
 
 The console drops styling when output is redirected or captured in tests, when `NO_COLOR=1` is set, or when `TERM=dumb`.
 
+Common argument errors use consistent headlines, such as `Unknown command 'route:lis'.` and `Unexpected argument '--por'.`, without suggestion tips. Invalid values have a separate headline, followed by the parser or validator's unchanged detail. Available choices and usage remain visible when supplied by the parser. Argument errors exit with status `2`, including in quiet mode.
+
 ### Inline markup
 
 Use `markup` to write a styled line to stdout. `line` remains literal: it does not parse tags or change supplied escape sequences.
@@ -217,6 +219,8 @@ console.markup(format!("<fg=sky-400>Hello, {}.</>", escape_markup(&name)));
 ### Exit status and write failures
 
 A handler that returns `()` or `Ok(())` exits with status `0`. To choose another status, return `u8` or `laravel::Result<u8>`. Errors and panics print their message to stderr, exit with status `1`, and follow your [exception reporting](errors.md#reporting-errors) policy. Invalid arguments exit with status `2`. If nothing reads the output, as in `cargo run -- route:list | head`, the command ends quietly with status `141`, as `SIGPIPE` would, and reports no error.
+
+The built-in stdout and stderr log channels omit the duplicate exception log for an error the console already displays. File channels, custom logging layers, and exception reporters still receive the error. Other log events remain unchanged. Verbosity flags do not add diagnostic details to the error message.
 
 The output methods don't return errors. If a write to stdout or stderr fails, the console skips later writes to that stream, and the command fails with the error when it returns. A command that writes in a long loop can call `ensure_written` to stop as soon as nothing reads its output:
 
