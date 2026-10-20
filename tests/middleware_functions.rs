@@ -184,7 +184,13 @@ async fn function_middleware_is_global_grouped_removed_and_listed_by_name() {
     let visits = app.resolve::<Visits>().await;
     assert_eq!(*visits.0.lock().unwrap(), ["before /open", "after 200"]);
 
-    app.command("route:list -v")
+    let short = app.command("route:list -v").await;
+    short
+        .assert_successful()
+        .assert_output_contains("⇂ ensure_admin")
+        .assert_output_contains("⇂ record_visits");
+    assert!(!short.output().contains("middleware_functions::"), "{}", short.output());
+    app.command("route:list -vv")
         .await
         .assert_successful()
         .assert_output_contains("middleware_functions::ensure_admin")
