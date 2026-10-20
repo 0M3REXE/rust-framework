@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use comfy_table::{Attribute, Cell, Color};
+use comfy_table::{Cell, Color};
 
 use super::{Application, ServiceProvider};
 use crate::config::dotenv;
@@ -282,7 +282,7 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
             if domains {
                 row.push(Cell::new(route.domain.as_deref().unwrap_or_default()));
             }
-            row.extend([Cell::new(&route.uri), Cell::new(handler).add_attribute(Attribute::Dim)]);
+            row.extend([Cell::new(&route.uri), Cell::new(handler)]);
             row
         })
         .collect::<Vec<_>>();
