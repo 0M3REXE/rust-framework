@@ -809,10 +809,13 @@ cargo run -- route:list
 
 | Option | What it does |
 | --- | --- |
-| `-v`, `-vv`, `-vvv` | Shows each route's middleware. |
+| `-v` | Shows each route's middleware using short type names. |
+| `-vv`, `-vvv` | Shows full handler and middleware paths. |
 | `--path=admin` | Only lists routes whose URI contains `admin`. |
 | `--handler=users` | Only lists routes whose handler's path contains `users`. |
 | `--json` | Prints the routes as JSON, for other tools to read. |
+
+JSON retains the full handler and middleware paths regardless of verbosity.
 
 <a name="generating-an-encryption-key"></a>
 ## Generating an encryption key
