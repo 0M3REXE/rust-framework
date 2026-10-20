@@ -321,6 +321,29 @@ impl RequestMessage {
         let Some((method, path)) = request.split_once(' ') else {
             return writeln!(writer, "{}", self.0);
         };
+        use crate::console::markup::{self, Colors};
+
+        let color = match status.as_bytes() {
+            [b'2', _, _] => "green-400",
+            [b'3', _, _] => "blue-400",
+            [b'4', _, _] => "red-400",
+            [b'5', _, _] => "yellow-400",
+            _ => "",
+        };
+        let colors = if !ansi {
+            Colors::Plain
+        } else if console::Term::stderr().features().true_colors_supported() {
+            Colors::Rgb
+        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
+            Colors::Indexed
+        } else {
+            Colors::Ansi
+        };
+        let status = if color.is_empty() {
+            status.to_owned()
+        } else {
+            markup::render(&format!("<fg={color}>{status}</>"), colors)
+        };
         let method = console::style(format!("{method:<7}")).cyan().force_styling(ansi);
         let duration = console::style(duration).dim().force_styling(ansi);
         writeln!(writer, "{method}  {path}  {status}  {duration}")

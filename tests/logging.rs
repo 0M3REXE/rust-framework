@@ -342,6 +342,8 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
                         "user"
                     });
                     route.options("/ready", || async { "ready" });
+                    route.get("/redirect", || async { laravel::http::StatusCode::FOUND });
+                    route.get("/failure", || async { laravel::http::StatusCode::INTERNAL_SERVER_ERROR });
                 });
             })
             .create();
@@ -350,6 +352,8 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             app.get("/users/7").await.assert_ok();
             app.request(laravel::http::Method::OPTIONS, "/ready").await.assert_ok();
             app.get("/missing").await.assert_not_found();
+            app.get("/redirect").await.assert_status(302);
+            app.get("/failure").await.assert_status(500);
         });
         drop(guard);
         return;
@@ -372,6 +376,8 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             .env("OMEGA_TEST_REQUEST_ENV", environment)
             .env("NO_COLOR", if ansi { "" } else { "1" })
             .env("FORCE_COLOR", if ansi { "1" } else { "0" })
+            .env("COLORTERM", "truecolor")
+            .env("TERM", "xterm-256color")
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -396,7 +402,13 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             }
             if ansi {
                 assert!(raw.contains("\x1b[36mGET    \x1b[0m"), "{raw:?}");
-                let request = raw.lines().find(|line| line.contains("/users/7  200  ")).unwrap();
+                for (status, color) in [(200, 41), (302, 75), (404, 203), (500, 220)] {
+                    assert!(raw.contains(&format!("\x1b[38;5;{color}m{status}\x1b[0m")), "{raw:?}");
+                }
+                let request = raw
+                    .lines()
+                    .find(|line| line.contains("/users/7  ") && line.starts_with('\x1b'))
+                    .unwrap();
                 assert!(request.contains("\x1b[2m"), "{request:?}");
                 assert!(request.ends_with("\x1b[0m"), "{request:?}");
             }
