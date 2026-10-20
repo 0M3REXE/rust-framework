@@ -217,7 +217,7 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
             assert_eq!(manager.store("other")?.name(), "other");
 
             let missing = manager.store("dynamodb").unwrap_err();
-            assert!(missing.to_string().contains("Cache store `dynamodb` is not defined"));
+            assert!(missing.to_string().contains("Cache store [dynamodb] is not defined"));
 
             Ok(())
         })
@@ -235,11 +235,11 @@ async fn an_undefined_default_store_stops_the_application_booting() {
     }
 
     let file = boot_error("file").await;
-    assert!(file.contains("The default cache store `file` isn't defined"), "{file}");
+    assert!(file.contains("Default cache store [file] is not defined"), "{file}");
 
     let array = boot_error("array").await;
     assert!(
-        array.contains("The default cache store `array` isn't defined: the in-memory store is `memory`"),
+        array.contains("Default cache store [array] is not defined. Use [memory] for the in-memory store."),
         "{array}"
     );
 }

@@ -128,7 +128,7 @@ impl CacheManager {
     /// A store by name, created on first use.
     fn resolve(&self, name: &str) -> Result<(u64, Arc<dyn ErasedStore>)> {
         let config = match self.stores.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
-            None => return Err(Error::msg(500, format!("Cache store `{name}` is not defined."))),
+            None => return Err(Error::msg(500, format!("Cache store [{name}] is not defined."))),
             Some(Slot::Created { id, store }) => return Ok((*id, Arc::clone(store))),
             Some(Slot::Defined(config)) => config.clone(),
         };
@@ -188,8 +188,8 @@ impl CacheManager {
         }
 
         let message = match self.default.as_str() {
-            "array" => "The default cache store `array` isn't defined: the in-memory store is `memory`.".to_owned(),
-            name => format!("The default cache store `{name}` isn't defined."),
+            "array" => "Default cache store [array] is not defined. Use [memory] for the in-memory store.".to_owned(),
+            name => format!("Default cache store [{name}] is not defined."),
         };
 
         Err(Error::msg(500, message))
@@ -238,14 +238,14 @@ impl CacheManager {
             StoreConfig::Database(_) => Ok(self.unavailable(
                 name,
                 config,
-                "The database cache store needs a database driver feature: `database-sqlite`, \
-                 `database-postgres` or `database-mysql`.",
+                "The database cache store needs a database driver feature: [database-sqlite], \
+                 [database-postgres] or [database-mysql].",
             )),
             #[cfg(feature = "redis")]
             StoreConfig::Redis(store) => self.create_redis_store(store),
             #[cfg(not(feature = "redis"))]
             StoreConfig::Redis(_) => {
-                Ok(self.unavailable(name, config, "The redis cache store needs the `redis` feature."))
+                Ok(self.unavailable(name, config, "The redis cache store needs the [redis] feature."))
             }
             StoreConfig::Failover(failover) => {
                 let stores = failover
@@ -259,7 +259,7 @@ impl CacheManager {
             StoreConfig::Custom(store) => Err(Error::msg(
                 500,
                 format!(
-                    "The cache store `{name}` uses the driver `{}`, which isn't registered.",
+                    "Cache store [{name}] uses driver [{}], which is not registered.",
                     store.driver
                 ),
             )),
@@ -602,11 +602,11 @@ impl ServiceProvider for CacheServiceProvider {
     }
 }
 
-/// Flush the application cache.
+/// Clear the application cache.
 #[derive(clap::Parser)]
 #[command(name = "cache:clear")]
 struct Clear {
-    /// The store to flush (defaults to the default store).
+    /// The cache store to clear.
     store: Option<String>,
 }
 
@@ -621,11 +621,11 @@ impl Clear {
     }
 }
 
-/// Delete expired values and locks from the application cache.
+/// Prune expired cache entries.
 #[derive(clap::Parser)]
 #[command(name = "cache:prune")]
 struct Prune {
-    /// The store to prune (defaults to the default store).
+    /// The cache store to prune.
     store: Option<String>,
 }
 

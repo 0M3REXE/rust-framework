@@ -83,7 +83,7 @@ impl Drivers {
                 return Err(Error::msg(
                     500,
                     format!(
-                        "The cache store `{name}` uses the driver `{}`, which isn't registered",
+                        "Cache store [{name}] uses driver [{}], which is not registered.",
                         store.driver
                     ),
                 ));
@@ -107,16 +107,10 @@ fn check_failovers(stores: &BTreeMap<String, StoreConfig>) -> Result<()> {
             return Ok(());
         };
         if path.contains(&name) {
-            return Err(Error::msg(
-                500,
-                format!("The cache store `{name}` fails over to itself"),
-            ));
+            return Err(Error::msg(500, format!("Cache store [{name}] fails over to itself.")));
         }
         if failover.stores.is_empty() {
-            return Err(Error::msg(
-                500,
-                format!("The failover cache store `{name}` has no stores"),
-            ));
+            return Err(Error::msg(500, format!("Failover cache store [{name}] has no stores.")));
         }
 
         path.push(name);
@@ -124,7 +118,7 @@ fn check_failovers(stores: &BTreeMap<String, StoreConfig>) -> Result<()> {
             if !stores.contains_key(store) {
                 return Err(Error::msg(
                     500,
-                    format!("The failover cache store `{name}` uses the store `{store}`, which isn't defined"),
+                    format!("Failover cache store [{name}] uses store [{store}], which is not defined."),
                 ));
             }
             visit(store, stores, path)?;
@@ -180,7 +174,7 @@ impl StoreDefinition {
             return Err(Error::msg(
                 500,
                 format!(
-                    "The cache store `{}` has no settings, but its driver expects `{}`",
+                    "Cache store [{}] has no settings, but its driver expects [{}].",
                     self.name,
                     std::any::type_name::<T>(),
                 ),
@@ -191,7 +185,7 @@ impl StoreDefinition {
             Error::msg(
                 500,
                 format!(
-                    "The cache store `{}` has settings of type `{}`, but its driver expects `{}`",
+                    "Cache store [{}] has settings of type [{}], but its driver expects [{}].",
                     self.name,
                     settings.type_name(),
                     std::any::type_name::<T>(),

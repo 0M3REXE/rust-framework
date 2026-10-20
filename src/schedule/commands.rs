@@ -23,7 +23,7 @@ pub fn register(commands: &mut Commands) {
     commands.add::<Run>().add::<List>().add::<Work>().add::<ClearCache>();
 }
 
-/// Execute tasks due in the current minute.
+/// Run due scheduled tasks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:run")]
 struct Run;
@@ -115,7 +115,7 @@ impl Run {
                         Ok(task_failed) => failed |= task_failed,
                         Err(error) => {
                             failed = true;
-                            let message = Progress::Error(format!("{}: {error}", schedule.tasks[index].description));
+                            let message = Progress::Error(format!("Task failed [{}]: {error}", schedule.tasks[index].description));
                             Context::expect("scheduled execution failure").report(error);
                             if let Err(error) = write_progress(message, console) {
                                 output_error.get_or_insert(error);
@@ -268,7 +268,7 @@ impl Invocation {
     async fn fail(&self, result: TaskResult) -> Result<()> {
         let error = result.error.as_deref().unwrap_or("task failed.");
         self.output
-            .send(Progress::Error(format!("{}: {error}", result.task.name)))
+            .send(Progress::Error(format!("Task failed [{}]: {error}", result.task.name)))
             .await?;
         emit(ScheduledTaskFailed { result }).await;
         Ok(())
@@ -287,11 +287,11 @@ async fn release(overlap: Option<Lock>) -> Result<(), String> {
     })
 }
 
-/// List scheduled tasks and their next calendar occurrence.
+/// List scheduled tasks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:list")]
 struct List {
-    /// Print definitions as JSON.
+    /// Print the tasks as JSON.
     #[arg(long)]
     json: bool,
 }
@@ -315,7 +315,7 @@ impl List {
                 .collect::<Result<Vec<_>>>()?;
             console.line(serde_json::to_string(&tasks)?);
         } else if schedule.tasks.is_empty() {
-            console.info("Your application has no scheduled tasks.");
+            console.info("No scheduled tasks found.");
         } else {
             let headers = [
                 "Task",
@@ -367,7 +367,7 @@ impl<'a> JsonListing<'a> {
             crate::Error::msg(
                 500,
                 format!(
-                    "Scheduled task `{}` has no occurrence within four years.",
+                    "Scheduled task [{}] has no occurrence within four years.",
                     task.description
                 ),
             )
@@ -414,7 +414,7 @@ fn from_now(now: Timestamp, next: &Zoned) -> Result<String> {
     Ok(format!("{count} {unit}{plural} from now"))
 }
 
-/// Clear overlap locks for the currently registered schedule, without touching other cache keys.
+/// Clear scheduled task overlap locks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:clear-cache")]
 struct ClearCache;

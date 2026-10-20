@@ -679,8 +679,8 @@ fn parser_message(error: &clap::Error) -> Option<String> {
     };
 
     Some(match error.kind() {
-        Kind::InvalidSubcommand => format!("Unknown command '{}'.", string(Context::InvalidSubcommand)?),
-        Kind::UnknownArgument => format!("Unexpected argument '{}'.", string(Context::InvalidArg)?),
+        Kind::InvalidSubcommand => format!("Unknown command [{}].", string(Context::InvalidSubcommand)?),
+        Kind::UnknownArgument => format!("Unexpected argument [{}].", string(Context::InvalidArg)?),
         Kind::MissingRequiredArgument => {
             let Some(Value::Strings(arguments)) = error.get(Context::InvalidArg) else {
                 return None;
@@ -688,21 +688,21 @@ fn parser_message(error: &clap::Error) -> Option<String> {
             format!("Missing required arguments:\n  {}", arguments.join("\n  "))
         }
         Kind::MissingSubcommand => format!(
-            "Command '{}' requires a subcommand.{}",
+            "Command [{}] requires a subcommand.{}",
             string(Context::InvalidSubcommand)?,
             choices(Context::ValidSubcommand, "Available commands"),
         ),
         Kind::NoEquals => format!(
-            "Argument '{}' requires a value using '='.",
+            "Argument [{}] requires a value using [=].",
             string(Context::InvalidArg)?
         ),
         Kind::InvalidValue | Kind::ValueValidation => {
             let argument = string(Context::InvalidArg)?;
             let value = string(Context::InvalidValue)?;
             let mut message = if value.is_empty() && error.kind() == Kind::InvalidValue {
-                format!("Argument '{argument}' requires a value.")
+                format!("Argument [{argument}] requires a value.")
             } else {
-                format!("Invalid value '{value}' for '{argument}'.")
+                format!("Invalid value [{value}] for [{argument}].")
             };
             message.push_str(&choices(Context::ValidValue, "Valid values"));
             if error.kind() == Kind::ValueValidation
@@ -714,7 +714,7 @@ fn parser_message(error: &clap::Error) -> Option<String> {
             message
         }
         Kind::TooManyValues => format!(
-            "Unexpected value '{}' for '{}'. No more values were expected.",
+            "Unexpected value [{}] for [{}]. No more values were expected.",
             string(Context::InvalidValue)?,
             string(Context::InvalidArg)?,
         ),
@@ -731,22 +731,22 @@ fn parser_message(error: &clap::Error) -> Option<String> {
             };
             let unit = if *expected == 1 { "value" } else { "values" };
             format!(
-                "Argument '{}' requires {minimum}{expected} {unit}; received {}.",
+                "Argument [{}] requires {minimum}{expected} {unit}; received {}.",
                 string(Context::InvalidArg)?,
                 number(Context::ActualNumValues)?,
             )
         }
         Kind::ArgumentConflict => {
             let subject = if let Some(argument) = string(Context::InvalidArg) {
-                format!("Argument '{argument}'")
+                format!("Argument [{argument}]")
             } else {
-                format!("Command '{}'", string(Context::InvalidSubcommand)?)
+                format!("Command [{}]", string(Context::InvalidSubcommand)?)
             };
             match error.get(Context::PriorArg)? {
                 Value::String(prior) if Some(prior.as_str()) == string(Context::InvalidArg) => {
                     format!("{subject} cannot be used multiple times.")
                 }
-                Value::String(prior) => format!("{subject} cannot be used with '{prior}'."),
+                Value::String(prior) => format!("{subject} cannot be used with [{prior}]."),
                 Value::Strings(prior) => format!("{subject} cannot be used with:\n  {}", prior.join("\n  ")),
                 Value::None => format!("{subject} cannot be used with the other specified arguments."),
                 _ => return None,

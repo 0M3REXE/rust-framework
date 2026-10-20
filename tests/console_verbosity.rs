@@ -284,6 +284,13 @@ async fn nested_clap_subcommands_inherit_flags_and_add_verbose_counts() {
     for command in ["-v nested check -v", "nested -v check --verbose", "nested check -vv"] {
         application.command(command).await.assert_successful();
     }
+    let help = application.command("nested check --help").await;
+    help.assert_successful();
+    assert!(help.output().contains("Usage: app nested check"));
+    assert!(!help.output().contains("Commands:"));
+    let short = application.command("nested check -h").await;
+    short.assert_successful();
+    assert_eq!(help.output(), short.output());
     application.command("nested -q check -v").await.assert_exit_code(2);
 }
 

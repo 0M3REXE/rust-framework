@@ -79,7 +79,7 @@ impl RouteList {
     }
 }
 
-/// Set `APP_KEY` in .env to a new encryption key.
+/// Generate an application key.
 #[derive(clap::Parser)]
 #[command(name = "key:generate")]
 struct KeyGenerate {
@@ -155,7 +155,7 @@ impl Help {
         } else {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::InvalidSubcommand,
-                format!("Unknown command '{name}'."),
+                format!("Unknown command [{name}]."),
             )
             .format(&mut definition);
             console.argument_error(&error);
@@ -214,7 +214,7 @@ fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
     // Reparse to ensure an assignment inside a multiline value did not hide the new key...
     match dotenv::parse(&contents) {
         Ok(vars) if dotenv::value(&vars, "APP_KEY") == Some(key) => Ok(contents),
-        _ => Err("Failed to set the key: write `APP_KEY=` on a line of its own in .env, and try again.".to_owned()),
+        _ => Err("Failed to set the key: write [APP_KEY=] on a line of its own in .env, and try again.".to_owned()),
     }
 }
 
@@ -234,12 +234,12 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         .collect();
 
     if options.json {
-        console.line(serde_json::to_string_pretty(&routes)?);
+        console.line(serde_json::to_string(&routes)?);
         return Ok(());
     }
 
     if routes.is_empty() {
-        console.line("Your application doesn't have any routes matching the given criteria.");
+        console.info("No routes found.");
         return Ok(());
     }
 
@@ -260,7 +260,7 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         ]
     });
     console.table(["Method", "Domain", "URI", "Handler"], rows);
-    console.line(format!("Showing [{}] routes", routes.len()));
+    console.line(format!("Showing [{}] routes.", routes.len()));
 
     Ok(())
 }

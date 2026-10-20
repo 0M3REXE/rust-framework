@@ -83,7 +83,7 @@ impl LazyStore {
         async move {
             let created = create
                 .await
-                .map_err(|error| error.for_boot(format!("Failed to create the cache store `{name}`")));
+                .map_err(|error| error.for_boot(format!("Failed to create cache store [{name}].")));
 
             if let Some(state) = state.upgrade() {
                 *state.lock().unwrap_or_else(PoisonError::into_inner) = match &created {

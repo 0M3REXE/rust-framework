@@ -542,7 +542,7 @@ mod tests {
         let code = app
             .run_command(
                 "app".into(),
-                Ok(vec!["route:list".into()]),
+                Ok(vec!["route:list".into(), "--json".into()]),
                 &mut Console::with_closed_stdout(),
             )
             .await;

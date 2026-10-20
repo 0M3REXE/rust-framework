@@ -407,7 +407,7 @@ impl Commands {
             let name = (command.definition)().get_name().to_owned();
             if let Some(previous) = names.insert(name.clone(), (command.name)()) {
                 self.conflicts.push(format!(
-                    "`{name}` is registered by both `{previous}` and `{}`.",
+                    "Command [{name}] is registered by both [{previous}] and [{}].",
                     (command.name)()
                 ));
             }
@@ -451,7 +451,7 @@ impl Commands {
                     .global(true)
                     .display_order(usize::MAX - 2)
                     .conflicts_with("verbose")
-                    .help("Suppress ordinary output and progress, while retaining errors")
+                    .help("Show errors only")
                     .action(clap::ArgAction::SetTrue),
             )
             .arg(verbose_option())
@@ -515,7 +515,9 @@ impl Commands {
 
             for name in std::iter::once(owner).chain(command.definition.get_all_aliases()) {
                 if let Some(previous) = names.insert(name, owner) {
-                    return Err(format!("`{name}` is registered by both `{previous}` and `{owner}`."));
+                    return Err(format!(
+                        "Command [{name}] is registered by both [{previous}] and [{owner}]."
+                    ));
                 }
             }
         }
@@ -542,7 +544,7 @@ impl Commands {
         if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "Argument '--quiet' cannot be used with '--verbose'.",
+                "Argument [--quiet] cannot be used with [--verbose].",
             )
             .format(&mut root);
 
@@ -587,11 +589,30 @@ fn render_parse_error(
     }
 
     // Reparse without display actions so help and version output honor verbosity flags...
-    if let Ok(matches) = without_display_actions(with_local_verbosity(definition.clone()))
-        .ignore_errors(true)
-        .try_get_matches_from(arguments)
-    {
+    let mut parser = without_display_actions(with_local_verbosity(definition.clone())).ignore_errors(true);
+    if let Ok(matches) = parser.try_get_matches_from_mut(arguments) {
         console.set_verbosity(Verbosity::from_matches(&matches));
+
+        if error.kind() == clap::error::ErrorKind::DisplayHelp {
+            let mut definition = definition.clone().bin_name(parser.get_bin_name().unwrap_or("app"));
+            definition.build();
+            let mut command = &mut definition;
+            let mut current = &matches;
+            while let Some((name, child)) = current.subcommand() {
+                command = command
+                    .find_subcommand_mut(name)
+                    .expect("a parsed subcommand is registered");
+                current = child;
+            }
+            let help = if matches.subcommand().is_some() {
+                command.render_long_help()
+            } else {
+                command.render_help()
+            };
+            console.help(&help);
+
+            return code;
+        }
     }
 
     console.help(&error.render());
@@ -603,7 +624,7 @@ fn validate_global_options(command: &clap::Command) -> Result<(), String> {
     for argument in command.get_arguments() {
         if is_reserved_option(argument) {
             return Err(format!(
-                "Command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose or no-interaction options. Remove it and use `Console::verbosity()` or `Console::is_interactive()` instead.",
+                "Command [{}] defines argument [{}], which conflicts with the console's reserved quiet, verbose or no-interaction options. Remove it and use [Console::verbosity()] or [Console::is_interactive()] instead.",
                 command.get_name(),
                 argument.get_id(),
             ));
@@ -812,7 +833,7 @@ mod tests {
         assert_eq!(
             error,
             StartupError::Commands(
-                "`discovered:probe` is registered by both `conflicting_package::first` and `conflicting_package::second`."
+                "Command [discovered:probe] is registered by both [conflicting_package::first] and [conflicting_package::second]."
                     .to_owned()
             )
         );

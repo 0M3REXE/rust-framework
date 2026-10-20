@@ -302,11 +302,11 @@ impl Task {
             let definition = commands.definition();
             let command = definition.find_subcommand(name).ok_or_else(|| {
                 let hint = if name.contains(char::is_whitespace) {
-                    "; pass its arguments separately with `args`"
+                    "; pass its arguments separately with [args]"
                 } else {
                     ""
                 };
-                format!("application command `{name}` is not registered{hint}.")
+                format!("application command [{name}] is not registered{hint}.")
             })?;
             if matches!(
                 command.get_name(),
@@ -592,11 +592,11 @@ fn cache_store(store: Option<&str>) -> Result<crate::cache::Repository> {
 pub(super) fn parse_time(value: &str) -> Result<Time, String> {
     let (hour, minute) = value
         .split_once(':')
-        .ok_or_else(|| format!("invalid time `{value}`; expected HH:MM."))?;
-    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in `{value}`."))?;
+        .ok_or_else(|| format!("invalid time [{value}]; expected HH:MM."))?;
+    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in [{value}]."))?;
     let minute = minute
         .parse::<i8>()
-        .map_err(|_| format!("invalid minute in `{value}`."))?;
+        .map_err(|_| format!("invalid minute in [{value}]."))?;
     Time::new(hour, minute, 0, 0).map_err(|error| error.to_string())
 }
 

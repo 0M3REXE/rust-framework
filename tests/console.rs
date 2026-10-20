@@ -367,6 +367,12 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
         "email:send",
         "route:list",
         "key:generate",
+        "cache:clear",
+        "cache:prune",
+        "schedule:list",
+        "schedule:run",
+        "schedule:work",
+        "schedule:clear-cache",
         "serve",
         "list",
         "help",
@@ -375,10 +381,10 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
         help.assert_successful();
         let direct = app.command_args([name, "--help"]).await;
         direct.assert_successful();
-        assert_eq!(
-            help.output().split_whitespace().collect::<Vec<_>>(),
-            direct.output().split_whitespace().collect::<Vec<_>>()
-        );
+        assert_eq!(help.output(), direct.output(), "{name}");
+        let short = app.command_args([name, "-h"]).await;
+        short.assert_successful();
+        assert_eq!(help.output(), short.output(), "{name}");
     }
     app.command("help missing")
         .await
@@ -507,6 +513,8 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
         .create();
     let result = app.command("route:list --json").await;
     result.assert_successful();
+    assert_eq!(result.output().lines().count(), 1);
+    assert!(result.error_output().is_empty());
     let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
     assert_eq!(routes.len(), 2);
     let result = app.command("route:list --json --path=users --handler=users").await;
@@ -531,10 +539,14 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
             .assert_successful()
             .assert_output_contains("⇂");
     }
-    app.command("route:list --path=missing")
-        .await
-        .assert_successful()
-        .assert_output_contains("doesn't have any routes matching");
+    let empty = app.command("route:list --path=missing").await;
+    empty.assert_successful();
+    assert!(empty.output().is_empty());
+    assert_eq!(empty.error_output(), "No routes found.\n");
+    let quiet = app.command("route:list --path=missing -q").await;
+    quiet.assert_successful();
+    assert!(quiet.output().is_empty());
+    assert!(quiet.error_output().is_empty());
     assert_eq!(app.command("route:list --json --path=missing").await.output(), "[]\n");
 }
 
@@ -627,14 +639,14 @@ async fn invalid_arguments_and_unknown_commands_have_status_two() {
     }
     let result = app.command("route:lis").await;
     result.assert_exit_code(2);
-    assert!(result.error_output().starts_with("Unknown command 'route:lis'.\n"));
+    assert!(result.error_output().starts_with("Unknown command [route:lis].\n"));
     assert!(!result.error_output().contains("tip:"));
     assert!(!result.error_output().contains("route:list"));
     assert!(result.error_output().contains("Usage:"));
     let result = app.command("serve --por 8000").await;
     result.assert_exit_code(2);
     assert!(!result.error_output().contains("tip:"));
-    assert!(result.error_output().starts_with("Unexpected argument '--por'.\n"));
+    assert!(result.error_output().starts_with("Unexpected argument [--por].\n"));
 }
 
 #[derive(clap::Parser)]
@@ -684,50 +696,50 @@ async fn parser_errors_have_consistent_headlines_and_preserve_validation_details
         })
         .create();
     for (command, expected) in [
-        ("route:lis", "Unknown command 'route:lis'."),
-        ("help route:lis", "Unknown command 'route:lis'."),
-        ("serve --por 8000", "Unexpected argument '--por'."),
+        ("route:lis", "Unknown command [route:lis]."),
+        ("help route:lis", "Unknown command [route:lis]."),
+        ("serve --por 8000", "Unexpected argument [--por]."),
         ("mail:send", "Missing required arguments:\n  <USER>"),
-        ("list -q -v", "Argument '--quiet' cannot be used with '--verbose...'."),
+        ("list -q -v", "Argument [--quiet] cannot be used with [--verbose...]."),
         (
             "serve --port 80 --port 81",
-            "Argument '--port <PORT>' cannot be used multiple times.",
+            "Argument [--port <PORT>] cannot be used multiple times.",
         ),
         (
             "parser:probe --format xml",
-            "Invalid value 'xml' for '--format <FORMAT>'.\nValid values: json, text.",
+            "Invalid value [xml] for [--format <FORMAT>].\nValid values: json, text.",
         ),
         (
             "parser:probe --format",
-            "Argument '--format <FORMAT>' requires a value.\nValid values: json, text.",
+            "Argument [--format <FORMAT>] requires a value.\nValid values: json, text.",
         ),
         (
             "parser:probe --color blue",
-            "Argument '--color=<COLOR>' requires a value using '='.",
+            "Argument [--color=<COLOR>] requires a value using [=].",
         ),
         (
             "parser:probe --pair one",
-            "Argument '--pair <PAIR> <PAIR>' requires 2 values; received 1.",
+            "Argument [--pair <PAIR> <PAIR>] requires 2 values; received 1.",
         ),
         (
             "parser:probe --many one",
-            "Argument '--many <MANY> <MANY>...' requires at least 2 values; received 1.",
+            "Argument [--many <MANY> <MANY>...] requires at least 2 values; received 1.",
         ),
         (
             "serve --port oops",
-            "Invalid value 'oops' for '--port <PORT>'.\ninvalid digit found in string",
+            "Invalid value [oops] for [--port <PORT>].\ninvalid digit found in string",
         ),
         (
             "parser:probe --custom bad",
-            "Invalid value 'bad' for '--custom <CUSTOM>'.\nvendor detail?\n\nsecond paragraph without punctuation",
+            "Invalid value [bad] for [--custom <CUSTOM>].\nvendor detail?\n\nsecond paragraph without punctuation",
         ),
         (
             "parser:probe --raw bad",
-            "Invalid value 'bad' for '--raw <RAW>'.\nerror: application message without punctuation",
+            "Invalid value [bad] for [--raw <RAW>].\nerror: application message without punctuation",
         ),
         (
             "parser:probe --left --right",
-            "Argument '--left' cannot be used with '--right'.",
+            "Argument [--left] cannot be used with [--right].",
         ),
     ] {
         let result = app.command(command).await;

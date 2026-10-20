@@ -137,7 +137,7 @@ fn stores_with_unregistered_drivers_stop_the_application_from_starting() {
     assert!(
         error
             .to_string()
-            .contains("The cache store `dynamodb` uses the driver `dynamodb`, which isn't registered")
+            .contains("Cache store [dynamodb] uses driver [dynamodb], which is not registered.")
     );
 }
 
@@ -166,11 +166,11 @@ async fn first_use_error(store: CustomStore) -> String {
 #[tokio::test]
 async fn missing_settings_or_settings_of_another_type_fail_the_first_operation() {
     let wrong = first_use_error(StoreConfig::custom("stub").settings("not the settings")).await;
-    assert!(wrong.contains("Failed to create the cache store `stub`"), "{wrong}");
-    assert!(wrong.contains("has settings of type `&str`"), "{wrong}");
+    assert!(wrong.contains("Failed to create cache store [stub]."), "{wrong}");
+    assert!(wrong.contains("has settings of type [&str]"), "{wrong}");
 
     let missing = first_use_error(StoreConfig::custom("stub")).await;
-    assert!(missing.contains("The cache store `stub` has no settings"), "{missing}");
+    assert!(missing.contains("Cache store [stub] has no settings"), "{missing}");
 }
 
 #[tokio::test]
@@ -213,7 +213,7 @@ async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel:
         let error = store.put("key", 1, MINUTE).await.unwrap_err();
         assert!(error.is::<std::io::Error>(), "{error}");
         assert!(
-            error.to_string().contains("Failed to create the cache store `flaky`"),
+            error.to_string().contains("Failed to create cache store [flaky]."),
             "{error}"
         );
 
@@ -266,7 +266,7 @@ async fn panicking_drivers_fail_their_operations_and_are_tried_again() -> larave
 
     app.scope(async {
         let error = cache::put("key", 1, MINUTE).await.unwrap_err().to_string();
-        assert!(error.contains("Failed to create the cache store `stub`"), "{error}");
+        assert!(error.contains("Failed to create cache store [stub]."), "{error}");
         assert!(error.contains("Panic at tests/cache_extensions.rs:"), "{error}");
         assert!(error.ends_with(": the cache server is unreachable"), "{error}");
 

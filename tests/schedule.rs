@@ -1126,6 +1126,8 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
     at(&app, "2027-02-01T00:00:00Z");
     let listing = app.command("schedule:list --json").await;
     listing.assert_successful();
+    assert_eq!(listing.output().lines().count(), 1);
+    assert!(listing.error_output().is_empty());
     let listing: serde_json::Value = serde_json::from_str(listing.output()).unwrap();
     assert_eq!(listing[0]["expression"], "17 13 * * 1");
     assert_eq!(listing[0]["next_due_date"], "2027-02-01 13:17:00 +00:00");
@@ -1139,11 +1141,10 @@ async fn listing_respects_composed_frequencies_leap_days_and_empty_schedules() {
         .await
         .assert_successful()
         .assert_output_contains("[]");
-    empty
-        .command("schedule:list")
-        .await
-        .assert_successful()
-        .assert_error_output_contains("no scheduled tasks");
+    let result = empty.command("schedule:list").await;
+    result.assert_successful();
+    assert!(result.output().is_empty());
+    assert_eq!(result.error_output(), "No scheduled tasks found.\n");
 }
 
 #[tokio::test]
@@ -1566,7 +1567,7 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
     result.assert_exit_code(1);
     assert!(!result.error_output().contains("Running ["));
     for index in 0..80 {
-        result.assert_error_output_contains(&format!("task-{index}: failure-{index}"));
+        result.assert_error_output_contains(&format!("Task failed [task-{index}]: failure-{index}"));
     }
 }
 
@@ -1637,5 +1638,5 @@ fn invalid_times_and_process_options_fail_at_startup() {
         })
         .try_create()
         .unwrap_err();
-    assert!(error.to_string().contains("pass its arguments separately with `args`"));
+    assert!(error.to_string().contains("pass its arguments separately with [args]"));
 }
