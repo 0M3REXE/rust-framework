@@ -402,7 +402,7 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             }
             if ansi {
                 assert!(raw.contains("\x1b[36mGET    \x1b[0m"), "{raw:?}");
-                for (status, color) in [(200, 41), (302, 75), (404, 203), (500, 220)] {
+                for (status, color) in [(200, 41), (302, 75), (404, 220), (500, 203)] {
                     assert!(raw.contains(&format!("\x1b[38;5;{color}m{status}\x1b[0m")), "{raw:?}");
                 }
                 let request = raw

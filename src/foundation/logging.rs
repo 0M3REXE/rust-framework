@@ -326,8 +326,8 @@ impl RequestMessage {
         let color = match status.as_bytes() {
             [b'2', _, _] => "green-400",
             [b'3', _, _] => "blue-400",
-            [b'4', _, _] => "red-400",
-            [b'5', _, _] => "yellow-400",
+            [b'4', _, _] => "yellow-400",
+            [b'5', _, _] => "red-400",
             _ => "",
         };
         let colors = if !ansi {
