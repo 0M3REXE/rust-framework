@@ -190,7 +190,7 @@ impl Application {
         let ticks = crate::task::ticks::start(&self.shared);
 
         console.info(format!(
-            "{} is running at http://{address}\n\nPress Ctrl+C to stop the server",
+            "{} is running at http://{address}\n\nPress Ctrl+C to stop the server\n",
             self.config().app.name
         ));
 
