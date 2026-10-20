@@ -142,7 +142,7 @@ impl StreamedResponse {
     ///
     /// # async fn example(api_key: &str) -> laravel::Result<()> {
     /// let mut events = client::post("https://api.openai.com/v1/chat/completions")
-    ///     .with_token(api_key)
+    ///     .token(api_key)
     ///     .json(json!({ "model": "gpt", "stream": true, "messages": [] }))
     ///     .ensure_successful()
     ///     .stream()

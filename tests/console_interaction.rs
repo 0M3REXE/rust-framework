@@ -163,10 +163,7 @@ impl Activity {
         progress.advance(u64::MAX);
         let position = progress.position();
         assert_eq!(progress.length(), if self.spinner { None } else { Some(3) });
-        progress
-            .with_message("Working...")
-            .with_hint("A temporary hint")
-            .with_hint("");
+        progress.message("Working...").hint("A temporary hint").hint("");
         match self.outcome.as_str() {
             "finish" => progress.finish("Done.")?,
             "cancel" => progress.cancel("Cancelled explicitly.")?,

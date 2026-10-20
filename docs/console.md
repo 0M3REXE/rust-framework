@@ -451,10 +451,10 @@ for record in records {
 progress.finish("Imported.")?;
 ```
 
-`with_message` updates the label, `with_hint` shows subdued text below the bar, and the two calls chain:
+`message` updates the label, `hint` shows subdued text below the bar, and the two calls chain:
 
 ```rust
-progress.with_message("Importing users").with_hint("Saving profiles...");
+progress.message("Importing users").hint("Saving profiles...");
 ```
 
 `position` and `length` report the progress so far and the total. End a display with `finish`, `cancel`, or `fail`. These methods change only what's displayed. To set the exit status, return a status or error from your handler.
@@ -469,8 +469,8 @@ A progress display borrows the console until it ends, so other output can't inte
 ```rust
 let updated = console.progress_each("Updating users", users, |user, mut progress| async move {
     progress
-        .with_message(format!("Updating {}", user.name))
-        .with_hint(format!("Created on {}", user.created_at));
+        .message(format!("Updating {}", user.name))
+        .hint(format!("Created on {}", user.created_at));
 
     update_user(user).await
 }).await?;

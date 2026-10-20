@@ -149,7 +149,7 @@ impl Console {
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
     /// let results = console.progress_each("Updating users", ["Taylor", "Jess"], |name, mut progress| async move {
-    ///     progress.with_message(format!("Updating {name}")).with_hint("Saving profile...");
+    ///     progress.message(format!("Updating {name}")).hint("Saving profile...");
     ///     tokio::task::yield_now().await;
     ///     Ok(name.to_uppercase())
     /// }).await?;
@@ -185,7 +185,7 @@ impl Console {
                     results.push(result);
                 }
                 Err(error) => {
-                    let message = progress.updates.message();
+                    let message = progress.updates.current_message();
                     progress.finish_with_error(&message, &error);
 
                     return Err(error);
@@ -238,20 +238,20 @@ impl<'a> Progress<'a> {
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
     /// let mut progress = console.progress(3, "Importing...")?;
-    /// progress.with_message("Importing users").with_hint("Saving profiles...");
+    /// progress.message("Importing users").hint("Saving profiles...");
     /// progress.finish("Imported.")?;
     /// # Ok(()) }
     /// ```
-    pub fn with_message(&mut self, message: impl Into<String>) -> &mut Self {
-        self.updates.with_message(message);
+    pub fn message(&mut self, message: impl Into<String>) -> &mut Self {
+        self.updates.message(message);
 
         self
     }
 
     /// Display a subdued hint below the bar or spinner. An empty string clears it.
-    /// See [`Progress::with_message`] for a chaining example.
-    pub fn with_hint(&mut self, hint: impl Into<String>) -> &mut Self {
-        self.updates.with_hint(hint);
+    /// See [`Progress::message`] for a chaining example.
+    pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
+        self.updates.hint(hint);
 
         self
     }
@@ -325,7 +325,7 @@ impl<'a> Progress<'a> {
 impl Drop for Progress<'_> {
     fn drop(&mut self) {
         if !self.finished {
-            let message = format!("Cancelled: {}", self.updates.message());
+            let message = format!("Cancelled: {}", self.updates.current_message());
             let _ = self.end(&message, End::Cancelled);
         }
     }

@@ -146,7 +146,7 @@ impl Client {
     /// use laravel::http::client::Client;
     ///
     /// # async fn example() -> laravel::Result<()> {
-    /// let api = Client::new().base_url("https://api.example.com").with_token("secret");
+    /// let api = Client::new().base_url("https://api.example.com").token("secret");
     /// let response = api.get("/users").await?;
     /// # Ok(()) }
     /// ```
@@ -219,7 +219,7 @@ impl Client {
     ///
     /// let client = Client::new().before_sending(|request| {
     ///     if request.url().is_ok_and(|url| url.host_str() == Some("api.example.com")) {
-    ///         request.with_token("secret")
+    ///         request.token("secret")
     ///     } else {
     ///         request
     ///     }

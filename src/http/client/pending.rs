@@ -263,12 +263,12 @@ impl PendingRequest {
     }
 
     /// Authenticate with a bearer token, in the `Authorization` header.
-    pub fn with_token(self, token: impl AsRef<str>) -> Self {
+    pub fn token(self, token: impl AsRef<str>) -> Self {
         self.authorization(format!("Bearer {}", token.as_ref()))
     }
 
     /// Authenticate with HTTP basic authentication.
-    pub fn with_basic_auth(self, username: impl AsRef<str>, password: impl AsRef<str>) -> Self {
+    pub fn basic_auth(self, username: impl AsRef<str>, password: impl AsRef<str>) -> Self {
         let credentials = format!("{}:{}", username.as_ref(), password.as_ref());
 
         self.authorization(format!(
@@ -290,7 +290,7 @@ impl PendingRequest {
     }
 
     /// Send this `User-Agent`, instead of the [client's](Client::user_agent).
-    pub fn with_user_agent(self, user_agent: impl AsRef<str>) -> Self {
+    pub fn user_agent(self, user_agent: impl AsRef<str>) -> Self {
         self.header(header::USER_AGENT.as_str(), user_agent)
     }
 
@@ -448,7 +448,7 @@ impl PendingRequest {
     ///
     /// # async fn example() -> laravel::Result<()> {
     /// let response = client::get("https://example.com")
-    ///     .with_token("secret")
+    ///     .token("secret")
     ///     .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()))
     ///     .await?;
     /// # Ok(()) }

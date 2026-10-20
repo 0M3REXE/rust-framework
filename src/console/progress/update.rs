@@ -12,7 +12,7 @@ use cliclack::Theme;
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
 /// console.progress_each("Importing records", ["users", "orders"], |name, mut progress| async move {
-///     progress.with_message(format!("Importing {name}")).with_hint("Please wait...");
+///     progress.message(format!("Importing {name}")).hint("Please wait...");
 ///     tokio::task::yield_now().await;
 ///     Ok(())
 /// }).await?;
@@ -59,14 +59,14 @@ impl ProgressUpdate {
 
     /// Update the active label and return this updater for chaining.
     /// Captured and redirected output still writes only start and finish lines.
-    pub fn with_message(&mut self, message: impl Into<String>) -> &mut Self {
+    pub fn message(&mut self, message: impl Into<String>) -> &mut Self {
         self.update(Some(message.into()), None);
         self
     }
 
     /// Display a subdued hint below the progress bar. An empty string clears it.
     /// See [`ProgressUpdate`] for a chaining example.
-    pub fn with_hint(&mut self, hint: impl Into<String>) -> &mut Self {
+    pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
         self.update(None, Some(hint.into()));
         self
     }
@@ -139,7 +139,7 @@ impl ProgressUpdate {
         }
     }
 
-    pub(super) fn message(&self) -> String {
+    pub(super) fn current_message(&self) -> String {
         self.presentation().message.clone()
     }
 

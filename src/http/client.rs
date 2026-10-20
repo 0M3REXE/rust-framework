@@ -9,7 +9,7 @@
 //!
 //! # async fn example(token: &str) -> laravel::Result<()> {
 //! let user: User = client::get("https://api.github.com/user")
-//!     .with_token(token)
+//!     .token(token)
 //!     .accept_json()
 //!     .ensure_successful()
 //!     .await?
@@ -125,7 +125,7 @@ pub fn request(method: Method, url: impl Into<String>) -> PendingRequest {
 ///
 /// fn github(token: &str) -> PendingRequest {
 ///     client::base_url("https://api.github.com")
-///         .with_token(token)
+///         .token(token)
 ///         .accept_json()
 ///         .ensure_successful()
 /// }

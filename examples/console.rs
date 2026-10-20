@@ -110,13 +110,13 @@ impl ConsoleShowcase {
         console.step("Preparing application...");
         let group = console.progress_group("Preparation")?;
         let mut assets = group.spinner("Building assets...")?;
-        assets.with_hint("Compiling browser assets");
+        assets.hint("Compiling browser assets");
         let mut records = group.progress(3, "Importing records...")?;
         for _ in 0..3 {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             records
-                .with_message("Importing records...")
-                .with_hint("Writing to the application database");
+                .message("Importing records...")
+                .hint("Writing to the application database");
             records.advance(1);
         }
         records.finish("Records imported.")?;
@@ -125,8 +125,8 @@ impl ConsoleShowcase {
         let prepared = console
             .progress_each("Preparing features", features, |feature, mut progress| async move {
                 progress
-                    .with_message(format!("Preparing {feature:?}"))
-                    .with_hint("Checking feature configuration");
+                    .message(format!("Preparing {feature:?}"))
+                    .hint("Checking feature configuration");
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 Ok(feature)
             })

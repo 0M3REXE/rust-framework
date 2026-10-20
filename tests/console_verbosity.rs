@@ -75,7 +75,7 @@ impl Inspect {
             .progress_each("each", [1, 2, 3], |item, mut progress| {
                 let work = work.clone();
                 async move {
-                    progress.with_message("item").with_hint("hint");
+                    progress.message("item").hint("hint");
                     work.0.fetch_add(1, Ordering::Relaxed);
                     Ok(item * 2)
                 }

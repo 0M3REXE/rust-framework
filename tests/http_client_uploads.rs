@@ -89,7 +89,7 @@ async fn attachments_are_sent_as_multipart_forms_with_their_fields() {
         let received: Value = client::post(format!("{url}/upload"))
             .attach("photo", Attachment::from_data("png bytes", "taylor.png"))
             .attach("report", Attachment::from_path(directory.join("report.pdf")).named("q3.pdf"))
-            .attach("blob", Attachment::from_data("webp bytes", "blob").with_mime("image/webp"))
+            .attach("blob", Attachment::from_data("webp bytes", "blob").mime("image/webp"))
             .form([("caption", "At Laracon")])
             .ensure_successful()
             .await

@@ -97,7 +97,7 @@ impl Present {
                     records.advance(u64::MAX);
                     assert_eq!(records.position(), 2);
                     assert_eq!(records.length(), Some(2));
-                    records.with_message("Importing...").with_hint("Saving {records}");
+                    records.message("Importing...").hint("Saving {records}");
                     tokio::task::yield_now().await;
                     records
                 }
@@ -324,8 +324,8 @@ impl ProcessItems {
                 assert_eq!(progress.position(), item as u64);
                 seen.lock().unwrap().push(item);
                 progress
-                    .with_message(format!("Updating user {item}"))
-                    .with_hint("Saving {profile}");
+                    .message(format!("Updating user {item}"))
+                    .hint("Saving {profile}");
                 tokio::task::yield_now().await;
                 match (outcome.as_str(), item) {
                     ("error", 1) => {
@@ -359,7 +359,7 @@ impl ProcessItems {
                     .map(|(value, mut progress)| {
                         assert_eq!(progress.position(), total as u64);
                         let before = format!("{progress:?}");
-                        progress.with_message("Late update").with_hint("Should not appear");
+                        progress.message("Late update").hint("Should not appear");
                         assert_eq!(format!("{progress:?}"), before);
                         value.to_string()
                     })

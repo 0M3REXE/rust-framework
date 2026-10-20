@@ -126,7 +126,7 @@ async fn requests_send_their_json_bodies_query_and_headers() {
     let app = application();
     app.scope(async {
         let response = client::base_url(format!("{url}/api/"))
-            .with_token("secret")
+            .token("secret")
             .accept_json()
             .post("/users?source=test")
             .query([("page", "2"), ("name", "Taylor Otwell")])
@@ -155,8 +155,8 @@ async fn requests_send_forms_raw_bodies_and_basic_credentials() {
     let app = application();
     app.scope(async {
         let form: Value = client::put(format!("{url}/form"))
-            .with_basic_auth("taylor@laravel.com", "secret")
-            .with_user_agent("Acme/1.0")
+            .basic_auth("taylor@laravel.com", "secret")
+            .user_agent("Acme/1.0")
             .form([("name", "Sara"), ("role", "Privacy Consultant")])
             .await
             .unwrap()
@@ -510,7 +510,7 @@ async fn transport_overrides_keep_request_options_and_the_selected_clients_hooks
         .before_sending(|request| request.header("x-tenant", "integration"));
     let template = dedicated
         .base_url(&url)
-        .with_token("secret")
+        .token("secret")
         .url_parameters([("user", "taylor")])
         .query([("source", "before")])
         .timeout(100.milliseconds())
@@ -708,7 +708,7 @@ async fn hooks_can_scope_credentials_and_sign_the_buffered_request() {
                         request.header_value("x-version").unwrap(),
                         String::from_utf8_lossy(&request.body_bytes().unwrap()),
                     );
-                    request.with_token("secret").header("x-signature", signature)
+                    request.token("secret").header("x-signature", signature)
                 } else {
                     request
                 }
@@ -798,8 +798,8 @@ async fn invalid_requests_fail_when_sent_without_panicking() {
 #[test]
 fn debug_output_hides_credentials() {
     let request = client::get("https://example.com")
-        .with_token("bearer-secret")
-        .with_basic_auth("user", "basic-secret");
+        .token("bearer-secret")
+        .basic_auth("user", "basic-secret");
 
     let debug = format!("{request:?}");
     assert!(!debug.contains("secret"), "{debug}");
@@ -888,7 +888,7 @@ async fn a_client_built_by_a_factory_names_the_registration_to_use() {
 /// The handler under test: it calls GitHub's API.
 async fn profile() -> laravel::Result<String> {
     let user: Value = client::base_url("https://api.github.com")
-        .with_token("github-token")
+        .token("github-token")
         .ensure_successful()
         .get("/users/taylor")
         .await?
@@ -1385,7 +1385,7 @@ async fn streamed_error_statuses_survive_stalled_broken_and_large_bodies() {
 /// Relays a streamed completion to the browser, one event for each piece of the reply.
 async fn relay() -> laravel::Result<EventStream> {
     let events = client::post("https://api.openai.com/v1/chat/completions")
-        .with_token("test-key")
+        .token("test-key")
         .json(json!({ "stream": true, "messages": [] }))
         .ensure_successful()
         .stream()

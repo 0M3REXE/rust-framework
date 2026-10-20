@@ -425,7 +425,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$this->followingRedirects()->post(...)` | `app.post(..).follow_redirects().await` |
 | `$this->withCookie(...)`, `withUnencryptedCookie(...)` | `.cookie(name, value)` |
 | `assertCookie`, `assertCookieExpired` | `assert_cookie(name, value)`, `assert_cookie_expired(name)` |
-| `Http::withToken($token)->get($url)` | `client::get(url).with_token(token).await?`, from `laravel::http::client` |
+| `Http::withToken($token)->get($url)` | `client::get(url).token(token).await?`, from `laravel::http::client` |
 | `Http::post($url, [...])`, `Http::asForm()->post(...)` | `client::post(url).json(..)`, `.form(..)` |
 | `Http::macro('github', fn () => Http::baseUrl(...))` | A function or service holding `client::base_url(..)`, started with `.get(..)` |
 | `$response->throw()->json()` | `response.ensure_successful()?.json::<T>()?` |
@@ -588,7 +588,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| Options come before the verb: `Http::withToken($t)->post($url, $data)` | The verb comes first, as in test requests: `client::post(url).with_token(t).json(data).await?`. A request without a URL is a template for others |
+| Options come before the verb: `Http::withToken($t)->post($url, $data)` | The verb comes first, as in test requests: `client::post(url).token(t).json(data).await?`. A request without a URL is a template for others |
 | `post`, `put`, and `patch` take the data, sent as JSON unless `asForm` | Bodies are explicit, with `json`, `form`, or `body`, and query parameters use `query` |
 | Booleans in query parameters and form bodies are sent as `1` and `0` | They're sent as `true` and `false`. Send `1` and `0` as numbers where an API expects them |
 | `timeout(3)` and `retry(3, 100)` take seconds and milliseconds, and `retry([100, 200])` lists the waits | `timeout(3.seconds())` and `retry(3, 100.milliseconds())` take spans or a `Duration`, and `Backoff::exponential(..)` grows the waits |
@@ -605,7 +605,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `RequestSending`, `ResponseReceived`, and `ConnectionFailed` events | A `debug` log line and tracing span for each request, and the client's `before_sending` and `after_response` hooks |
 | `withUrlParameters([...])` with RFC 6570 templates | `url_parameters(..)` with `{name}`, encoded as one path segment, and `{+name}`, inserted as it is. Other template forms aren't supported, and a missing value or an empty, `.`, or `..` segment is an error |
 | A Guzzle `stream` option and `toPsrResponse()->getBody()` to read a body as it arrives | `.stream()` returns a `StreamedResponse` with `chunks()` and parsed server-sent `events()`. Its timeout limits each wait, not the whole stream |
-| `attach($name, $contents, $filename, $headers)`, with contents or a stream resource | `attach(name, Attachment::from_data(contents, file_name))`, `Attachment::from_path(path)` to stream from disk, or a received file as it is, like mail attachments' `fromData` and `fromPath`. The test client's `attach` takes the same `Attachment`. `named` and `with_mime` replace `as` and `withMime`, and there are no per-file headers |
+| `attach($name, $contents, $filename, $headers)`, with contents or a stream resource | `attach(name, Attachment::from_data(contents, file_name))`, `Attachment::from_path(path)` to stream from disk, or a received file as it is, like mail attachments' `fromData` and `fromPath`. The test client's `attach` takes the same `Attachment`. `named` and `mime` replace `as` and `withMime`, and there are no per-file headers |
 | `withBody($contents, 'image/jpeg')` with a stream resource | `body(contents, "image/jpeg")`, or `body_file(path, "image/jpeg")` to stream from disk |
 | `$request->hasFile('photo', ...)` in assertions | `request.has_file("photo", "taylor.png")`, and `files()` for each file's contents |
 | Guzzle options and middleware, `withoutRedirecting`, and TLS options | `configure_transport` on a client or pending request configures reqwest's builder, including redirect policy, certificates, and proxies. Explicit clients can send requests with their own connection pools, and still use application fakes. Request hooks inspect the resolved URL, method, configured headers, and buffered body |
