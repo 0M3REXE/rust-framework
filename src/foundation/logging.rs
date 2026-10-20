@@ -118,7 +118,13 @@ impl Application {
 
         for channel in &config.channels {
             let (writer, guard, ansi) = self.writer(channel, config)?;
-            layers.push(channel_layer(channel, config, writer, ansi));
+            layers.push(channel_layer(
+                channel,
+                config,
+                writer,
+                ansi,
+                self.config().app.env.is_local(),
+            ));
             guards.push(guard);
         }
         layers.extend(self.log_layers.take().0);
@@ -171,7 +177,7 @@ fn use_ansi(is_terminal: bool) -> bool {
 }
 
 /// A channel's layer: its format, writing to its writer, filtered to its level.
-fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool) -> BoxedLayer {
+fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, ansi: bool, local: bool) -> BoxedLayer {
     // Retain the request, command and task spans at every channel level so warning-only channels keep their fields...
     let filter = channel
         .level
@@ -195,6 +201,7 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
                 json: false,
                 ansi,
                 console: matches!(channel.destination, Destination::Stderr | Destination::Stdout),
+                lean_requests: local && matches!(channel.destination, Destination::Stderr | Destination::Stdout),
             });
             // Use a field-format type per destination to avoid sharing cached span fields between channels...
             match channel.destination {
@@ -213,6 +220,7 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
                 json: true,
                 ansi: false,
                 console: matches!(channel.destination, Destination::Stderr | Destination::Stdout),
+                lean_requests: false,
             })
             .with_filter(filter)
             .boxed(),
@@ -227,6 +235,7 @@ struct WithContext<F> {
     json: bool,
     ansi: bool,
     console: bool,
+    lean_requests: bool,
 }
 
 impl<S, N, F> FormatEvent<S, N> for WithContext<F>
@@ -242,6 +251,19 @@ where
             if rendered.0 {
                 return Ok(());
             }
+        }
+
+        let fields = event.metadata().fields();
+        if self.lean_requests
+            && event.metadata().target() == REQUEST_TARGET
+            && matches!(*event.metadata().level(), tracing::Level::INFO | tracing::Level::DEBUG)
+            && fields.field("status").is_some()
+            && fields.field("duration_ms").is_some()
+            && fields.field("message").is_some()
+        {
+            let mut message = RequestMessage(String::new());
+            event.record(&mut message);
+            return message.write(writer, self.ansi);
         }
 
         let values = Context::current().map(|context| context.values());
@@ -286,6 +308,37 @@ impl tracing::field::Visit for ConsoleRendered {
     }
 
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn fmt::Debug) {}
+}
+
+struct RequestMessage(String);
+
+impl RequestMessage {
+    fn write(&self, mut writer: Writer<'_>, ansi: bool) -> fmt::Result {
+        let mut parts = self.0.rsplitn(3, ' ');
+        let (Some(duration), Some(status), Some(request)) = (parts.next(), parts.next(), parts.next()) else {
+            return writeln!(writer, "{}", self.0);
+        };
+        let Some((method, path)) = request.split_once(' ') else {
+            return writeln!(writer, "{}", self.0);
+        };
+        let method = console::style(format!("{method:<7}")).cyan().force_styling(ansi);
+        let duration = console::style(duration).dim().force_styling(ansi);
+        writeln!(writer, "{method}  {path}  {status}  {duration}")
+    }
+}
+
+impl tracing::field::Visit for RequestMessage {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "message" {
+            self.0 = value.to_owned();
+        }
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn fmt::Debug) {
+        if field.name() == "message" {
+            self.0 = format!("{value:?}");
+        }
+    }
 }
 
 /// How a text channel formats its spans' fields: as `fmt`'s default does,
@@ -349,7 +402,7 @@ mod tests {
         let lines = Lines::default();
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().level("warn").format(LogFormat::Json);
-        let layer = channel_layer(&channel, &Logging::default(), writer, false);
+        let layer = channel_layer(&channel, &Logging::default(), writer, false, false);
 
         tracing::subscriber::with_default(Registry::default().with(layer), || {
             {
@@ -384,8 +437,8 @@ mod tests {
         let (second_writer, second_guard) = tracing_appender::non_blocking(second.clone());
         let config = Logging::default();
         let layers = vec![
-            channel_layer(&LogChannel::stderr(), &config, first_writer, false),
-            channel_layer(&LogChannel::daily(), &config, second_writer, false),
+            channel_layer(&LogChannel::stderr(), &config, first_writer, false, false),
+            channel_layer(&LogChannel::daily(), &config, second_writer, false, false),
         ];
 
         tracing::subscriber::with_default(Registry::default().with(layers), || {
@@ -407,7 +460,7 @@ mod tests {
         let lines = Lines::default();
         let (writer, guard) = tracing_appender::non_blocking(lines.clone());
         let channel = LogChannel::stderr().format(format);
-        let layer = channel_layer(&channel, &Logging::default(), writer, ansi);
+        let layer = channel_layer(&channel, &Logging::default(), writer, ansi, false);
         let context = Context::new(crate::context::Shared::empty(), None);
 
         tracing::subscriber::with_default(Registry::default().with(layer), || {
