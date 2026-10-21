@@ -14,7 +14,7 @@ use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Response, header};
 use laravel::routing::Router;
-use laravel::session::{Identity, MemoryStore, Session, SessionStore, StartSession};
+use laravel::session::{Identity, MemoryStore, Session, SessionStore};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::validation::{Valid, Validate};
@@ -128,6 +128,9 @@ fn routes(route: &mut Router) {
     route
         .post("/stream", || async { "streamed" })
         .middleware(LimitBody::bytes(10));
+    route
+        .post("/unlimited", || async { "streamed" })
+        .middleware(LimitBody::none());
     route.post("/uploads", |mut multipart: axum::extract::Multipart| async move {
         let mut fields = Vec::new();
         while let Some(field) = multipart.next_field().await? {
@@ -291,14 +294,17 @@ impl SessionStore for CountingStore {
 async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
     let store = CountingStore::default();
     let app = Application::configure()
-        .with_config(|config, _| configure(config, Driver::File))
+        .with_config(|config, _| configure(config, Driver::Custom("counting".to_owned())))
         .with_routing(|routing, _| {
             routing.web(routes);
         })
-        .with_middleware({
+        .with_sessions({
             let store = store.clone();
-            move |middleware, _| {
-                middleware.replace(StartSession::with_store(store));
+            move |sessions, _| {
+                sessions.extend("counting", move |_| {
+                    let store = store.clone();
+                    async move { Ok(store) }
+                });
             }
         })
         .create();
@@ -907,6 +913,45 @@ async fn raw_bodies_are_left_for_the_route_to_read() {
         .await
         .assert_ok()
         .assert_see("streamed");
+}
+
+#[tokio::test]
+async fn bodies_without_a_limit_are_left_for_the_route_to_read() {
+    use futures_util::StreamExt;
+    use tower::ServiceExt;
+
+    let app = app(Driver::Memory);
+    let page = app.get("/token").await;
+    let cookies: Vec<_> = page
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.split(';').next())
+        .collect();
+    // A JSON body that never ends, as a client streaming a large upload sends...
+    let endless = futures_util::stream::once(async { Ok::<_, std::io::Error>(axum::body::Bytes::from("{")) })
+        .chain(futures_util::stream::pending());
+    let mut request = http::Request::post("/unlimited")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "cross-site")
+        .header("content-type", "application/json")
+        .header("cookie", cookies.join("; "))
+        .header("x-csrf-token", page.text())
+        .body(axum::body::Body::from_stream(endless))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            0,
+        ))));
+
+    let response = tokio::time::timeout(Duration::from_secs(5), app.into_router().oneshot(request))
+        .await
+        .expect("the middleware shouldn't wait for the body")
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
 }
 
 #[tokio::test]
