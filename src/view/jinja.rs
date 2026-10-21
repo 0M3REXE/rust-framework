@@ -8,7 +8,7 @@ mod routes;
 use std::fmt;
 use std::sync::{Arc, PoisonError, RwLock, Weak};
 
-use minijinja::value::{Rest, ValueKind, merge_maps};
+use minijinja::value::{Kwargs, Rest, ValueKind, merge_maps};
 use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBehavior, Value};
 
 use super::{Engine, Html, Template, TemplateError, ViewFinder};
@@ -311,15 +311,25 @@ fn load(finder: &Weak<ViewFinder>, extension: &str, name: &str) -> Result<Option
 }
 
 /// `{{ error("email") }}` returns the field's first message from `errors`, or
-/// nothing. Fields are named with dots, as in `old(..)`.
-fn error(state: &State<'_, '_>, field: &str) -> Value {
-    state
-        .lookup("errors")
+/// nothing. Fields are named with dots, as in `old(..)`. `error("email", form="login")`
+/// reads the `login` form's errors instead.
+#[expect(clippy::needless_pass_by_value, reason = "MiniJinja passes keyword arguments by value")]
+fn error(state: &State<'_, '_>, field: &str, options: Kwargs) -> Result<Value, minijinja::Error> {
+    let form: Option<&str> = options.get("form")?;
+    options.assert_all_used()?;
+
+    let errors = match form {
+        None => state.lookup("errors"),
+        Some(form) => state
+            .lookup("form_errors")
+            .and_then(|forms| forms.get_item(&Value::from(form)).ok()),
+    };
+    Ok(errors
         .and_then(|errors| errors.get_item(&Value::from(field)).ok())
         .filter(|messages| messages.kind() == ValueKind::Seq)
         .and_then(|messages| messages.get_item(&Value::from(0)).ok())
         .filter(|message| !message.is_undefined())
-        .unwrap_or_else(|| Value::from(()))
+        .unwrap_or_else(|| Value::from(())))
 }
 
 /// Display a value: `none` as nothing, booleans as `true` and `false`,

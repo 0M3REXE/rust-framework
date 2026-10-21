@@ -126,8 +126,19 @@ impl Redirect {
 
     /// Flash validation messages for the next page, shared by views and Inertia.
     /// Requires a session, as [`with`](Self::with) does.
-    pub fn with_errors(self, errors: impl std::borrow::Borrow<InvalidInput>) -> Self {
-        self.with("errors", errors.borrow().errors())
+    ///
+    /// The messages are kept by their [form](InvalidInput::for_form). Errors for
+    /// different forms are flashed together, and errors for the same form replace
+    /// the ones before them.
+    pub fn with_errors(mut self, errors: impl std::borrow::Borrow<InvalidInput>) -> Self {
+        let errors = errors.borrow();
+        let messages = serde_json::json!(errors.errors());
+
+        if let Some((_, Value::Object(forms))) = self.flash.iter_mut().find(|(key, _)| key == "errors") {
+            forms.insert(errors.form().to_owned(), messages);
+            return self;
+        }
+        self.with("errors", serde_json::json!({ errors.form(): messages }))
     }
 
     /// Flash old form input, excluding password fields.

@@ -25,10 +25,29 @@ use serde::{Deserialize, Serialize};
 /// let errors = InvalidInput::new().with("email", "This email address is already taken.");
 /// assert_eq!(errors.errors()["email"], ["This email address is already taken."]);
 /// ```
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// The errors belong to the page's `default` form unless you name another with
+/// [`for_form`](Self::for_form), so a page with several forms can show each
+/// form's errors on their own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct InvalidInput {
     errors: IndexMap<String, Vec<String>>,
+    #[serde(skip, default = "default_form")]
+    form: String,
+}
+
+impl Default for InvalidInput {
+    fn default() -> Self {
+        Self {
+            errors: IndexMap::new(),
+            form: default_form(),
+        }
+    }
+}
+
+fn default_form() -> String {
+    "default".to_owned()
 }
 
 impl InvalidInput {
@@ -61,6 +80,28 @@ impl InvalidInput {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.errors.is_empty()
+    }
+
+    /// Name the form the errors belong to, for a page with several forms.
+    /// Views read them with `error("email", form="login")`, and JSON responses
+    /// don't name the form.
+    ///
+    /// ```
+    /// use laravel::validation::InvalidInput;
+    ///
+    /// let errors = InvalidInput::new().with("email", "These credentials do not match our records.").for_form("login");
+    /// assert_eq!(errors.form(), "login");
+    /// ```
+    #[must_use]
+    pub fn for_form(mut self, form: impl Into<String>) -> Self {
+        self.form = form.into();
+        self
+    }
+
+    /// The form the errors belong to: `default` unless named with [`for_form`](Self::for_form).
+    #[must_use]
+    pub fn form(&self) -> &str {
+        &self.form
     }
 }
 

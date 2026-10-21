@@ -14,9 +14,7 @@ struct Names {
 }
 
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    if let Some(attr) = input.attrs.iter().find(|attr| attr.path().is_ident("validate")) {
-        return Err(syn::Error::new_spanned(attr, "validation rules belong on input fields"));
-    }
+    let form = form(&input.attrs)?;
     let container = names(&input.attrs)?;
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -132,8 +130,42 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             fn rules() -> ::laravel::validation::Rules {
                 ::laravel::validation::Rules::new() #(#declarations)*
             }
+            #form
         }
     })
+}
+
+/// The struct's `#[validate(form = "login")]`, as the `form` method.
+/// Rules belong on fields, so it's the only setting a struct takes.
+fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
+    let mut form = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
+        let rules_error = || syn::Error::new_spanned(attr, "validation rules belong on input fields");
+        let syn::Meta::List(list) = &attr.meta else {
+            return Err(rules_error());
+        };
+        list.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("form") {
+                return Err(rules_error());
+            }
+            if form.is_some() {
+                return Err(meta.error("the form is already named"));
+            }
+            let name = meta.value()?.parse::<LitStr>()?;
+            if name.value().is_empty() {
+                return Err(syn::Error::new_spanned(name, "the form needs a name"));
+            }
+            form = Some(name);
+            Ok(())
+        })?;
+    }
+    Ok(form.map(|form| {
+        quote! {
+            fn form() -> &'static str {
+                #form
+            }
+        }
+    }))
 }
 
 enum Entry {

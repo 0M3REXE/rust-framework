@@ -109,11 +109,22 @@ pub use laravel_omega_macros::Validate;
 pub trait Validate {
     /// The input's rules, in declaration order.
     fn rules() -> Rules;
+
+    /// The form the input's errors belong to, `default` unless the derive names
+    /// another with `#[validate(form = "login")]`.
+    #[must_use]
+    fn form() -> &'static str {
+        "default"
+    }
 }
 
 impl<T: Validate> Validate for Box<T> {
     fn rules() -> Rules {
         T::rules()
+    }
+
+    fn form() -> &'static str {
+        T::form()
     }
 }
 
