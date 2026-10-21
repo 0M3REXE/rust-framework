@@ -1,16 +1,18 @@
-//! Running reserved jobs from a database connection, and applying the retry rules to how they end.
+//! Running reserved jobs from a connection, and applying the retry rules to how they end.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::database::{self, FailedJob, Jobs, Lease, Reserved};
+#[cfg(feature = "database")]
+use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
 use super::job::Registered;
 use super::payload::{Outcome, Payload, Place, unix_now};
-use super::{JobId, JobOptions, JobTimedOut, QueueManager};
+use super::{ErasedDriver, ErasedJob, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -32,21 +34,31 @@ pub(crate) struct Processed {
     pub(crate) duration: Duration,
 }
 
-/// Runs jobs from one database connection's table.
+/// A job a worker reserved, shared with its heartbeat.
+pub(crate) type Reserved = Arc<dyn ErasedJob>;
+
+/// Runs jobs from one connection.
 pub(crate) struct Worker {
     connection: String,
-    jobs: Jobs,
+    driver: Arc<dyn ErasedDriver>,
+    #[cfg(feature = "database")]
     failed: Option<database::Failed>,
 }
 
 impl Worker {
     /// A worker for a connection, with the queue it works when none is named.
-    pub(crate) fn new(manager: &QueueManager, connection: &str) -> Result<(Self, String)> {
-        let (jobs, queue) = manager.jobs(connection)?;
+    pub(crate) async fn new(manager: &QueueManager, connection: &str) -> Result<(Self, String)> {
+        let (driver, queue) = manager.worked(connection).await?;
+        #[cfg_attr(
+            not(feature = "database"),
+            expect(unused_variables, reason = "failed jobs need a database")
+        )]
+        let failed = manager.failed()?;
         let worker = Self {
             connection: connection.to_owned(),
-            jobs,
-            failed: manager.failed()?,
+            driver,
+            #[cfg(feature = "database")]
+            failed,
         };
 
         Ok((worker, queue))
@@ -54,19 +66,13 @@ impl Worker {
 
     /// Reserve the next available job, trying the queues in order.
     pub(crate) async fn reserve(&self, queues: &[String]) -> Result<Option<Reserved>> {
-        for queue in queues {
-            if let Some(job) = self.jobs.reserve(queue).await? {
-                return Ok(Some(job));
-            }
-        }
-
-        Ok(None)
+        self.driver.reserve(queues).await
     }
 
     /// Run a reserved job, then delete, release or fail it according to how it ended.
     pub(crate) async fn process(&self, job: Reserved) -> Result<Processed> {
         let started = Instant::now();
-        let payload = match Payload::decode(&job.payload) {
+        let payload = match Payload::decode(job.payload()) {
             Ok(payload) => payload,
             Err(error) => return self.unreadable(&job, error, started).await,
         };
@@ -75,19 +81,19 @@ impl Worker {
             .unwrap_or_default();
         let place = Place {
             connection: &self.connection,
-            queue: &job.queue,
-            number: job.attempts,
+            queue: job.queue(),
+            number: job.attempts(),
         };
         let tries = options.tries.unwrap_or(DEFAULT_TRIES);
         let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
 
-        let outcome = if job.abandoned && job.failures >= tries {
+        let outcome = if job.abandoned() && job.failures() >= tries {
             Outcome::Failed {
                 error: abandoned(),
                 retry: false,
             }
         } else {
-            if job.abandoned {
+            if job.abandoned() {
                 payload
                     .in_context(place, async {
                         tracing::warn!(
@@ -134,7 +140,7 @@ impl Worker {
     ///
     /// The renewals run on their own task, so a job that blocks its thread keeps its reservation.
     async fn with_heartbeat<F: Future>(&self, job: &Reserved, future: F) -> F::Output {
-        let _heartbeat = AbortOnDrop(crate::task::spawn(heartbeat(self.jobs.clone(), job.lease())));
+        let _heartbeat = AbortOnDrop(crate::task::spawn(heartbeat(Arc::clone(job))));
 
         future.await
     }
@@ -156,11 +162,11 @@ impl Worker {
 
         match outcome {
             Outcome::Succeeded => {
-                self.finish(self.jobs.delete(job).await?);
+                self.finish(job.delete().await?);
                 Ok(JobOutcome::Succeeded)
             }
             Outcome::Deleted => {
-                self.finish(self.jobs.delete(job).await?);
+                self.finish(job.delete().await?);
                 Ok(JobOutcome::Deleted)
             }
             Outcome::Released(_) if expired => {
@@ -173,7 +179,7 @@ impl Worker {
                 );
                 self.fail(job, payload, place, timeout, error).await
             }
-            Outcome::Released(_) if options.retry_for.is_none() && job.attempts >= RUN_LIMIT => {
+            Outcome::Released(_) if options.retry_for.is_none() && job.attempts() >= RUN_LIMIT => {
                 let error = Error::msg(
                     500,
                     format!(
@@ -184,21 +190,17 @@ impl Worker {
                 self.fail(job, payload, place, timeout, error).await
             }
             Outcome::Released(delay) => {
-                self.finish(self.jobs.release(job, delay, job.failures).await?);
+                self.finish(job.release(delay, job.failures()).await?);
                 Ok(JobOutcome::Released)
             }
             Outcome::Failed { error, retry } => {
-                let failures = job.failures.saturating_add(1);
+                let failures = job.failures().saturating_add(1);
                 if !retry || failures >= options.tries.unwrap_or(DEFAULT_TRIES) || expired {
                     return self.fail(job, payload, place, timeout, error).await;
                 }
 
                 payload.report(place, error).await;
-                self.finish(
-                    self.jobs
-                        .release(job, backoff(&options.backoff, failures), failures)
-                        .await?,
-                );
+                self.finish(job.release(backoff(&options.backoff, failures), failures).await?);
                 Ok(JobOutcome::Retrying)
             }
         }
@@ -214,7 +216,7 @@ impl Worker {
         timeout: Duration,
         error: Error,
     ) -> Result<JobOutcome> {
-        if !self.finish(self.jobs.delete(job).await?) {
+        if !self.finish(job.delete().await?) {
             return Ok(JobOutcome::Failed);
         }
 
@@ -241,7 +243,7 @@ impl Worker {
 
     /// Fail a job whose payload can't be read, keeping it with the failed jobs as it was stored.
     async fn unreadable(&self, job: &Reserved, error: Error, started: Instant) -> Result<Processed> {
-        let stored: Option<Value> = serde_json::from_str(&job.payload).ok();
+        let stored: Option<Value> = serde_json::from_str(job.payload()).ok();
         let field = |name: &str| {
             stored
                 .as_ref()
@@ -249,7 +251,7 @@ impl Worker {
         };
         let name = field("job").unwrap_or_else(|| "an unreadable job".to_owned());
 
-        if self.finish(self.jobs.delete(job).await?) {
+        if self.finish(job.delete().await?) {
             let id = match field("id").and_then(|id| id.parse().ok()) {
                 Some(id) => id,
                 None => JobId::generate()?,
@@ -266,6 +268,7 @@ impl Worker {
     }
 
     /// Keep a failed job so it can be retried, reporting a failure to keep it.
+    #[cfg(feature = "database")]
     async fn record(&self, job: &Reserved, id: JobId, error: &Error) {
         let Some(failed) = &self.failed else {
             return;
@@ -273,8 +276,8 @@ impl Worker {
         let record = FailedJob {
             id,
             connection: self.connection.clone(),
-            queue: job.queue.clone(),
-            payload: job.payload.clone(),
+            queue: job.queue().to_owned(),
+            payload: job.payload().to_owned(),
             error: error.to_string(),
             failed_at: unix_now(),
         };
@@ -283,6 +286,11 @@ impl Worker {
             Context::expect("a queue worker").report(error);
         }
     }
+
+    /// Failed jobs need a database, so without one [`Worker::new`] only runs when they're discarded.
+    #[cfg(not(feature = "database"))]
+    #[expect(clippy::unused_async, reason = "the same signature as with a database")]
+    async fn record(&self, _job: &Reserved, _id: JobId, _error: &Error) {}
 
     /// Note when the job was no longer this worker's to delete or release, returning whether it was.
     fn finish(&self, owned: bool) -> bool {
@@ -299,11 +307,11 @@ impl Worker {
 }
 
 /// Renew a reservation until another worker takes the job over.
-async fn heartbeat(jobs: Jobs, lease: Lease) {
-    let mut interval = tokio::time::interval_at(Instant::now() + database::HEARTBEAT, database::HEARTBEAT);
+async fn heartbeat(job: Reserved) {
+    let mut interval = tokio::time::interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
     loop {
         interval.tick().await;
-        match jobs.heartbeat(lease).await {
+        match job.renew().await {
             Ok(true) => {}
             Ok(false) => {
                 tracing::warn!(

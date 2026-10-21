@@ -1,0 +1,636 @@
+//! Queue drivers other than `database`: a driver an application registers, and the `sqs` and
+//! `cloud` drivers against an SQS emulator when `OMEGA_TEST_SQS_ENDPOINT` names one.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::config::queue::ConnectionConfig;
+use laravel::container::Inject;
+use laravel::foundation::StartupError;
+use laravel::queue::{Attempt, Driver, ReservedJob, job};
+use laravel::testing::{MakesConsoleRequests, TestCommandResult};
+use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
+
+use crate::queue::Records;
+
+/// Fails its first `failures` runs, then succeeds.
+#[derive(Serialize, Deserialize)]
+struct Flaky {
+    id: u32,
+    failures: u32,
+}
+
+#[job(name = "drivers.flaky", tries = 2, backoff = 1.seconds())]
+impl Flaky {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
+        records.push(format!("flaky {} ran as attempt {}", self.id, attempt.number()));
+        if attempt.number() <= self.failures {
+            return Err(laravel::Error::msg(500, format!("flaky {} broke", self.id)));
+        }
+
+        Ok(())
+    }
+
+    async fn failed(self, error: &laravel::Error, records: Inject<Records>) {
+        records.push(format!("failed hook for flaky {}: {error}", self.id));
+    }
+}
+
+/// Releases itself on its first run, then succeeds.
+#[derive(Serialize, Deserialize)]
+struct Later;
+
+#[job(name = "drivers.later")]
+impl Later {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) {
+        records.push(format!(
+            "later ran as attempt {} on {}",
+            attempt.number(),
+            attempt.queue()
+        ));
+        if attempt.number() == 1 {
+            attempt.release(1.seconds());
+        }
+    }
+}
+
+async fn work(app: &Application, options: &str) -> TestCommandResult {
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        app.command(&format!("queue:work --stop-when-empty {options}")),
+    )
+    .await
+    .expect("the worker should stop once no job is available")
+}
+
+async fn records(app: &Application) -> Vec<String> {
+    app.resolve::<Records>().await.all()
+}
+
+/// Jobs in memory, shared by every connection using the driver.
+#[derive(Default)]
+struct Memory {
+    jobs: Mutex<VecDeque<(String, String, u32, u32)>>,
+}
+
+struct MemoryDriver(Arc<Memory>);
+
+struct MemoryJob {
+    memory: Arc<Memory>,
+    queue: String,
+    payload: String,
+    attempts: u32,
+    failures: u32,
+}
+
+impl Driver for MemoryDriver {
+    type Job = MemoryJob;
+
+    async fn push(&self, queue: &str, payload: String, _delay: Duration) -> laravel::Result<()> {
+        self.0.jobs.lock().unwrap().push_back((queue.into(), payload, 0, 0));
+        Ok(())
+    }
+
+    async fn reserve(&self, queues: &[String]) -> laravel::Result<Option<MemoryJob>> {
+        let mut jobs = self.0.jobs.lock().unwrap();
+        for queue in queues {
+            if let Some(index) = jobs.iter().position(|(name, ..)| name == queue) {
+                let (queue, payload, attempts, failures) = jobs.remove(index).unwrap();
+                return Ok(Some(MemoryJob {
+                    memory: Arc::clone(&self.0),
+                    queue,
+                    payload,
+                    attempts: attempts + 1,
+                    failures,
+                }));
+            }
+        }
+
+        Ok(None)
+    }
+
+    async fn clear(&self, queue: &str) -> laravel::Result<u64> {
+        let mut jobs = self.0.jobs.lock().unwrap();
+        let before = jobs.len();
+        jobs.retain(|(name, ..)| name != queue);
+        Ok((before - jobs.len()) as u64)
+    }
+}
+
+impl ReservedJob for MemoryJob {
+    fn queue(&self) -> &str {
+        &self.queue
+    }
+
+    fn payload(&self) -> &str {
+        &self.payload
+    }
+
+    fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    fn abandoned(&self) -> bool {
+        false
+    }
+
+    async fn renew(&self) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn delete(&self) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn release(&self, _delay: Duration, failures: u32) -> laravel::Result<bool> {
+        self.memory
+            .jobs
+            .lock()
+            .unwrap()
+            .push_back((self.queue.clone(), self.payload.clone(), self.attempts, failures));
+        Ok(true)
+    }
+}
+
+#[derive(Debug)]
+struct MemorySettings {
+    queue: &'static str,
+}
+
+#[tokio::test]
+async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
+    let memory = Arc::new(Memory::default());
+    let shared = Arc::clone(&memory);
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.queue.default = "memory".into();
+            config.queue.failed = laravel::config::queue::FailedJobs::Null;
+            config.queue.add_connection(
+                "memory",
+                ConnectionConfig::custom("Memory")
+                    .queue("drivers")
+                    .settings(MemorySettings { queue: "drivers" }),
+            );
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .with_queue(move |queue, _| {
+            queue.extend("memory", move |_app, definition| {
+                let memory = Arc::clone(&shared);
+                async move {
+                    assert_eq!(definition.name(), "memory");
+                    assert_eq!(definition.settings::<MemorySettings>()?.queue, "drivers");
+                    Ok(MemoryDriver(memory))
+                }
+            });
+        })
+        .create();
+
+    app.scope(async {
+        Later.dispatch().await?;
+        Flaky { id: 1, failures: 1 }.dispatch().await?;
+        Flaky { id: 2, failures: 5 }.dispatch().await
+    })
+    .await
+    .unwrap();
+    assert_eq!(memory.jobs.lock().unwrap().len(), 3);
+    assert!(memory.jobs.lock().unwrap().iter().all(|(queue, ..)| queue == "drivers"));
+
+    let result = work(&app, "").await;
+    result
+        .assert_successful()
+        .assert_error_output_contains("on the [memory] connection");
+    assert_eq!(
+        records(&app).await,
+        [
+            "later ran as attempt 1 on drivers",
+            "flaky 1 ran as attempt 1",
+            "flaky 2 ran as attempt 1",
+            "later ran as attempt 2 on drivers",
+            "flaky 1 ran as attempt 2",
+            "flaky 2 ran as attempt 2",
+            "failed hook for flaky 2: flaky 2 broke",
+        ],
+        "{}",
+        result.output()
+    );
+    assert!(memory.jobs.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn connections_using_an_unregistered_driver_stop_the_application() {
+    let error = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config
+                .queue
+                .add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd"));
+        })
+        .try_create()
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        StartupError::Queue(
+            "the queue connection [beanstalkd] uses the driver [beanstalkd], which isn't registered".into()
+        )
+    );
+}
+
+#[cfg(all(feature = "sqs", feature = "database-sqlite"))]
+mod sqs {
+    use aws_sdk_sqs::Client;
+    use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
+    use aws_sdk_sqs::types::QueueAttributeName;
+    use laravel::config::database::ConnectionConfig as DatabaseConnection;
+    use laravel::config::queue::{CloudQueue, SqsQueue};
+    use laravel::db;
+
+    use super::*;
+    use crate::queue::database::create_failed_table;
+
+    fn endpoint() -> String {
+        std::env::var("OMEGA_TEST_SQS_ENDPOINT").expect("OMEGA_TEST_SQS_ENDPOINT names an SQS emulator")
+    }
+
+    fn connection() -> SqsQueue {
+        SqsQueue::new()
+            .region("us-east-1")
+            .endpoint(endpoint())
+            .credentials("test", "test")
+    }
+
+    async fn client() -> Client {
+        let config = aws_sdk_sqs::Config::builder()
+            .behavior_version(BehaviorVersion::latest())
+            .region(Region::new("us-east-1"))
+            .endpoint_url(endpoint())
+            .credentials_provider(Credentials::new("test", "test", None, None, "test"))
+            .build();
+
+        Client::from_conf(config)
+    }
+
+    /// A fresh SQS queue with a unique name, returning its name and URL.
+    async fn create_queue(client: &Client, name: &str) -> (String, String) {
+        let name = format!("{name}-{}", laravel::str::random(8).to_lowercase());
+        let output = client.create_queue().queue_name(&name).send().await.unwrap();
+
+        (name, output.queue_url.unwrap())
+    }
+
+    /// An application with `connection` as its default queue connection, keeping failed jobs in SQLite.
+    async fn application(directory: &crate::support::TempDir, connection: ConnectionConfig) -> Application {
+        let url = format!("sqlite://{}?mode=rwc", directory.join("failed.sqlite").display());
+        let app = Application::configure()
+            .replace_env(Env::default())
+            .with_config(move |config, _| {
+                config.queue.default = "remote".into();
+                config.queue.add_connection("remote", connection);
+                config.database.default = "primary".into();
+                config
+                    .database
+                    .connections
+                    .insert("primary".into(), DatabaseConnection::new(url));
+            })
+            .with_services(|services| {
+                services.instance(Records::default());
+            })
+            .create();
+        app.scope(async {
+            let connection = db::connection()?;
+            connection
+                .query(create_failed_table(connection.driver()))
+                .statement()
+                .await
+        })
+        .await
+        .unwrap();
+
+        app
+    }
+
+    #[derive(db::FromRow)]
+    struct Failed {
+        queue: String,
+        error: String,
+    }
+
+    async fn failed(app: &Application) -> Vec<(String, String)> {
+        let rows: Vec<Failed> = app
+            .scope(async {
+                db::connection()?
+                    .query("SELECT queue, error FROM failed_jobs ORDER BY id")
+                    .select_as()
+                    .await
+            })
+            .await
+            .unwrap();
+
+        rows.into_iter().map(|row| (row.queue, row.error)).collect()
+    }
+
+    async fn count(client: &Client, url: &str, attribute: QueueAttributeName) -> u64 {
+        let output = client
+            .get_queue_attributes()
+            .queue_url(url)
+            .attribute_names(attribute.clone())
+            .send()
+            .await
+            .unwrap();
+
+        output.attributes.unwrap()[&attribute].parse().unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn sqs_queues_carry_runs_and_failures_across_releases() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "jobs").await;
+        let directory = crate::support::TempDir::new("queue-sqs");
+        let app = application(&directory, connection().queue(&name).into()).await;
+
+        app.scope(async {
+            Later.dispatch().await?;
+            Flaky { id: 1, failures: 1 }.dispatch().await?;
+            Flaky { id: 2, failures: 5 }.dispatch().await
+        })
+        .await
+        .unwrap();
+
+        let result = work(&app, "").await;
+        result.assert_successful();
+        assert_eq!(result.output().matches("RELEASED").count(), 1, "{}", result.output());
+        assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let result = work(&app, "").await;
+        result.assert_successful();
+        let mut ran = records(&app).await;
+        ran.sort();
+        assert_eq!(
+            ran,
+            [
+                "failed hook for flaky 2: flaky 2 broke",
+                "flaky 1 ran as attempt 1",
+                "flaky 1 ran as attempt 2",
+                "flaky 2 ran as attempt 1",
+                "flaky 2 ran as attempt 2",
+                format!("later ran as attempt 1 on {name}").as_str(),
+                format!("later ran as attempt 2 on {name}").as_str(),
+            ]
+        );
+        assert_eq!(failed(&app).await, [(name.clone(), "flaky 2 broke".to_owned())]);
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
+            0
+        );
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesNotVisible).await,
+            0,
+            "every message was deleted"
+        );
+
+        // A retried job goes back onto its SQS queue with all its tries, starting from its first run...
+        app.command("queue:retry all").await.assert_successful();
+        let result = work(&app, "").await;
+        result.assert_successful().assert_output_contains("RETRYING");
+        assert!(records(&app).await.ends_with(&["flaky 2 ran as attempt 1".to_owned()]));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn a_lapsed_sqs_reservation_counts_as_a_failure() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "lapsed").await;
+        let directory = crate::support::TempDir::new("queue-sqs-lapsed");
+        let app = application(&directory, connection().queue(&name).into()).await;
+        app.scope(async { Flaky { id: 3, failures: 0 }.dispatch().await })
+            .await
+            .unwrap();
+
+        // A worker that crashed received the message, and its reservation lapsed...
+        let received = client
+            .receive_message()
+            .queue_url(&url)
+            .visibility_timeout(0)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(received.messages.unwrap().len(), 1);
+
+        let result = work(&app, "").await;
+        result.assert_successful().assert_output_contains("DONE");
+        assert_eq!(records(&app).await, ["flaky 3 ran as attempt 2"]);
+
+        // With no tries left, a lapsed reservation fails the job without running it...
+        app.scope(async { Flaky { id: 4, failures: 0 }.dispatch().await })
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            client
+                .receive_message()
+                .queue_url(&url)
+                .visibility_timeout(0)
+                .send()
+                .await
+                .unwrap();
+        }
+        work(&app, "")
+            .await
+            .assert_successful()
+            .assert_output_contains("FAILED");
+        assert_eq!(
+            records(&app).await,
+            [
+                "flaky 3 ran as attempt 2",
+                "failed hook for flaky 4: The job's worker stopped while running it, and it has no tries left",
+            ],
+            "flaky 4 didn't run"
+        );
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 1);
+        assert!(failures[0].1.contains("worker stopped"), "{}", failures[0].1);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn jobs_waiting_longer_than_sqs_allows_are_sent_on_until_they_are_due() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "delays").await;
+        let directory = crate::support::TempDir::new("queue-sqs-delays");
+        let app = application(&directory, connection().queue(&name).into()).await;
+
+        // Messages that hopped past SQS's 15 minute limit, one due now and one due in an hour...
+        let now = laravel::time::Timestamp::now().as_second();
+        let job = |id: u32| {
+            serde_json::json!({
+                "version": 1,
+                "id": laravel::str::uuid7().to_string(),
+                "job": "drivers.flaky",
+                "data": { "id": id, "failures": 0 },
+                "dispatched_at": now,
+            })
+            .to_string()
+        };
+        for (id, available_at) in [(5, now - 1), (6, now + 3600)] {
+            let body = serde_json::json!({ "payload": job(id), "available_at": available_at }).to_string();
+            client
+                .send_message()
+                .queue_url(&url)
+                .message_body(body)
+                .send()
+                .await
+                .unwrap();
+        }
+
+        work(&app, "").await.assert_successful();
+        assert_eq!(records(&app).await, ["flaky 5 ran as attempt 1"]);
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
+            0
+        );
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesDelayed).await,
+            1,
+            "the job due in an hour waits for another 15 minutes"
+        );
+
+        app.command("queue:clear").await.assert_successful();
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesDelayed).await,
+            0
+        );
+    }
+
+    /// The outcomes the fake agent was told about.
+    type Results = Arc<Mutex<Vec<serde_json::Value>>>;
+
+    /// A fake Laravel Cloud agent: it receives the worker's messages from SQS, and deletes each
+    /// one the worker reports.
+    async fn agent(socket: std::path::PathBuf, url: String) -> Results {
+        use axum::Json;
+        use axum::extract::State;
+        use axum::http::StatusCode;
+        use axum::response::{IntoResponse, Response};
+        use axum::routing::{get, post};
+
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let state = (client().await, url, Arc::clone(&results));
+        let router = axum::Router::new()
+            .route(
+                "/next",
+                get(|State((client, url, _)): State<(Client, String, _)>| async move {
+                    let output = client
+                        .receive_message()
+                        .queue_url(&url)
+                        .message_system_attribute_names(
+                            aws_sdk_sqs::types::MessageSystemAttributeName::ApproximateReceiveCount,
+                        )
+                        .send()
+                        .await
+                        .unwrap();
+                    let Some(message) = output.messages.and_then(|messages| messages.into_iter().next()) else {
+                        return StatusCode::NO_CONTENT.into_response();
+                    };
+                    let count = message
+                        .attributes
+                        .unwrap_or_default()
+                        .into_values()
+                        .next()
+                        .unwrap_or_else(|| "1".into());
+                    Json(serde_json::json!({
+                        "messageId": message.message_id,
+                        "receiptHandle": message.receipt_handle,
+                        "body": message.body,
+                        "queueUrl": url,
+                        "attributes": { "ApproximateReceiveCount": count },
+                    }))
+                    .into_response()
+                }),
+            )
+            .route(
+                "/result",
+                post(
+                    |State((client, url, results)): State<(Client, String, Results)>,
+                     Json(result): Json<serde_json::Value>| async move {
+                        client
+                            .delete_message()
+                            .queue_url(&url)
+                            .receipt_handle(result["receiptHandle"].as_str().unwrap())
+                            .send()
+                            .await
+                            .unwrap();
+                        results.lock().unwrap().push(result);
+                        Response::new(axum::body::Body::empty())
+                    },
+                ),
+            )
+            .with_state(state);
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        results
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn cloud_workers_take_jobs_from_the_agent_and_report_them() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "managed").await;
+        let directory = crate::support::TempDir::new("queue-cloud");
+        let socket = directory.join("agent.sock");
+        let results = agent(socket.clone(), url.clone()).await;
+
+        let config = serde_json::json!({
+            "driver": "cloud",
+            "connection": { "driver": "sqs", "region": "us-east-1", "key": "test", "secret": "test", "queue": name },
+            "queues": [name],
+            "agent": { "enabled": true, "socket": socket },
+        });
+        let mut cloud: CloudQueue = config.to_string().parse().unwrap();
+        cloud.connection.endpoint = Some(endpoint());
+        assert_eq!(cloud.queues, std::slice::from_ref(&name));
+        let app = application(&directory, cloud.into()).await;
+        app.scope(async { Later.dispatch().await }).await.unwrap();
+
+        work(&app, "")
+            .await
+            .assert_successful()
+            .assert_output_contains("RELEASED");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        work(&app, "").await.assert_successful().assert_output_contains("DONE");
+
+        assert_eq!(
+            records(&app).await,
+            [
+                format!("later ran as attempt 1 on {name}"),
+                format!("later ran as attempt 2 on {name}"),
+            ]
+        );
+        let results = results.lock().unwrap().clone();
+        assert_eq!(results.len(), 2, "{results:?}");
+        assert!(
+            results.iter().all(|result| result["status"] == "processed"),
+            "{results:?}"
+        );
+        assert_ne!(
+            results[0]["messageId"], results[1]["messageId"],
+            "a release sends a new message"
+        );
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
+            0
+        );
+    }
+}

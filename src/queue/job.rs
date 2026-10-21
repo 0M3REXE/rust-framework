@@ -148,7 +148,6 @@ pub struct JobTimedOut {
 }
 
 impl JobTimedOut {
-    #[cfg(feature = "database")]
     pub(crate) const fn new(after: Duration) -> Self {
         Self { after }
     }
@@ -199,7 +198,6 @@ type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, 
 pub struct __Registration {
     name: &'static str,
     type_name: fn() -> &'static str,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
     options: fn() -> JobOptions,
     run: Run,
     failed: Failed,
@@ -261,7 +259,6 @@ impl Registered {
     }
 
     /// The job's queue, retries and timeout.
-    #[cfg(feature = "database")]
     pub(crate) fn options(&self) -> JobOptions {
         (self.0.options)()
     }

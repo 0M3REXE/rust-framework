@@ -5,6 +5,8 @@
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
     - [The failed jobs table](#the-failed-jobs-table)
+    - [Amazon SQS](#amazon-sqs)
+    - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
     - [Job options](#job-options)
     - [Job names](#job-names)
@@ -22,6 +24,7 @@
 - [How jobs are retried](#how-jobs-are-retried)
 - [Failed jobs](#failed-jobs)
 - [Events](#events)
+- [Writing a driver](#writing-a-driver)
 - [Testing](#testing)
     - [Faking the queue](#faking-the-queue)
     - [Testing a job](#testing-a-job)
@@ -56,19 +59,22 @@ The queue's configuration names the default connection and the connections thems
 | `connections["database"]` connection | `DB_QUEUE_CONNECTION` | the default database connection |
 | `connections["database"]` table | `DB_QUEUE_TABLE` | `jobs` |
 | `connections["database"]` queue | `DB_QUEUE` | `default` |
+| `connections["sqs"]` | `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, and the AWS credentials | See [Amazon SQS](#amazon-sqs) |
+| `connections["cloud"]` | `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, which Laravel Cloud sets | See [Laravel Cloud](#laravel-cloud) |
 | `failed` connection | `DB_QUEUE_FAILED_CONNECTION` | the default database connection |
 | `failed` table | `DB_QUEUE_FAILED_TABLE` | `failed_jobs` |
 
-Laravel Omega defines `database`, `sync`, and `null` connections by default. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
+Laravel Omega defines `database`, `sqs`, `sync`, and `null` connections by default, and a `cloud` connection on Laravel Cloud. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
-use laravel::config::queue::{ConnectionConfig, DatabaseQueue, Queue};
+use laravel::config::queue::{ConnectionConfig, DatabaseQueue, Queue, SqsQueue};
 
 pub fn config(env: &Env) -> Queue {
     let mut queue = Queue::from_env(env);
 
     queue.add_connection("database", DatabaseQueue::from_env(env));
+    queue.add_connection("sqs", SqsQueue::from_env(env));
     queue.add_connection("sync", ConnectionConfig::Sync);
     queue.add_connection("null", ConnectionConfig::Null);
 
@@ -93,7 +99,7 @@ queue.failed = FailedJobs::Null;
 ```
 
 > [!NOTE]
-> The default connection must exist. The table names of database connections and of failed jobs can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed, so an unreachable database never stops the application from booting.
+> The default connection must exist, and a connection using a [driver of your own](#writing-a-driver) needs that driver registered. The table names of database connections and of failed jobs can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed or a worker starts, so an unreachable database or SQS endpoint never stops the application from booting.
 
 <a name="drivers"></a>
 ### Drivers
@@ -101,10 +107,12 @@ queue.failed = FailedJobs::Null;
 | Driver | Keeps jobs |
 | --- | --- |
 | `database` | In a table, through a [database connection](database.md), for [`queue:work`](#running-the-worker) to run. Every process and server that uses the table shares the jobs. |
+| `sqs` | In [Amazon SQS](#amazon-sqs) queues, for `queue:work` to run. Needs the `sqs` feature. |
+| `cloud` | In [Laravel Cloud's managed queues](#laravel-cloud), for `queue:work` to run. Needs the `sqs` feature. |
 | `sync` | Nowhere. Each job runs as it's dispatched, in the dispatching process, and its error is returned from the dispatch. |
 | `null` | Nowhere. Each job is discarded. |
 
-The `database` driver needs one of the [database driver features](database.md#drivers); without one, dispatching to it returns an error that names them.
+The `database` driver needs one of the [database driver features](database.md#drivers), and the `sqs` and `cloud` drivers need the `sqs` feature. Without them, dispatching to the connection returns an error that names the feature. Packages can add more drivers, as [Writing a driver](#writing-a-driver) shows.
 
 The `sync` connection is handy for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
 
@@ -205,6 +213,56 @@ CREATE TABLE failed_jobs (
 ```
 
 `job_id` is the `JobId` the dispatch returned, and `error` is the error the job failed with. If this table is missing when a job fails for good, the worker reports that it couldn't keep the job, and the job is lost.
+
+<a name="amazon-sqs"></a>
+### Amazon SQS
+
+The `sqs` driver keeps jobs in [Amazon SQS](https://aws.amazon.com/sqs/) queues. Enable Laravel Omega's `sqs` feature in your `Cargo.toml`:
+
+```toml
+laravel-omega = { path = "../omega-framework", features = ["database-postgres", "sqs"] }
+```
+
+The `sqs` connection reads these variables:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `AWS_DEFAULT_REGION` | The AWS region | The region the AWS SDK finds, such as `AWS_REGION` |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | An access key | The credentials the AWS SDK finds, such as an instance's or a container's role |
+| `SQS_PREFIX` | The start of every queue's URL, as `https://sqs.us-east-1.amazonaws.com/123456789012` | Look each queue's URL up by its name |
+| `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
+| `SQS_QUEUE` | The connection's default queue | `default` |
+| `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
+
+A queue's name selects an SQS queue. With a prefix, the queue `emails` on the connection above is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Create the queues in SQS yourself. Laravel Omega doesn't create them. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, and `credentials` methods:
+
+```rust
+use laravel::config::queue::SqsQueue;
+
+queue.add_connection(
+    "reports",
+    SqsQueue::new().region("eu-west-1").prefix("https://sqs.eu-west-1.amazonaws.com/123456789012").queue("reports"),
+);
+```
+
+Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a table:
+
+- A reservation is the message's visibility timeout. A worker receives a message for one minute, and resets that minute every 15 seconds while the job runs.
+- SQS can't change a message, and its receive count is only approximate. Each message carries its job's run and failure counts. A release or retry sends the job as a new message with the new counts and deletes the old one. If SQS delivers a message again after its reservation lapses, each earlier delivery counts as a failure.
+- SQS delays a message for at most 15 minutes. A longer delay or backoff waits in steps of up to 15 minutes. When a worker receives a message before its job is due, it sends the message on and doesn't run the job.
+- `queue:clear` purges the SQS queue. SQS allows one purge per queue each minute, and the count it prints is SQS's estimate.
+
+Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
+
+> [!NOTE]
+> The `sqs` driver doesn't support FIFO queues yet. An SQS message holds at most 1 MiB, so keep large data elsewhere and queue its ID.
+
+<a name="laravel-cloud"></a>
+### Laravel Cloud
+
+On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection without any configuration. Laravel Cloud describes the managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, and `Queue::from_env` reads them into the `cloud` connection. To use it for every job, set `QUEUE_CONNECTION=cloud`. The `cloud` driver needs the `sqs` feature.
+
+Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. Failed jobs go to the failed jobs table.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -402,7 +460,7 @@ A job that can't be decoded, such as one whose type was renamed after it was que
 <a name="running-the-worker"></a>
 ## Running the worker
 
-The `queue:work` command runs jobs from a `database` connection as they become available:
+The `queue:work` command runs jobs from a connection as they become available:
 
 ```shell
 cargo run -- queue:work
@@ -443,9 +501,9 @@ With several queues, the worker takes a job from `high` whenever one is availabl
 
 Before it stops, the worker waits for the jobs it's running to finish.
 
-`queue:work` accepts only connections that use the `database` driver, and fails for any other. The `sync` connection runs its jobs as they're dispatched, and the `null` connection discards them.
+`queue:work` works any connection that keeps jobs. It fails for the `sync` connection, which runs its jobs as they're dispatched, and the `null` connection, which discards them.
 
-If the database is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
+If the database or SQS is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
 
 <a name="running-jobs-at-the-same-time"></a>
 ### Running jobs at the same time
@@ -458,7 +516,7 @@ cargo run -- queue:work --concurrency=8
 
 The jobs share one process and the application's services. Concurrency suits jobs that spend their time waiting on the network or the database. Run code that blocks the thread, such as image processing, in [`task::spawn_blocking`](tasks.md#blocking-work). Otherwise it stalls the other jobs.
 
-You can also run several workers, on one server or many. A worker claims a job with a conditional `UPDATE`, so only one worker takes each job.
+You can also run several workers, on one server or many. Only one worker takes each job: the `database` driver claims a job with a conditional `UPDATE`, and SQS hides a message from other workers while one has it.
 
 <a name="running-workers-in-production"></a>
 ### Running workers in production
@@ -554,6 +612,86 @@ async fn alert_on_failure(event: Event<JobFailed>, slack: Inject<Slack>) -> lara
 
 The `sync` connection and `dispatch_sync` don't dispatch these events. Neither does a job whose stored payload can't be read: the worker moves it to the failed jobs table and reports its error.
 
+<a name="writing-a-driver"></a>
+## Writing a driver
+
+A package can keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements two traits from `laravel::queue`:
+
+- `Driver` pushes a job's payload to a queue, reserves the next available job from a list of queues in priority order, and clears a queue.
+- `ReservedJob` is one reservation of a job. It has the job's queue and payload, its run and failure counts, and whether its previous reservation lapsed. It can renew the reservation, delete the job, or release it with a delay and a new failure count.
+
+```rust
+use std::time::Duration;
+
+use laravel::queue::{Driver, ReservedJob};
+
+pub struct BeanstalkdDriver { /* a client */ }
+pub struct BeanstalkdJob { /* the reserved job's ID, tube, and body */ }
+
+impl Driver for BeanstalkdDriver {
+    type Job = BeanstalkdJob;
+
+    async fn push(&self, queue: &str, payload: String, delay: Duration) -> laravel::Result<()> {
+        // use the tube, then put the payload with the delay...
+    }
+
+    async fn reserve(&self, queues: &[String]) -> laravel::Result<Option<BeanstalkdJob>> {
+        // try each tube in turn, without waiting...
+    }
+
+    async fn clear(&self, queue: &str) -> laravel::Result<u64> {
+        // delete every job in the tube...
+    }
+}
+
+impl ReservedJob for BeanstalkdJob {
+    fn queue(&self) -> &str { /* ... */ }
+    fn payload(&self) -> &str { /* ... */ }
+    fn attempts(&self) -> u32 { /* ... */ }
+    fn failures(&self) -> u32 { /* ... */ }
+    fn abandoned(&self) -> bool { /* ... */ }
+
+    async fn renew(&self) -> laravel::Result<bool> { /* touch the job... */ }
+    async fn delete(&self) -> laravel::Result<bool> { /* delete the job... */ }
+    async fn release(&self, delay: Duration, failures: u32) -> laravel::Result<bool> { /* ... */ }
+}
+```
+
+The worker applies the retry rules and tells the reserved job what to do. A driver follows these rules:
+
+- **Reservations.** A reservation lasts `laravel::queue::LEASE`, a minute. The worker renews it every `HEARTBEAT`, 15 seconds, while the job runs. When a reservation lapses, the job is available again.
+- **Counts.** `attempts` counts every reservation of the job, this one included. `failures` is the count the last `release` passed, plus one when `abandoned` is true, because the previous reservation lapsed before its worker settled the job.
+- **Ownership.** `renew`, `delete`, and `release` return `false` when the reservation lapsed and another worker took the job, so this worker leaves the job alone.
+
+Register the driver by name in your service provider's `register` method, or in your application's `with_queue`:
+
+```rust
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+impl ServiceProvider for BeanstalkdServiceProvider {
+    fn register(&self, app: &mut Registrar) {
+        app.queue().extend("beanstalkd", |_app, definition| async move {
+            let settings = definition.settings::<BeanstalkdSettings>()?;
+            BeanstalkdDriver::connect(&settings.host).await
+        });
+    }
+}
+```
+
+Then point a connection at it, with settings of the driver's own type if it needs any:
+
+```rust
+use laravel::config::queue::ConnectionConfig;
+
+queue.add_connection(
+    "beanstalkd",
+    ConnectionConfig::custom("beanstalkd").queue("emails").settings(BeanstalkdSettings { host: "127.0.0.1:11300".into() }),
+);
+```
+
+Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in `database`, `sqs`, and `cloud` drivers. The factory runs once for each connection that uses the driver, the first time a job is pushed to the connection or a worker works it. If the factory fails, that push or worker fails, and the next one tries again. A connection using a driver that isn't registered stops the application from starting.
+
 <a name="testing"></a>
 ## Testing
 
@@ -637,6 +775,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, job middleware, chains, batches, and the Redis and SQS drivers aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs, job middleware, chains, batches, FIFO SQS queues, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

@@ -114,6 +114,7 @@ pub struct Registrar {
     pub(crate) events: Dispatcher,
     pub(crate) sessions: Drivers,
     pub(crate) cache: crate::cache::Drivers,
+    pub(crate) queue: crate::queue::Drivers,
     pub(crate) routing: Routing,
     pub(crate) middleware: MiddlewareConfig,
     pub(crate) views: ViewConfig,
@@ -142,6 +143,7 @@ impl Registrar {
             events: Dispatcher::default(),
             sessions: Drivers::default(),
             cache: crate::cache::Drivers::default(),
+            queue: crate::queue::Drivers::default(),
             routing: Routing::default(),
             middleware: MiddlewareConfig::default(),
             logging: LogLayers::default(),
@@ -203,6 +205,13 @@ impl Registrar {
     /// ```
     pub const fn cache(&mut self) -> &mut crate::cache::Drivers {
         &mut self.cache
+    }
+
+    /// Register named queue drivers. A driver's factory creates the driver of each connection
+    /// that uses it, when a job is first pushed to the connection or a worker first works it.
+    /// See [`Drivers`](crate::queue::Drivers) for writing a driver.
+    pub const fn queue(&mut self) -> &mut crate::queue::Drivers {
+        &mut self.queue
     }
 
     /// Register routes and package assets before application routing callbacks.

@@ -1,0 +1,380 @@
+//! The contract every queue driver implements, and the drivers applications and packages register by name.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+
+use crate::config::queue::{ConnectionConfig, CustomConnection};
+use crate::container::{Registrar, Resolver};
+use crate::{Error, Result};
+
+/// How often a worker renews the reservation of a job it's running.
+pub const HEARTBEAT: Duration = Duration::from_secs(15);
+
+/// How long a reservation lasts without being renewed. A job whose worker stopped renewing it is
+/// available to other workers once its reservation lapses.
+pub const LEASE: Duration = Duration::from_secs(60);
+
+/// Keeps a connection's queued jobs, and hands them to workers: the contract behind every queue driver.
+///
+/// Laravel Omega has `database`, `sqs` and `cloud` drivers. A package adds another by implementing
+/// this trait and [`ReservedJob`], and registering a named factory with [`Drivers::extend`]:
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use laravel::queue::{Driver, ReservedJob};
+///
+/// struct BeanstalkdDriver { /* a client */ }
+/// struct BeanstalkdJob { /* a reserved job's ID, tube and body */ }
+///
+/// impl Driver for BeanstalkdDriver {
+///     type Job = BeanstalkdJob;
+///
+///     async fn push(&self, queue: &str, payload: String, delay: Duration) -> laravel::Result<()> {
+///         // use queue, put 0 delay ttr payload...
+///         # Ok(())
+///     }
+///
+///     async fn reserve(&self, queues: &[String]) -> laravel::Result<Option<BeanstalkdJob>> {
+///         // reserve-with-timeout 0 from each tube in turn...
+///         # Ok(None)
+///     }
+///
+///     async fn clear(&self, queue: &str) -> laravel::Result<u64> {
+///         // delete every job in the tube...
+///         # Ok(0)
+///     }
+/// }
+///
+/// impl ReservedJob for BeanstalkdJob {
+///     fn queue(&self) -> &str { "default" }
+///     fn payload(&self) -> &str { "{}" }
+///     fn attempts(&self) -> u32 { 1 }
+///     fn failures(&self) -> u32 { 0 }
+///     fn abandoned(&self) -> bool { false }
+///
+///     async fn renew(&self) -> laravel::Result<bool> {
+///         // touch id...
+///         # Ok(true)
+///     }
+///
+///     async fn delete(&self) -> laravel::Result<bool> {
+///         // delete id...
+///         # Ok(true)
+///     }
+///
+///     async fn release(&self, delay: Duration, failures: u32) -> laravel::Result<bool> {
+///         // put a copy carrying failures, then delete id...
+///         # Ok(true)
+///     }
+/// }
+/// ```
+///
+/// A driver stores payloads as they are, and hands each one to one worker at a time. The worker
+/// decides what happens to a job, and asks the reserved job to carry it out. A reservation lasts
+/// [`LEASE`], and the worker [renews](ReservedJob::renew) it every [`HEARTBEAT`] while the job
+/// runs. A reservation that lapses makes the job available again, and the next reservation
+/// counts the interrupted run as a failure.
+pub trait Driver: Send + Sync + 'static {
+    /// A job this driver reserved for a worker.
+    type Job: ReservedJob;
+
+    /// Add a job to `queue`, available once `delay` has passed.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the job can't be stored.
+    fn push(&self, queue: &str, payload: String, delay: Duration) -> impl Future<Output = Result<()>> + Send;
+
+    /// Reserve the next available job for [`LEASE`], from the first of `queues`, in order, that has one.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the queues can't be read.
+    fn reserve(&self, queues: &[String]) -> impl Future<Output = Result<Option<Self::Job>>> + Send;
+
+    /// Delete every job on `queue`, and say how many there were, as nearly as the backend knows.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the queue can't be cleared.
+    fn clear(&self, queue: &str) -> impl Future<Output = Result<u64>> + Send;
+}
+
+/// One reservation of a job, which a worker runs and then settles.
+///
+/// `renew`, `delete` and `release` return `false` when the reservation lapsed and another worker
+/// took the job, so the worker leaves it alone.
+pub trait ReservedJob: Send + Sync + 'static {
+    /// The queue the job was reserved from.
+    fn queue(&self) -> &str;
+
+    /// The payload, as it was pushed.
+    fn payload(&self) -> &str;
+
+    /// How many times the job has been reserved, this time included. Releases and retries
+    /// count, so it's the run's number, starting at 1.
+    fn attempts(&self) -> u32;
+
+    /// How many of the job's earlier runs failed: the `failures` its last
+    /// [release](Self::release) carried, plus one when [`abandoned`](Self::abandoned).
+    fn failures(&self) -> u32;
+
+    /// Whether the previous reservation lapsed before its worker settled the job, as when the
+    /// worker crashed.
+    fn abandoned(&self) -> bool;
+
+    /// Extend the reservation to [`LEASE`] from now, and say whether the job is still this worker's.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend can't be reached.
+    fn renew(&self) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Remove the job, and say whether it was still this worker's.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend can't be reached.
+    fn delete(&self) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Put the job back on its queue, available after `delay`, with `failures` for its next
+    /// reservation to report. Say whether it was still this worker's.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend can't be reached.
+    fn release(&self, delay: Duration, failures: u32) -> impl Future<Output = Result<bool>> + Send;
+}
+
+/// A [`Driver`] behind a pointer, so connections can be chosen when the application runs.
+pub(crate) trait ErasedDriver: Send + Sync {
+    fn push<'a>(&'a self, queue: &'a str, payload: String, delay: Duration) -> BoxFuture<'a, Result<()>>;
+    fn reserve<'a>(&'a self, queues: &'a [String]) -> BoxFuture<'a, Result<Option<Arc<dyn ErasedJob>>>>;
+    fn clear<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<u64>>;
+}
+
+impl<D: Driver> ErasedDriver for D {
+    fn push<'a>(&'a self, queue: &'a str, payload: String, delay: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(Driver::push(self, queue, payload, delay))
+    }
+
+    fn reserve<'a>(&'a self, queues: &'a [String]) -> BoxFuture<'a, Result<Option<Arc<dyn ErasedJob>>>> {
+        Box::pin(async move {
+            let job = Driver::reserve(self, queues).await?;
+            Ok(job.map(|job| Arc::new(job) as Arc<dyn ErasedJob>))
+        })
+    }
+
+    fn clear<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<u64>> {
+        Box::pin(Driver::clear(self, queue))
+    }
+}
+
+/// A [`ReservedJob`] behind a pointer, which the worker shares with its heartbeat.
+pub(crate) trait ErasedJob: Send + Sync {
+    fn queue(&self) -> &str;
+    fn payload(&self) -> &str;
+    fn attempts(&self) -> u32;
+    fn failures(&self) -> u32;
+    fn abandoned(&self) -> bool;
+    fn renew(&self) -> BoxFuture<'_, Result<bool>>;
+    fn delete(&self) -> BoxFuture<'_, Result<bool>>;
+    fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>>;
+}
+
+impl<J: ReservedJob> ErasedJob for J {
+    fn queue(&self) -> &str {
+        ReservedJob::queue(self)
+    }
+
+    fn payload(&self) -> &str {
+        ReservedJob::payload(self)
+    }
+
+    fn attempts(&self) -> u32 {
+        ReservedJob::attempts(self)
+    }
+
+    fn failures(&self) -> u32 {
+        ReservedJob::failures(self)
+    }
+
+    fn abandoned(&self) -> bool {
+        ReservedJob::abandoned(self)
+    }
+
+    fn renew(&self) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(ReservedJob::renew(self))
+    }
+
+    fn delete(&self) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(ReservedJob::delete(self))
+    }
+
+    fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(ReservedJob::release(self, delay, failures))
+    }
+}
+
+pub(crate) type Factory =
+    Arc<dyn Fn(Resolver, ConnectionDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedDriver>>> + Send + Sync>;
+
+/// The registered drivers' factories, by lowercase name.
+pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
+
+/// Queue driver factories, configured before the application boots.
+///
+/// A connection configured with [`ConnectionConfig::custom`] names its driver, and the driver's
+/// factory creates the connection's driver when a job is first pushed to it or a worker first
+/// works it. Later registrations replace earlier ones, including the built-in `database`, `sqs`
+/// and `cloud` drivers.
+///
+/// ```
+/// use laravel::Application;
+/// use laravel::config::queue::ConnectionConfig;
+/// # use std::time::Duration;
+/// # struct BeanstalkdDriver;
+/// # impl BeanstalkdDriver { async fn connect(host: &str) -> laravel::Result<Self> { Ok(Self) } }
+/// # struct BeanstalkdJob;
+/// # impl laravel::queue::ReservedJob for BeanstalkdJob {
+/// #     fn queue(&self) -> &str { "default" }
+/// #     fn payload(&self) -> &str { "{}" }
+/// #     fn attempts(&self) -> u32 { 1 }
+/// #     fn failures(&self) -> u32 { 0 }
+/// #     fn abandoned(&self) -> bool { false }
+/// #     async fn renew(&self) -> laravel::Result<bool> { Ok(true) }
+/// #     async fn delete(&self) -> laravel::Result<bool> { Ok(true) }
+/// #     async fn release(&self, _: Duration, _: u32) -> laravel::Result<bool> { Ok(true) }
+/// # }
+/// # impl laravel::queue::Driver for BeanstalkdDriver {
+/// #     type Job = BeanstalkdJob;
+/// #     async fn push(&self, _: &str, _: String, _: Duration) -> laravel::Result<()> { Ok(()) }
+/// #     async fn reserve(&self, _: &[String]) -> laravel::Result<Option<BeanstalkdJob>> { Ok(None) }
+/// #     async fn clear(&self, _: &str) -> laravel::Result<u64> { Ok(0) }
+/// # }
+///
+/// Application::configure()
+///     .with_config(|config, _| {
+///         config.queue.add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd"));
+///     })
+///     .with_queue(|queue, _| {
+///         queue.extend("beanstalkd", |_app, _definition| BeanstalkdDriver::connect("127.0.0.1:11300"));
+///     });
+/// ```
+///
+/// The factory runs once for each connection that uses the driver, and receives that connection's
+/// [`ConnectionDefinition`]. To use one driver differently in several connections, give each
+/// connection its own [settings](CustomConnection::settings), and read them in the factory with
+/// [`ConnectionDefinition::settings`].
+#[derive(Default)]
+pub struct Drivers {
+    factories: HashMap<String, Factory>,
+}
+
+impl Drivers {
+    /// Register a driver factory under a case-insensitive name.
+    ///
+    /// The factory receives the container resolver, with final configuration and asynchronous
+    /// service resolution, and the definition of the connection it creates a driver for. It runs
+    /// in a context of its own, as a service's factory does. If it fails or panics, the push or
+    /// worker that needed the connection fails, and the next one calls the factory again.
+    pub fn extend<D, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
+    where
+        D: Driver,
+        F: Fn(Resolver, ConnectionDefinition) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<D>> + Send + 'static,
+    {
+        let factory = Arc::new(factory);
+        self.factories.insert(
+            name.to_ascii_lowercase(),
+            Arc::new(move |app, definition| {
+                let factory = Arc::clone(&factory);
+                Box::pin(async move { Ok(Arc::new(factory(app, definition).await?) as Arc<dyn ErasedDriver>) })
+            }),
+        );
+        self
+    }
+
+    /// Check that every custom connection's driver is registered, then hand over the factories.
+    pub(crate) fn register(self, app: &Registrar) -> Result<Factories, String> {
+        for (name, connection) in &app.config().queue.connections {
+            if let ConnectionConfig::Custom(connection) = connection
+                && !self.factories.contains_key(&connection.driver.to_ascii_lowercase())
+            {
+                return Err(format!(
+                    "the queue connection [{name}] uses the driver [{}], which isn't registered",
+                    connection.driver
+                ));
+            }
+        }
+
+        Ok(Factories(self.factories))
+    }
+}
+
+/// The connection a driver's factory creates a driver for: its name and configuration.
+#[derive(Debug, Clone)]
+pub struct ConnectionDefinition {
+    name: String,
+    config: ConnectionConfig,
+}
+
+impl ConnectionDefinition {
+    pub(super) fn new(name: &str, config: ConnectionConfig) -> Self {
+        Self {
+            name: name.to_owned(),
+            config,
+        }
+    }
+
+    /// The connection's name, as configured.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The connection's configuration, such as a built-in driver's settings when its factory was replaced.
+    #[must_use]
+    pub const fn config(&self) -> &ConnectionConfig {
+        &self.config
+    }
+
+    /// The connection's own settings, given with [`CustomConnection::settings`], as the driver's own type.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection wasn't given settings, or the settings are of another type.
+    pub fn settings<T: 'static>(&self) -> Result<&T> {
+        let ConnectionConfig::Custom(CustomConnection {
+            settings: Some(settings),
+            ..
+        }) = &self.config
+        else {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "Queue connection [{}] has no settings, but its driver expects [{}].",
+                    self.name,
+                    std::any::type_name::<T>(),
+                ),
+            ));
+        };
+
+        settings.get().ok_or_else(|| {
+            Error::msg(
+                500,
+                format!(
+                    "Queue connection [{}] has settings of type [{}], but its driver expects [{}].",
+                    self.name,
+                    settings.type_name(),
+                    std::any::type_name::<T>(),
+                ),
+            )
+        })
+    }
+}

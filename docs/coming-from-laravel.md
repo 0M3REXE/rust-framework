@@ -824,7 +824,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-queues"></a>
 ### Queues
 
-[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*` variables, and the `database`, `sync`, and `null` drivers. These differences follow from Rust's types:
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*` and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `sqs`, `sync`, and `null` drivers. These differences follow from Rust's types:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -846,9 +846,12 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `queue:work --memory`, `--rest`, `--name`, and `--force` | Not available. `--concurrency=N` runs several jobs in one worker |
 | `queue:listen` runs each job in a fresh process, so code changes apply | There's no `queue:listen`. A worker runs the code it was compiled with. In development, `npm run dev` restarts the worker when your code changes |
 | `queue:restart` signals workers through the cache | Not yet. Restart workers with your process manager. On `SIGTERM`, a worker finishes its running jobs before it exits |
+| `Queue::extend` registers a connector that returns a `Queue` and its `Job` classes | `app.queue().extend(..)` registers a factory for a `Driver`, whose reserved jobs implement `ReservedJob`. The worker applies the retry rules, and a driver only pushes, reserves, renews, deletes, and releases. See [Writing a driver](queues.md#writing-a-driver) |
+| SQS jobs count attempts with SQS's approximate receive count, and a release changes the message's visibility | Each SQS message carries its job's run and failure counts, and a release sends a new message. Delays and backoffs longer than SQS's 15 minutes work. FIFO queues and payload overflow to the cache aren't supported. SQS queue settings are `SqsQueue` fields, not an array with `key` and `secret` |
+| On Laravel Cloud, managed queues report each job's progress and failures to the Cloud dashboard, and failed jobs are kept by Laravel Cloud | The `cloud` connection doesn't report to the dashboard yet, and failed jobs go to the [failed jobs table](queues.md#the-failed-jobs-table) |
 | `queue:retry` takes IDs, `all`, `--queue`, and `--range`, and `queue:prune-failed` deletes old failed jobs | `queue:retry` takes IDs or `all`. `queue:flush --hours=N` deletes old failed jobs, and there's no `queue:prune-failed` or `queue:flush --queue` |
 | `Queue::before`, `Queue::after`, `Queue::failing`, and the `JobProcessing` family of events | Listen for `JobProcessed`, which has the attempt's outcome and duration, and `JobFailed` |
-| Unique jobs, job middleware, chains, batches, `queue:monitor`, `queue:pause`, and the Redis, SQS, and Beanstalkd drivers | Not yet |
+| Unique jobs, job middleware, chains, batches, `queue:monitor`, `queue:pause`, and the Redis and Beanstalkd drivers | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing

@@ -60,13 +60,11 @@ impl Payload {
     }
 
     /// The payload as it's stored.
-    #[cfg(feature = "database")]
     pub(crate) fn encode(&self) -> Result<String> {
         serde_json::to_string(self).map_err(|error| Error::msg(500, format!("A job couldn't be encoded: {error}")))
     }
 
     /// Read a stored payload.
-    #[cfg(feature = "database")]
     pub(crate) fn decode(payload: &str) -> Result<Self> {
         serde_json::from_str(payload)
             .map_err(|error| Error::msg(500, format!("A queued job couldn't be read: {error}")))
@@ -146,7 +144,6 @@ impl Payload {
     }
 
     /// Report an attempt's error through the exception handler, from the job's context.
-    #[cfg(feature = "database")]
     pub(crate) async fn report(&self, place: Place<'_>, error: Error) {
         self.in_context(place, async { Context::expect("a failed job").report(error) })
             .await;
@@ -172,7 +169,6 @@ impl Payload {
 
 /// How one attempt of a job ended.
 #[derive(Debug)]
-#[cfg_attr(not(feature = "database"), allow(dead_code, reason = "only the worker retries"))]
 pub(crate) enum Outcome {
     Succeeded,
     Released(Duration),

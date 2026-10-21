@@ -223,7 +223,7 @@ async fn dispatching_to_an_undefined_connection_fails() {
     assert_eq!(error.to_string(), "Queue connection [redis] is not defined.");
     assert_eq!(
         app.scope(async { queue::manager().connection_names() }).await,
-        ["database", "null", "sync"],
+        ["database", "null", "sqs", "sync"],
     );
 }
 

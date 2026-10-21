@@ -1,68 +1,99 @@
 //! The `database` driver: jobs in a table, and failed jobs in another, through the application's
 //! database connections.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use super::JobId;
 use super::payload::unix_now;
+use super::{Driver, JobId, LEASE, ReservedJob};
 use crate::config::queue::{DatabaseFailedJobs, DatabaseQueue};
 use crate::db::{AnyConnection, AnyQuery, AnyRow, DatabaseManager};
 use crate::error::Result;
 
-/// How often a worker renews the reservation of a job it's running.
-pub(crate) const HEARTBEAT: Duration = Duration::from_secs(15);
-
-/// How long a reservation lasts without being renewed. A job whose worker stopped renewing it is
-/// available again once it lapses.
-const LEASE_SECONDS: i64 = 60;
+/// How long a reservation lasts without being renewed, in seconds.
+const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
 
 /// How many available jobs a worker considers at once, so concurrent workers rarely race for one.
 const CANDIDATES: i64 = 5;
 
-/// A job a worker has reserved: the row as it was once the reservation was made.
-#[derive(Debug)]
-pub(crate) struct Reserved {
-    id: i64,
-    pub(crate) queue: String,
-    pub(crate) payload: String,
-    /// How many times the job has been reserved, this time included. It also identifies this
-    /// reservation, since another worker taking the job over increments it.
-    pub(crate) attempts: u32,
-    /// How many of its attempts failed, counting one whose worker stopped while running it.
-    pub(crate) failures: u32,
-    /// Whether the previous reservation lapsed while the job was running, so it counted as a failure.
-    pub(crate) abandoned: bool,
-}
-
-/// One reservation of a job, which a worker renews while it runs the job.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Lease {
-    id: i64,
-    attempts: u32,
-}
-
-impl Reserved {
-    pub(crate) const fn lease(&self) -> Lease {
-        Lease {
-            id: self.id,
-            attempts: self.attempts,
-        }
-    }
-}
-
-/// A connection's jobs table.
-#[derive(Clone)]
+/// A connection's jobs table: the `database` driver.
 pub(crate) struct Jobs {
-    connection: AnyConnection,
+    database: Arc<DatabaseManager>,
+    connection: Option<String>,
     table: String,
 }
 
 impl Jobs {
-    pub(crate) fn new(database: &DatabaseManager, config: &DatabaseQueue) -> Result<Self> {
-        Ok(Self {
-            connection: connection(database, config.connection.as_deref())?,
+    pub(crate) fn new(database: Arc<DatabaseManager>, config: &DatabaseQueue) -> Self {
+        Self {
+            database,
+            connection: config.connection.clone(),
             table: config.table.clone(),
-        })
+        }
+    }
+
+    /// The database connection, resolved for each operation so a scoped default connection applies.
+    fn connection(&self) -> Result<AnyConnection> {
+        connection(&self.database, self.connection.as_deref())
+    }
+}
+
+impl Driver for Jobs {
+    type Job = Reserved;
+
+    /// Add a job, available once `delay` has passed.
+    async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
+        let now = unix_now();
+
+        Table::new(self.connection()?, &self.table)
+            .query(
+                "INSERT INTO {table} ({queue}, {payload}, {attempts}, {failures}, {reserved_at}, {available_at}, {created_at}) \
+                 VALUES (?, ?, 0, 0, NULL, ?, ?)",
+            )
+            .bind(queue)
+            .bind(payload)
+            .bind(now.saturating_add(seconds(delay)))
+            .bind(now)
+            .insert()
+            .await?;
+
+        Ok(())
+    }
+
+    async fn reserve(&self, queues: &[String]) -> Result<Option<Reserved>> {
+        let table = Table::new(self.connection()?, &self.table);
+        for queue in queues {
+            if let Some(job) = table.reserve(queue).await? {
+                return Ok(Some(job));
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Delete every job on `queue`, returning how many there were.
+    async fn clear(&self, queue: &str) -> Result<u64> {
+        Table::new(self.connection()?, &self.table)
+            .query("DELETE FROM {table} WHERE {queue} = ?")
+            .bind(queue)
+            .delete()
+            .await
+    }
+}
+
+/// The jobs table on one database connection.
+#[derive(Clone)]
+struct Table {
+    connection: AnyConnection,
+    table: Arc<str>,
+}
+
+impl Table {
+    fn new(connection: AnyConnection, table: &str) -> Self {
+        Self {
+            connection,
+            table: table.into(),
+        }
     }
 
     /// Prepare SQL written with the `{table}` and its columns, and `?` placeholders.
@@ -71,7 +102,7 @@ impl Jobs {
             &self.connection,
             template,
             &[
-                ("table", &self.table),
+                ("table", &*self.table),
                 ("id", "id"),
                 ("queue", "queue"),
                 ("payload", "payload"),
@@ -84,29 +115,11 @@ impl Jobs {
         )
     }
 
-    /// Add a job, available once `delay` has passed.
-    pub(crate) async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
-        let now = unix_now();
-
-        self.query(
-            "INSERT INTO {table} ({queue}, {payload}, {attempts}, {failures}, {reserved_at}, {available_at}, {created_at}) \
-             VALUES (?, ?, 0, 0, NULL, ?, ?)",
-        )
-        .bind(queue)
-        .bind(payload)
-        .bind(now.saturating_add(seconds(delay)))
-        .bind(now)
-        .insert()
-        .await?;
-
-        Ok(())
-    }
-
     /// Reserve the oldest job on `queue` that's available, or whose reservation has lapsed.
     ///
     /// A reservation is claimed with a conditional update on the job's attempt count, so two
     /// workers that pick the same job can't both claim it, on any database.
-    pub(crate) async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
+    async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
         loop {
             let now = unix_now();
             let candidates = self
@@ -170,6 +183,7 @@ impl Jobs {
         let claimed_failures = int(&row, 2)?;
 
         Ok(Some(Reserved {
+            table: self.clone(),
             id,
             queue: row.try_get(0_usize)?,
             payload: row.try_get(1_usize)?,
@@ -178,56 +192,84 @@ impl Jobs {
             abandoned: claimed_failures > failures,
         }))
     }
+}
 
-    /// Renew a reservation, returning whether the job is still this worker's.
-    pub(crate) async fn heartbeat(&self, lease: Lease) -> Result<bool> {
+/// A job a worker has reserved: the row as it was once the reservation was made.
+///
+/// Its attempt count identifies the reservation, since another worker taking the job over
+/// increments it, so each update and delete matches on it.
+pub(crate) struct Reserved {
+    table: Table,
+    id: i64,
+    queue: String,
+    payload: String,
+    attempts: u32,
+    failures: u32,
+    abandoned: bool,
+}
+
+impl ReservedJob for Reserved {
+    fn queue(&self) -> &str {
+        &self.queue
+    }
+
+    fn payload(&self) -> &str {
+        &self.payload
+    }
+
+    fn attempts(&self) -> u32 {
+        self.attempts
+    }
+
+    fn failures(&self) -> u32 {
+        self.failures
+    }
+
+    fn abandoned(&self) -> bool {
+        self.abandoned
+    }
+
+    async fn renew(&self) -> Result<bool> {
         let renewed = self
+            .table
             .query("UPDATE {table} SET {reserved_at} = ? WHERE {id} = ? AND {attempts} = ?")
             .bind(unix_now())
-            .bind(lease.id)
-            .bind(i64::from(lease.attempts))
+            .bind(self.id)
+            .bind(i64::from(self.attempts))
             .update()
             .await?;
 
         Ok(renewed > 0)
     }
 
-    /// Put a reserved job back on its queue, available after `delay`, with its failures so far.
-    /// Returns whether the job was still this worker's.
-    pub(crate) async fn release(&self, job: &Reserved, delay: Duration, failures: u32) -> Result<bool> {
-        let released = self
-            .query(
-                "UPDATE {table} SET {reserved_at} = NULL, {available_at} = ?, {failures} = ? \
-                 WHERE {id} = ? AND {attempts} = ?",
-            )
-            .bind(unix_now().saturating_add(seconds(delay)))
-            .bind(i64::from(failures))
-            .bind(job.id)
-            .bind(i64::from(job.attempts))
-            .update()
-            .await?;
-
-        Ok(released > 0)
-    }
-
-    /// Delete a reserved job, returning whether it was still this worker's.
-    pub(crate) async fn delete(&self, job: &Reserved) -> Result<bool> {
+    async fn delete(&self) -> Result<bool> {
         let deleted = self
+            .table
             .query("DELETE FROM {table} WHERE {id} = ? AND {attempts} = ?")
-            .bind(job.id)
-            .bind(i64::from(job.attempts))
+            .bind(self.id)
+            .bind(i64::from(self.attempts))
             .delete()
             .await?;
 
         Ok(deleted > 0)
     }
 
-    /// Delete every job on `queue`, returning how many there were.
-    pub(crate) async fn clear(&self, queue: &str) -> Result<u64> {
-        self.query("DELETE FROM {table} WHERE {queue} = ?")
-            .bind(queue)
-            .delete()
-            .await
+    /// Update the row in place, so the job keeps its place in the table.
+    async fn release(&self, delay: Duration, failures: u32) -> Result<bool> {
+        let released = self
+            .table
+            .query(
+                "UPDATE {table} SET {reserved_at} = NULL, {available_at} = ?, {failures} = ? \
+                 WHERE {id} = ? AND {attempts} = ?",
+            )
+            .bind(unix_now().saturating_add(seconds(delay)))
+            .bind(i64::from(failures))
+            .bind(self.id)
+            .bind(i64::from(self.attempts))
+            .update()
+            .await?;
+
+        Ok(released > 0)
     }
 }
 
@@ -262,7 +304,7 @@ impl Failed {
             &self.connection,
             template,
             &[
-                ("table", &self.table),
+                ("table", &*self.table),
                 ("id", "id"),
                 ("job_id", "job_id"),
                 ("connection", "connection"),

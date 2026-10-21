@@ -63,6 +63,7 @@ mod once_attribute;
 mod postgres_proxy;
 mod processes;
 mod queue;
+mod queue_drivers;
 #[cfg(feature = "database")]
 mod queue_worker;
 #[cfg(feature = "redis")]

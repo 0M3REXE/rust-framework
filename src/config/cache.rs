@@ -1,14 +1,12 @@
 //! The `cache` configuration section: named stores and their key prefix.
 
-use std::any::{Any, type_name};
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
-use super::{App, Env};
+use super::{App, DriverSettings, Env};
 
 /// The cache: any number of named stores, each using a built-in or registered driver.
 ///
@@ -206,55 +204,6 @@ impl From<CustomStore> for StoreConfig {
         Self::Custom(store)
     }
 }
-
-/// A custom driver's settings, of the driver's own type. Clones share them.
-#[derive(Clone)]
-pub struct DriverSettings {
-    value: Arc<dyn Settings>,
-    type_name: &'static str,
-}
-
-/// Settings that can be read back as their own type, and shown in debug output.
-trait Settings: Any + fmt::Debug + Send + Sync {}
-
-impl<T: Any + fmt::Debug + Send + Sync> Settings for T {}
-
-impl DriverSettings {
-    fn new<T: fmt::Debug + Send + Sync + 'static>(settings: T) -> Self {
-        Self {
-            value: Arc::new(settings),
-            type_name: type_name::<T>(),
-        }
-    }
-
-    /// The settings as a `T`, or `None` when they're of another type.
-    #[must_use]
-    pub fn get<T: 'static>(&self) -> Option<&T> {
-        let value: &dyn Any = &*self.value;
-
-        value.downcast_ref()
-    }
-
-    /// The name of the settings' type, for error messages.
-    #[must_use]
-    pub const fn type_name(&self) -> &'static str {
-        self.type_name
-    }
-}
-
-impl fmt::Debug for DriverSettings {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.value.fmt(f)
-    }
-}
-
-impl PartialEq for DriverSettings {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.value, &other.value)
-    }
-}
-
-impl Eq for DriverSettings {}
 
 /// A store keeping values in a database table and locks in another, with the `database` driver.
 ///

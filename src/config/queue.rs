@@ -2,19 +2,27 @@
 //! jobs are kept.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::path::PathBuf;
+use std::str::FromStr;
 
-use super::Env;
+use serde::Deserialize;
+
+use super::{DriverSettings, Env};
 
 /// The queue: any number of named connections, each using a driver.
 ///
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
 /// | `default` | `QUEUE_CONNECTION` | `database` |
-/// | `connections` | | `database`, `sync` and `null` |
+/// | `connections` | | `database`, `sqs`, `sync` and `null`, and `cloud` on Laravel Cloud |
 /// | `failed` | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table |
 ///
-/// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`.
-/// No connection is opened while reading configuration.
+/// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, and the
+/// `sqs` connection reads the variables [`SqsQueue::from_env`] lists. When
+/// `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG` is set, as Laravel Cloud sets it for an application with
+/// managed queues, the `cloud` connection uses them. No connection is opened while reading
+/// configuration.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -47,6 +55,7 @@ impl Default for Queue {
         };
         queue
             .add_connection("database", DatabaseQueue::new())
+            .add_connection("sqs", SqsQueue::new())
             .add_connection("sync", ConnectionConfig::Sync)
             .add_connection("null", ConnectionConfig::Null);
 
@@ -60,6 +69,10 @@ impl Queue {
         let mut queue = Self::default();
         queue.default = env.get("QUEUE_CONNECTION").unwrap_or(queue.default);
         queue.add_connection("database", DatabaseQueue::from_env(env));
+        queue.add_connection("sqs", SqsQueue::from_env(env));
+        if let Some(cloud) = env.get::<CloudQueue>("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG") {
+            queue.add_connection("cloud", cloud);
+        }
         queue.failed = DatabaseFailedJobs::from_env(env).into();
 
         queue
@@ -87,20 +100,60 @@ impl Queue {
 pub enum ConnectionConfig {
     /// In a database table, which the application creates with the jobs table schema.
     Database(DatabaseQueue),
+    /// In Amazon SQS queues. Needs the `sqs` feature.
+    Sqs(SqsQueue),
+    /// In Laravel Cloud's managed queues, which are SQS queues. Needs the `sqs` feature.
+    Cloud(CloudQueue),
     /// Nowhere: each job runs as it's dispatched, in the dispatching process.
     Sync,
     /// Nowhere: each job is discarded. Useful for turning queued work off.
     Null,
+    /// With a driver an application or package registered by name. See [`ConnectionConfig::custom`].
+    Custom(CustomConnection),
 }
 
 impl ConnectionConfig {
-    /// The connection's driver: `database`, `sync` or `null`.
+    /// A connection using a driver registered with [`Drivers::extend`](crate::queue::Drivers::extend).
+    ///
+    /// ```
+    /// use laravel::config::queue::{ConnectionConfig, Queue};
+    ///
+    /// let mut queue = Queue::default();
+    /// queue.add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd").queue("emails"));
+    /// ```
+    ///
+    /// When several connections use one driver differently, give each its own
+    /// [settings](CustomConnection::settings).
+    pub fn custom(driver: impl Into<String>) -> CustomConnection {
+        CustomConnection {
+            driver: driver.into(),
+            queue: "default".into(),
+            settings: None,
+        }
+    }
+
+    /// The connection's driver: `database`, `sqs`, `cloud`, `sync`, `null`, or a registered driver's name.
     #[must_use]
-    pub const fn driver(&self) -> &str {
+    pub fn driver(&self) -> &str {
         match self {
             Self::Database(_) => "database",
+            Self::Sqs(_) => "sqs",
+            Self::Cloud(_) => "cloud",
             Self::Sync => "sync",
             Self::Null => "null",
+            Self::Custom(connection) => &connection.driver,
+        }
+    }
+
+    /// The queue the connection's jobs join when neither the job nor its dispatch names one.
+    #[must_use]
+    pub fn queue(&self) -> &str {
+        match self {
+            Self::Database(database) => &database.queue,
+            Self::Sqs(sqs) => &sqs.queue,
+            Self::Cloud(cloud) => &cloud.connection.queue,
+            Self::Sync | Self::Null => "default",
+            Self::Custom(connection) => &connection.queue,
         }
     }
 }
@@ -108,6 +161,67 @@ impl ConnectionConfig {
 impl From<DatabaseQueue> for ConnectionConfig {
     fn from(queue: DatabaseQueue) -> Self {
         Self::Database(queue)
+    }
+}
+
+impl From<SqsQueue> for ConnectionConfig {
+    fn from(queue: SqsQueue) -> Self {
+        Self::Sqs(queue)
+    }
+}
+
+impl From<CloudQueue> for ConnectionConfig {
+    fn from(queue: CloudQueue) -> Self {
+        Self::Cloud(queue)
+    }
+}
+
+impl From<CustomConnection> for ConnectionConfig {
+    fn from(connection: CustomConnection) -> Self {
+        Self::Custom(connection)
+    }
+}
+
+/// A connection using a driver that an application or package registered by name.
+/// [`ConnectionConfig::custom`] returns one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CustomConnection {
+    /// The driver's name, matched case-insensitively.
+    pub driver: String,
+    /// The queue jobs join unless they name another.
+    pub queue: String,
+    /// The connection's own settings, which the driver's factory reads with
+    /// [`ConnectionDefinition::settings`](crate::queue::ConnectionDefinition::settings).
+    pub settings: Option<DriverSettings>,
+}
+
+impl CustomConnection {
+    /// Use another default queue.
+    #[must_use]
+    pub fn queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = queue.into();
+        self
+    }
+
+    /// Give the connection settings of the driver's own type, for a driver that several
+    /// connections use differently.
+    ///
+    /// ```
+    /// use laravel::config::queue::{ConnectionConfig, Queue};
+    ///
+    /// #[derive(Debug)]
+    /// struct BeanstalkdSettings { host: String }
+    ///
+    /// let mut queue = Queue::default();
+    /// queue.add_connection(
+    ///     "beanstalkd",
+    ///     ConnectionConfig::custom("beanstalkd").settings(BeanstalkdSettings { host: "localhost".into() }),
+    /// );
+    /// ```
+    #[must_use]
+    pub fn settings<T: fmt::Debug + Send + Sync + 'static>(mut self, settings: T) -> Self {
+        self.settings = Some(DriverSettings::new(settings));
+        self
     }
 }
 
@@ -175,6 +289,273 @@ impl DatabaseQueue {
 impl Default for DatabaseQueue {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// A connection keeping jobs in Amazon SQS queues: the `sqs` driver. Needs the `sqs` feature.
+///
+/// Each queue name is an SQS queue: `prefix`, a slash, the name and then `suffix` make its URL,
+/// as `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. Without a `prefix`,
+/// the connection looks the URL up by the queue's name. A name that's already a URL is used as it is.
+///
+/// ```
+/// use laravel::config::queue::SqsQueue;
+///
+/// let queue = SqsQueue::new()
+///     .region("eu-west-1")
+///     .prefix("https://sqs.eu-west-1.amazonaws.com/123456789012")
+///     .suffix("-production")
+///     .queue("emails");
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct SqsQueue {
+    /// The AWS region, or `None` for the region the AWS SDK finds, such as `AWS_REGION`.
+    pub region: Option<String>,
+    /// The start of every queue's URL, up to the queue's name, or empty to look URLs up by name.
+    pub prefix: String,
+    /// Appended to every queue's name, such as an environment's name.
+    pub suffix: String,
+    /// The queue jobs join unless they name another.
+    pub queue: String,
+    /// Another SQS endpoint, such as a local emulator's `http://localhost:4566`.
+    pub endpoint: Option<String>,
+    /// An access key, or `None` for the credentials the AWS SDK finds, such as an instance's role.
+    pub credentials: Option<AwsCredentials>,
+}
+
+impl SqsQueue {
+    /// A connection in the AWS SDK's region, with its credentials, that looks queue URLs up by name,
+    /// using the `default` queue.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            region: None,
+            prefix: String::new(),
+            suffix: String::new(),
+            queue: "default".into(),
+            endpoint: None,
+            credentials: None,
+        }
+    }
+
+    /// A connection using these variables, when they're set:
+    ///
+    /// | Variable | Setting |
+    /// | --- | --- |
+    /// | `AWS_DEFAULT_REGION` | `region` |
+    /// | `SQS_PREFIX` | `prefix` |
+    /// | `SQS_SUFFIX` | `suffix` |
+    /// | `SQS_QUEUE` | `queue` |
+    /// | `AWS_ENDPOINT_URL_SQS` | `endpoint` |
+    /// | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `credentials`, when both the key and the secret are set |
+    pub fn from_env(env: &Env) -> Self {
+        let queue = Self::new();
+        let credentials = env
+            .get::<String>("AWS_ACCESS_KEY_ID")
+            .zip(env.get::<String>("AWS_SECRET_ACCESS_KEY"))
+            .map(|(key, secret)| AwsCredentials {
+                key,
+                secret,
+                token: env.get("AWS_SESSION_TOKEN"),
+            });
+
+        Self {
+            region: env.get("AWS_DEFAULT_REGION").or(queue.region),
+            prefix: env.get("SQS_PREFIX").unwrap_or(queue.prefix),
+            suffix: env.get("SQS_SUFFIX").unwrap_or(queue.suffix),
+            queue: env.get("SQS_QUEUE").unwrap_or(queue.queue),
+            endpoint: env.get("AWS_ENDPOINT_URL_SQS").or(queue.endpoint),
+            credentials,
+        }
+    }
+
+    /// Use this AWS region.
+    #[must_use]
+    pub fn region(mut self, region: impl Into<String>) -> Self {
+        self.region = Some(region.into());
+        self
+    }
+
+    /// Start every queue's URL with this, as `https://sqs.us-east-1.amazonaws.com/123456789012`.
+    #[must_use]
+    pub fn prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.prefix = prefix.into();
+        self
+    }
+
+    /// Append this to every queue's name.
+    #[must_use]
+    pub fn suffix(mut self, suffix: impl Into<String>) -> Self {
+        self.suffix = suffix.into();
+        self
+    }
+
+    /// Use another default queue.
+    #[must_use]
+    pub fn queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = queue.into();
+        self
+    }
+
+    /// Send requests to another endpoint, such as a local emulator.
+    #[must_use]
+    pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = Some(endpoint.into());
+        self
+    }
+
+    /// Sign requests with this access key, instead of the credentials the AWS SDK finds.
+    #[must_use]
+    pub fn credentials(mut self, key: impl Into<String>, secret: impl Into<String>) -> Self {
+        self.credentials = Some(AwsCredentials {
+            key: key.into(),
+            secret: secret.into(),
+            token: None,
+        });
+        self
+    }
+}
+
+impl Default for SqsQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for SqsQueue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SqsQueue")
+            .field("region", &self.region)
+            .field("prefix", &self.prefix)
+            .field("suffix", &self.suffix)
+            .field("queue", &self.queue)
+            .field("endpoint", &self.endpoint)
+            .field("credentials", &self.credentials)
+            .finish()
+    }
+}
+
+/// An AWS access key. Debug output shows only the key's ID.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AwsCredentials {
+    /// The access key's ID.
+    pub key: String,
+    /// The secret access key.
+    pub secret: String,
+    /// A session token, for temporary credentials.
+    pub token: Option<String>,
+}
+
+impl fmt::Debug for AwsCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AwsCredentials")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A connection to Laravel Cloud's managed queues: the `cloud` driver. Needs the `sqs` feature.
+///
+/// Laravel Cloud describes an application's managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`,
+/// which [`Queue::from_env`] reads into the `cloud` connection, so applications don't build one
+/// themselves. Managed queues are SQS queues. A worker for a single queue takes its jobs from
+/// Laravel Cloud's agent when the agent is enabled, and from SQS otherwise.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudQueue {
+    /// The SQS queues behind the managed queues.
+    pub connection: SqsQueue,
+    /// The names of the managed queues.
+    pub queues: Vec<String>,
+    /// The agent's Unix socket, when the agent is enabled.
+    pub agent: Option<PathBuf>,
+}
+
+/// Laravel Cloud's description of an application's managed queues.
+#[derive(Deserialize)]
+struct CloudConfig {
+    connection: CloudConnection,
+    #[serde(default)]
+    queues: CloudQueues,
+    #[serde(default)]
+    agent: Option<CloudAgent>,
+}
+
+#[derive(Deserialize)]
+struct CloudConnection {
+    #[serde(default)]
+    region: Option<String>,
+    #[serde(default)]
+    prefix: String,
+    #[serde(default)]
+    suffix: String,
+    #[serde(default = "default_queue")]
+    queue: String,
+    #[serde(default)]
+    key: Option<String>,
+    #[serde(default)]
+    secret: Option<String>,
+    #[serde(default)]
+    token: Option<String>,
+}
+
+/// The managed queues: a list of names, or a map keyed by them.
+#[derive(Deserialize, Default)]
+#[serde(untagged)]
+enum CloudQueues {
+    #[default]
+    None,
+    Names(Vec<String>),
+    Keyed(BTreeMap<String, serde_json::Value>),
+}
+
+#[derive(Deserialize)]
+struct CloudAgent {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    socket: Option<PathBuf>,
+}
+
+fn default_queue() -> String {
+    "default".into()
+}
+
+impl FromStr for CloudQueue {
+    type Err = serde_json::Error;
+
+    /// Read Laravel Cloud's JSON description of managed queues.
+    fn from_str(json: &str) -> Result<Self, Self::Err> {
+        let config: CloudConfig = serde_json::from_str(json)?;
+        let connection = config.connection;
+        let credentials = connection
+            .key
+            .filter(|key| !key.is_empty())
+            .zip(connection.secret.filter(|secret| !secret.is_empty()))
+            .map(|(key, secret)| AwsCredentials {
+                key,
+                secret,
+                token: connection.token.filter(|token| !token.is_empty()),
+            });
+
+        Ok(Self {
+            connection: SqsQueue {
+                region: connection.region,
+                prefix: connection.prefix,
+                suffix: connection.suffix,
+                queue: connection.queue,
+                endpoint: None,
+                credentials,
+            },
+            queues: match config.queues {
+                CloudQueues::None => Vec::new(),
+                CloudQueues::Names(names) => names,
+                CloudQueues::Keyed(queues) => queues.into_keys().collect(),
+            },
+            agent: config
+                .agent
+                .filter(|agent| agent.enabled)
+                .map(|agent| agent.socket.unwrap_or_else(|| "/tmp/cloud-agent.sock".into())),
+        })
     }
 }
 
@@ -289,5 +670,66 @@ mod tests {
             })
         );
         assert_eq!(Queue::from_env(&Env::default()), Queue::default());
+    }
+
+    #[test]
+    fn the_environment_configures_sqs_and_laravel_clouds_managed_queues() {
+        let env = Env::from_iter([
+            ("AWS_DEFAULT_REGION", "eu-west-1"),
+            ("AWS_ACCESS_KEY_ID", "AKIAEXAMPLE"),
+            ("AWS_SECRET_ACCESS_KEY", "secret"),
+            ("SQS_PREFIX", "https://sqs.eu-west-1.amazonaws.com/123456789012"),
+            ("SQS_SUFFIX", "-production"),
+            ("SQS_QUEUE", "emails"),
+            (
+                "LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG",
+                r#"{"driver":"cloud","connection":{"driver":"sqs","region":"us-east-2",
+                    "prefix":"https://sqs.us-east-2.amazonaws.com/1234567","suffix":"-env-8280","queue":"default"},
+                    "queues":{"default":{},"emails":{}},"agent":{"enabled":true}}"#,
+            ),
+        ]);
+        let queue = Queue::from_env(&env);
+
+        let ConnectionConfig::Sqs(sqs) = &queue.connections["sqs"] else {
+            panic!("the sqs connection uses the sqs driver");
+        };
+        assert_eq!(sqs.region.as_deref(), Some("eu-west-1"));
+        assert_eq!(
+            (sqs.prefix.as_str(), sqs.suffix.as_str(), sqs.queue.as_str()),
+            (
+                "https://sqs.eu-west-1.amazonaws.com/123456789012",
+                "-production",
+                "emails"
+            )
+        );
+        assert_eq!(
+            sqs.credentials.as_ref().map(|credentials| credentials.key.as_str()),
+            Some("AKIAEXAMPLE")
+        );
+        assert!(!format!("{sqs:?}").contains("secret"), "debug output hides the secret");
+
+        let ConnectionConfig::Cloud(cloud) = &queue.connections["cloud"] else {
+            panic!("Laravel Cloud's managed queues use the cloud driver");
+        };
+        assert_eq!(cloud.connection.region.as_deref(), Some("us-east-2"));
+        assert_eq!(cloud.connection.suffix, "-env-8280");
+        assert_eq!(
+            cloud.connection.credentials, None,
+            "Laravel Cloud's own credentials apply"
+        );
+        assert_eq!(cloud.queues, ["default", "emails"]);
+        assert_eq!(
+            cloud.agent.as_deref(),
+            Some(std::path::Path::new("/tmp/cloud-agent.sock"))
+        );
+        assert!(!Queue::default().connections.contains_key("cloud"));
+    }
+
+    #[test]
+    fn invalid_managed_queue_config_is_reported() {
+        let env = Env::from_iter([("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG", "{\"connection\":")]);
+
+        assert!(!Queue::from_env(&env).connections.contains_key("cloud"));
+        assert!(env.validate().is_err());
     }
 }

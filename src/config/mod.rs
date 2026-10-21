@@ -30,6 +30,7 @@ pub mod cors;
 #[cfg(feature = "database")]
 pub mod database;
 pub(crate) mod dotenv;
+mod driver_settings;
 mod env;
 pub mod hashing;
 #[cfg(feature = "inertia")]
@@ -47,6 +48,7 @@ mod unknown_value;
 pub use self::app::App;
 pub use self::cache::Cache;
 pub use self::cors::Cors;
+pub use self::driver_settings::DriverSettings;
 pub use self::env::{Env, InvalidEnv};
 pub use self::hashing::Hashing;
 #[cfg(feature = "inertia")]

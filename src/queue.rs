@@ -26,30 +26,36 @@
 //! # Ok(()) }
 //! ```
 //!
-//! The connections are named in `config.queue`, each using the `database`, `sync` or `null`
-//! driver. Looking a connection up never opens its backend.
+//! The connections are named in `config.queue`, each using the `database`, `sqs`, `cloud`,
+//! `sync` or `null` driver, or a driver an application or package registered with
+//! [`Drivers::extend`]. A connection's driver is created when a job is first pushed to it, or a
+//! worker first works it.
 
 mod attempt;
-#[cfg(feature = "database")]
+#[cfg(feature = "sqs")]
+mod cloud;
 pub(crate) mod commands;
 #[cfg(feature = "database")]
 mod database;
 mod dispatch;
+mod driver;
 pub mod events;
 mod fake;
 mod job;
 mod payload;
-#[cfg(feature = "database")]
+#[cfg(feature = "sqs")]
+mod sqs;
 mod worker;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
 
 use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
 use crate::container::{self, Inject, Resolver, Services};
@@ -58,6 +64,8 @@ use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
 pub use self::dispatch::{Delay, PendingDispatch};
+pub use self::driver::{ConnectionDefinition, Driver, Drivers, HEARTBEAT, LEASE, ReservedJob};
+pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{Pushed, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
@@ -133,18 +141,25 @@ pub struct QueueManager {
     #[cfg_attr(not(feature = "database"), allow(dead_code))]
     failed: FailedJobs,
     fakes: Arc<fake::Fakes>,
-    /// Gives the database driver the application's database manager.
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
+    drivers: Factories,
+    /// Each connection's driver, created on first use and shared once it's created. The manager
+    /// keeps the creation, so a caller that stops waiting doesn't cancel it for the others.
+    created: Mutex<HashMap<String, Creation>>,
+    /// Gives drivers' factories the application's services.
     services: Resolver,
 }
 
+type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
+
 impl QueueManager {
-    pub(crate) fn new(config: &QueueConfig, services: Resolver) -> Self {
+    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Resolver) -> Self {
         Self {
             default: config.default.clone(),
             connections: config.connections.clone(),
             failed: config.failed.clone(),
             fakes: Arc::default(),
+            drivers,
+            created: Mutex::default(),
             services,
         }
     }
@@ -176,60 +191,96 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("Queue connection [{name}] is not defined.")))
     }
 
-    /// The queue a connection's jobs join when neither the job nor its dispatch names one.
-    fn connection_queue(connection: &ConnectionConfig) -> String {
-        match connection {
-            ConnectionConfig::Database(database) => database.queue.clone(),
-            ConnectionConfig::Sync | ConnectionConfig::Null => "default".to_owned(),
-        }
-    }
-
     /// The queue a job joins on a connection when its dispatch doesn't name one: the job's own,
     /// or else the connection's.
     fn default_queue<J: Job>(&self, connection: &str) -> Result<String> {
         let connection = self.connection(connection)?;
 
-        Ok(J::options()
-            .queue
-            .map_or_else(|| Self::connection_queue(connection), str::to_owned))
+        Ok(J::options().queue.unwrap_or_else(|| connection.queue()).to_owned())
     }
 
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
         match self.connection(connection)? {
             ConnectionConfig::Null => Ok(()),
             ConnectionConfig::Sync => payload.run_once(connection, queue).await,
-            ConnectionConfig::Database(config) => self.push_to_database(config, queue, payload, delay).await,
+            _ => {
+                self.driver(connection)
+                    .await?
+                    .push(queue, payload.encode()?, delay)
+                    .await
+            }
         }
     }
 
-    #[cfg(feature = "database")]
-    async fn push_to_database(
-        &self,
-        config: &crate::config::queue::DatabaseQueue,
-        queue: &str,
-        payload: &Payload,
-        delay: Duration,
-    ) -> Result<()> {
-        let database = self.database()?;
+    /// A connection's driver and its default queue, for a worker or command.
+    pub(crate) async fn worked(&self, connection: &str) -> Result<(Arc<dyn ErasedDriver>, String)> {
+        let driver = self.driver(connection).await?;
 
-        database::Jobs::new(&database, config)?
-            .push(queue, payload.encode()?, delay)
-            .await
+        Ok((driver, self.connection(connection)?.queue().to_owned()))
     }
 
-    #[cfg(not(feature = "database"))]
-    #[allow(clippy::unused_async)]
-    async fn push_to_database(
-        &self,
-        _config: &crate::config::queue::DatabaseQueue,
-        _queue: &str,
-        _payload: &Payload,
-        _delay: Duration,
-    ) -> Result<()> {
-        Err(Error::msg(
-            500,
-            "The database queue needs a database driver feature: [database-sqlite], [database-postgres] or [database-mysql]",
-        ))
+    /// A connection's driver, created first if it isn't yet.
+    async fn driver(&self, name: &str) -> Result<Arc<dyn ErasedDriver>> {
+        let config = self.connection(name)?;
+        if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Null) {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "The queue connection [{name}] uses the [{}] driver, which keeps no jobs to work",
+                    config.driver()
+                ),
+            ));
+        }
+        if let Some(Ok(driver)) = self.created().get(name).and_then(Shared::peek) {
+            return Ok(Arc::clone(driver));
+        }
+
+        // A factory using the connection waits for its creation, so a creation needing that factory's service fails...
+        let work = format!("the queue connection `{name}`");
+        let _waiting = match Context::current() {
+            Some(context) => container::wait_for_work(&context, &work)?,
+            None => None,
+        };
+        let creation = {
+            let mut created = self.created();
+            match created.get(name) {
+                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => creation.clone(),
+                _ => {
+                    let creation = self.create(name, config, &work);
+                    created.insert(name.to_owned(), creation.clone());
+                    creation
+                }
+            }
+        };
+
+        creation.await
+    }
+
+    /// Start creating a connection's driver, with its registered factory or the built-in driver.
+    fn create(&self, name: &str, config: &ConnectionConfig, work: &str) -> Creation {
+        let factory = self
+            .drivers
+            .0
+            .get(&config.driver().to_ascii_lowercase())
+            .cloned()
+            .unwrap_or_else(|| Arc::new(|services, definition| Box::pin(built_in(services, definition))));
+        let definition = ConnectionDefinition::new(name, config.clone());
+        let create = self
+            .services
+            .build_work(work, move |services| factory(services, definition));
+        let name = name.to_owned();
+
+        async move {
+            create
+                .await
+                .map_err(|error| error.for_boot(format!("Failed to create queue connection [{name}].")))
+        }
+        .boxed()
+        .shared()
+    }
+
+    fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
+        self.created.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     #[cfg(feature = "database")]
@@ -237,24 +288,6 @@ impl QueueManager {
         self.services
             .built::<crate::db::DatabaseManager>()
             .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))
-    }
-
-    /// A database connection's jobs table and its default queue, for a worker or command.
-    #[cfg(feature = "database")]
-    pub(crate) fn jobs(&self, connection: &str) -> Result<(database::Jobs, String)> {
-        match self.connection(connection)? {
-            ConnectionConfig::Database(config) => {
-                let database = self.database()?;
-                Ok((database::Jobs::new(&database, config)?, config.queue.clone()))
-            }
-            other => Err(Error::msg(
-                500,
-                format!(
-                    "The queue connection [{connection}] uses the [{}] driver, which keeps no jobs to work",
-                    other.driver()
-                ),
-            )),
-        }
     }
 
     /// The failed jobs table, or `None` when failed jobs aren't kept.
@@ -267,6 +300,62 @@ impl QueueManager {
             }
             FailedJobs::Null => Ok(None),
         }
+    }
+
+    /// Check that failed jobs can be kept as configured, without a database driver.
+    #[cfg(not(feature = "database"))]
+    pub(crate) fn failed(&self) -> Result<Option<std::convert::Infallible>> {
+        match &self.failed {
+            FailedJobs::Database(_) => Err(Error::msg(
+                500,
+                "Failed jobs are kept in a database table, which needs a database driver feature: \
+                 [database-sqlite], [database-postgres] or [database-mysql]. To discard them, set \
+                 [config.queue.failed] to [FailedJobs::Null].",
+            )),
+            FailedJobs::Null => Ok(None),
+        }
+    }
+}
+
+/// Create a built-in driver for a connection.
+#[cfg_attr(
+    not(feature = "database"),
+    expect(unused_variables, reason = "only the database driver resolves services")
+)]
+async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Result<Arc<dyn ErasedDriver>> {
+    match definition.config() {
+        #[cfg(feature = "database")]
+        ConnectionConfig::Database(config) => {
+            let database = services
+                .built::<crate::db::DatabaseManager>()
+                .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))?;
+            Ok(Arc::new(database::Jobs::new(database, config)))
+        }
+        #[cfg(not(feature = "database"))]
+        ConnectionConfig::Database(_) => Err(Error::msg(
+            500,
+            "The database queue needs a database driver feature: [database-sqlite], [database-postgres] or [database-mysql]",
+        )),
+        #[cfg(feature = "sqs")]
+        ConnectionConfig::Sqs(config) => Ok(Arc::new(sqs::SqsDriver(Arc::new(sqs::Sqs::connect(config).await)))),
+        #[cfg(feature = "sqs")]
+        ConnectionConfig::Cloud(config) => Ok(Arc::new(cloud::CloudDriver::connect(config).await?)),
+        #[cfg(not(feature = "sqs"))]
+        ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Err(Error::msg(
+            500,
+            format!(
+                "The [{}] queue driver needs the [sqs] feature",
+                definition.config().driver()
+            ),
+        )),
+        ConnectionConfig::Sync | ConnectionConfig::Null | ConnectionConfig::Custom(_) => Err(Error::msg(
+            500,
+            format!(
+                "Queue connection [{}] uses the driver [{}], which is not registered.",
+                definition.name(),
+                definition.config().driver()
+            ),
+        )),
     }
 }
 
