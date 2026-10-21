@@ -64,6 +64,7 @@ mod postgres_proxy;
 mod processes;
 mod queue;
 mod queue_drivers;
+mod queue_middleware;
 #[cfg(feature = "database")]
 mod queue_worker;
 #[cfg(feature = "redis")]

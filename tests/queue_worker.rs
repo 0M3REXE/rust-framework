@@ -595,6 +595,60 @@ mod sqlite {
     }
 
     #[tokio::test]
+    async fn the_worker_runs_jobs_through_their_middleware() {
+        use crate::queue_middleware::{Decision, Guarded, WRAPPED};
+
+        let (_directory, url) = sqlite("queue-middleware");
+        let app = application(url).await;
+        for decision in [
+            Decision::Run,
+            Decision::Skip,
+            Decision::Release,
+            Decision::Error,
+            Decision::Fail,
+        ] {
+            dispatch(&app, Guarded::new(decision)).await;
+        }
+
+        let result = work(&app, "").await;
+        result.assert_successful();
+        let outcomes: Vec<_> = result
+            .output()
+            .lines()
+            .filter_map(|line| line.split_whitespace().last())
+            .filter(|word| ["DONE", "RELEASED", "RETRYING", "FAILED"].contains(word))
+            .collect();
+        assert_eq!(
+            outcomes,
+            ["DONE", "DONE", "RELEASED", "RETRYING", "FAILED"],
+            "{}",
+            result.output()
+        );
+        assert_eq!(
+            rows(&app).await,
+            [row("default", 1, 30), row("default", 1, 10)],
+            "the release waits its delay, and the error its backoff"
+        );
+        let failures = failed(&app).await;
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0].error, "the middleware refused");
+
+        let skipped = ["outer before", "outer after"];
+        assert_eq!(
+            records(&app).await,
+            [
+                &WRAPPED[..],
+                &skipped,
+                &skipped,
+                &["outer before", "outer after: the middleware refused"],
+                &skipped,
+                &["failed hook: the middleware refused"],
+            ]
+            .concat()
+        );
+    }
+
+    #[tokio::test]
     async fn max_errors_fails_a_job_after_its_errors_not_its_releases() {
         let (_directory, url) = sqlite("queue-max-errors");
         let app = application(url).await;

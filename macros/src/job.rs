@@ -140,6 +140,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             })
         })
         .transpose()?;
+    let middleware = middleware(ty, &implementation)?;
 
     let name = options.name.map_or_else(
         || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
@@ -165,6 +166,8 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
 
                 ::laravel::queue::JobOptions::new() #(#setters)*
             }
+
+            #middleware
 
             async fn handle(self, __laravel_attempt: &::laravel::queue::Attempt) -> ::laravel::Result<()> {
                 #handle
@@ -266,6 +269,47 @@ fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream
     })
 }
 
+/// Forward to the impl's `middleware` method, if it has one: a safe, synchronous method taking
+/// only `&self`, whose result converts into a middleware group.
+fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenStream>> {
+    let Some(method) = implementation.items.iter().find_map(|item| match item {
+        ImplItem::Fn(method) if method.sig.ident == "middleware" => Some(method),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+
+    let signature = &method.sig;
+    let takes_only_self = matches!(
+        signature.inputs.first(),
+        Some(FnArg::Receiver(receiver)) if receiver.reference.is_some() && receiver.mutability.is_none() && receiver.colon_token.is_none()
+    ) && signature.inputs.len() == 1;
+    if signature.asyncness.is_some()
+        || signature.unsafety.is_some()
+        || signature.abi.is_some()
+        || !signature.generics.params.is_empty()
+        || signature.generics.where_clause.is_some()
+        || !takes_only_self
+    {
+        return Err(syn::Error::new_spanned(
+            signature,
+            "`middleware` must be a safe, non-async method without generic parameters, taking only `&self`",
+        ));
+    }
+    let output = match &signature.output {
+        ReturnType::Type(_, output) => output.span(),
+        ReturnType::Default => signature.ident.span(),
+    };
+    let group = quote_spanned! {output=> ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)};
+
+    Ok(Some(quote! {
+        fn middleware(&self) -> ::laravel::queue::MiddlewareGroup {
+            let __laravel_middleware = <#ty>::middleware(self);
+            #group
+        }
+    }))
+}
+
 /// A method of the impl, which must be a safe, non-generic async method consuming `self`.
 fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(method) = implementation.items.iter().find_map(|item| match item {
@@ -300,11 +344,11 @@ fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'
 }
 
 /// Whether the type is a service or config section, rather than data.
-fn is_dependency(ty: &Type) -> bool {
+pub(crate) fn is_dependency(ty: &Type) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Inject" || segment.ident == "Section"))
 }
 
-fn is_reference_to(ty: &Type, name: &str) -> bool {
+pub(crate) fn is_reference_to(ty: &Type, name: &str) -> bool {
     matches!(ty, Type::Reference(reference) if reference.mutability.is_none()
         && matches!(&*reference.elem, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == name)))
 }
@@ -383,6 +427,21 @@ mod tests {
                 "tries = 1, tries = 2",
                 "impl Example { async fn handle(self) {} }",
                 "given twice",
+            ),
+            (
+                "",
+                "impl Example { async fn handle(self) {} async fn middleware(&self) -> Throttle { Throttle } }",
+                "non-async method",
+            ),
+            (
+                "",
+                "impl Example { async fn handle(self) {} fn middleware(self) -> Throttle { Throttle } }",
+                "taking only `&self`",
+            ),
+            (
+                "",
+                "impl Example { async fn handle(self) {} fn middleware(&self, key: &str) -> Throttle { Throttle } }",
+                "taking only `&self`",
             ),
             (
                 "after_commit",

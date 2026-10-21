@@ -1,0 +1,307 @@
+//! Job middleware, on the `sync` connection, `dispatch_sync` and test attempts. The worker's
+//! tests are in `queue_worker`.
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::container::Inject;
+use laravel::queue::{Attempt, IntoMiddleware, Job, Middleware, MiddlewareGroup, Next, job, middleware};
+use laravel::testing::RunsJobs;
+use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
+
+use crate::queue::Records;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the middleware refused")]
+pub(crate) struct Refused;
+
+#[derive(Debug, thiserror::Error)]
+#[error("the handler broke")]
+pub(crate) struct Broke;
+
+/// Records each step around the rest of the job, with its label.
+#[middleware]
+pub(crate) async fn record(records: Inject<Records>, next: Next, label: &'static str) -> laravel::Result<()> {
+    records.push(format!("{label} before"));
+    let result = next.run().await;
+    records.push(match &result {
+        Ok(()) => format!("{label} after"),
+        Err(error) => format!("{label} after: {error}"),
+    });
+
+    result
+}
+
+/// What `Decide` does with an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Decision {
+    Run,
+    Skip,
+    Release,
+    Delete,
+    Fail,
+    Error,
+    Panic,
+    ReleaseOnError,
+}
+
+/// Decides whether the rest of the job runs, and how the attempt ends.
+pub(crate) struct Decide(Decision);
+
+impl Middleware for Decide {
+    async fn handle(self, attempt: &Attempt, next: Next) -> laravel::Result<()> {
+        match self.0 {
+            Decision::Run => next.run().await,
+            Decision::Skip => Ok(()),
+            Decision::Release => {
+                attempt.release(30.seconds());
+                Ok(())
+            }
+            Decision::Delete => {
+                attempt.delete();
+                Ok(())
+            }
+            Decision::Fail => {
+                attempt.fail(Refused);
+                Ok(())
+            }
+            Decision::Error => Err(Refused.into()),
+            Decision::Panic => panic!("the middleware panicked"),
+            Decision::ReleaseOnError => {
+                if next.run().await.is_err() {
+                    attempt.release(1.minutes());
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Runs `handle` inside `record("outer")`, `Decide` and `record("inner")`.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct Guarded {
+    pub(crate) decision: Decision,
+    /// What `handle` does: `ok`, `error` or `panic`.
+    pub(crate) handle: String,
+}
+
+impl Guarded {
+    pub(crate) fn new(decision: Decision) -> Self {
+        Self {
+            decision,
+            handle: "ok".into(),
+        }
+    }
+
+    fn then(mut self, handle: &str) -> Self {
+        self.handle = handle.into();
+        self
+    }
+}
+
+#[job(tries = 3, backoff = 10.seconds())]
+impl Guarded {
+    fn middleware(&self) -> impl IntoMiddleware {
+        (record("outer"), Decide(self.decision), record("inner"))
+    }
+
+    async fn handle(self, records: Inject<Records>) -> laravel::Result<()> {
+        records.push("handled");
+        match self.handle.as_str() {
+            "error" => Err(Broke.into()),
+            "panic" => panic!("the handler panicked"),
+            _ => Ok(()),
+        }
+    }
+
+    async fn failed(self, error: &laravel::Error, records: Inject<Records>) {
+        records.push(format!("failed hook: {error}"));
+    }
+}
+
+/// Every step of a job that runs through its middleware and succeeds.
+pub(crate) const WRAPPED: [&str; 5] = ["outer before", "inner before", "handled", "inner after", "outer after"];
+
+fn application(connection: &'static str) -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.queue.default = connection.into();
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .create()
+}
+
+/// What the jobs recorded, emptying the record.
+async fn take(app: &Application) -> Vec<String> {
+    let records = app.resolve::<Records>().await;
+    let all = records.all();
+    records.clear();
+
+    all
+}
+
+#[tokio::test]
+async fn jobs_list_their_middleware_by_type_in_order() {
+    let middleware = Job::middleware(&Guarded::new(Decision::Run));
+
+    assert_eq!(
+        format!("{middleware:?}"),
+        r#"["integration::queue_middleware::record", "integration::queue_middleware::Decide", "integration::queue_middleware::record"]"#
+    );
+    let chosen = (
+        Some(record("a")),
+        None::<Decide>,
+        MiddlewareGroup::new().with(Decide(Decision::Run)),
+    )
+        .into_group();
+    assert_eq!(
+        format!("{chosen:?}"),
+        r#"["integration::queue_middleware::record", "integration::queue_middleware::Decide"]"#
+    );
+}
+
+#[tokio::test]
+async fn middleware_wrap_handle_in_order_on_the_sync_connection_dispatch_sync_and_test_attempts() {
+    let app = application("sync");
+
+    app.scope(async { Guarded::new(Decision::Run).dispatch().await })
+        .await
+        .unwrap();
+    assert_eq!(take(&app).await, WRAPPED, "the sync connection");
+
+    app.scope(async { Guarded::new(Decision::Run).dispatch_sync().await })
+        .await
+        .unwrap();
+    assert_eq!(take(&app).await, WRAPPED, "dispatch_sync");
+
+    app.job(Guarded::new(Decision::Run)).await.assert_succeeded();
+    assert_eq!(take(&app).await, WRAPPED, "a test attempt");
+}
+
+#[tokio::test]
+async fn middleware_decide_how_an_attempt_ends() {
+    let app = application("null");
+    let skipped = ["outer before", "outer after"];
+
+    app.job(Guarded::new(Decision::Skip)).await.assert_succeeded();
+    assert_eq!(take(&app).await, skipped, "skipping `handle` succeeds");
+
+    app.job(Guarded::new(Decision::Release))
+        .await
+        .assert_released_after(30.seconds());
+    app.job(Guarded::new(Decision::Delete)).await.assert_deleted();
+    app.job(Guarded::new(Decision::Fail))
+        .await
+        .assert_failed_with::<Refused>();
+    app.job(Guarded::new(Decision::Error))
+        .await
+        .assert_failed_with::<Refused>();
+    assert_eq!(
+        take(&app).await,
+        [
+            "outer before",
+            "outer after",
+            "outer before",
+            "outer after",
+            "outer before",
+            "outer after",
+            "outer before",
+            "outer after: the middleware refused",
+        ]
+    );
+
+    app.job(Guarded::new(Decision::Panic)).await.assert_failed();
+    let records = take(&app).await;
+    assert!(
+        records.len() == 2
+            && records[1].starts_with("outer after: ")
+            && records[1].ends_with("the middleware panicked"),
+        "a panic in a middleware reaches the ones around it as an error: {records:?}"
+    );
+
+    app.job(Guarded::new(Decision::ReleaseOnError).then("error"))
+        .await
+        .assert_released_after(1.minutes());
+    assert_eq!(
+        take(&app).await,
+        [
+            "outer before",
+            "inner before",
+            "handled",
+            "inner after: the handler broke",
+            "outer after"
+        ],
+        "a middleware sees the handler's error, and can turn it into a release"
+    );
+
+    app.job(Guarded::new(Decision::Run).then("panic")).await.assert_failed();
+    let records = take(&app).await;
+    assert_eq!(records[..3], ["outer before", "inner before", "handled"]);
+    assert!(
+        records[3].starts_with("inner after: ") && records[3].ends_with("the handler panicked"),
+        "a panic in `handle` reaches the middleware as an error: {records:?}"
+    );
+    assert!(records[4].starts_with("outer after: "), "{records:?}");
+}
+
+#[tokio::test]
+async fn the_sync_connection_applies_middleware_decisions_once() {
+    let app = application("sync");
+
+    app.scope(async { Guarded::new(Decision::Release).dispatch().await })
+        .await
+        .unwrap();
+    app.scope(async { Guarded::new(Decision::Delete).dispatch_sync().await })
+        .await
+        .unwrap();
+    assert_eq!(
+        take(&app).await,
+        ["outer before", "outer after", "outer before", "outer after"]
+    );
+
+    let error = app
+        .scope(async { Guarded::new(Decision::Fail).dispatch().await })
+        .await
+        .unwrap_err();
+    assert!(error.is::<Refused>(), "{error}");
+    assert_eq!(
+        take(&app).await,
+        ["outer before", "outer after", "failed hook: the middleware refused"]
+    );
+}
+
+#[tokio::test]
+async fn a_middlewares_missing_service_fails_the_job_naming_it() {
+    struct Limiter;
+
+    #[middleware]
+    async fn limit(_limiter: Inject<Limiter>, next: Next) -> laravel::Result<()> {
+        next.run().await
+    }
+
+    #[derive(Serialize, Deserialize)]
+    struct Limited;
+
+    #[job]
+    impl Limited {
+        fn middleware(&self) -> limit {
+            limit
+        }
+
+        async fn handle(self, records: Inject<Records>) {
+            records.push("handled");
+        }
+    }
+
+    let app = application("null");
+    let result = app.job(Limited).await;
+    let error = result.assert_failed().error().unwrap().to_string();
+    assert!(
+        error.contains("Injecting job [integration::queue_middleware::Limited] failed"),
+        "{error}"
+    );
+    assert!(take(&app).await.is_empty());
+}

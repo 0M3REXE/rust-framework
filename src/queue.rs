@@ -42,6 +42,7 @@ mod driver;
 pub mod events;
 mod fake;
 mod job;
+mod middleware;
 mod payload;
 #[cfg(feature = "sqs")]
 mod sqs;
@@ -70,6 +71,7 @@ pub use self::fake::{Pushed, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
+pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place};
 
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
@@ -79,6 +81,9 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// order. It returns `()` or `laravel::Result<()>`. An optional async `failed` method runs once
 /// the job has failed for good, with the error as an `&laravel::Error` argument and the same
 /// kinds of arguments as `handle`.
+///
+/// An optional `middleware` method taking `&self` returns the [`Middleware`] each attempt runs
+/// `handle` inside: one middleware, a tuple of them, an `Option` or a [`MiddlewareGroup`].
 ///
 /// The attribute adds `dispatch` and `dispatch_sync` methods, implements [`Job`] and registers
 /// the job, so a worker can find it by name. Its options are all optional:
@@ -132,6 +137,50 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// impl NotSerializable { async fn handle(self) {} }
 /// ```
 pub use laravel_omega_macros::job;
+
+/// Turn an async function into job [`Middleware`]: a struct named after the function.
+///
+/// The function takes `next: Next` and returns `laravel::Result<()>`, usually from
+/// `next.run().await`, which runs the rest of the job. Before `next`, it may take
+/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](crate::config::Section)
+/// config sections and an [`&Attempt`](Attempt), in any order. Parameters go after `next`, and
+/// become the struct's fields, so a job passes them when it lists the middleware:
+///
+/// ```no_run
+/// use laravel::container::Inject;
+/// use laravel::queue::{Attempt, Next, job, middleware};
+/// use laravel::time::ToSpan;
+/// # pub struct Accounts;
+/// # impl Accounts { async fn is_active(&self, id: i64) -> laravel::Result<bool> { Ok(true) } }
+///
+/// #[middleware]
+/// pub async fn skip_inactive(accounts: Inject<Accounts>, attempt: &Attempt, next: Next, account_id: i64) -> laravel::Result<()> {
+///     if !accounts.is_active(account_id).await? {
+///         attempt.delete();
+///         return Ok(());
+///     }
+///
+///     next.run().await
+/// }
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// pub struct SyncContacts {
+///     pub account_id: i64,
+/// }
+///
+/// #[job]
+/// impl SyncContacts {
+///     fn middleware(&self) -> skip_inactive {
+///         skip_inactive(self.account_id)
+///     }
+///
+///     async fn handle(self) -> laravel::Result<()> {
+///         // ...
+///         Ok(())
+///     }
+/// }
+/// ```
+pub use laravel_omega_macros::job_middleware as middleware;
 
 /// The application's queue connections, by name.
 ///

@@ -17,6 +17,11 @@
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
+- [Job middleware](#job-middleware)
+    - [Defining middleware](#defining-middleware)
+    - [Assigning middleware to jobs](#assigning-middleware-to-jobs)
+    - [Middleware parameters](#middleware-parameters)
+    - [Middleware are types](#middleware-are-types)
 - [Running the worker](#running-the-worker)
     - [Worker options](#worker-options)
     - [Running jobs at the same time](#running-jobs-at-the-same-time)
@@ -496,6 +501,155 @@ impl ProcessPodcast {
 
 A job that can't be decoded, such as one whose type was renamed after it was queued, fails for good without running `failed`, since there's no job to call it on.
 
+<a name="job-middleware"></a>
+## Job middleware
+
+Job middleware wrap code around a job's `handle`, so several jobs can share a check without repeating it in each `handle`. For example, a middleware might delete a job for an account that has since been closed, or release a job while a service it calls is down.
+
+<a name="defining-middleware"></a>
+### Defining middleware
+
+A job middleware is an async function marked with `#[middleware]` from `laravel::queue`. It receives `next`, the rest of the job, and returns `laravel::Result<()>`:
+
+```rust
+use laravel::container::Inject;
+use laravel::queue::{Attempt, Next, middleware};
+use laravel::time::ToSpan;
+
+#[middleware]
+pub async fn wait_for_maintenance(maintenance: Inject<Maintenance>, attempt: &Attempt, next: Next) -> laravel::Result<()> {
+    if maintenance.is_down().await {
+        attempt.release(5.minutes());
+        return Ok(());
+    }
+
+    next.run().await
+}
+```
+
+`next.run()` runs the rest of the job and returns its result. The middleware can run code before and after that call, and can inspect or replace the result. If the middleware doesn't call `next.run()`, `handle` doesn't run.
+
+Before `next`, a middleware can take the same arguments as `handle`: [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order. The middleware and `handle` share one `Attempt`, so a middleware can release, delete, or fail the job as [Releasing, deleting, and failing](#releasing-deleting-and-failing) describes. The example above releases the job without running `handle`. A middleware that skips `handle` without releasing, deleting, or failing the job lets the attempt succeed, and the worker reports it as `DONE`.
+
+An error that a middleware returns fails the attempt, as an error from `handle` does. A middleware can also handle an error itself and return `Ok(())`. This middleware releases the job when `handle` fails:
+
+```rust
+#[middleware]
+pub async fn release_on_error(attempt: &Attempt, next: Next) -> laravel::Result<()> {
+    if let Err(error) = next.run().await {
+        tracing::warn!(%error, "releasing the job after an error");
+        attempt.release(1.minutes());
+    }
+
+    Ok(())
+}
+```
+
+A panic in `handle`, or in a middleware listed after this one, reaches this middleware as an error, so code after `next.run()` still runs. The job's [`timeout`](#job-options) covers its middleware and `handle` together. A middleware doesn't wrap the job's [`failed` hook](#handling-failures).
+
+<a name="assigning-middleware-to-jobs"></a>
+### Assigning middleware to jobs
+
+To give a job middleware, add a `middleware` method to the job's `#[job]` impl. The method takes `&self` and returns the middleware. To return several, use a tuple:
+
+```rust
+use laravel::queue::IntoMiddleware;
+
+#[job]
+impl ProcessPodcast {
+    fn middleware(&self) -> impl IntoMiddleware {
+        (wait_for_maintenance, release_on_error)
+    }
+
+    async fn handle(self, audio: Inject<AudioProcessor>) -> laravel::Result<()> {
+        audio.process(self.podcast_id).await
+    }
+}
+```
+
+The middleware run in the order you list them. Here, `wait_for_maintenance` runs first, and `release_on_error` runs inside it, around `handle`.
+
+Laravel Omega calls `middleware` before each attempt, so the middleware can depend on the job's fields. To add a middleware only for some jobs, return an `Option`:
+
+```rust
+fn middleware(&self) -> impl IntoMiddleware {
+    (wait_for_maintenance, self.retry_errors.then_some(release_on_error))
+}
+```
+
+To share one list of middleware between jobs, return a `MiddlewareGroup` from a function, and call that function from each job's `middleware` method:
+
+```rust
+use laravel::queue::MiddlewareGroup;
+
+pub fn external_api() -> MiddlewareGroup {
+    MiddlewareGroup::new().with(wait_for_maintenance).with(release_on_error)
+}
+```
+
+A job's middleware are part of its type, as its [options](#job-options) are, so changing them applies to jobs that are already queued. A dispatch can't add middleware to a job. To choose a job's middleware when you dispatch it, store your choice in one of the job's fields, such as `retry_errors` in the example above, and read that field in `middleware`.
+
+Middleware run the same way wherever a job runs: on the worker, on the `sync` connection, with [`dispatch_sync`](#running-a-job-straight-away), and in [test attempts](#testing-a-job).
+
+<a name="middleware-parameters"></a>
+### Middleware parameters
+
+Some middleware need a value from the job, such as the ID of the account that the job works for. Put these parameters after `next`:
+
+```rust
+#[middleware]
+pub async fn skip_closed_accounts(
+    accounts: Inject<Accounts>,
+    attempt: &Attempt,
+    next: Next,
+    account_id: i64,
+) -> laravel::Result<()> {
+    if accounts.is_closed(account_id).await? {
+        attempt.delete();
+        return Ok(());
+    }
+
+    next.run().await
+}
+```
+
+Pass the parameters when you list the middleware:
+
+```rust
+#[job]
+impl SyncContacts {
+    fn middleware(&self) -> impl IntoMiddleware {
+        skip_closed_accounts(self.account_id)
+    }
+
+    // ...
+}
+```
+
+Laravel Omega resolves the arguments before `next` for each attempt. The arguments after `next` come from the job's `middleware` method, in the order you declare them.
+
+<a name="middleware-are-types"></a>
+### Middleware are types
+
+`#[middleware]` turns the function into a type of the same name, and the parameters become the type's fields. `skip_closed_accounts(self.account_id)` creates a value of that type, and `wait_for_maintenance`, which has no parameters, is a value itself.
+
+A job middleware can also be a struct that implements the `Middleware` trait. The trait's `handle` method consumes the middleware, since each attempt gets its own:
+
+```rust
+use laravel::queue::{Attempt, Middleware, Next};
+
+pub struct SkipClosedAccounts {
+    pub account_id: i64,
+}
+
+impl Middleware for SkipClosedAccounts {
+    async fn handle(self, attempt: &Attempt, next: Next) -> laravel::Result<()> {
+        // ...
+        next.run().await
+    }
+}
+```
+
 <a name="running-the-worker"></a>
 ## Running the worker
 
@@ -807,7 +961,7 @@ async fn busy_processors_release_podcasts(app: Application) {
 }
 ```
 
-The job is serialized and decoded, then runs in a fresh context of the application, as a worker would run it, on the default connection. `attempt(n)` sets the number `attempt.number()` reports. The result has `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`, which checks the error's type, and `error()` returns the error itself. A test attempt doesn't run the job's `failed` hook or retry it.
+The job is serialized and decoded, then runs through its [middleware](#job-middleware) in a fresh context of the application, as a worker would run it, on the default connection. `attempt(n)` sets the number `attempt.number()` reports. The result has `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`, which checks the error's type, and `error()` returns the error itself. A test attempt doesn't run the job's `failed` hook or retry it.
 
 In tests, the default connection is usually `sync`, so jobs that aren't faked run as they're dispatched. [`for_testing`](testing.md#configuring-your-tests) sets `QUEUE_CONNECTION=sync` for you.
 
@@ -833,6 +987,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, job middleware, chains, batches, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs, built-in job middleware such as rate limiting and overlap prevention, chains, batches, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

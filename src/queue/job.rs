@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::str::FromStr;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::Attempt;
+use super::{Attempt, MiddlewareGroup};
 use crate::{Error, Result};
 
 /// A unit of work the queue keeps and runs later: a serializable struct with a handler.
@@ -31,6 +31,13 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
     #[must_use]
     fn options() -> JobOptions {
         JobOptions::new()
+    }
+
+    /// The middleware each attempt runs `handle` inside, the first outermost. Called before each
+    /// attempt, so the middleware can depend on the job's data.
+    #[must_use]
+    fn middleware(&self) -> MiddlewareGroup {
+        MiddlewareGroup::new()
     }
 
     /// Run the job.
@@ -201,7 +208,7 @@ mod sealed {
     impl Result for crate::Result<()> {}
 }
 
-type Run = for<'a> fn(Value, &'a Attempt) -> Result<BoxFuture<'a, Result<()>>>;
+type Run = fn(Value, Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>>;
 type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, Result<()>>>;
 
 /// A job type the queue can run from a payload, registered by [`#[job]`](macro@super::job).
@@ -229,10 +236,15 @@ impl __Registration {
 
 inventory::collect!(__Registration);
 
-fn run<J: Job>(data: Value, attempt: &Attempt) -> Result<BoxFuture<'_, Result<()>>> {
+fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
     let job = decode::<J>(data)?;
+    let middleware = job.middleware();
+    let handle = {
+        let attempt = Arc::clone(&attempt);
+        Box::pin(async move { job.handle(&attempt).await })
+    };
 
-    Ok(Box::pin(job.handle(attempt)))
+    Ok(Box::pin(middleware.run(attempt, handle)))
 }
 
 fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {
@@ -274,8 +286,8 @@ impl Registered {
         (self.0.options)()
     }
 
-    /// Decode the job and start its handler.
-    pub(crate) fn run<'a>(&self, data: Value, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {
+    /// Decode the job and start its handler, inside its middleware.
+    pub(crate) fn run(&self, data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
         (self.0.run)(data, attempt)
     }
 

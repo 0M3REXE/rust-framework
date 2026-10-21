@@ -1,5 +1,6 @@
 //! A queued job as it's stored, and running one from its payload.
 
+use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -97,8 +98,14 @@ impl Payload {
                 Ok(registered) => registered,
                 Err(error) => return Outcome::Failed { error, retry: false },
             };
-            let attempt = Attempt::new(self.id, registered.name(), place.connection, place.queue, place.number);
-            let result = match registered.run(self.data.clone(), &attempt) {
+            let attempt = Arc::new(Attempt::new(
+                self.id,
+                registered.name(),
+                place.connection,
+                place.queue,
+                place.number,
+            ));
+            let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
                 Ok(handle) => super::catch(handle).await,
                 Err(error) => return Outcome::Failed { error, retry: false },
             };

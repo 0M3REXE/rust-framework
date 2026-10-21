@@ -1,13 +1,15 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`,
 //! `#[laravel::event::listener]`, `laravel::event::Event`, `#[laravel::queue::job]`,
-//! `laravel::validation::Validate`, and `laravel::db::{query!, FromRow, Json, Enum}`.
+//! `#[laravel::queue::middleware]`, `laravel::validation::Validate`, and
+//! `laravel::db::{query!, FromRow, Json, Enum}`.
 
 mod command;
 mod database_enum;
 mod event;
 mod from_row;
 mod job;
+mod job_middleware;
 mod json;
 mod listener;
 mod middleware;
@@ -118,6 +120,20 @@ pub fn resource(input: TokenStream) -> TokenStream {
 pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
     let options = parse_macro_input!(args as job::Options);
     job::expand(options, parse_macro_input!(input as syn::ItemImpl))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Turn an async function into job middleware: a struct named after the function, with the
+/// arguments after `next` as its fields. Use through `laravel::queue::middleware`.
+#[proc_macro_attribute]
+pub fn job_middleware(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`middleware` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    job_middleware::expand(parse_macro_input!(input as syn::ItemFn))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
