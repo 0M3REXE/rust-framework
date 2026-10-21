@@ -50,8 +50,12 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
 pub struct JobOptions {
     /// The queue the job joins unless its dispatch names another.
     pub queue: Option<&'static str>,
-    /// How many times the job may fail before it fails for good, or `None` for the worker's default.
+    /// How many times the job may run, releases included, or `None` for the worker's default.
+    /// Ignored when `retry_for` is set.
     pub tries: Option<u32>,
+    /// How many of the job's runs may fail before it fails for good, or `None` for no limit
+    /// besides `tries`.
+    pub max_errors: Option<u32>,
     /// How long to wait before each retry, in order: the last repeats once the list runs out.
     pub backoff: Vec<Duration>,
     /// How long one attempt may run, or `None` for the worker's default.
@@ -74,10 +78,17 @@ impl JobOptions {
         self
     }
 
-    /// Fail for good after this many failed attempts; at least one.
+    /// Run at most this many times, releases included; at least one.
     #[must_use]
     pub fn tries(mut self, tries: u32) -> Self {
         self.tries = Some(tries.max(1));
+        self
+    }
+
+    /// Fail for good once this many runs have failed; at least one.
+    #[must_use]
+    pub fn max_errors(mut self, errors: u32) -> Self {
+        self.max_errors = Some(errors.max(1));
         self
     }
 
@@ -95,7 +106,7 @@ impl JobOptions {
         self
     }
 
-    /// Keep retrying for at most this long after dispatch.
+    /// Keep retrying for at most this long after dispatch, however many runs that takes.
     #[must_use]
     pub fn retry_for(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
         self.retry_for = Some(crate::clock::exact_duration(lifetime));

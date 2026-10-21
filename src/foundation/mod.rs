@@ -522,11 +522,9 @@ impl ApplicationBuilder {
     /// #     fn queue(&self) -> &str { "default" }
     /// #     fn payload(&self) -> &str { "{}" }
     /// #     fn attempts(&self) -> u32 { 1 }
-    /// #     fn failures(&self) -> u32 { 0 }
-    /// #     fn abandoned(&self) -> bool { false }
     /// #     async fn renew(&self) -> laravel::Result<bool> { Ok(true) }
     /// #     async fn delete(&self) -> laravel::Result<bool> { Ok(true) }
-    /// #     async fn release(&self, _: Duration, _: u32) -> laravel::Result<bool> { Ok(true) }
+    /// #     async fn release(&self, _: Duration) -> laravel::Result<bool> { Ok(true) }
     /// # }
     /// # impl laravel::queue::Driver for Beanstalkd {
     /// #     type Job = Reserved;

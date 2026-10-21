@@ -16,15 +16,14 @@ use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTi
 use crate::context::Context;
 use crate::{Error, Result};
 
-/// How many times a job may fail when it doesn't set `tries`.
+/// How many times a job may run when it doesn't set `tries`.
 const DEFAULT_TRIES: u32 = 1;
 
 /// How long one attempt may run when the job doesn't set `timeout`.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How many times a job without `retry_for` may run before a release fails it, so a job that
-/// releases itself forever stops.
-const RUN_LIMIT: u32 = 100;
+/// How long the cache keeps a job's error count and its running marker.
+const ERRORS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// One finished attempt, as the worker reports it.
 #[derive(Debug)]
@@ -84,35 +83,28 @@ impl Worker {
             queue: job.queue(),
             number: job.attempts(),
         };
-        let tries = options.tries.unwrap_or(DEFAULT_TRIES);
         let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
 
-        let outcome = if job.abandoned() && job.failures() >= tries {
-            Outcome::Failed {
-                error: abandoned(),
-                retry: false,
-            }
-        } else {
-            if job.abandoned() {
-                payload
-                    .in_context(place, async {
-                        tracing::warn!(
-                            "The worker running this job stopped before it finished, which counts as a failure"
-                        );
+        let outcome = match exhausted(&job, &payload, &options, errors.as_ref()).await {
+            Some(error) => Outcome::Failed { error, retry: false },
+            None => {
+                let outcome = self
+                    .with_heartbeat(&job, async {
+                        match tokio::time::timeout(timeout, payload.run(place)).await {
+                            Ok(outcome) => outcome,
+                            Err(_) => Outcome::Failed {
+                                error: JobTimedOut::new(timeout).into(),
+                                retry: true,
+                            },
+                        }
                     })
                     .await;
-            }
-
-            self.with_heartbeat(&job, async {
-                match tokio::time::timeout(timeout, payload.run(place)).await {
-                    Ok(outcome) => outcome,
-                    Err(_) => Outcome::Failed {
-                        error: JobTimedOut::new(timeout).into(),
-                        retry: true,
-                    },
+                if let Some(errors) = &errors {
+                    errors.finished().await;
                 }
-            })
-            .await
+                outcome
+            }
         };
         let outcome = self.settle(&job, &payload, place, &options, timeout, outcome).await?;
         let duration = started.elapsed();
@@ -155,55 +147,45 @@ impl Worker {
         timeout: Duration,
         outcome: Outcome,
     ) -> Result<JobOutcome> {
-        let expired = options.retry_for.is_some_and(|window| {
-            let window = i64::try_from(window.as_secs()).unwrap_or(i64::MAX);
-            payload.dispatched_at.saturating_add(window) <= unix_now()
-        });
-
-        match outcome {
+        let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
+        let outcome = match outcome {
             Outcome::Succeeded => {
                 self.finish(job.delete().await?);
-                Ok(JobOutcome::Succeeded)
+                JobOutcome::Succeeded
             }
             Outcome::Deleted => {
                 self.finish(job.delete().await?);
-                Ok(JobOutcome::Deleted)
-            }
-            Outcome::Released(_) if expired => {
-                let error = Error::msg(
-                    500,
-                    format!(
-                        "[{}] was still releasing itself after its [retry_for] passed",
-                        payload.job
-                    ),
-                );
-                self.fail(job, payload, place, timeout, error).await
-            }
-            Outcome::Released(_) if options.retry_for.is_none() && job.attempts() >= RUN_LIMIT => {
-                let error = Error::msg(
-                    500,
-                    format!(
-                        "[{}] has run {RUN_LIMIT} times without finishing: give it a [retry_for] to keep releasing it",
-                        payload.job
-                    ),
-                );
-                self.fail(job, payload, place, timeout, error).await
+                JobOutcome::Deleted
             }
             Outcome::Released(delay) => {
-                self.finish(job.release(delay, job.failures()).await?);
-                Ok(JobOutcome::Released)
+                self.finish(job.release(delay).await?);
+                return Ok(JobOutcome::Released);
             }
             Outcome::Failed { error, retry } => {
-                let failures = job.failures().saturating_add(1);
-                if !retry || failures >= options.tries.unwrap_or(DEFAULT_TRIES) || expired {
-                    return self.fail(job, payload, place, timeout, error).await;
+                let out_of_tries = match options.retry_for {
+                    Some(_) => expired(payload, options),
+                    None => job.attempts() >= options.tries.unwrap_or(DEFAULT_TRIES),
+                };
+                let done = !retry
+                    || out_of_tries
+                    || match &errors {
+                        Some(errors) => errors.exceeded().await,
+                        None => false,
+                    };
+                if done {
+                    self.fail(job, payload, place, timeout, error).await?
+                } else {
+                    payload.report(place, error).await;
+                    self.finish(job.release(backoff(&options.backoff, job.attempts())).await?);
+                    return Ok(JobOutcome::Retrying);
                 }
-
-                payload.report(place, error).await;
-                self.finish(job.release(backoff(&options.backoff, failures), failures).await?);
-                Ok(JobOutcome::Retrying)
             }
+        };
+        if let Some(errors) = &errors {
+            errors.forget().await;
         }
+
+        Ok(outcome)
     }
 
     /// Fail a job for good: remove it, keep it with the failed jobs unless its driver kept it, run
@@ -342,18 +324,134 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// The error for a job that kept stopping its worker until it ran out of tries.
-fn abandoned() -> Error {
-    Error::msg(
-        500,
-        "The job's worker stopped while running it, and it has no tries left",
-    )
+/// Why a job may not run again before it starts: its `retry_for` has passed, it has run as
+/// many times as its `tries` allow, or its previous run stopped its worker and that was its
+/// last allowed error.
+async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, errors: Option<&Errors>) -> Option<Error> {
+    let tries = options.tries.unwrap_or(DEFAULT_TRIES);
+    if expired(payload, options) {
+        return Some(Error::msg(
+            500,
+            format!("[{}] has run past its [retry_for]", payload.job),
+        ));
+    }
+    if options.retry_for.is_none() && job.attempts() > tries {
+        return Some(Error::msg(
+            500,
+            format!(
+                "[{}] has been attempted more than its {tries} [tries] allow",
+                payload.job
+            ),
+        ));
+    }
+
+    let errors = errors?;
+    if errors.started().await {
+        return None;
+    }
+    tracing::warn!(
+        target: "laravel::queue",
+        job = %payload.job,
+        "The worker running this job stopped before it finished, which counts as an error"
+    );
+    errors.exceeded().await.then(|| {
+        Error::msg(
+            500,
+            format!(
+                "[{}] stopped its worker, and that was the last of its {} [max_errors]",
+                payload.job, errors.max
+            ),
+        )
+    })
 }
 
-/// The wait before a retry, after `failures` failed attempts: the delays in order, the last
-/// one repeating, and none when there are none.
-fn backoff(delays: &[Duration], failures: u32) -> Duration {
-    let index = usize::try_from(failures.saturating_sub(1)).unwrap_or(usize::MAX);
+/// Whether a job's `retry_for` has passed since it was dispatched.
+fn expired(payload: &Payload, options: &JobOptions) -> bool {
+    options.retry_for.is_some_and(|window| {
+        let window = i64::try_from(window.as_secs()).unwrap_or(i64::MAX);
+        payload.dispatched_at.saturating_add(window) <= unix_now()
+    })
+}
+
+/// A job's errors toward its `max_errors`, counted in the default cache store across its runs,
+/// and a marker its running attempt holds, so a run that stops its worker counts too.
+///
+/// A count the cache can't keep is reported and skipped, so the job gets more runs, not fewer.
+struct Errors {
+    max: u32,
+    count: String,
+    running: String,
+}
+
+impl Errors {
+    fn new(id: JobId, max: u32) -> Self {
+        Self {
+            max,
+            count: format!("laravel:job-errors:{id}"),
+            running: format!("laravel:job-running:{id}"),
+        }
+    }
+
+    /// Mark the job as running, and say whether its previous run finished.
+    async fn started(&self) -> bool {
+        let added = async {
+            crate::cache::manager()
+                .default_store()?
+                .add(&self.running, true, ERRORS_TTL)
+                .await
+        };
+
+        added.await.unwrap_or_else(|error| {
+            cache_failed(&error);
+            true
+        })
+    }
+
+    /// The run finished, whatever its outcome.
+    async fn finished(&self) {
+        let forgotten = async { crate::cache::manager().default_store()?.forget(&self.running).await };
+        if let Err(error) = forgotten.await {
+            cache_failed(&error);
+        }
+    }
+
+    /// Count an error, and say whether it was the last the job may have.
+    async fn exceeded(&self) -> bool {
+        let counted = async {
+            crate::cache::manager()
+                .default_store()?
+                .increment_or_add(&self.count, 1, ERRORS_TTL)
+                .await
+        };
+
+        match counted.await {
+            Ok(count) => count >= i64::from(self.max),
+            Err(error) => {
+                cache_failed(&error);
+                false
+            }
+        }
+    }
+
+    /// The job is done with, so its count and marker start over if it's retried.
+    async fn forget(&self) {
+        for key in [&self.count, &self.running] {
+            let forgotten = async { crate::cache::manager().default_store()?.forget(key).await };
+            if let Err(error) = forgotten.await {
+                cache_failed(&error);
+            }
+        }
+    }
+}
+
+fn cache_failed(error: &Error) {
+    tracing::warn!(target: "laravel::queue", %error, "A job's errors couldn't be counted in the cache");
+}
+
+/// The wait before a retry after the run numbered `attempt` failed: the delays in order, the
+/// last one repeating, and none when there are none.
+fn backoff(delays: &[Duration], attempt: u32) -> Duration {
+    let index = usize::try_from(attempt.saturating_sub(1)).unwrap_or(usize::MAX);
 
     delays
         .get(index)

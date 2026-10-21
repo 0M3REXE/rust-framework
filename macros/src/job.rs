@@ -20,7 +20,7 @@ impl Parse for Options {
             let Meta::NameValue(option) = option else {
                 return Err(syn::Error::new_spanned(
                     option,
-                    "expected an option such as `tries = 3`: `name`, `queue`, `tries`, `backoff`, `timeout` or `retry_for`",
+                    "expected an option such as `tries = 3`: `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout` or `retry_for`",
                 ));
             };
             let key = option.path.get_ident().map(ToString::to_string).unwrap_or_default();
@@ -35,18 +35,12 @@ impl Parse for Options {
                     options.setters.push(quote!(.queue(#queue)));
                 }
                 "tries" => {
-                    let tries = match value {
-                        Expr::Lit(ExprLit {
-                            lit: Lit::Int(tries), ..
-                        }) if tries.base10_parse::<u32>()? > 0 => tries,
-                        _ => {
-                            return Err(syn::Error::new_spanned(
-                                value,
-                                "`tries` is a whole number of at least 1, such as `tries = 3`",
-                            ));
-                        }
-                    };
+                    let tries = count(value, "tries = 3")?;
                     options.setters.push(quote!(.tries(#tries)));
+                }
+                "max_errors" => {
+                    let errors = count(value, "max_errors = 3")?;
+                    options.setters.push(quote!(.max_errors(#errors)));
                 }
                 "backoff" => {
                     let delays = match value {
@@ -62,7 +56,7 @@ impl Parse for Options {
                 _ => {
                     return Err(syn::Error::new_spanned(
                         &option.path,
-                        "unknown job option: expected `name`, `queue`, `tries`, `backoff`, `timeout` or `retry_for`",
+                        "unknown job option: expected `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout` or `retry_for`",
                     ));
                 }
             }
@@ -70,6 +64,22 @@ impl Parse for Options {
         }
 
         Ok(options)
+    }
+}
+
+/// A count option's value, a whole number of at least 1, such as `tries = 3` in `example`.
+fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
+    match value {
+        Expr::Lit(ExprLit {
+            lit: Lit::Int(count), ..
+        }) if count.base10_parse::<u32>()? > 0 => Ok(count),
+        _ => {
+            let option = example.split(' ').next().unwrap_or_default();
+            Err(syn::Error::new_spanned(
+                value,
+                format!("`{option}` is a whole number of at least 1, such as `{example}`"),
+            ))
+        }
     }
 }
 
@@ -345,6 +355,11 @@ mod tests {
             ),
             ("tries = 0", "impl Example { async fn handle(self) {} }", "at least 1"),
             (
+                "max_errors = 0",
+                "impl Example { async fn handle(self) {} }",
+                "`max_errors` is a whole number of at least 1",
+            ),
+            (
                 "tries = \"3\"",
                 "impl Example { async fn handle(self) {} }",
                 "at least 1",
@@ -383,7 +398,7 @@ mod tests {
     #[test]
     fn options_become_setters_and_names_default_to_the_type_path() {
         let options: Options = syn::parse_str(
-            "queue = \"podcasts\", tries = 3, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes()",
+            "queue = \"podcasts\", tries = 3, max_errors = 2, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes()",
         )
         .unwrap();
         let expanded = expand(
@@ -395,6 +410,7 @@ mod tests {
         for expected in [
             ". queue (\"podcasts\")",
             ". tries (3)",
+            ". max_errors (2)",
             ". backoff ([1 . seconds () , 5 . seconds ()])",
             ". timeout (2 . minutes ())",
             "stringify ! (Example)",

@@ -47,8 +47,8 @@ impl Driver for Jobs {
 
         Table::new(self.connection()?, &self.table)
             .query(
-                "INSERT INTO {table} ({queue}, {payload}, {attempts}, {failures}, {reserved_at}, {available_at}, {created_at}) \
-                 VALUES (?, ?, 0, 0, NULL, ?, ?)",
+                "INSERT INTO {table} ({queue}, {payload}, {attempts}, {reserved_at}, {available_at}, {created_at}) \
+                 VALUES (?, ?, 0, NULL, ?, ?)",
             )
             .bind(queue)
             .bind(payload)
@@ -107,7 +107,6 @@ impl Table {
                 ("queue", "queue"),
                 ("payload", "payload"),
                 ("attempts", "attempts"),
-                ("failures", "failures"),
                 ("reserved_at", "reserved_at"),
                 ("available_at", "available_at"),
                 ("created_at", "created_at"),
@@ -124,7 +123,7 @@ impl Table {
             let now = unix_now();
             let candidates = self
                 .query(
-                    "SELECT {id}, {attempts}, {failures} FROM {table} \
+                    "SELECT {id}, {attempts} FROM {table} \
                      WHERE {queue} = ? AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?) \
                      ORDER BY {id} LIMIT ?",
                 )
@@ -140,8 +139,8 @@ impl Table {
             }
 
             for candidate in &candidates {
-                let (id, attempts, failures) = (int(candidate, 0)?, int(candidate, 1)?, int(candidate, 2)?);
-                if let Some(reserved) = self.claim(id, attempts, failures, now).await? {
+                let (id, attempts) = (int(candidate, 0)?, int(candidate, 1)?);
+                if let Some(reserved) = self.claim(id, attempts, now).await? {
                     return Ok(Some(reserved));
                 }
             }
@@ -149,13 +148,10 @@ impl Table {
     }
 
     /// Claim one candidate, unless another worker got to it first.
-    async fn claim(&self, id: i64, attempts: i64, failures: i64, now: i64) -> Result<Option<Reserved>> {
-        // MySQL assigns columns left to right, so failures reads the previous reservation first...
+    async fn claim(&self, id: i64, attempts: i64, now: i64) -> Result<Option<Reserved>> {
         let claimed = self
             .query(
-                "UPDATE {table} SET \
-                 {failures} = {failures} + CASE WHEN {reserved_at} IS NULL THEN 0 ELSE 1 END, \
-                 {attempts} = {attempts} + 1, {reserved_at} = ? \
+                "UPDATE {table} SET {attempts} = {attempts} + 1, {reserved_at} = ? \
                  WHERE {id} = ? AND {attempts} = ? \
                  AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?)",
             )
@@ -171,7 +167,7 @@ impl Table {
         }
 
         let row = self
-            .query("SELECT {queue}, {payload}, {failures} FROM {table} WHERE {id} = ? AND {attempts} = ?")
+            .query("SELECT {queue}, {payload} FROM {table} WHERE {id} = ? AND {attempts} = ?")
             .bind(id)
             .bind(attempts + 1)
             .use_write_connection()
@@ -180,7 +176,6 @@ impl Table {
         let Some(row) = row else {
             return Ok(None);
         };
-        let claimed_failures = int(&row, 2)?;
 
         Ok(Some(Reserved {
             table: self.clone(),
@@ -188,8 +183,6 @@ impl Table {
             queue: row.try_get(0_usize)?,
             payload: row.try_get(1_usize)?,
             attempts: count(attempts + 1),
-            failures: count(claimed_failures),
-            abandoned: claimed_failures > failures,
         }))
     }
 }
@@ -204,8 +197,6 @@ pub(crate) struct Reserved {
     queue: String,
     payload: String,
     attempts: u32,
-    failures: u32,
-    abandoned: bool,
 }
 
 impl ReservedJob for Reserved {
@@ -219,14 +210,6 @@ impl ReservedJob for Reserved {
 
     fn attempts(&self) -> u32 {
         self.attempts
-    }
-
-    fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    fn abandoned(&self) -> bool {
-        self.abandoned
     }
 
     async fn renew(&self) -> Result<bool> {
@@ -255,15 +238,14 @@ impl ReservedJob for Reserved {
     }
 
     /// Update the row in place, so the job keeps its place in the table.
-    async fn release(&self, delay: Duration, failures: u32) -> Result<bool> {
+    async fn release(&self, delay: Duration) -> Result<bool> {
         let released = self
             .table
             .query(
-                "UPDATE {table} SET {reserved_at} = NULL, {available_at} = ?, {failures} = ? \
+                "UPDATE {table} SET {reserved_at} = NULL, {available_at} = ? \
                  WHERE {id} = ? AND {attempts} = ?",
             )
             .bind(unix_now().saturating_add(seconds(delay)))
-            .bind(i64::from(failures))
             .bind(self.id)
             .bind(i64::from(self.attempts))
             .update()

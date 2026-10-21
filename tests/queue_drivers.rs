@@ -44,7 +44,7 @@ impl Flaky {
 #[derive(Serialize, Deserialize)]
 struct Later;
 
-#[job(name = "drivers.later")]
+#[job(name = "drivers.later", tries = 2)]
 impl Later {
     async fn handle(self, records: Inject<Records>, attempt: &Attempt) {
         records.push(format!(
@@ -91,7 +91,7 @@ async fn records(app: &Application) -> Vec<String> {
 /// Jobs in memory, shared by every connection using the driver.
 #[derive(Default)]
 struct Memory {
-    jobs: Mutex<VecDeque<(String, String, u32, u32)>>,
+    jobs: Mutex<VecDeque<(String, String, u32)>>,
 }
 
 struct MemoryDriver(Arc<Memory>);
@@ -101,14 +101,13 @@ struct MemoryJob {
     queue: String,
     payload: String,
     attempts: u32,
-    failures: u32,
 }
 
 impl Driver for MemoryDriver {
     type Job = MemoryJob;
 
     async fn push(&self, queue: &str, payload: String, _delay: Duration) -> laravel::Result<()> {
-        self.0.jobs.lock().unwrap().push_back((queue.into(), payload, 0, 0));
+        self.0.jobs.lock().unwrap().push_back((queue.into(), payload, 0));
         Ok(())
     }
 
@@ -116,13 +115,12 @@ impl Driver for MemoryDriver {
         let mut jobs = self.0.jobs.lock().unwrap();
         for queue in queues {
             if let Some(index) = jobs.iter().position(|(name, ..)| name == queue) {
-                let (queue, payload, attempts, failures) = jobs.remove(index).unwrap();
+                let (queue, payload, attempts) = jobs.remove(index).unwrap();
                 return Ok(Some(MemoryJob {
                     memory: Arc::clone(&self.0),
                     queue,
                     payload,
                     attempts: attempts + 1,
-                    failures,
                 }));
             }
         }
@@ -151,14 +149,6 @@ impl ReservedJob for MemoryJob {
         self.attempts
     }
 
-    fn failures(&self) -> u32 {
-        self.failures
-    }
-
-    fn abandoned(&self) -> bool {
-        false
-    }
-
     async fn renew(&self) -> laravel::Result<bool> {
         Ok(true)
     }
@@ -167,12 +157,12 @@ impl ReservedJob for MemoryJob {
         Ok(true)
     }
 
-    async fn release(&self, _delay: Duration, failures: u32) -> laravel::Result<bool> {
+    async fn release(&self, _delay: Duration) -> laravel::Result<bool> {
         self.memory
             .jobs
             .lock()
             .unwrap()
-            .push_back((self.queue.clone(), self.payload.clone(), self.attempts, failures));
+            .push_back((self.queue.clone(), self.payload.clone(), self.attempts));
         Ok(true)
     }
 }
@@ -387,7 +377,7 @@ mod sqs {
 
     #[tokio::test]
     #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
-    async fn sqs_queues_carry_runs_and_failures_across_releases() {
+    async fn sqs_queues_count_every_run_and_release_jobs_in_place() {
         let client = client().await;
         let (name, url) = create_queue(&client, "jobs").await;
         let directory = crate::support::TempDir::new("queue-sqs");
@@ -405,6 +395,14 @@ mod sqs {
         result.assert_successful();
         assert_eq!(result.output().matches("RELEASED").count(), 1, "{}", result.output());
         assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+        assert_eq!(
+            (
+                count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesNotVisible).await,
+                count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesDelayed).await,
+            ),
+            (3, 0),
+            "released messages are hidden in place, not sent again"
+        );
 
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let result = work(&app, "").await;
@@ -443,7 +441,7 @@ mod sqs {
 
     #[tokio::test]
     #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
-    async fn a_lapsed_sqs_reservation_counts_as_a_failure() {
+    async fn a_lapsed_sqs_reservation_counts_as_an_attempt() {
         let client = client().await;
         let (name, url) = create_queue(&client, "lapsed").await;
         let directory = crate::support::TempDir::new("queue-sqs-lapsed");
@@ -487,13 +485,13 @@ mod sqs {
             records(&app).await,
             [
                 "flaky 3 ran as attempt 2",
-                "failed hook for flaky 4: The job's worker stopped while running it, and it has no tries left",
+                "failed hook for flaky 4: [drivers.flaky] has been attempted more than its 2 [tries] allow",
             ],
             "flaky 4 didn't run"
         );
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 1);
-        assert!(failures[0].1.contains("worker stopped"), "{}", failures[0].1);
+        assert!(failures[0].1.contains("attempted more than"), "{}", failures[0].1);
     }
 
     #[tokio::test]
@@ -567,7 +565,8 @@ mod sqs {
                 .deduplication_id("order-13")
                 .await?;
             Flaky { id: 14, failures: 0 }.dispatch().delay(2.seconds()).await?;
-            Flaky { id: 15, failures: 1 }.dispatch().on_group("user-2").await
+            Flaky { id: 15, failures: 1 }.dispatch().on_group("user-2").await?;
+            Flaky { id: 16, failures: 0 }.dispatch().on_group("user-2").await
         })
         .await
         .unwrap();
@@ -599,14 +598,30 @@ mod sqs {
         );
         assert!(!ran.iter().any(|run| run.starts_with("flaky 14")), "{ran:?}");
         assert!(ran.contains(&"flaky 15 ran as attempt 1".to_owned()), "{ran:?}");
+        assert!(
+            !ran.iter().any(|run| run.starts_with("flaky 16")),
+            "the job behind a retried one waits for it: {ran:?}"
+        );
 
         // A delayed job and a backoff wait their time, and the receives before they were due
-        // don't count as failures...
+        // aren't attempts...
         tokio::time::sleep(Duration::from_millis(2500)).await;
         work(&app, "").await.assert_successful();
         let ran = records(&app).await;
         assert!(ran.contains(&"flaky 14 ran as attempt 1".to_owned()), "{ran:?}");
-        assert!(ran.contains(&"flaky 15 ran as attempt 2".to_owned()), "{ran:?}");
+        let user_2: Vec<_> = ran
+            .iter()
+            .filter(|run| run.starts_with("flaky 15 ") || run.starts_with("flaky 16 "))
+            .collect();
+        assert_eq!(
+            user_2,
+            [
+                "flaky 15 ran as attempt 1",
+                "flaky 15 ran as attempt 2",
+                "flaky 16 ran as attempt 1",
+            ],
+            "a retried job keeps its place in its group"
+        );
         assert!(failed(&app).await.is_empty());
         assert_eq!(
             count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesNotVisible).await,
@@ -717,13 +732,26 @@ mod sqs {
                 post(
                     |State((client, url, results)): State<(Client, String, Results)>,
                      Json(result): Json<serde_json::Value>| async move {
-                        client
-                            .delete_message()
-                            .queue_url(&url)
-                            .receipt_handle(result["receiptHandle"].as_str().unwrap())
-                            .send()
-                            .await
-                            .unwrap();
+                        let receipt = result["receiptHandle"].as_str().unwrap();
+                        if result["status"] == "released" {
+                            let delay = result["delay"].as_i64().unwrap();
+                            client
+                                .change_message_visibility()
+                                .queue_url(&url)
+                                .receipt_handle(receipt)
+                                .visibility_timeout(i32::try_from(delay).unwrap())
+                                .send()
+                                .await
+                                .unwrap();
+                        } else {
+                            client
+                                .delete_message()
+                                .queue_url(&url)
+                                .receipt_handle(receipt)
+                                .send()
+                                .await
+                                .unwrap();
+                        }
                         results.lock().unwrap().push(result);
                         Response::new(axum::body::Body::empty())
                     },
@@ -827,10 +855,19 @@ mod sqs {
             ]
         );
         let results = results.lock().unwrap().clone();
-        assert_eq!(results.len(), 4, "{results:?}");
-        assert!(
-            results.iter().all(|result| result["status"] == "processed"),
-            "{results:?}"
+        let statuses: Vec<_> = results
+            .iter()
+            .map(|result| (result["status"].as_str(), result["delay"].as_i64()))
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                (Some("released"), Some(1)),
+                (Some("released"), Some(1)),
+                (Some("processed"), None),
+                (Some("processed"), None),
+            ],
+            "the agent hides released jobs in place: {results:?}"
         );
         assert_eq!(
             count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,

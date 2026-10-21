@@ -54,8 +54,6 @@ pub const LEASE: Duration = Duration::from_secs(60);
 ///     fn queue(&self) -> &str { "default" }
 ///     fn payload(&self) -> &str { "{}" }
 ///     fn attempts(&self) -> u32 { 1 }
-///     fn failures(&self) -> u32 { 0 }
-///     fn abandoned(&self) -> bool { false }
 ///
 ///     async fn renew(&self) -> laravel::Result<bool> {
 ///         // touch id...
@@ -67,8 +65,8 @@ pub const LEASE: Duration = Duration::from_secs(60);
 ///         # Ok(true)
 ///     }
 ///
-///     async fn release(&self, delay: Duration, failures: u32) -> laravel::Result<bool> {
-///         // put a copy carrying failures, then delete id...
+///     async fn release(&self, delay: Duration) -> laravel::Result<bool> {
+///         // release id with the delay...
 ///         # Ok(true)
 ///     }
 /// }
@@ -78,7 +76,7 @@ pub const LEASE: Duration = Duration::from_secs(60);
 /// decides what happens to a job, and asks the reserved job to carry it out. A reservation lasts
 /// [`LEASE`], and the worker [renews](ReservedJob::renew) it every [`HEARTBEAT`] while the job
 /// runs. A reservation that lapses makes the job available again, and the next reservation
-/// counts the interrupted run as a failure.
+/// is another attempt.
 pub trait Driver: Send + Sync + 'static {
     /// A job this driver reserved for a worker.
     type Job: ReservedJob;
@@ -116,17 +114,9 @@ pub trait ReservedJob: Send + Sync + 'static {
     /// The payload, as it was pushed.
     fn payload(&self) -> &str;
 
-    /// How many times the job has been reserved, this time included. Releases and retries
-    /// count, so it's the run's number, starting at 1.
+    /// How many times the job has been reserved, this time included, so it's the run's number,
+    /// starting at 1. Releases, retries and reservations that lapsed all count.
     fn attempts(&self) -> u32;
-
-    /// How many of the job's earlier runs failed: the `failures` its last
-    /// [release](Self::release) carried, plus one when [`abandoned`](Self::abandoned).
-    fn failures(&self) -> u32;
-
-    /// Whether the previous reservation lapsed before its worker settled the job, as when the
-    /// worker crashed.
-    fn abandoned(&self) -> bool;
 
     /// Extend the reservation to [`LEASE`] from now, and say whether the job is still this worker's.
     ///
@@ -142,13 +132,13 @@ pub trait ReservedJob: Send + Sync + 'static {
     /// Fails when the backend can't be reached.
     fn delete(&self) -> impl Future<Output = Result<bool>> + Send;
 
-    /// Put the job back on its queue, available after `delay`, with `failures` for its next
-    /// reservation to report. Say whether it was still this worker's.
+    /// Put the job back on its queue, available after `delay`, keeping its attempts and its
+    /// place, and say whether it was still this worker's.
     ///
     /// # Errors
     ///
     /// Fails when the backend can't be reached.
-    fn release(&self, delay: Duration, failures: u32) -> impl Future<Output = Result<bool>> + Send;
+    fn release(&self, delay: Duration) -> impl Future<Output = Result<bool>> + Send;
 
     /// Remove a job that failed for good with `error`, and say what became of it.
     ///
@@ -211,11 +201,9 @@ pub(crate) trait ErasedJob: Send + Sync {
     fn queue(&self) -> &str;
     fn payload(&self) -> &str;
     fn attempts(&self) -> u32;
-    fn failures(&self) -> u32;
-    fn abandoned(&self) -> bool;
     fn renew(&self) -> BoxFuture<'_, Result<bool>>;
     fn delete(&self) -> BoxFuture<'_, Result<bool>>;
-    fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>>;
+    fn release(&self, delay: Duration) -> BoxFuture<'_, Result<bool>>;
     fn fail<'a>(&'a self, error: &'a Error) -> BoxFuture<'a, Result<Failed>>;
 }
 
@@ -232,14 +220,6 @@ impl<J: ReservedJob> ErasedJob for J {
         ReservedJob::attempts(self)
     }
 
-    fn failures(&self) -> u32 {
-        ReservedJob::failures(self)
-    }
-
-    fn abandoned(&self) -> bool {
-        ReservedJob::abandoned(self)
-    }
-
     fn renew(&self) -> BoxFuture<'_, Result<bool>> {
         Box::pin(ReservedJob::renew(self))
     }
@@ -248,8 +228,8 @@ impl<J: ReservedJob> ErasedJob for J {
         Box::pin(ReservedJob::delete(self))
     }
 
-    fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>> {
-        Box::pin(ReservedJob::release(self, delay, failures))
+    fn release(&self, delay: Duration) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(ReservedJob::release(self, delay))
     }
 
     fn fail<'a>(&'a self, error: &'a Error) -> BoxFuture<'a, Result<Failed>> {
@@ -281,11 +261,9 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 /// #     fn queue(&self) -> &str { "default" }
 /// #     fn payload(&self) -> &str { "{}" }
 /// #     fn attempts(&self) -> u32 { 1 }
-/// #     fn failures(&self) -> u32 { 0 }
-/// #     fn abandoned(&self) -> bool { false }
 /// #     async fn renew(&self) -> laravel::Result<bool> { Ok(true) }
 /// #     async fn delete(&self) -> laravel::Result<bool> { Ok(true) }
-/// #     async fn release(&self, _: Duration, _: u32) -> laravel::Result<bool> { Ok(true) }
+/// #     async fn release(&self, _: Duration) -> laravel::Result<bool> { Ok(true) }
 /// # }
 /// # impl laravel::queue::Driver for BeanstalkdDriver {
 /// #     type Job = BeanstalkdJob;

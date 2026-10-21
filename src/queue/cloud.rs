@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
-use super::sqs::{Opened, Receives, Reserved, Sqs, SqsDriver, SqsJob, hidden_for, is_fifo};
+use super::sqs::{Opened, Receives, Reserved, Sqs, SqsDriver, SqsJob, hidden_for, is_fifo, released_for};
 use super::{Driver, Failed, ReservedJob};
 use crate::config::queue::CloudQueue;
 use crate::{Error, Result};
@@ -115,7 +115,6 @@ impl CloudDriver {
                         sqs: Arc::clone(sqs),
                         message_id: message.id,
                         receipt: message.receipt,
-                        url: message.url,
                         queue: queue.to_owned(),
                         reserved,
                     }));
@@ -201,14 +200,6 @@ impl ReservedJob for CloudJob {
         self.reserved().attempts
     }
 
-    fn failures(&self) -> u32 {
-        self.reserved().failures
-    }
-
-    fn abandoned(&self) -> bool {
-        self.reserved().abandoned
-    }
-
     /// The agent keeps the reservations of the jobs it hands out.
     async fn renew(&self) -> Result<bool> {
         match &self.source {
@@ -224,14 +215,19 @@ impl ReservedJob for CloudJob {
         Ok(deleted)
     }
 
-    async fn release(&self, delay: Duration, failures: u32) -> Result<bool> {
+    /// The agent hides a job it handed out for the delay, as the `sqs` driver does.
+    async fn release(&self, delay: Duration) -> Result<bool> {
         let released = match &self.source {
-            Source::Sqs(job) => job.release(delay, failures).await?,
+            Source::Sqs(job) => job.release(delay).await?,
             Source::Agent(job) => {
-                job.sqs
-                    .send(&job.url, job.reserved.released(failures), delay, None)
+                job.agent
+                    .report(
+                        &job.message_id,
+                        job.receipt.as_deref(),
+                        "released",
+                        Some(released_for(delay)),
+                    )
                     .await?;
-                job.agent.processed(job).await?;
                 true
             }
         };
@@ -277,7 +273,6 @@ pub(crate) struct AgentJob {
     sqs: Arc<Sqs>,
     message_id: String,
     receipt: Option<String>,
-    url: String,
     queue: String,
     reserved: Reserved,
 }

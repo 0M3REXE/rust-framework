@@ -64,6 +64,23 @@ impl PollForAnHour {
     }
 }
 
+/// Releases itself on its first run, then fails, with more tries than errors.
+#[derive(Serialize, Deserialize)]
+struct Unsteady(u32);
+
+#[job(tries = 10, max_errors = 2)]
+impl Unsteady {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
+        records.push(format!("unsteady {} ran as attempt {}", self.0, attempt.number()));
+        if attempt.number() == 1 {
+            attempt.release(30.seconds());
+            return Ok(());
+        }
+
+        Err(laravel::Error::msg(500, format!("unsteady {} broke", self.0)))
+    }
+}
+
 /// Records its name, on the queue its dispatch chooses.
 #[derive(Serialize, Deserialize)]
 struct Note(String);
@@ -225,7 +242,6 @@ async fn statement(app: &Application, sql: &str) {
 struct Row {
     queue: String,
     attempts: i64,
-    failures: i64,
     reserved_at: Option<i64>,
     available_at: i64,
 }
@@ -233,7 +249,7 @@ struct Row {
 async fn rows(app: &Application) -> Vec<Row> {
     app.scope(async {
         db::connection()?
-            .query("SELECT queue, attempts, failures, reserved_at, available_at FROM jobs ORDER BY id")
+            .query("SELECT queue, attempts, reserved_at, available_at FROM jobs ORDER BY id")
             .select_as()
             .await
     })
@@ -268,18 +284,18 @@ async fn seen(app: &Application) -> Vec<String> {
     app.resolve::<Seen>().await.0.all()
 }
 
-fn row(queue: &str, attempts: i64, failures: i64, available_in: i64) -> Row {
+fn row(queue: &str, attempts: i64, available_in: i64) -> Row {
     Row {
         queue: queue.into(),
         attempts,
-        failures,
         reserved_at: None,
         available_at: NOW + available_in,
     }
 }
 
 /// The behavior every database the worker supports shares: retrying after the backoff, failing
-/// for good once tries run out, recovering an abandoned job, and retrying a failed job.
+/// for good once tries run out, retrying a failed job, and recovering an abandoned job, whose
+/// interrupted run counts as an attempt.
 async fn worker_contract(app: &Application) {
     let flaky = "integration::queue_worker::Flaky";
     let first = dispatch(app, Flaky { id: 1, failures: 2 }).await;
@@ -290,7 +306,7 @@ async fn worker_contract(app: &Application) {
     assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
     assert_eq!(
         rows(app).await,
-        [row("default", 1, 1, 10), row("default", 1, 1, 10)],
+        [row("default", 1, 10), row("default", 1, 10)],
         "a failure waits out the first backoff"
     );
 
@@ -298,7 +314,7 @@ async fn worker_contract(app: &Application) {
     work(app, "").await.assert_successful();
     assert_eq!(
         rows(app).await,
-        [row("default", 2, 2, 10 + 60), row("default", 2, 2, 10 + 60)],
+        [row("default", 2, 10 + 60), row("default", 2, 10 + 60)],
         "the second failure waits out the second backoff"
     );
 
@@ -354,10 +370,10 @@ async fn worker_contract(app: &Application) {
         .assert_successful()
         .assert_error_output_contains("back onto the [default] queue");
     assert!(failed(app).await.is_empty());
-    assert_eq!(rows(app).await, [row("default", 0, 0, 70)], "a retried job starts over");
+    assert_eq!(rows(app).await, [row("default", 0, 70)], "a retried job starts over");
     app.command("queue:clear").await.assert_successful();
 
-    // A job whose worker stopped mid-run is reserved again, and the run counts as a failure...
+    // A job whose worker stopped mid-run is reserved again, and the run counts as an attempt...
     dispatch(app, Flaky { id: 3, failures: 0 }).await;
     dispatch(app, Poll).await;
     statement(
@@ -375,7 +391,13 @@ async fn worker_contract(app: &Application) {
     );
     let failures = failed(app).await;
     assert_eq!(failures.len(), 1);
-    assert!(failures[0].error.contains("worker stopped"), "{}", failures[0].error);
+    assert!(
+        failures[0]
+            .error
+            .contains("has been attempted more than its 1 [tries] allow"),
+        "{}",
+        failures[0].error
+    );
 
     // A running job's reservation is renewed, so it doesn't lapse and go to another worker...
     dispatch(app, Hold).await;
@@ -490,7 +512,7 @@ mod sqlite {
         );
         assert_eq!(records(&app).await, ["high 1", "high 2", "low 1"]);
         assert_eq!(result.output().matches("integration::queue_worker::Note").count(), 3);
-        assert_eq!(rows(&app).await, [row("low", 0, 0, 0)]);
+        assert_eq!(rows(&app).await, [row("low", 0, 0)]);
     }
 
     #[tokio::test]
@@ -535,28 +557,29 @@ mod sqlite {
     }
 
     #[tokio::test]
-    async fn releases_dont_use_tries_but_are_bounded() {
+    async fn releases_use_tries_unless_the_job_retries_for_a_while() {
         let (_directory, url) = sqlite("queue-releases");
         let app = application(url).await;
         dispatch(&app, Poll).await;
 
-        let result = work(&app, "--queue=polls").await;
-        result.assert_successful().assert_output_contains(" RELEASED");
-        app.travel(30.seconds());
-        work(&app, "--queue=polls").await.assert_successful();
-        assert_eq!(
-            rows(&app).await,
-            [row("polls", 2, 0, 30 + 30)],
-            "releases count as runs, not failures"
-        );
-
-        statement(&app, "UPDATE jobs SET attempts = 99").await;
+        work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
+        assert_eq!(rows(&app).await, [row("polls", 1, 30)], "the job keeps its row");
         app.travel(30.seconds());
         work(&app, "--queue=polls").await.assert_output_contains(" FAILED");
+        assert_eq!(
+            records(&app).await,
+            ["poll ran as attempt 1"],
+            "its one try was the release"
+        );
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 1);
-        assert!(failures[0].error.contains("has run 100 times"), "{}", failures[0].error);
+        assert!(
+            failures[0].error.contains("attempted more than its 1 [tries] allow"),
+            "{}",
+            failures[0].error
+        );
 
+        // With `retry_for`, a job releases itself until its time runs out, however many runs...
         dispatch(&app, PollForAnHour).await;
         statement(&app, "UPDATE jobs SET attempts = 500").await;
         work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
@@ -565,9 +588,65 @@ mod sqlite {
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 2);
         assert!(
-            failures[1].error.contains("after its [retry_for] passed"),
+            failures[1].error.contains("has run past its [retry_for]"),
             "{}",
             failures[1].error
+        );
+    }
+
+    #[tokio::test]
+    async fn max_errors_fails_a_job_after_its_errors_not_its_releases() {
+        let (_directory, url) = sqlite("queue-max-errors");
+        let app = application(url).await;
+        let id = dispatch(&app, Unsteady(1)).await;
+
+        // Released on its first run, then failing on its second and third...
+        work(&app, "").await.assert_output_contains(" RELEASED");
+        app.travel(30.seconds());
+        work(&app, "")
+            .await
+            .assert_output_contains(" RETRYING")
+            .assert_output_contains(" FAILED");
+        assert_eq!(
+            records(&app).await,
+            [
+                "unsteady 1 ran as attempt 1",
+                "unsteady 1 ran as attempt 2",
+                "unsteady 1 ran as attempt 3",
+            ]
+        );
+        let failures = failed(&app).await;
+        assert_eq!(
+            (failures.len(), failures[0].job_id.as_str()),
+            (1, id.to_string().as_str())
+        );
+        assert_eq!(failures[0].error, "unsteady 1 broke");
+
+        // A retried job's errors start over...
+        app.command(&format!("queue:retry {id}")).await.assert_successful();
+        work(&app, "").await.assert_successful();
+        assert_eq!(
+            rows(&app).await,
+            [row("default", 1, 60)],
+            "its first run released it again"
+        );
+
+        // ...and a run that stopped its worker counts as one: the worker left its running marker
+        // and one error behind.
+        app.scope(async {
+            laravel::cache::put(&format!("laravel:job-running:{id}"), true, 1.hours()).await?;
+            laravel::cache::put(&format!("laravel:job-errors:{id}"), 1, 1.hours()).await
+        })
+        .await
+        .unwrap();
+        app.travel(30.seconds());
+        work(&app, "").await.assert_output_contains(" FAILED");
+        assert_eq!(records(&app).await.len(), 4, "the job didn't run again");
+        let failures = failed(&app).await;
+        assert!(
+            failures[0].error.contains("stopped its worker"),
+            "{}",
+            failures[0].error
         );
     }
 
@@ -579,9 +658,9 @@ mod sqlite {
         statement(
             &app,
             &format!(
-                "INSERT INTO jobs (queue, payload, attempts, failures, available_at, created_at) VALUES \
-                 ('default', 'not json', 0, 0, 0, 0), \
-                 ('default', '{{\"version\":1,\"id\":\"{id}\",\"job\":\"removed.job\",\"data\":null,\"dispatched_at\":0}}', 0, 0, 0, 0)"
+                "INSERT INTO jobs (queue, payload, attempts, available_at, created_at) VALUES \
+                 ('default', 'not json', 0, 0, 0), \
+                 ('default', '{{\"version\":1,\"id\":\"{id}\",\"job\":\"removed.job\",\"data\":null,\"dispatched_at\":0}}', 0, 0, 0)"
             ),
         )
         .await;
@@ -626,7 +705,7 @@ mod sqlite {
             dispatch(&app, Flaky { id: 2, failures: 9 }).await,
             dispatch(&app, Flaky { id: 3, failures: 9 }).await,
         ];
-        statement(&app, "UPDATE jobs SET failures = 2").await;
+        statement(&app, "UPDATE jobs SET attempts = 2").await;
         work(&app, "").await.assert_successful();
         statement(&app, &format!("UPDATE failed_jobs SET failed_at = {}", NOW - 7200)).await;
         statement(
@@ -688,7 +767,7 @@ mod sqlite {
             })
             .create();
         dispatch(&app, Flaky { id: 1, failures: 9 }).await;
-        statement(&app, "UPDATE jobs SET failures = 2").await;
+        statement(&app, "UPDATE jobs SET attempts = 2").await;
 
         work(&app, "")
             .await

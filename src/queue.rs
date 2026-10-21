@@ -87,10 +87,11 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// | --- | --- |
 /// | `name = "podcasts.process"` | The name the job is stored under. Defaults to the type's path |
 /// | `queue = "podcasts"` | The queue it joins unless its dispatch names another |
-/// | `tries = 3` | How many failed attempts it gets |
+/// | `tries = 3` | How many times it may run, releases included |
+/// | `max_errors = 2` | How many of its runs may fail |
 /// | `backoff = 30.seconds()` or `backoff = [10.seconds(), 1.minutes()]` | How long to wait before each retry |
 /// | `timeout = 2.minutes()` | How long one attempt may run |
-/// | `retry_for = 1.hours()` | How long after dispatch it may keep being retried |
+/// | `retry_for = 1.hours()` | How long after dispatch it may keep being retried, instead of `tries` |
 ///
 /// Durations are [`ToSpan`](crate::time::ToSpan) spans, or any other duration.
 ///

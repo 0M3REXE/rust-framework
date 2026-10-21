@@ -128,7 +128,6 @@ CREATE TABLE jobs (
     queue VARCHAR(255) NOT NULL,
     payload TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
     reserved_at BIGINT,
     available_at BIGINT NOT NULL,
     created_at BIGINT NOT NULL
@@ -143,7 +142,6 @@ CREATE TABLE jobs (
     queue VARCHAR(255) NOT NULL,
     payload TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
-    failures INTEGER NOT NULL DEFAULT 0,
     reserved_at BIGINT,
     available_at BIGINT NOT NULL,
     created_at BIGINT NOT NULL
@@ -158,7 +156,6 @@ CREATE TABLE jobs (
     queue VARCHAR(255) NOT NULL,
     payload LONGTEXT NOT NULL,
     attempts INT NOT NULL DEFAULT 0,
-    failures INT NOT NULL DEFAULT 0,
     reserved_at BIGINT NULL,
     available_at BIGINT NOT NULL,
     created_at BIGINT NOT NULL,
@@ -166,7 +163,7 @@ CREATE TABLE jobs (
 );
 ```
 
-`attempts` counts how many times a worker has taken the job, and `failures` counts how many of those runs failed. While a worker runs the job, it renews `reserved_at` every 15 seconds. Otherwise `reserved_at` is `NULL`. Times are Unix timestamps in seconds, on the application's clock, so [time travel](testing.md#time-travel) in tests moves them too. A connection without its own database `connection` uses whichever connection is the default when the job is pushed, so a scoped default from [`db::using_connection`](database.md#scoped-default-connections) applies to it.
+`attempts` counts how many times a worker has taken the job. While a worker runs the job, it renews `reserved_at` every 15 seconds. Otherwise `reserved_at` is `NULL`. Times are Unix timestamps in seconds, on the application's clock, so [time travel](testing.md#time-travel) in tests moves them too. A connection without its own database `connection` uses whichever connection is the default when the job is pushed, so a scoped default from [`db::using_connection`](database.md#scoped-default-connections) applies to it.
 
 <a name="the-failed-jobs-table"></a>
 ### The failed jobs table
@@ -249,8 +246,9 @@ queue.add_connection(
 Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a table:
 
 - A reservation is the message's visibility timeout. A worker receives a message for one minute, and resets that minute every 15 seconds while the job runs.
-- SQS can't change a message, and its receive count is only approximate. Each message carries its job's run and failure counts. A release or retry sends the job as a new message with the new counts and deletes the old one. If SQS delivers a message again after its reservation lapses, each earlier delivery counts as a failure.
-- SQS delays a message for at most 15 minutes. A longer delay or backoff waits in steps of up to 15 minutes. When a worker receives a message before its job is due, it sends the message on and doesn't run the job.
+- A job's attempt number is how many times SQS has delivered its message. SQS keeps this count only approximately, so on rare occasions a job may get one run more or fewer than its `tries`.
+- A release or retry hides the message for its delay, so the job keeps its place. SQS hides a message for at most 12 hours, so a longer release delay or backoff ends after 12 hours.
+- SQS delays a new message for at most 15 minutes. A longer dispatch delay waits in steps of up to 15 minutes. When a worker receives a message before its job is due, it sends the message on and doesn't run the job.
 - `queue:clear` purges the SQS queue. SQS allows one purge per queue each minute, and the count it prints is SQS's estimate.
 
 Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
@@ -272,7 +270,7 @@ ShipOrder { order_id: 42 }.dispatch().on_queue("orders.fifo").deduplication_id("
 
 `queue:retry` gives a retried job a new deduplication ID, so the queue doesn't drop it.
 
-SQS can't delay a single message on a FIFO queue, so the message carries the time its job is due. A worker that receives it early hides the message until then, 12 hours at a time, which holds up the rest of its group. Those early deliveries don't count as failures. A released job joins the back of its group.
+SQS can't delay a single message on a FIFO queue, so the message carries the time its job is due. A worker that receives it early hides the message until then, 12 hours at a time, which holds up the rest of its group. Those early deliveries don't count as attempts. A released or retried job keeps its place at the front of its group, so the jobs behind it wait for its next run.
 
 On a standard queue, `on_group` sets the message group that SQS uses to share the queue fairly between groups, and `deduplication_id` is ignored. Other drivers ignore both.
 
@@ -287,7 +285,7 @@ use laravel::config::queue::{SqsOverflow, SqsQueue};
 queue.add_connection("exports", SqsQueue::new().queue("exports").overflow(SqsOverflow::new().store("redis")));
 ```
 
-A payload too large for SQS then goes into the [cache](cache.md) store `SQS_OVERFLOW_STORE` names, or the default store, and the message carries its key. The worker reads the payload from the cache and forgets it once the job is done with. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`. A payload whose job never finishes, such as one on a cleared queue, stays in the cache for a year.
+A payload too large for SQS then goes into the [cache](cache.md) store `SQS_OVERFLOW_STORE` names, or the default store, and the message carries its key. The worker reads the payload from the cache and forgets it once the job is done with. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`. The cache keeps each payload for 14 days after dispatch, as long as SQS keeps a message at most, so a job that hasn't finished by then, such as one delayed longer, fails for good because its payload is gone.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
@@ -342,13 +340,14 @@ impl ProcessPodcast {
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `queue = "podcasts"` | The queue the job joins, unless its dispatch names another | The connection's queue |
-| `tries = 3` | How many failures fail the job for good | `1` |
+| `tries = 3` | How many times the job may run, releases included | `1` |
+| `max_errors = 2` | How many of those runs may fail. See [Limiting errors](#limiting-errors) | No limit besides `tries` |
 | `backoff = 30.seconds()` | How long to wait before each retry. A list, such as `[10.seconds(), 1.minutes()]`, gives each retry its own wait, and the last one repeats | No wait |
 | `timeout = 2.minutes()` | How long one attempt may run | 60 seconds |
-| `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried | No limit |
+| `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried. Replaces `tries` | No limit |
 | `name = "podcasts.process"` | The name the job is stored under. See [Job names](#job-names) | The type's path |
 
-Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. `ProcessPodcast::options()` returns them, which is useful in tests.
+Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `max_errors`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. `ProcessPodcast::options()` returns them, which is useful in tests.
 
 <a name="job-names"></a>
 ### Job names
@@ -463,7 +462,7 @@ async fn handle(self, audio: Inject<AudioProcessor>, attempt: &Attempt) -> larav
 }
 ```
 
-- `release(delay)` puts the job back on its queue, to run again once the delay passes. A release isn't a failure, so it doesn't count toward the job's `tries`. To stop a job that keeps releasing itself, give it a `retry_for`.
+- `release(delay)` puts the job back on its queue, to run again once the delay passes. The next run is another attempt, so it counts toward the job's `tries`. To let a job release itself many times, such as while it waits on a rate limit, give it a `retry_for` instead, and a `max_errors` to fail it once it errors too often.
 - `delete()` removes the job without running it again or failing it.
 - `fail(error)` fails the job for good, without retrying it, and runs its `failed` hook with the error.
 
@@ -576,23 +575,40 @@ WantedBy=multi-user.target
 
 When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. Restart the worker on each deploy so it runs your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`: a job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
 
-While the worker runs a job, it renews the job's reservation every 15 seconds. If the worker is killed or its server shuts down, the reservation lapses a minute after its last renewal, and another worker takes the job. The interrupted run counts as one of the job's failures, so a job that keeps crashing its worker runs out of tries.
+While the worker runs a job, it renews the job's reservation every 15 seconds. If the worker is killed or its server shuts down, the reservation lapses a minute after its last renewal, and another worker takes the job. The interrupted run counts as one of the job's attempts, so a job that keeps crashing its worker runs out of tries.
 
 <a name="how-jobs-are-retried"></a>
 ## How jobs are retried
 
+Every run of a job is an attempt, whether it's the first, a retry after an error, a run after a release, or a run its worker didn't finish. Before each run, the worker checks the job can run again:
+
+1. If its `retry_for` has passed since it was dispatched, it fails for good without running.
+2. Otherwise, a job without `retry_for` that has already run `tries` times fails for good without running.
+
 An attempt fails when `handle` returns an error, panics, runs past its `timeout`, or calls `attempt.fail`. The worker then decides what happens to the job:
 
 1. If the job called `attempt.fail`, or can't be decoded, it fails for good.
-2. If the job has now failed `tries` times, it fails for good.
-3. If its `retry_for` has passed since it was dispatched, it fails for good.
+2. If the attempt was its last, it fails for good: the run numbered `tries`, or for a job with `retry_for`, a run after its `retry_for` passed.
+3. If the job sets `max_errors` and this was its last allowed error, it fails for good.
 4. Otherwise, the worker reports the error and puts the job back on its queue, to run again after its `backoff`.
 
-With `tries = 3` and `backoff = [10.seconds(), 1.minutes()]`, a job that keeps failing runs three times. It waits 10 seconds before the second run and a minute before the third, then fails for good.
-
-Releases don't count toward `tries`, so a job can wait on a rate limit or another job without using them up. `retry_for` limits how long a job may keep releasing itself. A job without `retry_for` fails for good if it releases itself on its hundredth run.
+With `tries = 3` and `backoff = [10.seconds(), 1.minutes()]`, a job that keeps failing runs three times. It waits 10 seconds before the second run and a minute before the third, then fails for good. Each wait follows the run with the same number, so after a release, the next retry waits as if the release had been a failure.
 
 A timeout stops the job at its next `.await`, and counts as a failure with a `JobTimedOut` error. A job that blocks the thread without awaiting can't be stopped this way.
+
+<a name="limiting-errors"></a>
+### Limiting errors
+
+A job that releases itself often, such as one waiting on a rate limit, needs many tries. Give it a `retry_for`, so it can release itself for as long as that allows, and a `max_errors`, so it still fails for good once it errors too often:
+
+```rust
+#[job(retry_for = 1.hours(), max_errors = 3)]
+impl SyncContacts {
+    // ...
+}
+```
+
+A run that stops its worker, such as one killed during a deploy, counts as an error too. The worker counts a job's errors in your default [cache](cache.md) store, so use a store all your workers share, such as `database` or `redis`. The count lasts a day, and starts over when the job finishes or fails for good. If the cache can't be reached, the worker reports it and doesn't count the error, so the job gets more runs rather than fewer.
 
 When a job fails for good, the worker:
 
@@ -654,7 +670,7 @@ The `sync` connection and `dispatch_sync` don't dispatch these events. Neither d
 A package can keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements two traits from `laravel::queue`:
 
 - `Driver` pushes a job's payload to a queue, reserves the next available job from a list of queues in priority order, and clears a queue.
-- `ReservedJob` is one reservation of a job. It has the job's queue and payload, its run and failure counts, and whether its previous reservation lapsed. It can renew the reservation, delete the job, release it with a delay and a new failure count, or fail it for good.
+- `ReservedJob` is one reservation of a job. It has the job's queue, payload, and attempt number. It can renew the reservation, delete the job, release it with a delay, or fail it for good.
 
 ```rust
 use std::time::Duration;
@@ -684,19 +700,17 @@ impl ReservedJob for BeanstalkdJob {
     fn queue(&self) -> &str { /* ... */ }
     fn payload(&self) -> &str { /* ... */ }
     fn attempts(&self) -> u32 { /* ... */ }
-    fn failures(&self) -> u32 { /* ... */ }
-    fn abandoned(&self) -> bool { /* ... */ }
 
     async fn renew(&self) -> laravel::Result<bool> { /* touch the job... */ }
     async fn delete(&self) -> laravel::Result<bool> { /* delete the job... */ }
-    async fn release(&self, delay: Duration, failures: u32) -> laravel::Result<bool> { /* ... */ }
+    async fn release(&self, delay: Duration) -> laravel::Result<bool> { /* release the job with the delay... */ }
 }
 ```
 
 The worker applies the retry rules and tells the reserved job what to do. A driver follows these rules:
 
 - **Reservations.** A reservation lasts `laravel::queue::LEASE`, a minute. The worker renews it every `HEARTBEAT`, 15 seconds, while the job runs. When a reservation lapses, the job is available again.
-- **Counts.** `attempts` counts every reservation of the job, this one included. `failures` is the count the last `release` passed, plus one when `abandoned` is true, because the previous reservation lapsed before its worker settled the job.
+- **Attempts.** `attempts` counts every reservation of the job, this one included. A release keeps the count, so the next reservation adds one to it.
 - **Ownership.** `renew`, `delete`, and `release` return `false` when the reservation lapsed and another worker took the job, so this worker leaves the job alone.
 - **Failed jobs.** By default, `fail` deletes the job and returns `Failed::Removed`, and the worker keeps the job in the failed jobs table. A backend that keeps failed jobs itself overrides `fail` to record the failure there and return `Failed::Kept`. Return `Failed::Lost` when another worker took the job.
 

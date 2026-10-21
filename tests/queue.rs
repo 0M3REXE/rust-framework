@@ -429,7 +429,6 @@ pub(crate) mod database {
                     queue VARCHAR(255) NOT NULL,
                     payload TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
-                    failures INTEGER NOT NULL DEFAULT 0,
                     reserved_at BIGINT,
                     available_at BIGINT NOT NULL,
                     created_at BIGINT NOT NULL
@@ -441,7 +440,6 @@ pub(crate) mod database {
                     queue VARCHAR(255) NOT NULL,
                     payload LONGTEXT NOT NULL,
                     attempts INT NOT NULL DEFAULT 0,
-                    failures INT NOT NULL DEFAULT 0,
                     reserved_at BIGINT NULL,
                     available_at BIGINT NOT NULL,
                     created_at BIGINT NOT NULL,
@@ -454,7 +452,6 @@ pub(crate) mod database {
                     queue VARCHAR(255) NOT NULL,
                     payload TEXT NOT NULL,
                     attempts INTEGER NOT NULL DEFAULT 0,
-                    failures INTEGER NOT NULL DEFAULT 0,
                     reserved_at BIGINT,
                     available_at BIGINT NOT NULL,
                     created_at BIGINT NOT NULL
@@ -490,7 +487,6 @@ pub(crate) mod database {
         queue: String,
         payload: String,
         attempts: i64,
-        failures: i64,
         reserved_at: Option<i64>,
         available_at: i64,
         created_at: i64,
@@ -498,7 +494,7 @@ pub(crate) mod database {
 
     async fn rows(connection: &AnyConnection) -> Vec<Row> {
         connection
-            .query("SELECT queue, payload, attempts, failures, reserved_at, available_at, created_at FROM jobs ORDER BY id")
+            .query("SELECT queue, payload, attempts, reserved_at, available_at, created_at FROM jobs ORDER BY id")
             .select_as()
             .await
             .unwrap()
@@ -589,10 +585,8 @@ pub(crate) mod database {
             .collect();
         assert_eq!(queues, [("podcasts", 0), ("default", 90), ("later", 3600)]);
         assert!(
-            rows.iter().all(|row| row.attempts == 0
-                && row.failures == 0
-                && row.reserved_at.is_none()
-                && row.created_at == now)
+            rows.iter()
+                .all(|row| row.attempts == 0 && row.reserved_at.is_none() && row.created_at == now)
         );
 
         let payload: Value = serde_json::from_str(&rows[0].payload).unwrap();

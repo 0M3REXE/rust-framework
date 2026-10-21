@@ -1,14 +1,15 @@
 //! The `sqs` driver: jobs in Amazon SQS queues.
 //!
-//! SQS can't change a message's body, and its receive count is approximate, so each message
-//! carries the job's runs and failures in an envelope around its payload. A release sends a new
-//! message with updated counts and deletes the old one. SQS's receive count then only says
-//! whether a message's previous reservation lapsed. Messages wait at most 15 minutes, so a longer
-//! delay is sent in hops of up to 15 minutes, with the time the job becomes available.
+//! A job's attempts are its message's receive count, which SQS keeps only approximately. A
+//! release hides the message for its delay, at most 12 hours, so the job keeps its place and its
+//! count. Each message wraps its payload in an envelope, which carries the job's message group,
+//! and the time a dispatch delay ends when SQS can't delay the message that long: SQS delays a
+//! message at most 15 minutes, so a longer delay is sent in hops of up to 15 minutes.
 //!
 //! A FIFO queue, whose name ends in `.fifo`, runs each message group's jobs one at a time, in
 //! order, and can't delay a single message. A delayed job's message carries the time it becomes
 //! available, and a worker that receives it early hides it until then, holding up its group.
+//! Those early receives aren't attempts.
 //!
 //! An SQS message holds at most 1 MiB. With overflow enabled, a larger payload goes into a cache
 //! store, and the message carries its key.
@@ -41,9 +42,9 @@ const MAX_MESSAGE: usize = 1024 * 1024;
 /// Where overflowing payloads are kept in the cache, before a unique ID.
 const OVERFLOW_PREFIX: &str = "laravel:sqs-payloads:";
 
-/// How long the cache keeps an overflowing payload whose job is never done with, such as one
-/// on a purged queue.
-const OVERFLOW_TTL: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+/// How long the cache keeps an overflowing payload, so payloads whose jobs are never done with,
+/// such as those on a purged queue, don't stay forever.
+const OVERFLOW_TTL: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 /// The reservation's length, as SQS's visibility timeout.
 const VISIBILITY: i32 = LEASE.as_secs() as i32;
@@ -275,7 +276,7 @@ impl Sqs {
                     }));
                 }
                 Opened::Early { wait, .. } if is_fifo(&url) => {
-                    self.hide(&url, &receipt, wait).await?;
+                    self.hide(&url, &receipt, hidden_for(wait)).await?;
                 }
                 Opened::Early { envelope, wait } => {
                     self.send(&url, envelope, wait, None).await?;
@@ -285,34 +286,22 @@ impl Sqs {
         }
     }
 
-    /// Hide a FIFO queue's message that isn't due yet until it is, or for SQS's longest, 12 hours.
-    async fn hide(&self, url: &str, receipt: &str, wait: Duration) -> Result<()> {
-        self.client
-            .change_message_visibility()
-            .queue_url(url)
-            .receipt_handle(receipt)
-            .visibility_timeout(hidden_for(wait))
-            .send()
-            .await
-            .map_err(|error| failure("put off a job on", url, &error))?;
-
-        Ok(())
-    }
-
-    /// Extend a reservation to the lease from now, returning whether the receipt is still valid.
-    async fn renew(&self, url: &str, receipt: &str) -> Result<bool> {
+    /// Hide a reserved message for `seconds` from now: renewing its reservation, releasing it,
+    /// or putting off a FIFO queue's message that isn't due. Returns whether the receipt is still
+    /// valid.
+    async fn hide(&self, url: &str, receipt: &str, seconds: i32) -> Result<bool> {
         match self
             .client
             .change_message_visibility()
             .queue_url(url)
             .receipt_handle(receipt)
-            .visibility_timeout(VISIBILITY)
+            .visibility_timeout(seconds)
             .send()
             .await
         {
             Ok(_) => Ok(true),
             Err(error) if is_lost(&error) => Ok(false),
-            Err(error) => Err(failure("renew a job's reservation on", url, &error)),
+            Err(error) => Err(failure("change a job's visibility on", url, &error)),
         }
     }
 
@@ -404,7 +393,7 @@ struct Grouping {
     deduplication_id: Option<String>,
 }
 
-/// A message's job, with how many times it has run and failed in earlier messages.
+/// A message's job, with its message group, and when it becomes available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Envelope {
     /// The job's payload, or its key in the cache when `cached`.
@@ -415,12 +404,6 @@ pub(crate) struct Envelope {
     /// The message group the job's messages join.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) group: Option<String>,
-    /// How many runs earlier messages carrying the job had.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub(crate) attempts: u32,
-    /// How many of those runs failed.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub(crate) failures: u32,
     /// When the job becomes available, as a Unix timestamp, for a delay longer than SQS's.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) available_at: i64,
@@ -432,8 +415,6 @@ impl Envelope {
             payload,
             cached: false,
             group: None,
-            attempts: 0,
-            failures: 0,
             available_at: 0,
         }
     }
@@ -458,7 +439,7 @@ pub(crate) struct Receives {
 impl Receives {
     /// How many of the receives were before a FIFO queue's job was due, each hiding the message
     /// for up to 12 hours. Without the first receive's time, every earlier receive counts as one,
-    /// so no failure is counted that didn't happen.
+    /// so no attempt is counted that didn't run.
     pub(crate) fn early(self, available_at: i64) -> u32 {
         let earlier = self.count.saturating_sub(1);
         if available_at == 0 {
@@ -486,23 +467,18 @@ pub(crate) enum Opened {
     Early { envelope: Envelope, wait: Duration },
 }
 
-/// A reserved message's counts, from its envelope and SQS's receive count.
+/// A reserved message's job, and its attempts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reserved {
     pub(crate) payload: String,
     /// The payload's key in the cache, when it was too large for SQS.
     pub(crate) cached: Option<String>,
-    pub(crate) group: Option<String>,
     pub(crate) attempts: u32,
-    pub(crate) failures: u32,
-    pub(crate) abandoned: bool,
 }
 
 impl Reserved {
-    /// A message received `received` times: each receive before this one lapsed unsettled, so
-    /// counts as a failure.
-    pub(crate) fn new(envelope: Envelope, received: u32) -> Self {
-        let lapsed = received.saturating_sub(1);
+    /// A message's job on its run numbered `attempts`.
+    pub(crate) fn new(envelope: Envelope, attempts: u32) -> Self {
         let (payload, cached) = if envelope.cached {
             (String::new(), Some(envelope.payload))
         } else {
@@ -512,22 +488,7 @@ impl Reserved {
         Self {
             payload,
             cached,
-            group: envelope.group,
-            attempts: envelope.attempts.saturating_add(received),
-            failures: envelope.failures.saturating_add(lapsed),
-            abandoned: lapsed > 0,
-        }
-    }
-
-    /// The envelope a release sends, for the job's next message.
-    pub(crate) fn released(&self, failures: u32) -> Envelope {
-        Envelope {
-            payload: self.cached.clone().unwrap_or_else(|| self.payload.clone()),
-            cached: self.cached.is_some(),
-            group: self.group.clone(),
-            attempts: self.attempts,
-            failures,
-            available_at: 0,
+            attempts,
         }
     }
 }
@@ -561,16 +522,8 @@ impl ReservedJob for SqsJob {
         self.reserved.attempts
     }
 
-    fn failures(&self) -> u32 {
-        self.reserved.failures
-    }
-
-    fn abandoned(&self) -> bool {
-        self.reserved.abandoned
-    }
-
     async fn renew(&self) -> Result<bool> {
-        self.sqs.renew(&self.url, &self.receipt).await
+        self.sqs.hide(&self.url, &self.receipt, VISIBILITY).await
     }
 
     async fn delete(&self) -> Result<bool> {
@@ -582,17 +535,10 @@ impl ReservedJob for SqsJob {
         Ok(deleted)
     }
 
-    /// Check the reservation is still this worker's before sending the job's next message, so
-    /// a job another worker took over isn't duplicated.
-    async fn release(&self, delay: Duration, failures: u32) -> Result<bool> {
-        if !self.sqs.renew(&self.url, &self.receipt).await? {
-            return Ok(false);
-        }
-
-        self.sqs
-            .send(&self.url, self.reserved.released(failures), delay, None)
-            .await?;
-        self.sqs.delete(&self.url, &self.receipt).await
+    /// Hide the message for the delay, so the job keeps its place, and a FIFO queue's group
+    /// waits for it.
+    async fn release(&self, delay: Duration) -> Result<bool> {
+        self.sqs.hide(&self.url, &self.receipt, released_for(delay)).await
     }
 }
 
@@ -604,6 +550,20 @@ pub(crate) fn is_fifo(url: &str) -> bool {
 /// How long to hide a message that's due after `wait`, in whole seconds SQS accepts.
 pub(crate) fn hidden_for(wait: Duration) -> i32 {
     i32::try_from(seconds(wait).clamp(1, MAX_VISIBILITY)).unwrap_or(1)
+}
+
+/// How long to hide a released message, in whole seconds: its delay, up to SQS's 12 hours.
+pub(crate) fn released_for(delay: Duration) -> i32 {
+    let seconds = seconds(delay);
+    if seconds > MAX_VISIBILITY {
+        tracing::warn!(
+            target: "laravel::queue",
+            seconds,
+            "SQS hides a released job for at most 12 hours, so it's available sooner than its delay"
+        );
+    }
+
+    i32::try_from(seconds.min(MAX_VISIBILITY)).unwrap_or(0)
 }
 
 fn encode(envelope: &Envelope) -> Result<String> {
@@ -653,51 +613,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn receives_before_this_one_count_as_failures() {
-        let envelope = Envelope {
-            attempts: 3,
-            failures: 1,
-            ..Envelope::new("{}".into())
-        };
-
-        let first = Reserved::new(envelope.clone(), 1);
-        assert_eq!((first.attempts, first.failures, first.abandoned), (4, 1, false));
-
-        let lapsed = Reserved::new(envelope, 3);
-        assert_eq!((lapsed.attempts, lapsed.failures, lapsed.abandoned), (6, 3, true));
-        assert_eq!(
-            lapsed.released(4),
-            Envelope {
-                attempts: 6,
-                failures: 4,
-                ..Envelope::new("{}".into())
-            }
-        );
-    }
-
-    #[test]
-    fn released_jobs_keep_their_group_and_cached_payload() {
+    fn cached_payloads_are_read_by_their_key() {
         let envelope = Envelope {
             cached: true,
             group: Some("user-7".into()),
             ..Envelope::new("laravel:sqs-payloads:a1".into())
         };
-        let mut reserved = Reserved::new(envelope.clone(), 1);
-        assert_eq!(reserved.cached.as_deref(), Some("laravel:sqs-payloads:a1"));
-        reserved.payload = "{\"large\":true}".into();
 
-        assert_eq!(
-            reserved.released(1),
-            Envelope {
-                attempts: 1,
-                failures: 1,
-                ..envelope
-            }
-        );
+        let reserved = Reserved::new(envelope, 2);
+        assert_eq!(reserved.cached.as_deref(), Some("laravel:sqs-payloads:a1"));
+        assert_eq!((reserved.payload.as_str(), reserved.attempts), ("", 2));
     }
 
     #[test]
-    fn receives_before_a_fifo_job_was_due_arent_failures() {
+    fn releases_wait_at_most_twelve_hours() {
+        assert_eq!(released_for(Duration::ZERO), 0);
+        assert_eq!(released_for(Duration::from_millis(1500)), 2);
+        assert_eq!(released_for(Duration::from_secs(13 * 60 * 60)), 12 * 60 * 60);
+    }
+
+    #[test]
+    fn receives_before_a_fifo_job_was_due_arent_attempts() {
         let available_at = 1_000_000;
         let receives = |count, first_at| Receives { count, first_at };
 
@@ -710,7 +646,7 @@ mod tests {
         // ...and never received before it was due.
         assert_eq!(receives(2, Some(available_at)).early(available_at), 0);
         assert_eq!(receives(2, Some(available_at - 600)).early(0), 0);
-        // Without the first receive's time, no receive counts as a failure.
+        // Without the first receive's time, no earlier receive counts as an attempt.
         assert_eq!(receives(3, None).early(available_at), 2);
     }
 

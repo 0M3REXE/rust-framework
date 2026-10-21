@@ -95,8 +95,8 @@ impl Attempt {
         self.number
     }
 
-    /// Put the job back on its queue, to run again after `delay`. A release isn't a failure, so it
-    /// doesn't count toward the job's tries. The `sync` connection doesn't run jobs again.
+    /// Put the job back on its queue, to run again after `delay`. The next run is another attempt,
+    /// so it counts toward the job's tries. The `sync` connection doesn't run jobs again.
     pub fn release(&self, delay: impl Into<ZonedArithmetic>) {
         self.request(Requested::Release(crate::clock::exact_duration(delay)));
     }
