@@ -1,4 +1,4 @@
-//! Reference payloads using the key `[7; 32]` (or its first 16 bytes for AES-128).
+//! Reference payloads using the key `[7; 32]`, or its first 16 bytes for AES-128.
 
 use rstest::rstest;
 

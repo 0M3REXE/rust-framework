@@ -1,4 +1,4 @@
-//! The integration tests, as one binary: each test binary links the whole
+//! The integration tests, as one binary. Each test binary links the whole
 //! framework, so one binary links once, rather than once per file.
 //!
 //! Files that need a process or crate root to themselves, such as one that

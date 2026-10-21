@@ -24,11 +24,11 @@ const PREFIX: &str = "/vendor/";
 
 /// The assets packages registered, by namespace.
 pub struct Assets {
-    /// The latest registration for a namespace wins, as the application's
-    /// are registered after every package's.
+    /// The latest registration for a namespace wins, since the application's
+    /// registrations come after every package's.
     namespaces: Vec<(String, Embedded)>,
     /// In debug mode, assets are read from the directories they were
-    /// embedded from, while those exist, and hashed on every request.
+    /// embedded from, while those directories exist, and hashed on every request.
     debug: bool,
     /// Embedded files' hashes, by `namespace/path`, computed once.
     hashes: OnceLock<HashMap<String, String>>,
@@ -49,7 +49,7 @@ impl Assets {
         }
     }
 
-    /// The hash of an asset's contents, for its URL to change when it does.
+    /// The hash of an asset's contents, so the asset's URL changes when the contents do.
     pub(crate) fn hash(&self, namespace: &str, path: &str) -> Option<String> {
         self.find(namespace, path).map(|asset| asset.hash)
     }
@@ -82,8 +82,8 @@ impl Assets {
         })
     }
 
-    /// The response for a request for an asset, or `None` when it isn't
-    /// one, so the request goes on to the fallback route.
+    /// The response for an asset request, or `None` when the request isn't
+    /// for an asset, so the request goes on to the fallback route.
     fn respond(&self, request: &Request) -> Option<Response> {
         if !matches!(*request.method(), Method::GET | Method::HEAD) {
             return None;

@@ -14,7 +14,7 @@ use crate::logging::Lines;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// A store that can be taken down: every operation fails while it's down.
+/// A store that can be taken down. Every operation fails while it's down.
 #[derive(Clone, Default)]
 struct FlakyStore {
     values: MemoryStore,

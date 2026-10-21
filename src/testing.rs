@@ -2,8 +2,8 @@
 //!
 //! Use [`crate::test`] to run tests with an optional application context.
 //!
-//! Requests go through the whole application (middleware, routing, error
-//! handling) without opening a socket. Import [`MakesHttpRequests`] to send them:
+//! Requests go through the whole application, including middleware, routing and
+//! error handling, without opening a socket. Import [`MakesHttpRequests`] to send them:
 //!
 //! ```no_run
 //! use laravel::testing::MakesHttpRequests;
@@ -46,8 +46,8 @@ pub fn __run<F: Future>(future: F) -> F::Output {
 }
 
 /// Sending requests to an application in tests.
-/// It's a trait, so the test client isn't part of
-/// [`Application`]'s own API: tests import it.
+/// The test client is a trait, so it isn't part of
+/// [`Application`]'s own API. Tests import it.
 pub trait MakesHttpRequests {
     /// Send a request with any method to the application.
     fn request(&self, method: Method, uri: &str) -> TestRequest;
@@ -98,16 +98,15 @@ impl MakesHttpRequests for Application {
 /// # }
 /// ```
 ///
-/// The application's time ([`laravel::now`](crate::now))
+/// The application's time, as [`laravel::now`](crate::now) returns it,
 /// then stays where it traveled to, until [`travel_back`](Application::travel_back).
-/// Each application has its own, so tests running at the same time don't
-/// move each other's.
+/// Each application has its own clock, so tests running at the same time don't
+/// move each other's clocks.
 impl Application {
     /// Move the application's time forward, and stop it there: `app.travel(5.minutes())`.
-    /// It takes a [`Span`](crate::time::Span), with
-    /// [`ToSpan`](crate::time::ToSpan) in scope, in calendar units such as
-    /// `1.month()` too, counted in UTC, or a
-    /// `std::time::Duration`.
+    /// The amount is a [`Span`](crate::time::Span), with
+    /// [`ToSpan`](crate::time::ToSpan) in scope, or a `std::time::Duration`.
+    /// A span may use calendar units such as `1.month()`, counted in UTC.
     ///
     /// # Panics
     ///
@@ -121,9 +120,9 @@ impl Application {
         self.travel_to(time)
     }
 
-    /// Move the application's time to the given time, a
-    /// [`Zoned`](crate::time::Zoned), such as from [`laravel::now`](crate::now),
-    /// or a [`Timestamp`](crate::time::Timestamp), and stop it there.
+    /// Move the application's time to the given time, and stop it there. The
+    /// time is a [`Zoned`](crate::time::Zoned), such as one from
+    /// [`laravel::now`](crate::now), or a [`Timestamp`](crate::time::Timestamp).
     ///
     /// # Panics
     ///
@@ -140,7 +139,7 @@ impl Application {
         self.travel_to(self.now())
     }
 
-    /// Return to the present: the application's time is the system's again.
+    /// Return to the present, so the application's time is the system's time again.
     pub fn travel_back(&self) -> &Self {
         self.clock().stop_at(None);
 
@@ -175,9 +174,9 @@ impl Application {
 /// ```
 ///
 /// Everything that resolves the service from then on receives the
-/// replacement: handlers, middleware, commands and factories. Services that
-/// already hold the original, because they were built with it, keep it, so
-/// swap a service before making the requests that use it.
+/// replacement, including handlers, middleware, commands and factories.
+/// Services built with the original keep the original. Swap a service before
+/// making the requests that use it.
 impl Application {
     /// Register `service` in place of the application's `T`, and return
     /// its shared handle, for assertions: `let mailer = app.swap(FakeMailer::default())`.

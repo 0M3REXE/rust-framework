@@ -10,12 +10,12 @@ use crate::context::Context;
 
 /// The current time in UTC.
 ///
-/// The system's time, unless a test has [traveled](crate::Application::travel) to another.
+/// It's the system's time, unless a test has [traveled](crate::Application::travel) to another.
 ///
-/// Laravel Omega reads the time through it, for signed URLs and sessions, and your code should too,
-/// so tests can move it rather than wait.
+/// Laravel Omega reads the time through `now` for signed URLs and sessions. Your code should too,
+/// so tests can move the time rather than wait.
 ///
-/// It's a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),
+/// The result is a [`Zoned`](crate::time::Zoned), from [`laravel::time`](crate::time),
 /// which formats, compares and does calendar math:
 ///
 /// ```
@@ -31,7 +31,7 @@ use crate::context::Context;
 /// # Panics
 ///
 /// Panics outside of the application, such as in a task spawned without its
-/// [`Context`], whose time a test can't move.
+/// [`Context`]. A test can't move the time in such a task.
 #[track_caller]
 #[must_use]
 pub fn now() -> Zoned {
@@ -40,13 +40,13 @@ pub fn now() -> Zoned {
 
 /// The application's time as an instant, for the framework's own expiry
 /// checks, which need no timezone. Stores, sessions and configuration may be
-/// used outside of the application, where it's the system's time.
+/// used outside of the application, where `system_now` returns the system's time.
 pub fn system_now() -> SystemTime {
     Context::current().map_or_else(SystemTime::now, |context| context.clock().now())
 }
 
 /// A lifetime as an exact duration from now, on the application's clock. Calendar units count
-/// in UTC; a negative lifetime is zero, and one too long to represent is the longest duration.
+/// in UTC. A negative lifetime becomes zero, and one too long to represent becomes the longest duration.
 pub fn exact_duration(lifetime: impl Into<ZonedArithmetic>) -> Duration {
     let now = utc(system_now());
     let Ok(later) = now.checked_add(lifetime) else {
@@ -65,8 +65,8 @@ fn utc(time: SystemTime) -> Zoned {
 /// An application's clock: the system's, or a time a test stopped it at.
 #[derive(Debug, Default)]
 pub struct Clock {
-    /// Nanoseconds since the Unix epoch, or `0` for the system's time. An
-    /// atomic, rather than a lock, since every request reads it.
+    /// Nanoseconds since the Unix epoch, or `0` for the system's time. It's an
+    /// atomic rather than a lock, since every request reads it.
     stopped_at: AtomicU64,
 }
 

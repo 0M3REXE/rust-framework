@@ -10,9 +10,9 @@ use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Prompt
 
 /// A command's output and interactive input.
 ///
-/// Plain lines and tables use stdout; informational and diagnostic messages,
-/// success and step messages, prompts and progress use stderr.
-/// Styling is disabled for redirected streams, `NO_COLOR`, and in-process tests.
+/// Plain lines and tables use stdout. Informational and diagnostic messages,
+/// success and step messages, prompts, and progress use stderr. The console
+/// disables styling for redirected streams, under `NO_COLOR`, and in in-process tests.
 #[derive(Debug)]
 pub struct Console {
     output: Output,
@@ -21,9 +21,9 @@ pub struct Console {
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
-    /// The streams a write failed on, which later writes skip...
+    /// The streams that a write failed on. Later writes skip them.
     closed: Closed,
-    /// The first failed write the command hasn't seen, which it ends with...
+    /// The first failed write that the command hasn't seen. The command ends with it.
     failure: Option<io::Error>,
 }
 
@@ -63,8 +63,8 @@ enum Output {
     },
 }
 
-/// Why a write failed when the terminal's output stopped being read, such as
-/// by `head` once it has its lines: the command can end quietly.
+/// Why a write failed when nothing reads the terminal's output anymore, such
+/// as after `head` has its lines. The command can end quietly.
 #[derive(Debug, thiserror::Error)]
 #[error("the console's output was closed")]
 pub(crate) struct OutputClosed;
@@ -216,7 +216,7 @@ impl Console {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
-    /// Whether progress displays may animate: someone is watching stderr, whatever stdin is.
+    /// Whether progress displays may animate. Unlike [`is_interactive`](Self::is_interactive), it ignores stdin.
     pub(super) fn can_animate(&self) -> bool {
         !self.is_captured() && !self.no_interaction && io::stderr().is_terminal()
     }
@@ -236,25 +236,25 @@ impl Console {
         self.verbosity
     }
 
-    /// Whether ordinary output and progress are suppressed (`-q` or `--quiet`).
+    /// Whether ordinary output and progress are suppressed, with `-q` or `--quiet`.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
         self.verbosity == Verbosity::Quiet
     }
 
-    /// Whether verbose details are enabled (`-v`, `-vv` or `-vvv`).
+    /// Whether verbose details are enabled, with `-v`, `-vv`, or `-vvv`.
     #[must_use]
     pub fn is_verbose(&self) -> bool {
         self.verbosity >= Verbosity::Verbose
     }
 
-    /// Whether very verbose details are enabled (`-vv` or `-vvv`).
+    /// Whether very verbose details are enabled, with `-vv` or `-vvv`.
     #[must_use]
     pub fn is_very_verbose(&self) -> bool {
         self.verbosity >= Verbosity::VeryVerbose
     }
 
-    /// Whether debugging details are enabled (`-vvv` or higher).
+    /// Whether debugging details are enabled, with `-vvv` or higher.
     #[must_use]
     pub fn is_debug(&self) -> bool {
         self.verbosity >= Verbosity::Debug
@@ -300,14 +300,14 @@ impl Console {
     ///
     /// Supports `fg`, `bg`, and `options` attributes, closed with `</>`. Nested tags inherit
     /// and restore outer formatting. Colors include ANSI names, Tailwind CSS v4.3.3 shades,
-    /// and `#rgb` / `#rrggbb`. Options are `bold`, `underscore`, `blink`, `reverse`, `conceal`.
+    /// and `#rgb` or `#rrggbb` values. Options are `bold`, `underscore`, `blink`, `reverse`, and `conceal`.
     /// Use [`escape_markup`](super::escape_markup) for interpolated literal or untrusted text.
     ///
     /// Unknown or invalid tags and their matching `</>` remain literal. Unclosed styles end
-    /// at this call; unmatched `</>` remains literal. `\<` and `\\` escape `<` and `\`.
-    /// Raw terminal escapes and control characters except newlines and tabs are removed.
+    /// with this call. An unmatched `</>` remains literal. `\<` and `\\` escape `<` and `\`.
+    /// `markup` removes raw terminal escapes, and control characters other than newlines and tabs.
     /// Captured, redirected, `NO_COLOR`, and `TERM=dumb` output omits recognized tags and
-    /// styling. Quiet mode suppresses the line, just like [`line`](Self::line).
+    /// styling. Quiet mode suppresses the line, as it does for [`line`](Self::line).
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -442,7 +442,7 @@ impl Console {
     }
 
     /// Fail with the error of the first write that failed, such as once
-    /// nothing reads stdout. The output methods don't return errors: after a
+    /// nothing reads stdout. The output methods don't return errors. After a
     /// write to stdout or stderr fails, they skip later writes to that stream,
     /// and the command ends with the failure when it returns. A command that
     /// writes in a long loop can call this to stop early.
@@ -458,8 +458,8 @@ impl Console {
     ///
     /// # Errors
     ///
-    /// Fails when a write failed. It returns the error once; the command
-    /// then ends with it, unless it handles the error.
+    /// Fails when a write failed. It returns the error once. The command then
+    /// ends with that error, unless the command handles it.
     pub fn ensure_written(&mut self) -> io::Result<()> {
         self.take_failure().map_or(Ok(()), Err)
     }
@@ -637,7 +637,7 @@ impl Console {
         Prompt::text(self, question.into(), true)
     }
 
-    /// Ask for a yes/no answer. An explicit default is required without interaction.
+    /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -671,9 +671,9 @@ impl Console {
         ChoicePrompt::new(self, question.into(), choices)
     }
 
-    /// Choose multiple values. Space toggles an option; Enter submits.
+    /// Choose multiple values. Space toggles an option, and Enter submits.
     /// Empty selections are accepted unless `required(true)` is set.
-    /// Values are returned in menu order, including in tests and with defaults.
+    /// The prompt returns values in menu order, including in tests and with defaults.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {

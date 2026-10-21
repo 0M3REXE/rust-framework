@@ -20,14 +20,14 @@ use crate::foundation::logging::duration_ms;
 /// The target of the cache's log lines.
 const TARGET: &str = crate::foundation::logging::CACHE_TARGET;
 
-/// One named cache store, with typed values: what [`laravel::cache::store`](super::store) returns.
+/// One named cache store, with typed values. [`laravel::cache::store`](super::store) returns it.
 ///
-/// Values are encoded as JSON, so anything Serde can serialize can be cached, and reading
-/// it back as another type is an error rather than a miss. Every key is prefixed with the
-/// cache prefix. Repositories are cheap to clone and share their store.
+/// The repository encodes values as JSON, so it can cache anything Serde can serialize. Reading
+/// a value back as another type is an error rather than a miss. The repository prefixes every key
+/// with the cache prefix. Repositories are cheap to clone and share their store.
 ///
-/// Its operations panic outside the application: take a repository into a task with
-/// [`laravel::task::spawn`](crate::task::spawn), not `tokio::spawn`.
+/// A repository's operations panic outside the application. To use a repository in a task,
+/// spawn the task with [`laravel::task::spawn`](crate::task::spawn), not `tokio::spawn`.
 ///
 /// ```no_run
 /// # #[derive(serde::Serialize, serde::Deserialize)] struct Report;
@@ -71,11 +71,11 @@ impl Repository {
 
     /// This store, remembering the values it reads for the rest of the current request,
     /// command or [scope](crate::Application::scope), so reading a key again doesn't go back to
-    /// the store. Misses are remembered too.
+    /// the store. It remembers misses too.
     ///
-    /// Writing a key, through any repository for the store, forgets what was remembered for it,
-    /// and flushing forgets everything. Reading a remembered value isn't logged as a
-    /// cache hit or miss again.
+    /// Writing a key through any repository for the store forgets the value remembered for that
+    /// key, and flushing forgets every value. The repository doesn't log a read of a remembered
+    /// value as a cache hit or miss again.
     ///
     /// ```no_run
     /// # #[derive(serde::Deserialize)] struct Settings;
@@ -116,7 +116,7 @@ impl Repository {
         Ok(self.read(key).await?.is_some())
     }
 
-    /// The values of several keys, in the order of `keys`: `None` for each key that's missing
+    /// The values of several keys, in the order of `keys`, with `None` for each key that's missing
     /// or expired. The database store reads them in one query.
     ///
     /// ```no_run
@@ -219,7 +219,7 @@ impl Repository {
     }
 
     /// Store a value only when the key has none, and say whether it was stored. Checking
-    /// and storing are one atomic operation, so concurrent callers can use it as a claim.
+    /// and storing are one atomic operation, so concurrent callers can use `add` as a claim.
     /// A zero TTL stores nothing.
     ///
     /// # Errors
@@ -250,8 +250,8 @@ impl Repository {
     }
 
     /// Add `by` to an integer value atomically, keeping its expiry, and return the result.
-    /// A missing or expired key returns `None` and stays missing: [`add`](Self::add) a
-    /// starting value first.
+    /// A missing or expired key returns `None` and stays missing. To start a count,
+    /// [`add`](Self::add) a starting value first.
     ///
     /// ```no_run
     /// use laravel::time::ToSpan;
@@ -281,7 +281,7 @@ impl Repository {
 
     /// Add `by` to an integer value atomically, keeping its expiry, or [add](Self::add) the key
     /// with `by` as its value for `ttl` when it's missing or expired. Returns the result. The
-    /// lifetime only applies when the key is added; refresh an existing one with [`touch`](Self::touch).
+    /// lifetime applies only when the key is added. To refresh an existing key, use [`touch`](Self::touch).
     /// A negative `by` counts down. With a zero lifetime, only an existing value changes.
     ///
     /// ```no_run
@@ -386,8 +386,9 @@ impl Repository {
 
     /// The cached value of a key, or the callback's value, which is stored for `ttl`.
     ///
-    /// Concurrent misses each run the callback; use [`add`](Self::add) as a claim when the
-    /// work must happen once. A callback's error is returned, and nothing is stored.
+    /// Concurrent misses each run the callback. When the work must happen once, use
+    /// [`add`](Self::add) as a claim. When the callback fails, `remember` returns its error and
+    /// stores nothing.
     ///
     /// ```no_run
     /// # #[derive(serde::Serialize, serde::Deserialize)] struct User;
@@ -424,11 +425,12 @@ impl Repository {
 
     /// The cached value of a key, served while it's stale and refreshed in the background.
     ///
-    /// For `fresh` after the callback computes it, the value is returned as is. After that,
-    /// until `stale` has passed, the stale value is returned at once while a
-    /// [background task](crate::task::background) runs the callback and stores the new value,
-    /// holding a [lock](Self::lock) so only one process refreshes it. After `stale`, the value
-    /// has expired, and the callback runs before returning, as in [`remember`](Self::remember).
+    /// For `fresh` after the callback computes the value, `flexible` returns it as is. After that,
+    /// until `stale` has passed, `flexible` returns the stale value at once. Meanwhile, a
+    /// [background task](crate::task::background) runs the callback and stores the new value.
+    /// The task holds a [lock](Self::lock), so only one process refreshes the value. After
+    /// `stale`, the value has expired, and the callback runs before `flexible` returns, as in
+    /// [`remember`](Self::remember).
     ///
     /// ```no_run
     /// # #[derive(serde::Serialize, serde::Deserialize)] struct Stats;
@@ -442,8 +444,8 @@ impl Repository {
     /// # Ok(()) }
     /// ```
     ///
-    /// The callback may run after the request has finished, so it owns what it uses: clone
-    /// or move values into it. Background failures are reported rather than returned.
+    /// The callback may run after the request has finished, so it must own what it uses. Clone
+    /// or move values into it. `flexible` reports background failures rather than returning them.
     ///
     /// # Errors
     ///
@@ -483,9 +485,9 @@ impl Repository {
         Ok(value)
     }
 
-    /// Remove expired values and locks from the store now. The database store also does this
-    /// in the background, at most once per its `prune_every` interval; the memory store sweeps
-    /// itself as values are written.
+    /// Remove expired values and locks from the store now. The database store also prunes in
+    /// the background, at most once per its `prune_every` interval. The memory store sweeps
+    /// itself as it writes values.
     ///
     /// # Errors
     ///
@@ -494,7 +496,7 @@ impl Repository {
         self.store.prune().await
     }
 
-    /// Remove every value in the store. The prefix doesn't limit what's removed: flushing a
+    /// Remove every value in the store. The prefix doesn't limit what `flush` removes. Flushing a
     /// database store empties its table.
     ///
     /// # Errors
@@ -534,8 +536,9 @@ impl Repository {
         Lock::new(Arc::clone(&self.store), name, self.key(name), exact_duration(ttl), None)
     }
 
-    /// A lock held by `owner`, from another lock's [`owner`](Lock::owner), to release or check it
-    /// in another task or process. Refresh it with [`refresh_for`](Lock::refresh_for).
+    /// A lock held by `owner`, the token from another lock's [`owner`](Lock::owner). Use it to
+    /// release or check the lock in another task or process. Refresh it with
+    /// [`refresh_for`](Lock::refresh_for).
     ///
     /// ```no_run
     /// # async fn example(owner: String) -> laravel::Result<()> {
@@ -557,7 +560,8 @@ impl Repository {
         format!("{}{key}", self.prefix)
     }
 
-    /// Read a key's value, logging the hit or miss, or the value memoized in this context.
+    /// Read a key's value from the store and log the hit or miss, or return the value memoized in
+    /// this context.
     async fn read(&self, key: &str) -> Result<Option<String>> {
         let prefixed = self.key(key);
         let memos = self.memos(context());
@@ -632,7 +636,7 @@ impl Repository {
         context.cache_memos().forget(self.id, keys);
     }
 
-    /// A store operation's span, for tracing tools: `debug`, named by the operation, such as `cache.get`.
+    /// A store operation's `debug` span for tracing tools, named by the operation, such as `cache.get`.
     fn span(&self, operation: &'static str, key: Option<&str>) -> tracing::Span {
         tracing::debug_span!(
             target: TARGET,

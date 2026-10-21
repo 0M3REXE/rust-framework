@@ -41,7 +41,7 @@ const ERROR_BODY_LIMIT: usize = 8 * 1024;
 /// | [`user_agent`](Self::user_agent) | `Laravel-Omega/` and the framework's version |
 ///
 /// The framework registers one with these defaults. Register your own, as an instance, to change
-/// them; requests reach it without waiting for a build, so they work in other services' factories:
+/// them. Requests reach it without waiting for a build, so they work in other services' factories:
 ///
 /// ```
 /// use laravel::Application;
@@ -129,7 +129,7 @@ impl Client {
     }
 
     /// Start a request with any method using this client. The request owns a shared handle,
-    /// so it can outlive this value. Clones of a client share its connection pool; changing
+    /// so it can outlive this value. Clones of a client share its connection pool. Changing
     /// transport settings on one clone gives that clone a new pool.
     pub fn request(&self, method: Method, url: impl Into<String>) -> PendingRequest {
         PendingRequest {
@@ -159,7 +159,7 @@ impl Client {
     }
 
     /// Wait this long for each response, including its body, unless a request sets its own
-    /// [`timeout`](PendingRequest::timeout): a span such as `10.seconds()`, or a
+    /// [`timeout`](PendingRequest::timeout). Pass a span such as `10.seconds()`, or a
     /// `std::time::Duration`. Zero means no limit.
     #[must_use]
     pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
@@ -177,7 +177,7 @@ impl Client {
 
     /// Configure the underlying reqwest transport, such as its certificates, proxy or redirect
     /// policy. Callbacks run in order when the transport is built, after the client's connect
-    /// timeout is set. Concurrent first requests may run them concurrently; keep them free of
+    /// timeout is set. Concurrent first requests may run them concurrently, so keep them free of
     /// side effects. Request timeouts, hooks, retries and fakes still apply.
     ///
     /// ```
@@ -232,9 +232,9 @@ impl Client {
     }
 
     /// See every response, including each retried attempt's and faked ones, such as to
-    /// record metrics. A [streamed](PendingRequest::stream) response from the network is seen
-    /// as it begins, without its body, unless its status fails the request, in which case the
-    /// hook sees its diagnostic body.
+    /// record metrics. The hook sees a [streamed](PendingRequest::stream) response from the
+    /// network as it begins, without its body. If the response's status fails the request, the
+    /// hook sees its diagnostic body instead.
     #[must_use]
     pub fn after_response(mut self, hook: impl Fn(&Response) + Send + Sync + 'static) -> Self {
         self.after_response.push(Arc::new(hook));
@@ -436,7 +436,7 @@ impl Client {
         let mut builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        // A buffered response's timeout covers its whole body; a stream's covers each wait instead...
+        // A buffered response's timeout covers its whole body, but a stream's covers each wait instead...
         if !streaming && !timeout.is_zero() {
             builder = builder.timeout(timeout);
         }
@@ -545,8 +545,8 @@ impl Sender {
     }
 }
 
-/// A request ready to send: its method, URL and headers, and its body, whose files are only
-/// read as each attempt sends it.
+/// A request ready to send: its method, URL and headers, and its body. Each attempt reads the
+/// body's files only as it sends them.
 struct Prepared {
     head: Request,
     body: Outgoing,
@@ -563,7 +563,7 @@ struct Opened {
 }
 
 impl Opened {
-    /// The response so far, for hooks, fakes and errors: without a body that's still arriving.
+    /// The response so far, for hooks, fakes and errors, without a body that's still arriving.
     fn so_far(&self) -> Response {
         let body = match &self.body {
             Body::Read(body) => body.clone(),
@@ -631,7 +631,7 @@ fn log(request: &Request, outcome: Result<StatusCode, &Error>, started: Instant)
     }
 }
 
-/// Registers the default [`Client`]; an application's own registration replaces it.
+/// Registers the default [`Client`]. An application's own registration replaces it.
 pub(crate) struct ClientServiceProvider;
 
 impl ServiceProvider for ClientServiceProvider {

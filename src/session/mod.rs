@@ -15,9 +15,9 @@
 //! }
 //! ```
 //!
-//! Data is kept by the configured [driver](crate::config::session::Driver):
-//! in the encrypted session cookie itself, in files, in a database table, in
-//! Redis, or in memory.
+//! The configured [driver](crate::config::session::Driver) keeps the data in
+//! the encrypted session cookie itself, in files, in a database table, in
+//! Redis, in memory, or in a store that an application or package registers.
 
 #[cfg(feature = "database")]
 mod database;
@@ -44,19 +44,19 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
 
-/// Data a response asks to flash to the session, such as with
-/// [`Redirect::with`](crate::Redirect::with): flashed by `StartSession` on
-/// the way out.
+/// Data that a response asks to flash to the session, such as with
+/// [`Redirect::with`](crate::Redirect::with). `StartSession` flashes it as
+/// the response leaves.
 #[derive(Debug, Clone)]
 pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
 
-/// Values a test request starts its session with: the test client's
-/// `with_session`.
+/// Values that a test request starts its session with, from the test
+/// client's `with_session`.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
 
-/// Marks a test request, whose session is kept on the response, as it was
-/// saved, for the test client's session assertions.
+/// Marks a test request, so that `StartSession` keeps the saved session on
+/// the response for the test client's session assertions.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RecordSession;
 
@@ -69,7 +69,8 @@ const ID_LENGTH: usize = 40;
 
 /// The current request's session. Clones share it.
 ///
-/// Changes are kept in memory and saved when the response is sent.
+/// The session keeps changes in memory, and `StartSession` saves them when
+/// the response is sent.
 ///
 /// As a handler or middleware argument, it's the request's session. On a
 /// route without one, outside the `web` group, the request fails with a
@@ -99,9 +100,9 @@ pub(crate) fn missing() -> Error {
 struct Store {
     id: String,
     attributes: Map<String, Value>,
-    /// The ID the session was started with, whose stored data is the one
-    /// to destroy when it's invalidated, however many new IDs it's had
-    /// since: those were never stored.
+    /// The ID the session started with. Invalidating the session destroys
+    /// this ID's stored data, however many new IDs the session has had since,
+    /// because the new IDs were never stored.
     started_as: String,
     invalidated: bool,
 }
@@ -151,8 +152,8 @@ impl Session {
     }
 
     /// Input flashed after a previous form submission, such as one that
-    /// failed validation, by dotted path, without consuming it. `None`
-    /// when the field wasn't submitted.
+    /// failed validation, by dotted path. Reading it doesn't consume it.
+    /// Returns `None` when the field wasn't submitted.
     ///
     /// ```
     /// # fn form(session: &laravel::session::Session) {
@@ -182,7 +183,7 @@ impl Session {
     /// Store a value, by dot-notation key.
     ///
     /// A value that can't be serialized as JSON, such as a map with
-    /// non-string keys, is logged as an error and not stored.
+    /// non-string keys, isn't stored, and `put` logs an error.
     pub fn put(&self, key: &str, value: impl Serialize) {
         if let Some(value) = to_json(key, value) {
             self.store().put(key, value);
@@ -282,8 +283,8 @@ impl Session {
         Ok(())
     }
 
-    /// Remove all data and give the session a new ID, like when a user logs
-    /// out. The old ID's stored data is destroyed.
+    /// Remove all data and give the session a new ID, as when a user logs
+    /// out. `StartSession` destroys the old ID's stored data.
     ///
     /// # Errors
     ///
@@ -362,7 +363,7 @@ impl Store {
     }
 }
 
-/// A value as JSON, or `None` (logged) when it can't be serialized.
+/// A value as JSON, or `None` after logging an error when it can't be serialized.
 fn to_json(key: &str, value: impl Serialize) -> Option<Value> {
     serde_json::to_value(value)
         .inspect_err(
@@ -371,14 +372,14 @@ fn to_json(key: &str, value: impl Serialize) -> Option<Value> {
         .ok()
 }
 
-/// A session ID is as good as the user's password, so it isn't shown.
+/// A session ID is as good as the user's password, so `Debug` doesn't show it.
 impl fmt::Debug for Session {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session").finish_non_exhaustive()
     }
 }
 
-/// A cookie with the session's attributes: path, domain, `Secure` and `SameSite`.
+/// A cookie with the session's attributes: path, `HttpOnly`, `Secure`, `SameSite`, lifetime, and domain.
 pub(crate) fn session_cookie(app: &Config, name: &str, value: String) -> CookieBuilder<'static> {
     let config = &app.session;
     let mut cookie = Cookie::build((name.to_owned(), value))
@@ -451,8 +452,8 @@ fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
 ///
 /// # Errors
 ///
-/// Fails with a server error when the request has no session: outside of
-/// the `web` group's routes, which start one.
+/// Fails with a server error when the request has no session. Only the
+/// `web` group's routes start one.
 ///
 /// # Panics
 ///

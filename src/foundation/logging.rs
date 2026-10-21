@@ -24,8 +24,8 @@ use crate::context::Context;
 /// A `tracing` layer, boxed so layers of different types can be kept together.
 pub(super) type BoxedLayer = Box<dyn Layer<Registry> + Send + Sync>;
 
-/// More places for log events to go, alongside the configured channels:
-/// any `tracing` [`Layer`], such as Sentry's.
+/// Extra places for log events to go alongside the configured channels.
+/// Each one is a `tracing` [`Layer`], such as Sentry's.
 ///
 /// ```no_run
 /// # fn sentry_layer() -> impl tracing_subscriber::Layer<tracing_subscriber::Registry> + Send + Sync { tracing_subscriber::layer::Identity::new() }
@@ -86,7 +86,7 @@ impl fmt::Debug for LogLayers {
     }
 }
 
-/// The layers waiting to be installed: taken by the first install.
+/// The layers waiting to be installed. The first install takes them.
 #[derive(Debug, Default)]
 pub struct PendingLayers(Mutex<Option<LogLayers>>);
 
@@ -104,10 +104,10 @@ impl PendingLayers {
     }
 }
 
-/// Keeps the logger writing: lines are written on background threads, and
+/// Keeps the logger writing. Background threads write the lines, and
 /// dropping the guard flushes them. With the `opentelemetry` feature,
-/// dropping the guard also exports the spans that are still waiting. Hold it
-/// for as long as the application runs.
+/// dropping the guard also exports the spans that are still waiting. Hold the
+/// guard for as long as the application runs.
 #[derive(Debug)]
 #[must_use = "logs stop being written when the guard is dropped"]
 pub struct LogGuard {
@@ -135,7 +135,7 @@ pub enum LoggingError {
     Files {
         /// The directory.
         path: String,
-        /// Why.
+        /// Why the directory can't be written.
         source: rolling::InitError,
     },
     /// The process already has a logger, such as one a test installed.
@@ -149,21 +149,21 @@ pub enum LoggingError {
 }
 
 impl Application {
-    /// Install the application's logger: every `tracing` event from then
-    /// on, the application's and its packages', is written to each of the
-    /// configured channels, and sent to the layers added with
+    /// Install the application's logger. From then on, the logger writes
+    /// every `tracing` event from the application and its packages to each
+    /// configured channel, and sends the event to the layers added with
     /// [`with_logging`](super::ApplicationBuilder::with_logging).
-    /// [`Application::run`] does this for every command.
+    /// [`Application::run`] installs the logger for every command.
     ///
-    /// With the `opentelemetry` feature, it exports spans too, when the
+    /// With the `opentelemetry` feature, the logger also exports spans when the
     /// [`opentelemetry`](crate::config::Config::opentelemetry) section
     /// enables exporting or the application gave a
     /// [tracer provider](LogLayers::tracer_provider).
     ///
     /// # Errors
     ///
-    /// Fails when the `daily` channel can't write its directory, the
-    /// OpenTelemetry exporter's configuration is invalid, or the process
+    /// Fails when the `daily` channel can't write its directory, when the
+    /// OpenTelemetry exporter's configuration is invalid, or when the process
     /// already has a logger.
     pub fn init_logging(&self) -> Result<LogGuard, LoggingError> {
         let config = &self.config().logging;
@@ -298,9 +298,9 @@ fn channel_layer(channel: &LogChannel, config: &Logging, writer: NonBlocking, an
     }
 }
 
-/// A channel's line format, plus the values added to the context the line
-/// is written in: after the event's fields in text, and as `context` in
-/// JSON.
+/// A channel's line format, plus the context values written with each line.
+/// Text lines show them after the event's fields, and JSON lines show them
+/// as `context`.
 struct WithContext<F> {
     format: F,
     json: bool,
@@ -437,12 +437,13 @@ impl tracing::field::Visit for RequestMessage {
 
 /// How a text channel formats fields: as `fmt`'s default does, without the
 /// [OpenTelemetry fields](is_telemetry_field), and as a type of its own.
-/// Layers whose field formats are the same type share each span's
-/// formatted fields, and each adds a field recorded later, such as the
-/// request's route, to them again, so it'd be written once for every
-/// channel. There's a type per destination, and each destination may have
-/// one channel, which `try_create` checks; channels that share a
-/// destination, such as named files, would need another way.
+/// Layers whose field formats have the same type share each span's
+/// formatted fields. Each of those layers appends a field recorded later,
+/// such as the request's route, to the shared fields, so the field would
+/// appear once for every channel. Each destination has its own type, and
+/// `try_create` checks that each destination has at most one channel.
+/// Channels that share a destination, such as named files, would need
+/// another approach.
 struct ChannelFields<const CHANNEL: usize>;
 
 impl<'writer, const CHANNEL: usize> FormatFields<'writer> for ChannelFields<CHANNEL> {
@@ -564,9 +565,9 @@ impl<V: tracing::field::Visit> tracing::field::Visit for WithoutTelemetry<'_, V>
     }
 }
 
-/// The fields the framework's spans carry for OpenTelemetry, in its semantic
-/// conventions' names: channels leave them out, since each repeats a field
-/// the line already has, such as `method`, or only matters to a tracing tool.
+/// The fields the framework's spans record for OpenTelemetry, under the names
+/// from its semantic conventions. Channels leave them out, since each one repeats
+/// a field the line already has, such as `method`, or matters only to a tracing tool.
 fn is_telemetry_field(name: &str) -> bool {
     matches!(
         name,
@@ -586,8 +587,8 @@ fn is_telemetry_field(name: &str) -> bool {
 }
 
 /// Whether a span times one database query, cache operation or Redis
-/// command: those are for tracing tools, so channels leave them out and
-/// their lines keep the request's or command's span.
+/// command. Those spans are for tracing tools, so channels leave them out,
+/// and their lines keep the request's or command's span.
 fn is_operation_span(metadata: &Metadata<'_>) -> bool {
     metadata.is_span() && matches!(metadata.target(), DB_TARGET | CACHE_TARGET | REDIS_TARGET)
 }

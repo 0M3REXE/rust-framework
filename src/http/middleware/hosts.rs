@@ -39,7 +39,7 @@ enum Hosts {
 }
 
 impl TrustHosts {
-    /// Trust the host in `APP_URL`, and its subdomains: the default.
+    /// Trust the host in `APP_URL`, and its subdomains. This is the default.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

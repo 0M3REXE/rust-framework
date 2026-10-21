@@ -5,7 +5,7 @@ use std::hash::BuildHasher;
 
 /// Inspiring quotes, each written as `"The quote. - Its author"`.
 ///
-/// Every application has it, so a command or handler takes it as an argument:
+/// Every application registers `Inspiring`, so a command or handler can take it as an argument:
 ///
 /// ```
 /// use laravel::console::{Console, command};

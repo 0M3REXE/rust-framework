@@ -8,9 +8,9 @@ use minijinja::{Error, ErrorKind, State};
 
 use crate::view::{AttributeValue, Attributes, Html};
 
-/// The `attributes(..)` function: a map of attributes, displayed as HTML,
-/// with the methods of [`Attributes`]. Given attributes already, it gives
-/// them back, so components can pass theirs on to others.
+/// The `attributes(..)` function returns a map of attributes that displays as
+/// HTML and has the methods of [`Attributes`]. Called with attributes, it
+/// returns them unchanged, so components can pass theirs on to other components.
 pub(super) fn attributes(given: Option<Value>) -> Result<Value, Error> {
     match given {
         Some(given) if given.downcast_object_ref::<TemplateAttributes>().is_some() => Ok(given),
@@ -89,7 +89,7 @@ impl Object for TemplateAttributes {
     }
 }
 
-/// The names given to `only` and `except`: each an argument, or a list.
+/// The names given to `only` and `except`, as separate arguments or as one list.
 fn names(args: &[Value]) -> Result<Vec<String>, Error> {
     let mut names = Vec::new();
     for arg in args {
@@ -119,9 +119,9 @@ fn insert_map(attributes: &mut Attributes, map: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-/// An attribute from a template's value: escaped unless it's safe, left out
-/// when it's `false`, `none` or undefined, and, for `class`, a list of
-/// classes and maps of classes to conditions.
+/// An attribute from a template's value. The value is escaped unless it's safe,
+/// and left out when it's `false`, `none` or undefined. For `class`, the value
+/// may also be a list of classes and maps of classes to conditions.
 fn insert(attributes: &mut Attributes, name: &str, value: &Value) -> Result<(), Error> {
     let value = match value.kind() {
         ValueKind::Undefined | ValueKind::None => AttributeValue::Flag(false),

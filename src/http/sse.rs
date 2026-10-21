@@ -44,14 +44,14 @@ use crate::view::{Html, View};
 /// }
 /// ```
 ///
-/// Views are rendered as their events are sent. One that fails to render is
-/// reported, like any failure, and skipped: by then the response has begun,
-/// so it can't become an error page.
+/// Views are rendered as their events are sent. A view that fails to render
+/// is reported, like any failure, and skipped. By then the response has
+/// begun, so it can't become an error page.
 ///
-/// A comment is sent every 15 seconds on a quiet stream, so proxies don't
-/// close it, and the stream ends when the server begins to stop, so it
-/// doesn't hold up a deploy. It ends without its end event then, so browsers
-/// reconnect, to the new server.
+/// On a quiet stream, a comment is sent every 15 seconds so proxies don't
+/// close the connection. The stream ends when the server begins to stop, so
+/// it doesn't hold up a deploy. In that case it ends without its end event,
+/// so browsers reconnect to the new server.
 #[must_use = "an event stream does nothing unless it's returned as a response"]
 pub struct EventStream {
     events: BoxStream<'static, Event>,
@@ -89,7 +89,7 @@ impl EventStream {
     }
 
     /// Send a comment this often on a quiet stream, so proxies don't close
-    /// it: every 15 seconds by default.
+    /// the connection. The default is every 15 seconds.
     pub const fn keep_alive(mut self, every: Duration) -> Self {
         self.keep_alive = every;
         self
@@ -164,7 +164,7 @@ impl Event {
         self
     }
 
-    /// The event for Axum, or `None`, reported, when it can't be sent.
+    /// The event for Axum, or `None` when it can't be sent, after reporting why.
     fn into_sse(self) -> Option<sse::Event> {
         match self.sse() {
             Ok(event) => Some(event),
@@ -196,11 +196,11 @@ impl Event {
             Data::View(view) => view.render()?.into_string(),
             Data::Json(json) => json.map_err(|error| Error::msg(500, error))?,
         };
-        // Axum splits at both CR and LF; normalize CRLF to avoid adding blank data lines...
+        // Axum splits at both CR and LF, so normalize CRLF to avoid adding blank data lines...
         if data.contains("\r\n") {
             data = data.replace("\r\n", "\n");
         }
-        // Browsers drop events without data; a single line break still triggers their listeners...
+        // Browsers drop events without data, but a single line break still triggers their listeners...
         if data.is_empty() {
             data.push('\n');
         }
@@ -224,8 +224,8 @@ impl<D: Into<EventData>> From<D> for Event {
     }
 }
 
-/// An event's data: text, `Html`, a view, rendered as the event is sent, or
-/// JSON, with [`Json`](crate::http::Json).
+/// An event's data: text, `Html`, a view, or JSON with [`Json`](crate::http::Json).
+/// A view is rendered as the event is sent.
 #[derive(Debug, Clone)]
 pub struct EventData(Data);
 

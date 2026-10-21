@@ -18,7 +18,7 @@ const XSRF_COOKIE: &str = "XSRF-TOKEN";
 /// comes from the same origin (`Sec-Fetch-Site: same-origin`). Otherwise it
 /// must carry the session's CSRF token: in a `_token` field, an
 /// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript
-/// clients (including Inertia's) send from the `XSRF-TOKEN` cookie.
+/// clients, including Inertia, send from the `XSRF-TOKEN` cookie.
 ///
 /// ```
 /// use laravel::http::middleware::{MiddlewareConfig, PreventRequestForgery};
@@ -52,8 +52,8 @@ impl PreventRequestForgery {
         self
     }
 
-    /// Only check the origin, without the CSRF token fallback. Browsers only
-    /// send `Sec-Fetch-Site` over HTTPS.
+    /// Check only the origin, without the CSRF token fallback. Browsers send
+    /// `Sec-Fetch-Site` only over HTTPS.
     #[must_use]
     pub const fn origin_only(mut self) -> Self {
         self.origin_only = true;

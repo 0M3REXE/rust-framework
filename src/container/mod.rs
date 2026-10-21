@@ -5,14 +5,14 @@
 //!
 //! 1. **Register.** Providers declare services on a [`Registrar`]. Nothing
 //!    is built yet.
-//! 2. **Resolve.** A singleton is built once and shared from then on; a transient
+//! 2. **Resolve.** A singleton is built once and shared from then on. A transient
 //!    binding is built on every resolution. A factory resolves the services it needs from its
-//!    [`Resolver`]; a missing service, a cycle or a failing factory fails that
-//!    resolution, and a failed build is tried again the next time.
+//!    [`Resolver`]. A missing service, a cycle or a failing factory fails that
+//!    resolution, and the next resolution tries a failed build again.
 //!
 //! When the application boots, providers' boot hooks receive the [`Container`]
 //! to validate services and initialize integrations. Handlers take an [`Inject`]
-//! argument, and middleware, and anything else running in the application, call
+//! argument. Middleware and anything else running in the application call
 //! [`resolve`].
 
 mod callback;
@@ -78,7 +78,7 @@ pub(crate) struct Binding {
 /// Declares services and subsystem definitions, in
 /// [`ServiceProvider::register`](crate::foundation::ServiceProvider::register).
 ///
-/// The config is final by then, so it can decide which services to
+/// The config is final by then, so a provider can decide which services to
 /// register, or which implementation to build:
 ///
 /// ```
@@ -124,9 +124,9 @@ pub struct Registrar {
     pub(crate) ticks: Ticks,
     /// The crates whose services have been discovered.
     discovered_crates: HashSet<String>,
-    /// The discovered registration running now, which what it binds is attributed to.
+    /// The discovered registration running now, to attribute its bindings to.
     discovering: Option<&'static __Registration>,
-    /// Which discovered registration bound each key, per crate, to catch two binding the same one.
+    /// Which discovered registration bound each key, per crate, to catch two registrations binding the same key.
     discovered: HashMap<(&'static str, TypeId), &'static str>,
     /// Keys bound by two discovered registrations in the same crate, as startup errors.
     pub(crate) conflicts: Vec<String>,
@@ -184,12 +184,13 @@ impl Registrar {
         &mut self.events
     }
 
-    /// Register named session factories; only the selected factory runs, when a request first uses the session.
+    /// Register named session factories. Only the selected factory runs, when a request first uses the session.
     pub const fn sessions(&mut self) -> &mut Drivers {
         &mut self.sessions
     }
 
-    /// Register named cache drivers; each store using one is created by its factory when it's first used.
+    /// Register named cache drivers. A driver's factory creates each store that uses the driver
+    /// when the store is first used.
     ///
     /// ```
     /// use laravel::{cache::MemoryStore, container::Registrar, foundation::ServiceProvider};
@@ -312,7 +313,7 @@ impl Registrar {
     /// Register a service built anew by an async factory on every resolution.
     ///
     /// Concurrent resolutions run independent factories. Cloning the returned handle
-    /// shares that particular instance; this is not a per-request lifetime. A singleton
+    /// shares that particular instance. A transient binding has no per-request lifetime. A singleton
     /// that stores the service keeps the instance it received when it was built.
     /// Later registrations under the same type replace this one.
     ///
@@ -341,7 +342,7 @@ impl Registrar {
 
     /// Register an uncached factory returning a handle, including a trait object.
     ///
-    /// The factory runs on every resolution and returns `Arc<T>`; the key is `T`.
+    /// The factory runs on every resolution and returns `Arc<T>`, and the key is `T`.
     /// Returning an existing handle deliberately shares it instead of creating a new instance.
     ///
     /// ```
@@ -366,9 +367,9 @@ impl Registrar {
     /// Register a service built by an async factory the first time it's
     /// resolved, then shared. The factory resolves the services it depends
     /// on from the [`Resolver`] it's given, whatever order they were
-    /// registered in. When it fails, the next resolution calls it again.
+    /// registered in. When the factory fails, the next resolution calls it again.
     ///
-    /// Registering the same type again replaces it, so a later provider,
+    /// Registering the same type again replaces the registration, so a later provider,
     /// such as the application's own, can swap a package's service.
     pub fn singleton<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
@@ -381,7 +382,7 @@ impl Registrar {
 
     /// Register a shared service built on first resolution, including a trait object.
     ///
-    /// The factory returns `Arc<T>` and the key is `T`. It may resolve a concrete
+    /// The factory returns `Arc<T>` and the key is `T`. The factory may resolve a concrete
     /// singleton and return its handle as a trait object without rebuilding it.
     /// The trait must support dynamic dispatch and be `Send + Sync + 'static`.
     ///
@@ -436,12 +437,12 @@ impl Registrar {
     /// types, its [`#[listener]`](crate::event::listener) functions, and its
     /// [command functions](crate::console::macro@command).
     ///
-    /// Applications discover the `app` crate automatically: its services after providers
-    /// register theirs and before `with_services` callbacks, and its listeners as
-    /// [`Dispatcher::discover`] describes. Pass `env!("CARGO_CRATE_NAME")` from a package's
-    /// provider, or an application with a custom library name, to opt in. Each crate is
-    /// discovered once. Two of a crate's services registered under the same type stop the
-    /// application from starting.
+    /// Applications discover the `app` crate automatically. They register its services after
+    /// providers register theirs and before `with_services` callbacks, and its listeners as
+    /// [`Dispatcher::discover`] describes. To opt in, pass `env!("CARGO_CRATE_NAME")` from a
+    /// package's provider, or from an application with a custom library name. Each crate is
+    /// discovered once. If two of a crate's services register under the same type, the
+    /// application doesn't start.
     ///
     /// ```
     /// use laravel::{container::Registrar, foundation::ServiceProvider};
@@ -574,16 +575,16 @@ impl<T: Send + Sync + 'static> __Service<'_, T> {
 ///
 /// The function's arguments are resolved as the service is built: [`Inject<T>`] and `Arc<T>`
 /// for other services, [`Section<T>`](crate::config::Section) for a config section, and a
-/// [`Resolver`] for anything decided as it's built. It returns `laravel::Result<T>`, where `T`
-/// is the service, and runs the first time `T` is resolved, as a factory given to
+/// [`Resolver`] for anything decided during the build. The function returns `laravel::Result<T>`,
+/// where `T` is the service. It runs the first time `T` is resolved, as a factory given to
 /// [`Registrar::singleton`] does.
 ///
 /// Applications discover these functions in their `app` library crate, and packages opt in
-/// with [`Registrar::discover`]. Discovered services register after providers' and before the
+/// with [`Registrar::discover`]. Discovered services register after providers' services and before the
 /// application's `with_services` callbacks, so the application can still replace them.
 ///
 /// `#[singleton(as = dyn Trait)]` also registers the service under a trait contract, as the
-/// same instance; repeat `as = ..` for several.
+/// same instance. Repeat `as = ..` for several contracts.
 ///
 /// ```
 /// use laravel::config::Section;
@@ -610,11 +611,11 @@ pub use laravel_omega_macros::singleton;
 
 /// Register a struct as a service, built from its resolved fields.
 ///
-/// Each field is resolved as a [`#[singleton]`](singleton) function's arguments are: `Arc<T>`
+/// Each field is resolved the way a [`#[singleton]`](singleton) function's arguments are: `Arc<T>`
 /// and [`Inject<T>`] for other services, [`Section<T>`](crate::config::Section) for a config
 /// section, or a [`Resolver`]. Mark a field `#[service(default)]` to start it from its type's
-/// [`Default`] instead, and the struct `#[service(as = dyn Trait)]` to also register it under a
-/// trait contract. It's discovered like `#[singleton]` functions.
+/// [`Default`] instead. Mark the struct `#[service(as = dyn Trait)]` to also register it under a
+/// trait contract. The struct is discovered like `#[singleton]` functions.
 ///
 /// Services are singletons by default. Add `#[service(transient)]` to build a fresh
 /// instance on each resolution. Contracts inherit that lifetime:
@@ -699,8 +700,8 @@ struct Slot {
 
 enum State {
     Idle,
-    /// Every caller awaits the same build, which is kept here rather than owned by the
-    /// first caller, so a caller that stops waiting doesn't cancel it for the others.
+    /// Every caller awaits the same build. The slot keeps the build instead of the first
+    /// caller owning it, so a caller that stops waiting doesn't cancel it for the others.
     Building(Build),
     Built(Shared),
 }
@@ -744,10 +745,10 @@ pub(crate) struct Services(Arc<Inner>);
 
 struct Inner {
     config: Arc<Config>,
-    /// The application, held weakly since it holds its services; factories run in its context.
+    /// The application, held weakly since it holds its services. Factories run in its context.
     app: Weak<context::Shared>,
     slots: RwLock<HashMap<TypeId, Arc<Slot>>>,
-    /// Which factories are waiting for which others, as `(dependent, dependency)`: a cycle
+    /// Which factories are waiting for which others, as `(dependent, dependency)`. A cycle
     /// here is a service that depends on itself, whether through one chain of factories or
     /// factories resolving services concurrently.
     waiting: Mutex<Vec<(Product, Product)>>,
@@ -762,7 +763,7 @@ pub(crate) enum Product {
     Work(Arc<str>),
 }
 
-/// One factory invocation. Transient ancestry is local; only shared builds enter the wait graph.
+/// One factory invocation. Transient ancestry is local, and only shared builds enter the wait graph.
 #[derive(Clone)]
 pub(crate) struct BuildScope(Arc<BuildFrame>);
 
@@ -963,8 +964,8 @@ impl Services {
         build.await
     }
 
-    /// Note that a factory waits for another, unless that one is waiting for it,
-    /// which would never end.
+    /// Record that a factory waits for another, unless the other is already waiting
+    /// for it, since that wait would never end.
     fn wait_for(&self, dependent: Product, dependency: Product) -> Result<Waiting> {
         let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -980,7 +981,8 @@ impl Services {
         })
     }
 
-    /// The error for factories waiting for each other in a cycle, told from a service when one is in it.
+    /// The error for factories waiting for each other in a cycle. The message starts from a service
+    /// when the cycle has one.
     fn depends_on_itself(&self, mut cycle: Vec<Product>) -> Error {
         let first_service = cycle
             .iter()
@@ -1076,7 +1078,7 @@ async fn run_factory<T>(
         .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
 }
 
-/// Note that the factory `context` runs for, if any, waits for `work`'s factory, so a cycle
+/// Record that the factory `context` runs for, if any, waits for `work`'s factory, so a cycle
 /// back to it fails rather than hangs. The wait lasts until the returned guard is dropped.
 pub(crate) fn wait_for_work(context: &Context, work: &str) -> Result<Option<Waiting>> {
     let Some(dependent) = context.build_scope().and_then(BuildScope::shared_owner) else {
@@ -1115,8 +1117,8 @@ impl Drop for Waiting {
     }
 }
 
-/// What factories build from one to another through what each is waiting for,
-/// both included, if there's such a chain.
+/// The chain of products from `from` to `to`, both included, in which each product's
+/// factory waits for the next one, if there's such a chain.
 fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product) -> Option<Vec<Product>> {
     if from == to {
         return Some(vec![from.clone()]);
@@ -1139,7 +1141,7 @@ pub struct Resolver {
     config: Arc<Config>,
     /// Held weakly, so a service that keeps its factory's resolver doesn't keep the services alive.
     services: Weak<Inner>,
-    /// What the factory this was given builds.
+    /// What the factory that received this resolver builds.
     dependent: Option<BuildScope>,
 }
 
@@ -1151,7 +1153,7 @@ impl Resolver {
     }
 
     /// Resolve a service using its binding's lifetime. The handle keeps the
-    /// same instance alive when stored in another service; `T` needn't be `Clone`.
+    /// same instance alive when stored in another service, and `T` needn't be `Clone`.
     ///
     /// # Errors
     ///
@@ -1166,9 +1168,9 @@ impl Resolver {
         Services(services).resolve_for(self.dependent.as_ref()).await
     }
 
-    /// Run framework work's factory, such as a cache driver's, as a service's factory runs: in
-    /// a context of its own, with a resolver whose waits are the work's, and a panic failing
-    /// like an error. `work` names it in errors, such as "the cache store `redis`".
+    /// Run framework work's factory, such as a cache driver's, the way a service's factory runs.
+    /// The factory runs in a context of its own, with a resolver whose waits are the work's, and a
+    /// panic fails like an error. `work` names the work in errors, such as "the cache store `redis`".
     pub(crate) fn build_work<T, F, Fut>(
         &self,
         work: &str,
@@ -1216,7 +1218,7 @@ pub(crate) fn boot_error(message: impl Into<String>) -> Error {
 
 /// The application's services, as providers' [`boot`](crate::foundation::ServiceProvider::boot)
 /// methods and the application's [`booted`](crate::foundation::ApplicationBuilder::booted)
-/// callbacks receive them. Configure services in their factories; boot hooks validate them
+/// callbacks receive them. Configure services in their factories. Boot hooks validate them
 /// and initialize integrations through their public APIs.
 ///
 /// ```
@@ -1274,8 +1276,8 @@ impl fmt::Debug for Container {
 }
 
 /// A service from the container, from anywhere the application runs.
-/// Handlers usually take an [`Inject`] argument instead, but helpers, such as
-/// middleware and the closures given to [`once`](crate::once), have none.
+/// Handlers usually take an [`Inject`] argument instead. Middleware and helpers,
+/// such as the closures given to [`once`](crate::once), have no such argument.
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Plan;
@@ -1287,7 +1289,7 @@ impl fmt::Debug for Container {
 /// }
 /// ```
 ///
-/// Singletons are built on first resolution; transient bindings are built on every resolution.
+/// Singletons are built on first resolution, and transient bindings are built on every resolution.
 ///
 /// # Errors
 ///
@@ -1296,7 +1298,7 @@ impl fmt::Debug for Container {
 ///
 /// # Panics
 ///
-/// Panics outside of the application (see [`Context`](crate::context::Context)).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 #[track_caller]
 pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Result<Inject<T>>> + Send {
     let context = Context::expect("laravel::resolve()");
@@ -1331,8 +1333,8 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
 /// with [`Registrar::instance_as`], [`Registrar::singleton_as`], or [`Registrar::bind_as`].
 /// Cloning an injection shares the same service and does not require `T: Clone`.
 ///
-/// The service is built using its binding's lifetime. Responds with a server error, and
-/// reports it, when no provider registered the service or building it fails.
+/// The service is built using its binding's lifetime. When no provider registered the service,
+/// or building it fails, `Inject` rejects the request with a server error, which is reported.
 pub struct Inject<T: ?Sized>(Arc<T>);
 
 impl<T: ?Sized> Inject<T> {

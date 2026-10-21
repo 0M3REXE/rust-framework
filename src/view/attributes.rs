@@ -7,12 +7,12 @@ use crate::error::{Error, Result};
 use crate::html::escape_into;
 
 /// The attributes of an element, such as those a component is given. They
-/// display as HTML, each value escaped unless it's [`Html`]. In templates,
-/// it's `attributes(..)`.
+/// display as HTML, with each value escaped unless it's [`Html`]. In templates,
+/// the function is `attributes(..)`.
 ///
 /// A component [merges](Self::merge) its defaults with the attributes it's
-/// given: classes and styles are added to its own, and other attributes
-/// take the place of its defaults.
+/// given. Given classes and styles are added to the defaults, and other given
+/// attributes replace the defaults.
 ///
 /// ```
 /// use laravel::view::Attributes;
@@ -55,13 +55,13 @@ impl Attributes {
         Self::default()
     }
 
-    /// Set an attribute, in the place it already has, or else last.
+    /// Set an attribute, keeping its current position, or else adding it last.
     ///
     /// # Errors
     ///
     /// Fails with a server error when the name isn't a valid attribute
-    /// name, such as one with a space or a quote: names can't be escaped,
-    /// and one could add attributes of its own.
+    /// name, such as one with a space or a quote. Names can't be escaped, so
+    /// such a name could add attributes of its own.
     pub fn insert(&mut self, name: &str, value: impl Into<AttributeValue>) -> Result<()> {
         if !is_valid_name(name) {
             return Err(Error::msg(500, format!("`{name}` isn't a valid attribute name")));
@@ -111,10 +111,10 @@ impl Attributes {
 
     /// The attributes, with a component's defaults for any it wasn't given.
     ///
-    /// `class` and `style` are added to the defaults: classes after the
-    /// default ones, leaving out any that are already there, and styles
-    /// after the default ones, each ended with `;`. Other attributes take
-    /// the place of their defaults. The defaults come first, in their
+    /// A given `class` or `style` is added to its default. Given classes
+    /// follow the default ones, without any that are already there. Given
+    /// styles follow the default ones, and each ends with `;`. Other
+    /// attributes replace their defaults. The defaults come first, in their
     /// order, then the other attributes.
     #[must_use]
     pub fn merge(&self, defaults: Self) -> Self {
@@ -231,7 +231,7 @@ fn append(name: &str, default: &AttributeValue, given: &AttributeValue) -> Attri
     }
 }
 
-/// Two classes or styles, the default's first.
+/// Two classes or styles joined, with the default's first.
 fn join(name: &str, default: &str, given: &str) -> String {
     if name == "class" {
         let mut classes: Vec<&str> = Vec::new();
@@ -258,8 +258,8 @@ fn join(name: &str, default: &str, given: &str) -> String {
     styles.join(" ")
 }
 
-/// Whether a name is an attribute name, as HTML defines it: anything but
-/// controls, spaces, quotes, `>`, `/`, `=` and noncharacters.
+/// Whether a name is an attribute name, as HTML defines it. The name may hold
+/// anything except controls, spaces, quotes, `>`, `/`, `=` and noncharacters.
 fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.chars().all(|character| {

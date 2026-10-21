@@ -64,7 +64,7 @@ pub enum Driver {
     Sqlite,
 }
 
-/// A cloneable, driver-neutral handle sharing the existing typed connection's pools and identity.
+/// A cloneable, driver-neutral handle that shares the typed connection's pools and identity.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
@@ -146,7 +146,7 @@ impl AnyConnection {
         dispatch!(self, AnyConnection, connection => connection.driver_name())
     }
 
-    /// This handle's immutable connection definition. Credentials must not be logged.
+    /// This handle's immutable connection definition. Do not log it, because it may contain credentials.
     #[must_use]
     pub fn configuration(&self) -> &ConnectionConfig {
         dispatch!(self, AnyConnection, connection => connection.configuration())
@@ -186,8 +186,8 @@ impl AnyConnection {
     }
 
     /// Retry the complete transaction after a classified concurrency failure.
-    /// Attempts include the first, each calling a fresh clone of the closure; confirmed commits and
-    /// deferred callback failures never retry.
+    /// `attempts` counts the first attempt, and each attempt calls a fresh clone of the closure.
+    /// Confirmed commits and deferred callback failures never retry.
     ///
     /// # Errors
     /// Returns invalid attempt counts, exhaustion or non-retryable errors.
@@ -214,7 +214,7 @@ impl AnyConnection {
     /// Force reads onto the writer in the current application scope.
     ///
     /// # Panics
-    /// Panics outside application context; use the per-query override there.
+    /// Panics outside application context. Use the per-query override there.
     #[track_caller]
     pub fn use_write_connection_when_reading(&self, value: bool) -> &Self {
         dispatch!(self, AnyConnection, connection => { connection.use_write_connection_when_reading(value); });
@@ -236,12 +236,12 @@ impl AnyConnection {
         dispatch!(self, AnyConnection, connection => connection.set_record_modification_state(value));
     }
 
-    /// Retire pools without canceling checked-out transactions; clones reconnect lazily.
+    /// Retire pools without canceling checked-out transactions. Clones reconnect lazily.
     pub fn disconnect(&self) {
         dispatch!(self, AnyConnection, connection => connection.disconnect());
     }
 
-    /// Close pools and await their leases without initializing unused endpoints.
+    /// Close pools and await checked-out connections without initializing unused endpoints.
     pub async fn close(&self) {
         dispatch!(self, AnyConnection, connection => connection.close().await);
     }
@@ -257,7 +257,7 @@ impl AnyConnection {
     /// Escape a primitive value, not an identifier, using the selected driver.
     ///
     /// # Errors
-    /// Rejects unsupported literal values such as non-finite floats or NUL-containing text.
+    /// Rejects unsupported literal values, such as non-finite floats or text that contains NUL.
     pub fn escape<'a>(&self, value: impl Into<Literal<'a>>) -> Result<sqlx::SqlStr> {
         dispatch!(self, AnyConnection, connection => connection.escape(value))
     }
@@ -282,7 +282,7 @@ impl DatabaseManager {
     /// Resolve the effective default without opening any physical connection.
     ///
     /// # Errors
-    /// Fails for missing definitions or unsupported/disabled drivers.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     pub fn connection(&self) -> Result<AnyConnection> {
         AnyConnection::new(self.default_entry()?)
     }
@@ -290,7 +290,7 @@ impl DatabaseManager {
     /// Resolve a named connection from one registry snapshot, without opening it.
     ///
     /// # Errors
-    /// Fails for missing definitions or unsupported/disabled drivers.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     pub fn named(&self, name: &str) -> Result<AnyConnection> {
         AnyConnection::new(self.entry(name)?)
     }

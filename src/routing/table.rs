@@ -190,8 +190,8 @@ impl RouteTable {
     }
 
     /// The destination of the route whose handler's path ends with `name`, such as
-    /// `posts::show` for `app::http::handlers::posts::show`: how templates,
-    /// which can't name a handler, link to its route.
+    /// `posts::show` for `app::http::handlers::posts::show`. Templates can't
+    /// name a handler, so they link to its route this way.
     #[cfg(feature = "minijinja")]
     pub(crate) fn destination_named(&self, name: &str, params: Params, root: &str) -> Result<Destination> {
         let ends_with = |handler: &str, name: &str| {
@@ -318,7 +318,7 @@ impl Destination {
 }
 
 /// Fill a URI's parameters, by name, then in order. Named parameters that
-/// aren't in the URI become the query string; positional ones are left over.
+/// aren't in the URI become the query string. Unused positional parameters stay in `params`.
 ///
 /// # Errors
 ///
@@ -373,9 +373,9 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
     Ok(path)
 }
 
-/// A segment of a route's URI, in the router's syntax: static text, with
+/// A segment of a route's URI, in the router's syntax. It's static text, with
 /// `{{` and `}}` for braces, then perhaps a parameter, which runs to the
-/// segment's end: `{user}`, `user-{id}`, or the wildcard `{*path}`.
+/// segment's end, such as `{user}`, `user-{id}`, or the wildcard `{*path}`.
 pub(super) struct Segment<'a> {
     text: String,
     pub(super) parameter: Option<&'a str>,
@@ -445,7 +445,7 @@ pub fn compile(
         return Err(problems);
     }
 
-    // The generic router also owns the final file/404 fallback when no domain applies...
+    // The generic router also owns the final fallback to a file or a 404 when no domain applies...
     if hosts.iter().all(|host| host.domain.is_some()) {
         let no_routes = DomainRoutes::default();
         let generic = compile_host(None, no_routes, middleware, boundary, public_path, assets);
@@ -483,7 +483,7 @@ fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, I
 }
 
 /// Validate a host's routes, then compile its router, along with the
-/// paths and fallbacks dispatch selects it by.
+/// paths and fallbacks that dispatch selects it by.
 fn compile_host(
     pattern: Option<&str>,
     routes: DomainRoutes,
@@ -610,7 +610,7 @@ fn compile_paths(
                 .call_fallback_on_method_not_allowed(true)
                 .fallback(ServeAssets { assets, fallback }),
         )
-        // Axum adds Allow; OPTIONS returns it with a successful response instead of a 405...
+        // Axum adds Allow, and OPTIONS returns it with a successful response instead of a 405...
         .method_not_allowed_fallback(|method: Method| async move {
             if method == Method::OPTIONS {
                 StatusCode::OK.into_response()
@@ -624,9 +624,9 @@ async fn not_found() -> Error {
     abort(404)
 }
 
-/// Wrap a route's handler in an error boundary and its middleware, another
-/// error boundary, its group's middleware and the route context, from the
-/// inside out.
+/// Wrap a route's handler, from the inside out, in an error boundary, the
+/// route's middleware, another error boundary, its group's middleware, and
+/// the route context.
 fn compile_route(
     route: Route,
     group: Option<Group>,

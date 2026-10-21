@@ -3,15 +3,16 @@
 //! Forms and query strings send every value as text, so text is read as the
 //! number or boolean a type asks for: `age=42` is a `u32`, and a checkbox's
 //! `on` is `true`. Every field that doesn't fit is reported at once with
-//! validation messages, rather than only the first serde stops at.
+//! validation messages, rather than only the first field serde stops at.
 //!
 //! serde stops at the first error a type's `Deserialize` returns, such as a
-//! missing field. So a field this deserializer can't carry on from is noted,
-//! and the input read again with a placeholder in its place, until it reads
-//! through. Should the type reject the placeholder too, such as a `NonZeroU32`
-//! its `0`, the field is left out of the next reading instead. Values that
-//! don't fit their type are caught before the type sees them, so they need
-//! no second reading: a placeholder is read instead.
+//! missing field. So this deserializer notes a field it can't carry on from,
+//! and reads the input again with a placeholder in that field's place, until
+//! a reading completes. If the type rejects the placeholder too, such as a
+//! `NonZeroU32` rejecting its `0`, the next reading leaves the field out
+//! instead. The deserializer catches values that don't fit their type before
+//! the type sees them, and reads a placeholder instead, so those values need
+//! no second reading.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
@@ -22,13 +23,13 @@ use serde_json::{Map, Value};
 
 use crate::validation::{InvalidInput, messages::Message};
 
-/// The most fields read again with a placeholder: a bound on the readings,
-/// though the type's own fields bound them anyway.
+/// The most fields read again with a placeholder. The limit bounds the
+/// readings, though the type's own fields bound them anyway.
 const MAX_READINGS: usize = 256;
 
 /// The most values read, over every reading. Each reading reads the input
 /// again, so a large input missing many fields would otherwise be read
-/// hundreds of times; past this, the fields found so far are reported. An
+/// hundreds of times. Past this limit, the fields found so far are reported. An
 /// input of up to 1,024 values is never cut short.
 const MAX_VALUES_READ: usize = MAX_READINGS * 1024;
 
@@ -37,8 +38,8 @@ pub fn deserialize_input<T: DeserializeOwned>(input: &Map<String, Value>) -> Res
     read(Slot::Object(input), &[], &default_message)
 }
 
-/// Read a value, at the given path in the input (`[]` for a body that's all
-/// one value), into a type.
+/// Read a value, at the given path in the input, into a type. The path `[]`
+/// reads a body that's all one value.
 pub fn deserialize<T: DeserializeOwned>(value: &Value, path: &[String]) -> Result<T, InvalidInput> {
     read(Slot::Value(value), path, &default_message)
 }
@@ -146,8 +147,9 @@ fn key(path: &[String]) -> String {
     }
 }
 
-/// The value read for a field: the input's, or a placeholder, for a field
-/// that failed, read only so the rest of the input can be.
+/// The value read for a field: the input's value, or a placeholder for a
+/// field that failed. The placeholder lets the reading go on to the rest of
+/// the input.
 #[derive(Clone, Copy)]
 enum Slot<'a> {
     Value(&'a Value),
@@ -284,7 +286,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Value::Null => visitor.visit_unit(),
             Value::Bool(value) => visitor.visit_bool(*value),
             Value::Number(number) => {
-                // Decimal's deserialize_any has no exact-number hint; keep its text out of the float visitor...
+                // Decimal's deserialize_any has no exact-number hint, so keep its text out of the float visitor...
                 let output = std::any::type_name::<V::Value>();
                 if output == std::any::type_name::<crate::numeric::Decimal>() {
                     visitor.visit_str(number.as_str())
@@ -619,8 +621,8 @@ impl<'p, 'a, 's> Fields<'p, 'a, 's> {
         }
     }
 
-    /// Every field as a placeholder: for a struct that's itself a
-    /// placeholder, quietly, since it's the struct that failed.
+    /// Every field as a placeholder, for a struct that's itself a placeholder.
+    /// It records no errors for the fields, since the struct is what failed.
     fn placeholder(parent: &'p Input<'a, 's>, fields: &'static [&'static str]) -> Self {
         Self {
             parent,

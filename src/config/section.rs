@@ -121,7 +121,7 @@ pub(super) fn discover(config: &mut Config, env: &Env, crate_name: &str) {
     }
 }
 
-/// A number of seconds, as a `#[env(.., seconds)]` field is given.
+/// A number of seconds, the format that a `#[env(.., seconds)]` field reads.
 #[doc(hidden)]
 pub struct __Seconds(pub Duration);
 
@@ -133,7 +133,7 @@ impl FromStr for __Seconds {
     }
 }
 
-/// A number of minutes, as a `#[env(.., minutes)]` field is given.
+/// A number of minutes, the format that a `#[env(.., minutes)]` field reads.
 #[doc(hidden)]
 pub struct __Minutes(pub Duration);
 
@@ -149,8 +149,8 @@ impl FromStr for __Minutes {
     }
 }
 
-/// A list given in one variable, as a `#[env(.., separator = ",")]` field is: each item trimmed,
-/// and empty items left out.
+/// Splits a list given in one variable, as a `#[env(.., separator = ",")]` field reads it. It trims
+/// each item and leaves out empty items.
 #[doc(hidden)]
 #[must_use]
 pub fn __split(list: &str, separator: &str) -> Vec<String> {

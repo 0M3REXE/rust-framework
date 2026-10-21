@@ -31,14 +31,14 @@ pub struct Attachment {
 #[derive(Clone)]
 pub(crate) enum Source {
     Data(Bytes),
-    /// A file read as the request is sent; a relative path is in the base path.
+    /// A file read as the request is sent. A relative path resolves against the base path.
     Path(PathBuf),
 }
 
 impl Attachment {
     /// A file on disk, streamed as the request is sent rather than read into memory first, and
-    /// read again for each retry. A relative path is in the application's base path. It's sent
-    /// with the path's file name.
+    /// read again for each retry. A relative path resolves against the application's base path.
+    /// The request sends it with the path's file name.
     pub fn from_path(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         let file_name = path

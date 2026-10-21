@@ -482,8 +482,8 @@ async fn subscriptions_end_when_they_cant_reconnect_within_30_seconds() {
         .await
         .unwrap();
 
-    // Skip through the retries' sleeps, so the test takes milliseconds rather than 30 seconds. A paused clock
-    // jumps to its next timer whenever the runtime waits, so the time limit is a thread's sleep...
+    // Skip through the retries' sleeps, so the test takes milliseconds rather than 30 seconds...
+    // A paused clock jumps to its next timer whenever the runtime waits, so the time limit is a thread's sleep...
     tokio::time::pause();
     proxy.drop_connections(true);
     let started = tokio::time::Instant::now();

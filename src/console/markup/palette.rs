@@ -1,4 +1,4 @@
-//! Tailwind CSS v4.3.3 default palette (MIT), precomputed sRGB.
+//! The Tailwind CSS v4.3.3 default palette, under the MIT license, precomputed as sRGB.
 //! Source: https://raw.githubusercontent.com/tailwindlabs/tailwindcss/v4.3.3/packages/tailwindcss/theme.css
 //! OKLCH values are converted to 8-bit sRGB with out-of-gamut channels clipped.
 

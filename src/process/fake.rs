@@ -8,12 +8,12 @@ use crate::Result;
 use crate::context::Context;
 use crate::str::resembles;
 
-/// Fake this application's processes: none run, and each is recorded for assertions.
+/// Fake this application's processes. No process runs, and the fake records each one for assertions.
 ///
 /// Every process gets an empty, successful result unless a [`with`](ProcessFake::with)
 /// pattern matches its command. Keep the returned handle alive while
-/// exercising the application; dropping it lets processes run again, or makes
-/// an enclosing fake active. HTTP requests, console commands and application
+/// exercising the application. Dropping it lets processes run again, or makes
+/// an enclosing fake active again. HTTP requests, console commands and application
 /// scopes share the fake. Separate applications never share fake state.
 ///
 /// # Panics
@@ -49,7 +49,7 @@ pub fn fake() -> ProcessFake {
     ProcessFake { fakes, recording }
 }
 
-/// A faked process's result, for [`ProcessFake::with`]. Succeeds with no output unless changed.
+/// A faked process's result, for [`ProcessFake::with`]. The result succeeds with no output unless you change it.
 ///
 /// A non-zero exit code makes the run's result [failed](super::ProcessResult::failed),
 /// as a real process's would.
@@ -83,7 +83,7 @@ where
 
 /// An active process fake, with assertions about the processes that ran.
 ///
-/// The handle is not cloneable: its lifetime determines when the fake is active.
+/// The handle is not cloneable, because its lifetime determines when the fake is active.
 #[must_use = "Keep the process fake alive while exercising the application; dropping it lets processes run."]
 pub struct ProcessFake {
     fakes: Arc<Fakes>,
@@ -201,7 +201,7 @@ impl ProcessFake {
     ///
     /// # Panics
     ///
-    /// Panics when other commands ran, or in another order.
+    /// Panics when other commands ran, or when the commands ran in another order.
     #[track_caller]
     pub fn assert_ran_in_order<I>(&self, expected: I) -> &Self
     where
@@ -302,7 +302,7 @@ impl FakeResult {
         self
     }
 
-    /// Time out, as a process that ran too long: running it fails with
+    /// Time out, like a process that ran too long. Running it fails with
     /// [`ProcessTimedOut`](super::ProcessTimedOut), whose result holds this fake's output.
     ///
     /// ```
@@ -329,7 +329,7 @@ impl FakeResult {
         self
     }
 
-    /// The error a fake that fails to start fails with.
+    /// The error for a fake that fails to start.
     fn start_failure(&self, process: &Invocation) -> Option<crate::Error> {
         match self.failure {
             Some(Failure::FailedToStart(kind)) => Some(super::failed_to_start(process, kind.into())),

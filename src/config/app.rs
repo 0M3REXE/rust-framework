@@ -26,7 +26,7 @@ pub struct App {
     /// without a trailing slash.
     #[env(with = url_from_env, default = "http://localhost")]
     pub url: String,
-    /// The encryption key, such as `base64:...`: run `key:generate` to set it.
+    /// The encryption key, such as `base64:...`. Run `key:generate` to set it.
     #[env("APP_KEY")]
     pub key: Option<String>,
     /// Keys that encrypted values may still be decrypted with, after rotating `key`.
@@ -40,16 +40,16 @@ pub struct App {
     /// links.
     #[env("APP_SIGNED_URL_IGNORE", separator = ",")]
     pub signed_url_ignore: Vec<String>,
-    /// The application's root directory, which its `public`, `storage`
-    /// and `resources` directories, and relative paths given to
-    /// [`File`](crate::http::File), are in. Set it when the application
-    /// isn't started from its root, such as by a process manager.
+    /// The application's root directory. The `public`, `storage`, and
+    /// `resources` directories are in it, and so are relative paths given to
+    /// [`File`](crate::http::File). Set it when the application isn't
+    /// started from its root, such as by a process manager.
     #[env("APP_BASE_PATH", default = ".")]
     pub base_path: PathBuf,
     /// Whether the application runs on [Laravel Cloud](https://cloud.laravel.com),
-    /// which sets `LARAVEL_CLOUD=1`. Its
-    /// load balancers are trusted as proxies unless the application says
-    /// which to trust.
+    /// which sets `LARAVEL_CLOUD=1`. The application then trusts Laravel
+    /// Cloud's load balancers as proxies, unless it says which proxies to
+    /// trust.
     #[env("LARAVEL_CLOUD", default = false)]
     pub laravel_cloud: bool,
 }
@@ -157,7 +157,7 @@ pub(super) fn slug(name: &str) -> String {
     ascii.slug_with("_")
 }
 
-/// `APP_URL`, without the trailing slash URLs are built after.
+/// `APP_URL` without trailing slashes, so built URLs can append their paths.
 fn url_from_env(env: &Env) -> Option<String> {
     env.get::<String>("APP_URL")
         .map(|url| url.trim_end_matches('/').to_owned())

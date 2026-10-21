@@ -3,11 +3,11 @@
 
 use super::url::encode_segment;
 
-/// Fill a redirect destination's placeholders from the route's parameters:
-/// `/old/{id}` to `/new/{id}`, to `/posts/{id}.html`, to
-/// `https://example.com/new/{id}`, or to `/search?tag={tag}`.
+/// Fill a redirect destination's placeholders from the route's parameters.
+/// A route at `/old/{id}` can redirect to `/new/{id}`, `/posts/{id}.html`,
+/// `https://example.com/new/{id}`, or `/search?tag={tag}`.
 ///
-/// A destination that [`check`] rejected is returned as it is.
+/// Returns a destination that [`check`] rejected unchanged.
 pub(super) fn destination(destination: &str, params: &[(String, String)]) -> String {
     if !destination.contains(['{', '}']) {
         return destination.to_owned();
@@ -20,12 +20,13 @@ pub(super) fn destination(destination: &str, params: &[(String, String)]) -> Str
 }
 
 /// Check a redirect destination against the parameters of its route, in
-/// order, each with whether it's optional, so that every request it
+/// order, each with whether it's optional, so that every request the route
 /// matches has a destination.
 ///
 /// # Errors
 ///
-/// Explains a malformed placeholder, or one the route can't fill.
+/// Fails with an explanation when a placeholder is malformed, or when the
+/// route can't fill it.
 pub(super) fn check(destination: &str, parameters: &[(&str, bool)]) -> Result<(), String> {
     let template = Template::parse(destination)?;
     let parameter_index = |placeholder: &Placeholder| {
@@ -148,8 +149,8 @@ impl<'a> Template<'a> {
         Ok(template)
     }
 
-    /// The destination, or `None` when a placeholder has no value, or an
-    /// omitted segment would be skipped: `/a/{b?}/{c?}` can't fill `c` alone.
+    /// The destination, or `None` when a placeholder has no value, or when an
+    /// omitted segment would be skipped. For example, `/a/{b?}/{c?}` can't fill `c` alone.
     fn fill(&self, params: &[(String, String)]) -> Option<String> {
         // An empty value would drop the segment and link elsewhere, so it counts as missing...
         let value = |name: &str| {

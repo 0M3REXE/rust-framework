@@ -53,7 +53,8 @@ pub trait Str: sealed::Sealed {
     /// In kebab case: `LaravelPhpFramework` is `laravel-php-framework`.
     fn kebab(&self) -> String;
 
-    /// In studly (Pascal) case, with words split at whitespace, `-` and `_`:
+    /// In studly case, also called Pascal case, with words split at
+    /// whitespace, `-` and `_`:
     /// `laravel_php_framework` is `LaravelPhpFramework`.
     fn studly(&self) -> String;
 
@@ -118,8 +119,8 @@ pub trait Str: sealed::Sealed {
     fn before_last(&self, search: &str) -> &str;
 
     /// What's between the first `from` and the last `to` after it:
-    /// `"[a] and [b]".between("[", "]")` is `a] and [b`. The whole string
-    /// when either is empty.
+    /// `"[a] and [b]".between("[", "]")` is `a] and [b`. It returns the whole
+    /// string when either is empty.
     fn between(&self, from: &str, to: &str) -> &str;
 
     /// What's between the first `from` and the first `to` after it:
@@ -189,8 +190,8 @@ pub trait Str: sealed::Sealed {
 
     /// The text around the first match of `phrase`, ignoring case, with up
     /// to `radius` characters on each side and `...` where text is cut:
-    /// `"This is my name".excerpt("my", 3)` is `...is my na...`. `None` when
-    /// the phrase isn't there.
+    /// `"This is my name".excerpt("my", 3)` is `...is my na...`. It returns
+    /// `None` when the phrase isn't there.
     fn excerpt(&self, phrase: &str, radius: usize) -> Option<String>;
 
     /// Lines broken at spaces so each is at most `width` characters, where

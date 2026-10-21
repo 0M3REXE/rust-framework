@@ -12,17 +12,17 @@ use crate::container::{self, Resolver};
 use crate::context::Context;
 use crate::error::Result;
 
-/// Stands in for a driver's store until its first operation creates it. The factory runs as a
-/// service's does, in a context of its own; a failed creation isn't kept, so the next
-/// operation calls the factory again.
+/// Stands in for a driver's store until the first operation creates that store. The factory runs
+/// in a context of its own, as a service's factory does. The lazy store doesn't keep a failed
+/// creation, so the next operation calls the factory again.
 pub(super) struct LazyStore {
     definition: StoreDefinition,
     factory: Factory,
     services: Resolver,
     /// The store as the container's wait graph and errors name it.
     work: Arc<str>,
-    /// The latest creation, which every operation awaits: kept here rather than owned by the
-    /// first operation, so one that stops waiting doesn't cancel it for the others.
+    /// The latest creation, which every operation awaits. The lazy store keeps it, rather than the
+    /// first operation, so an operation that stops waiting doesn't cancel the creation for the others.
     creation: Mutex<Option<Creation>>,
 }
 

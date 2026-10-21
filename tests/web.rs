@@ -245,8 +245,8 @@ async fn cookie_sessions_refuse_a_session_cookie_left_unencrypted() {
 
 #[tokio::test]
 async fn a_semicolon_in_the_url_doesnt_end_a_cookie_session() {
-    // The session remembers the URL as the previous one. A link to such a
-    // URL from another site mustn't be able to log a user out.
+    // The session remembers the URL as the previous one...
+    // A link to such a URL from another site mustn't be able to log a user out...
     let app = app(Driver::Cookie);
     let first = remember_taylor(&app).await;
     let visit = app.get("/show?x;y").with_cookies_from(&first).await;
@@ -268,7 +268,7 @@ async fn response_cookies_keep_values_with_semicolons_and_non_ascii_text() {
         .assert_see("dark; café+");
 }
 
-/// A store of the application's own: memory, counting its writes.
+/// A store of the application's own, in memory, that counts its writes.
 #[derive(Clone, Default)]
 struct CountingStore {
     sessions: MemoryStore,
@@ -835,7 +835,7 @@ async fn forgotten_cookies_expire() {
     assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
 }
 
-/// A cross-site request: one without the browser's same-origin header.
+/// A cross-site request, which lacks the browser's same-origin header.
 fn cross_site(app: &Application) -> TestRequest {
     app.post("/echo").header("sec-fetch-site", "cross-site")
 }

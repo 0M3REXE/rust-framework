@@ -74,9 +74,9 @@ pub use clap;
 /// On a function, the attribute takes the command's name, then any of clap's `#[command(..)]`
 /// options, such as `visible_alias = "mail"` or `hide = true`. The function's doc comment is the
 /// command's description. Its arguments are the command line, with their doc comments as help
-/// and clap's `#[arg(..)]` options, except for one `&mut Console`, one `&Application`, and any
-/// `Inject<T>` services and `Section<T>` config sections, which are resolved when it runs.
-/// Command functions in the `app` crate are [discovered](Commands::discover).
+/// and clap's `#[arg(..)]` options. The exceptions are one `&mut Console`, one `&Application`, and
+/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Omega resolves when the
+/// command runs. Command functions in the `app` crate are [discovered](Commands::discover).
 ///
 /// ```
 /// use laravel::console::{Console, command};
@@ -113,7 +113,7 @@ pub use clap;
 /// On an impl, the struct derives `clap::Parser` and names itself with `#[command(name = ..)]`.
 /// Its `handle` method consumes `self` and takes the same dependencies in any order. Either form
 /// returns `()`, `u8`, `laravel::Result<()>` or `laravel::Result<u8>`. See the
-/// [module example](self). Generic functions, impls and methods are not supported.
+/// [module example](self). The attribute doesn't support generic functions, impls, or methods.
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
@@ -139,7 +139,7 @@ pub use laravel_omega_macros::command;
 #[doc(hidden)]
 pub use inventory as __inventory;
 
-/// A discovered command: what [`Commands::discover`] registers for its crate.
+/// A discovered command, which [`Commands::discover`] registers for its crate.
 #[doc(hidden)]
 pub struct __Registration {
     pub crate_name: &'static str,
@@ -149,7 +149,7 @@ pub struct __Registration {
 }
 inventory::collect!(__Registration);
 
-/// A typed command. Usually implemented by [`macro@command`].
+/// A typed command, usually implemented by [`macro@command`].
 ///
 /// Its clap definition supplies the name, description, arguments and options.
 /// Every invocation boots the application and receives a fresh application context.
@@ -157,9 +157,10 @@ pub trait Command: clap::Parser + Send + 'static {
     /// Register a synchronous callback for one or more signals during this invocation.
     ///
     /// Import `Command` to use `self.trap`. Callbacks run on the command's task,
-    /// in its application context, whenever it yields. Keep callbacks short:
-    /// request a stop here, then await cleanup in the handler. Registrations end
-    /// when the handler returns, fails, panics or is cancelled. No guard is needed.
+    /// in its application context, whenever it yields. Keep callbacks short.
+    /// Request a stop in the callback, then await cleanup in the handler.
+    /// Registrations end when the handler returns, fails, panics or is
+    /// cancelled. No guard is needed.
     ///
     /// ```no_run
     /// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
@@ -186,8 +187,8 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// Multiple traps are additive. Each matching callback receives the signal in
     /// registration order. A signal does not automatically stop the handler or
-    /// change its exit status. OS notifications can coalesce. Captured tests only
-    /// deliver signals supplied by [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal).
+    /// change its exit status. OS notifications can coalesce. Captured tests deliver
+    /// only the signals that [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) supplies.
     ///
     /// # Errors
     ///
@@ -196,8 +197,8 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// # Panics
     ///
-    /// Panics outside a command invocation. Callback panics are handled like
-    /// command panics: reported failures with exit status `1`.
+    /// Panics outside a command invocation. A callback panic is handled like a
+    /// command panic, as a reported failure with exit status `1`.
     #[track_caller]
     fn trap(&self, signals: impl Into<Signals>, callback: impl FnMut(Signal) + Send + 'static) -> std::io::Result<()> {
         signals::trap("Command::trap()", signals.into(), callback)
@@ -207,15 +208,15 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// # Errors
     ///
-    /// A failure is reported through the application's exception handler and
-    /// printed to stderr, with exit status `1`.
+    /// Laravel Omega reports a failure through the application's exception
+    /// handler and prints it to stderr. The command ends with exit status `1`.
     fn handle(self, app: &Application, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
 }
 
 /// The current application's complete console definition, including every command.
 ///
-/// Returns an owned metadata copy: changing it does not change registered commands.
-/// Global options and help are built, and CLI invocations retain their executable name.
+/// Returns an owned copy of the metadata, so changing it doesn't change registered commands.
+/// The copy includes the global options and help, and CLI invocations keep their executable name.
 /// In HTTP handlers and application scopes, the executable name defaults to `app`.
 ///
 /// ```
@@ -339,7 +340,7 @@ pub struct Commands {
     registered: IndexMap<String, Registered>,
     /// The crates whose commands have been discovered.
     discovered_crates: HashSet<String>,
-    /// Commands two discovered registrations in one crate both name, as startup errors.
+    /// Startup errors for command names that two discovered registrations in one crate share.
     conflicts: Vec<String>,
 }
 
@@ -380,10 +381,10 @@ impl Commands {
         self
     }
 
-    /// Register this crate's command functions, marked with [`macro@command`]. Command structs
-    /// are registered with [`add`](Self::add). Applications discover the `app` crate
-    /// automatically, before their `with_commands` callbacks, so those can still replace or add
-    /// commands. Packages opt in with [`Registrar::discover`](crate::container::Registrar::discover).
+    /// Register this crate's command functions, marked with [`macro@command`]. Register command
+    /// structs with [`add`](Self::add). Applications discover the `app` crate automatically, before
+    /// their `with_commands` callbacks, so the callbacks can still replace or add commands.
+    /// Packages opt in with [`Registrar::discover`](crate::container::Registrar::discover).
     /// Two of a crate's command functions with the same name stop the application from starting.
     ///
     /// ```
@@ -568,7 +569,7 @@ impl Commands {
         let context = Context::expect("console command execution");
         context.set_console_definition(definition);
 
-        // Long-running commands have no span of their own; their requests and scheduled tasks do...
+        // Long-running commands have no span of their own, but their requests and scheduled tasks do...
         if !LONG_RUNNING.contains(&name.as_str()) {
             context.set_command_span(tracing::info_span!(
                 target: crate::foundation::logging::COMMAND_TARGET,
@@ -673,7 +674,7 @@ fn is_reserved_option(argument: &clap::Arg) -> bool {
 }
 
 fn with_local_verbosity(mut command: clap::Command) -> clap::Command {
-    // Local counters let us sum verbosity across subcommands instead of propagating only the last count...
+    // Local counters sum `-v` across subcommands, where a global counter would keep only the last count...
     command = if command.get_arguments().any(|arg| arg.get_id() == "verbose") {
         command.mut_arg("verbose", |arg| arg.global(false))
     } else {

@@ -2,8 +2,8 @@
 ///
 /// Use [`RuleError::invalid`] for invalid input. Service and I/O errors use
 /// `?`, including [`laravel::Result`](crate::Result) failures from the database
-/// or cache; they abort validation and reach the application's exception handler
-/// with their original status, headers and location.
+/// or cache. Those errors abort validation and reach the application's exception
+/// handler with their original status, headers and location.
 ///
 /// ```
 /// use laravel::validation::{Field, RuleError, ValidationRule};

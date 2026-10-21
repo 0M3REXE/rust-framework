@@ -1,5 +1,5 @@
-//! Exporting traces to OpenTelemetry: a request continues its caller's trace and passes it on to
-//! the services it calls, and spans still waiting in a batch are exported as the logger stops.
+//! Exporting traces to OpenTelemetry. A request continues its caller's trace and passes it on to
+//! the services it calls, and the logger exports spans still waiting in a batch as it stops.
 //!
 //! Installing the logger sets the process's subscriber, so this file is its own test binary, with
 //! one test.

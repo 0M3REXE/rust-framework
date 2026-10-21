@@ -20,7 +20,7 @@ use super::{App, Env};
 ///
 /// The `database` store reads `DB_CACHE_CONNECTION`, `DB_CACHE_TABLE`, `DB_CACHE_LOCK_CONNECTION`
 /// and `DB_CACHE_LOCK_TABLE`, and the `redis` store reads `REDIS_CACHE_CONNECTION` and
-/// `REDIS_CACHE_LOCK_CONNECTION`. No store is opened while reading configuration.
+/// `REDIS_CACHE_LOCK_CONNECTION`. Reading configuration opens no store.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -98,13 +98,13 @@ impl Cache {
 #[non_exhaustive]
 pub enum StoreConfig {
     /// In the application's memory, for as long as the application runs. Each
-    /// application has its own, so tests never share cached values.
+    /// application has its own memory store, so tests never share cached values.
     Memory,
     /// In a database table, which the application creates with the cache table schema.
     Database(DatabaseStore),
     /// In Redis, through a named Redis connection. Needs the `redis` feature.
     Redis(RedisStore),
-    /// Nowhere: every read misses. Useful for turning caching off.
+    /// Nowhere: every read misses. Use it to turn caching off.
     Null,
     /// In the first of several other stores that works. See [`StoreConfig::failover`].
     Failover(FailoverStore),
@@ -131,8 +131,8 @@ impl StoreConfig {
         }
     }
 
-    /// A store using other stores, by name, in order: each operation uses the first that
-    /// doesn't fail, so the cache keeps working while one is down.
+    /// A store using other stores, by name, in order. Each operation uses the first store that
+    /// doesn't fail, so the cache keeps working while one store is down.
     ///
     /// ```
     /// use laravel::config::cache::{Cache, StoreConfig};
@@ -160,15 +160,15 @@ impl StoreConfig {
     }
 }
 
-/// A store using other stores, in order: the `failover` driver. See [`StoreConfig::failover`].
+/// A store using other stores, in order, with the `failover` driver. See [`StoreConfig::failover`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FailoverStore {
     /// The names of the stores to use, first to last.
     pub stores: Vec<String>,
 }
 
-/// A store using a driver an application or package registered by name: what
-/// [`StoreConfig::custom`] returns.
+/// A store using a driver that an application or package registered by name.
+/// [`StoreConfig::custom`] returns one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CustomStore {
     /// The driver's name, matched case-insensitively.
@@ -256,7 +256,7 @@ impl PartialEq for DriverSettings {
 
 impl Eq for DriverSettings {}
 
-/// A store keeping values in a database table, and locks in another: the `database` driver.
+/// A store keeping values in a database table and locks in another, with the `database` driver.
 ///
 /// ```
 /// use laravel::config::cache::DatabaseStore;
@@ -273,8 +273,8 @@ pub struct DatabaseStore {
     pub lock_connection: Option<String>,
     /// The table for locks, optionally qualified by its schema.
     pub lock_table: String,
-    /// How often expired values and locks are deleted in the background, or `None` to never
-    /// delete them automatically. Defaults to an hour.
+    /// How often the store deletes expired values and locks in the background, or `None` to
+    /// never delete them automatically. Defaults to an hour.
     pub prune_every: Option<Duration>,
 }
 
@@ -334,9 +334,9 @@ impl DatabaseStore {
     }
 
     /// Delete expired values and locks in the background at most this often, such as
-    /// `30.minutes()` with [`ToSpan`](crate::time::ToSpan) in scope. Every process sharing the
-    /// tables counts as one: a prune in one process skips the rest until the interval passes.
-    /// A zero interval turns pruning off.
+    /// `30.minutes()` with [`ToSpan`](crate::time::ToSpan) in scope. The processes sharing the
+    /// tables prune once per interval between them. After one process prunes, the others skip
+    /// pruning until the interval passes. A zero interval turns pruning off.
     ///
     /// ```
     /// use laravel::config::cache::DatabaseStore;
@@ -371,7 +371,7 @@ impl From<DatabaseStore> for StoreConfig {
     }
 }
 
-/// A store keeping values and locks in Redis: the `redis` driver.
+/// A store keeping values and locks in Redis, with the `redis` driver.
 ///
 /// Flushing the store runs `FLUSHDB` on its connection's database, which removes every key in it.
 /// Keep locks on another connection's database, as the default does, so flushing keeps them.
@@ -383,9 +383,9 @@ impl From<DatabaseStore> for StoreConfig {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedisStore {
-    /// The Redis connection's name: `cache` by default.
+    /// The Redis connection's name, `cache` by default.
     pub connection: String,
-    /// The Redis connection for locks: `default` by default.
+    /// The Redis connection for locks, `default` by default.
     pub lock_connection: String,
 }
 

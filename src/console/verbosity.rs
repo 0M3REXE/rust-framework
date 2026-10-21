@@ -11,16 +11,16 @@
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Verbosity {
-    /// Suppress ordinary output (`-q` or `--quiet`).
+    /// Suppress ordinary output, with `-q` or `--quiet`.
     Quiet,
-    /// Display ordinary output (the default).
+    /// Display ordinary output. This level is the default.
     #[default]
     Normal,
-    /// Include additional details (`-v`).
+    /// Include additional details, with `-v`.
     Verbose,
-    /// Include highly detailed output (`-vv`).
+    /// Include highly detailed output, with `-vv`.
     VeryVerbose,
-    /// Include debugging output (`-vvv`).
+    /// Include debugging output, with `-vvv`.
     Debug,
 }
 

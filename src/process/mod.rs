@@ -59,8 +59,8 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Run a command and wait for its result, with the default options.
 ///
 /// The shorthand for [`Process::new(command).run()`](Process::run). A non-zero
-/// exit is a result, not an error: chain
-/// [`ensure_successful`](ProcessResult::ensure_successful) to make it one.
+/// exit is a result, not an error. Chain
+/// [`ensure_successful`](ProcessResult::ensure_successful) to turn it into an error.
 ///
 /// # Errors
 ///
@@ -89,7 +89,7 @@ where
 /// A command to run, with its options.
 ///
 /// Build it with [`Process::new`] or [`Process::shell`], then [`run`](Self::run)
-/// it and wait, or [`start`](Self::start) it and carry on.
+/// it and wait, or [`start`](Self::start) it and continue while it runs.
 ///
 /// ```no_run
 /// use laravel::process::Process;
@@ -150,7 +150,7 @@ impl Process {
     /// A command line run by the system's shell: `sh -c` on Unix, `cmd /C` on Windows.
     ///
     /// Use it for pipes, redirects and globs. Never interpolate untrusted input
-    /// into the script; pass it to [`Process::new`] as an argument instead.
+    /// into the script. Pass the input to [`Process::new`] as an argument instead.
     ///
     /// ```
     /// use laravel::process::Process;
@@ -176,8 +176,8 @@ impl Process {
 
     /// Stop the process with [`ProcessTimedOut`] once it has run this long, such as
     /// `5.minutes()` with [`ToSpan`](crate::time::ToSpan) in scope, or a
-    /// `std::time::Duration`. Defaults to 60 seconds. A zero timeout means none,
-    /// like [`forever`](Self::forever).
+    /// `std::time::Duration`. Defaults to 60 seconds. A zero timeout means no
+    /// timeout, like [`forever`](Self::forever).
     ///
     /// ```
     /// use laravel::process::Process;
@@ -198,7 +198,7 @@ impl Process {
 
     /// Stop the process with [`ProcessTimedOut`] once it has gone this long without
     /// any output, such as `30.seconds()` or a `std::time::Duration`. A zero
-    /// idle timeout means none.
+    /// idle timeout means no idle timeout.
     pub fn idle_timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
         self.idle_timeout = limit(timeout);
         self
@@ -207,7 +207,7 @@ impl Process {
     /// Set an environment variable for the process.
     ///
     /// The process also inherits the application's environment unless
-    /// [`inherit_env(false)`](Self::inherit_env) is set.
+    /// you call [`inherit_env(false)`](Self::inherit_env).
     pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.insert(name.into(), Some(value.into()));
         self
@@ -237,8 +237,8 @@ impl Process {
     /// Whether the process inherits the application's environment. Defaults to `true`.
     ///
     /// With `false`, the process sees only the variables given with
-    /// [`env`](Self::env) and [`envs`](Self::envs), wherever this is called in
-    /// the chain. Pass `PATH` yourself if the program relies on it.
+    /// [`env`](Self::env) and [`envs`](Self::envs), wherever `inherit_env(false)`
+    /// appears in the chain. Pass `PATH` yourself if the program relies on it.
     ///
     /// ```
     /// use laravel::process::Process;
@@ -296,15 +296,15 @@ impl Process {
 
     /// Run the process and wait for its result.
     ///
-    /// A non-zero exit is a result, not an error: chain
-    /// [`ensure_successful`](ProcessResult::ensure_successful) to make it one.
+    /// A non-zero exit is a result, not an error. Chain
+    /// [`ensure_successful`](ProcessResult::ensure_successful) to turn it into an error.
     /// Dropping the future, such as when a request is cancelled, kills the process.
     ///
     /// # Errors
     ///
     /// Fails when the process can't start, times out, or its output can't be
-    /// read; or, while [faked](fake), when it's a stray process or its sequence
-    /// has run out.
+    /// read. While [faked](fake), it also fails for a stray process or for a
+    /// sequence that has run out.
     ///
     /// # Panics
     ///
@@ -335,7 +335,7 @@ impl Process {
 
     /// Start the process and return while it runs.
     ///
-    /// Its output is read in the background, so it never waits on a full pipe.
+    /// A background task reads the output, so the process never waits on a full pipe.
     /// Dropping the [`RunningProcess`] kills the process.
     ///
     /// ```no_run
@@ -352,8 +352,9 @@ impl Process {
     ///
     /// # Errors
     ///
-    /// Fails when the process can't start, there's no Tokio runtime, or, while
-    /// [faked](fake), when it's a stray process or its sequence has run out.
+    /// Fails when the process can't start or there's no Tokio runtime. While
+    /// [faked](fake), it also fails for a stray process or for a sequence that
+    /// has run out.
     ///
     /// # Panics
     ///
@@ -418,7 +419,7 @@ impl fmt::Debug for Process {
     }
 }
 
-/// A process as it was run: its command and options, for fakes and their assertions.
+/// A process as it ran, with its command and options, for fakes and their assertions.
 ///
 /// ```
 /// use laravel::process::Invocation;
@@ -442,20 +443,20 @@ pub struct Invocation {
 }
 
 impl Invocation {
-    /// The command line: the arguments quoted for a shell, such as
+    /// The command line. It is the arguments quoted for a shell, such as
     /// `ls -la 'my files'`, or a [shell](Process::shell) script as written.
     pub fn command(&self) -> &str {
         &self.command
     }
 
     /// The program, such as `git`. For a [shell](Process::shell) command, the
-    /// shell: `sh` on Unix, `cmd` on Windows.
+    /// program is the shell: `sh` on Unix, `cmd` on Windows.
     pub fn program(&self) -> &OsStr {
         &self.program
     }
 
     /// The arguments after the program, exactly as given, without quoting. For a
-    /// [shell](Process::shell) command, the shell's flag and the script.
+    /// [shell](Process::shell) command, the arguments are the shell's flag and the script.
     ///
     /// ```
     /// use laravel::process::Invocation;
@@ -501,9 +502,9 @@ impl Invocation {
 
 /// A chunk of output, as the process wrote it.
 ///
-/// Chunks end wherever a read ended, so one may hold part of a line or several
-/// lines. They never split a UTF-8 character, so [`text`](Self::text) is
-/// whole for a process writing valid UTF-8.
+/// A chunk ends where a read ended, so a chunk may hold part of a line or several
+/// lines. Chunks never split a UTF-8 character, so [`text`](Self::text) is
+/// whole for a process that writes valid UTF-8.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     kind: OutputKind,
@@ -590,7 +591,7 @@ fn failed_to_start(invocation: &Invocation, error: std::io::Error) -> crate::Err
     anyhow::Error::new(error).context(message).into()
 }
 
-/// A time limit, where zero, or less, means no limit.
+/// A time limit, where zero or a negative value means no limit.
 fn limit(limit: impl Into<ZonedArithmetic>) -> Option<Duration> {
     Some(crate::clock::exact_duration(limit)).filter(|limit| !limit.is_zero())
 }

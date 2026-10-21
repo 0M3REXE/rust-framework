@@ -37,18 +37,18 @@ use crate::http::middleware::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Encrypts cookies present on the outgoing response, and decrypts the
-/// ones the browser sends back, except the given cookies. Cookies added
-/// after this middleware returns are not encrypted.
+/// ones the browser sends back, except the given cookies. The middleware
+/// doesn't encrypt cookies added after it returns.
 ///
-/// Cookie values are bound to their name, so an encrypted value can't be
-/// moved to another cookie. Values that fail to decrypt are dropped, as if
-/// the browser hadn't sent them.
+/// The middleware binds each encrypted value to its cookie's name, so the
+/// value can't move to another cookie. It drops values that fail to decrypt,
+/// as if the browser hadn't sent them.
 #[derive(Debug, Clone, Default)]
 pub struct EncryptCookies {
     except: Arc<[String]>,
 }
 
-/// Marks a request whose cookies were decrypted, with the cookies left as sent.
+/// Marks a request whose cookies `EncryptCookies` decrypted, and lists the excepted cookies it left as sent.
 #[derive(Debug, Clone)]
 pub(crate) struct CookiesDecrypted {
     except: Arc<[String]>,
@@ -239,8 +239,8 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     target_headers.append(header::SET_COOKIE, value);
 }
 
-/// Whether the application's cookies are only sent over HTTPS: as the
-/// session section says, or else when `APP_URL` is `https://`.
+/// Whether the application sends cookies only over HTTPS. The session's
+/// `secure` setting decides, and without it, `APP_URL` must start with `https://`.
 pub(crate) fn secure(config: &crate::config::Config) -> bool {
     config
         .session
@@ -309,8 +309,8 @@ pub(crate) fn prefix(name: &str, key: &[u8]) -> String {
     format!("{}|", hex::encode(mac.finalize().into_bytes()))
 }
 
-/// The decrypted value without its prefix, if the prefix is the name's,
-/// under any of the application's keys.
+/// The decrypted value without its prefix, if the prefix matches the cookie's
+/// name under any of the application's keys.
 pub(crate) fn validate_prefix<'a>(name: &str, value: &'a str, encrypter: &Encrypter) -> Option<&'a str> {
     encrypter
         .keys()

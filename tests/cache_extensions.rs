@@ -139,7 +139,7 @@ fn stores_with_unregistered_drivers_stop_the_application_from_starting() {
     );
 }
 
-/// The error using an application's `stub` store, which reads `StubSettings`, fails with.
+/// The error that the first use of an application's `stub` store fails with. Its driver reads `StubSettings`.
 async fn first_use_error(store: CustomStore) -> String {
     let app = Application::configure()
         .replace_env(Env::default())

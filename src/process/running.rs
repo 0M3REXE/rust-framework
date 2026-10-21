@@ -16,9 +16,9 @@ use crate::Result;
 
 /// A process [started](super::Process::start) in the background.
 ///
-/// Its output is read as it runs, so it never waits on a full pipe. Dropping
-/// the handle kills the process. [`wait`](Self::wait) for it to finish, or
-/// [`stop`](Self::stop) it gracefully.
+/// A background task reads the output as the process runs, so the process
+/// never waits on a full pipe. Dropping the handle kills the process.
+/// [`wait`](Self::wait) for it to finish, or [`stop`](Self::stop) it gracefully.
 ///
 /// ```no_run
 /// use laravel::process::Process;
@@ -111,12 +111,12 @@ impl RunningProcess {
 
     /// The process's output, a chunk at a time, as it's read.
     ///
-    /// Every chunk since the process started is included, exactly as the
-    /// process wrote it: a chunk may hold part of a line, or several lines.
-    /// Chunks are queued until read, so a long-running process whose output you
-    /// won't read should be started [quietly](super::Process::quietly) with its
-    /// chunks dropped: `drop(process.chunks())`. The stream ends when the process
-    /// closes its output.
+    /// The stream includes every chunk since the process started, exactly as the
+    /// process wrote it. A chunk may hold part of a line, or several lines.
+    /// Chunks stay queued until read. If you won't read a long-running process's
+    /// output, start it [quietly](super::Process::quietly) and drop its chunks
+    /// with `drop(process.chunks())`. The stream ends when the process closes its
+    /// output.
     ///
     /// # Panics
     ///
@@ -135,8 +135,8 @@ impl RunningProcess {
     /// first.
     ///
     /// The predicate sees each chunk as it was read, which may hold part of a
-    /// line or several lines. Chunks read here aren't returned by
-    /// [`chunks`](Self::chunks) afterwards.
+    /// line or several lines. [`chunks`](Self::chunks) doesn't return the chunks
+    /// read here afterwards.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -167,7 +167,7 @@ impl RunningProcess {
 
     /// Send a signal to the process, such as [`Signal::Terminate`] or [`Signal::User2`].
     ///
-    /// Signals to a faked process are ignored.
+    /// A faked process ignores signals.
     ///
     /// ```no_run
     /// use laravel::console::Signal;
@@ -196,9 +196,9 @@ impl RunningProcess {
 
     /// Stop the process gracefully, and return its result.
     ///
-    /// On Unix, the process is sent [`Signal::Terminate`], then killed if it's
+    /// On Unix, this sends the process [`Signal::Terminate`], then kills it if it's
     /// still running after the grace period, such as `10.seconds()` or a
-    /// `std::time::Duration`. On Windows, it's killed straight away. A process
+    /// `std::time::Duration`. On Windows, this kills the process immediately. A process
     /// that finishes on its own first returns its result as usual. Dropping the
     /// future kills the process.
     ///
@@ -231,7 +231,7 @@ impl RunningProcess {
             Outcome::Faked(result) => return result,
         };
 
-        // Sending fails only when the driver has finished, and the task has the result...
+        // Sending fails only when the driver has finished, and then the task holds the result...
         #[cfg(unix)]
         {
             let _ = driver.controls.send(Control::Signal(Signal::Terminate));

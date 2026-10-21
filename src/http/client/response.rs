@@ -51,7 +51,7 @@ impl Response {
         self.status.is_success()
     }
 
-    /// Whether the status is `3xx`. Redirects are followed, so this is rare.
+    /// Whether the status is `3xx`. The client follows redirects, so this is rare.
     pub fn redirect(&self) -> bool {
         self.status.is_redirection()
     }
@@ -96,7 +96,7 @@ impl Response {
         String::from_utf8_lossy(&self.body)
     }
 
-    /// The body decoded as JSON, whatever the status: call
+    /// The body decoded as JSON, whatever the status. Call
     /// [`ensure_successful`](Self::ensure_successful) first to treat an error response as an
     /// error.
     ///

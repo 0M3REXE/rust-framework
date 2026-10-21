@@ -11,8 +11,8 @@ use ipnet::IpNet;
 ///
 /// Behind a load balancer, the client's IP address, scheme and host arrive
 /// in `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Any
-/// client can send those headers, so they're only trusted from the
-/// configured proxies, and removed from every other request.
+/// client can send those headers, so the middleware trusts them only from
+/// the configured proxies, and removes them from every other request.
 ///
 /// Configure it with [`MiddlewareConfig::trust_proxies`](super::MiddlewareConfig::trust_proxies).
 /// It runs first, before any other middleware.
@@ -92,7 +92,7 @@ impl TrustProxies {
     }
 
     /// Keep the forwarded headers of a trusted proxy, recording the client's
-    /// IP address; remove them from anyone else.
+    /// IP address, and remove them from any other request.
     pub(crate) fn apply<B>(&self, request: &mut http::Request<B>) {
         let proxies = match &self.proxies {
             Proxies::Unset if self.laravel_cloud => &Proxies::All,
@@ -134,10 +134,10 @@ impl TrustProxies {
 }
 
 /// An `X-Forwarded-For` entry's address. Proxies such as Azure's Application
-/// Gateway add the client's port, so it's removed:
+/// Gateway add the client's port, so the port is removed:
 /// `203.0.113.5:54321`, or `[2001:db8::1]:443`. An IPv4 address
-/// written as IPv6 (`::ffff:203.0.113.5`) is read as IPv4, so it's in IPv4
-/// networks; a server listening on `::` sees IPv4 clients that way.
+/// written as IPv6, such as `::ffff:203.0.113.5`, is read as IPv4, so it
+/// matches IPv4 networks. A server listening on `::` sees IPv4 clients that way.
 ///
 /// Entries that aren't addresses are skipped.
 fn forwarded_address(entry: &str) -> Option<IpAddr> {

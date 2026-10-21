@@ -7,7 +7,8 @@ use crate::routing::url::Params;
 
 /// The URL of the route whose handler's path ends with `name`, as in
 /// `route("posts::show", post)`. Positional arguments fill the route's
-/// parameters in order, and keyword arguments by name, or the query string.
+/// parameters in order. Keyword arguments fill parameters by name, or else
+/// the query string.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "MiniJinja passes functions their arguments by value"

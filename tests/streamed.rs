@@ -87,7 +87,7 @@ fn app(reported: Arc<Mutex<Vec<String>>>) -> Application {
         .create()
 }
 
-/// Read a response's body straight from the router, as the test client
+/// Read a response's body straight from the router, because the test client
 /// fails on a broken one.
 async fn body_of(app: Application, uri: &str) -> Result<String, String> {
     let request = http::Request::get(uri)

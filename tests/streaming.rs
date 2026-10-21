@@ -1,5 +1,5 @@
 //! Streamed responses and event streams pass through the `web` group,
-//! including Inertia, as they're produced: nothing buffers them.
+//! including Inertia, as they're produced. Nothing buffers them.
 
 #![cfg(feature = "inertia")]
 

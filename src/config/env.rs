@@ -19,8 +19,8 @@ use std::sync::{Mutex, PoisonError};
 /// assert!(env.validate().is_err());
 /// ```
 ///
-/// A value that's set but invalid doesn't fail where it's read: the read
-/// returns `None`, so a default can follow, and the problem is recorded.
+/// A value that's set but invalid doesn't fail where it's read. The read
+/// returns `None`, so a default can follow, and the `Env` records the problem.
 /// [`Env::validate`] then reports every problem at once. Applications
 /// validate once their config files have run, so a typo stops the
 /// application at startup instead of quietly using the default.
@@ -39,17 +39,18 @@ struct Problem {
 }
 
 impl Env {
-    /// The process's environment, with the variables `.env`, in the working
-    /// directory, sets. Variables already set in the process take precedence
-    /// over `.env`.
+    /// The process's environment, with the variables that `.env` in the
+    /// working directory sets. Variables already set in the process take
+    /// precedence over `.env`.
     ///
-    /// A `.env` that can't be read or has a mistake loads nothing, and is
-    /// reported by [`Env::validate`].
+    /// A `.env` that can't be read or has a mistake loads nothing, and
+    /// [`Env::validate`] reports the problem.
     ///
     /// [`Application::run`](crate::Application::run) loads `.env` into the
-    /// process's environment too, so libraries that
-    /// read it directly see it. Reading it here doesn't, so applications
-    /// created in tests leave the environment they share alone.
+    /// process's environment too, so libraries that read the process's
+    /// environment directly see the variables. `from_process` leaves the
+    /// process's environment unchanged, so applications created in tests
+    /// leave the environment they share alone.
     #[must_use]
     pub fn from_process() -> Self {
         Self::from_process_and(Path::new(".env"))
@@ -92,16 +93,17 @@ impl Env {
     /// let lifetime: u64 = env.get("SESSION_LIFETIME").unwrap_or(120);
     /// ```
     ///
-    /// `null` and `empty` (or `(null)` and `(empty)`)
-    /// are as good as no value, so `SESSION_DOMAIN=null` is no domain.
+    /// `null`, `empty`, `(null)`, and `(empty)`, in any case, count as no
+    /// value, so `SESSION_DOMAIN=null` is no domain.
     ///
-    /// Matching quotes around a value are removed, as `.env` removes them, so
+    /// `get` removes matching quotes around a value, as `.env` does, so
     /// `APP_NAME="My App"` is `My App` even where a tool such as
     /// `docker run --env-file` passes the quotes along.
     ///
-    /// Booleans accept `true` and `false` in any case, `1`, `on` and `yes`,
-    /// and `0`, `off` and `no`. A value that isn't valid for the type is
-    /// `None` too, and recorded for [`Env::validate`].
+    /// Booleans accept `true`, `(true)`, `1`, `on`, and `yes`, and `false`,
+    /// `(false)`, `0`, `off`, and `no`, all in any case. A value that isn't
+    /// valid for the type is `None` too, and the `Env` records it for
+    /// [`Env::validate`].
     pub fn get<T>(&self, key: &str) -> Option<T>
     where
         T: FromStr,
@@ -130,9 +132,10 @@ impl Env {
     /// assert!(error.to_string().contains("`STRIPE_KEY` is required, but isn't set"));
     /// ```
     ///
-    /// A missing value is recorded for [`Env::validate`], as an invalid one
-    /// is, so the application refuses to start and lists it with every other
-    /// problem. Until then, the type's default stands in for it.
+    /// `require` records a missing value for [`Env::validate`], as `get`
+    /// records an invalid one, so the application refuses to start and lists
+    /// the variable with every other problem. Until then, `require` returns
+    /// the type's default.
     pub fn require<T>(&self, key: &str) -> T
     where
         T: FromStr + Default,
@@ -195,7 +198,7 @@ impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for Env {
     }
 }
 
-/// Values are secrets as often as not, so only the names are shown.
+/// Values are often secrets, so `Debug` shows only the names.
 impl fmt::Debug for Env {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut keys: Vec<_> = self.vars.keys().collect();

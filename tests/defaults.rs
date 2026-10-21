@@ -77,8 +77,7 @@ async fn requests_for_other_hosts_are_rejected() {
 
 #[tokio::test]
 async fn hosts_with_user_info_are_rejected() {
-    // `example.com:@evil.com` must not pass for `example.com`: URLs built
-    // from it would point at `evil.com`.
+    // `example.com:@evil.com` must not pass for `example.com`, because URLs built from it would point at `evil.com`...
     app(PRODUCTION)
         .get("/")
         .header("host", "example.com:@evil.com")
@@ -199,7 +198,7 @@ async fn origins_may_be_wildcards_and_patterns() {
 
 #[tokio::test]
 async fn credentials_with_any_origin_mirror_the_requests_origin() {
-    // Browsers refuse a wildcard origin alongside credentials.
+    // Browsers refuse a wildcard origin alongside credentials...
     let app = app_with(&[], |config| {
         config.cors.credentials = true;
     });
@@ -213,7 +212,7 @@ async fn credentials_with_any_origin_mirror_the_requests_origin() {
 
 #[tokio::test]
 async fn wildcard_lists_allow_anything_even_with_credentials() {
-    // Browsers refuse a wildcard alongside credentials, so a `*` from a ported `config/cors.php` mirrors the request...
+    // Browsers refuse a wildcard alongside credentials, so a configured `*` mirrors the request...
     let app = app_with(&[], |config| {
         config.cors.methods = Allowed::only(["*"]);
         config.cors.headers = Allowed::only(["*"]);

@@ -2,19 +2,19 @@
 //! [`Application::scope`](crate::Application::scope).
 //!
 //! Everything the application runs, runs inside a [`Context`]. Helpers read
-//! it, so it never has to be passed around:
+//! the context, so code never has to pass it around:
 //!
 //! - [`resolve`](crate::resolve), [`url::route`](crate::url::route), [`url::to`](crate::url::to)
 //!   and [`crypt`](crate::crypt)'s helpers need only the application, so they
-//!   work in any context;
+//!   work in any context.
 //! - [`once`](crate::once) memoizes within one context, so its results last
-//!   as long as the request, or the scope;
+//!   as long as the request or the scope.
 //! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::Redirect::back)'s
 //!   referer belong to a request.
 //!
 //! The application adds values of its own with [`add`], such as the user a
-//! request is for, and every log line written in the context carries
-//! them.
+//! request is for. Every log line written in the context carries those
+//! values.
 
 mod body;
 mod once;
@@ -48,11 +48,13 @@ tokio::task_local! {
 }
 
 /// The context of one unit of work: a request, or work run with
-/// [`Application::scope`](crate::Application::scope). Clones share it.
+/// [`Application::scope`](crate::Application::scope). Clones share one
+/// context.
 ///
-/// Helpers find the context of the task they run in. Work moved to another
-/// task, such as with `tokio::spawn`, takes the context along with
-/// [`Context::scope`], and shares its memoized results:
+/// Helpers find the context of the task they run in. To move work to
+/// another task, such as with `tokio::spawn`, run the work in the context
+/// with [`Context::scope`]. The work then shares the context's memoized
+/// results:
 ///
 /// ```no_run
 /// use laravel::context::Context;
@@ -92,12 +94,12 @@ struct State {
     cache_memos: crate::cache::Memos,
     #[cfg(feature = "database")]
     database_routing: crate::db::routing::States,
-    /// Data shared with every view rendered in this context.
-    /// Shared, so reading it for a render is free; `share` copies it only
+    /// Data shared with every view rendered in this context. It's behind an
+    /// `Arc`, so reading it for a render is free. `share` copies it only
     /// while a render still holds the last version.
     view_data: Mutex<Arc<ViewData>>,
-    /// The values the application added. Shared, so a log line reads them
-    /// without copying.
+    /// The values the application added. They're behind an `Arc`, so a log
+    /// line reads them without copying.
     values: Mutex<Arc<Values>>,
     request: Option<RequestState>,
 }
@@ -125,8 +127,9 @@ pub(crate) struct RequestState {
     /// The scheme and host of the request, such as `https://example.com`.
     root: String,
     referer: Option<String>,
-    /// The session, once `StartSession` has started it: the innermost's,
-    /// as with the `Session` extractor, should there be two.
+    /// The session, once `StartSession` has started it. If two
+    /// `StartSession` middleware run, it's the innermost one's session, as
+    /// with the `Session` extractor.
     session: Mutex<Option<Session>>,
     /// The request's Inertia, once Inertia's middleware has started it.
     #[cfg(feature = "inertia")]
@@ -159,7 +162,7 @@ impl RequestState {
 }
 
 impl Context {
-    /// A fresh context in the application: a request's, or with no request.
+    /// A fresh context in the application, for a request or for work with no request.
     pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
         Self {
             state: Arc::new(State {
@@ -223,8 +226,9 @@ impl Context {
     ///
     /// # Panics
     ///
-    /// Panics outside of the application, naming the helper: like using a
-    /// service that was never registered, it's a mistake in the code.
+    /// Panics outside of the application, naming the helper. Calling a
+    /// helper there is a mistake in the code, like using a service that was
+    /// never registered.
     #[track_caller]
     pub(crate) fn expect(helper: &str) -> Self {
         // Avoid `unwrap_or_else` so panics report the caller's location...
@@ -269,7 +273,7 @@ impl Context {
         CURRENT.scope(self, future)
     }
 
-    /// Run a function in this context: for polling something, such as a
+    /// Run a function in this context. Use it to poll something, such as a
     /// response's body, outside the future the context was scoped to.
     pub(crate) fn sync_scope<R>(self, function: impl FnOnce() -> R) -> R {
         #[cfg(feature = "database")]
@@ -280,8 +284,9 @@ impl Context {
         CURRENT.sync_scope(self, function)
     }
 
-    /// Report a failure that has no response to become, such as one while
-    /// streaming a response: logged, and passed to the reporters.
+    /// Report a failure that can't become a response, such as one while
+    /// streaming a response. The exception handler logs the failure and
+    /// passes it to the reporters.
     pub(crate) fn report(&self, error: crate::Error) {
         let reported = self.state.app.exceptions.report(&error);
 
@@ -461,8 +466,8 @@ impl Context {
         }
     }
 
-    /// The scheme and host URLs start with: the request's, or else the
-    /// application's URL, from `APP_URL`.
+    /// The scheme and host that URLs start with. That's the request's, or
+    /// else the application's URL from `APP_URL`.
     pub(crate) fn root(&self) -> &str {
         self.state
             .request

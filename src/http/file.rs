@@ -17,8 +17,8 @@ use super::response_headers::PendingHeaders;
 /// extension, and it supports conditional and range requests, so browsers
 /// can cache it and resume downloads.
 ///
-/// Relative paths are in the application's [base path](crate::config::App::base_path),
-/// such as `storage/invoices/1234.pdf`; absolute paths are used as they are.
+/// Relative paths, such as `storage/invoices/1234.pdf`, resolve against the
+/// application's [base path](crate::config::App::base_path). Absolute paths are used as they are.
 ///
 /// ```no_run
 /// use laravel::http::File;
@@ -79,9 +79,9 @@ impl File {
     }
 
     /// The file's content type, such as `application/pdf`, rather than the
-    /// one its extension suggests: for a file stored without an extension,
-    /// or under a random name. One that isn't a valid header fails the
-    /// response.
+    /// one its extension suggests. Use it for a file stored without an
+    /// extension, or under a random name. A content type that isn't a valid
+    /// header value fails the response.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.headers.content_type(&content_type.into());
         self
@@ -97,7 +97,7 @@ impl File {
     /// Serve the file in response to a request.
     pub(crate) async fn serve(&self, mut request: http::Request<Body>) -> Option<Response> {
         let is_head = request.method() == Method::HEAD;
-        // The route already accepted the method; non-GET/HEAD requests receive the whole file...
+        // The route already accepted the method, so methods other than GET and HEAD get the whole file...
         if request.method() != Method::GET && request.method() != Method::HEAD {
             *request.method_mut() = Method::GET;
             for name in [
@@ -149,7 +149,7 @@ impl File {
     }
 }
 
-/// A file's body, which deletes the file once it's done: sent, or dropped
+/// A file's body, which deletes the file once the body is sent, or dropped
 /// because the client has gone.
 struct DeleteAfterSend {
     body: Body,
@@ -203,10 +203,10 @@ impl IntoResponse for File {
 }
 
 /// A `Content-Disposition` value, with an ASCII `filename` for every
-/// browser and, for other names, an exact `filename*` (RFC 6266).
+/// browser and, for other names, an exact `filename*`, as RFC 6266 defines.
 ///
-/// The ASCII name is transliterated ("Résumé" is "Resume"), without `%`,
-/// which some browsers decode. Control characters, quotes and path separators become `_`.
+/// The ASCII name is transliterated, so "Résumé" becomes "Resume". It has no
+/// `%`, which some browsers decode. Control characters, quotes and path separators become `_`.
 pub fn content_disposition(kind: &str, name: &str) -> String {
     let fallback: String = deunicode::deunicode(name)
         .chars()

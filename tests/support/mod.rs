@@ -11,7 +11,7 @@ use laravel::Application;
 /// A temporary directory of a test's own, removed when it's dropped.
 ///
 /// Tests run in parallel, so each directory is unique to the call, not
-/// just to the process or the test's name.
+/// only to the process or the test's name.
 #[derive(Debug)]
 pub struct TempDir(PathBuf);
 
@@ -107,8 +107,8 @@ impl Invalid for laravel::validation::ValidationError {
     }
 }
 
-/// A cookie's value as the browser receives it: encrypted, unless the
-/// cookie is excepted.
+/// A cookie's value as the browser receives it, which is encrypted unless
+/// the cookie is excepted.
 pub fn received_cookie(response: &laravel::testing::TestResponse, name: &str) -> Option<String> {
     response
         .headers()

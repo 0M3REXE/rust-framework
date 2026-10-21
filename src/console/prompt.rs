@@ -75,15 +75,15 @@ impl<F: Fn(&str) -> Vec<String> + Send + Sync + 'static> Suggest for F {
 }
 
 /// An awaitable text, password or confirmation prompt created by [`Console`].
-/// Configure it before awaiting; menus use [`ChoicePrompt`] and [`MultiselectPrompt`].
+/// Configure it before awaiting. Menus use [`ChoicePrompt`] and [`MultiselectPrompt`].
 ///
 /// Prompts use stderr and a blocking worker, which keeps waiting for input if
 /// the prompt future is dropped early. Without a terminal, or with
 /// `--no-interaction`, an explicit default is required. Tests can supply scripted
-/// answers. Ctrl+C cancels; Escape dismisses visible autocomplete suggestions,
+/// answers. Ctrl+C cancels. Escape dismisses visible autocomplete suggestions,
 /// previews multiline editing, or cancels the prompt. Propagating
-/// [`PromptError::Cancelled`] from a command exits with `130`. Default answers
-/// and scripted answers are validated.
+/// [`PromptError::Cancelled`] from a command exits with `130`. The prompt
+/// validates default answers and scripted answers.
 #[must_use = "a prompt does nothing unless awaited"]
 pub struct Prompt<'a, T> {
     console: &'a mut Console,
@@ -127,8 +127,8 @@ impl<'a, T: 'static> Prompt<'a, T> {
         self
     }
 
-    /// Validate submitted input. Invalid terminal answers can be corrected;
-    /// invalid scripted answers fail the test, and invalid defaults return an error.
+    /// Validate submitted input. Invalid terminal answers can be corrected.
+    /// Invalid scripted answers fail the test, and invalid defaults return an error.
     /// Validators must not include passwords in their error messages.
     ///
     /// ```no_run
@@ -164,8 +164,8 @@ impl Prompt<'_, String> {
         self
     }
 
-    /// Enable multiline editing for `ask`. Enter inserts a newline; Escape
-    /// opens a preview, then Enter submits. Typing resumes editing.
+    /// Enable multiline editing for `ask`. Enter inserts a newline. Escape
+    /// opens a preview, and then Enter submits. Typing resumes editing.
     /// Returns a configuration error for passwords.
     ///
     /// ```no_run
@@ -180,7 +180,7 @@ impl Prompt<'_, String> {
     }
 
     /// Display a text input hint. The hint is not a default answer.
-    /// Only supported by `ask`.
+    /// Only `ask` supports it.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -193,7 +193,7 @@ impl Prompt<'_, String> {
         self
     }
 
-    /// Suggest text from an array, vector, or closure. Only supported by `ask`.
+    /// Suggest text from an array, vector, or closure. Only `ask` supports it.
     /// Down selects a suggestion, Tab accepts it, and Enter submits the answer.
     /// See [`Suggest`] for examples.
     #[must_use = "use the returned builder"]
@@ -381,7 +381,7 @@ fn interact<T>(
     mut default: Option<T>,
     options: &Options<T>,
 ) -> Result<T, PromptError> {
-    // Cliclack restores the cursor on normal returns; callbacks can also unwind...
+    // Cliclack restores the cursor on normal returns, but callbacks can also unwind...
     let _cursor = PromptCursor(console::Term::stderr());
 
     loop {

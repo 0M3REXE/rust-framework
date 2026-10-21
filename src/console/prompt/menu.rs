@@ -11,7 +11,7 @@ use crate::console::Console;
 /// A menu option with a typed value, display label and optional hint.
 ///
 /// `new` preserves the value type. Use an owned `String` for dynamically built text.
-/// Menu values must implement `Clone + Eq + Send + 'static`; enums need no string
+/// Menu values must implement `Clone + Eq + Send + 'static`. Enums need no string
 /// conversion or serialization traits.
 ///
 /// Plain strings passed to `choice` or `multiselect` use the same value and label.
@@ -72,7 +72,7 @@ impl<S: AsRef<str>> From<S> for Choice {
 /// # Ok(()) }
 /// ```
 ///
-/// Menu builders expose selection options; multiline editing belongs to `ask`:
+/// Menu builders expose selection options. Multiline editing belongs to `ask`:
 ///
 /// ```compile_fail
 /// # fn example(console: &mut laravel::console::Console) {
@@ -135,8 +135,8 @@ impl<'a, T: Clone + Eq + Send + 'static> ChoicePrompt<'a, T> {
         self
     }
 
-    /// Validate the selected value. Rejected terminal selections can be corrected;
-    /// invalid scripted answers fail the test, and invalid defaults return an error.
+    /// Validate the selected value. Rejected terminal selections can be corrected.
+    /// Invalid scripted answers fail the test, and invalid defaults return an error.
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where
@@ -180,7 +180,7 @@ impl<'a, T: Clone + Eq + Send + 'static> MultiselectPrompt<'a, T> {
     }
 
     /// Validate the selected values in menu order. Rejected terminal selections
-    /// can be corrected; invalid scripted answers fail the test.
+    /// can be corrected. Invalid scripted answers fail the test.
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where
@@ -210,7 +210,7 @@ impl<'a, T: Clone + Eq + Send + 'static> IntoFuture for MultiselectPrompt<'a, T>
     }
 }
 
-// Only scripted selections need erasure: one invocation may ask unrelated typed menus...
+// Only scripted selections need type erasure, because one invocation may ask unrelated typed menus...
 pub struct ChoiceAnswer {
     value: Box<dyn Any + Send>,
     name: &'static str,

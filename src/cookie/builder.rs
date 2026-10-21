@@ -19,10 +19,10 @@ use crate::config::session::SameSite;
 /// # }
 /// ```
 ///
-/// A cookie without a lifetime lasts until the browser closes, and a
-/// `("name", "value")` pair is one. Unless it sets its own, a cookie gets
-/// the session cookie's `Path`, `Domain`, `Secure` and `SameSite`, and is
-/// `HttpOnly`.
+/// A cookie without a lifetime lasts until the browser closes. A
+/// `("name", "value")` pair converts to such a cookie. A cookie that doesn't
+/// set its own attributes gets the session cookie's `Path`, `Domain`, `Secure`
+/// and `SameSite`, and it is `HttpOnly`.
 #[derive(Debug, Clone)]
 #[must_use = "a cookie does nothing unless it's attached to a response"]
 pub struct Cookie(cookie::Cookie<'static>);
@@ -33,10 +33,11 @@ impl Cookie {
         Self(cookie::Cookie::new(name.into(), value.into()))
     }
 
-    /// Keep the cookie for this long, such as `30.days()` with
-    /// [`ToSpan`](crate::time::ToSpan) in scope, or a `std::time::Duration`:
-    /// its `Max-Age`. Calendar units count from [`laravel::now()`](crate::now),
-    /// in UTC, or from the system's time outside the application.
+    /// Keep the cookie for this long by setting its `Max-Age`. The lifetime can
+    /// be a span such as `30.days()`, with [`ToSpan`](crate::time::ToSpan) in
+    /// scope, or a `std::time::Duration`. Calendar units count from
+    /// [`laravel::now()`](crate::now) in UTC, or from the system's time outside
+    /// the application.
     pub fn max_age(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
         let lifetime = crate::clock::exact_duration(lifetime);
         self.0
@@ -45,7 +46,7 @@ impl Cookie {
     }
 
     /// Keep the cookie until a time, such as a [`Zoned`](crate::time::Zoned)
-    /// from [`laravel::now()`](crate::now): its `Expires`.
+    /// from [`laravel::now()`](crate::now), by setting its `Expires`.
     pub fn expires(mut self, at: impl Into<Timestamp>) -> Self {
         let at = OffsetDateTime::from_unix_timestamp(at.into().as_second()).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         self.0.set_expires(at);
@@ -70,13 +71,13 @@ impl Cookie {
         self
     }
 
-    /// Send the cookie only over HTTPS, or not.
+    /// Send the cookie only over HTTPS, or, with `false`, over any connection.
     pub fn secure(mut self, secure: bool) -> Self {
         self.0.set_secure(secure);
         self
     }
 
-    /// Keep the cookie from JavaScript, or, with `false`, let scripts read it.
+    /// Hide the cookie from JavaScript, or, with `false`, let scripts read it.
     pub fn http_only(mut self, http_only: bool) -> Self {
         self.0.set_http_only(http_only);
         self

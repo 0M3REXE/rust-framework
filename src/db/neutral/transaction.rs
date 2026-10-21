@@ -7,8 +7,8 @@ use super::super::transaction::ManagedTransaction;
 use super::super::{Transaction, sqlx};
 use super::AnyQuery;
 
-/// An owned writer transaction or borrowed savepoint, dispatching to the existing typed lifecycle.
-/// Unfinished transactions retain native rollback-on-drop and cancellation handling.
+/// An owned writer transaction or borrowed savepoint that dispatches to the typed transaction lifecycle.
+/// Unfinished transactions keep native rollback-on-drop and cancellation handling.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
@@ -55,12 +55,12 @@ impl AnyTransaction<'_> {
     /// Borrow this writer for a nested savepoint using the native lifecycle.
     ///
     /// # Errors
-    /// Fails on invalidated state or savepoint startup; cancellation invalidates the parent.
+    /// Fails on invalidated state or savepoint startup. Cancellation invalidates the parent.
     pub async fn begin(&mut self) -> Result<AnyTransaction<'_>> {
         dispatch!(self, AnyTransaction, tx => tx.begin().await.map(Into::into))
     }
 
-    /// Run a callback in this transaction's after-commit/rollback registration context.
+    /// Run a callback in this transaction's after-commit and after-rollback registration context.
     /// The caller retains responsibility for committing or rolling back.
     ///
     /// # Errors
@@ -72,7 +72,7 @@ impl AnyTransaction<'_> {
         callbacks::scope(Some(self.frame()), async move { callback(self).await }).await
     }
 
-    /// Register deferred work owned by this transaction, waiting for outermost commit.
+    /// Register deferred work owned by this transaction. The work waits for the outermost commit.
     ///
     /// # Errors
     /// Rejects registration through an aborted parent context.
@@ -84,7 +84,7 @@ impl AnyTransaction<'_> {
         dispatch!(self, AnyTransaction, tx => tx.after_commit(callback).await)
     }
 
-    /// Register work for awaited rollback; drop and cancellation discard callbacks.
+    /// Register work for awaited rollback. Drop and cancellation discard callbacks.
     ///
     /// # Errors
     /// Rejects registration through an aborted parent context.
@@ -96,7 +96,7 @@ impl AnyTransaction<'_> {
         dispatch!(self, AnyTransaction, tx => tx.after_rollback(callback))
     }
 
-    /// Commit the root transaction or release a savepoint, retaining native callback semantics.
+    /// Commit the root transaction or release a savepoint, keeping native callback semantics.
     ///
     /// # Errors
     /// Returns commit or deferred-work errors. An `AfterCommitError` means data is already committed.

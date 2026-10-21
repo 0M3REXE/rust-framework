@@ -26,14 +26,14 @@ const SUMMARY_LENGTH: usize = 2000;
 #[derive(Debug)]
 pub struct TestResponse {
     pub(super) application: Application,
-    /// The scheme and host the application saw the request at, behind any
-    /// trusted proxies, which a redirect's path is at.
+    /// The scheme and host the application saw for the request, behind any
+    /// trusted proxies. A redirect's path resolves against this root.
     pub(super) root: String,
-    /// The request's path and query, which a redirect's relative path is relative to.
+    /// The request's path and query, which a redirect's relative path resolves against.
     pub(super) path: String,
     pub(super) status: StatusCode,
     pub(super) headers: HeaderMap,
-    /// The body, or what was sent of it before it failed.
+    /// The body, or the part the application sent before the body failed.
     pub(super) body: Bytes,
     /// Why the body failed part way, if it did.
     pub(super) failed_body: Option<String>,
@@ -44,8 +44,8 @@ pub struct TestResponse {
     pub(super) view: Option<RenderedView>,
     /// The session, as the request saved it.
     pub(super) session: Option<Map<String, Value>>,
-    /// The cookies the responses before this one set, when it was reached
-    /// by following redirects.
+    /// The cookies that earlier responses set, when the request reached this
+    /// response by following redirects.
     pub(super) earlier_cookies: Vec<cookie::Cookie<'static>>,
 }
 
@@ -66,8 +66,8 @@ impl TestResponse {
     }
 
     /// The cookies the response sets, by name, with the values the
-    /// application gave them: decrypted, if they're encrypted. The
-    /// `Set-Cookie` [`headers`](Self::headers) hold them as the browser
+    /// application gave them, decrypted if they're encrypted. The
+    /// `Set-Cookie` [`headers`](Self::headers) hold the cookies as the browser
     /// receives them.
     pub fn cookies(&self) -> Vec<(String, String)> {
         self.set_cookies()
@@ -75,8 +75,8 @@ impl TestResponse {
             .collect()
     }
 
-    /// The value the application gave a cookie the response sets:
-    /// decrypted, if it's encrypted, so it can be sent back with
+    /// The value the application gave a cookie the response sets, decrypted
+    /// if it's encrypted, so you can send it back with
     /// [`TestRequest::cookie`](super::TestRequest::cookie).
     ///
     /// ```no_run
@@ -100,13 +100,13 @@ impl TestResponse {
             .filter_map(crate::cookie::parse_set_cookie)
     }
 
-    /// The cookies the responses up to this one set, in order: on the way
-    /// here, when it followed redirects, and then its own.
+    /// The cookies the responses up to this one set, in order. The list starts
+    /// with cookies from followed redirects and ends with this response's own.
     pub(super) fn cookies_on_the_way(&self) -> impl Iterator<Item = cookie::Cookie<'static>> {
         self.earlier_cookies.iter().cloned().chain(self.set_cookies())
     }
 
-    /// Whether a cookie the response sets removes it from the browser, at the application's time.
+    /// Whether a cookie the response sets removes that cookie from the browser, at the application's time.
     pub(super) fn removes(&self, cookie: &cookie::Cookie<'_>) -> bool {
         match cookie.max_age() {
             Some(age) => !age.is_positive(),
@@ -117,7 +117,7 @@ impl TestResponse {
     }
 
     /// Assert the value of a cookie the response sets, as the application
-    /// gave it: decrypted, if it's encrypted.
+    /// gave it, decrypted if it's encrypted.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -173,8 +173,8 @@ impl TestResponse {
         self
     }
 
-    /// A cookie's value as the application gave it: decrypted, unless
-    /// it's excluded from encryption, so it doesn't decrypt.
+    /// A cookie's value as the application gave it. A value that doesn't
+    /// decrypt, such as one excluded from encryption, stays as sent.
     fn plaintext(&self, cookie: &cookie::Cookie<'_>) -> String {
         let decrypted = self.application.encrypter().ok().and_then(|encrypter| {
             let decrypted = encrypter.decrypt_string(cookie.value()).ok()?;
@@ -326,10 +326,10 @@ impl TestResponse {
         self
     }
 
-    /// Assert a redirect to the given path or URL. A path is at the
+    /// Assert a redirect to the given path or URL. A path resolves against the
     /// request's own scheme and host, as the application saw them, so a
     /// redirect elsewhere doesn't match it. URLs match however they're
-    /// written: a redirect to `http://localhost` is a redirect to `/`.
+    /// written, so a redirect to `http://localhost` is a redirect to `/`.
     ///
     /// # Panics
     ///
@@ -372,7 +372,7 @@ impl TestResponse {
         self.assert_redirect_to(&expected)
     }
 
-    /// The scheme and host the request was at, as a URL.
+    /// The scheme and host of the request, as a URL.
     pub(super) fn root_url(&self) -> Option<Url> {
         Url::parse(&self.root).ok()
     }
@@ -418,8 +418,8 @@ impl TestResponse {
     }
 
     /// Assert that the body contains the text, either escaped for HTML, as a
-    /// view prints a value, or as written, as in a template's own text. So
-    /// `assert_see("O'Reilly")` matches both `O&#039;Reilly` and `O'Reilly`. Use
+    /// view prints a value, or as written, as in a template's own text. For
+    /// example, `assert_see("O'Reilly")` matches both `O&#039;Reilly` and `O'Reilly`. Use
     /// [`assert_see_html`](Self::assert_see_html) to match markup exactly.
     ///
     /// # Panics
@@ -450,8 +450,8 @@ impl TestResponse {
         self
     }
 
-    /// Assert that the body contains the texts in the given order, as
-    /// with a list sorted by date, each escaped or as written, as with
+    /// Assert that the body contains the texts in the given order, such as
+    /// a list sorted by date. Each text matches escaped or as written, as with
     /// [`assert_see`](Self::assert_see).
     ///
     /// # Panics
@@ -520,8 +520,8 @@ impl TestResponse {
     }
 
     /// Assert that the JSON body contains the given JSON. Objects may have
-    /// keys it doesn't mention, and lists are matched item by item, from the
-    /// first, so they may have more items after those given.
+    /// keys the expected JSON doesn't mention. Lists match item by item from the
+    /// first, so they may have more items after the given ones.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -541,8 +541,8 @@ impl TestResponse {
         self.assert_json_matches(expected, Match::Contains, "contain")
     }
 
-    /// Assert that the JSON body is exactly the given JSON: no other keys or
-    /// items, with lists in the same order. Objects' keys may be in any order.
+    /// Assert that the JSON body is exactly the given JSON, with no other keys or
+    /// items, and with lists in the same order. Objects' keys may be in any order.
     ///
     /// # Panics
     ///
@@ -552,7 +552,7 @@ impl TestResponse {
         self.assert_json_matches(expected, Match::Exact, "be exactly")
     }
 
-    /// Assert that the JSON body is the given JSON, with lists in any order:
+    /// Assert that the JSON body is the given JSON, with lists in any order and
     /// no other keys or items.
     ///
     /// # Panics
@@ -704,7 +704,7 @@ impl TestResponse {
     }
 
     /// Assert validation errors in JSON or the session. An empty list
-    /// asserts that at least one field failed; names are literal dotted paths.
+    /// asserts that at least one field failed. Names are literal dotted paths.
     ///
     /// # Panics
     ///
@@ -724,8 +724,8 @@ impl TestResponse {
         self
     }
 
-    /// Assert validation errors in JSON or the session by what they say: each
-    /// field has an error containing the text, so part of the message is enough.
+    /// Assert validation errors in JSON or the session by their messages. Each
+    /// field must have an error containing the text, so part of the message is enough.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -823,8 +823,8 @@ impl TestResponse {
         errors
     }
 
-    /// A session value, by dot-notation key, as the request left the session:
-    /// including what it flashed for the next request.
+    /// A session value, by dot-notation key, as the request left the session,
+    /// including values it flashed for the next request.
     pub fn session(&self, key: &str) -> Option<&Value> {
         let mut segments = key.split('.');
         let first = self.session.as_ref()?.get(segments.next()?)?;
@@ -834,7 +834,7 @@ impl TestResponse {
 
     /// Assert a session value, by dot-notation key, as the request left the
     /// session. Values flashed for the
-    /// next request, such as a redirect's status message, count.
+    /// next request, such as a redirect's status message, also match.
     ///
     /// # Panics
     ///
@@ -880,14 +880,14 @@ impl TestResponse {
         );
     }
 
-    /// A value of the view's own data, if the response is a view that was
-    /// given it.
+    /// A value of the view's own data, if the response is a view that
+    /// received the value.
     pub fn view_data(&self, name: &str) -> Option<&serde_json::Value> {
         self.view.as_ref()?.data.get(name)
     }
 
-    /// The error the application handled while responding, if any: the
-    /// error itself, rather than the page rendered for it.
+    /// The error the application handled while responding, if any. This is
+    /// the error itself, rather than the page rendered for it.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -973,8 +973,8 @@ impl TestResponse {
         self
     }
 
-    /// Every error reported while responding: the one the response was
-    /// rendered for, if it was a failure, and those passed to
+    /// Every error reported while responding. The list includes the error the
+    /// response was rendered for, if it was a failure, and the errors passed to
     /// [`report`](crate::report).
     fn reported(&self) -> impl Iterator<Item = &Error> {
         let handled = self.handled.iter().filter(|handled| handled.reported);
@@ -983,9 +983,9 @@ impl TestResponse {
             .chain(self.reports.iter().map(|error| &**error))
     }
 
-    /// Assert that an error of the given type was reported: logged, and
-    /// passed to the application's reporters, whether it failed the
-    /// request or was passed to [`report`](crate::report).
+    /// Assert that an error of the given type was reported, meaning logged and
+    /// passed to the application's reporters. The error may have failed the
+    /// request or been passed to [`report`](crate::report).
     ///
     /// # Panics
     ///
@@ -1018,9 +1018,9 @@ impl TestResponse {
         self
     }
 
-    /// Assert that the body failed part way, as a stream that errors does:
-    /// the client got the status, the headers and the start of the body,
-    /// which [`text`](Self::text) returns, and then a broken response.
+    /// Assert that the body failed part way, as an erroring stream does. The
+    /// client got the status, the headers and the start of the body, which
+    /// [`text`](Self::text) returns, and then a broken response.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -1032,7 +1032,7 @@ impl TestResponse {
     /// # }
     /// ```
     ///
-    /// Without it, a body that fails part way fails the test.
+    /// Without this assertion, a body that fails part way fails the test.
     ///
     /// # Panics
     ///
@@ -1048,8 +1048,8 @@ impl TestResponse {
         self
     }
 
-    /// The response, for a failed assertion: its status, the start of its
-    /// body, and what went wrong while responding.
+    /// The response summary for a failed assertion. It shows the status, the
+    /// start of the body, and what went wrong while responding.
     pub(super) fn summary(&self) -> String {
         let mut summary = self.status_line();
 
@@ -1077,7 +1077,7 @@ impl TestResponse {
         }
     }
 
-    /// The start of the body: an HTML page's from its `<body>`, past the
+    /// The start of the body. An HTML page starts from its `<body>`, past the
     /// styles and scripts of its head.
     fn excerpt(&self) -> String {
         let body = String::from_utf8_lossy(&self.body);
@@ -1130,7 +1130,7 @@ impl Drop for TestResponse {
     }
 }
 
-/// Where text first appears in a body, escaped for HTML or as written, and how long it is there.
+/// Where text first appears in a body, escaped for HTML or as written, and the length of that match.
 fn find(body: &str, text: &str) -> Option<(usize, usize)> {
     let escaped = escape(text);
     let found = [

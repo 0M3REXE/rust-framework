@@ -1,7 +1,8 @@
 //! Input normalization.
 //!
-//! Both are ordinary [`Request::transform_input`] middleware: input is
-//! normalized whenever it's read, and never read just to normalize it.
+//! [`TrimStrings`] and [`ConvertEmptyStringsToNull`] are ordinary
+//! [`Request::transform_input`] middleware. They normalize input whenever
+//! it's read, and never read input only to normalize it.
 
 use std::sync::Arc;
 

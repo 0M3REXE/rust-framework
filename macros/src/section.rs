@@ -4,7 +4,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Expr, Fields, GenericArgument, LitStr, Path, PathArguments, Token, Type};
 
-/// Expand `#[derive(Section)]`: the section's `Default` and `from_env`, and its registration for discovery.
+/// Expand `#[derive(Section)]` into the section's `Default` and `from_env`, and its registration for discovery.
 pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
@@ -45,7 +45,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             /// | --- | --- | --- |
             #(#[doc = #table])*
             ///
-            /// Invalid and missing required values are recorded in `env`, and stop the
+            /// `from_env` records invalid and missing required values in `env`, and they stop the
             /// application from starting.
             pub fn from_env(env: &::laravel::config::Env) -> Self {
                 let default = <Self as ::std::default::Default>::default();

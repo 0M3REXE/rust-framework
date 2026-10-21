@@ -1,5 +1,5 @@
-//! Panics, as errors: a handler's or middleware's panic is caught by the
-//! nearest error boundary and rendered like any other failure.
+//! Panics, as errors. The nearest error boundary catches a handler's or
+//! middleware's panic and renders it like any other failure.
 
 use std::any::Any;
 use std::cell::RefCell;

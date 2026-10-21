@@ -58,10 +58,10 @@ fn date_only(text: &str) -> Option<Date> {
     text.parse::<Date>().ok().filter(|date| date.to_string() == text)
 }
 
-/// The value as a date: an RFC 3339 timestamp, as `jiff`, `chrono` and
-/// `time` serialize them, a `jiff` zoned date-time, a date-time or a date
-/// without a zone, which are in `zone`, or a Unix timestamp in seconds.
-/// Nothing prints nothing, as `None` does.
+/// The value as a date. The value may be an RFC 3339 timestamp, as `jiff`,
+/// `chrono` and `time` serialize them, or a `jiff` zoned date-time. It may
+/// also be a date-time or a date without a zone, read in `zone`, or a Unix
+/// timestamp in seconds. A missing value prints nothing, as `None` does.
 fn read(value: &Value, filter: &str, zone: &TimeZone) -> Result<Option<Zoned>, Error> {
     if value.is_none() || value.is_undefined() {
         return Ok(None);

@@ -26,10 +26,10 @@ pub(super) struct Kernel {
     pub(super) health: Option<String>,
 }
 
-/// Wrap the router in the kernel, from the inside out: requests get the
-/// application's services, panics become errors, errors are rendered, and
-/// every request first has its proxies checked, then gets the
-/// application's context and a log line.
+/// Wrap the router in the kernel, from the inside out. Requests get the
+/// application's services, panics become errors, and errors are rendered.
+/// Before that, the kernel checks every request's proxies, then gives the
+/// request the application's context and a log line.
 pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBoundary) -> axum::Router {
     let kernel = Arc::new(kernel);
     let app = Arc::clone(&kernel.app);
@@ -72,7 +72,7 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     let root = root(request.headers(), request.uri());
 
-    // Name the span by its method until routing adds the route, as `GET /users/{user}`...
+    // Name the span by its method until routing adds the route, such as `GET /users/{user}`...
     let span = tracing::info_span!(
         target: "laravel::request",
         "request",
@@ -109,7 +109,7 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let is_health_check =
         (method == Method::GET || method == Method::HEAD) && kernel.health.as_deref() == Some(path.as_str());
 
-    // The page's reload stream skips middleware too: it holds no session and sends no cookies...
+    // The page's reload stream skips middleware too, since it holds no session and sends no cookies...
     let is_reload_stream = kernel.app.config.app.debug && method == Method::GET && path == super::reload::PATH;
 
     let mut response = if is_health_check {
@@ -164,15 +164,15 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     response.map(|body| InContext::wrap(body, context, span.clone()))
 }
 
-/// Marks a test request, whose scheme and host, as the application sees
-/// them behind trusted proxies, are kept for the test client's redirect assertions.
+/// Marks a test request, so the kernel records its scheme and host, as the application
+/// sees them behind trusted proxies, for the test client's redirect assertions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecordRoot(pub(crate) Arc<OnceLock<String>>);
 
-/// Route `/users/` as `/users`, and everything after
-/// routing sees the path without the slash. A directory in `public/` keeps
-/// its slash: the file server sends `/docs` to `/docs/`, to serve its
-/// `index.html`, so trimming it would go round in circles.
+/// Route `/users/` as `/users`, so routing and everything after it sees
+/// the path without the slash. A directory in `public/` keeps its slash.
+/// The file server redirects `/docs` to `/docs/` to serve its `index.html`,
+/// so trimming the slash would cause a redirect loop.
 async fn trim_trailing_slashes(request: &mut axum::extract::Request, config: &crate::config::Config) {
     let path = request.uri().path();
     if path.len() <= 1 || !path.ends_with('/') {
@@ -216,7 +216,7 @@ async fn health(app: &Shared) -> Response {
     }
 }
 
-/// A blank page, fading from Tailwind's `emerald-300` to white: the title
+/// A blank page, fading from Tailwind's `emerald-300` to white. Its title
 /// says the application is up, for anyone who opens it in a browser.
 const HEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application up</title>
 <style>html{min-height:100%;background:linear-gradient(oklch(84.5% 0.143 164.978),#fff)}</style></head><body></body></html>"#;

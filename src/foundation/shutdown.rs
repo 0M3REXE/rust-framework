@@ -1,13 +1,13 @@
-//! The server's shutdown, as responses that never finish on their own see
-//! it.
+//! The server's shutdown, as seen by responses that never finish on their
+//! own.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::{Notify, watch};
 
 /// How far the server is in stopping. Responses that never finish on their
-/// own, such as event streams, end when it begins, rather than holding up a
-/// deploy for the whole grace period; requests still running when the grace
+/// own, such as event streams, end when shutdown begins, rather than holding up
+/// a deploy for the whole grace period. Requests still running when the grace
 /// period is over are cut off.
 #[derive(Debug)]
 pub struct Shutdown {
@@ -21,7 +21,7 @@ struct BackgroundWork {
     finished: Notify,
 }
 
-/// Keeps admitted background work in the application's graceful shutdown.
+/// Counts one admitted background task, so graceful shutdown waits until it's dropped.
 pub struct Background(Arc<BackgroundWork>);
 
 impl Drop for Background {

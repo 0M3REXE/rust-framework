@@ -53,7 +53,7 @@ pub trait SessionStore: Send + Sync + 'static {
     /// # Errors
     ///
     /// Fails when the store can't be read. A missing or expired session
-    /// isn't an error: it's `None`.
+    /// isn't an error. It's `None`.
     fn read(&self, id: &str, lifetime: Duration) -> impl Future<Output = Result<Option<String>>> + Send;
 
     /// Store a session's payload. Stores that expire data themselves can
@@ -147,14 +147,14 @@ impl Identity {
     }
 }
 
-/// Keeps each session in a file, named by its ID: the `file` driver.
+/// Keeps each session in a file named by its ID. This store is the `file` driver.
 #[derive(Debug, Clone)]
 pub struct FileStore {
     directory: PathBuf,
 }
 
 impl FileStore {
-    /// Keep sessions in the directory, which is created when needed.
+    /// Keep sessions in the directory, creating it when needed.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
@@ -239,8 +239,8 @@ fn is_expired(modified: SystemTime, lifetime: Duration) -> bool {
     crate::clock::system_now().duration_since(modified).unwrap_or_default() > lifetime
 }
 
-/// Keeps sessions in memory, for tests: the `memory` driver. Clones share
-/// the sessions, which are lost when the process exits.
+/// Keeps sessions in memory, for tests. This store is the `memory` driver.
+/// Clones share the sessions, which are lost when the process exits.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryStore {
     sessions: Arc<Mutex<HashMap<String, (String, SystemTime)>>>,
@@ -281,7 +281,7 @@ impl SessionStore for MemoryStore {
 
 /// A [`SessionStore`] behind a pointer, so the store can be chosen when
 /// the application runs. `SessionStore`'s `async fn`s can't be called
-/// through `dyn`, so this boxes their futures.
+/// through `dyn`, so `ErasedStore` boxes their futures.
 pub(super) trait ErasedStore: Send + Sync {
     fn read<'a>(&'a self, id: &'a str, lifetime: Duration) -> BoxFuture<'a, Result<Option<String>>>;
     fn write<'a>(

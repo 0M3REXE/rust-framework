@@ -13,8 +13,8 @@ use super::error::redact;
 use super::{ConnectionError, Error, Response};
 
 /// A response whose body is read as it arrives, from
-/// [`PendingRequest::stream`](super::PendingRequest::stream): for large downloads, and for APIs
-/// that answer bit by bit, such as server-sent events.
+/// [`PendingRequest::stream`](super::PendingRequest::stream). Use it for large downloads, and for
+/// APIs that answer bit by bit, such as server-sent events.
 ///
 /// Its status and headers are known straight away. Read the body once, with
 /// [`chunks`](Self::chunks), [`events`](Self::events) or [`into_response`](Self::into_response).
@@ -47,7 +47,7 @@ pub struct StreamedResponse {
 /// A response's body: already read, or still arriving.
 pub(super) enum Body {
     Read(Bytes),
-    /// The network response, and how long to wait for each chunk; zero waits forever.
+    /// The network response, and how long to wait for each chunk, where zero waits forever.
     Network(reqwest::Response, Duration),
 }
 
@@ -71,7 +71,7 @@ impl StreamedResponse {
         self.status.is_success()
     }
 
-    /// Whether the status is `3xx`. Redirects are followed, so this is rare.
+    /// Whether the status is `3xx`. The client follows redirects, so this is rare.
     pub fn redirect(&self) -> bool {
         self.status.is_redirection()
     }

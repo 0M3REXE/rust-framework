@@ -3,9 +3,9 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{FnArg, ItemFn, ReturnType, Type};
 
-/// Expand `#[middleware]`: a struct named after the function, whose `Middleware::handle`
-/// extracts the arguments before `request` from the request, then calls it. Arguments after
-/// `next` are parameters: the struct's fields, cloned for each request.
+/// Expand `#[middleware]` into a struct named after the function. The struct's `Middleware::handle`
+/// extracts the arguments before `request` from the request, then calls the function. Arguments
+/// after `next` are parameters, which become the struct's fields and are cloned for each request.
 pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     if signature.asyncness.is_none()

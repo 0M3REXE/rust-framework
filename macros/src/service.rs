@@ -32,7 +32,7 @@ impl Parse for Contract {
     }
 }
 
-/// Expand `#[singleton]`: keep the function, and register it for discovery as its service's factory.
+/// Expand `#[singleton]` by keeping the function and registering it for discovery as its service's factory.
 pub(crate) fn expand_singleton(contracts: Contracts, function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     if signature.asyncness.is_none()
@@ -78,7 +78,7 @@ pub(crate) fn expand_singleton(contracts: Contracts, function: ItemFn) -> syn::R
     })
 }
 
-/// Expand `#[derive(Service)]`: register the struct for discovery, built from its resolved fields.
+/// Expand `#[derive(Service)]` by registering the struct for discovery, built from its resolved fields.
 pub(crate) fn expand_derive(input: DeriveInput) -> syn::Result<TokenStream> {
     if !input.generics.params.is_empty() || input.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
@@ -192,8 +192,8 @@ fn field_value(field: &syn::Field) -> syn::Result<TokenStream> {
     })
 }
 
-/// Resolve one dependency from the factory's `resolver`, spanned to its type so a type that
-/// can't be injected is reported where it's written.
+/// Resolve one dependency from the factory's `resolver`. The tokens are spanned to the dependency's
+/// type, so the compiler reports a type that can't be injected where it's written.
 fn dependency(ty: &Type) -> TokenStream {
     quote_spanned!(ty.span()=> <#ty as ::laravel::container::__Dependency>::resolve(&resolver).await?)
 }

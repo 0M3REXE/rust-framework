@@ -16,8 +16,8 @@ use crate::error::{Error, Result};
 /// A named lock in a cache store, held by its owner until it's released or its duration passes.
 ///
 /// Only one owner holds a lock at a time, across every process using the store. Getting a
-/// `Lock` does no I/O; [`acquire`](Self::acquire), [`get`](Self::get) and [`block`](Self::block)
-/// take it.
+/// `Lock` does no I/O. The [`acquire`](Self::acquire), [`get`](Self::get) and [`block`](Self::block)
+/// methods take the lock.
 ///
 /// ```no_run
 /// use laravel::cache;
@@ -39,10 +39,11 @@ use crate::error::{Error, Result};
 /// # Ok(()) }
 /// ```
 ///
-/// Like a [`Repository`](super::Repository)'s, its operations panic outside the application.
+/// A lock's operations panic outside the application, as a [`Repository`](super::Repository)'s do.
 ///
-/// A lock isn't released when it's dropped, or when a task holding it panics: its duration
-/// is what frees it then. Choose one longer than the work it protects, or [refresh](Self::refresh) it.
+/// Dropping a lock doesn't release it, and neither does a panic in the task holding it. In those
+/// cases, the lock stays held until its duration passes. Choose a duration longer than the work
+/// the lock protects, or [refresh](Self::refresh) the lock.
 #[derive(Clone)]
 pub struct Lock {
     store: Arc<dyn ErasedStore>,
@@ -91,8 +92,8 @@ impl Lock {
         self
     }
 
-    /// Take the lock, unless anyone holds it, and say whether it was taken. A lock this owner
-    /// already holds isn't taken again: [refresh](Self::refresh) it instead.
+    /// Take the lock, unless anyone holds it, and say whether it was taken. This owner can't
+    /// take a lock it already holds again. [Refresh](Self::refresh) the lock instead.
     ///
     /// # Errors
     ///
@@ -138,7 +139,8 @@ impl Lock {
     }
 
     /// Wait up to `wait` for the lock, trying again every [`between_attempts`](Self::between_attempts).
-    /// Await it to take the lock, or call [`get`](Block::get) on it to run a callback while holding it.
+    /// Await the returned [`Block`] to take the lock, or call [`get`](Block::get) on it to run a
+    /// callback while holding the lock.
     ///
     /// ```no_run
     /// use laravel::cache::{self, LockTimeout};
@@ -191,7 +193,7 @@ impl Lock {
     /// # Errors
     ///
     /// Fails when the store can't be written or doesn't support locks, or when the lock's
-    /// duration is zero: refresh a restored lock with [`refresh_for`](Self::refresh_for).
+    /// duration is zero. Refresh a restored lock with [`refresh_for`](Self::refresh_for).
     pub async fn refresh(&self) -> Result<bool> {
         self.refresh_for(self.ttl).await
     }
@@ -225,7 +227,7 @@ impl Lock {
         Ok(self.store().lock_owner(&self.key).await?.as_deref() == Some(self.owner.as_str()))
     }
 
-    /// The lock's store, once the operation is known to run inside the application, as the
+    /// The lock's store, after checking that the operation runs inside the application, as the
     /// store's own operations do.
     fn store(&self) -> &dyn ErasedStore {
         super::repository::context();
@@ -269,7 +271,8 @@ impl fmt::Debug for Lock {
     }
 }
 
-/// Waiting for a [`Lock`]: await it to take the lock, or [`get`](Self::get) to run a callback holding it.
+/// Waiting for a [`Lock`]. Await it to take the lock, or call [`get`](Self::get) to run a callback
+/// while holding the lock.
 #[must_use = "a lock is only taken when this is awaited"]
 pub struct Block<'a> {
     lock: &'a Lock,
@@ -281,8 +284,8 @@ impl Block<'_> {
     ///
     /// # Errors
     ///
-    /// Fails with [`LockTimeout`], a `423 Locked` error, when the lock isn't free in time, like [`Lock::acquire`]
-    /// and [`Lock::release`], or with the callback's error.
+    /// Fails with [`LockTimeout`], a `423 Locked` error, when the lock isn't free in time. Also fails
+    /// as [`Lock::acquire`] and [`Lock::release`] do, or with the callback's error.
     pub async fn get<T, F, Fut>(self, callback: F) -> Result<T>
     where
         F: FnOnce() -> Fut,
@@ -327,8 +330,9 @@ impl<'a> IntoFuture for Block<'a> {
 /// A lock that wasn't free within the time [`Lock::block`] waited. Match it with
 /// `error.is::<LockTimeout>()`.
 ///
-/// Returned from a handler, it's a `423 Locked` response, which isn't reported. Its message is
-/// meant for the user, so it doesn't name the lock: [`name`](Self::name) and [`wait`](Self::wait) do.
+/// When a handler returns it, the response is `423 Locked`, and the error isn't reported. The
+/// message is for the user, so it doesn't name the lock. Read the lock's details with
+/// [`name`](Self::name) and [`wait`](Self::wait).
 #[derive(Debug)]
 pub struct LockTimeout {
     name: String,

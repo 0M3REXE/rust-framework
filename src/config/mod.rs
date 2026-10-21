@@ -19,8 +19,8 @@
 //! }
 //! ```
 //!
-//! Sections of the application's own, such as the credentials of
-//! third-party services, are types too: [set](Config::set) them in the same
+//! The application's own sections, such as the credentials of
+//! third-party services, are types too. [Set](Config::set) them in the same
 //! function, and read them with [`Config::section`] or as a [`Section`]
 //! handler argument.
 
@@ -98,19 +98,19 @@ pub use self::unknown_value::UnknownValue;
 /// | `#[env(..)]` option | Reads |
 /// | --- | --- |
 /// | `"NAME"`, `"NAME", "FALLBACK"` | The first variable that's set, parsed as the field's type, or the `Option`'s |
-/// | `required` | One variable, which must be set: the application won't start without it |
+/// | `required` | One variable, which must be set. The application won't start without it |
 /// | `seconds`, `minutes` | A whole number, as a [`Duration`](std::time::Duration) |
 /// | `separator = ","` | A list of strings, each trimmed, leaving out empty items |
 /// | `with = function` | Whatever `fn(&Env) -> Option<T>` returns, for values worked out from several variables |
 /// | `default = ..` | The field's default, such as `8000`. A string literal converts into the field's type, as `"127.0.0.1"` does for a `String` |
 ///
 /// A field without `#[env(..)]` keeps its default, which `#[section(default = ..)]` sets.
-/// Fields without a default use their type's. Invalid values and missing required ones are
-/// recorded in the `Env` and listed when the application refuses to start.
+/// Fields without a default use their type's. The `Env` records invalid values and missing
+/// required ones, and the application lists them when it refuses to start.
 ///
-/// The application's own sections, in its `app` library crate, are discovered: they're set from
-/// the environment after providers' config defaults and before the application's config files,
-/// with nothing to register. Packages opt in with [`Config::discover`].
+/// Laravel Omega discovers the sections in the application's `app` library crate, so the
+/// application registers nothing. It sets them from the environment after providers' config
+/// defaults and before the application's config files. Packages opt in with [`Config::discover`].
 ///
 /// ```compile_fail
 /// #[derive(laravel::config::Section)]
@@ -129,14 +129,14 @@ pub use laravel_omega_macros::Section;
 /// let lifetime = laravel::config().session.lifetime;
 /// ```
 ///
-/// Sections of the application's own are read with
+/// Read the application's own sections with
 /// [`section`](Config::section): `laravel::config().section::<Services>()`.
 /// The configuration is shared, so getting it costs a reference count.
 ///
 /// # Panics
 ///
-/// Panics outside of the application: while it's being configured,
-/// providers read it as `app.config()`.
+/// Panics outside of the application. While the application is being
+/// configured, providers read the configuration as `app.config()`.
 #[track_caller]
 #[must_use]
 pub fn config() -> std::sync::Arc<Config> {
@@ -178,8 +178,8 @@ pub struct Config {
 impl Config {
     /// Read every section from the environment, over its defaults.
     ///
-    /// Invalid values are recorded in `env`, for [`Env::validate`], and
-    /// the section keeps its default.
+    /// A field with an invalid value keeps its default, and `env` records
+    /// the problem for [`Env::validate`].
     pub fn from_env(env: &Env) -> Self {
         Self {
             app: App::from_env(env),
@@ -226,8 +226,8 @@ impl Config {
 
     /// Set this crate's [derived](Section) sections from the environment.
     ///
-    /// The application's `app` crate is discovered automatically, after every provider's
-    /// `config`. A package opts in from its provider's
+    /// Laravel Omega discovers the application's `app` crate automatically, after every
+    /// provider's `config`. A package opts in from its provider's
     /// [`config`](crate::foundation::ServiceProvider::config) method, so the application's
     /// config files can still change what it sets:
     ///
@@ -299,10 +299,10 @@ impl Config {
     /// # configure(&mut config, &Env::default());
     /// ```
     ///
-    /// Sections are shared by a config's clones, so a section that's shared
-    /// is copied before it changes, and its other holders don't see the
-    /// change. While the application is being configured, nothing else holds
-    /// its config, and sections change in place.
+    /// A config's clones share its sections. `section_mut` copies a shared
+    /// section before changing it, so the other clones don't see the change.
+    /// While the application is being configured, nothing else holds its
+    /// config, so sections change in place.
     ///
     /// # Panics
     ///

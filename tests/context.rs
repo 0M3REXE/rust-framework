@@ -38,7 +38,7 @@ impl ServiceProvider for TeamsProvider {
     }
 }
 
-/// The current team: in a real app, read from the session.
+/// The current team. A real app would read it from the session.
 async fn current_team() -> String {
     laravel::once(|| async { laravel::resolve::<Teams>().await.unwrap().name(1).await }).await
 }

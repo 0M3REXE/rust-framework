@@ -192,8 +192,8 @@ pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
 /// whose names start with a dot, such as `.DS_Store`, are left out.
 ///
 /// Each file is included with `include_bytes!`, so editing one rebuilds
-/// the crate. Adding a file doesn't, since Cargo can't watch a directory:
-/// touch a source file, or rebuild, after adding one.
+/// the crate. Adding a file doesn't rebuild it, since Cargo can't watch a
+/// directory. After adding a file, touch a source file or rebuild.
 #[proc_macro]
 pub fn embed(input: TokenStream) -> TokenStream {
     let literal = parse_macro_input!(input as LitStr);

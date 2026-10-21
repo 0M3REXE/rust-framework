@@ -283,7 +283,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Name the resource, rather than after its module's path: `.name("photos.comments")` for
+    /// Name the resource, instead of naming it after its module's path: `.name("photos.comments")` for
     /// comments on a photo, with URIs such as `/photos/{photo}/comments`.
     pub fn name(&mut self, name: &str) -> &mut Self {
         self.name = name.trim_matches('/').to_owned();
@@ -310,7 +310,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Make this a single resource, such as the user's `profile`, so its URIs don't name one:
+    /// Make this a single resource, such as the user's `profile`, so its URIs don't name an instance:
     /// `/profile` and `/profile/edit`. A single resource can't have an `index` action.
     ///
     /// ```
@@ -342,8 +342,8 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Name the parameters of some of the resource's segments, rather than the singular of
-    /// each segment: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`.
+    /// Name the parameters of some of the resource's segments, instead of using each segment's
+    /// singular: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`.
     pub fn parameters<'n>(&mut self, names: impl IntoIterator<Item = (&'n str, &'n str)>) -> &mut Self {
         self.parameters.extend(
             names
@@ -371,7 +371,7 @@ impl<'a> ResourceRoutes<'a> {
         }
     }
 
-    /// Note definitions that can't work, for the application to report when it starts.
+    /// Record definitions that can't work, for the application to report when it starts.
     fn check(&mut self) {
         let invalid_name = self.name.is_empty()
             || self

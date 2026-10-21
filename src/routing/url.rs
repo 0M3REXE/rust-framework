@@ -8,7 +8,7 @@ use crate::error::Result;
 
 /// The absolute URL of the route a handler handles.
 ///
-/// Parameters fill domain placeholders first, then the path: a single value, a tuple of
+/// Parameters fill domain placeholders first, then the path. Pass a single value, a tuple of
 /// values in order, or `[("name", value)]` pairs. Named parameters that
 /// aren't in the domain or URI are added to the query string. Trailing optional
 /// parameters may be omitted.
@@ -25,7 +25,7 @@ use crate::error::Result;
 /// ```
 ///
 /// Links follow a route when its URI changes, and renaming or removing
-/// its handler is a compile error.
+/// the route's handler is a compile error.
 ///
 /// # Errors
 ///
@@ -34,7 +34,7 @@ use crate::error::Result;
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 /// Outside of a request, URLs start with `APP_URL`.
 #[track_caller]
 pub fn route<H, T>(handler: H, parameters: impl RouteParams) -> Result<String>
@@ -50,8 +50,8 @@ where
 }
 
 /// The absolute URL of the route whose handler's path ends with `name`, such
-/// as `posts::show`: templates' `route(..)`, since they can't name the
-/// handler itself.
+/// as `posts::show`. Templates' `route(..)` calls it, since templates can't
+/// name the handler itself.
 #[cfg(feature = "minijinja")]
 pub fn route_named(name: &str, params: Params) -> Result<String> {
     let context = Context::expect("route()");
@@ -63,13 +63,12 @@ pub fn route_named(name: &str, params: Params) -> Result<String> {
 /// The absolute URL of a path: `url("/about")` is `http://localhost/about`.
 /// Outside of a request, it starts with `APP_URL`.
 ///
-/// A URL is returned as it is, such as
-/// `https://laravel.com` or `mailto:taylor@laravel.com`, and trailing
-/// slashes are trimmed: `url("/")` is `http://localhost`.
+/// A URL, such as `https://laravel.com` or `mailto:taylor@laravel.com`, is
+/// returned unchanged. Trailing slashes are trimmed: `url("/")` is `http://localhost`.
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 #[track_caller]
 #[must_use]
 pub fn to(path: &str) -> String {
@@ -115,11 +114,11 @@ fn is_url(path: &str) -> bool {
 /// `http://localhost/vendor/inspire/inspire.css?id=3f9a…`.
 ///
 /// The `id` is a hash of the file, so the URL changes when the file does,
-/// and browsers may cache it for good. A missing asset's URL has none.
+/// and browsers may cache it for good. A missing asset's URL has no `id`.
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 #[track_caller]
 #[must_use]
 pub fn vendor_asset(namespace: &str, path: &str) -> String {
@@ -137,7 +136,7 @@ pub fn vendor_asset(namespace: &str, path: &str) -> String {
 /// Implement it for your own types, such as models, to pass them directly:
 /// `route(users::show, &user)`.
 pub trait RouteParam {
-    /// The value, as it appears in the URL (before encoding).
+    /// The value as it appears in the URL, before encoding.
     fn to_route_param(&self) -> String;
 }
 

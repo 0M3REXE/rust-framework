@@ -24,8 +24,8 @@ use crate::http::{IntoStatusCode, Request, StatusCode};
 use crate::validation::InvalidInput;
 
 /// Give an error type a response status, or give each of an enum's variants one, with
-/// `#[status(..)]`. Errors of the type respond with their status when they're converted with
-/// `?`, as with [`Exceptions::status`], which takes precedence.
+/// `#[status(..)]`. When `?` converts an error of the type, the error responds with its status,
+/// as with [`Exceptions::status`]. A status from [`Exceptions::status`] takes precedence.
 ///
 /// ```
 /// use laravel::exceptions::Status;
@@ -52,7 +52,7 @@ use crate::validation::InvalidInput;
 /// ```
 ///
 /// On an enum, a `#[status(..)]` on the type is the status of variants without their own. The
-/// status is a number or a [`StatusCode`]. Generic types aren't supported.
+/// status is a number or a [`StatusCode`]. The derive doesn't support generic types.
 ///
 /// ```compile_fail
 /// #[derive(Debug, laravel::exceptions::Status)]
@@ -86,10 +86,11 @@ type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Syn
 /// [`ApplicationBuilder::with_exceptions`](crate::foundation::ApplicationBuilder::with_exceptions)
 /// and service providers' [`Registrar::exceptions`](crate::container::Registrar::exceptions).
 ///
-/// Later registrations take precedence: the application's, which run after
-/// every provider's, replace a package's status or renderer for a type.
+/// Later registrations take precedence. The application's registrations run
+/// after every provider's, so they replace a package's status or renderer
+/// for a type.
 ///
-/// By default, server errors are logged, and errors render as JSON for
+/// By default, the handler logs server errors. Errors render as JSON for
 /// requests that expect JSON and as an HTML page otherwise, with full
 /// details when `APP_DEBUG` is on.
 ///
@@ -116,9 +117,9 @@ type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Syn
 /// ```
 #[derive(Clone)]
 pub struct Exceptions {
-    /// Checked last first, so a later mapping for a type replaces an earlier one.
+    /// Checked from last to first, so a later mapping for a type replaces an earlier one.
     statuses: Vec<(Matches, StatusCode)>,
-    /// Checked last first, like `statuses`.
+    /// Checked from last to first, like `statuses`.
     renderers: Vec<Renderer>,
     reporters: Vec<Reporter>,
     ignored: Vec<Matches>,
@@ -143,7 +144,7 @@ impl Exceptions {
     /// Respond to errors of a type with a status, as a number or a
     /// [`StatusCode`], when they're converted with `?` rather than created
     /// with one. Errors with a client status, such as a `402`, are expected
-    /// outcomes: they aren't reported, and never get the debug page.
+    /// outcomes. They aren't reported, and they never get the debug page.
     ///
     /// ```
     /// # use laravel::exceptions::Exceptions;
@@ -168,11 +169,11 @@ impl Exceptions {
     }
 
     /// Render errors of a type with the given function, instead of the
-    /// default rendering. It receives the error, the request and the
-    /// error's status, and returns a response, or `None` to fall back to
-    /// the next renderer for the type, then the default rendering.
+    /// default rendering. The function receives the error, the request, and
+    /// the error's status. It returns a response, or `None` to fall back to
+    /// the next renderer for the type and then the default rendering.
     ///
-    /// The response is used as it is, so give it the status, and render
+    /// The handler uses the response as it is, so give it the status, and render
     /// JSON when the request [expects it](Request::expects_json). With
     /// Inertia, render a page with `request.inertia()?.render(..)`.
     ///
@@ -195,8 +196,8 @@ impl Exceptions {
     /// }
     /// ```
     ///
-    /// Renderers registered later are tried first, so the application's
-    /// replace a package's.
+    /// The handler tries renderers registered later first, so the
+    /// application's renderers replace a package's.
     pub fn render<E, R>(
         &mut self,
         render: impl Fn(&E, &Request, StatusCode) -> Option<R> + Send + Sync + 'static,
@@ -212,8 +213,8 @@ impl Exceptions {
     }
 
     /// Report errors of a type with the given function, such as to an error
-    /// tracker, in addition to logging them. Only failures are reported:
-    /// errors with a client status, such as a `404`, are expected outcomes.
+    /// tracker, in addition to logging them. Only failures are reported.
+    /// Errors with a client status, such as a `404`, are expected outcomes.
     pub fn report<E: StdError + Send + Sync + 'static>(
         &mut self,
         report: impl Fn(&E) + Send + Sync + 'static,
@@ -237,8 +238,8 @@ impl Exceptions {
         self
     }
 
-    /// Never report errors of a type: they're neither logged nor passed to
-    /// the reporters.
+    /// Never report errors of a type. The handler neither logs them nor
+    /// passes them to the reporters.
     pub fn dont_report<E: StdError + Send + Sync + 'static>(&mut self) -> &mut Self {
         self.ignored.push(Arc::new(Error::is::<E>));
         self
@@ -279,8 +280,8 @@ impl ExceptionHandler {
         Self { exceptions, debug }
     }
 
-    /// Report the error, then render it as a response, which keeps it as
-    /// [`Handled`] for tests.
+    /// Report the error, then render it as a response. The response keeps
+    /// the error as [`Handled`] for tests.
     pub(crate) fn respond(&self, error: Arc<Error>, request: &Request) -> Response {
         let status = self.status_of(&error);
         let reported = self.report_with(&error, status, false);
@@ -334,8 +335,8 @@ impl ExceptionHandler {
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
-    /// Report a failure: log it, and pass it to the reporters. Only errors
-    /// with a server status are failures: others, such as a `404` or
+    /// Report a failure by passing it to the reporters and logging it. Only
+    /// errors with a server status are failures. Others, such as a `404` or
     /// invalid input, are expected outcomes, so they aren't reported.
     fn report_with(&self, error: &Error, status: StatusCode, console_rendered: bool) -> bool {
         if !status.is_server_error() || self.exceptions.ignored.iter().any(|ignored| ignored(error)) {
@@ -419,8 +420,8 @@ impl ExceptionHandler {
     }
 }
 
-/// Report a failure and carry on: for an error the application can recover
-/// from, but someone should know about.
+/// Report a failure and carry on, for an error that the application can
+/// recover from but someone should know about.
 ///
 /// ```no_run
 /// # struct Product;
@@ -433,13 +434,13 @@ impl ExceptionHandler {
 /// }
 /// ```
 ///
-/// It's reported as a failed request's error is: logged, with the request's
-/// fields and [context](crate::context::add), and passed to the
-/// [reporters](Exceptions::report_all), unless it's an expected outcome,
-/// such as a `404`, or of a type the application
+/// `report` treats the error as it treats a failed request's error. It logs
+/// the error with the request's fields and [context](crate::context::add),
+/// and passes it to the [reporters](Exceptions::report_all). It skips
+/// expected outcomes, such as a `404`, and types that the application
 /// [doesn't report](Exceptions::dont_report). Outside the application, such
 /// as in a task spawned without its [`Context`](crate::context::Context),
-/// it's only logged.
+/// `report` only logs the error.
 #[track_caller]
 pub fn report(error: impl Into<Error>) {
     let error = error.into();
@@ -477,9 +478,9 @@ fn log(error: &Error, console_rendered: bool) {
 
 /// The application's own page for an error: the view
 /// `errors.{status}`, such as `resources/views/errors/404.html`, or else
-/// `errors.4xx` or `errors.5xx`, given `status` and `message`. A page that
-/// fails to render is logged, and the built-in page used instead, rather
-/// than one error hiding another.
+/// `errors.4xx` or `errors.5xx`, given `status` and `message`. When a page
+/// fails to render, `error_view` logs the failure and returns `None`, so the
+/// built-in page is used and one error doesn't hide another.
 fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {
     crate::context::Context::current()?;
 
@@ -498,8 +499,8 @@ fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {
     }
 }
 
-/// Renders the error pages of the requests it's added to, such as Inertia
-/// pages: from a status and the message for the user.
+/// Renders the error pages, such as Inertia pages, of the requests it's added
+/// to, from a status and the message for the user.
 #[derive(Clone)]
 pub(crate) struct ErrorPages(pub(crate) Arc<RenderPage>);
 
@@ -514,13 +515,14 @@ pub(crate) struct Handled {
     pub(crate) reported: bool,
 }
 
-/// Marks a test request, whose context keeps the errors it reports with
-/// [`report`], for the test client's report assertions.
+/// Marks a test request, so that its context keeps the errors reported with
+/// [`report`] for the test client's report assertions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
-/// The request an Inertia page's handler got, kept on the page by the
-/// nearest [`ResponseBoundary`], so a prop that fails is rendered with it.
+/// The request that an Inertia page's handler got. The nearest
+/// [`ResponseBoundary`] keeps it on the page, so a prop that fails is
+/// rendered with that request.
 #[cfg(feature = "inertia")]
 #[derive(Clone)]
 pub(crate) struct RenderRequest(pub(crate) Arc<http::request::Parts>);
@@ -530,8 +532,8 @@ pub(crate) struct RenderRequest(pub(crate) Arc<http::request::Parts>);
 #[derive(Clone)]
 struct PendingError(Arc<Error>);
 
-/// Returning an error from a handler responds with its status; the error
-/// boundary around the handler then reports and renders it.
+/// Returning an error from a handler responds with its status. The error
+/// boundary around the handler then reports and renders the error.
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let mut response = Response::new(Body::empty());
@@ -541,17 +543,17 @@ impl IntoResponse for Error {
     }
 }
 
-/// Finishes the responses the service it wraps leaves for it: it renders
-/// errors, and serves files, which both need the request.
+/// Finishes the responses that the wrapped service leaves for it. It renders
+/// errors and serves files, which both need the request.
 ///
-/// Errors are rendered where they happen, and every
-/// middleware outside sees the finished response. A route with middleware
-/// of its own has one right around its handler, so the handler's errors and
-/// files are finished with the request as the handler got it. Every route
-/// has one just inside its group's middleware, for what the route's own
-/// middleware return, rendered with everything the group's middleware added
-/// to the request (such as the session). The kernel has one too, for
-/// everything else.
+/// Boundaries render errors where they happen, so every middleware outside
+/// sees the finished response. A route with middleware of its own has a
+/// boundary right around its handler, so the handler's errors and files are
+/// finished with the request as the handler got it. Every route has a
+/// boundary just inside its group's middleware, for what the route's own
+/// middleware return. That boundary renders with everything the group's
+/// middleware added to the request, such as the session. The kernel has a
+/// boundary too, for everything else.
 #[derive(Clone)]
 pub(crate) struct ResponseBoundary {
     handler: Arc<ExceptionHandler>,
@@ -648,9 +650,9 @@ where
 
 /// Keep the headers a placeholder gained on its way to the boundary, such
 /// as from the handler's `([("retry-after", "60")], abort(429))`, in the
-/// response that replaces it. The response's
-/// own headers win, and those describing the placeholder's empty body
-/// aren't kept, since it isn't the body that's sent.
+/// response that replaces it. The response's own headers win. Headers that
+/// describe the placeholder's empty body aren't kept, because that body
+/// isn't sent.
 fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
     const BODY_HEADERS: [HeaderName; 5] = [
         header::CONTENT_TYPE,

@@ -19,7 +19,7 @@ use crate::str::resembles;
 /// `https://api.github.com/user`. To fail unmatched requests instead, call
 /// [`prevent_stray_requests`](HttpFake::prevent_stray_requests).
 ///
-/// Keep the returned handle alive while exercising the application; dropping it removes this
+/// Keep the returned handle alive while exercising the application. Dropping it removes this
 /// fake, and an enclosing fake becomes active again. HTTP requests, console commands and
 /// application scopes share the fake, and separate applications never do. Faked requests run
 /// through the client's hooks and retries as real ones do, without waiting between attempts.
@@ -93,7 +93,7 @@ pub fn failed_connection() -> FakeHandler {
 
 /// An active HTTP fake: its patterns, and the requests it answered.
 ///
-/// The handle isn't cloneable: its lifetime determines when the fake is active.
+/// The handle isn't cloneable, because its lifetime determines when the fake is active.
 #[must_use = "Keep the HTTP fake alive while exercising the application; dropping it restores real requests."]
 pub struct HttpFake {
     fakes: Arc<Fakes>,
@@ -393,7 +393,8 @@ enum Kind {
 }
 
 impl FakeHandler {
-    /// Answer the request. It's called without holding any fake's lock, so callbacks may reenter.
+    /// Answer the request. The framework calls it without holding any fake's lock, so callbacks
+    /// may reenter.
     fn respond(self, request: &Request) -> Result<Response, Error> {
         match self.0 {
             Kind::Response(response) => Ok(response.into_response(request)),

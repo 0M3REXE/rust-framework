@@ -2,10 +2,10 @@
 
 use std::any::{TypeId, type_name};
 
-/// A function that handles routes, such as `users::show`: what identifies
-/// them, to link to them with [`url::route`](crate::url::route).
+/// A function that handles routes, such as `users::show`. The function
+/// identifies its routes, so you can link to them with [`url::route`](crate::url::route).
 ///
-/// It's implemented for functions and closures with any arguments. Unlike
+/// `RouteHandler` is implemented for functions and closures with up to sixteen arguments. Unlike
 /// Axum's `Handler`, it doesn't look at what the function returns, so a
 /// handler can link to its own route, such as to its next page.
 pub trait RouteHandler<T>: 'static {}
@@ -42,7 +42,7 @@ pub struct HandlerId {
 }
 
 impl HandlerId {
-    /// The identity of a handler. Only its type matters, so it's dropped.
+    /// The identity of a handler. Only the handler's type matters, so `of` drops the handler.
     pub(crate) fn of<H: RouteHandler<T>, T>(handler: H) -> Self {
         drop(handler);
 

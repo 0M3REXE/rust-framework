@@ -91,7 +91,7 @@ impl Lifecycle {
             resources.closed = true;
             resources.pools.clone()
         };
-        // Close every pool before waiting for any lease; cancellation cannot reopen admission...
+        // Close every pool before waiting for any connection, so cancellation cannot reopen admission...
         for pool in &pools {
             pool.retire();
         }
@@ -243,7 +243,7 @@ impl Group {
             return;
         };
         if self.shared.load(Ordering::Acquire) {
-            // Closing would fail the application's native clones; they close when it drops the last one...
+            // Closing would fail the application's native clones, which close when it drops the last one...
             lifecycle.forget(pools);
         } else {
             pools.retire();

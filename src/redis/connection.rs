@@ -83,8 +83,8 @@ impl Connection {
     /// Run commands in one transaction, with `MULTI` and `EXEC`, and return their results.
     ///
     /// No other client's command runs between them. They run once Redis receives the whole transaction, so one
-    /// command can't use another's result: use a [script](Self::eval) for that. Commands marked
-    /// `ignore` leave the results out.
+    /// command can't use another's result. Use a [script](Self::eval) for that. Commands marked
+    /// `ignore` leave their results out.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -109,7 +109,7 @@ impl Connection {
     }
 
     /// Send commands in one round trip, and return their results. Redis runs them in order, but may run other
-    /// clients' commands between them. Commands marked `ignore` leave the results out.
+    /// clients' commands between them. Commands marked `ignore` leave their results out.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -200,11 +200,11 @@ impl Connection {
         Ok(::redis::cmd("PUBLISH").arg(channel).arg(body).query_async(self).await?)
     }
 
-    /// Open a connection of its own, for commands that would hold up the shared connection, such as `BLPOP`,
+    /// Open a dedicated connection for commands that would hold up the shared connection, such as `BLPOP`,
     /// or that keep state on it, such as `WATCH`.
     ///
-    /// It selects the same database, has no response timeout, and closes once dropped. It doesn't reconnect,
-    /// so a `WATCH` can't be lost without an error.
+    /// The dedicated connection selects the same database, has no response timeout, and closes once dropped.
+    /// It doesn't reconnect, so a `WATCH` can't be lost without an error.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -216,7 +216,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
-    /// Fails when the connection can't be opened, or is a cluster.
+    /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn dedicated(&self) -> Result<MultiplexedConnection> {
         let server = self.server("dedicated connections")?;
         let config = AsyncConnectionConfig::new()
@@ -229,7 +229,7 @@ impl Connection {
             .await?)
     }
 
-    /// Subscribe to channels, on a connection of its own, and receive their [messages](crate::redis::Message) as
+    /// Subscribe to channels on a dedicated connection, and receive their [messages](crate::redis::Message) as
     /// a stream. Dropping the stream unsubscribes. After a lost connection, the subscription reconnects for up to
     /// 30 seconds, as [`Subscription`] describes.
     ///
@@ -247,7 +247,7 @@ impl Connection {
     /// ```
     ///
     /// # Errors
-    /// Fails when the connection can't be opened, or is a cluster.
+    /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn subscribe(&self, channels: impl ToRedisArgs) -> Result<Subscription> {
         let topics = Topics {
             channels: channels.to_redis_args(),
@@ -261,7 +261,7 @@ impl Connection {
     /// Each message's [`pattern`](crate::redis::Message::pattern) is the pattern it matched.
     ///
     /// # Errors
-    /// Fails when the connection can't be opened, or is a cluster.
+    /// Fails when the connection can't be opened, or when it's a cluster.
     pub async fn psubscribe(&self, patterns: impl ToRedisArgs) -> Result<Subscription> {
         let topics = Topics {
             channels: Vec::new(),
@@ -365,8 +365,8 @@ impl std::fmt::Debug for Connection {
 }
 
 impl Connection {
-    /// A command's span, or a pipeline's without one, for tracing tools: `debug`, named by the command, such as
-    /// `GET`. Arguments are left out, since they may hold secrets.
+    /// A `debug` span for tracing tools, for a command, or for a pipeline when there's no command. The span is
+    /// named by the command, such as `GET`. Arguments are left out, since they may hold secrets.
     fn span(&self, cmd: Option<&Cmd>) -> tracing::Span {
         let span = tracing::debug_span!(
             target: crate::foundation::logging::REDIS_TARGET,
@@ -385,7 +385,8 @@ impl Connection {
         span
     }
 
-    /// Log a command, or a pipeline without one, at `debug`. Arguments are left out, since they may hold secrets.
+    /// Log a command, or a pipeline when there's no command, at `debug`. Arguments are left out, since they may
+    /// hold secrets.
     fn log(&self, cmd: Option<&Cmd>, commands: usize, error: impl FnOnce() -> Option<String>, started: Instant) {
         if !tracing::enabled!(target: "laravel::redis", tracing::Level::DEBUG) {
             return;
@@ -551,13 +552,13 @@ impl Cluster {
 fn install_crypto_provider() {
     // Dependencies enable both of rustls's crypto providers, so TLS connections panic unless one is installed...
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Another thread may install one first, which is just as good...
+        // Another thread may install a provider first, and that provider works too...
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
 
-/// Whether a reply means the connection is lost: the socket dropped, or the server became a read-only replica,
-/// as a primary does when a failover demotes it. Server errors arrive as replies, not as `Err`.
+/// Whether a reply means the connection is lost, because the socket dropped or the server became a read-only
+/// replica, as a primary does when a failover demotes it. Server errors arrive as replies, not as `Err`.
 fn is_lost_connection(reply: &RedisResult<Value>) -> bool {
     match reply {
         Ok(value) => is_read_only(value),

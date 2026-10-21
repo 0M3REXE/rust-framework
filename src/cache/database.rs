@@ -13,11 +13,12 @@ use crate::error::{Error, Result};
 /// Keeps values in a table with `key`, `value` and `expiration` columns, and locks
 /// in a table with `key`, `owner` and `expiration` columns.
 ///
-/// Connections are looked up for each operation, so scoped default connections and
+/// The store looks up its connections for each operation, so scoped default connections and
 /// replaced definitions apply. Expirations are Unix timestamps in seconds.
 ///
-/// Expired rows are pruned in the background: after a write, at most once per `prune_every`
-/// in each process, and at most once per interval across every process sharing the tables.
+/// The store prunes expired rows in the background after a write. It prunes at most once per
+/// `prune_every` in each process, and at most once per interval across every process sharing the
+/// tables.
 pub(super) struct DatabaseStore {
     database: Arc<DatabaseManager>,
     connection: Option<String>,
@@ -38,8 +39,8 @@ const PRUNE_BATCH: u64 = 1000;
 const PRUNE_BATCHES: usize = 10;
 
 impl DatabaseStore {
-    /// A store using the configured tables. They're checked here, since they're written
-    /// into SQL rather than bound.
+    /// A store using the configured tables. This function checks the table names, since the
+    /// store writes them into SQL rather than binding them.
     pub(super) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Arc<Self>> {
         for table in [&config.table, &config.lock_table] {
             if !crate::db::template::is_identifier_path(table) {
@@ -93,7 +94,7 @@ impl DatabaseStore {
         )
     }
 
-    /// Start a background prune when this process's interval has passed. Called after writes.
+    /// Start a background prune when this process's interval has passed. Each write calls it.
     fn prune_when_due(&self) {
         let Some(interval) = self.prune_every else {
             return;
@@ -124,8 +125,9 @@ impl DatabaseStore {
         });
     }
 
-    /// Prune unless another process has within the interval: its lock is held for the whole
-    /// interval and never released, so the processes sharing these tables prune once per interval.
+    /// Prune unless another process has pruned within the interval. The pruning process holds the
+    /// prune lock for the whole interval and never releases it, so the processes sharing these
+    /// tables prune once per interval.
     async fn prune_once_per_interval(&self, interval: Duration) -> Result<()> {
         let name = format!("laravel:cache:prune:{}", self.table);
         if !Store::acquire_lock(self, &name, &super::lock::owner_token(), interval).await? {

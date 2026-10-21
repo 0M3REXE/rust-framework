@@ -47,8 +47,8 @@ pub const MAX_PASSWORD_BYTES: usize = 72;
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`], or without a
-/// Tokio runtime.
+/// Panics outside of the application, as described for [`Context`], or
+/// without a Tokio runtime.
 pub async fn make(password: &str) -> crate::Result<PasswordHash> {
     let rounds = rounds("laravel::hash::make()");
 
@@ -108,7 +108,7 @@ pub async fn check(password: &str, hash: impl AsRef<str>) -> bool {
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`].
+/// Panics outside of the application, as described for [`Context`].
 #[track_caller]
 pub fn needs_rehash(hash: impl AsRef<str>) -> bool {
     let rounds = rounds("laravel::hash::needs_rehash()");

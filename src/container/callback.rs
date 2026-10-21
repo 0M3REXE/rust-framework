@@ -11,9 +11,9 @@ use crate::context::Context;
 /// An async function or closure whose arguments are services the container
 /// injects when it's called.
 ///
-/// Implemented for functions and reusable closures taking up to sixteen
-/// `Inject<T>` arguments. Scheduled tasks and their hooks, and
-/// [ticks](crate::task::Ticks), take callbacks.
+/// `Callback` is implemented for functions and reusable closures that take up
+/// to sixteen `Inject<T>` arguments. Scheduled tasks, their hooks, and
+/// [ticks](crate::task::Ticks) take callbacks.
 ///
 /// ```
 /// use laravel::container::Inject;

@@ -1516,8 +1516,7 @@ fn configuring_the_engine_can_render_views() {
             .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
             .with_views(|views, _| {
                 views.minijinja(|_| {
-                    // Rendering a view builds an environment too, so
-                    // only the outermost one renders it.
+                    // Rendering a view builds an environment too, so only the outermost one renders the footer...
                     if !RENDERING.swap(true, Ordering::SeqCst) {
                         *FOOTER.lock().unwrap() = Some(view("footer", ()).render().unwrap().into_string());
                     }

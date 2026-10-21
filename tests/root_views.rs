@@ -1,4 +1,4 @@
-//! Inertia's root view: rendered by the application's middleware, through
+//! Inertia's root view, which the application's middleware renders through
 //! the view system by default.
 
 #![cfg(all(feature = "inertia", feature = "minijinja"))]
@@ -18,7 +18,7 @@ use crate::support;
 
 use support::TempDir;
 
-/// The skeleton's middleware: the default root view.
+/// The skeleton's middleware, which uses the default root view.
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {}

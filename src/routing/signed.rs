@@ -1,5 +1,5 @@
-//! Signed URLs: links that prove they were made by the application, such as
-//! an unsubscribe link in an email, which work without a session.
+//! Signed URLs are links that prove the application made them, such as an
+//! unsubscribe link in an email. They work without a session.
 //!
 //! Signatures are an HMAC-SHA256 of the absolute URL, keyed with the raw
 //! `APP_KEY` string. Relative signatures aren't supported.
@@ -45,7 +45,7 @@ pub const EXPIRES: &str = "expires";
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 #[track_caller]
 pub fn signed_route<H, T>(handler: H, parameters: impl RouteParams) -> Result<String>
 where
@@ -77,7 +77,7 @@ where
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`](crate::context::Context).
 #[track_caller]
 pub fn temporary_signed_route<H, T>(
     handler: H,
@@ -93,7 +93,7 @@ where
 
 /// When a [temporary signed URL](temporary_signed_route) expires.
 pub trait Expiration {
-    /// The time it expires at.
+    /// The time the URL expires.
     fn expires_at(self) -> SystemTime;
 }
 
@@ -111,7 +111,7 @@ impl Expiration for SystemTime {
 }
 
 /// That long from now, such as `30.minutes()` or `1.day()`, with
-/// [`ToSpan`](crate::time::ToSpan) in scope: calendar units count in
+/// [`ToSpan`](crate::time::ToSpan) in scope. Calendar units count in
 /// UTC.
 impl Expiration for jiff::Span {
     fn expires_at(self) -> SystemTime {
@@ -189,14 +189,14 @@ where
     Ok(Destination { root, path }.url())
 }
 
-/// Check a request's signature: its URL, as it arrived, against the
-/// application's keys, current and previous.
+/// Check a request's signature by checking its URL, as it arrived, against
+/// the application's current and previous keys.
 ///
 /// The query string is checked as it arrived, never re-encoded, so a URL
 /// signed elsewhere validates however it encoded its parameters. `ignore`
 /// names parameters that may be added or changed, such as `utm_source`,
-/// along with the application's `signed_url_ignore`;
-/// that list applies to `has_valid_signature()` too, not only the middleware.
+/// in addition to the application's `signed_url_ignore`. The
+/// `signed_url_ignore` list applies to `has_valid_signature()` too, not only to the middleware.
 pub fn verify(
     app: &App,
     root: &str,
@@ -251,7 +251,7 @@ pub fn verify(
     }
 }
 
-/// What's signed: the URL without its signature. The
+/// The signed payload, which is the URL without its signature. The
 /// root is normalized, since hosts aren't case-sensitive and default ports
 /// are often left out.
 fn payload(root: &str, path: &str, query: Option<&str>) -> String {
@@ -273,9 +273,9 @@ fn payload(root: &str, path: &str, query: Option<&str>) -> String {
     payload
 }
 
-/// The key URLs are signed with: the current one alone,
-/// since previous keys only check links signed before it was rotated. It's
-/// the raw string, `base64:` and all. A missing or empty key signs nothing.
+/// The key that signs URLs, which is only the current key. Previous keys
+/// only check links signed before the key was rotated. The key is the raw
+/// string, including any `base64:` prefix. A missing or empty key signs nothing.
 fn signing_key(app: &App) -> Option<&[u8]> {
     app.key.as_deref().map(str::as_bytes).filter(|key| !key.is_empty())
 }

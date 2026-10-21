@@ -9,10 +9,11 @@ use futures_util::future::BoxFuture;
 use super::store::{ErasedStore, Store};
 use crate::error::{Error, Result};
 
-/// Runs each operation on its stores in order, returning the first that doesn't fail.
+/// Runs each operation on its stores in order, returning the result of the first store that
+/// doesn't fail.
 ///
-/// Keys arrive already prefixed, so the stores are used directly. A store that starts failing
-/// is logged once, as a warning, until it works again.
+/// Keys arrive already prefixed, so the failover store passes them to its stores unchanged. It
+/// logs a store that starts failing once, as a warning, until that store works again.
 pub(super) struct FailoverStore {
     name: String,
     stores: Vec<(String, Arc<dyn ErasedStore>)>,
@@ -59,8 +60,8 @@ impl FailoverStore {
     /// Run an operation on each store in turn until one finds what it looks for, returning the
     /// last answer when none does, or the last failure when every store fails.
     ///
-    /// A lock lives in whichever store took it, which needn't be the first store that works
-    /// now, and only the lock's owner can release or refresh it, so every store is asked.
+    /// A lock is in whichever store took it, which may not be the first store that works now.
+    /// Only the lock's owner can release or refresh the lock, so `find` asks every store.
     async fn find<'a, T>(
         &'a self,
         operation: impl Fn(&'a dyn ErasedStore) -> BoxFuture<'a, Result<T>>,

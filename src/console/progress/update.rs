@@ -5,9 +5,9 @@ use cliclack::Theme;
 
 /// Updates the presentation of an automatically advanced progress bar.
 ///
-/// Passed by value to each `Console::progress_each` callback so it can move
-/// into an async block. The helper controls advancing and finishing. Updates
-/// have no effect after the bar finishes, fails or is cancelled.
+/// `Console::progress_each` passes an updater by value to each callback, so the
+/// updater can move into an async block. `progress_each` controls advancing and
+/// finishing. Updates have no effect after the bar finishes, fails or is cancelled.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -111,7 +111,7 @@ impl ProgressUpdate {
 
         if !hint.is_empty() {
             let hint = console::Style::new().dim().apply_to(hint).to_string();
-            // Hints are literal template text; braces must not become indicatif fields...
+            // Hints are literal template text, so braces must not become indicatif fields...
             let hint = hint.replace('{', "{{").replace('}', "}}");
             let hint = hint
                 .lines()

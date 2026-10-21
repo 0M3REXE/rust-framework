@@ -14,7 +14,7 @@ use super::Env;
 /// | `connections["default"]` | `REDIS_URL`, `REDIS_DB` | `redis://127.0.0.1:6379`, database 0 |
 /// | `connections["cache"]` | `REDIS_URL`, `REDIS_CACHE_DB` | `redis://127.0.0.1:6379`, database 1 |
 ///
-/// The connections need the `redis` feature. No connection is opened while reading configuration.
+/// The connections need the `redis` feature. Reading configuration opens no connection.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -91,7 +91,7 @@ impl Redis {
     }
 }
 
-/// Whether a URL names its database: in the path, such as `redis://host/2`, or for a Unix socket, in `?db=2`...
+/// Whether a URL names its database, in the path such as `redis://host/2`, or in `?db=2` for a Unix socket.
 fn selects_database(url: &str) -> bool {
     let Ok(url) = url::Url::parse(url) else {
         return false;
@@ -119,7 +119,7 @@ fn selects_database(url: &str) -> bool {
 pub struct ConnectionConfig {
     /// What the connection connects to: one server's URL, or a cluster's nodes.
     pub source: Source,
-    /// The database to select, instead of the URL's. Clusters only have database 0.
+    /// The database to select, instead of the URL's. Clusters have only database 0.
     pub database: Option<u32>,
     /// How long opening a connection may take. Defaults to 1 second.
     pub connect_timeout: Duration,
@@ -131,8 +131,8 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to one server, such as `redis://127.0.0.1:6379/0`. The URL isn't parsed until the connection
-    /// is looked up.
+    /// A connection to one server, such as `redis://127.0.0.1:6379/0`. Laravel Omega parses the URL when the
+    /// connection is looked up.
     ///
     /// `redis://` connects over TCP, `rediss://` over TLS, and `redis+unix:///path/to/redis.sock` over a Unix
     /// socket. The URL's path selects the database, unless [`database`](Self::database) sets it.

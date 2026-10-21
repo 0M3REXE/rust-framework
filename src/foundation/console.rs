@@ -27,16 +27,16 @@ impl Application {
     /// that read it directly, so call it from `main` before starting threads
     /// of your own.
     ///
-    /// It installs the application's [logger](Self::init_logging) too, and
-    /// stops with exit status `1` when a log channel can't be written, such
-    /// as a `daily` channel whose directory isn't writable, rather than run
-    /// without logs. A logger installed before `run` is kept.
+    /// It also installs the application's [logger](Self::init_logging). When
+    /// a log channel can't be written, such as a `daily` channel whose
+    /// directory isn't writable, `run` stops with exit status `1` rather than
+    /// run without logs. If a logger was installed before `run`, `run` keeps it.
     ///
     /// Once a command finishes, admitted [background work](crate::task::background)
     /// gets up to the `server` section's `shutdown_timeout` to finish before
-    /// the process exits, and is cut off at that deadline or on Ctrl+C or
-    /// `SIGTERM`. The command's exit code is kept either way. Blocking work
-    /// still running a second after that is left behind as the process exits.
+    /// the process exits. `run` cuts the work off at that deadline, or on Ctrl+C
+    /// or `SIGTERM`. The command's exit code is kept either way. The process
+    /// exits without waiting for blocking work still running a second after that.
     #[must_use]
     pub fn run(self) -> ExitCode {
         let mut arguments = std::env::args_os();
@@ -150,7 +150,7 @@ impl Application {
             return 130;
         }
 
-        // A reader of the console that stopped reading, such as `head`, isn't a failure; 141 is SIGPIPE's status...
+        // A console reader that stopped reading, such as `head`, isn't a failure. 141 is SIGPIPE's status...
         if crate::console::OutputClosed::is(error) {
             return 141;
         }
@@ -160,18 +160,18 @@ impl Application {
         1
     }
 
-    /// Boot the application, then serve it until it's told to stop, by
-    /// Ctrl+C or, as process managers and containers do, `SIGTERM`.
+    /// Boot the application, then serve it until Ctrl+C or `SIGTERM` tells it
+    /// to stop. Process managers and containers send `SIGTERM`.
     ///
-    /// Stopping is graceful: the server stops accepting connections, and
+    /// Stopping is graceful. The server stops accepting connections, and
     /// requests in progress get up to the `server` section's
     /// `shutdown_timeout` to finish, so a deploy doesn't cut them off.
-    /// Requests still running after that are cut off with a `503`, even if
-    /// the runtime goes on running other work.
+    /// The server cuts off requests still running after that with a `503`,
+    /// even if the runtime goes on running other work.
     ///
     /// # Errors
     ///
-    /// Fails when the application fails to boot, or the address can't be bound.
+    /// Fails when the application fails to boot, or when the address can't be bound.
     pub async fn serve(self, address: impl tokio::net::ToSocketAddrs) -> std::io::Result<()> {
         self.serve_with_output(address, &mut Console::terminal()).await
     }
@@ -248,7 +248,7 @@ impl Application {
             () = deadline => {
                 tracing::warn!(target: "laravel::server", "Stopped with work still in progress after {grace:?}");
 
-                // Connections outlive the server future; cut off requests before allowing connections to close...
+                // Connections outlive the server future, so cut off requests before allowing connections to close...
                 self.shared.shutdown.cut_off();
                 let database = close_database(&self.shared);
                 let _ = tokio::time::timeout(CLOSING, async {
@@ -302,7 +302,7 @@ async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
         }
     };
 
-    // Cut-off work ends at its next poll; let it release connections before the pools close...
+    // Cut-off work ends at its next poll, so let it release connections before the pools close...
     if !finished {
         shared.shutdown.cut_off();
         deadline = tokio::time::Instant::now() + CLOSING;
@@ -330,7 +330,7 @@ fn default_to_serve(arguments: &mut Vec<OsString>) {
 /// How long connections and background work get to close once they are cut off.
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Wait to be told to stop: Ctrl+C, or `SIGTERM` where there are signals.
+/// Wait for Ctrl+C, or for `SIGTERM` on platforms with signals.
 pub async fn shutdown_signal() {
     #[cfg(unix)]
     let interrupt = async {

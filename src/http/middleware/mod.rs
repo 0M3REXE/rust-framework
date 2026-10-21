@@ -60,8 +60,8 @@ use crate::session::StartSession;
 /// [`#[middleware]`](crate::http::middleware). Any tower layer can be used as
 /// middleware too, with [`layer`].
 pub trait Middleware: Send + Sync + 'static {
-    /// Handle the request, usually by passing it to `next`. Errors are
-    /// rendered by the exception handler.
+    /// Handle the request, usually by passing it to `next`. The exception
+    /// handler renders errors.
     fn handle(&self, request: Request, next: Next) -> impl Future<Output = Result<Response>> + Send;
 }
 
@@ -123,11 +123,11 @@ type ApplyToRouter = dyn Fn(axum::Router) -> axum::Router + Send + Sync;
 #[derive(Clone)]
 struct Entry {
     /// The middleware's type. A wrapped middleware, such as a tower layer,
-    /// is known both by its own type and its wrapper's (`L` and `Layer<L>`),
+    /// is known both by its own type, `L`, and by its wrapper's, `Layer<L>`,
     /// so either one finds it.
     ids: [TypeId; 2],
     name: &'static str,
-    /// The limits, when the middleware is a [`LimitBody`] or an
+    /// The limits, when the middleware is a [`LimitBody`] or a
     /// [`LimitUploads`], so routes can apply theirs before any middleware
     /// reads the body.
     limits: Limits,
@@ -185,7 +185,7 @@ impl MiddlewareGroup {
     }
 
     /// Remove middleware of the given type: a [`Middleware`], or a tower
-    /// layer by its own type (`CorsLayer`) or as `Layer<CorsLayer>`.
+    /// layer by its own type, such as `CorsLayer`, or as `Layer<CorsLayer>`.
     pub fn remove<M: 'static>(&mut self) -> &mut Self {
         self.entries.retain(|entry| !entry.ids.contains(&TypeId::of::<M>()));
         self
@@ -249,7 +249,7 @@ impl MiddlewareGroup {
     }
 
     /// Wrap a whole router in the group's middleware, which runs before
-    /// it routes, so it may change what's routed, such as the method.
+    /// routing, so it may change what's routed, such as the method.
     ///
     /// Axum runs a router's own layers after routing, so the router becomes
     /// the fallback of an outer one, whose layers wrap all of it.
@@ -302,7 +302,7 @@ impl<M: Middleware> IntoMiddleware for M {
 
 impl MiddlewareGroup {
     /// A group of one middleware, known by the given types and listed by
-    /// the given name: wrappers pass the type they wrap, too.
+    /// the given name. Wrappers pass the type they wrap, too.
     pub(crate) fn of<M: Middleware>(middleware: M, ids: [TypeId; 2], name: &'static str) -> Self {
         let limits = Limits::of(&middleware);
         let middleware = Arc::new(middleware);

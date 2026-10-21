@@ -37,10 +37,10 @@
 //! the request's [`Inertia`] as a handler argument.
 //!
 //! By convention, first visits render the [view](mod@crate::view) `app`, at
-//! `resources/views/app.html`, as the root view, assets come from Vite, and
+//! `resources/views/app.html`, as the root view. Assets come from Vite, and
 //! the asset version is a hash of Vite's build manifest. Pages are
 //! server-side rendered when [`config::Inertia::ssr`](crate::config::Inertia::ssr)
-//! is on (`INERTIA_SSR=true`).
+//! is on, as with `INERTIA_SSR=true`.
 
 use std::any::{TypeId, type_name};
 use std::convert::Infallible;
@@ -74,12 +74,12 @@ use crate::view::{Html, View, ViewData};
 /// Append it to the `web` group with [`middleware`]:
 /// `web.append(inertia::middleware(HandleInertiaRequests))`.
 pub trait Middleware: Send + Sync + 'static {
-    /// Render the root view: the HTML document of a first visit, which the
-    /// page renders in. By default, it's the view `app`, rendered with
-    /// [`RootPage::view`], so `resources/views/app.html` with the default
-    /// engine.
+    /// Render the root view, the HTML document that a first visit's page
+    /// renders in. By default, the root view is the view `app`, rendered
+    /// with [`RootPage::view`]. With the default engine, that view is
+    /// `resources/views/app.html`.
     ///
-    /// Render it however you like: another view, or HTML of your own.
+    /// Override this method to render another view or HTML of your own.
     ///
     /// ```
     /// use laravel::inertia::{self, RootPage};
@@ -100,8 +100,8 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// Fails when the root view can't be rendered: a server error, as with
-    /// any view.
+    /// Fails with a server error when the root view can't be rendered, as
+    /// with any view.
     fn root_view(&self, page: &RootPage<'_>) -> Result<Html> {
         page.view("app").render()
     }
@@ -115,10 +115,10 @@ pub trait Middleware: Send + Sync + 'static {
     /// Props shared with every page, such as the application's name or the
     /// signed-in user.
     ///
-    /// It runs before the handler, and before middleware that run after this
-    /// one, on every request through this middleware. Make values that
-    /// depend on the handler's work, or that are expensive, [`lazy`]: they're
-    /// computed when a page renders.
+    /// This method runs on every request through this middleware, before the
+    /// handler and before middleware that run after this one. Make values
+    /// that depend on the handler's work, or that are expensive, [`lazy`].
+    /// Lazy values are computed when a page renders.
     ///
     /// ```
     /// use laravel::Request;
@@ -142,10 +142,10 @@ pub trait Middleware: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// A failure fails the request. It renders as errors outside Inertia do,
-    /// with the application's error views or the built-in page, rather than
-    /// as [`error_page`](Self::error_page), since that page would share the
-    /// same props.
+    /// A failure fails the request. The error renders as errors outside
+    /// Inertia do, with the application's error views or the built-in page.
+    /// It does not render as [`error_page`](Self::error_page), because that
+    /// page would share the same props.
     fn share(&self, request: &Request) -> impl Future<Output = Result<Props>> + Send {
         let _ = request;
         async { Ok(Props::new()) }
@@ -155,7 +155,7 @@ pub trait Middleware: Send + Sync + 'static {
     /// the history of every page.
     ///
     /// Render the root view with [`root_view`](Self::root_view) rather than
-    /// [`Config::root_view`], which takes its place: only `root_view`'s
+    /// [`Config::root_view`], which `root_view` replaces. Only `root_view`'s
     /// failures reach the application's error handling.
     fn configure(&self, config: Config) -> Config {
         config
@@ -163,9 +163,10 @@ pub trait Middleware: Send + Sync + 'static {
 
     /// The page component that renders errors, such as `Error`, with
     /// `status` and `message` props and the shared props. `None`, the
-    /// default, renders errors as outside Inertia: with the application's
-    /// error views, or the built-in page. Requests that expect JSON still
-    /// get JSON, and server errors in debug mode still get the debug page.
+    /// default, renders errors as they render outside Inertia, with the
+    /// application's error views or the built-in page. Requests that expect
+    /// JSON still get JSON, and server errors in debug mode still get the
+    /// debug page.
     fn error_page(&self) -> Option<&str> {
         None
     }
@@ -214,7 +215,7 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
 }
 
 /// Flash data to the next page, in its `flash` field rather than its props,
-/// so it isn't kept in the browser's history. It suits notifications:
+/// so the browser's history doesn't keep it. Use it for notifications:
 ///
 /// ```no_run
 /// use laravel::Redirect;
@@ -347,7 +348,7 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
             context.set_inertia(None);
         }
 
-        // Inertia's root view can't return an error; defer failures to the normal exception boundary...
+        // Inertia's root view can't return an error, so defer failures to the normal exception boundary...
         if let Some(error) = failure.lock().unwrap_or_else(PoisonError::into_inner).take() {
             return Err(error);
         }
@@ -358,11 +359,11 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
     }
 }
 
-/// Render a prop's failure, as the boundary around the page's handler
-/// would have rendered the handler's: with the request it got, and the
-/// application's error pages, which may be Inertia pages themselves. A
-/// prop's error may be a `laravel::Error` with a status of its own, such as
-/// an `abort(404)`.
+/// Render a prop's failure the way the boundary around the page's handler
+/// would have rendered the handler's failure. It uses the request the
+/// handler got and the application's error pages, which may be Inertia
+/// pages themselves. A prop's error may be a `laravel::Error` with a status
+/// of its own, such as an `abort(404)`.
 fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
@@ -410,8 +411,8 @@ impl RootPage<'_> {
         self.view.page
     }
 
-    /// The page's `<head>` elements: those rendered by SSR, or else a
-    /// `<title>` with the application's name, for the client to replace.
+    /// The page's `<head>` elements. These are the elements SSR rendered, or
+    /// else a `<title>` with the application's name for the client to replace.
     pub fn head(&self) -> Html {
         if self.view.ssr {
             Html::raw(self.view.head)
@@ -420,8 +421,8 @@ impl RootPage<'_> {
         }
     }
 
-    /// The page itself: its data, and the element the app mounts in,
-    /// server-side rendered when SSR is on.
+    /// The page itself, with its data and the element the app mounts in.
+    /// The element is server-side rendered when SSR is on.
     pub fn body(&self) -> Html {
         Html::raw(self.view.body)
     }
@@ -489,12 +490,13 @@ fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
 /// The conventional configuration: the application's root view, Vite's
 /// manifest as the asset version, and SSR when enabled.
 ///
-/// The manifest, Vite's hot file and the SSR bundle are checked for changes
-/// only in debug mode. In production they change only with a deploy, which
-/// restarts the application, so each is read once instead of checked on
-/// every render.
+/// The configuration checks the manifest, Vite's hot file and the SSR bundle
+/// for changes only in debug mode. In production they change only with a
+/// deploy, which restarts the application. Each is therefore read once
+/// instead of checked on every render.
 ///
-/// Built per request so middleware overrides can use request-local state.
+/// The configuration is built per request, so middleware overrides can use
+/// request-local state.
 fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
     let settings = request.shared_config();
     let vite = crate::view::assets(&settings);

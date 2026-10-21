@@ -15,8 +15,8 @@ const RECONNECT_WINDOW: Duration = Duration::from_secs(30);
 const FIRST_DELAY: Duration = Duration::from_millis(100);
 const MAX_DELAY: Duration = Duration::from_secs(5);
 
-/// The [messages](Message) of a subscription, as a [`Stream`]. It has a connection of its own, which dropping it
-/// closes.
+/// The [messages](Message) of a subscription, as a [`Stream`]. The subscription has its own connection, and
+/// dropping the subscription closes that connection.
 ///
 /// When the connection is lost, the subscription reconnects and subscribes again, retrying for up to 30 seconds.
 /// Messages published while it's reconnecting are lost. If it can't reconnect in time, the stream ends.

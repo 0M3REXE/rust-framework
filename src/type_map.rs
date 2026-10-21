@@ -37,9 +37,9 @@ impl TypeMap {
         Arc::clone(&self.0.get(&TypeId::of::<T>())?.1).downcast().ok()
     }
 
-    /// The value of type `T`, to change, as `Arc::make_mut` gives it: in
-    /// place when nothing else shares it, or else a copy, so what shares it
-    /// doesn't see it change.
+    /// The value of type `T`, to change, as `Arc::make_mut` gives it. It
+    /// changes in place when nothing else shares it. Otherwise it's a copy,
+    /// so the other holders don't see the change.
     pub(crate) fn make_mut<T: Clone + Send + Sync + 'static>(&mut self) -> Option<&mut T> {
         let (_, value) = self.0.get_mut(&TypeId::of::<T>())?;
 

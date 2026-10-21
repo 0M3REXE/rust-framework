@@ -4,11 +4,11 @@ use serde_json::Value;
 /// How the JSON body is compared with the expected JSON.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Match {
-    /// Objects may have other keys, and lists more items after those expected.
+    /// Objects may have other keys, and lists may have more items after the expected ones.
     Contains,
-    /// Nothing more or less, with lists in order.
+    /// The JSON matches exactly, with lists in order.
     Exact,
-    /// Nothing more or less, with lists already sorted on both sides.
+    /// The JSON matches exactly, with lists already sorted on both sides.
     Similar,
 }
 
@@ -64,7 +64,7 @@ pub(super) fn difference(actual: &Value, expected: &Value, path: &str, matching:
     }
 }
 
-/// JSON with every list sorted, and every object's keys, so lists compare in any order.
+/// JSON with every list and every object's keys sorted, so lists compare in any order.
 pub(super) fn sorted(value: &Value) -> Value {
     match value {
         Value::Array(items) => {
@@ -88,7 +88,7 @@ pub(super) fn sorted(value: &Value) -> Value {
     }
 }
 
-/// The value at dot-notation segments below `value`, each an object's key or a list's index.
+/// The value at dot-notation segments below `value`. Each segment is an object's key or a list's index.
 pub(super) fn descend<'a, 'k>(value: &'a Value, mut segments: impl Iterator<Item = &'k str>) -> Option<&'a Value> {
     segments.try_fold(value, |value, segment| match value {
         Value::Object(object) => object.get(segment),

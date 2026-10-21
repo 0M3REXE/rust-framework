@@ -4,7 +4,7 @@
 //! or [`Registrar::schedule`](crate::container::Registrar::schedule). Run the
 //! application's `schedule:run` command every minute in production, or use
 //! `schedule:work` locally. Tasks run concurrently unless marked [`Task::sequential`].
-//! Every admitted task is awaited; missed minutes are not replayed.
+//! The scheduler awaits every admitted task, and doesn't replay missed minutes.
 //! Due sub-minute tasks keep the runner alive for the remainder of that minute.
 //!
 //! ```
@@ -60,7 +60,7 @@ pub struct Schedule {
 }
 
 impl Schedule {
-    /// Choose the cache store used for scheduler locks and elections. Defaults to the application's default store.
+    /// Choose the cache store used for scheduler locks and elections. The default is the application's default store.
     /// All scheduler hosts must use the same shared store and cache prefix.
     ///
     /// ```
@@ -75,7 +75,7 @@ impl Schedule {
     }
 
     /// Schedule a reusable async callback, optionally taking `Inject<T>` services.
-    /// Return `()` or `laravel::Result<()>`.
+    /// The callback returns `()` or `laravel::Result<()>`.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -122,7 +122,7 @@ impl Schedule {
     }
 
     /// Schedule a shell command using `sh -c` on Unix or `cmd /C` on Windows.
-    /// Only pass trusted application code, never unescaped user input.
+    /// Pass only trusted application code, never unescaped user input.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -159,11 +159,11 @@ impl fmt::Debug for Schedule {
 /// A scheduled task's definition, included in lifecycle events.
 #[derive(Clone, Debug, Serialize)]
 pub struct TaskInfo {
-    /// The explicit name, or the callback/command description.
+    /// The explicit name, or the callback's or command's description.
     pub name: String,
-    /// The application command, external program or shell script; absent for callbacks.
+    /// The application command, external program or shell script, or `None` for callbacks.
     pub command: Option<String>,
-    /// Process arguments for display. Non-UTF-8 arguments use lossily decoded text here only.
+    /// Process arguments for display. This field alone decodes non-UTF-8 arguments lossily.
     pub arguments: Vec<String>,
     /// The five-field cron expression.
     pub expression: String,
@@ -189,8 +189,8 @@ pub struct TaskResult {
 }
 
 impl TaskResult {
-    /// Whether this result is successful. Hook inputs describe execution; finished
-    /// events also include completion-hook failures.
+    /// Whether this result is successful. The result that hooks receive describes the execution.
+    /// The result in a finished event also includes completion-hook failures.
     #[must_use]
     pub fn succeeded(&self) -> bool {
         self.error.is_none() && self.exit_code == Some(0)

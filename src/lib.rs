@@ -31,9 +31,9 @@
 //! }
 //! ```
 //!
-//! Laravel Omega is built on [Axum](https://docs.rs/axum): handlers are Axum handlers, any Axum
-//! extractor or tower layer works, and [`axum`] is re-exported for when an
-//! application needs to reach underneath.
+//! Laravel Omega is built on [Axum](https://docs.rs/axum). Handlers are Axum handlers, and any
+//! Axum extractor or tower layer works. The crate re-exports [`axum`] for applications that need
+//! to use Axum directly.
 
 #![warn(missing_docs)]
 
@@ -96,7 +96,7 @@ pub use laravel_omega_macros::embed;
 ///
 /// Tests with no arguments run without an application. An `Application`
 /// argument creates a fresh application, boots it and scopes the test's helpers.
-/// The factory defaults to `app::testing::create`; override it with
+/// The default factory is `app::testing::create`. Override it with
 /// `#[laravel::test(app = path::to::factory)]`.
 ///
 /// Async tests use a current-thread Tokio runtime. Return values and attributes
@@ -175,8 +175,8 @@ pub use crate::view::view;
 ///
 /// The function's arguments are its key, so they must be owned values that implement
 /// [`Hash`](std::hash::Hash), such as a `u64` or a `String`, and its result must be `Clone`.
-/// Return an `Arc` to avoid cloning large values. Generic functions and methods taking `self`
-/// aren't supported.
+/// Return an `Arc` to avoid cloning large values. The attribute doesn't support generic
+/// functions or methods that take `self`.
 ///
 /// ```compile_fail
 /// #[laravel::once]

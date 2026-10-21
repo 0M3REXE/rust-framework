@@ -1,7 +1,7 @@
 //! Named, lazy Redis connections.
 //!
 //! A [`Connection`] runs any command of the [`client`] crate: its typed [`Commands`], pipelines and
-//! scripts. Looking a connection up never opens it; its first command does.
+//! scripts. Looking up a connection never opens it. The connection's first command opens it.
 //!
 //! ```no_run
 //! # async fn example() -> laravel::Result<()> {
@@ -30,13 +30,13 @@ pub use self::connection::Connection;
 pub use self::message::Message;
 pub use self::pending::{PendingCommand, PendingScript};
 pub use self::subscription::Subscription;
-/// The `redis` crate, re-exported so applications use the framework's version: pipelines, scripts, values and
-/// errors.
+/// The `redis` crate, re-exported so applications use the framework's version of its pipelines, scripts, values
+/// and errors.
 pub use ::redis as client;
 /// Typed methods for Redis commands, such as `get`, `set_ex`, `incr` and `hgetall`, on any [`Connection`].
 ///
-/// Each method returns a fixed type: `get` returns `Option<String>`. For other return types, such as bytes,
-/// use [`client::AsyncCommands`].
+/// Each method returns a fixed type. For example, `get` returns `Option<String>`. For other return types, such as
+/// bytes, use [`client::AsyncCommands`].
 pub use ::redis::AsyncTypedCommands as Commands;
 
 /// The application's Redis connections. Registration and lookup never open a connection.
@@ -92,8 +92,8 @@ impl RedisManager {
         Ok(connection)
     }
 
-    /// Add or replace a connection for future lookups. Handles to a replaced connection keep working, and it
-    /// closes once they're dropped.
+    /// Add or replace a connection for future lookups. Handles to a replaced connection keep working, and the
+    /// replaced connection closes once they're dropped.
     ///
     /// ```no_run
     /// # async fn example() {
@@ -168,7 +168,7 @@ pub fn named(name: &str) -> Result<Connection> {
     manager().named(name)
 }
 
-/// A lifetime in whole milliseconds, as `PX` and `PEXPIRE` take it: at least one, since Redis rejects zero.
+/// A lifetime in whole milliseconds, as `PX` and `PEXPIRE` take it. It's at least one, since Redis rejects zero.
 pub(crate) fn milliseconds(lifetime: std::time::Duration) -> u64 {
     u64::try_from(lifetime.as_millis()).unwrap_or(u64::MAX).max(1)
 }

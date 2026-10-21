@@ -33,7 +33,7 @@ struct MailerConfig {
 struct BootOrder(Mutex<Vec<&'static str>>);
 
 /// Registers a database and a mailer that depends on it, in the "wrong"
-/// order: the mailer first.
+/// order, with the mailer first.
 struct DatabaseProvider;
 
 impl ServiceProvider for DatabaseProvider {
@@ -602,7 +602,7 @@ async fn factories_keep_the_same_non_clone_service_with_final_configuration() {
         .assert_see("receipts@example.com via sqlite://app.sqlite");
 }
 
-/// The application's own provider: swaps the package's database, and
+/// The application's own provider. It swaps the package's database and
 /// configures the mailer before anything is built.
 struct AppProvider;
 

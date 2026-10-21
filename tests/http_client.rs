@@ -885,7 +885,7 @@ async fn a_client_built_by_a_factory_names_the_registration_to_use() {
     .await;
 }
 
-/// The handler under test: it calls GitHub's API.
+/// The handler under test, which calls GitHub's API.
 async fn profile() -> laravel::Result<String> {
     let user: Value = client::base_url("https://api.github.com")
         .token("github-token")

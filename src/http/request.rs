@@ -40,8 +40,8 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// An incoming request with typed input, session and URL helpers.
 ///
 /// As a handler argument it reads the body, so input is available right
-/// away: query string parameters merged with a JSON or form body. Being an
-/// extractor that reads the body, it must be the last argument.
+/// away: query string parameters merged with a JSON or form body. Because it's
+/// an extractor that reads the body, it must be the last argument.
 ///
 /// ```no_run
 /// async fn store(request: laravel::Request) -> laravel::Result<String> {
@@ -52,7 +52,7 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// }
 /// ```
 ///
-/// Middleware receive one too. There, body input is only read once
+/// Middleware receive one too. There, body input is read only once
 /// something needs it: [`Request::load_input`], or changing input with
 /// [`Request::input_mut`], [`merge`](Request::merge) or
 /// [`replace`](Request::replace). Changes made in a middleware are what
@@ -62,16 +62,16 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// use [`Request::transform_input`], as `TrimStrings` does.
 pub struct Request {
     parts: Parts,
-    // The body is only reached by value or through `&mut self`, so wrapping it makes `&Request` sendable...
+    // Code reaches the body only by value or through `&mut self`, so wrapping it makes `&Request` sendable...
     body: SyncWrapper<Body>,
     loaded: Option<Loaded>,
     input: Map<String, Value>,
     files: Files,
 }
 
-/// Shows the request without its credentials: the `Cookie`, `Authorization` and
-/// `Proxy-Authorization` headers and password fields are redacted, and the query
-/// string appears only as input.
+/// Shows the request without its credentials. It redacts the `Cookie`, `Authorization` and
+/// `Proxy-Authorization` headers and password fields, and shows the query string only as
+/// input.
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Request")
@@ -219,11 +219,11 @@ impl Request {
     ///
     /// Fails with `413 Payload Too Large` when the body is over its
     /// [`LimitBody`](crate::http::middleware::LimitBody), 2 MB unless one says
-    /// otherwise, or a multipart form is over its
-    /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, or its text fields
-    /// together are over the `LimitBody`, or a form has more fields
-    /// or files than the `server` section allows, or `400 Bad Request` when it
-    /// can't be read or isn't valid for its content type.
+    /// otherwise. It also fails with `413` when a multipart form is over its
+    /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, when the form's
+    /// text fields together are over the `LimitBody`, or when a form has more fields
+    /// or files than the `server` section allows. It fails with `400 Bad Request`
+    /// when the body can't be read or isn't valid for its content type.
     pub async fn load_input(&mut self) -> Result<()> {
         let limit = self.max_body().unwrap_or(usize::MAX);
 
@@ -514,7 +514,7 @@ impl Request {
 
     /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
     /// or the peer the server is talking to. An IPv4 address is IPv4, even
-    /// when a server listening on `::` sees it as IPv6 (`::ffff:203.0.113.5`).
+    /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
         self.extension::<TrustedClient>().map(|client| client.0).or_else(|| {
             self.extension::<ConnectInfo<SocketAddr>>()
@@ -542,7 +542,7 @@ impl Request {
         Ok(encrypter.get()?)
     }
 
-    /// Whether this is an `XMLHttpRequest` (`X-Requested-With`).
+    /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
     }
@@ -682,10 +682,10 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the request has no session: only
-    /// routes in the `web` group have one, started by
-    /// [`StartSession`](crate::session::StartSession), so global middleware,
-    /// which run first, don't see it either.
+    /// Fails with a server error when the request has no session. Only
+    /// routes in the `web` group have one, which
+    /// [`StartSession`](crate::session::StartSession) starts. Global middleware
+    /// run first, so they don't see it either.
     pub fn session(&self) -> Result<&Session> {
         self.extension::<Session>().ok_or_else(crate::session::missing)
     }
@@ -696,7 +696,7 @@ impl Request {
     }
 
     /// The request's ID, which every log line written while handling it
-    /// carries: see [`RequestId`](crate::http::RequestId).
+    /// carries. See [`RequestId`](crate::http::RequestId).
     pub fn id(&self) -> Option<&str> {
         self.extension::<super::RequestId>().map(super::RequestId::as_str)
     }
@@ -766,7 +766,7 @@ impl Request {
     /// ```
     ///
     /// Like input, it's read right away in a handler, and in a middleware
-    /// once it calls [`Request::load_input`]; it's `None` until then. A
+    /// once it calls [`Request::load_input`]. It's `None` until then. A
     /// multipart body's files go to disk rather than memory, so it has none.
     pub const fn content(&self) -> Option<&Bytes> {
         match &self.loaded {
@@ -877,7 +877,7 @@ impl Request {
     }
 
     /// An input value as a boolean: `true`, `1`, `"1"`, `"true"`, `"on"` and
-    /// `"yes"` are true, everything else (including missing input) is false.
+    /// `"yes"` are true, and everything else, including missing input, is false.
     pub fn boolean(&self, path: &str) -> bool {
         match self.input(path) {
             Some(Value::Bool(value)) => *value,
@@ -974,8 +974,8 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// JSON/API requests receive `422`. Browser requests with a session
-    /// redirect back with errors and old input; passwords are not flashed.
+    /// JSON and API requests receive `422`. Browser requests with a session
+    /// redirect back with errors and old input. Passwords aren't flashed.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -1011,7 +1011,7 @@ impl Request {
                         .iter()
                         .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
 
-                    // Failed requirements and bail suppress child decoding errors; other rules still collect them...
+                    // Failed requirements and bail hide child decoding errors, but other rules still collect them...
                     if has_rule_errors || has_stopped_parent {
                         continue;
                     }
@@ -1123,9 +1123,9 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 
 /// The scheme and host a request was made to, such as `https://example.com`.
 ///
-/// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop;
-/// the first is the one the client used. Untrusted proxies' headers were
-/// already removed by [`TrustProxies`](crate::http::middleware::TrustProxies).
+/// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop.
+/// The first is the one the client used.
+/// [`TrustProxies`](crate::http::middleware::TrustProxies) already removed untrusted proxies' headers.
 ///
 /// Malformed hosts are skipped, falling back to the next header or URI authority. A host
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in

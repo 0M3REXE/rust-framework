@@ -32,10 +32,10 @@ pub struct Session {
     /// The table the `database` driver uses, optionally qualified by its schema, as `app.sessions`.
     #[env("SESSION_TABLE", default = "sessions")]
     pub table: String,
-    /// The odds of cleaning up expired sessions on a request: 2 in 100 by default.
+    /// The odds of cleaning up expired sessions on a request, 2 in 100 by default.
     #[section(default = Lottery { wins: 2, out_of: 100 })]
     pub lottery: Lottery,
-    /// The name of the session cookie: by default, the app's name, as `my_app_session`.
+    /// The name of the session cookie. The default is named after the app, as `my_app_session`.
     #[env(with = cookie_from_env, default = cookie_name(&App::default().name))]
     pub cookie: String,
     /// The path the session cookie is sent for.
@@ -44,10 +44,10 @@ pub struct Session {
     /// The domain the session cookie is sent for.
     #[env("SESSION_DOMAIN")]
     pub domain: Option<String>,
-    /// Whether the cookie is only sent over HTTPS. `None` follows `APP_URL`.
+    /// Whether the cookie is sent only over HTTPS. `None` follows `APP_URL`.
     #[env("SESSION_SECURE_COOKIE")]
     pub secure: Option<bool>,
-    /// Whether JavaScript is prevented from reading the cookie.
+    /// Whether the browser hides the cookie from JavaScript.
     #[env("SESSION_HTTP_ONLY", default = true)]
     pub http_only: bool,
     /// The cookie's `SameSite` attribute.
@@ -107,7 +107,7 @@ pub enum Driver {
     /// In the encrypted session cookie itself.
     #[default]
     Cookie,
-    /// In memory, for tests: lost when the process exits.
+    /// In memory, for tests. The sessions are lost when the process exits.
     Memory,
     /// In a store registered by an application or package.
     Custom(String),
@@ -135,7 +135,7 @@ pub enum SameSite {
     /// Sent with top-level navigations from other sites.
     #[default]
     Lax,
-    /// Only sent with requests from the same site.
+    /// Sent only with requests from the same site.
     Strict,
     /// Sent with every request. Requires `secure`.
     None,

@@ -18,14 +18,14 @@ use super::{Env, Section};
 /// [`Application::run`](crate::Application::run) loads `.env` into.
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
 pub struct OpenTelemetry {
-    /// The full URL to export traces to, or `None` to not export them:
+    /// The full URL to export traces to, or `None` to not export them. It's
     /// `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, or else `OTEL_EXPORTER_OTLP_ENDPOINT`
     /// with `/v1/traces` added. It's `None` when `OTEL_SDK_DISABLED` is `true`
     /// or `OTEL_TRACES_EXPORTER` is `none`.
     #[env(with = traces_endpoint)]
     pub endpoint: Option<String>,
-    /// The service name to export traces under. The application's
-    /// [name](super::App::name) when it's `None`.
+    /// The service name to export traces under. `None` uses the application's
+    /// [name](super::App::name).
     #[env("OTEL_SERVICE_NAME")]
     pub service_name: Option<String>,
 }

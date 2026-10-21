@@ -70,7 +70,7 @@ use crate::view::ViewConfig;
 /// [`Application::run`] serves it, or runs a console command such as
 /// `route:list`. In tests, send requests to it directly with
 /// [`MakesHttpRequests`](crate::testing::MakesHttpRequests)'s `get` and
-/// friends.
+/// other request methods.
 #[derive(Debug, Clone)]
 pub struct Application {
     router: axum::Router,
@@ -83,8 +83,8 @@ pub struct Application {
 }
 
 impl Application {
-    /// Start configuring an application. Its configuration is read from
-    /// the environment and `.env` when it's created.
+    /// Start configuring an application. The application reads its
+    /// configuration from the environment and `.env` when it's created.
     pub fn configure() -> ApplicationBuilder {
         ApplicationBuilder {
             env: None,
@@ -109,26 +109,26 @@ impl Application {
     }
 
     /// Boot the application: run every provider's `boot` hook, then the
-    /// application's `booted` callbacks. Services are built the first time
-    /// they're resolved, not here. Serving boots first, and so does the
-    /// first test request; call this to serve the application yourself,
-    /// from [`Application::into_router`].
+    /// application's `booted` callbacks. Booting doesn't build services.
+    /// Each service is built the first time it's resolved. Serving boots
+    /// the application first, and so does the first test request. Call
+    /// this to serve the application yourself from [`Application::into_router`].
     ///
-    /// Booting happens once: later calls return the first result.
+    /// The application boots once, and later calls return the first result.
     ///
     /// # Errors
     ///
-    /// Fails when a boot hook fails, or a service it resolves fails to
-    /// build, or the default cache store isn't defined once every provider
-    /// and `booted` callback has run.
+    /// Fails when a boot hook fails, when a service it resolves fails to
+    /// build, or when the default cache store isn't defined after every
+    /// provider and `booted` callback has run.
     pub async fn boot(&self) -> Result<()> {
         self.shared.boot.run().await
     }
 
-    /// Run work inside the application, the way it runs a request:
-    /// helpers such as [`resolve`](crate::resolve), [`url::route`](crate::url::route)
-    /// and [`once`](crate::once) work inside it, and `once` keeps its
-    /// results until it ends. There's no request, so URLs start with
+    /// Run work inside the application, the way it runs a request.
+    /// Helpers such as [`resolve`](crate::resolve), [`url::route`](crate::url::route)
+    /// and [`once`](crate::once) work inside the future, and `once` keeps its
+    /// results until the future ends. There's no request, so URLs start with
     /// `APP_URL`, and request helpers such as [`laravel::cookie`](crate::cookie)
     /// can't be used.
     ///
@@ -171,12 +171,12 @@ impl Application {
     /// # }
     /// ```
     ///
-    /// Boots the application first, if it hasn't yet. Singletons are built once;
-    /// transient bindings are built on every resolution. Resolving needs no scope, but a service whose
-    /// methods use helpers such as [`url::route`](crate::url::route),
-    /// [`once`](crate::once) or cache stores must be called inside
+    /// Boots the application first, if it hasn't yet. Singletons are built once,
+    /// and transient bindings are built on every resolution. Resolving needs no
+    /// scope. If a service's methods use helpers such as [`url::route`](crate::url::route),
+    /// [`once`](crate::once) or cache stores, call those methods inside
     /// [`scope`](Self::scope). Tests with an `Application` argument already
-    /// run in one.
+    /// run in a scope.
     ///
     /// # Panics
     ///
@@ -204,7 +204,7 @@ impl Application {
     ///
     /// # Panics
     ///
-    /// Panics if the application fails to boot, or no tick has this name.
+    /// Panics if the application fails to boot, or if no tick has this name.
     ///
     /// ```
     /// use laravel::time::ToSpan;
@@ -331,8 +331,8 @@ pub struct ApplicationBuilder {
 
 impl ApplicationBuilder {
     /// Read configuration from this environment alone, instead of the
-    /// process's and `.env`: for tests that need full control over the
-    /// variables. To add variables instead, use [`with_env`](Self::with_env)
+    /// process's environment and `.env`. Use it in tests that need full control
+    /// over the variables. To add variables instead, use [`with_env`](Self::with_env)
     /// or [`with_envs`](Self::with_envs).
     pub fn replace_env(mut self, env: Env) -> Self {
         self.env = Some(env);
@@ -399,10 +399,10 @@ impl ApplicationBuilder {
     }
 
     /// Set environment variables on top of the ones the application reads,
-    /// replacing any with the same name. They apply to
-    /// [`for_testing`](Self::for_testing)'s environment,
-    /// [`replace_env`](Self::replace_env)'s, or the process's and `.env`, whichever
-    /// is used and in any order:
+    /// replacing any with the same name. They apply to whichever environment
+    /// the application reads: [`for_testing`](Self::for_testing)'s,
+    /// [`replace_env`](Self::replace_env)'s, or the process's and `.env`.
+    /// The order of the calls doesn't matter:
     ///
     /// ```
     /// use laravel::config::Env;
@@ -420,15 +420,15 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Adjust the configuration read from the environment. Config files
+    /// Adjust the configuration read from the environment. The callbacks
     /// run after every service provider has set its config defaults, so
-    /// they can replace them, and before providers register services.
+    /// they can replace them. They run before providers register services.
     pub fn with_config(mut self, configure: impl FnOnce(&mut Config, &Env) + 'static) -> Self {
         self.config_files.push(Box::new(configure));
         self
     }
 
-    /// Add service providers: packages' and the application's own, which
+    /// Add service providers, from packages or the application itself. They
     /// run in the order they're added, after the framework's internal providers.
     pub fn with_providers(mut self, configure: impl FnOnce(&mut Providers)) -> Self {
         configure(&mut self.providers);
@@ -436,7 +436,7 @@ impl ApplicationBuilder {
     }
 
     /// Register the application's services, as a provider's `register`
-    /// does. Runs after every service provider has registered its own, and
+    /// does. The callback runs after every service provider has registered its own, and
     /// after the `app` crate's [`#[singleton]`](crate::container::singleton)
     /// functions and [`#[derive(Service)]`](crate::container::Service) types are
     /// discovered, so registering a type again replaces either.
@@ -506,7 +506,7 @@ impl ApplicationBuilder {
 
     /// Validate shared services and initialize integrations when the
     /// application boots, after every provider's `boot`. Resolving a service
-    /// builds it, if it isn't yet. Configure services in their factories.
+    /// builds it, if it isn't built yet. Configure services in their factories.
     /// Callbacks run once, in registration order.
     ///
     /// A callback's future returns nothing, or an [`laravel::Result`](crate::Result)
@@ -535,18 +535,18 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Register the route files, and the health check. Runs after every
-    /// service provider has added its routes, with the final config, so it
-    /// can decide which routes to add.
+    /// Register the route files, and the health check. The callback runs after
+    /// every service provider has added its routes. It receives the final
+    /// config, so it can decide which routes to add.
     pub fn with_routing(mut self, configure: impl FnOnce(&mut Routing, &Config) + 'static) -> Self {
         self.routing.push(Box::new(configure));
         self
     }
 
-    /// Configure global middleware and the `web` and `api` groups. This
+    /// Configure global middleware and the `web` and `api` groups. The callback
     /// runs after every service provider's middleware, so it can remove
-    /// what a provider added, with the final config, so it can decide which
-    /// middleware to add.
+    /// what a provider added. It receives the final config, so it can decide
+    /// which middleware to add.
     ///
     /// ```
     /// use laravel::Application;
@@ -573,30 +573,30 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Send log events to more places, alongside the configured channels:
-    /// any `tracing` layer, such as Sentry's. Runs after every service
-    /// provider has added its own, with the final config.
+    /// Send log events to any `tracing` layer, such as Sentry's, alongside the
+    /// configured channels. The callback runs after every service provider has
+    /// added its own layers, and it receives the final config.
     pub fn with_logging(mut self, configure: impl FnOnce(&mut LogLayers, &Config) + 'static) -> Self {
         self.logging.push(Box::new(configure));
         self
     }
 
     /// Configure views: template engines, namespaces, and data shared with
-    /// every view. Runs after every service provider's registrations.
+    /// every view. The callback runs after every service provider's registrations.
     pub fn with_views(mut self, configure: impl FnOnce(&mut ViewConfig, &Config) + 'static) -> Self {
         self.views.push(Box::new(configure));
         self
     }
 
-    /// Configure how errors are reported and rendered. Runs after every
-    /// service provider's registrations, with the final config, so its
-    /// statuses and renderers replace a package's.
+    /// Configure how errors are reported and rendered. The callback runs after
+    /// every service provider's registrations and receives the final config.
+    /// Its statuses and renderers replace a package's.
     pub fn with_exceptions(mut self, configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Self {
         self.exceptions.push(Box::new(configure));
         self
     }
 
-    /// Register console commands with the final configuration. Runs after every
+    /// Register console commands with the final configuration. The callback runs after every
     /// service provider's [`register`](ServiceProvider::register) hook, so the
     /// application's commands replace package commands with the same name.
     pub fn with_commands(mut self, configure: impl FnOnce(&mut Commands, &Config) + 'static) -> Self {
@@ -618,8 +618,8 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Add ticks, which repeat while the application serves, after every provider's,
-    /// with final configuration.
+    /// Add ticks, which repeat while the application serves. The callback runs after
+    /// every provider has added its ticks, and it receives the final configuration.
     ///
     /// ```
     /// use laravel::time::ToSpan;
@@ -635,7 +635,7 @@ impl ApplicationBuilder {
 
     /// Build the application, then run the console command given on the
     /// command line, serving the application by default, as
-    /// [`Application::run`] does. This is a binary's `main`:
+    /// [`Application::run`] does. Call it from a binary's `main`:
     ///
     /// ```no_run
     /// use std::process::ExitCode;
@@ -645,7 +645,7 @@ impl ApplicationBuilder {
     /// }
     /// ```
     ///
-    /// When the application can't be built, the [`StartupError`] is printed
+    /// When the application can't be built, `run` prints the [`StartupError`],
     /// and the process exits with status `1`.
     pub fn run(self) -> ExitCode {
         match self.try_create() {
@@ -663,8 +663,8 @@ impl ApplicationBuilder {
     ///
     /// # Panics
     ///
-    /// Panics with the [`StartupError`]. Like a compile error, it happens
-    /// on startup and in every test, never in the middle of a request.
+    /// Panics with the [`StartupError`]. The panic happens on startup and
+    /// in every test, never in the middle of a request.
     #[track_caller]
     pub fn create(self) -> Application {
         match self.try_create() {
@@ -692,9 +692,9 @@ impl ApplicationBuilder {
     ///
     /// Fails when environment variables are invalid for their settings,
     /// such as `APP_DEBUG=maybe`, or when routes are invalid, such as two
-    /// routes for the same method and URI. Each lists every problem of its
-    /// kind. Console commands, scheduled tasks, log channels, the session
-    /// driver and cache stores are checked too: see [`StartupError`].
+    /// routes for the same method and URI. Each error lists every problem of
+    /// its kind. Building also checks console commands, scheduled tasks, log
+    /// channels, the session driver, and cache stores. See [`StartupError`].
     pub fn try_create(mut self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
 
@@ -963,7 +963,8 @@ impl Routing {
     ///
     /// # Panics
     ///
-    /// Panics when the namespace isn't a plain name, such as `inspire`.
+    /// Panics when the namespace isn't a plain name like `inspire`, such as
+    /// when it contains a `/`.
     #[track_caller]
     pub fn assets(&mut self, namespace: &str, files: Embedded) -> &mut Self {
         assert!(
@@ -974,19 +975,19 @@ impl Routing {
         self
     }
 
-    /// Answer health checks, such as a load balancer's, at this path:
-    /// `200 OK` once the application has booted, and `503 Service
-    /// Unavailable` if it can't.
+    /// Answer health checks, such as a load balancer's, at this path. The
+    /// response is `200 OK` once the application has booted, and `503 Service
+    /// Unavailable` if it can't boot.
     ///
-    /// It's answered before any middleware, since load balancers often
-    /// probe by IP address, and logged at the `debug` level, so frequent
-    /// probes don't drown out other requests.
+    /// The health check runs before any middleware, since load balancers often
+    /// probe by IP address. The application logs it at the `debug` level, so
+    /// frequent probes don't hide other requests in the log.
     pub fn health(&mut self, path: &str) -> &mut Self {
         self.health = Some(join("", path));
         self
     }
 
-    /// Change the prefix of API routes (`/api` by default).
+    /// Change the prefix of API routes. The default prefix is `/api`.
     pub fn api_prefix(&mut self, prefix: &str) -> &mut Self {
         self.api_prefix = Some(prefix.to_owned());
         self

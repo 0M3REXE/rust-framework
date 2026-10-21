@@ -27,7 +27,7 @@ use crate::clock::exact_duration;
 /// Options may come in any order. A pending request without a URL is a template: clone it
 /// with a verb, such as [`get`](Self::get), to start each request from the same options.
 ///
-/// Invalid options, such as a header name with a space, don't panic: sending the request
+/// Invalid options, such as a header name with a space, don't panic. Sending the request
 /// returns [`Error::Invalid`].
 #[derive(Clone)]
 #[must_use = "a pending request does nothing unless it's awaited"]
@@ -39,7 +39,7 @@ pub struct PendingRequest {
     pub(super) url: Option<String>,
     /// Encoded query strings, appended to the URL's own in order.
     pub(super) query: Vec<String>,
-    /// Values for the URL's `{name}` placeholders; later values win.
+    /// Values for the URL's `{name}` placeholders, where later values win.
     pub(super) url_parameters: Vec<(String, String)>,
     pub(super) headers: HeaderMap,
     pub(super) payload: Payload,
@@ -195,8 +195,8 @@ impl PendingRequest {
 
     /// A request with any method to `url`, with these options.
     ///
-    /// A URL starting with `http://` or `https://` is used as it is; any other is relative to
-    /// the [base URL](Self::base_url).
+    /// A URL starting with `http://` or `https://` is used as it is. Any other URL is relative
+    /// to the [base URL](Self::base_url).
     pub fn request(&self, method: Method, url: impl Into<String>) -> Self {
         Self {
             method,
@@ -328,7 +328,7 @@ impl PendingRequest {
 
     /// Fill the URL's `{name}` placeholders: pairs, a struct or a map, as for
     /// [`query`](Self::query). Each value is encoded as one path segment, so a value such as
-    /// `../admin` can't change the path; `{+name}` inserts a value as it is, such as a whole
+    /// `../admin` can't change the path. `{+name}` inserts a value as it is, such as a whole
     /// base URL. A placeholder without a value, or a segment value that's empty, `.` or `..`,
     /// fails the request with [`Error::Invalid`].
     ///
@@ -384,7 +384,7 @@ impl PendingRequest {
     }
 
     /// Send a file's contents as the raw body, streamed from disk as the request is sent rather
-    /// than read into memory first. A relative path is in the application's base path.
+    /// than read into memory first. A relative path resolves against the application's base path.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -399,9 +399,9 @@ impl PendingRequest {
     }
 
     /// Attach a file under a form field, sending the request as a multipart form with any
-    /// [`form`](Self::form) fields alongside: an [`Attachment`], or a file the application
-    /// received. Attach several files with several calls, using the same name to send several
-    /// under it.
+    /// [`form`](Self::form) fields alongside. The file is an [`Attachment`], or a file the
+    /// application received. To attach several files, call this method once for each, and use
+    /// the same name to send several files under it.
     ///
     /// ```no_run
     /// use laravel::http::client::{self, Attachment};
@@ -423,8 +423,8 @@ impl PendingRequest {
     }
 
     /// Wait this long for the whole response, including its body, instead of the
-    /// [client's](Client::timeout) default of 30 seconds: a span such as `3.seconds()`, or a
-    /// `std::time::Duration`. Zero means no limit.
+    /// [client's](Client::timeout) default of 30 seconds. Pass a span such as `3.seconds()`, or
+    /// a `std::time::Duration`. Zero means no limit.
     ///
     /// ```no_run
     /// use laravel::time::ToSpan;
@@ -438,9 +438,9 @@ impl PendingRequest {
         self
     }
 
-    /// Configure a transport just for this request, after the selected client's transport
-    /// configuration. This does not change the client or rebuild the request's options.
-    /// Retries reuse the same transport; separate requests build separate transports.
+    /// Configure a transport only for this request, after the selected client's transport
+    /// configuration. This method doesn't change the client or rebuild the request's options.
+    /// Retries reuse the same transport. Separate requests build separate transports.
     /// Fully faked requests don't build one.
     ///
     /// ```no_run
@@ -516,9 +516,9 @@ impl PendingRequest {
     ///
     /// # Errors
     ///
-    /// Fails when the request is invalid or gets no response, after any retries; with
-    /// [`ensure_successful`](Self::ensure_successful) or [`retry`](Self::retry), also for a
-    /// response outside `2xx`.
+    /// Fails when the request is invalid or gets no response, after any retries. With
+    /// [`ensure_successful`](Self::ensure_successful) or [`retry`](Self::retry), it also fails
+    /// for a response outside `2xx`.
     ///
     /// # Panics
     ///
@@ -537,7 +537,7 @@ impl PendingRequest {
     }
 
     /// Send the request, and return its response once it begins, to read its body as it
-    /// arrives: for large downloads, and for APIs that answer bit by bit, such as
+    /// arrives. Use it for large downloads, and for APIs that answer bit by bit, such as
     /// server-sent events. See [`StreamedResponse`].
     ///
     /// Retries, [`ensure_successful`](Self::ensure_successful) and fakes work as for

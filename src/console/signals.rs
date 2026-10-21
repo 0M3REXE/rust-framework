@@ -17,21 +17,21 @@ use tokio::sync::mpsc;
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Signal {
-    /// Ctrl+C (`SIGINT` on Unix).
+    /// Ctrl+C, which is `SIGINT` on Unix.
     Interrupt,
-    /// A termination request (`SIGTERM`), commonly sent by process managers.
+    /// A termination request, `SIGTERM`, commonly sent by process managers.
     #[cfg(unix)]
     Terminate,
-    /// A terminal hangup (`SIGHUP`), also commonly used to request a reload.
+    /// A terminal hangup, `SIGHUP`, also commonly used to request a reload.
     #[cfg(unix)]
     Hangup,
-    /// A quit request (`SIGQUIT`).
+    /// A quit request, `SIGQUIT`.
     #[cfg(unix)]
     Quit,
-    /// The first application-defined signal (`SIGUSR1`).
+    /// The first application-defined signal, `SIGUSR1`.
     #[cfg(unix)]
     User1,
-    /// The second application-defined signal (`SIGUSR2`).
+    /// The second application-defined signal, `SIGUSR2`.
     #[cfg(unix)]
     User2,
     /// Another Unix signal number. Unsupported or uncatchable signals fail registration.
@@ -405,7 +405,7 @@ mod unix {
     }
 }
 
-/// Register a trap for the current command invocation, as `helper` names itself in a panic.
+/// Register a trap for the current command invocation. A panic names the caller as `helper`.
 #[track_caller]
 pub(crate) fn trap(
     helper: &str,

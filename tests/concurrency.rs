@@ -99,8 +99,7 @@ async fn one_session_survives_many_requests_at_once(#[case] driver: Driver) {
         response.assert_ok().assert_see("Taylor").assert_nothing_reported();
     }
 
-    // For the cookie driver, the session is whichever cookie the browser
-    // kept: the last response's.
+    // For the cookie driver, the session is the cookie the browser kept, which is the last response's...
     let latest = responses.last().unwrap();
     let cookies = if matches!(driver, Driver::Cookie) {
         latest

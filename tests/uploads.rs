@@ -124,8 +124,7 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
             });
         })
         .with_middleware(|middleware, _| {
-            // Under the uploads below, so method spoofing, before routing,
-            // can't read them all.
+            // The limit is below the size of the uploads in the tests below, so method spoofing can't read them all...
             middleware.prepend(LimitUploads::bytes(2_000));
         })
         .create()

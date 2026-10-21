@@ -4,7 +4,7 @@ use crate::{Error, Result};
 
 use super::{Backend, Connection};
 
-/// A primitive SQL literal. Prefer query bindings; escaping is for SQL that cannot accept a parameter.
+/// A primitive SQL literal. Prefer query bindings. Escape a value only where SQL cannot accept a parameter.
 #[derive(Clone, Debug)]
 pub enum Literal<'a> {
     /// SQL NULL.
@@ -70,10 +70,10 @@ impl<DB: Backend> Connection<DB> {
     /// Escape a primitive as driver-specific, SQLx-safe SQL without opening a connection.
     /// MySQL text uses a UTF-8 hex expression, independent of backslash-escaping SQL modes.
     /// PostgreSQL text explicitly escapes backslashes, independent of `standard_conforming_strings`.
-    /// This escapes values, not identifiers. Prefer `.bind` whenever SQL accepts a parameter.
+    /// The function escapes values, not identifiers. Prefer `.bind` whenever SQL accepts a parameter.
     ///
     /// # Errors
-    /// Rejects non-finite floats and NUL-containing text; use binary values for arbitrary bytes.
+    /// Rejects non-finite floats and text that contains NUL. Use binary values for arbitrary bytes.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]

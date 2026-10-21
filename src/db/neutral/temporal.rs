@@ -22,7 +22,7 @@ pub(super) fn datetime(value: DateTime) -> chrono::NaiveDateTime {
 }
 
 pub(super) fn timestamp(value: Timestamp) -> chrono::DateTime<chrono::Utc> {
-    // Jiff uses signed subseconds; chrono requires a nonnegative fraction, including before the epoch...
+    // Jiff uses signed subseconds, but chrono requires a nonnegative fraction, including before the epoch...
     let nanos = value.as_nanosecond();
     chrono::DateTime::from_timestamp(
         nanos.div_euclid(1_000_000_000) as i64,
@@ -125,7 +125,7 @@ pub(super) fn guard_postgres(row: &sqlx::postgres::PgRow, index: usize) -> crate
         return Ok(());
     }
 
-    // Native chrono decoding adds without checking and wraps TIME; reject those exceptional values first...
+    // Native chrono decoding adds without overflow checks and wraps TIME, so reject those values first...
     let epoch = chrono::NaiveDate::from_ymd_opt(2000, 1, 1).expect("valid PostgreSQL epoch");
     let valid = match value.type_info().name() {
         "DATE" => {

@@ -21,9 +21,9 @@ pub type Booted = Box<dyn FnOnce(Container) -> BoxFuture<'static, Result<()>> + 
 
 /// Booting the application, once, on first use.
 pub struct Boot {
-    /// The one boot, which every caller awaits. It's kept here rather than
-    /// owned by the first caller, so a caller that stops waiting, such as
-    /// on a timeout, doesn't take the boot with it: the next one resumes it.
+    /// The one boot, which every caller awaits. `Boot` keeps the future
+    /// instead of the first caller owning it, so a caller that stops waiting,
+    /// such as on a timeout, doesn't cancel the boot. The next caller resumes it.
     boot: Shared<BoxFuture<'static, Result<()>>>,
 }
 
@@ -96,7 +96,7 @@ impl Pending {
                 .map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
         }
 
-        // Boot hooks may add the default cache store, so it's checked once they've all run...
+        // Boot hooks may add the default cache store, so check it once they've all run...
         container
             .resolve::<CacheManager>()
             .await
@@ -105,7 +105,7 @@ impl Pending {
     }
 }
 
-/// Run a boot hook, its panic becoming an error that says where it happened, as a failure would.
+/// Run a boot hook. A panic in the hook becomes an error that says where it happened, as a failure would.
 async fn run_hook<'a>(hook: impl FnOnce() -> BoxFuture<'a, Result<()>>) -> Result<()> {
     let hook = match std::panic::catch_unwind(AssertUnwindSafe(hook)) {
         Ok(hook) => hook,

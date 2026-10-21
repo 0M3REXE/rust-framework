@@ -4,8 +4,8 @@ mod palette;
 
 /// Escape literal text for interpolation into [`Console::markup`](super::Console::markup).
 ///
-/// Escapes backslashes and opening angle brackets. Terminal escape sequences and control
-/// characters other than newlines and tabs are removed, so untrusted text cannot add styling.
+/// Escapes backslashes and opening angle brackets. It removes terminal escape sequences and
+/// control characters other than newlines and tabs, so untrusted text cannot add styling.
 ///
 /// ```no_run
 /// # fn example(console: &mut laravel::console::Console, name: &str) {

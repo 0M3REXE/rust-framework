@@ -7,7 +7,7 @@ use super::Value;
 use super::value::Nullable;
 
 /// A serializable element whose collections bind as JSON instead of binary bytes.
-/// Implemented by `#[derive(db::Json)]` for custom types. `u8` is deliberately excluded.
+/// `#[derive(db::Json)]` implements it for custom types. `u8` is deliberately excluded.
 pub trait JsonElement: Serialize {}
 
 macro_rules! elements {

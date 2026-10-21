@@ -13,7 +13,7 @@ use crate::http::Request;
 
 const STYLE: &str = include_str!("page.css");
 
-/// The page shown in production: just the status.
+/// The page shown in production, with only the status.
 pub(super) fn simple(status: StatusCode, message: &str) -> String {
     format!(
         r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{code} {message}</title><style>body{{margin:0}}{STYLE}</style></head><body><div class="laravel-error"><div class="center"><strong>{code}</strong><span>{message}</span></div></div></body></html>"#,

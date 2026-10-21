@@ -19,7 +19,7 @@ use super::{Env, UnknownValue};
 /// | `path` | | `storage/logs` |
 /// | `days` | `LOG_DAILY_DAYS` | `14` |
 ///
-/// Lines are written to every channel. A channel
+/// Laravel Omega writes each line to every channel. A channel
 /// may have a level and format of its own:
 ///
 /// ```
@@ -40,7 +40,7 @@ pub struct Logging {
     pub level: LogLevel,
     /// How lines are written, unless a channel says otherwise.
     pub format: LogFormat,
-    /// Where lines are written: every channel gets them.
+    /// Where lines are written. Every channel gets every line.
     pub channels: Vec<LogChannel>,
     /// Where the `daily` channel keeps its files, in the application's
     /// [base path](super::App::base_path) unless absolute.
@@ -85,9 +85,9 @@ impl Logging {
         }
     }
 
-    /// A destination two channels write to, if there is one: each may have
-    /// one channel, since every line at both channels' levels would be
-    /// written twice.
+    /// A destination that two channels write to, if there is one. Each
+    /// destination may have only one channel, because two channels would
+    /// write every line at both levels twice.
     pub(crate) fn duplicate_destination(&self) -> Option<Destination> {
         self.channels.iter().enumerate().find_map(|(index, channel)| {
             self.channels[..index]
@@ -98,8 +98,8 @@ impl Logging {
     }
 }
 
-/// What's logged: a level, or a filter of levels per module, checked when
-/// it's read, so a typo stops the application instead of silencing it.
+/// What's logged: a level, or a filter of levels per module. Parsing checks
+/// the value, so a typo stops the application instead of silencing the logs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogLevel(String);
 
@@ -121,8 +121,8 @@ impl Default for LogLevel {
     }
 }
 
-/// A single word must be a level: `tracing` would read a typo such as
-/// `verbose` as the name of a module, and quietly log nothing else.
+/// A single word must be a level. `tracing` would read a typo such as
+/// `verbose` as the name of a module, and log nothing else.
 impl FromStr for LogLevel {
     type Err = InvalidLogLevel;
 
@@ -188,8 +188,8 @@ impl FromStr for LogFormat {
     }
 }
 
-/// Somewhere log lines are written, with the level and format they're
-/// written at there, when they differ from the defaults.
+/// A destination for log lines, with its own level and format when they
+/// differ from the defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub struct LogChannel {
@@ -262,8 +262,8 @@ impl LogChannel {
     ///
     /// # Panics
     ///
-    /// Panics when it isn't a level or filter. Config files run when the
-    /// application starts, so it never panics while serving.
+    /// Panics when `level` isn't a level or filter. Config files run when the
+    /// application starts, so this panic can't happen while serving requests.
     #[track_caller]
     pub fn level(mut self, level: &str) -> Self {
         match level.parse() {

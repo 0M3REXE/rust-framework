@@ -131,7 +131,7 @@ pub(super) fn hex_color(text: &str) -> bool {
 }
 
 pub(super) fn ulid(text: &str) -> bool {
-    // The parser truncates excess high bits; canonical ULIDs must fit 128 bits...
+    // The parser truncates excess high bits, so check that the ULID fits 128 bits...
     text.len() == 26 && matches!(text.as_bytes()[0], b'0'..=b'7') && ulid::Ulid::from_string(text).is_ok()
 }
 
@@ -232,7 +232,7 @@ fn valid_json(s: &str) -> bool {
     if serde::de::IgnoredAny::deserialize(&mut decoder).is_err() || decoder.end().is_err() {
         return false;
     }
-    // Syntax-only decoding permits numbers beyond f64's range; also check escaped strings and depth below 512...
+    // Syntax-only decoding permits numbers beyond f64's range, so also check escaped strings and depth below 512...
     let mut depth = 0_usize;
     let mut string_start = None;
     let mut escaped = false;

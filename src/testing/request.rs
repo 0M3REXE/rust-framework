@@ -21,8 +21,8 @@ use crate::http::client::attachment::Source;
 use crate::session::{RecordSession, SavedSession, SessionSeed};
 use crate::view::RenderedView;
 
-/// The `Host` a request to the URI goes to, as a browser would send it: a
-/// URL's own host, or else the application's.
+/// The `Host` a browser would send for a request to the URI. A URL keeps its
+/// own host, and a path gets the application's host.
 fn host(uri: &str, app_url: &str) -> HeaderValue {
     let absolute = uri.parse::<http::Uri>().ok().filter(|uri| uri.scheme().is_some());
     let host = match absolute.as_ref().and_then(http::Uri::authority) {
@@ -94,10 +94,10 @@ impl TestRequest {
         self
     }
 
-    /// Send a cookie as plain text. The route reads the value given, whether
-    /// its middleware decrypts cookies, as the `web` group's
-    /// [`EncryptCookies`](crate::cookie::EncryptCookies) does, or not. It
-    /// replaces a cookie of the same name, including one sent
+    /// Send a cookie as plain text. The route reads the given value whether or
+    /// not its middleware decrypts cookies, as the `web` group's
+    /// [`EncryptCookies`](crate::cookie::EncryptCookies) does. The cookie
+    /// replaces one of the same name, including one sent
     /// [`with_cookies_from`](Self::with_cookies_from) a response.
     ///
     /// ```no_run
@@ -124,12 +124,12 @@ impl TestRequest {
         }
     }
 
-    /// Send the cookies a previous response set, as a browser would, as
-    /// it received them: the cookies it removed, such as with
-    /// [`Response::without_cookie`](crate::Response::without_cookie), aren't
-    /// sent. After [`follow_redirects`](Self::follow_redirects), they're the
-    /// cookies every response on the way set, the later ones winning. A
-    /// [`cookie`](Self::cookie) of the same name is sent instead.
+    /// Send the cookies a previous response set, as a browser would receive
+    /// them. The request doesn't send cookies the response removed, such as with
+    /// [`Response::without_cookie`](crate::Response::without_cookie). After
+    /// [`follow_redirects`](Self::follow_redirects), the request sends the
+    /// cookies that every response along the redirects set, and later responses
+    /// win. A [`cookie`](Self::cookie) of the same name takes precedence.
     pub fn with_cookies_from(mut self, response: &TestResponse) -> Self {
         for cookie in response.cookies_on_the_way() {
             let given = self
@@ -213,9 +213,9 @@ impl TestRequest {
         self
     }
 
-    /// Send the request from another IP address than `127.0.0.1`, such as
-    /// a load balancer's, for [`TrustProxies`](crate::http::middleware::TrustProxies)
-    /// to judge, or a client's, for `request.ip()`:
+    /// Send the request from an IP address other than `127.0.0.1`. Use a load
+    /// balancer's address to test [`TrustProxies`](crate::http::middleware::TrustProxies),
+    /// or a client's address to test `request.ip()`:
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -232,11 +232,11 @@ impl TestRequest {
         self
     }
 
-    /// Upload a file, as a form with a file input named `name` does: the
+    /// Upload a file, as a form with a file input named `name` does. The
     /// request is sent as `multipart/form-data`, along with any
-    /// [`form`](TestRequest::form) fields, but not a [`json`](TestRequest::json)
-    /// body. Its content type is guessed from its name, as browsers do, unless
-    /// the [`Attachment`] sets one. A file from a relative path is in the
+    /// [`form`](TestRequest::form) fields. It can't have a [`json`](TestRequest::json)
+    /// body. Unless the [`Attachment`] sets a content type, the request guesses it
+    /// from the file name, as browsers do. A relative path resolves against the
     /// application's base path.
     ///
     /// ```no_run
@@ -261,8 +261,8 @@ impl TestRequest {
         self
     }
 
-    /// Follow the response's redirects, as a browser would, and respond
-    /// with the page they lead to, such as after a form is saved:
+    /// Follow the response's redirects, as a browser would, and return the
+    /// response for the page they lead to, such as after a form is saved:
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -276,10 +276,10 @@ impl TestRequest {
     /// # }
     /// ```
     ///
-    /// Each redirect is followed with a `GET`, or with the same method and
-    /// body for a `307` or `308`, sending the cookies the responses set, so
-    /// the session carries on. A redirect to another scheme or host isn't
-    /// followed: the response is the redirect.
+    /// The request follows each redirect with a `GET`, or with the same method
+    /// and body for a `307` or `308`. It sends the cookies the responses set, so
+    /// the session continues. The request doesn't follow a redirect to another
+    /// scheme or host, and returns the redirect response instead.
     ///
     /// # Panics
     ///
@@ -346,8 +346,8 @@ impl TestRequest {
 
     /// Send the request, booting the application first if needed.
     ///
-    /// A response whose body fails part way, as a stream that errors does,
-    /// fails the test unless it asserts that with
+    /// A response whose body fails part way, as an erroring stream does, fails
+    /// the test unless the test asserts the failure with
     /// [`assert_body_failed`](TestResponse::assert_body_failed).
     ///
     /// # Panics
@@ -459,8 +459,8 @@ impl TestRequest {
         }
     }
 
-    /// The URL the request goes to: a path is at the `Host` it's sent to,
-    /// over the scheme of the application's URL, and a URL keeps its own.
+    /// The URL the request goes to. A path uses the request's `Host` and the
+    /// scheme of the application's URL. A full URL stays as given.
     fn url(&self, headers: &HeaderMap) -> String {
         let app_url = Url::parse(&self.application.config().app.url)
             .ok()
@@ -481,7 +481,7 @@ impl TestRequest {
         }
     }
 
-    /// The `Cookie` header: the request's own, if it set one, with its cookies.
+    /// The `Cookie` header, combining the request's own header, if any, with its cookies.
     fn cookie_header(&self) -> HeaderValue {
         let own = self.headers.get(header::COOKIE).and_then(|value| value.to_str().ok());
         let cookies = self.cookies.iter().map(|cookie| {
@@ -540,7 +540,7 @@ impl TestRequest {
     }
 }
 
-/// The body as the client receives it: what was sent, and why it failed part way, if it did.
+/// The body as the client receives it, with the error if it failed part way.
 async fn read_body(mut body: Body) -> (Bytes, Option<String>) {
     let mut bytes = Vec::new();
     let failed = loop {
@@ -563,7 +563,7 @@ async fn read_body(mut body: Body) -> (Bytes, Option<String>) {
 struct RequestCookie {
     name: String,
     value: String,
-    /// Whether the test gave the value as plain text, rather than a response as the browser received it.
+    /// Whether the test gave the value as plain text, rather than taking it from a response.
     plaintext: bool,
 }
 

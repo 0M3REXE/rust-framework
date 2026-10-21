@@ -168,7 +168,7 @@ fn display_value(value: &Value) -> String {
     }
 }
 
-// Parse only the expected scalar type using form conversions; failed decoding never supplies a recovery value...
+// Parse only the expected scalar type using form conversions, and never use a recovery value from failed decoding...
 fn condition_matches(actual: &Value, expected: &Value) -> bool {
     match expected {
         Value::Bool(expected) => crate::http::typed::deserialize::<bool>(actual, &[]).ok() == Some(*expected),

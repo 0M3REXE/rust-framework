@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::Context;
 
-/// A context's values: those its log lines carry, and hidden ones.
+/// A context's values, both those its log lines carry and hidden ones.
 #[derive(Debug, Clone, Default)]
 pub struct Values {
     pub(crate) logged: Map<String, Value>,
@@ -35,8 +35,8 @@ pub struct Values {
 /// }
 /// ```
 ///
-/// A value that can't be serialized as JSON is logged as an error, and not
-/// added, as with the session.
+/// If a value can't be serialized as JSON, `add` logs an error and doesn't
+/// add the value, as the session does.
 ///
 /// # Panics
 ///
@@ -57,8 +57,8 @@ pub fn add_hidden(key: &str, value: impl Serialize) {
     Context::expect("laravel::context::add_hidden()").add_value(key, value, true);
 }
 
-/// A value added to the current context, or `None` if there's none, or it
-/// isn't a `T`.
+/// A value added to the current context, or `None` if the key has no
+/// value or the value isn't a `T`.
 ///
 /// # Panics
 ///

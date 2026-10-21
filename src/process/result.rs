@@ -101,7 +101,7 @@ impl ProcessResult {
 
 /// A process exited with a non-zero code, from [`ProcessResult::ensure_successful`].
 ///
-/// Its message shows the command, exit code, and the end of its output.
+/// The error message shows the command, the exit code, and the end of the output.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ProcessFailed {
     result: Box<ProcessResult>,
@@ -155,12 +155,12 @@ impl ProcessTimedOut {
         &self.result
     }
 
-    /// The timeout it exceeded.
+    /// The timeout the process exceeded.
     pub fn timeout(&self) -> Duration {
         self.timeout
     }
 
-    /// Whether it was the idle timeout: too long without output.
+    /// Whether the process exceeded the idle timeout by going too long without output.
     pub fn is_idle(&self) -> bool {
         self.idle
     }

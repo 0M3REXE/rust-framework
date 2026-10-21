@@ -1,4 +1,4 @@
-//! What most applications and packages use, to import at once:
+//! The items most applications and packages use, to import at once:
 //!
 //! ```
 //! use laravel::prelude::*;
@@ -11,7 +11,8 @@
 //! ```
 //!
 //! It leaves out [`Result`](crate::Result) and [`Error`](crate::Error),
-//! which would shadow the standard library's: write them as `laravel::Result`.
+//! which would shadow the standard library's. Write them as `laravel::Result`
+//! and `laravel::Error`.
 //!
 //! Tests get the test clients' traits too, so requests and commands need no other import:
 //!
@@ -28,7 +29,7 @@
 
 pub use crate::OrAbort;
 pub use crate::config::{Config, Env};
-// The section type alone: deriving a section names `laravel::config::Section` where it's declared...
+// Export the section type alone, since deriving a section names `laravel::config::Section` where it's declared...
 pub use crate::config::section::Section;
 pub use crate::container::{Container, Inject, Registrar};
 pub use crate::foundation::{Application, LogLayers, Providers, Routing, ServiceProvider};

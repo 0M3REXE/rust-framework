@@ -72,8 +72,8 @@ impl UploadedFile {
     }
 
     /// The file's content type, as its bytes show it, such as `image/png`,
-    /// when they're a format that's recognized: images, audio, video,
-    /// archives, documents and the like, but not plain text.
+    /// when they're a recognized format, such as an image, audio, video,
+    /// archive or document. Plain text isn't recognized.
     #[must_use]
     pub fn content_type(&self) -> Option<&str> {
         self.detected.map(|detected| detected.mime_type())
@@ -322,8 +322,8 @@ fn multipart_error(error: &multer::Error) -> Error {
 const PEEKED: usize = 64 * 1024;
 
 /// A text field of a multipart body, such as `_method` or `_token`, if it
-/// comes before any file, without consuming the body: the body returned
-/// replays what was read in front of the rest. So middleware writes no files,
+/// comes before any file. It doesn't consume the body. The body returned
+/// replays what was read, followed by the rest. So middleware writes no files,
 /// and the route reads the upload once, under its own limit, even through an
 /// extractor that streams it.
 ///

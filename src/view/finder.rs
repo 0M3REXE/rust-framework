@@ -16,19 +16,19 @@ use crate::embed::Embedded;
 /// `users.index` is `resources/views/users/index.html`, or the file with
 /// another registered extension, tried in order. A name may also be a path
 /// with its extension, such as `users/index.html`. Views of a namespace,
-/// such as a package's, are named like `billing::invoice`, and an
+/// such as a package's, are named like `billing::invoice`. An
 /// application overrides them with its own files in
 /// `resources/views/vendor/billing`.
 pub struct ViewFinder {
     directory: PathBuf,
     namespaces: BTreeMap<String, ViewSource>,
     extensions: Vec<String>,
-    /// In debug mode, embedded views are read from the directory they were
-    /// embedded from while it exists, and nothing is cached.
+    /// In debug mode, the finder reads embedded views from the directory they
+    /// were embedded from while that directory exists, and caches nothing.
     debug: bool,
-    /// Found files by name, outside of debug mode: in production, views
-    /// only change with a deploy. Names are canonical, so it holds at most
-    /// one entry per file.
+    /// Found files by name, cached outside debug mode because production views
+    /// change only with a deploy. Names are canonical, so the cache holds at
+    /// most one entry per file.
     found: Option<RwLock<HashMap<String, Arc<ViewFile>>>>,
 }
 
@@ -37,7 +37,7 @@ pub struct ViewFinder {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum ViewSource {
-    /// A directory. A relative one is in the application's base path.
+    /// A directory. A relative directory resolves against the application's base path.
     Directory(PathBuf),
     /// Files embedded in the binary.
     Embedded(Embedded),
@@ -71,7 +71,7 @@ impl From<String> for ViewSource {
 #[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ViewFile {
-    /// The file, or where it was embedded from: for messages.
+    /// The file, or where it was embedded from, for messages.
     pub path: PathBuf,
     /// Its extension, without the dot.
     pub extension: String,
@@ -114,7 +114,7 @@ impl fmt::Debug for ViewFile {
     }
 }
 
-/// A place views are looked for in, in order.
+/// A place where the finder looks for views, in search order.
 enum Location<'a> {
     Directory(Cow<'a, Path>),
     Embedded(&'a Embedded),
@@ -129,7 +129,7 @@ pub enum ViewError {
     NotFound {
         /// The view's name.
         name: String,
-        /// The files looked for.
+        /// The files the finder looked for.
         tried: Vec<PathBuf>,
     },
     /// The name is empty, has an empty part, as in `users..index`, or could
@@ -195,13 +195,13 @@ impl ViewFinder {
             .map(|(namespace, source)| (namespace.as_str(), source))
     }
 
-    /// The extensions views are looked for with, in order.
+    /// The extensions the finder tries for views, in order.
     pub fn extensions(&self) -> impl Iterator<Item = &str> {
         self.extensions.iter().map(String::as_str)
     }
 
-    /// Find a view's file, with any registered extension. Outside of debug
-    /// mode, it's found once and shared, rather than copied, after that.
+    /// Find a view's file, with any registered extension. Outside debug mode,
+    /// the finder finds each file once and then shares it, rather than copying it.
     ///
     /// # Errors
     ///
@@ -223,8 +223,9 @@ impl ViewFinder {
         Ok(found)
     }
 
-    /// Find a view's file with one of the given extensions: for an engine
-    /// finding the templates a template refers to, which must be its own.
+    /// Find a view's file with one of the given extensions. An engine uses this
+    /// to find the templates a template refers to, which must have the engine's
+    /// own extensions.
     ///
     /// # Errors
     ///
@@ -295,8 +296,8 @@ impl ViewFinder {
         })
     }
 
-    /// Where a view is looked for, in order, and its name there: the views
-    /// directory, or a namespace's overrides and then its source.
+    /// The places to look for a view, in order, with the view's name in each.
+    /// The places are the views directory, or a namespace's overrides and then its source.
     fn locations<'a>(&'a self, name: &'a str) -> Result<(Vec<Location<'a>>, &'a str), ViewError> {
         let Some((namespace, view)) = name.split_once("::") else {
             return Ok((vec![Location::Directory(Cow::Borrowed(&self.directory))], name));
@@ -319,10 +320,10 @@ impl ViewFinder {
 
 /// A name's parts, split on the separator and joined as a relative path.
 ///
-/// Every part must be a plain file or directory name: none may be empty,
-/// start with a dot, or hold another separator. So a name can't leave its
-/// directory, and each file has exactly one name, which keeps the caches
-/// keyed by name from growing with spellings such as `users..index`.
+/// Every part must be a plain file or directory name. No part may be empty,
+/// start with a dot, or hold another separator. A name therefore can't leave
+/// its directory, and each file has exactly one name. Caches keyed by name
+/// then can't grow with spellings such as `users..index`.
 fn relative_path(name: &str, separator: char) -> Option<String> {
     let parts: Vec<&str> = name.split(separator).collect();
     let valid = parts

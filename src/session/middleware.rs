@@ -18,7 +18,7 @@ use crate::http::{Request, Response};
 use crate::str::try_random;
 
 /// The size of session data above which the cookie driver warns that its
-/// cookie is close to browsers' 4 KB limit: encrypting the data makes the
+/// cookie is close to browsers' 4 KB limit. Encrypting the data makes the
 /// cookie almost twice as long.
 const COOKIE_SIZE_WARNING: usize = 1800;
 
@@ -42,7 +42,7 @@ pub(super) enum Backend {
 /// The cookie driver's cookie: the session's ID and data, and when it expires.
 #[derive(Serialize, Deserialize)]
 struct CookiePayload {
-    /// Empty in a cookie without one, which starts a new ID.
+    /// Empty when the cookie has no ID, so the session starts with a new one.
     #[serde(default)]
     id: String,
     data: Map<String, Value>,
@@ -93,7 +93,7 @@ impl Middleware for StartSession {
             }
         }
 
-        // Version reloads haven't rendered a page; keep flash data for the following full-page visit...
+        // Version reloads haven't rendered a page, so keep flash data for the following full-page visit...
         if response.status() == http::StatusCode::CONFLICT && response.headers().contains_key("x-inertia-location") {
             session.reflash();
         }

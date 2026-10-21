@@ -167,7 +167,7 @@ impl Help {
 }
 
 /// The `.env` file's contents, or the example file's when there's no `.env`
-/// yet: a fresh checkout starts from the example's settings.
+/// yet, so a fresh checkout starts from the example's settings.
 ///
 /// Only missing files fall back. Other read failures must not discard the
 /// real file's secrets or the example's settings.

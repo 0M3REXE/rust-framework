@@ -40,9 +40,8 @@ pub fn apply(target: &mut HeaderMap, headers: &HeaderMap) {
     }
 }
 
-/// What a response type holds of the headers it's given: the headers, and
-/// the first that couldn't be sent, which fails the response, as data a
-/// view can't serialize does.
+/// The headers a response type was given, and the first header that couldn't
+/// be sent. That header fails the response, as data a view can't serialize does.
 #[derive(Debug, Clone, Default)]
 pub struct PendingHeaders {
     map: HeaderMap,
@@ -97,7 +96,7 @@ pub trait HeaderTarget {
     /// The headers to send.
     fn header_map(&mut self) -> &mut HeaderMap;
 
-    /// Fail the response: a header's value couldn't be sent.
+    /// Fail the response because a header's value couldn't be sent.
     fn fail(&mut self, failure: String);
 }
 
@@ -119,12 +118,13 @@ macro_rules! pending_headers {
 pub(crate) use pending_headers;
 
 /// Cookie and header methods for a response type that is a
-/// [`HeaderTarget`], so every one of Laravel Omega's has the same methods,
-/// which return the type itself and so chain with its own in any order.
+/// [`HeaderTarget`], so every Laravel Omega response type has the same
+/// methods. They return the type itself, so they chain with the type's own
+/// methods in any order.
 macro_rules! header_methods {
     () => {
         /// Send a cookie with this response. A `(name, value)` pair uses
-        /// the default attributes; [`Cookie`](crate::cookie::Cookie) sets its own.
+        /// the default attributes. A [`Cookie`](crate::cookie::Cookie) sets its own.
         /// Replaces a cookie with the same name, path and domain.
         ///
         /// ```
@@ -139,8 +139,8 @@ macro_rules! header_methods {
         }
 
         /// Remove a browser cookie by sending an expired cookie. A name
-        /// uses the default path and domain; pass a [`Cookie`](crate::cookie::Cookie)
-        /// to match a custom scope. Incoming request values stay unchanged.
+        /// uses the default path and domain. Pass a [`Cookie`](crate::cookie::Cookie)
+        /// to match a custom path or domain. Incoming request values stay unchanged.
         ///
         /// ```
         /// use laravel::Response;
@@ -208,7 +208,7 @@ macro_rules! header_methods {
 pub(crate) use header_methods;
 
 /// Cookie and header methods for responses that aren't Laravel Omega's,
-/// such as `Json`, strings and tuples: each makes the response a
+/// such as `Json`, strings and tuples. Each method turns the response into a
 /// [`Response`], which has the rest of the methods. Laravel Omega's own
 /// responses have these methods themselves, returning their own type.
 ///

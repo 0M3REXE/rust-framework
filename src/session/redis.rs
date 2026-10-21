@@ -9,10 +9,10 @@ use crate::container::Registrar;
 use crate::error::Result;
 use crate::redis::{Commands, Connection, RedisManager, milliseconds};
 
-/// Keeps each session's payload under the cache prefix and its ID, for its lifetime, which every write renews.
-/// Redis expires idle sessions, so there's no garbage to collect.
+/// Keeps each session's payload under the cache prefix and the session's ID. The key lasts for the session's
+/// lifetime, and every write renews it. Redis expires idle sessions, so there's no garbage to collect.
 ///
-/// The connection is looked up for each operation, so replaced definitions apply.
+/// The store looks up the connection for each operation, so replaced definitions apply.
 struct RedisStore {
     redis: Arc<RedisManager>,
     connection: Option<String>,

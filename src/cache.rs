@@ -1,6 +1,6 @@
 //! The cache: named stores of typed values, each kept by a driver.
 //!
-//! The helpers use the default store, from `CACHE_STORE`; [`store`] picks another by name:
+//! The helpers use the default store, which `CACHE_STORE` names. [`store`] picks another store by name:
 //!
 //! ```no_run
 //! # #[derive(serde::Serialize, serde::Deserialize)] struct User;
@@ -19,8 +19,9 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Stores are created on first use, and connect to their backend only when a value is read or
-//! written, so an unreachable database never stops the application from booting.
+//! The cache manager creates each store on first use. A store connects to its backend only when
+//! it first reads or writes a value, so an unreachable database never stops the application from
+//! booting.
 
 #[cfg(feature = "database")]
 mod database;
@@ -107,7 +108,7 @@ impl CacheManager {
         }
     }
 
-    /// A store by name. The first lookup creates it; later lookups share it.
+    /// A store by name. The first lookup creates the store, and later lookups share it.
     ///
     /// ```no_run
     /// # async fn example(cache: laravel::container::Inject<laravel::cache::CacheManager>) -> laravel::Result<()> {
@@ -214,7 +215,7 @@ impl CacheManager {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name, slot);
 
-        // The replaced store is dropped outside the lock...
+        // Drop the replaced store outside the lock...
         drop(replaced);
     }
 

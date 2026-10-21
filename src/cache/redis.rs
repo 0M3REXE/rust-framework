@@ -13,7 +13,7 @@ use crate::redis::{Commands, Connection, RedisManager, milliseconds};
 
 /// Keeps values on one Redis connection and locks on another, each a string key that Redis expires.
 ///
-/// Connections are looked up for each operation, so replaced definitions apply.
+/// The store looks up its connections for each operation, so replaced definitions apply.
 pub(super) struct RedisStore {
     redis: Arc<RedisManager>,
     connection: String,
@@ -130,7 +130,7 @@ impl Store for RedisStore {
     }
 
     async fn put_many(&self, values: Vec<(String, String)>, ttl: Duration) -> Result<()> {
-        // Sent concurrently, so the shared connection pipelines them, and a cluster routes each by its own key...
+        // Send the writes concurrently, so the shared connection pipelines them and a cluster routes each by its key...
         let connection = self.connection()?;
         let ttl = milliseconds(ttl);
         try_join_all(values.into_iter().map(|(key, value)| {

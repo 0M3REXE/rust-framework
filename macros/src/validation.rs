@@ -755,7 +755,7 @@ impl ParsedRules {
     }
 }
 
-// Mirrors the framework's runtime format check, so `Rule::date_format` and the derive accept the same formats...
+// Mirror the framework's runtime format check, so `Rule::date_format` and the derive accept the same formats...
 fn check_date_format(format: &LitStr) -> syn::Result<()> {
     let value = format.value();
     let check = || -> Result<(), jiff::Error> {

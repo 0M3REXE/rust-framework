@@ -91,8 +91,8 @@ where
 }
 
 /// An owned writer transaction, or a borrowed savepoint. Unfinished transactions roll back on drop.
-/// Use `query` for routing bookkeeping; native access through `&mut *transaction` bypasses it.
-/// Use transaction/savepoint methods for lifecycle control, not raw SQL transaction-control statements.
+/// Use `query` for routing bookkeeping. Native access through `&mut *transaction` bypasses it.
+/// Use the transaction and savepoint methods for lifecycle control, not raw SQL transaction-control statements.
 ///
 /// ```no_run
 /// # #[cfg(feature = "database-sqlite")]
@@ -160,13 +160,13 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         )
     }
 
-    /// Current physical nesting level: one for a root, two or more for savepoints.
+    /// Current physical nesting level. A root is level one, and savepoints are level two or more.
     pub fn level(&self) -> usize {
         DB::TransactionManager::get_transaction_depth(&self.inner)
     }
 
     /// Create a nested savepoint on this writer. Its commit releases the savepoint, not the outer transaction.
-    /// Canceling its creation invalidates the parent transaction; discard it instead of continuing.
+    /// Canceling the savepoint's creation invalidates the parent transaction. Discard the parent instead of continuing.
     ///
     /// # Errors
     /// Fails when the database cannot establish the savepoint.
@@ -213,7 +213,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     }
 
     /// Register an owned async callback directly on this transaction, including outside its scope.
-    /// Callbacks wait for the outermost commit and are discarded on rollback.
+    /// Callbacks wait for the outermost commit. A rollback discards them.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -235,7 +235,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     }
 
     /// Register async work for awaited rollback, including rollback of an ancestor after savepoint release.
-    /// Successful root commit and drop/cancellation discard the callback.
+    /// A successful root commit, a drop, or a cancellation discards the callback.
     ///
     /// # Errors
     /// Rejects registration through an aborted transaction context.
@@ -251,7 +251,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     ///
     /// # Errors
     /// Fails when the database cannot commit or release the savepoint. An `AfterCommitError`
-    /// means the commit succeeded but deferred work failed; do not retry the transaction.
+    /// means the commit succeeded but deferred work failed. Do not retry the transaction.
     pub async fn commit(mut self) -> Result<()> {
         if let Err(error) = self.inner.ensure_valid() {
             if !self.inner.invalidated.is_set() {
@@ -282,9 +282,9 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         self.callbacks.commit().await
     }
 
-    /// Roll back the transaction or savepoint. This does not clear the scope's modification state.
-    /// If a prior interrupted command or lost connection made the outcome uncertain, discard the
-    /// transaction without running rollback callbacks. This does not confirm server-side rollback.
+    /// Roll back the transaction or savepoint. Rolling back does not clear the scope's modification state.
+    /// If a prior interrupted command or lost connection made the outcome uncertain, the method discards
+    /// the transaction without running rollback callbacks. That discard does not confirm server-side rollback.
     ///
     /// # Errors
     /// Fails when the database cannot roll back.

@@ -1,5 +1,5 @@
-//! Mistakes in the code panic at the caller's line, not Laravel Omega's: every
-//! panicking helper is `#[track_caller]`, and panics outside closures, which
+//! Mistakes in the code panic at the caller's line, not Laravel Omega's. Every
+//! panicking helper is `#[track_caller]` and panics outside closures, which
 //! `#[track_caller]` doesn't reach.
 //!
 //! The panic hook is global, so this file is its own test binary, with one

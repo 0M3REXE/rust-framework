@@ -252,10 +252,10 @@ pub struct AfterRollbackError {
 
 /// Register work for an awaited rollback of the active callback context or one of its savepoint ancestors.
 ///
-/// The active context is chosen as for [`after_commit`]. With no pending transaction this is a no-op.
-/// Successful savepoints retain their registrations until root completion. Callbacks run deepest-first,
-/// FIFO within each frame, outside transaction context.
-/// Drop/cancellation and uncertain commit outcomes discard callbacks rather than claiming rollback succeeded.
+/// The function chooses the active context the same way as [`after_commit`]. With no pending transaction,
+/// it does nothing. Successful savepoints keep their registrations until the root completes. Callbacks run
+/// deepest frame first, in registration order within each frame, and outside transaction context.
+/// A drop, a cancellation, or an uncertain commit outcome discards the callbacks, because rollback is unconfirmed.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {
@@ -288,10 +288,10 @@ where
 /// Register async work with the active transaction context, or execute immediately when none exists.
 ///
 /// The active context is the innermost transaction whose closure or `scope` this task is running, whatever
-/// its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction; a
-/// transaction begun on another connection inside its closure runs them at its own commit.
+/// its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction. A
+/// transaction begun on another connection inside that closure runs its callbacks at its own commit.
 /// Rollback and failed attempts discard their callbacks.
-/// Callback errors stop the drain after a confirmed commit; cancellation may skip remaining callbacks.
+/// After a confirmed commit, a callback error stops the remaining callbacks. Cancellation may also skip them.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {

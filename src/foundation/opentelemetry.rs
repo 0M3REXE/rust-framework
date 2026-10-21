@@ -16,9 +16,9 @@ use tracing_subscriber::filter::{FilterExt, filter_fn};
 use super::logging::{BoxedLayer, LoggingError};
 use crate::config::Config;
 
-/// The provider for the exporter the `OTEL_*` variables configure, if they
-/// export traces. The SDK reads the variables the framework doesn't decide
-/// on itself, such as the headers and sampler, from the process's environment.
+/// The provider for the exporter that the `OTEL_*` variables configure, if they
+/// set an endpoint. The SDK reads the variables that the framework doesn't handle
+/// itself, such as the headers and sampler, from the process's environment.
 pub(super) fn exporter(config: &Config) -> Result<Option<SdkTracerProvider>, LoggingError> {
     let Some(endpoint) = &config.opentelemetry.endpoint else {
         return Ok(None);
@@ -43,9 +43,9 @@ pub(super) fn exporter(config: &Config) -> Result<Option<SdkTracerProvider>, Log
     ))
 }
 
-/// The layer that turns spans into OpenTelemetry spans: every span up to
-/// `debug`, including the framework's query, cache and Redis spans, and the
-/// events the log level lets through, as the events of their spans.
+/// The layer that turns spans into OpenTelemetry spans. It exports every span up to
+/// `debug`, including the framework's query, cache and Redis spans. It also exports
+/// the events that the log level lets through, as events of their spans.
 pub(super) fn layer(provider: &SdkTracerProvider, config: &Config) -> BoxedLayer {
     let spans = filter_fn(|metadata| metadata.is_span() && *metadata.level() <= Level::DEBUG);
     let events = config
@@ -53,7 +53,7 @@ pub(super) fn layer(provider: &SdkTracerProvider, config: &Config) -> BoxedLayer
         .level
         .filter()
         .and(filter_fn(|metadata| metadata.is_event()));
-    // The SDK logs its own failures with `tracing`; exporting those would loop...
+    // The SDK logs its own failures with `tracing`, so exporting those would loop...
     let not_the_sdk = filter_fn(|metadata| !metadata.target().starts_with("opentelemetry"));
 
     tracing_opentelemetry::layer()
@@ -71,7 +71,7 @@ pub(super) fn shut_down(provider: &SdkTracerProvider) {
     }
 }
 
-/// Rename a span that has started, as a request is once routing names its route.
+/// Rename a span that has started, as a request's span is renamed once routing finds its route.
 pub(crate) fn rename(span: &Span, name: String) {
     span.context().span().update_name(name);
 }
@@ -106,7 +106,7 @@ struct OutgoingHeaders<'a>(&'a mut HeaderMap);
 
 impl Injector for OutgoingHeaders<'_> {
     fn set(&mut self, key: &str, value: String) {
-        // A trace without vendor state has an empty `tracestate`, which is better left out...
+        // A trace without vendor state has an empty `tracestate`, so leave the header out...
         if value.is_empty() {
             return;
         }

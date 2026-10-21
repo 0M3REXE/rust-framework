@@ -20,7 +20,7 @@ pub(crate) mod upload;
 pub use axum::Json;
 pub use axum::response::IntoResponse;
 /// The `http` crate's response, which [`IntoResponse`] returns, as Axum and
-/// tower use it. Laravel Omega's own is [`Response`].
+/// tower use it. Laravel Omega's own response type is [`Response`].
 pub use axum::response::Response as HttpResponse;
 pub use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 

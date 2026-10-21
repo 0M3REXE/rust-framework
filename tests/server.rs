@@ -43,7 +43,7 @@ async fn health_checks_answer_head_requests() {
 
 #[tokio::test]
 async fn health_checks_are_answered_for_any_host() {
-    // Load balancers probe by IP address, which `TrustHosts` would reject.
+    // Load balancers probe by IP address, which `TrustHosts` would reject...
     app(|_| {}).get("/up").header("host", "10.0.0.5:8000").await.assert_ok();
 }
 
@@ -53,7 +53,7 @@ async fn an_app_that_cant_boot_is_down() {
         providers.add(Broken);
     });
 
-    // Straight to the router: the test client boots first, and panics if it can't.
+    // Send the request straight to the router, because the test client boots first and panics if it can't...
     let request = http::Request::get("/up")
         .header("host", "example.com")
         .body(laravel::axum::body::Body::empty())
