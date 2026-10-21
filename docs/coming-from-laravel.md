@@ -22,6 +22,7 @@
     - [Database connections](#differs-database)
     - [Cache](#differs-cache)
     - [Redis](#differs-redis)
+    - [File storage](#differs-storage)
     - [HTTP client](#differs-http-client)
     - [Routing and URLs](#differs-routing)
     - [Requests and input](#differs-requests)
@@ -589,6 +590,25 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | `CACHE_STORE` can name the `array` or `file` store | Neither store exists, so naming one stops the application from starting |
 | A `failover` store whose stores aren't defined fails on first use | Unknown stores, and failover stores that lead back to themselves, stop the application from starting |
 | Tags, `funnel`, `withoutOverlapping`, and file, Memcached, and DynamoDB stores | Not yet implemented |
+
+<a name="differs-storage"></a>
+### File storage
+
+[File storage](filesystem.md) supports local and S3-compatible disks. Read-through disks follow Laravel Classic's rules for choosing a disk, copying fallback reads to the primary, and deleting files from both disks.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| Flysystem adapters, including FTP and SFTP | Local and S3-compatible disks only. S3 requires the `s3` Cargo feature |
+| `Storage` facade | `laravel::storage`, named `Disk` handles, and an injectable `StorageManager` |
+| Writes may return `false`, depending on `throw` | Operations return `Result`. Storage failures return errors |
+| Object visibility and ACL methods | No visibility API. Bucket policy controls S3 access. Local disks serve files publicly or through signed URLs |
+| `storage:link` publishes local files | Configurable URL paths serve files without symlinks. Signed URLs permit either a download or an upload, never both |
+| `get` reads the whole object | `get` reads at most 8 MiB by default. `get_with_limit` accepts a different limit, and `read_stream` avoids loading the whole file into memory |
+| `files` returns a collected list | Listings return streams that can fail while being read. S3 results arrive one page at a time |
+| Paths are normalized by Flysystem | Disk keys reject absolute paths, parent traversal, backslashes, and the reserved `.omega-storage-` prefix |
+| `Storage::fake` replaces a resolved disk | Fakes must be installed before disk handles are resolved. Each application has separate temporary disks |
+
+Moving a file between buckets copies it first, then deletes the original. If deletion fails, both copies can remain.
 
 <a name="differs-redis"></a>
 ### Redis
