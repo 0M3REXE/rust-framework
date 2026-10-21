@@ -1,4 +1,4 @@
-//! Reference payloads using the key `[7; 32]` (or its first 16 bytes for AES-128).
+//! Reference payloads using the key `[7; 32]`, or its first 16 bytes for AES-128.
 
 use rstest::rstest;
 
@@ -126,7 +126,7 @@ fn round_trips_serializable_values() {
 #[tokio::test]
 async fn application_encryption_accepts_owned_and_borrowed_values() {
     let app = crate::Application::configure()
-        .with_env(crate::config::Env::default())
+        .replace_env(crate::config::Env::default())
         .with_config(|config, _| config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc)))
         .create();
 

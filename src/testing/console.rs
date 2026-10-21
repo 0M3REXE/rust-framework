@@ -7,8 +7,8 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt
 
 /// Invoke registered commands in-process, without installing logging, handling
 /// process signals or exporting `.env` into the process environment.
-/// Framework commands use the same runner; the built-in `serve` requires the
-/// application's binary, although its help can be tested here. Other commands
+/// Framework commands use the same runner. The built-in `serve` requires the
+/// application's binary, but you can test its help here. Other commands
 /// perform their normal work, including filesystem writes.
 ///
 /// ```
@@ -25,7 +25,7 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt
 ///     }
 /// }
 /// let app = laravel::Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .with_commands(|commands, _| { commands.add::<Greet>(); })
 ///     .create();
 /// laravel::testing::__run(async {
@@ -35,7 +35,7 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt
 /// });
 /// ```
 pub trait MakesConsoleRequests {
-    /// Run a command line. Quotes and escapes are parsed without shell execution,
+    /// Run a command line. The method parses quotes and escapes without shell execution,
     /// environment expansion or command substitution.
     fn command(&self, command: &str) -> TestCommand;
 
@@ -86,7 +86,7 @@ impl TestCommand {
     }
 
     /// Expect a text question and supply its answer, in invocation order.
-    /// Expectations are checked automatically after the command completes.
+    /// The test checks every expectation after the command completes.
     #[must_use = "use the returned builder"]
     pub fn expects_question(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
@@ -98,7 +98,7 @@ impl TestCommand {
     }
 
     /// Expect a confirmation and supply its answer, in invocation order.
-    /// Expectations are checked automatically after the command completes.
+    /// The test checks every expectation after the command completes.
     #[must_use = "use the returned builder"]
     pub fn expects_confirmation(mut self, question: impl Into<String>, answer: bool) -> Self {
         self.prompts.push(ExpectedPrompt {
@@ -110,9 +110,9 @@ impl TestCommand {
     }
 
     /// Expect a choice and supply one of its typed values, in invocation order.
-    /// Expectations are checked automatically after the command completes.
+    /// The test checks every expectation after the command completes.
     /// String literals work with owned and borrowed string menus. Other values
-    /// must have the menu's exact type; wrong types fail with a named diagnostic.
+    /// must have the menu's exact type. A wrong type fails with a named diagnostic.
     ///
     /// ```no_run
     /// # async fn example(app: laravel::Application) {
@@ -136,8 +136,8 @@ impl TestCommand {
     /// Expect a multiselect and supply its values in invocation order.
     /// Every answer must appear in the command's options, without duplicates.
     /// Use the menu's stored value type, including for an empty iterator. String
-    /// literals also work with owned string menus; dynamically borrowed text
-    /// must be converted to an owned `String`.
+    /// literals also work with owned string menus. Convert dynamically borrowed
+    /// text to an owned `String`.
     ///
     /// ```no_run
     /// # async fn example(app: laravel::Application) {
@@ -160,7 +160,7 @@ impl TestCommand {
     }
 
     /// Expect masked password input and supply its answer in invocation order.
-    /// The answer is redacted from expectation diagnostics and debug output.
+    /// Expectation diagnostics and debug output redact the answer.
     ///
     /// ```no_run
     /// # async fn example(app: laravel::Application) {
@@ -180,8 +180,8 @@ impl TestCommand {
 
     /// Deliver a simulated signal once a matching trap is registered and the handler yields.
     ///
-    /// Signals are delivered in the supplied order, to this invocation only.
-    /// No OS handlers are installed and no real process signals are sent.
+    /// The test delivers signals in the supplied order, to this invocation only.
+    /// It installs no OS handlers and sends no real process signals.
     /// Unused signals fail the test after the command ends.
     ///
     /// ```no_run
@@ -260,7 +260,7 @@ impl TestCommandResult {
     }
 
     /// Questions requested by the command, in invocation order.
-    /// Includes prompts answered by defaults or rejected as noninteractive.
+    /// The list includes prompts answered by defaults or rejected as noninteractive.
     #[must_use]
     pub fn questions(&self) -> &[String] {
         &self.questions

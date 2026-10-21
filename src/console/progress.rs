@@ -44,7 +44,7 @@ impl std::fmt::Debug for Progress<'_> {
 
 impl Console {
     /// Wait for Ctrl+C or, on Unix, SIGTERM, using the server's signal handling.
-    /// Captured tests never install signal handlers and this future stays pending.
+    /// Captured tests never install signal handlers, so in tests this future stays pending.
     /// Create the future before borrowing the console for progress. Use it around
     /// asynchronous work, after prompts have completed.
     /// For graceful shutdown callbacks, use [`Command::trap`](super::Command::trap).
@@ -115,7 +115,7 @@ impl Console {
     /// ```
     ///
     /// # Errors
-    /// Returns the operation's error, or an I/O error writing start/success output.
+    /// Returns the operation's error, or an I/O error writing start or success output.
     pub async fn spin<T, F, Fut>(&mut self, message: impl Into<String>, work: F) -> crate::Result<T>
     where
         F: FnOnce() -> Fut + Send,
@@ -142,14 +142,14 @@ impl Console {
     ///
     /// The iterator must have a known exact length. Returns callback results in
     /// input order. Callbacks receive an owned [`ProgressUpdate`] for changing the
-    /// label and hint, and run in the command's application context. Errors stop
-    /// iteration and finish the bar with a failure or cancellation message;
-    /// panics and dropped futures cancel the bar through its scoped handle.
+    /// label and hint, and run in the command's application context. An error stops
+    /// iteration and finishes the bar with a failure or cancellation message. A
+    /// panic or a dropped future cancels the bar through its scoped handle.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
     /// let results = console.progress_each("Updating users", ["Taylor", "Jess"], |name, mut progress| async move {
-    ///     progress.with_message(format!("Updating {name}")).with_hint("Saving profile...");
+    ///     progress.message(format!("Updating {name}")).hint("Saving profile...");
     ///     tokio::task::yield_now().await;
     ///     Ok(name.to_uppercase())
     /// }).await?;
@@ -158,7 +158,7 @@ impl Console {
     /// ```
     ///
     /// # Errors
-    /// Returns the first callback error, or an I/O error writing start/success output.
+    /// Returns the first callback error, or an I/O error writing start or success output.
     pub async fn progress_each<I, F, Fut, T>(
         &mut self,
         message: impl Into<String>,
@@ -185,7 +185,7 @@ impl Console {
                     results.push(result);
                 }
                 Err(error) => {
-                    let message = progress.updates.message();
+                    let message = progress.updates.current_message();
                     progress.finish_with_error(&message, &error);
 
                     return Err(error);
@@ -238,20 +238,20 @@ impl<'a> Progress<'a> {
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) -> std::io::Result<()> {
     /// let mut progress = console.progress(3, "Importing...")?;
-    /// progress.with_message("Importing users").with_hint("Saving profiles...");
+    /// progress.message("Importing users").hint("Saving profiles...");
     /// progress.finish("Imported.")?;
     /// # Ok(()) }
     /// ```
-    pub fn with_message(&mut self, message: impl Into<String>) -> &mut Self {
-        self.updates.with_message(message);
+    pub fn message(&mut self, message: impl Into<String>) -> &mut Self {
+        self.updates.message(message);
 
         self
     }
 
     /// Display a subdued hint below the bar or spinner. An empty string clears it.
-    /// See [`Progress::with_message`] for a chaining example.
-    pub fn with_hint(&mut self, hint: impl Into<String>) -> &mut Self {
-        self.updates.with_hint(hint);
+    /// See [`Progress::message`] for a chaining example.
+    pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
+        self.updates.hint(hint);
 
         self
     }
@@ -325,7 +325,7 @@ impl<'a> Progress<'a> {
 impl Drop for Progress<'_> {
     fn drop(&mut self) {
         if !self.finished {
-            let message = format!("Cancelled: {}", self.updates.message());
+            let message = format!("Cancelled: {}", self.updates.current_message());
             let _ = self.end(&message, End::Cancelled);
         }
     }
@@ -365,7 +365,7 @@ trait GroupOutput: Send + Sync {
 /// when `finish` is called. Cliclack presents the final outcome for the whole group.
 /// Interactive groups end with a styled closing message and a blank separator.
 /// Dropping an unfinished group cancels it. Plain output writes headings and
-/// child start/finish messages to stderr, without animation or per-tick output.
+/// child start and finish messages to stderr, without animation or per-tick output.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {

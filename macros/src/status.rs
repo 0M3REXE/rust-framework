@@ -2,8 +2,8 @@ use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Attribute, Data, DeriveInput, Expr, Fields, Lit};
 
-/// Expand `#[derive(Status)]`: a function giving each value of the error type its `#[status(..)]`,
-/// registered for the exception handler.
+/// Expand `#[derive(Status)]` into a function, registered for the exception handler, that gives
+/// each value of the error type its `#[status(..)]`.
 pub(crate) fn expand(error: DeriveInput) -> syn::Result<TokenStream> {
     if !error.generics.params.is_empty() || error.generics.where_clause.is_some() {
         return Err(syn::Error::new_spanned(
@@ -100,7 +100,7 @@ fn status(attributes: &[Attribute]) -> syn::Result<Option<TokenStream>> {
                     quote! {
                         match ::laravel::http::StatusCode::from_u16(#code) {
                             ::std::result::Result::Ok(status) => status,
-                            ::std::result::Result::Err(_) => unreachable!(),
+                            ::std::result::Result::Err(_) => ::core::unreachable!(),
                         }
                     }
                 }

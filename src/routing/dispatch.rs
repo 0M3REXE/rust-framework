@@ -57,7 +57,7 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
                         .flatten()
                 });
             if let Some((_, order)) = matched_method {
-                // Axum selects the path within each host; registration order resolves overlaps between hosts...
+                // Axum selects the path within each host, and registration order resolves overlaps between hosts...
                 let priority = (routes.domain.is_none(), *order);
                 if selected.as_ref().is_none_or(|(current, _, _)| priority < *current) {
                     selected = Some((priority, routes, params));
@@ -100,8 +100,8 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
     selected.router.clone().oneshot(request).await
 }
 
-/// A `405` with an `Allow` header listing the methods the path takes, or a
-/// `200` with it for an `OPTIONS` request.
+/// A `405` with an `Allow` header listing the methods the path accepts, or a
+/// `200` with that header for an `OPTIONS` request.
 fn method_not_allowed(method: &Method, mut allowed: Vec<Method>) -> Response {
     allowed.sort_by(|left, right| left.as_str().cmp(right.as_str()));
     allowed.dedup();

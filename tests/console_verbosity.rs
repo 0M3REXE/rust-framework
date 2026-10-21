@@ -42,8 +42,9 @@ impl Inspect {
             assert!(matches!(answer.as_str(), "Taylor" | "Default"));
         }
         console.line("result");
+        console.markup("<fg=sky-400>markup result</>");
         console.new_line();
-        console.info("info");
+        console.info("info\ncontinued");
         console.table(["Column"], [["Cell"]]);
         console.warn("warning");
         console.error("visible error");
@@ -75,7 +76,7 @@ impl Inspect {
             .progress_each("each", [1, 2, 3], |item, mut progress| {
                 let work = work.clone();
                 async move {
-                    progress.with_message("item").with_hint("hint");
+                    progress.message("item").hint("hint");
                     work.0.fetch_add(1, Ordering::Relaxed);
                     Ok(item * 2)
                 }
@@ -91,7 +92,7 @@ impl Inspect {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_services(|services| {
             services.instance(Work::default());
         })
@@ -119,11 +120,13 @@ async fn global_flags_select_thresholds_without_command_fields() {
             let application = app();
             let result = application.command(&command).await;
             result.assert_successful();
-            assert!(result.output().starts_with("result\n\n"), "{command}");
+            assert!(result.output().starts_with("result\nmarkup result\n\n"), "{command}");
             assert!(!result.output().contains("info"), "{command}");
             assert!(result.output().contains("Cell"));
+            assert!(result.output().contains('┌'));
+            assert!(result.output().contains('│'));
             let stderr = result.error_output();
-            assert!(stderr.starts_with("info\nwarning\nvisible error\nsuccess\nstep\nNote\nDetails\n"));
+            assert!(stderr.starts_with("info\ncontinued\nwarning\nvisible error\nsuccess\nstep\nNote\nDetails\n"));
             assert!(!stderr.contains('\x1b'), "{command}");
             let lines: Vec<_> = stderr.lines().collect();
             assert_eq!(lines.contains(&"verbose detail"), details >= 1, "{command}");
@@ -275,7 +278,7 @@ async fn nested_clap_subcommands_inherit_flags_and_add_verbose_counts() {
         }
     }
     let application = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Nested>();
         })
@@ -283,6 +286,13 @@ async fn nested_clap_subcommands_inherit_flags_and_add_verbose_counts() {
     for command in ["-v nested check -v", "nested -v check --verbose", "nested check -vv"] {
         application.command(command).await.assert_successful();
     }
+    let help = application.command("nested check --help").await;
+    help.assert_successful();
+    assert!(help.output().contains("Usage: app nested check"));
+    assert!(!help.output().contains("Commands:"));
+    let short = application.command("nested check -h").await;
+    short.assert_successful();
+    assert_eq!(help.output(), short.output());
     application.command("nested -q check -v").await.assert_exit_code(2);
 }
 
@@ -350,7 +360,7 @@ fn command_definitions_cannot_shadow_global_options() {
         },
     ] {
         let error = Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_commands(move |commands, _| register(commands))
             .try_create()
             .unwrap_err();

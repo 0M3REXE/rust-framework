@@ -10,8 +10,8 @@ use tokio::sync::OnceCell;
 
 use super::Context;
 
-/// Compute a value once per [context](Context):
-/// later calls from the same place get a clone of the first call's result.
+/// Compute a value once per [context](Context).
+/// Later calls from the same place get a clone of the first call's result.
 /// A request is one context, and so is each
 /// [`Application::scope`](crate::Application::scope).
 ///
@@ -29,12 +29,13 @@ use super::Context;
 /// concurrently, share one computation. Return an `Arc` to avoid cloning
 /// large values.
 ///
-/// The closure can't capture variables, because they wouldn't be part of
-/// what identifies the result: it reads the context through
-/// helpers like [`resolve`](crate::resolve), and anything else goes in
-/// the key of [`once_for`]. A closure that captures fails to build.
+/// The closure can't capture variables, because captured variables
+/// wouldn't be part of what identifies the result. The closure reads the
+/// context through helpers like [`resolve`](crate::resolve). Pass anything
+/// else as the key of [`once_for`]. A closure that captures variables fails
+/// to build.
 ///
-/// A value can't depend on itself: computing it again from inside its own
+/// A value can't depend on itself. Computing it again from inside its own
 /// closure waits forever.
 ///
 /// # Panics
@@ -58,7 +59,7 @@ where
     }
 }
 
-/// Compute a value once per [context](Context) and key: later calls from the same
+/// Compute a value once per [context](Context) and key. Later calls from the same
 /// place with an equal key get a clone of the first call's result.
 ///
 /// ```no_run
@@ -70,8 +71,8 @@ where
 /// }
 /// ```
 ///
-/// The key is everything the value depends on, besides the context, so
-/// like [`once`]'s, the closure can't capture variables:
+/// The key is everything the value depends on besides the context. As
+/// with [`once`], the closure can't capture variables:
 ///
 /// ```compile_fail
 /// # #[derive(Clone)] pub struct User;
@@ -104,8 +105,8 @@ where
     }
 }
 
-/// Fails the build when a closure captures variables: the closure types
-/// that capture nothing are the ones without a size.
+/// Fails the build when a closure captures variables. Only the closure
+/// types that capture nothing have a size of zero.
 const fn assert_captures_nothing<F>() {
     assert!(
         size_of::<F>() == 0,
@@ -114,9 +115,9 @@ const fn assert_captures_nothing<F>() {
     );
 }
 
-/// A result is identified by its closure's type, which is unique to the
-/// place it's written (and to the generic parameters around it), and by
-/// its key.
+/// The closure's type and the key identify a result. The closure's type
+/// is unique to the place the closure is written and to the generic
+/// parameters around it.
 async fn memoize<Fut, T>(context: &Context, site: TypeId, key: u128, compute: impl FnOnce() -> Fut) -> T
 where
     Fut: Future<Output = T>,
@@ -144,9 +145,10 @@ impl Memos {
     }
 }
 
-/// Keys are identified by a 128-bit hash, as in topcoat's `#[memoize]`,
-/// rather than stored, so they needn't be `'static`, `Eq` or `Clone`. The
-/// seeds are random, so request input can't be crafted to collide.
+/// A 128-bit hash identifies each key, as in topcoat's `#[memoize]`. The
+/// memos store the hash rather than the key, so keys needn't be `'static`,
+/// `Eq` or `Clone`. The seeds are random, so request input can't be
+/// crafted to collide.
 fn hash(key: &impl Hash) -> u128 {
     static SEEDS: LazyLock<(RandomState, RandomState)> = LazyLock::new(|| (RandomState::new(), RandomState::new()));
 
@@ -160,7 +162,7 @@ mod tests {
     use super::*;
     use crate::context::Shared;
 
-    /// A context without a request: memoizing doesn't need one.
+    /// A context without a request, since memoizing doesn't need one.
     fn context() -> Context {
         Context::new(Shared::empty(), None)
     }

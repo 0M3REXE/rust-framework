@@ -89,7 +89,7 @@ async fn the_current_team_is_found(_app: Application) -> laravel::Result<()> {
 
 Name the argument `_app` when you need only the context. Application tests can be synchronous too. Each test gets its own services, clock, and memoized values.
 
-By default, application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It uses your application's routes and services, sets `APP_ENV=testing` with debug mode on, generates a fresh encryption key, and keeps sessions and the cache in memory. It ignores `.env` and your shell's environment, so tests behave the same everywhere, and it uses your application's directory as its base path. Your tests can still write files or call external services, so configure those as your application needs.
+By default, application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It uses your application's routes and services with `for_testing`, which sets `APP_ENV=testing` with debug mode on, generates a fresh encryption key, keeps sessions and the cache in memory, and hashes passwords with 4 bcrypt rounds. It ignores `.env` and your shell's environment, so tests behave the same everywhere, and it uses your application's directory as its base path. Your tests can still write files or call external services, so configure those as your application needs.
 
 Place application tests in `tests/`, as the skeleton does. Tests inside your library can use `#[laravel::test(app = crate::testing::create)]`, and packages can supply their own factory, as described in [Configuring your tests](#configuring-your-tests).
 
@@ -337,9 +337,10 @@ let html = response.text();
 | `assert_header_missing(name)` | That a header is missing. |
 | `assert_cookie(name, value)` | The value the application gave a cookie, decrypted. |
 | `assert_cookie_expired(name)` | That the response removes a cookie. |
-| `assert_see(text)` | That the body contains the text. |
-| `assert_dont_see(text)` | That the body doesn't contain the text. |
-| `assert_see_in_order(&[..])` | That the body contains the texts in order. |
+| `assert_see(text)` | That the body contains the text, escaped as a view prints a value or as written in a template, so `"O'Reilly"` matches `O&#039;Reilly` and `O'Reilly`. |
+| `assert_dont_see(text)` | That the body contains the text in neither form. |
+| `assert_see_in_order(&[..])` | That the body contains the texts in order, each in either form. |
+| `assert_see_html(markup)`, `assert_dont_see_html(markup)`, `assert_see_html_in_order(&[..])` | The same, for markup matched exactly as written, such as `<h1>Posts</h1>` or `&lt;script&gt;`. |
 | `assert_json(json)` | That the JSON body contains the given JSON, with lists matched item by item from the first. |
 | `assert_exact_json(json)` | That the JSON body is exactly the given JSON, with lists in order. |
 | `assert_similar_json(json)` | That the JSON body is the given JSON, with lists in any order. |
@@ -554,13 +555,36 @@ async fn the_app_uses_its_configuration(_app: Application) {
 }
 ```
 
-The factory is a synchronous function that returns an `Application`, and Laravel Omega boots it for you. To test a package without the skeleton, build the application with `Application::configure()`, give it a fixed `Env` with `with_env`, set an encryption key, and use the `memory` session driver. See [Testing packages](packages.md#testing-packages) for an example.
+The factory is a synchronous function that returns an `Application`, and Laravel Omega boots it for you. To test a package without the skeleton, start from `Application::configure().for_testing(env!("CARGO_MANIFEST_DIR"))`. See [Testing packages](packages.md#testing-packages) for an example.
+
+To set environment variables for your tests, or replace the ones `for_testing` sets, pass one to `with_env`, or several to `with_envs`, in `src/testing.rs`:
+
+```rust
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_envs([("BILLING_CURRENCY", "eur"), ("SESSION_LIFETIME", "5")])
+}
+```
+
+The variables replace any with the same name, whichever method runs first. To replace the whole environment instead, pass an `Env` to `replace_env`. `for_testing` sets these variables:
+
+| Variable | Value |
+| --- | --- |
+| `APP_ENV` | `testing` |
+| `APP_DEBUG` | `true` |
+| `APP_KEY` | A new key for each application |
+| `APP_BASE_PATH` | The path you pass, usually `env!("CARGO_MANIFEST_DIR")` |
+| `SESSION_DRIVER` | `memory` |
+| `CACHE_STORE` | `memory` |
+| `BCRYPT_ROUNDS` | `4` |
+| `QUEUE_CONNECTION` | `sync` |
 
 To test that your application *refuses* to start, such as with an invalid route or environment variable, use `try_create`. It returns the reason as a `StartupError`:
 
 ```rust
-let error = app::configure()
-    .with_env(Env::from_iter([("APP_DEBUG", "maybe")]))
+let error = app::testing::configure()
+    .with_env("APP_DEBUG", "maybe")
     .try_create()
     .expect_err("the application should refuse to start");
 ```

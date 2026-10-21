@@ -124,7 +124,7 @@ async fn concurrent_applications_have_separate_command_definitions() {
             commands.add::<InspectCommands>();
         })
         .create();
-    let second = Application::configure().with_env(Env::default()).create();
+    let second = Application::configure().replace_env(Env::default()).create();
     tokio::join!(
         first.scope(async {
             tokio::task::yield_now().await;
@@ -193,7 +193,7 @@ async fn next_number() -> usize {
 
 fn configure() -> laravel::foundation::ApplicationBuilder {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_services(|services| {
             services.instance(Mailer {
                 from: "booted@example.com".to_owned(),
@@ -240,7 +240,7 @@ async fn help_uses_descriptions_and_argument_docs_and_boots_without_resolving_ha
     let boots = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&boots);
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .booted(move |_| async move {
             counter.fetch_add(1, Ordering::SeqCst);
         })
@@ -261,7 +261,7 @@ async fn missing_services_are_errors_and_are_reported() {
     let reports = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&reports);
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<SendEmails>();
         })
@@ -285,7 +285,7 @@ async fn boot_failures_prevent_execution_and_help() {
     let boots = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&boots);
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .booted(move |_| {
             counter.fetch_add(1, Ordering::SeqCst);
             async { Err(std::io::Error::other("database unavailable").into()) }
@@ -323,7 +323,7 @@ async fn failing_factories_fail_only_the_commands_that_use_them() {
     let builds = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&builds);
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_services(move |services| {
             services.singleton(move |_| {
                 counter.fetch_add(1, Ordering::SeqCst);
@@ -359,6 +359,7 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
             .assert_output_contains("key:generate")
             .assert_output_contains("serve");
         assert_eq!(result.output().matches("mail:send").count(), 1);
+        assert!(!result.output().contains('\x1b'));
         assert!(result.error_output().is_empty());
     }
     for name in [
@@ -366,6 +367,12 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
         "email:send",
         "route:list",
         "key:generate",
+        "cache:clear",
+        "cache:prune",
+        "schedule:list",
+        "schedule:run",
+        "schedule:work",
+        "schedule:clear-cache",
         "serve",
         "list",
         "help",
@@ -374,15 +381,98 @@ async fn builtins_and_custom_commands_share_help_and_listings() {
         help.assert_successful();
         let direct = app.command_args([name, "--help"]).await;
         direct.assert_successful();
-        assert_eq!(
-            help.output().split_whitespace().collect::<Vec<_>>(),
-            direct.output().split_whitespace().collect::<Vec<_>>()
-        );
+        assert_eq!(help.output(), direct.output(), "{name}");
+        let short = app.command_args([name, "-h"]).await;
+        short.assert_successful();
+        assert_eq!(help.output(), short.output(), "{name}");
     }
     app.command("help missing")
         .await
         .assert_exit_code(2)
         .assert_error_output_contains("missing");
+}
+
+mod listing_commands {
+    /// Refresh cached reports.
+    #[laravel::console::command("reports:cache:refresh", visible_alias = "refresh-reports")]
+    pub async fn refresh() {}
+
+    /// Build reports.
+    #[laravel::console::command("reports:build")]
+    pub async fn build() {}
+
+    #[laravel::console::command("zebra")]
+    pub async fn zebra() {}
+
+    #[laravel::console::command("alpha")]
+    pub async fn alpha() {}
+
+    #[laravel::console::command("reports:private", hide = true)]
+    pub async fn private() {}
+}
+
+#[tokio::test]
+async fn listings_sort_commands_under_their_first_namespace_and_hide_private_commands() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<listing_commands::refresh>();
+            commands.add::<listing_commands::zebra>();
+            commands.add::<listing_commands::private>();
+            commands.add::<listing_commands::build>();
+            commands.add::<listing_commands::alpha>();
+        })
+        .create();
+
+    // The queue commands work database connections, so they need a database driver...
+    let mut expected = vec![
+        "alpha",
+        "help",
+        "list",
+        "serve",
+        "zebra",
+        "cache",
+        "cache:clear",
+        "cache:prune",
+        "key",
+        "key:generate",
+        "mail",
+        "mail:send",
+        "queue",
+        "queue:clear",
+        "queue:failed",
+        "queue:flush",
+        "queue:forget",
+        "queue:retry",
+        "queue:work",
+        "reports",
+        "reports:build",
+        "reports:cache:refresh",
+        "route",
+        "route:list",
+        "schedule",
+        "schedule:clear-cache",
+        "schedule:list",
+        "schedule:run",
+        "schedule:work",
+    ];
+    expected.retain(|name| cfg!(feature = "database") || !name.starts_with("queue"));
+
+    for invocation in ["list", "help", "--help", "-h"] {
+        let result = app.command(invocation).await;
+        result.assert_successful();
+        let listing = result.output().split_once("Commands:\n").unwrap().1;
+        let names: Vec<_> = listing
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .collect();
+        assert_eq!(names, expected, "{invocation}");
+        assert!(listing.contains("Refresh cached reports [aliases: refresh-reports]"));
+        assert!(!listing.contains("reports:private"));
+        assert!(!result.output().contains('\x1b'));
+        assert!(result.error_output().is_empty());
+    }
+    app.command("reports:private").await.assert_successful();
+    app.command("refresh-reports").await.assert_successful();
 }
 
 #[tokio::test]
@@ -430,6 +520,8 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
         .create();
     let result = app.command("route:list --json").await;
     result.assert_successful();
+    assert_eq!(result.output().lines().count(), 1);
+    assert!(result.error_output().is_empty());
     let routes: Vec<serde_json::Value> = serde_json::from_str(result.output()).unwrap();
     assert_eq!(routes.len(), 2);
     let result = app.command("route:list --json --path=users --handler=users").await;
@@ -438,12 +530,25 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0]["uri"], "/api/users");
     assert_eq!(routes[0]["methods"], serde_json::json!(["GET", "HEAD"]));
-    app.command("route:list -v --path=posts")
-        .await
-        .assert_successful()
+    let plain = app.command("route:list").await;
+    plain.assert_successful();
+    assert!(plain.output().contains("Method"));
+    assert!(!plain.output().contains("Domain"));
+    assert!(!plain.output().contains('┌'));
+    assert!(!plain.output().contains('│'));
+    assert!(!plain.output().contains("⇂"));
+    assert!(!plain.output().contains('\x1b'));
+    assert!(plain.error_output().is_empty());
+    let verbose = app.command("route:list -v --path=posts").await;
+    verbose.assert_successful();
+    verbose
         .assert_output_contains("POST")
         .assert_output_contains("/api/posts")
-        .assert_output_contains("⇂");
+        .assert_output_contains("⇂ LimitBody");
+    assert!(!verbose.output().contains("laravel::http::middleware"));
+    app.command("route:list -vv --path=posts")
+        .await
+        .assert_output_contains("laravel::http::middleware");
     for command in [
         "-vv route:list --path=posts",
         "route:list --verbose --path=posts",
@@ -454,11 +559,70 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
             .assert_successful()
             .assert_output_contains("⇂");
     }
-    app.command("route:list --path=missing")
-        .await
-        .assert_successful()
-        .assert_output_contains("doesn't have any routes matching");
+    let empty = app.command("route:list --path=missing").await;
+    empty.assert_successful();
+    assert!(empty.output().is_empty());
+    assert_eq!(empty.error_output(), "No routes found.\n");
+    let quiet = app.command("route:list --path=missing -q").await;
+    quiet.assert_successful();
+    assert!(quiet.output().is_empty());
+    assert!(quiet.error_output().is_empty());
     assert_eq!(app.command("route:list --json --path=missing").await.output(), "[]\n");
+}
+
+mod listing_handlers {
+    pub mod alpha {
+        pub mod users {
+            pub async fn show() -> &'static str {
+                "alpha"
+            }
+        }
+    }
+    pub mod beta {
+        pub mod users {
+            pub async fn show() -> &'static str {
+                "beta"
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn route_listings_keep_domains_and_distinguish_shortened_handlers() {
+    let app = configure()
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.domain("admin.example.com").group(|route| {
+                    route.get("/alpha", listing_handlers::alpha::users::show);
+                });
+                route.get("/beta", listing_handlers::beta::users::show);
+                route.get("/closure", || async { "closure" });
+            });
+        })
+        .create();
+    let listing = app.command("route:list").await;
+    listing.assert_successful();
+    listing
+        .assert_output_contains("Domain")
+        .assert_output_contains("admin.example.com")
+        .assert_output_contains("integration::alpha::users::show")
+        .assert_output_contains("integration::beta::users::show")
+        .assert_output_contains("Closure");
+    assert!(!listing.output().contains("listing_handlers"));
+    let full = app.command("route:list -vv").await;
+    full.assert_successful()
+        .assert_output_contains("integration::console::listing_handlers::alpha::users::show");
+    let filtered = app.command("route:list --path=beta").await;
+    filtered.assert_successful();
+    assert!(!filtered.output().contains("Domain"));
+    let json = app.command("route:list --json").await;
+    json.assert_successful()
+        .assert_output_contains("integration::console::listing_handlers::alpha::users::show");
+    assert!(!json.output().contains("Closure"));
+    let quiet = app.command("route:list -q").await;
+    quiet.assert_successful();
+    assert!(quiet.output().is_empty());
+    assert!(quiet.error_output().is_empty());
 }
 
 #[tokio::test]
@@ -534,12 +698,135 @@ async fn invalid_arguments_and_unknown_commands_have_status_two() {
         "mail:send",
         "mail:send 42 --unknown",
         "unknown",
+        "help unknown",
+        "list -q -v",
         "mail:send '",
     ] {
         let result = app.command(command).await;
         result.assert_exit_code(2);
         assert!(!result.error_output().is_empty());
+        assert!(
+            !result.error_output().starts_with("error:"),
+            "{command}: {}",
+            result.error_output()
+        );
         assert!(result.output().is_empty());
+    }
+    let result = app.command("route:lis").await;
+    result.assert_exit_code(2);
+    assert!(result.error_output().starts_with("Unknown command [route:lis].\n"));
+    assert!(!result.error_output().contains("tip:"));
+    assert!(!result.error_output().contains("route:list"));
+    assert!(result.error_output().contains("Usage:"));
+    let result = app.command("serve --por 8000").await;
+    result.assert_exit_code(2);
+    assert!(!result.error_output().contains("tip:"));
+    assert!(result.error_output().starts_with("Unexpected argument [--por].\n"));
+}
+
+#[derive(clap::Parser)]
+#[command(name = "parser:probe")]
+struct ParserProbe {
+    #[arg(long, value_parser = ["json", "text"])]
+    format: Option<String>,
+    #[arg(long, require_equals = true)]
+    color: Option<String>,
+    #[arg(long, num_args = 2)]
+    pair: Vec<String>,
+    #[arg(long, num_args = 2..)]
+    many: Vec<String>,
+    #[arg(long, value_parser = validate_parser_probe)]
+    custom: Option<String>,
+    #[arg(long, value_parser = validate_raw_parser_probe)]
+    raw: Option<String>,
+    #[arg(long, conflicts_with = "right")]
+    left: bool,
+    #[arg(long)]
+    right: bool,
+}
+
+fn validate_parser_probe(_: &str) -> Result<String, String> {
+    Err("vendor detail?\n\nsecond paragraph without punctuation".to_owned())
+}
+
+fn validate_raw_parser_probe(_: &str) -> Result<String, clap::Error> {
+    Err(clap::Error::raw(
+        clap::error::ErrorKind::ValueValidation,
+        "application message without punctuation",
+    ))
+}
+
+#[laravel::console::command]
+impl ParserProbe {
+    async fn handle(self) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn parser_errors_have_consistent_headlines_and_preserve_validation_details() {
+    let app = configure()
+        .with_commands(|commands, _| {
+            commands.add::<ParserProbe>();
+        })
+        .create();
+    for (command, expected) in [
+        ("route:lis", "Unknown command [route:lis]."),
+        ("help route:lis", "Unknown command [route:lis]."),
+        ("serve --por 8000", "Unexpected argument [--por]."),
+        ("mail:send", "Missing required arguments:\n  <USER>"),
+        ("list -q -v", "Argument [--quiet] cannot be used with [--verbose...]."),
+        (
+            "serve --port 80 --port 81",
+            "Argument [--port <PORT>] cannot be used multiple times.",
+        ),
+        (
+            "parser:probe --format xml",
+            "Invalid value [xml] for [--format <FORMAT>].\nValid values: json, text.",
+        ),
+        (
+            "parser:probe --format",
+            "Argument [--format <FORMAT>] requires a value.\nValid values: json, text.",
+        ),
+        (
+            "parser:probe --color blue",
+            "Argument [--color=<COLOR>] requires a value using [=].",
+        ),
+        (
+            "parser:probe --pair one",
+            "Argument [--pair <PAIR> <PAIR>] requires 2 values; received 1.",
+        ),
+        (
+            "parser:probe --many one",
+            "Argument [--many <MANY> <MANY>...] requires at least 2 values; received 1.",
+        ),
+        (
+            "serve --port oops",
+            "Invalid value [oops] for [--port <PORT>].\ninvalid digit found in string",
+        ),
+        (
+            "parser:probe --custom bad",
+            "Invalid value [bad] for [--custom <CUSTOM>].\nvendor detail?\n\nsecond paragraph without punctuation",
+        ),
+        (
+            "parser:probe --raw bad",
+            "Invalid value [bad] for [--raw <RAW>].\nerror: application message without punctuation",
+        ),
+        (
+            "parser:probe --left --right",
+            "Argument [--left] cannot be used with [--right].",
+        ),
+    ] {
+        let result = app.command(command).await;
+        result.assert_exit_code(2);
+        let (message, _) = result
+            .error_output()
+            .split_once("\n\nUsage:")
+            .or_else(|| result.error_output().split_once("\n\nFor more information,"))
+            .unwrap_or_else(|| panic!("{}", result.error_output()));
+        assert_eq!(message, expected, "{command}");
+        assert!(!result.error_output().contains("tip:"), "{command}");
+        assert!(result.output().is_empty(), "{command}");
     }
 }
 
@@ -576,7 +863,7 @@ impl ServiceProvider for MailProvider {
 #[tokio::test]
 async fn provider_commands_see_final_config_and_application_registration_runs_last() {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_providers(|providers| {
             providers.add(MailProvider);
         })
@@ -590,7 +877,7 @@ async fn provider_commands_see_final_config_and_application_registration_runs_la
         .assert_error_output_contains("from=provider@example.com app=Final configuration");
 
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, config| {
             assert_eq!(config.app.name, "Final configuration");
             commands.add::<Replacement>();
@@ -656,7 +943,7 @@ fn conflicting_command_aliases_are_startup_errors() {
     }
 
     let error = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<SendEmails>().add::<Other>();
         })
@@ -689,7 +976,7 @@ impl Outcome {
 #[tokio::test]
 async fn explicit_exit_statuses_and_foreign_errors_keep_streams_separate() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Outcome>();
         })
@@ -727,7 +1014,7 @@ impl Empty {
 #[tokio::test]
 async fn handlers_can_return_unit_or_a_status_without_console_arguments() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Status>().add::<Empty>();
         })
@@ -752,7 +1039,7 @@ async fn panics_become_reported_command_failures() {
     let reports = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&reports);
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Panicking>();
         })
@@ -786,7 +1073,7 @@ impl Echo {
 #[tokio::test]
 async fn command_strings_support_quoting_without_shell_expansion() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Echo>();
         })
@@ -819,7 +1106,7 @@ async fn exact_arguments_preserve_non_utf8_paths() {
     }
 
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Path>();
         })

@@ -10,6 +10,7 @@ use serde::Serialize;
 use super::{ConnectionError, Error, Request, Response};
 use crate::context::Context;
 use crate::http::IntoStatusCode;
+use crate::str::resembles;
 
 /// Answer this application's outgoing requests with fakes, and record them for assertions.
 ///
@@ -18,7 +19,7 @@ use crate::http::IntoStatusCode;
 /// `https://api.github.com/user`. To fail unmatched requests instead, call
 /// [`prevent_stray_requests`](HttpFake::prevent_stray_requests).
 ///
-/// Keep the returned handle alive while exercising the application; dropping it removes this
+/// Keep the returned handle alive while exercising the application. Dropping it removes this
 /// fake, and an enclosing fake becomes active again. HTTP requests, console commands and
 /// application scopes share the fake, and separate applications never do. Faked requests run
 /// through the client's hooks and retries as real ones do, without waiting between attempts.
@@ -31,7 +32,7 @@ use crate::http::IntoStatusCode;
 /// use laravel::{Application, config::Env, http::client};
 /// use serde_json::{Value, json};
 ///
-/// let app = Application::configure().with_env(Env::default()).create();
+/// let app = Application::configure().replace_env(Env::default()).create();
 /// laravel::testing::__run(app.scope(async {
 ///     let http = client::fake().with("api.github.com/*", json!({ "login": "taylor" }));
 ///
@@ -92,7 +93,7 @@ pub fn failed_connection() -> FakeHandler {
 
 /// An active HTTP fake: its patterns, and the requests it answered.
 ///
-/// The handle isn't cloneable: its lifetime determines when the fake is active.
+/// The handle isn't cloneable, because its lifetime determines when the fake is active.
 #[must_use = "Keep the HTTP fake alive while exercising the application; dropping it restores real requests."]
 pub struct HttpFake {
     fakes: Arc<Fakes>,
@@ -108,7 +109,7 @@ impl HttpFake {
     /// # use laravel::{Application, config::Env, http::client};
     /// use laravel::http::client::Request;
     /// use serde_json::json;
-    /// # let app = Application::configure().with_env(Env::default()).create();
+    /// # let app = Application::configure().replace_env(Env::default()).create();
     /// # laravel::testing::__run(app.scope(async {
     ///
     /// let http = client::fake()
@@ -392,7 +393,8 @@ enum Kind {
 }
 
 impl FakeHandler {
-    /// Answer the request. It's called without holding any fake's lock, so callbacks may reenter.
+    /// Answer the request. The framework calls it without holding any fake's lock, so callbacks
+    /// may reenter.
     fn respond(self, request: &Request) -> Result<Response, Error> {
         match self.0 {
             Kind::Response(response) => Ok(response.into_response(request)),
@@ -564,32 +566,7 @@ impl Recording {
 fn matches(pattern: &str, url: &str) -> bool {
     let pattern = format!("*{}", pattern.trim_start_matches('*'));
 
-    wildcard(&pattern, url) || url.strip_suffix('/').is_some_and(|url| wildcard(&pattern, url))
-}
-
-fn wildcard(pattern: &str, text: &str) -> bool {
-    let (pattern, text) = (pattern.as_bytes(), text.as_bytes());
-    let (mut p, mut t) = (0, 0);
-    // The last `*` seen, and where in the text it started matching...
-    let mut backtrack = None;
-
-    while t < text.len() {
-        if pattern.get(p) == Some(&b'*') {
-            backtrack = Some((p, t));
-            p += 1;
-        } else if pattern.get(p) == Some(&text[t]) {
-            p += 1;
-            t += 1;
-        } else if let Some((star, start)) = backtrack {
-            backtrack = Some((star, start + 1));
-            p = star + 1;
-            t = start + 1;
-        } else {
-            return false;
-        }
-    }
-
-    pattern[p..].iter().all(|&byte| byte == b'*')
+    resembles(&pattern, url) || url.strip_suffix('/').is_some_and(|url| resembles(&pattern, url))
 }
 
 #[cfg(test)]

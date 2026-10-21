@@ -24,7 +24,9 @@ use crate::error::{Error, Result};
 use crate::http::middleware::TrustedClient;
 use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
 use crate::session::Session;
+use crate::str::resembles;
 use crate::url::InvalidSignature;
+use crate::validation::PASSWORD_FIELDS;
 
 /// The configuration of requests handled outside of an application, such
 /// as in unit tests: the defaults, without reading the environment.
@@ -38,8 +40,8 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// An incoming request with typed input, session and URL helpers.
 ///
 /// As a handler argument it reads the body, so input is available right
-/// away: query string parameters merged with a JSON or form body. Being an
-/// extractor that reads the body, it must be the last argument.
+/// away: query string parameters merged with a JSON or form body. Because it's
+/// an extractor that reads the body, it must be the last argument.
 ///
 /// ```no_run
 /// async fn store(request: laravel::Request) -> laravel::Result<String> {
@@ -50,7 +52,7 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// }
 /// ```
 ///
-/// Middleware receive one too. There, body input is only read once
+/// Middleware receive one too. There, body input is read only once
 /// something needs it: [`Request::load_input`], or changing input with
 /// [`Request::input_mut`], [`merge`](Request::merge) or
 /// [`replace`](Request::replace). Changes made in a middleware are what
@@ -58,14 +60,58 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 ///
 /// To change input whenever it's read, without reading the body to do it,
 /// use [`Request::transform_input`], as `TrimStrings` does.
-#[derive(Debug)]
 pub struct Request {
     parts: Parts,
-    // The body is only reached by value or through `&mut self`, so wrapping it makes `&Request` sendable...
+    // Code reaches the body only by value or through `&mut self`, so wrapping it makes `&Request` sendable...
     body: SyncWrapper<Body>,
     loaded: Option<Loaded>,
     input: Map<String, Value>,
     files: Files,
+}
+
+/// Shows the request without its credentials. It redacts the `Cookie`, `Authorization` and
+/// `Proxy-Authorization` headers and password fields, and shows the query string only as
+/// input.
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("method", &self.parts.method)
+            .field("path", &self.parts.uri.path())
+            .field("headers", &RedactedHeaders(&self.parts.headers))
+            .field("input", &RedactedInput(&self.input))
+            .finish_non_exhaustive()
+    }
+}
+
+const REDACTED: &str = "[redacted]";
+
+struct RedactedHeaders<'a>(&'a HeaderMap);
+
+impl fmt::Debug for RedactedHeaders<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let credentials = [header::COOKIE, header::AUTHORIZATION, header::PROXY_AUTHORIZATION];
+        let headers = self.0.iter().map(|(name, value)| {
+            let value: &dyn fmt::Debug = if credentials.contains(name) { &REDACTED } else { value };
+            (name, value)
+        });
+        f.debug_map().entries(headers).finish()
+    }
+}
+
+struct RedactedInput<'a>(&'a Map<String, Value>);
+
+impl fmt::Debug for RedactedInput<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let input = self.0.iter().map(|(name, value)| {
+            let value: &dyn fmt::Debug = if PASSWORD_FIELDS.contains(&name.as_str()) {
+                &REDACTED
+            } else {
+                value
+            };
+            (name, value)
+        });
+        f.debug_map().entries(input).finish()
+    }
 }
 
 /// The body, once it's read into input.
@@ -173,11 +219,11 @@ impl Request {
     ///
     /// Fails with `413 Payload Too Large` when the body is over its
     /// [`LimitBody`](crate::http::middleware::LimitBody), 2 MB unless one says
-    /// otherwise, or a multipart form is over its
-    /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, or its text fields
-    /// together are over the `LimitBody`, or a form has more fields
-    /// or files than the `server` section allows, or `400 Bad Request` when it
-    /// can't be read or isn't valid for its content type.
+    /// otherwise. It also fails with `413` when a multipart form is over its
+    /// [`LimitUploads`](crate::http::middleware::LimitUploads), 16 MB, when the form's
+    /// text fields together are over the `LimitBody`, or when a form has more fields
+    /// or files than the `server` section allows. It fails with `400 Bad Request`
+    /// when the body can't be read or isn't valid for its content type.
     pub async fn load_input(&mut self) -> Result<()> {
         let limit = self.max_body().unwrap_or(usize::MAX);
 
@@ -411,9 +457,9 @@ impl Request {
     }
 
     /// Whether the path matches a pattern, where `*` is a wildcard:
-    /// `request.is("admin/*")`.
-    pub fn is(&self, pattern: &str) -> bool {
-        wildcard_match(pattern.trim_matches('/'), self.path().trim_matches('/'))
+    /// `request.resembles("admin/*")`.
+    pub fn resembles(&self, pattern: &str) -> bool {
+        resembles(pattern.trim_matches('/'), self.path().trim_matches('/'))
     }
 
     /// Whether the request's URL is [signed](crate::url::signed_route) by the
@@ -468,7 +514,7 @@ impl Request {
 
     /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
     /// or the peer the server is talking to. An IPv4 address is IPv4, even
-    /// when a server listening on `::` sees it as IPv6 (`::ffff:203.0.113.5`).
+    /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
         self.extension::<TrustedClient>().map(|client| client.0).or_else(|| {
             self.extension::<ConnectInfo<SocketAddr>>()
@@ -496,7 +542,7 @@ impl Request {
         Ok(encrypter.get()?)
     }
 
-    /// Whether this is an `XMLHttpRequest` (`X-Requested-With`).
+    /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
     }
@@ -636,10 +682,10 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// Fails with a server error when the request has no session: only
-    /// routes in the `web` group have one, started by
-    /// [`StartSession`](crate::session::StartSession), so global middleware,
-    /// which run first, don't see it either.
+    /// Fails with a server error when the request has no session. Only
+    /// routes in the `web` group have one, which
+    /// [`StartSession`](crate::session::StartSession) starts. Global middleware
+    /// run first, so they don't see it either.
     pub fn session(&self) -> Result<&Session> {
         self.extension::<Session>().ok_or_else(crate::session::missing)
     }
@@ -650,7 +696,7 @@ impl Request {
     }
 
     /// The request's ID, which every log line written while handling it
-    /// carries: see [`RequestId`](crate::http::RequestId).
+    /// carries. See [`RequestId`](crate::http::RequestId).
     pub fn id(&self) -> Option<&str> {
         self.extension::<super::RequestId>().map(super::RequestId::as_str)
     }
@@ -673,7 +719,7 @@ impl Request {
 
     /// Whether the matched route is handled by the given handler:
     /// `route_is(users::show)`. To match several routes, match their paths
-    /// with [`is`](Self::is).
+    /// with [`resembles`](Self::resembles).
     pub fn route_is<H, T>(&self, handler: H) -> bool
     where
         H: RouteHandler<T>,
@@ -720,7 +766,7 @@ impl Request {
     /// ```
     ///
     /// Like input, it's read right away in a handler, and in a middleware
-    /// once it calls [`Request::load_input`]; it's `None` until then. A
+    /// once it calls [`Request::load_input`]. It's `None` until then. A
     /// multipart body's files go to disk rather than memory, so it has none.
     pub const fn content(&self) -> Option<&Bytes> {
         match &self.loaded {
@@ -831,7 +877,7 @@ impl Request {
     }
 
     /// An input value as a boolean: `true`, `1`, `"1"`, `"true"`, `"on"` and
-    /// `"yes"` are true, everything else (including missing input) is false.
+    /// `"yes"` are true, and everything else, including missing input, is false.
     pub fn boolean(&self, path: &str) -> bool {
         match self.input(path) {
             Some(Value::Bool(value)) => *value,
@@ -928,8 +974,8 @@ impl Request {
     ///
     /// # Errors
     ///
-    /// JSON/API requests receive `422`. Browser requests with a session
-    /// redirect back with errors and old input; passwords are not flashed.
+    /// JSON and API requests receive `422`. Browser requests with a session
+    /// redirect back with errors and old input. Passwords aren't flashed.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -965,7 +1011,7 @@ impl Request {
                         .iter()
                         .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
 
-                    // Failed requirements and bail suppress child decoding errors; other rules still collect them...
+                    // Failed requirements and bail hide child decoding errors, but other rules still collect them...
                     if has_rule_errors || has_stopped_parent {
                         continue;
                     }
@@ -1077,9 +1123,9 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 
 /// The scheme and host a request was made to, such as `https://example.com`.
 ///
-/// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop;
-/// the first is the one the client used. Untrusted proxies' headers were
-/// already removed by [`TrustProxies`](crate::http::middleware::TrustProxies).
+/// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop.
+/// The first is the one the client used.
+/// [`TrustProxies`](crate::http::middleware::TrustProxies) already removed untrusted proxies' headers.
 ///
 /// Malformed hosts are skipped, falling back to the next header or URI authority. A host
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in
@@ -1150,30 +1196,6 @@ fn is_valid_host(value: &str) -> bool {
     host_is_valid && port_is_valid
 }
 
-/// Match a value against a pattern where `*` matches anything.
-fn wildcard_match(pattern: &str, value: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-
-    let Some(mut rest) = value.strip_prefix(first) else {
-        return false;
-    };
-
-    let parts: Vec<&str> = parts.collect();
-    let Some((last, middle)) = parts.split_last() else {
-        return rest.is_empty();
-    };
-
-    for part in middle {
-        match rest.find(part) {
-            Some(index) => rest = &rest[index + part.len()..],
-            None => return false,
-        }
-    }
-
-    rest.ends_with(last)
-}
-
 #[cfg(test)]
 mod tests {
     use rstest::rstest;
@@ -1205,22 +1227,6 @@ mod tests {
         assert_eq!(request.old("tags.0"), Some(Value::from("rust")));
         assert_eq!(request.old("blank"), Some(Value::Null));
         assert_eq!(request.old("missing"), None);
-    }
-
-    #[rstest]
-    #[case::trailing_wildcard("users.*", "users.show")]
-    #[case::wildcard_across_segments("admin/*", "admin/users/1")]
-    #[case::leading_wildcard("*.edit", "users.edit")]
-    #[case::exact("users", "users")]
-    fn wildcard_patterns_match(#[case] pattern: &str, #[case] value: &str) {
-        assert!(wildcard_match(pattern, value));
-    }
-
-    #[rstest]
-    #[case::longer_value("users", "users.show")]
-    #[case::other_prefix("admin/*", "users")]
-    fn wildcard_patterns_reject(#[case] pattern: &str, #[case] value: &str) {
-        assert!(!wildcard_match(pattern, value));
     }
 
     #[rstest]

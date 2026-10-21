@@ -1,6 +1,6 @@
 //! The cache: named stores of typed values, each kept by a driver.
 //!
-//! The helpers use the default store, from `CACHE_STORE`; [`store`] picks another by name:
+//! The helpers use the default store, which `CACHE_STORE` names. [`store`] picks another store by name:
 //!
 //! ```no_run
 //! # #[derive(serde::Serialize, serde::Deserialize)] struct User;
@@ -19,18 +19,20 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Stores are created on first use, and connect to their backend only when a value is read or
-//! written, so an unreachable database never stops the application from booting.
+//! The cache manager creates each store on first use. A store connects to its backend only when
+//! it first reads or writes a value, so an unreachable database never stops the application from
+//! booting.
 
 #[cfg(feature = "database")]
 mod database;
 mod drivers;
-pub mod events;
 mod failover;
 mod lazy;
 mod lock;
 mod memo;
 mod memory;
+#[cfg(feature = "redis")]
+mod redis;
 mod repository;
 mod store;
 
@@ -106,7 +108,7 @@ impl CacheManager {
         }
     }
 
-    /// A store by name. The first lookup creates it; later lookups share it.
+    /// A store by name. The first lookup creates the store, and later lookups share it.
     ///
     /// ```no_run
     /// # async fn example(cache: laravel::container::Inject<laravel::cache::CacheManager>) -> laravel::Result<()> {
@@ -126,7 +128,7 @@ impl CacheManager {
     /// A store by name, created on first use.
     fn resolve(&self, name: &str) -> Result<(u64, Arc<dyn ErasedStore>)> {
         let config = match self.stores.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
-            None => return Err(Error::msg(500, format!("Cache store `{name}` is not defined"))),
+            None => return Err(Error::msg(500, format!("Cache store [{name}] is not defined."))),
             Some(Slot::Created { id, store }) => return Ok((*id, Arc::clone(store))),
             Some(Slot::Defined(config)) => config.clone(),
         };
@@ -186,8 +188,8 @@ impl CacheManager {
         }
 
         let message = match self.default.as_str() {
-            "array" => "The default cache store `array` isn't defined: the in-memory store is `memory`".to_owned(),
-            name => format!("The default cache store `{name}` isn't defined"),
+            "array" => "Default cache store [array] is not defined. Use [memory] for the in-memory store.".to_owned(),
+            name => format!("Default cache store [{name}] is not defined."),
         };
 
         Err(Error::msg(500, message))
@@ -213,7 +215,7 @@ impl CacheManager {
             .unwrap_or_else(PoisonError::into_inner)
             .insert(name, slot);
 
-        // The replaced store is dropped outside the lock...
+        // Drop the replaced store outside the lock...
         drop(replaced);
     }
 
@@ -232,19 +234,19 @@ impl CacheManager {
             StoreConfig::Null => Ok(Arc::new(NullStore)),
             #[cfg(feature = "database")]
             StoreConfig::Database(store) => self.create_database_store(store),
-            // Without a driver, each operation fails, so a failover store moves on to its next store...
             #[cfg(not(feature = "database"))]
-            StoreConfig::Database(_) => Ok(Arc::new(lazy::LazyStore::new(
-                StoreDefinition::new(name, config.clone()),
-                Arc::new(|_, _| {
-                    Box::pin(std::future::ready(Err(Error::msg(
-                        500,
-                        "The database cache store needs a database driver feature: `database-sqlite`, \
-                         `database-postgres` or `database-mysql`",
-                    ))))
-                }),
-                self.services.clone(),
-            ))),
+            StoreConfig::Database(_) => Ok(self.unavailable(
+                name,
+                config,
+                "The database cache store needs a database driver feature: [database-sqlite], \
+                 [database-postgres] or [database-mysql].",
+            )),
+            #[cfg(feature = "redis")]
+            StoreConfig::Redis(store) => self.create_redis_store(store),
+            #[cfg(not(feature = "redis"))]
+            StoreConfig::Redis(_) => {
+                Ok(self.unavailable(name, config, "The redis cache store needs the [redis] feature."))
+            }
             StoreConfig::Failover(failover) => {
                 let stores = failover
                     .stores
@@ -257,7 +259,7 @@ impl CacheManager {
             StoreConfig::Custom(store) => Err(Error::msg(
                 500,
                 format!(
-                    "The cache store `{name}` uses the driver `{}`, which isn't registered",
+                    "Cache store [{name}] uses driver [{}], which is not registered.",
                     store.driver
                 ),
             )),
@@ -267,10 +269,29 @@ impl CacheManager {
     #[cfg(feature = "database")]
     fn create_database_store(&self, config: &crate::config::cache::DatabaseStore) -> Result<Arc<dyn ErasedStore>> {
         let Some(database) = self.services.built::<crate::db::DatabaseManager>() else {
-            return Err(Error::msg(500, "The database cache store needs the database manager"));
+            return Err(Error::msg(500, "The database cache store needs the database manager."));
         };
 
         Ok(database::DatabaseStore::new(database, config)?)
+    }
+
+    #[cfg(feature = "redis")]
+    fn create_redis_store(&self, config: &crate::config::cache::RedisStore) -> Result<Arc<dyn ErasedStore>> {
+        let Some(redis) = self.services.built::<crate::redis::RedisManager>() else {
+            return Err(Error::msg(500, "The redis cache store needs the Redis manager."));
+        };
+
+        Ok(Arc::new(redis::RedisStore::new(redis, config)))
+    }
+
+    /// A store whose driver isn't compiled in. Each operation fails, so a failover store moves on to its next store.
+    #[cfg(not(all(feature = "database", feature = "redis")))]
+    fn unavailable(&self, name: &str, config: &StoreConfig, message: &'static str) -> Arc<dyn ErasedStore> {
+        Arc::new(lazy::LazyStore::new(
+            StoreDefinition::new(name, config.clone()),
+            Arc::new(move |_, _| Box::pin(std::future::ready(Err(Error::msg(500, message))))),
+            self.services.clone(),
+        ))
     }
 }
 
@@ -581,11 +602,11 @@ impl ServiceProvider for CacheServiceProvider {
     }
 }
 
-/// Flush the application cache.
+/// Clear the application cache.
 #[derive(clap::Parser)]
 #[command(name = "cache:clear")]
 struct Clear {
-    /// The store to flush (defaults to the default store).
+    /// The cache store to clear.
     store: Option<String>,
 }
 
@@ -595,16 +616,16 @@ impl Clear {
         let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.flush().await?;
 
-        console.info(format!("The `{}` cache store was cleared.", store.name()));
+        console.success(format!("Cache cleared [{}].", store.name()));
         Ok(())
     }
 }
 
-/// Delete expired values and locks from the application cache.
+/// Prune expired cache entries.
 #[derive(clap::Parser)]
 #[command(name = "cache:prune")]
 struct Prune {
-    /// The store to prune (defaults to the default store).
+    /// The cache store to prune.
     store: Option<String>,
 }
 
@@ -614,10 +635,7 @@ impl Prune {
         let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.prune().await?;
 
-        console.info(format!(
-            "Expired entries were pruned from the `{}` cache store.",
-            store.name()
-        ));
+        console.success(format!("Expired cache entries pruned [{}].", store.name()));
         Ok(())
     }
 }

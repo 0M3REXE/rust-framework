@@ -53,8 +53,9 @@ impl RequestId {
     }
 }
 
-/// An ID from a client is written to the logs, so it's only accepted when
-/// it can't forge a log line: short, and plain characters only, as Rails does.
+/// The logs include a client's ID, so the ID is accepted only when it can't
+/// forge a log line. It must be 1 to 128 characters long, using only ASCII
+/// letters, digits, `-`, `_`, `.` and `:`.
 fn is_reasonable(id: &str) -> bool {
     (1..=128).contains(&id.len())
         && id

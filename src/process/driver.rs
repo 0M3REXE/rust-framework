@@ -15,7 +15,7 @@ use crate::Result;
 
 #[cfg(unix)]
 pub(super) use crate::console::Signal;
-/// Signals are Unix-only...
+/// Signals exist only on Unix, so elsewhere `Signal` has no values.
 #[cfg(not(unix))]
 pub(super) type Signal = std::convert::Infallible;
 
@@ -28,7 +28,7 @@ pub(super) enum Control {
     Kill,
 }
 
-/// How long to keep reading after a process exits, for output still in its pipes...
+/// How long to keep reading after a process exits, for output still in its pipes.
 const DRAIN: Duration = Duration::from_millis(100);
 
 /// Run the process until it exits, or until it times out.
@@ -100,12 +100,11 @@ pub(super) async fn drive(
         }
     }
 
-    // Read what the process left in its pipes, without waiting for programs it
-    // left in the background, which may hold them open...
+    // Read what's left in the pipes, without waiting for background programs that may hold them open...
     let drained = Instant::now() + DRAIN;
     while (stdout.is_some() || stderr.is_some()) && Instant::now() < drained {
         tokio::select! {
-            // Read first, so output already waiting is read before giving up...
+            // Read first, so the loop reads output already waiting before the drain deadline...
             biased;
             read = read(&mut stdout, &mut stdout_buffer), if stdout.is_some() => {
                 let read = read.with_context(|| format!("Failed to read the output of `{command}`"))?;
@@ -121,7 +120,7 @@ pub(super) async fn drive(
     sink.finish(OutputKind::Stdout);
     sink.finish(OutputKind::Stderr);
 
-    // Arguments may hold secrets, so only the program is logged...
+    // Arguments may hold secrets, so the log names only the program...
     let exit_code = status.and_then(|status| status.code());
     let program = program.to_string_lossy();
     tracing::debug!(program = &*program, exit_code, elapsed = ?started.elapsed(), "Process finished");
@@ -170,7 +169,7 @@ async fn receive(controls: &mut Option<mpsc::UnboundedReceiver<Control>>) -> Opt
     }
 }
 
-/// Send a signal, unless the process has been reaped, when its ID may belong to another...
+/// Send a signal unless the process has been reaped. A reaped process's ID may belong to another process.
 #[cfg(unix)]
 fn send(child: &Child, signal: Signal) {
     if let Some(id) = child.id().and_then(|id| i32::try_from(id).ok()) {
@@ -193,7 +192,7 @@ pub(super) struct Sink {
     chunks: Option<mpsc::UnboundedSender<Output>>,
     output: Vec<u8>,
     error_output: Vec<u8>,
-    /// The start of a UTF-8 character a read cut off, for each stream...
+    /// The start of a UTF-8 character that a read split, for each stream.
     pending: [Vec<u8>; 2],
 }
 
@@ -253,7 +252,7 @@ impl Sink {
         }
     }
 
-    /// The result of a faked process, its output passed on one line per chunk.
+    /// The result of a faked process, with its output passed on as one line per chunk.
     pub(super) fn replay(mut self, process: &Invocation, faked: &FakeResult) -> Result<ProcessResult> {
         for (kind, output) in [
             (OutputKind::Stdout, &faked.output),

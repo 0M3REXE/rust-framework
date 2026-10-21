@@ -12,7 +12,7 @@ use serde_json::json;
 
 fn configure(routes: impl FnOnce(&mut Router) + Send + 'static) -> laravel::foundation::ApplicationBuilder {
     Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.app.url = "http://example.com:8000".to_owned();
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
@@ -312,6 +312,20 @@ async fn redirect_routes_fill_in_absolute_destinations() {
     app.get("/away")
         .await
         .assert_redirect_to("https://example.org/{nothing}");
+}
+
+#[tokio::test]
+async fn parameters_that_arent_text_match_no_page() {
+    let app = configure(|route| {
+        route.redirect("/articles/{post}", "/posts/{post}");
+        route.get("/teams/{team}", |request: Request| async move {
+            request.route("team").unwrap_or("none").to_owned()
+        });
+    })
+    .create();
+
+    app.get("/articles/%FF").await.assert_not_found();
+    app.get("/teams/%FF").await.assert_not_found();
 }
 
 #[tokio::test]

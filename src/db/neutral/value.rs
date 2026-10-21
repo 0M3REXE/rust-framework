@@ -9,10 +9,10 @@ use uuid::Uuid;
 
 use crate::numeric::Decimal;
 
-/// A parameter retaining its encoding type even when it is SQL NULL.
+/// A parameter that keeps its encoding type even when it is SQL NULL.
 ///
-/// References and optional values convert automatically. Bytes remain binary;
-/// supported collections and JSON-derived structs bind as JSON.
+/// References and optional values convert automatically. Bytes remain binary.
+/// Supported collections and JSON-derived structs bind as JSON.
 ///
 /// ```
 /// use laravel::db::Value;
@@ -40,7 +40,7 @@ pub enum Value<'a> {
     Integer(Option<i32>),
     /// Signed 64-bit integer or SQL NULL.
     BigInteger(Option<i64>),
-    /// Unsigned integer or SQL NULL. PostgreSQL/SQLite reject values exceeding `i64::MAX`.
+    /// Unsigned integer or SQL NULL. PostgreSQL and SQLite reject values above `i64::MAX`.
     UnsignedInteger(Option<u64>),
     /// 32-bit floating-point value or SQL NULL.
     Real(Option<f32>),
@@ -60,9 +60,9 @@ pub enum Value<'a> {
     Timestamp(Option<Timestamp>),
     /// An exact decimal. SQLite encodes this as text and requires TEXT-affinity storage.
     Decimal(Option<Cow<'a, Decimal>>),
-    /// JSON or SQL NULL. Serialization failures are returned when executing the query.
+    /// JSON or SQL NULL. The query returns serialization failures when it executes.
     Json(Option<Result<serde_json::Value, Arc<serde_json::Error>>>),
-    /// A UUID, native on PostgreSQL and text on MySQL/SQLite.
+    /// A UUID, native on PostgreSQL and text on MySQL and SQLite.
     Uuid(Option<Uuid>),
     /// A ULID stored as text.
     Ulid(Option<Ulid>),
@@ -71,8 +71,8 @@ pub enum Value<'a> {
 }
 
 impl Value<'_> {
-    /// Convert any serializable value to JSON, retaining errors for query execution.
-    /// Use this explicitly for JSON scalars, bytes-as-JSON or structs without `db::Json` derive.
+    /// Convert any serializable value to JSON, keeping errors until query execution.
+    /// Use this explicitly for JSON scalars, bytes as JSON, or structs without the `db::Json` derive.
     pub fn json(value: impl serde::Serialize) -> Self {
         Self::Json(Some(serde_json::to_value(value).map_err(Arc::new)))
     }

@@ -3,12 +3,14 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use comfy_table::Cell;
 use futures_util::FutureExt;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use jiff::{Timestamp, Unit, Zoned};
 use serde::Serialize;
 use tokio::sync::{OnceCell, mpsc};
 use tokio::time::Instant;
+use tracing::Instrument;
 
 use super::events::{ScheduledTaskFailed, ScheduledTaskFinished, ScheduledTaskSkipped, ScheduledTaskStarting};
 use super::{Schedule, Task, TaskResult};
@@ -23,7 +25,7 @@ pub fn register(commands: &mut Commands) {
     commands.add::<Run>().add::<List>().add::<Work>().add::<ClearCache>();
 }
 
-/// Execute tasks due in the current minute.
+/// Run due scheduled tasks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:run")]
 struct Run;
@@ -115,7 +117,7 @@ impl Run {
                         Ok(task_failed) => failed |= task_failed,
                         Err(error) => {
                             failed = true;
-                            let message = Progress::Error(format!("{}: {error}", schedule.tasks[index].description));
+                            let message = Progress::Error(format!("Task failed [{}]: {error}", schedule.tasks[index].description));
                             Context::expect("scheduled execution failure").report(error);
                             if let Err(error) = write_progress(message, console) {
                                 output_error.get_or_insert(error);
@@ -191,6 +193,7 @@ impl Invocation {
     /// Check, claim and execute one attempt in a fresh application scope, returning whether anything failed.
     async fn attempt(self, index: usize) -> Result<bool> {
         let task = &self.schedule.tasks[index];
+        let span = tracing::info_span!(target: crate::foundation::logging::SCHEDULE_TARGET, "scheduled_task", task = %task.description, otel.name = %task.description);
         self.app
             .scope(async {
                 crate::context::add("scheduled_task", &task.description);
@@ -230,6 +233,7 @@ impl Invocation {
                 }
                 Ok(failed)
             })
+            .instrument(span)
             .await
     }
 
@@ -266,9 +270,9 @@ impl Invocation {
 
     /// Print a failed attempt and dispatch its failed event.
     async fn fail(&self, result: TaskResult) -> Result<()> {
-        let error = result.error.as_deref().unwrap_or("task failed");
+        let error = result.error.as_deref().unwrap_or("task failed.");
         self.output
-            .send(Progress::Error(format!("{}: {error}", result.task.name)))
+            .send(Progress::Error(format!("Task failed [{}]: {error}", result.task.name)))
             .await?;
         emit(ScheduledTaskFailed { result }).await;
         Ok(())
@@ -287,11 +291,11 @@ async fn release(overlap: Option<Lock>) -> Result<(), String> {
     })
 }
 
-/// List scheduled tasks and their next calendar occurrence.
+/// List scheduled tasks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:list")]
 struct List {
-    /// Print definitions as JSON.
+    /// Print the tasks as JSON.
     #[arg(long)]
     json: bool,
 }
@@ -315,31 +319,44 @@ impl List {
                 .collect::<Result<Vec<_>>>()?;
             console.line(serde_json::to_string(&tasks)?);
         } else if schedule.tasks.is_empty() {
-            console.info("Your application has no scheduled tasks.");
+            console.info("No scheduled tasks found.");
         } else {
-            let headers = [
-                "Task",
-                "Command",
-                "Expression",
-                "Repeat",
-                "Timezone",
-                "Mutex",
-                "Next Run",
-            ];
-            console.table(
+            let verbose = console.is_verbose();
+            let repeats = schedule.tasks.iter().any(|task| task.repeat_seconds.is_some());
+            let mut headers = vec!["Task"];
+            if verbose {
+                headers.push("Command");
+            }
+            headers.push("Schedule");
+            if repeats {
+                headers.push("Repeat");
+            }
+            headers.push("Next run (UTC)");
+
+            console.listing(
                 headers,
                 tasks.map(|(task, has_mutex)| {
-                    [
-                        task.description.clone(),
-                        task.command_line().unwrap_or_default(),
-                        task.fields.join(" "),
-                        task.repeat_seconds
-                            .map_or(String::new(), |seconds| format!("{seconds}s")),
-                        "UTC".to_owned(),
-                        if has_mutex { "Locked" } else { "" }.to_owned(),
-                        task.next_run(now)
-                            .map_or_else(|| "No occurrence within four years".to_owned(), |next| due_date(&next)),
-                    ]
+                    let label = if has_mutex {
+                        format!("{} [locked]", task.description)
+                    } else {
+                        task.description.clone()
+                    };
+                    let mut row = vec![Cell::new(label)];
+                    if verbose {
+                        row.push(Cell::new(task.command_line().unwrap_or_default()));
+                    }
+                    row.push(Cell::new(task.fields.join(" ")));
+                    if repeats {
+                        row.push(Cell::new(
+                            task.repeat_seconds
+                                .map_or(String::new(), |seconds| format!("{seconds}s")),
+                        ));
+                    }
+                    row.push(Cell::new(task.next_run(now).map_or_else(
+                        || "No occurrence within four years".to_owned(),
+                        |next| next.strftime("%Y-%m-%d %H:%M:%S").to_string(),
+                    )));
+                    row
                 }),
             );
         }
@@ -367,7 +384,7 @@ impl<'a> JsonListing<'a> {
             crate::Error::msg(
                 500,
                 format!(
-                    "Scheduled task `{}` has no occurrence within four years",
+                    "Scheduled task [{}] has no occurrence within four years.",
                     task.description
                 ),
             )
@@ -414,7 +431,7 @@ fn from_now(now: Timestamp, next: &Zoned) -> Result<String> {
     Ok(format!("{count} {unit}{plural} from now"))
 }
 
-/// Clear overlap locks for the currently registered schedule, without touching other cache keys.
+/// Clear scheduled task overlap locks.
 #[derive(clap::Parser)]
 #[command(name = "schedule:clear-cache")]
 struct ClearCache;
@@ -428,7 +445,7 @@ impl ClearCache {
                 && lock.is_locked().await?
             {
                 lock.force_release().await?;
-                console.info(format!("Cleared overlap lock for [{}]", task.description));
+                console.success(format!("Overlap lock cleared [{}].", task.description));
                 cleared = true;
             }
         }

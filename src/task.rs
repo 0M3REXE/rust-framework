@@ -23,11 +23,11 @@ pub use tokio::{join, try_join};
 
 /// Spawn an async task with the caller's context and tracing span.
 ///
-/// The context is shared, including values and `once` memos, not copied.
-/// Errors and unwind panics are returned through Tokio's handle, not automatically
-/// reported. Dropping the handle detaches the task; it does not cancel it. This
-/// work is not tracked by the server's graceful shutdown: use [`background`]
-/// for managed fire-and-forget work.
+/// The task shares the context, including values and `once` memos, rather than
+/// copying it. Errors and unwind panics come back through Tokio's handle, and
+/// nothing reports them automatically. Dropping the handle detaches the task
+/// but does not cancel it. The server's graceful shutdown does not track this
+/// task. Use [`background`] for managed fire-and-forget work.
 ///
 /// # Panics
 ///
@@ -52,10 +52,11 @@ where
 
 /// Run a synchronous closure on Tokio's blocking pool, keeping context and tracing.
 ///
-/// Shares the caller's context. Errors and unwind panics arrive through the
-/// handle. Started blocking work cannot be aborted, even if the caller times
-/// out or drops its handle. Limit concurrency for CPU-heavy workloads; use an
-/// async task for ordinary async I/O. This work is not tracked by server shutdown.
+/// The closure shares the caller's context. Errors and unwind panics arrive
+/// through the handle. Started blocking work cannot be aborted, even if the
+/// caller times out or drops its handle. Limit concurrency for CPU-heavy
+/// workloads, and use an async task for ordinary async I/O. Server shutdown
+/// does not track this work.
 ///
 /// # Panics
 ///
@@ -81,13 +82,14 @@ where
 
 /// Schedule best-effort async work, reporting errors and unwind panics.
 ///
-/// Starts immediately with the caller's shared context and tracing span. A
-/// successful return means admission, not completion. The server waits for
-/// admitted work during graceful shutdown, and [`Application::run`](crate::Application::run)
-/// once its console command finishes; both cancel it at the deadline. This is
-/// not after-response deferral or a durable queue: there are no retries or
-/// guarantees after process exit. Nested and test command invocations and
-/// custom runtimes do not wait for background work.
+/// The work starts immediately with the caller's shared context and tracing
+/// span. A successful return means admission, not completion. The server
+/// waits for admitted work during graceful shutdown, and
+/// [`Application::run`](crate::Application::run) waits once its console
+/// command finishes. Both cancel the work at the deadline. Background work
+/// is neither after-response deferral nor a durable queue. It has no retries
+/// and no guarantees after the process exits. Nested command invocations,
+/// test command invocations, and custom runtimes do not wait for it.
 ///
 /// # Errors
 ///
@@ -124,7 +126,7 @@ pub fn background(future: impl Future<Output = Result<()>> + Send + 'static) -> 
     Ok(())
 }
 
-/// Run already-admitted work; events retain their own admission and fake checks.
+/// Run already-admitted work. Events keep their own admission and fake checks.
 pub(crate) fn run_background(
     context: Context,
     runtime: &Handle,

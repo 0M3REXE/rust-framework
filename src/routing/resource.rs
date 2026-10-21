@@ -9,6 +9,7 @@ use http::Method;
 
 use super::router::{Router, join};
 use crate::http::middleware::{IntoMiddleware, MiddlewareGroup};
+use crate::str::Str;
 
 /// One of a resource's conventional actions.
 ///
@@ -282,7 +283,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Name the resource, rather than after its module's path: `.name("photos.comments")` for
+    /// Name the resource, instead of naming it after its module's path: `.name("photos.comments")` for
     /// comments on a photo, with URIs such as `/photos/{photo}/comments`.
     pub fn name(&mut self, name: &str) -> &mut Self {
         self.name = name.trim_matches('/').to_owned();
@@ -309,7 +310,7 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Make this a single resource, such as the user's `profile`, so its URIs don't name one:
+    /// Make this a single resource, such as the user's `profile`, so its URIs don't name an instance:
     /// `/profile` and `/profile/edit`. A single resource can't have an `index` action.
     ///
     /// ```
@@ -341,8 +342,8 @@ impl<'a> ResourceRoutes<'a> {
         self
     }
 
-    /// Name the parameters of some of the resource's segments, rather than the singular of
-    /// each segment: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`.
+    /// Name the parameters of some of the resource's segments, instead of using each segment's
+    /// singular: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`.
     pub fn parameters<'n>(&mut self, names: impl IntoIterator<Item = (&'n str, &'n str)>) -> &mut Self {
         self.parameters.extend(
             names
@@ -370,7 +371,7 @@ impl<'a> ResourceRoutes<'a> {
         }
     }
 
-    /// Note definitions that can't work, for the application to report when it starts.
+    /// Record definitions that can't work, for the application to report when it starts.
     fn check(&mut self) {
         let invalid_name = self.name.is_empty()
             || self
@@ -431,7 +432,7 @@ impl<'a> ResourceRoutes<'a> {
         self.parameters
             .get(segment)
             .cloned()
-            .unwrap_or_else(|| singular(segment).replace('-', "_"))
+            .unwrap_or_else(|| segment.singular().replace('-', "_"))
     }
 }
 
@@ -446,59 +447,5 @@ impl fmt::Debug for ResourceRoutes<'_> {
                 &self.routes.iter().map(|(action, _)| action).collect::<Vec<_>>(),
             )
             .finish_non_exhaustive()
-    }
-}
-
-/// The singular of an English plural, for the parameters of resource names such as `photos`.
-fn singular(word: &str) -> String {
-    const IRREGULAR: [(&str, &str); 8] = [
-        ("people", "person"),
-        ("children", "child"),
-        ("men", "man"),
-        ("women", "woman"),
-        ("mice", "mouse"),
-        ("geese", "goose"),
-        ("teeth", "tooth"),
-        ("feet", "foot"),
-    ];
-
-    if let Some((plural, singular)) = IRREGULAR.iter().find(|(plural, _)| word.ends_with(plural)) {
-        return format!("{}{singular}", &word[..word.len() - plural.len()]);
-    }
-    if let Some(stem) = word.strip_suffix("ies").filter(|stem| !stem.is_empty()) {
-        return format!("{stem}y");
-    }
-    for suffix in ["sses", "shes", "ches", "xes", "zzes", "uses"] {
-        if word.ends_with(suffix) {
-            return word[..word.len() - 2].to_owned();
-        }
-    }
-    if word.ends_with("ss") || word.ends_with("us") || word.ends_with("is") {
-        return word.to_owned();
-    }
-
-    word.strip_suffix('s').unwrap_or(word).to_owned()
-}
-
-#[cfg(test)]
-mod tests {
-    use rstest::rstest;
-
-    use super::*;
-
-    #[rstest]
-    #[case("photos", "photo")]
-    #[case("categories", "category")]
-    #[case("addresses", "address")]
-    #[case("boxes", "box")]
-    #[case("watches", "watch")]
-    #[case("statuses", "status")]
-    #[case("status", "status")]
-    #[case("people", "person")]
-    #[case("salespeople", "salesperson")]
-    #[case("blog-posts", "blog-post")]
-    #[case("sheep", "sheep")]
-    fn singulars_follow_english_plurals(#[case] plural: &str, #[case] expected: &str) {
-        assert_eq!(singular(plural), expected);
     }
 }

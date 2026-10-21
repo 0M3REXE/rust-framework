@@ -10,7 +10,7 @@ use super::response_headers::PendingHeaders;
 
 /// Content made by the application, rather than a file on disk, sent as a
 /// download: an export, a generated PDF, a zip of a user's files. Its
-/// content type comes from its name, unless it's given one.
+/// content type comes from its name, unless you set one.
 ///
 /// ```no_run
 /// use laravel::http::Download;
@@ -61,8 +61,8 @@ impl Download {
         Self::new(name, Body::from_stream(chunks))
     }
 
-    /// Its content type, rather than the one its name suggests. One that
-    /// isn't a valid header fails the response.
+    /// Its content type, rather than the one its name suggests. A content
+    /// type that isn't a valid header value fails the response.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.headers.content_type(&content_type.into());
         self

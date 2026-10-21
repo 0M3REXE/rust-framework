@@ -1,4 +1,4 @@
-//! Named, lazy `SQLx` connections with scoped read/write routing.
+//! Named, lazy `SQLx` connections with scoped read and write routing.
 //!
 //! ```no_run
 //! # #[cfg(feature = "database-sqlite")]
@@ -62,8 +62,8 @@ pub use self::neutral::{
 pub use self::query::{Query, ResultSet};
 pub use self::transaction::Transaction;
 /// Bind and decode fieldless enums as text on driver-neutral queries.
-/// Requires Serde `Serialize` and `Deserialize`; uses their string representation,
-/// renames and aliases. Non-string serialization fails before query execution.
+/// The type must implement Serde `Serialize` and `Deserialize`. The derive uses their string
+/// representation, renames, and aliases. Non-string serialization fails before query execution.
 /// Use `db::Json` for enums with associated data or structured representations.
 ///
 /// ```no_run
@@ -88,7 +88,7 @@ pub use self::transaction::Transaction;
 /// ```
 pub use laravel_omega_macros::Enum;
 /// Map named struct fields from database columns, with optional `#[db(rename = "column")]` attributes.
-/// Uses the driver-neutral codecs; missing columns and incompatible values return errors.
+/// The derive uses the driver-neutral codecs. Missing columns and incompatible values return errors.
 pub use laravel_omega_macros::FromRow;
 /// Derive direct JSON binding for serializable application types.
 ///
@@ -105,17 +105,17 @@ pub use laravel_omega_macros::FromRow;
 pub use laravel_omega_macros::Json;
 /// Build a raw query with borrowed captured values and driver-specific placeholders.
 ///
-/// `{value}` or `{user.id}` binds a borrowed value; `{...values}` or `{...user.roles}`
+/// `{value}` or `{user.id}` binds a borrowed value. `{...values}` or `{...user.roles}`
 /// binds each item of a borrowed collection. `{...users(name, email)}` expands rows
 /// using those borrowed fields, with parentheses around each row.
-/// Empty expansions fail before acquisition. Use `{{` and `}}` for literal braces, including
-/// inside quoted SQL or comments. Bindings inside quotes/comments are rejected.
-/// The connection expression is evaluated once and is not consumed. Transactions
-/// are mutably borrowed until the returned query is executed or dropped.
-/// Without a receiver, resolves the effective default at construction using `?`;
-/// this requires a fallible caller and never implicitly joins an active transaction.
-/// SQL is checked by the database at execution, not against a schema at compilation.
-/// Manual `?`/`$1` parameters are rejected; use ordinary `query().bind()` for SQL
+/// Empty expansions fail before the query acquires a connection. Use `{{` and `}}` for literal
+/// braces, including inside quoted SQL or comments. The macro rejects bindings inside quotes or comments.
+/// The macro evaluates the connection expression once and does not consume it. A transaction
+/// stays mutably borrowed until the returned query is executed or dropped.
+/// Without a receiver, the macro resolves the effective default at construction using `?`.
+/// The caller must therefore be fallible, and the query never implicitly joins an active transaction.
+/// The database checks the SQL at execution. Nothing checks it against a schema at compilation.
+/// The macro rejects manual `?` and `$1` parameters. Use ordinary `query().bind()` for SQL
 /// containing `?` operators or dialect syntax outside the template lexer.
 ///
 /// ```no_run
@@ -227,7 +227,7 @@ impl Entry {
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        // Handles, queries and transactions hold the entry, so nothing in flight still needs these pools...
+        // Handles, queries and transactions keep the entry alive, so nothing in flight still needs these pools...
         let pools = self.pools.get_mut().unwrap_or_else(PoisonError::into_inner);
         pools.release(&self.lifecycle);
     }
@@ -271,7 +271,7 @@ impl DatabaseManager {
 
     /// Add or replace a definition. Existing handles retain their original identity and configuration.
     /// A replaced definition's pools close once no handle, query or transaction still uses them.
-    /// This is safe in provider boot hooks, `booted` callbacks, and during requests.
+    /// Call it safely in provider boot hooks, in `booted` callbacks, and during requests.
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
         let entry = Entry::new(
@@ -290,7 +290,7 @@ impl DatabaseManager {
         drop(old);
     }
 
-    /// Choose the default for future lookups. This is application-wide, not a per-request setting.
+    /// Choose the default for future lookups. The default is application-wide, not a per-request setting.
     pub fn set_default_connection(&self, name: impl Into<String>) {
         let name = name.into();
         self.registry.lock().unwrap_or_else(PoisonError::into_inner).default = name;
@@ -376,8 +376,8 @@ impl DatabaseManager {
 
     /// Run a future with a task-local default for this manager, without changing its shared default.
     /// Nested scopes restore the previous name even on panic or cancellation. Concurrent futures
-    /// are isolated. Captured contexts and framework-spawned tasks inherit the override; raw Tokio
-    /// tasks and fresh application scopes do not. Names are resolved lazily by connection lookup.
+    /// are isolated. Captured contexts and framework-spawned tasks inherit the override. Raw Tokio
+    /// tasks and fresh application scopes do not. Connection lookup resolves the name lazily.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -430,9 +430,9 @@ impl DatabaseManager {
         entry.ok_or_else(|| Error::msg(500, format!("Database connection `{name}` is not defined")))
     }
 
-    /// Create an unregistered connection. Keep the handle to reuse its pools; lookup and creation do no I/O.
-    /// Dropping the last handle closes its pools, except a native pool taken from it, which closes with its
-    /// last clone.
+    /// Create an unregistered connection. Keep the handle to reuse its pools. Creation does no I/O.
+    /// Dropping the last handle closes its pools. A native pool taken from the handle closes with its
+    /// own last clone instead.
     ///
     /// # Errors
     /// Fails when the source uses another backend.
@@ -446,8 +446,8 @@ impl DatabaseManager {
         ))
     }
 
-    /// Retire both pools. Existing logical handles reconnect lazily; checked-out transactions may finish.
-    /// Unknown names are ignored. Sticky and forced-writer routing state is retained.
+    /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
+    /// Unknown names are ignored. The connection keeps its sticky and forced-writer routing state.
     pub fn disconnect(&self, name: &str) {
         if let Ok(entry) = self.entry(name) {
             entry.disconnect();
@@ -484,7 +484,7 @@ impl DatabaseManager {
     }
 
     /// Remove a definition from future lookups. Existing handles and transactions remain valid,
-    /// and its pools close once they are released.
+    /// and the definition's pools close once they are released.
     pub fn remove_connection(&self, name: &str) {
         let old = self
             .registry
@@ -496,11 +496,11 @@ impl DatabaseManager {
     }
 
     /// Permanently close this manager's initialized pools and wait for checked-out connections.
-    /// Closure begins immediately, even if the returned future is dropped. Existing transactions may
+    /// Closing begins immediately, even if the returned future is dropped. Existing transactions may
     /// finish, but no handle can acquire or reopen a pool afterward. Unused definitions stay unopened.
-    /// Includes pools that handles can still reach, their native clones, and retired generations. A native
-    /// pool that outlived every handle to its connection belongs to the application and is not closed.
-    /// Do not await while retaining a lease yourself; custom runtimes should bound the wait.
+    /// Shutdown covers pools that handles can still reach, their native clones, and retired generations.
+    /// A native pool that outlived every handle to its connection belongs to the application and stays open.
+    /// Do not await the shutdown while you hold a connection yourself. Custom runtimes should bound the wait.
     ///
     /// ```no_run
     /// # async fn example(manager: &laravel::db::DatabaseManager) {
@@ -542,7 +542,7 @@ pub fn manager() -> Inject<DatabaseManager> {
 /// Resolve the effective default driver-neutral connection, without opening it.
 ///
 /// # Errors
-/// Fails for missing definitions or unsupported/disabled drivers.
+/// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
 #[cfg(feature = "database")]
@@ -554,7 +554,7 @@ pub fn connection() -> Result<AnyConnection> {
 /// Resolve a named driver-neutral connection, without opening it.
 ///
 /// # Errors
-/// Fails for missing definitions or unsupported/disabled drivers.
+/// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
 #[cfg(feature = "database")]
@@ -566,7 +566,7 @@ pub fn named(name: &str) -> Result<AnyConnection> {
 /// Get the default connection from the application context, without opening it.
 ///
 /// # Errors
-/// Fails when the default is undefined or uses another backend.
+/// Fails when the default is undefined or its source uses another backend.
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]
@@ -577,7 +577,7 @@ pub fn connection_for<DB: Backend>() -> Result<Connection<DB>> {
 /// Get a named connection from the application context, without opening it.
 ///
 /// # Errors
-/// Fails when the name is undefined or uses another backend.
+/// Fails when the name is undefined or its source uses another backend.
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]

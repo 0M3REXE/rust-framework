@@ -88,7 +88,7 @@ fn app(root: &Path) -> Application {
     let package = root.join("vendor/billing/views");
 
     Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
@@ -233,7 +233,7 @@ async fn csrf_helpers_use_the_sessions_token() {
 
     response
         .assert_ok()
-        .assert_see(r#"<input type="hidden" name="_token" value=""#);
+        .assert_see_html(r#"<input type="hidden" name="_token" value=""#);
 }
 
 #[tokio::test]
@@ -300,7 +300,7 @@ fn context_takes_raw_identifiers_and_string_names() {
 #[tokio::test]
 async fn without_an_engine_views_say_how_to_get_one() {
     let error = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .create()
         .scope(async { view("app", ()).render().unwrap_err() })
         .await;
@@ -322,7 +322,7 @@ async fn the_debug_page_shows_the_source_an_engine_gives_with_its_error() {
         &[("resources/views/report.broken", "<h1>Report</h1>\n{{ nmae }}\n")],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", "true"),
         ]))
@@ -340,5 +340,5 @@ async fn the_debug_page_shows_the_source_an_engine_gives_with_its_error() {
         .await
         .assert_server_error()
         .assert_see("/embedded/views/report.broken:2")
-        .assert_see(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
+        .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
 }

@@ -173,7 +173,7 @@ impl QueueManager {
     fn connection(&self, name: &str) -> Result<&ConnectionConfig> {
         self.connections
             .get(name)
-            .ok_or_else(|| Error::msg(500, format!("The queue connection `{name}` is not defined")))
+            .ok_or_else(|| Error::msg(500, format!("Queue connection [{name}] is not defined.")))
     }
 
     /// The queue a connection's jobs join when neither the job nor its dispatch names one.
@@ -228,7 +228,7 @@ impl QueueManager {
     ) -> Result<()> {
         Err(Error::msg(
             500,
-            "The database queue needs a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`",
+            "The database queue needs a database driver feature: [database-sqlite], [database-postgres] or [database-mysql]",
         ))
     }
 
@@ -250,7 +250,7 @@ impl QueueManager {
             other => Err(Error::msg(
                 500,
                 format!(
-                    "The queue connection `{connection}` uses the `{}` driver, which keeps no jobs to work",
+                    "The queue connection [{connection}] uses the [{}] driver, which keeps no jobs to work",
                     other.driver()
                 ),
             )),
@@ -283,7 +283,7 @@ impl fmt::Debug for QueueManager {
 pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
     if !config.connections.contains_key(&config.default) {
         return Err(format!(
-            "the default queue connection `{}` isn't defined",
+            "the default queue connection [{}] isn't defined",
             config.default
         ));
     }
@@ -294,7 +294,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
             && !database::is_valid_table(&database.table)
         {
             return Err(format!(
-                "the queue connection `{name}` uses the table `{}`, which must be letters, digits and underscores, \
+                "the queue connection [{name}] uses the table [{}], which must be letters, digits and underscores, \
                  optionally schema-qualified",
                 database.table
             ));
@@ -305,7 +305,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
         && !database::is_valid_table(&failed.table)
     {
         return Err(format!(
-            "failed jobs use the table `{}`, which must be letters, digits and underscores, optionally schema-qualified",
+            "failed jobs use the table [{}], which must be letters, digits and underscores, optionally schema-qualified",
             failed.table
         ));
     }
@@ -383,7 +383,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         async move {
             container::inject_in(&context)
                 .await
-                .map_err(|error| error.for_boot(format!("Injecting job `{job}` failed")))
+                .map_err(|error| error.for_boot(format!("Injecting job [{job}] failed")))
         }
     }
 }

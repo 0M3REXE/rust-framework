@@ -28,17 +28,17 @@ use crate::http::{Request, Response};
 /// # }
 /// ```
 ///
-/// Only successful responses to `GET` and `HEAD` requests are changed, so
-/// an error page is never cached, and a `Cache-Control` the handler set
-/// itself wins. With `etag`, a `200` response whose body is already in memory
-/// gets an `ETag` of its contents, and a request that already has them,
-/// by `If-None-Match`, gets a `304 Not Modified` without the body. An
-/// Inertia page is tagged once it's rendered. Streamed responses and files
-/// are left alone.
+/// The middleware changes only successful responses to `GET` and `HEAD`
+/// requests, so an error page is never cached. A `Cache-Control` the handler
+/// set itself wins. With `etag`, a `200` response whose body is already in
+/// memory gets an `ETag` of its contents. A request that already has those
+/// contents, by `If-None-Match`, gets a `304 Not Modified` without the body.
+/// An Inertia page gets its tag once it's rendered. The middleware leaves
+/// streamed responses and files alone.
 ///
-/// The `web` group sets cookies on its responses, such as the session's,
-/// and shared caches shouldn't keep a response that sets cookies, so use
-/// `public` on routes outside it.
+/// The `web` group sets cookies on its responses, such as the session's.
+/// Shared caches shouldn't keep a response that sets cookies, so use `public`
+/// only on routes outside the `web` group.
 #[derive(Debug, Clone, Default)]
 #[must_use = "cache headers do nothing unless they're added as middleware"]
 pub struct CacheHeaders {
@@ -105,8 +105,8 @@ impl CacheHeaders {
     }
 }
 
-/// The largest body an `ETag` is computed for: larger ones are usually
-/// files or exports, better left alone than read to be hashed.
+/// The largest body the middleware computes an `ETag` for. Larger bodies are
+/// usually files or exports, which are better left alone than read to be hashed.
 const ETAG_LIMIT: u64 = 1024 * 1024;
 
 impl Middleware for CacheHeaders {
@@ -130,7 +130,7 @@ impl Middleware for CacheHeaders {
             return Ok(response);
         }
 
-        // An Inertia page is rendered after the route's middleware, so it's tagged once it is...
+        // Inertia renders its page after the route's middleware, so tag the page after rendering...
         #[cfg(feature = "inertia")]
         if ::inertia::axum::is_render(&response) {
             response.extensions_mut().insert(PendingEtag(if_none_match));

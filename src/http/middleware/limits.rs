@@ -1,5 +1,5 @@
-//! Limits on handling a request: how large its body may be, with a form's
-//! uploads limited apart, and how long it may take.
+//! Limits on handling a request: how large its body may be, with a separate
+//! limit for a form's uploads, and how long it may take.
 //!
 //! Each is a middleware value that can go anywhere middleware go: on every
 //! request, a group, or a single route. The one closest to the route wins,
@@ -20,8 +20,8 @@ use crate::error::{Error, Result};
 use crate::http::{Request, Response};
 
 /// How large a body read into memory may be: JSON, a URL-encoded form, or
-/// a raw body. 2 MB unless a `LimitBody` says otherwise, since parsed JSON
-/// takes many times its size in memory. A larger body is a `413 Payload Too
+/// a raw body. The limit is 2 MB unless a `LimitBody` says otherwise, since
+/// parsed JSON takes many times its size in memory. A larger body is a `413 Payload Too
 /// Large`, whether it's read as input or by an extractor such as `Json`.
 ///
 /// Multipart forms, whose files stream to disk, have a [`LimitUploads`]
@@ -75,8 +75,8 @@ impl Middleware for LimitBody {
     }
 }
 
-/// How large a multipart form, whose files stream to disk, may be: 16 MB
-/// unless a `LimitUploads` says otherwise. A larger form is a `413 Payload
+/// How large a multipart form, whose files stream to disk, may be. The limit
+/// is 16 MB unless a `LimitUploads` says otherwise. A larger form is a `413 Payload
 /// Too Large`.
 ///
 /// ```
@@ -143,7 +143,7 @@ impl Limits {
         }
     }
 
-    /// These limits, with an outer group's for those these don't set.
+    /// These limits, with an outer group's limit wherever these don't set one.
     pub(crate) fn or(self, outer: Self) -> Self {
         Self {
             body: self.body.or(outer.body),
@@ -204,17 +204,17 @@ fn is_multipart(headers: &HeaderMap) -> bool {
 }
 
 /// The body limits closest to a request's route, known once it's routed.
-/// They're kept apart from the limits middleware record as the request
-/// passes them, so a group's limit can't replace the route's own before the
-/// group's middleware read the body.
+/// They're kept apart from the limits that middleware record as the request
+/// passes them. So a group's limit can't replace the route's own limit
+/// before the group's middleware read the body.
 #[derive(Debug, Clone, Copy)]
 pub struct RouteLimits(pub(crate) Limits);
 
-/// How long handling a request may take: 30 seconds unless a `Timeout`
-/// says otherwise. A slower request is a `503 Service Unavailable`, and
-/// reported as [`TimedOut`].
+/// How long handling a request may take. The limit is 30 seconds unless a
+/// `Timeout` says otherwise. A slower request gets a `503 Service Unavailable`
+/// and is reported as [`TimedOut`].
 ///
-/// The time is the handler's, until it returns its response: a streamed
+/// The timeout covers the handler until it returns its response. A streamed
 /// response keeps streaming after that.
 ///
 /// ```

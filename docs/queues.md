@@ -613,7 +613,7 @@ async fn busy_processors_release_podcasts(app: Application) {
 
 The job is serialized and decoded, then runs in a fresh context of the application, as a worker would run it, on the default connection. `attempt(n)` sets the number `attempt.number()` reports. The result has `assert_succeeded`, `assert_released`, `assert_released_after`, `assert_deleted`, `assert_failed`, and `assert_failed_with::<E>()`, which checks the error's type, and `error()` returns the error itself. A test attempt doesn't run the job's `failed` hook or retry it.
 
-In tests, you'll usually set the default connection to `sync`, so jobs that aren't faked run as they're dispatched. The skeleton's `src/testing.rs` does this for you.
+In tests, the default connection is usually `sync`, so jobs that aren't faked run as they're dispatched. [`for_testing`](testing.md#configuring-your-tests) sets `QUEUE_CONNECTION=sync` for you.
 
 <a name="testing-the-worker"></a>
 ### Testing the worker

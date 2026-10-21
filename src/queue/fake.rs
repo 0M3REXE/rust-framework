@@ -35,7 +35,7 @@ use crate::context::Context;
 /// }
 ///
 /// let app = Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .create();
 /// laravel::testing::__run(app.scope(async {
 ///     let queue = queue::fake();

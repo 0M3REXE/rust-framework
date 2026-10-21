@@ -25,16 +25,17 @@ pub struct Session {
     /// [base path](super::App::base_path) unless absolute.
     #[section(default = "storage/framework/sessions")]
     pub files: PathBuf,
-    /// The database connection the `database` driver uses, or `None` for the default connection.
+    /// The database connection the `database` driver uses, or the Redis connection the `redis` driver uses.
+    /// `None` uses the default connection.
     #[env("SESSION_CONNECTION")]
     pub connection: Option<String>,
     /// The table the `database` driver uses, optionally qualified by its schema, as `app.sessions`.
     #[env("SESSION_TABLE", default = "sessions")]
     pub table: String,
-    /// The odds of cleaning up expired sessions on a request: 2 in 100 by default.
+    /// The odds of cleaning up expired sessions on a request, 2 in 100 by default.
     #[section(default = Lottery { wins: 2, out_of: 100 })]
     pub lottery: Lottery,
-    /// The name of the session cookie: by default, the app's name, as `my_app_session`.
+    /// The name of the session cookie. The default is named after the app, as `my_app_session`.
     #[env(with = cookie_from_env, default = cookie_name(&App::default().name))]
     pub cookie: String,
     /// The path the session cookie is sent for.
@@ -43,10 +44,10 @@ pub struct Session {
     /// The domain the session cookie is sent for.
     #[env("SESSION_DOMAIN")]
     pub domain: Option<String>,
-    /// Whether the cookie is only sent over HTTPS. `None` follows `APP_URL`.
+    /// Whether the cookie is sent only over HTTPS. `None` follows `APP_URL`.
     #[env("SESSION_SECURE_COOKIE")]
     pub secure: Option<bool>,
-    /// Whether JavaScript is prevented from reading the cookie.
+    /// Whether the browser hides the cookie from JavaScript.
     #[env("SESSION_HTTP_ONLY", default = true)]
     pub http_only: bool,
     /// The cookie's `SameSite` attribute.
@@ -91,7 +92,7 @@ impl Lottery {
 ///
 /// ```
 /// use laravel::config::session::Driver;
-/// assert_eq!("redis".parse::<Driver>()?, Driver::Custom("redis".to_owned()));
+/// assert_eq!("dynamodb".parse::<Driver>()?, Driver::Custom("dynamodb".to_owned()));
 /// # Ok::<(), laravel::config::UnknownValue>(())
 /// ```
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -100,10 +101,13 @@ pub enum Driver {
     File,
     /// In a database table, [`Session::table`], on [`Session::connection`].
     Database,
+    /// In Redis, on the Redis connection [`Session::connection`] names, with the cache prefix. Needs the
+    /// `redis` feature.
+    Redis,
     /// In the encrypted session cookie itself.
     #[default]
     Cookie,
-    /// In memory, for tests: lost when the process exits.
+    /// In memory, for tests. The sessions are lost when the process exits.
     Memory,
     /// In a store registered by an application or package.
     Custom(String),
@@ -116,6 +120,7 @@ impl FromStr for Driver {
         match value.to_ascii_lowercase().as_str() {
             "file" => Ok(Self::File),
             "database" => Ok(Self::Database),
+            "redis" => Ok(Self::Redis),
             "cookie" => Ok(Self::Cookie),
             "memory" => Ok(Self::Memory),
             "" => Err(UnknownValue::new(value, "a session driver name")),
@@ -130,7 +135,7 @@ pub enum SameSite {
     /// Sent with top-level navigations from other sites.
     #[default]
     Lax,
-    /// Only sent with requests from the same site.
+    /// Sent only with requests from the same site.
     Strict,
     /// Sent with every request. Requires `secure`.
     None,
@@ -179,7 +184,8 @@ mod tests {
 
     #[test]
     fn custom_drivers_parse_case_insensitively() {
-        assert_eq!("Redis".parse::<Driver>(), Ok(Driver::Custom("redis".to_owned())));
+        assert_eq!("Redis".parse::<Driver>(), Ok(Driver::Redis));
+        assert_eq!("DynamoDB".parse::<Driver>(), Ok(Driver::Custom("dynamodb".to_owned())));
         assert!("".parse::<Driver>().is_err());
     }
 

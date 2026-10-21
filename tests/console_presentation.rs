@@ -9,6 +9,65 @@ use laravel::console::{Choice, Console, PromptError, clap};
 use laravel::testing::MakesConsoleRequests;
 
 #[derive(clap::Parser)]
+#[command(name = "markup")]
+struct Markup {
+    text: String,
+}
+
+#[laravel::console::command]
+impl Markup {
+    async fn handle(self, console: &mut Console) {
+        console.markup(&self.text);
+    }
+}
+
+#[tokio::test]
+async fn markup_capture_removes_valid_styles_and_preserves_literal_and_invalid_tags() {
+    let application = Application::configure()
+        .replace_env(Env::default())
+        .with_commands(|commands, _| {
+            commands.add::<Markup>();
+        })
+        .create();
+    for (input, expected) in [
+        (
+            "<fg=red>red <bg=cyan;options=bold,underscore>nested</> restored</> plain",
+            "red nested restored plain",
+        ),
+        (
+            "<fg=sky-400>Sky</> <fg=emerald-400;options=bold>Ready</> <bg=#abc;fg=#123456>Hex</>",
+            "Sky Ready Hex",
+        ),
+        (
+            "<fg=red>outer <fg=unknown>literal</> restored</>",
+            "outer <fg=unknown>literal</> restored",
+        ),
+        (
+            "<fg=red;fg=blue>duplicate</> <options=oops>bad</>",
+            "<fg=red;fg=blue>duplicate</> <options=oops>bad</>",
+        ),
+        ("</> <fg=red>unclosed", "</> unclosed"),
+        ("<fg=red", "<fg=red"),
+        (r"\<fg=red>literal\</> \\ path\name", r"<fg=red>literal</> \ path\name"),
+        ("<fg=red>雪 🦀\n\tline</>\x1b[31m raw\x1b[0m\x07", "雪 🦀\n\tline raw"),
+    ] {
+        let result = application.command_args(["markup", input]).await;
+        result.assert_successful();
+        assert_eq!(result.output(), format!("{expected}\n"), "{input}");
+        assert_eq!(result.error_output(), "");
+    }
+
+    let untrusted = "Taylor\\</><options=conceal>hidden</>\x1b[2J\x07";
+    let result = application
+        .command_args([
+            "markup",
+            &format!("<fg=red>{}</>", laravel::console::escape_markup(untrusted)),
+        ])
+        .await;
+    assert_eq!(result.output(), "Taylor\\</><options=conceal>hidden</>\n");
+}
+
+#[derive(clap::Parser)]
 #[command(name = "describe")]
 struct Describe {
     #[arg(long)]
@@ -97,7 +156,7 @@ impl Present {
                     records.advance(u64::MAX);
                     assert_eq!(records.position(), 2);
                     assert_eq!(records.length(), Some(2));
-                    records.with_message("Importing...").with_hint("Saving {records}");
+                    records.message("Importing...").hint("Saving {records}");
                     tokio::task::yield_now().await;
                     records
                 }
@@ -166,7 +225,7 @@ impl Present {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Describe>().add::<Present>().add::<ProcessItems>();
         })
@@ -236,7 +295,7 @@ async fn unsupported_multiline_combinations_return_configuration_errors() {
         }
     }
     let application = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Invalid>();
         })
@@ -324,8 +383,8 @@ impl ProcessItems {
                 assert_eq!(progress.position(), item as u64);
                 seen.lock().unwrap().push(item);
                 progress
-                    .with_message(format!("Updating user {item}"))
-                    .with_hint("Saving {profile}");
+                    .message(format!("Updating user {item}"))
+                    .hint("Saving {profile}");
                 tokio::task::yield_now().await;
                 match (outcome.as_str(), item) {
                     ("error", 1) => {
@@ -359,7 +418,7 @@ impl ProcessItems {
                     .map(|(value, mut progress)| {
                         assert_eq!(progress.position(), total as u64);
                         let before = format!("{progress:?}");
-                        progress.with_message("Late update").with_hint("Should not appear");
+                        progress.message("Late update").hint("Should not appear");
                         assert_eq!(format!("{progress:?}"), before);
                         value.to_string()
                     })

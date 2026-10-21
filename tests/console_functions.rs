@@ -117,7 +117,7 @@ async fn list_queues(
 
 fn configure() -> ApplicationBuilder {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.set(MailConfig {
                 from: "hello@example.com".to_owned(),
@@ -158,6 +158,11 @@ async fn documentation_becomes_the_commands_help() {
 
     let help = app.command("help newsletter:send").await;
     help.assert_successful();
+    for command in ["newsletter:send --help", "newsletter:send -h"] {
+        let direct = app.command(command).await;
+        direct.assert_successful();
+        assert_eq!(help.output(), direct.output());
+    }
     let text = format!("{}{}", help.output(), help.error_output());
     for expected in [
         "Send marketing emails to a user.",

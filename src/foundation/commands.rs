@@ -2,9 +2,11 @@
 
 use std::path::Path;
 
+use comfy_table::{Cell, Color};
+
 use super::{Application, ServiceProvider};
 use crate::config::dotenv;
-use crate::console::{Console, clap};
+use crate::console::{Console, Verbosity, clap};
 use crate::container::Registrar;
 use crate::crypt::Encrypter;
 use crate::routing::RouteInfo;
@@ -53,7 +55,7 @@ impl Serve {
         app.clone()
             .serve_with_output((host.as_str(), port), console)
             .await
-            .map_err(|error| anyhow::Error::new(error).context(format!("Failed to serve on {host}:{port}")))?;
+            .map_err(|error| anyhow::Error::new(error).context(format!("Failed to serve on {host}:{port}.")))?;
 
         Ok(0)
     }
@@ -81,7 +83,7 @@ impl RouteList {
     }
 }
 
-/// Set `APP_KEY` in .env to a new encryption key.
+/// Generate an application key.
 #[derive(clap::Parser)]
 #[command(name = "key:generate")]
 struct KeyGenerate {
@@ -104,7 +106,7 @@ impl KeyGenerate {
 
         let path = Path::new(".env");
         let contents = read_env_file(path, Path::new(".env.example"))
-            .map_err(|error| anyhow::Error::new(error).context("Failed to read .env"))?;
+            .map_err(|error| anyhow::Error::new(error).context("Failed to read .env."))?;
         let contents = match with_key(&contents, &key, self.force) {
             Ok(contents) => contents,
             Err(error) => {
@@ -113,8 +115,8 @@ impl KeyGenerate {
             }
         };
 
-        std::fs::write(path, contents).map_err(|error| anyhow::Error::new(error).context("Failed to write .env"))?;
-        console.info("Application key set successfully.");
+        std::fs::write(path, contents).map_err(|error| anyhow::Error::new(error).context("Failed to write .env."))?;
+        console.success("Application key set.");
 
         Ok(0)
     }
@@ -129,7 +131,7 @@ struct List;
 impl List {
     async fn handle(self, console: &mut Console) -> crate::Result<()> {
         let mut definition = crate::console::commands();
-        console.line(definition.render_help().to_string().trim_end());
+        console.help(&definition.render_help());
         Ok(())
     }
 }
@@ -147,27 +149,27 @@ impl Help {
     async fn handle(self, console: &mut Console) -> crate::Result<u8> {
         let mut definition = crate::console::commands();
         let Some(name) = self.command else {
-            console.line(definition.render_help().to_string().trim_end());
+            console.help(&definition.render_help());
             return Ok(0);
         };
 
         if let Some(command) = definition.find_subcommand_mut(&name) {
-            console.line(command.render_long_help().to_string().trim_end());
+            console.help(&command.render_long_help());
             Ok(0)
         } else {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::InvalidSubcommand,
-                format!("unrecognized subcommand '{name}'"),
+                format!("Unknown command [{name}]."),
             )
             .format(&mut definition);
-            console.error(error.to_string().trim_end());
+            console.argument_error(&error);
             Ok(2)
         }
     }
 }
 
 /// The `.env` file's contents, or the example file's when there's no `.env`
-/// yet: a fresh checkout starts from the example's settings.
+/// yet, so a fresh checkout starts from the example's settings.
 ///
 /// Only missing files fall back. Other read failures must not discard the
 /// real file's secrets or the example's settings.
@@ -216,7 +218,7 @@ fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
     // Reparse to ensure an assignment inside a multiline value did not hide the new key...
     match dotenv::parse(&contents) {
         Ok(vars) if dotenv::value(&vars, "APP_KEY") == Some(key) => Ok(contents),
-        _ => Err("Failed to set the key: write `APP_KEY=` on a line of its own in .env, and try again.".to_owned()),
+        _ => Err("Failed to set the key: write [APP_KEY=] on a line of its own in .env, and try again.".to_owned()),
     }
 }
 
@@ -236,35 +238,92 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         .collect();
 
     if options.json {
-        console.line(serde_json::to_string_pretty(&routes)?);
+        console.line(serde_json::to_string(&routes)?);
         return Ok(());
     }
 
     if routes.is_empty() {
-        console.line("Your application doesn't have any routes matching the given criteria.");
+        console.info("No routes found.");
         return Ok(());
     }
 
-    let verbose = console.is_verbose();
-    let rows = routes.iter().map(|route| {
-        let mut handler = route.handler.clone();
-        if verbose {
-            for middleware in &route.middleware {
-                handler.push_str("\n⇂ ");
-                handler.push_str(middleware);
+    let domains = routes.iter().any(|route| route.domain.is_some());
+    let full_paths = console.verbosity() >= Verbosity::VeryVerbose;
+    let handlers: Vec<_> = routes.iter().map(|route| route.handler.as_str()).collect();
+    let mut headers = vec!["Method"];
+    if domains {
+        headers.push("Domain");
+    }
+    headers.extend(["URI", "Handler"]);
+
+    let rows = routes
+        .iter()
+        .map(|route| {
+            let mut handler = if full_paths {
+                route.handler.clone()
+            } else {
+                handler_label(&route.handler, &handlers)
+            };
+            if console.is_verbose() {
+                for middleware in &route.middleware {
+                    handler.push_str("\n⇂ ");
+                    handler.push_str(if full_paths {
+                        middleware
+                    } else {
+                        middleware
+                            .split('<')
+                            .next()
+                            .unwrap_or(middleware)
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or(middleware)
+                    });
+                }
             }
-        }
-        [
-            route.methods.join("|"),
-            route.domain.clone().unwrap_or_default(),
-            route.uri.clone(),
-            handler,
-        ]
-    });
-    console.table(["Method", "Domain", "URI", "Handler"], rows);
-    console.line(format!("Showing [{}] routes", routes.len()));
+            let mut row = vec![Cell::new(route.methods.join("|")).fg(Color::Cyan)];
+            if domains {
+                row.push(Cell::new(route.domain.as_deref().unwrap_or_default()));
+            }
+            row.extend([Cell::new(&route.uri), Cell::new(handler)]);
+            row
+        })
+        .collect::<Vec<_>>();
+    console.listing(headers, rows);
+    console.line(format!("Showing [{}] routes.", routes.len()));
 
     Ok(())
+}
+
+fn handler_label(handler: &str, handlers: &[&str]) -> String {
+    if handler.contains("{{closure}}") {
+        return "Closure".to_owned();
+    }
+
+    for depth in 2..=handler.split("::").count() {
+        let label = handler_suffix(handler, depth);
+        if !handlers
+            .iter()
+            .any(|other| *other != handler && handler_suffix(other, depth) == label)
+        {
+            return label;
+        }
+    }
+
+    handler.to_owned()
+}
+
+fn handler_suffix(handler: &str, depth: usize) -> String {
+    let parts: Vec<_> = handler.split("::").collect();
+    let start = parts.len().saturating_sub(depth);
+    if start == 0 {
+        return handler.to_owned();
+    }
+    let suffix = parts[start..].join("::");
+    if parts[0] == "app" {
+        suffix
+    } else {
+        format!("{}::{suffix}", parts[0])
+    }
 }
 
 #[cfg(test)]

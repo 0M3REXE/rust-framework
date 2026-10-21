@@ -18,7 +18,7 @@ const XSRF_COOKIE: &str = "XSRF-TOKEN";
 /// comes from the same origin (`Sec-Fetch-Site: same-origin`). Otherwise it
 /// must carry the session's CSRF token: in a `_token` field, an
 /// `X-CSRF-TOKEN` header, or the `X-XSRF-TOKEN` header that JavaScript
-/// clients (including Inertia's) send from the `XSRF-TOKEN` cookie.
+/// clients, including Inertia, send from the `XSRF-TOKEN` cookie.
 ///
 /// ```
 /// use laravel::http::middleware::{MiddlewareConfig, PreventRequestForgery};
@@ -52,8 +52,8 @@ impl PreventRequestForgery {
         self
     }
 
-    /// Only check the origin, without the CSRF token fallback. Browsers only
-    /// send `Sec-Fetch-Site` over HTTPS.
+    /// Check only the origin, without the CSRF token fallback. Browsers send
+    /// `Sec-Fetch-Site` only over HTTPS.
     #[must_use]
     pub const fn origin_only(mut self) -> Self {
         self.origin_only = true;
@@ -87,6 +87,8 @@ impl PreventRequestForgery {
     }
 
     async fn token(request: &mut Request) -> Result<Option<String>> {
+        // A route without a body limit streams its body itself, so its token comes in a header...
+        let may_read_body = request.max_body().is_some();
         let is_unread_multipart =
             request.media_type().eq_ignore_ascii_case("multipart/form-data") && !request.is_loaded();
 
@@ -98,7 +100,7 @@ impl PreventRequestForgery {
             token
         } else {
             // Leave other bodies unread, so a route that streams one doesn't have it buffered first...
-            if has_input_body(request) {
+            if may_read_body && has_input_body(request) {
                 request.load_input().await?;
             }
             request.string("_token").map(str::to_owned)
@@ -115,7 +117,7 @@ impl PreventRequestForgery {
         }
 
         // A `_token` after the form's first file isn't peeked at, so read the whole form for it...
-        if is_unread_multipart {
+        if is_unread_multipart && may_read_body {
             request.load_input().await?;
             return Ok(request.string("_token").map(str::to_owned));
         }
@@ -134,7 +136,7 @@ impl Middleware for PreventRequestForgery {
         })?;
 
         let is_reading = matches!(*request.method(), Method::GET | Method::HEAD | Method::OPTIONS);
-        let is_excepted = self.except.iter().any(|pattern| request.is(pattern));
+        let is_excepted = self.except.iter().any(|pattern| request.resembles(pattern));
 
         let allowed = is_reading
             || is_excepted

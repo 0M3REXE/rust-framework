@@ -45,7 +45,7 @@ impl Payload {
     /// The payload for dispatching `job` from `context`, with a new ID.
     pub(crate) fn new<J: Job>(job: &J, context: &Context) -> Result<Self> {
         let data = serde_json::to_value(job)
-            .map_err(|error| Error::msg(500, format!("The job `{}` couldn't be encoded: {error}", J::NAME)))?;
+            .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
         let values = context.values();
 
         Ok(Self {
@@ -79,7 +79,7 @@ impl Payload {
             let error = Error::msg(
                 500,
                 format!(
-                    "The job `{}` was queued in payload format {}, which this application can't read",
+                    "The job [{}] was queued in payload format {}, which this application can't read",
                     self.job, self.version
                 ),
             );

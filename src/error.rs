@@ -33,13 +33,13 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// }
 /// ```
 ///
-/// HTTP errors with another status come from [`abort`] and friends. Errors
-/// are reported and rendered by the application's
-/// [exception handler](crate::exceptions::Exceptions).
+/// [`abort`] and the related helpers create HTTP errors with other statuses.
+/// The application's [exception handler](crate::exceptions::Exceptions)
+/// reports and renders errors.
 ///
 /// An error does nothing until it's returned.
-/// `laravel::abort(403);` on its own doesn't stop the handler, so it's a
-/// warning. The [`abort!`](crate::abort!) macro returns it for you:
+/// `laravel::abort(403);` on its own doesn't stop the handler, so the
+/// compiler warns about it. The [`abort!`](crate::abort!) macro returns it for you:
 ///
 /// ```compile_fail
 /// #![deny(unused_must_use)]
@@ -124,8 +124,8 @@ impl Error {
     /// # }
     /// ```
     ///
-    /// The header is sent however the error is rendered, unless the
-    /// response already has one of its own.
+    /// The response includes the header however the error is rendered,
+    /// unless the response already has a header of that name.
     ///
     /// # Panics
     ///
@@ -147,8 +147,9 @@ impl Error {
     }
 
     /// The status the error was given, such as by [`abort`] or [`Error::new`],
-    /// or else a `500`. A status the application maps the error's type to
-    /// applies when the error is rendered, so the response has it, not this.
+    /// or else a `500`. If the application maps the error's type to a status,
+    /// that status applies when the error is rendered. The response then has
+    /// the mapped status, not this one.
     #[must_use]
     pub fn status(&self) -> StatusCode {
         self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
@@ -165,22 +166,22 @@ impl Error {
     }
 
     /// Whether this contains an [`HttpError`] from an abort helper.
-    /// Reporting depends on the status: `abort(500)` is still a failure.
+    /// Reporting depends on the status, so `abort(500)` is still a failure.
     #[must_use]
     pub fn is_http(&self) -> bool {
         self.is::<HttpError>()
     }
 
-    /// The error's diagnostic type name as it was converted: an error from
+    /// The error's diagnostic type name as it was converted. An error from
     /// anyhow is an `anyhow::Error`. As with [`std::any::type_name`], the exact
-    /// spelling can change between Rust versions; use [`Self::is`] for identity.
+    /// spelling can change between Rust versions. Use [`Self::is`] to check the type.
     #[must_use]
     pub const fn type_name(&self) -> &'static str {
         self.type_name
     }
 
     /// Whether the error is of the given type. Context added with anyhow
-    /// doesn't hide it: an `io::Error` with context is still an `io::Error`.
+    /// doesn't hide the type. An `io::Error` with context is still an `io::Error`.
     #[must_use]
     pub fn is<E>(&self) -> bool
     where
@@ -219,8 +220,8 @@ impl Error {
 
     /// Where the error was made: the `?` that converted it, or the call to
     /// [`abort`] or [`Error::new`]. Unlike a [backtrace](Self::backtrace),
-    /// it costs nothing to keep. A handler's panic has none, since its
-    /// message says where it happened.
+    /// it costs nothing to keep. An error from a handler's panic has no
+    /// location, since the panic message says where it happened.
     #[must_use]
     pub const fn location(&self) -> Option<&'static Location<'static>> {
         self.location
@@ -244,8 +245,8 @@ impl Error {
     }
 }
 
-/// Anything anyhow converts converts with `?`: every error type, and
-/// `anyhow::Error` itself.
+/// Anything that converts into `anyhow::Error` converts with `?`. That
+/// includes every error type and `anyhow::Error` itself.
 impl<E> From<E> for Error
 where
     E: Into<anyhow::Error>,
@@ -257,8 +258,8 @@ where
 }
 
 /// An error boxed for a library that takes any error, such as a fallible
-/// Inertia prop, which comes back out whole: its status, headers and
-/// location are kept.
+/// Inertia prop. Unboxing the error restores it whole, with its status,
+/// headers and location.
 impl From<Error> for Box<dyn StdError + Send + Sync> {
     fn from(error: Error) -> Self {
         Box::new(Boxed(error))
@@ -277,8 +278,8 @@ impl Error {
     }
 }
 
-/// An [`Error`] as a standard error, which it can't be itself: its blanket
-/// `From` would then include `From<Error> for Error`.
+/// An [`Error`] as a standard error. `Error` can't be a standard error
+/// itself, because its blanket `From` would then include `From<Error> for Error`.
 #[derive(Debug)]
 struct Boxed(Error);
 

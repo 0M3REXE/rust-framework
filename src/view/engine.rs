@@ -1,4 +1,4 @@
-//! Template engines: what renders a view's file, chosen by its extension.
+//! Template engines, which render views' files. A view's extension chooses its engine.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -15,8 +15,8 @@ use crate::session::Session;
 /// Renders the templates with one file extension, such as `MiniJinja`'s
 /// `.html`.
 ///
-/// Register one for its extension, through a service provider's registrar
-/// or with `with_views`, and views with that extension render through it:
+/// Register an engine for its extension, through a service provider's registrar
+/// or with `with_views`, and views with that extension render through the engine:
 ///
 /// ```
 /// use laravel::view::{Engine, Html, Template, ViewConfig};
@@ -38,13 +38,13 @@ use crate::session::Session;
 /// ```
 ///
 /// Engines read templates with [`Template::source`] and
-/// [`ViewFile::contents`], never from their path, since a package's views
+/// [`ViewFile::contents`], never from their path, because a package's views
 /// are embedded in the binary.
 ///
-/// An engine is built once per registration, and may serve several
-/// applications, such as in tests, so anything it caches should be keyed by
-/// the application's [`ViewFinder`]. In debug mode ([`Template::debug`]),
-/// edited templates should show on the next render, without a restart.
+/// The framework builds an engine once per registration. An engine may serve
+/// several applications, such as in tests, so it should key anything it caches
+/// by the application's [`ViewFinder`]. In debug mode, which [`Template::debug`]
+/// reports, edited templates should show on the next render, without a restart.
 ///
 /// Errors in a template should be [`TemplateError`]s, so the debug page
 /// shows the file and line. Engines should offer templates Laravel Omega's
@@ -55,13 +55,13 @@ use crate::session::Session;
 /// [`csrf_field`](crate::session::csrf_field), and the session's values,
 /// from [`Template::session`].
 pub trait Engine: Send + Sync + 'static {
-    /// Render the template, or only its [block](Template::block), if one is
-    /// asked for. An engine without blocks should fail when one is.
+    /// Render the template, or only its [block](Template::block) when one is
+    /// requested. An engine without blocks should fail when a block is requested.
     ///
     /// # Errors
     ///
-    /// Fails when the template can't be read, isn't valid, or fails to
-    /// render: a server error.
+    /// Fails with a server error when the template can't be read, isn't valid,
+    /// or fails to render.
     fn render(&self, template: &Template<'_>) -> Result<Html>;
 }
 
@@ -96,7 +96,7 @@ impl Template<'_> {
         self.name
     }
 
-    /// The template's file, or where it was embedded from: for messages.
+    /// The template's file, or where it was embedded from, for messages.
     /// Read the template with [`source`](Self::source).
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -119,12 +119,12 @@ impl Template<'_> {
         &self.file.extension
     }
 
-    /// The view's data, with the data shared with every view merged under
-    /// it: a copy, built for engines that take one map. Engines that can
+    /// The view's data, merged over the data shared with every view. The map
+    /// is a copy, built for engines that take one map. Engines that can
     /// layer maps should use [`data_layers`](Self::data_layers) instead.
     ///
-    /// [Markup](Self::markup) is in it too, as strings: an engine that
-    /// escapes values must display those as they are.
+    /// The map also holds [markup](Self::markup) as strings. An engine that
+    /// escapes values must display those strings as they are.
     #[must_use]
     pub fn data(&self) -> Map<String, Value> {
         let mut data = (**self.shared).clone();
@@ -138,17 +138,17 @@ impl Template<'_> {
     }
 
     /// Markup to display as it is, without escaping, by name, as given with
-    /// [`View::with_html`](super::View::with_html). It takes the place of
-    /// data with the same names.
+    /// [`View::with_html`](super::View::with_html). Markup replaces data
+    /// with the same names.
     #[must_use]
     pub const fn markup(&self) -> &[(String, Html)] {
         self.markup
     }
 
-    /// The view's data in its three layers, each taking the place of the
-    /// ones before it where names collide. The application's layer is the
-    /// same map on every render, so an engine may convert it once and keep
-    /// it.
+    /// The view's data in its three layers, plus its markup. Each layer
+    /// replaces the ones before it where names collide. The application's
+    /// layer is the same map on every render, so an engine may convert it
+    /// once and keep the result.
     #[must_use]
     pub const fn data_layers(&self) -> DataLayers<'_> {
         DataLayers {
@@ -166,22 +166,22 @@ impl Template<'_> {
         self.block
     }
 
-    /// Finds the templates this one refers to, such as its layout.
+    /// The finder for the templates this one refers to, such as its layout.
     #[must_use]
     pub const fn finder(&self) -> &Arc<ViewFinder> {
         self.finder
     }
 
-    /// The request's session, for templates' helpers such as `session(..)`:
-    /// `None` outside of routes that start one, such as those of the `web`
-    /// group.
+    /// The request's session, for templates' helpers such as `session(..)`.
+    /// It is `None` outside routes that start a session, such as those in the
+    /// `web` group.
     #[must_use]
     pub const fn session(&self) -> Option<&Session> {
         self.session
     }
 
-    /// Whether the application is in debug mode, when templates should be
-    /// read again on every render.
+    /// Whether the application is in debug mode. In debug mode, engines should
+    /// read templates again on every render.
     #[must_use]
     pub const fn debug(&self) -> bool {
         self.config.app.debug
@@ -206,7 +206,7 @@ impl fmt::Debug for Template<'_> {
     }
 }
 
-/// A view's data, in layers: what [`Template::data_layers`] gives.
+/// A view's data in layers, as [`Template::data_layers`] returns it.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct DataLayers<'a> {
@@ -216,12 +216,12 @@ pub struct DataLayers<'a> {
     pub request: &'a Map<String, Value>,
     /// The view's own data.
     pub view: &'a Map<String, Value>,
-    /// Markup to display as it is, taking the place of all of the above.
+    /// Markup to display as it is, which replaces data with the same names in every layer above.
     pub markup: &'a [(String, Html)],
 }
 
-/// An error in a template, at a file and line: what engines report, so the
-/// debug page can show the template's source around it.
+/// An error in a template, at a file and line. Engines report these errors
+/// so the debug page can show the template's source around the line.
 #[derive(Debug)]
 pub struct TemplateError {
     message: String,
@@ -243,7 +243,7 @@ impl TemplateError {
         }
     }
 
-    /// The line it's at, counting from one.
+    /// The error's line, counting from one.
     #[must_use]
     pub const fn line(mut self, line: usize) -> Self {
         self.line = Some(line);
@@ -252,15 +252,15 @@ impl TemplateError {
 
     /// The template's source, as [`Template::source`] or
     /// [`ViewFile::contents`] read it, for the debug page to show around the
-    /// line. Without it, the page reads the template's path, which an
-    /// embedded view may not have on disk.
+    /// line. Without the source, the page reads the template's path, which may
+    /// not exist on disk for an embedded view.
     #[must_use]
     pub fn contents(mut self, contents: impl Into<Cow<'static, str>>) -> Self {
         self.contents = Some(contents.into());
         self
     }
 
-    /// The error that caused it.
+    /// The error that caused this one.
     #[must_use]
     pub fn caused_by(mut self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         self.source = Some(source.into());

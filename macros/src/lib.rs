@@ -148,7 +148,8 @@ pub fn service(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Turn an async function into middleware: a unit struct named after the function.
+/// Turn an async function into middleware: a struct named after the function, with the
+/// arguments after `next` as its fields.
 #[proc_macro_attribute]
 pub fn middleware(args: TokenStream, input: TokenStream) -> TokenStream {
     if !args.is_empty() {
@@ -202,8 +203,8 @@ pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
 /// whose names start with a dot, such as `.DS_Store`, are left out.
 ///
 /// Each file is included with `include_bytes!`, so editing one rebuilds
-/// the crate. Adding a file doesn't, since Cargo can't watch a directory:
-/// touch a source file, or rebuild, after adding one.
+/// the crate. Adding a file doesn't rebuild it, since Cargo can't watch a
+/// directory. After adding a file, touch a source file or rebuild.
 #[proc_macro]
 pub fn embed(input: TokenStream) -> TokenStream {
     let literal = parse_macro_input!(input as LitStr);
@@ -229,7 +230,7 @@ fn embed_directory(relative: &str) -> Result<proc_macro2::TokenStream, String> {
     let directory = path_string(&directory)?;
     let entries = files
         .iter()
-        .map(|(name, path)| path_string(path).map(|path| quote! { (#name, include_bytes!(#path) as &[u8]) }))
+        .map(|(name, path)| path_string(path).map(|path| quote! { (#name, ::core::include_bytes!(#path) as &[u8]) }))
         .collect::<Result<Vec<_>, _>>()?;
 
     Ok(quote! {

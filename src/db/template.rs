@@ -6,8 +6,8 @@ use super::sqlx::AssertSqlSafe;
 use super::{AnyConnection, AnyQuery, Driver};
 
 /// Prepare SQL written with `{name}` identifiers and `?` placeholders for the connection's
-/// driver. Each name is replaced by its quoted identifier, and placeholders are numbered on
-/// PostgreSQL. Identifiers must already be checked with [`is_identifier_path`].
+/// driver. The function replaces each name with its quoted identifier and numbers placeholders on
+/// PostgreSQL. Check identifiers with [`is_identifier_path`] first.
 pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &[(&str, &str)]) -> AnyQuery<'static> {
     let driver = connection.driver();
     let quote = |identifier: &str| {
@@ -32,7 +32,7 @@ pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &
     connection.query(AssertSqlSafe(sql))
 }
 
-/// Whether a table name is safe to quote into SQL: identifiers, optionally schema-qualified.
+/// Whether a table name is safe to quote into SQL. It must be an identifier, optionally schema-qualified.
 pub(crate) fn is_identifier_path(table: &str) -> bool {
     let is_identifier = |part: &str| {
         part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')

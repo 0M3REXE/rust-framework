@@ -163,10 +163,7 @@ impl Activity {
         progress.advance(u64::MAX);
         let position = progress.position();
         assert_eq!(progress.length(), if self.spinner { None } else { Some(3) });
-        progress
-            .with_message("Working...")
-            .with_hint("A temporary hint")
-            .with_hint("");
+        progress.message("Working...").hint("A temporary hint").hint("");
         match self.outcome.as_str() {
             "finish" => progress.finish("Done.")?,
             "cancel" => progress.cancel("Cancelled explicitly.")?,
@@ -195,7 +192,7 @@ impl Activity {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Profile>().add::<Input>().add::<Activity>();
         })
@@ -360,7 +357,7 @@ async fn duplicate_menu_values_are_rejected_before_interaction() {
         }
     }
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<DuplicateMenu>();
         })
@@ -421,7 +418,7 @@ async fn password_prompt_defaults_are_redacted_from_debug_output() {
         }
     }
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<DebugPassword>();
         })

@@ -27,16 +27,16 @@ impl Application {
     /// that read it directly, so call it from `main` before starting threads
     /// of your own.
     ///
-    /// It installs the application's [logger](Self::init_logging) too, and
-    /// stops with exit status `1` when a log channel can't be written, such
-    /// as a `daily` channel whose directory isn't writable, rather than run
-    /// without logs. A logger installed before `run` is kept.
+    /// It also installs the application's [logger](Self::init_logging). When
+    /// a log channel can't be written, such as a `daily` channel whose
+    /// directory isn't writable, `run` stops with exit status `1` rather than
+    /// run without logs. If a logger was installed before `run`, `run` keeps it.
     ///
     /// Once a command finishes, admitted [background work](crate::task::background)
     /// gets up to the `server` section's `shutdown_timeout` to finish before
-    /// the process exits, and is cut off at that deadline or on Ctrl+C or
-    /// `SIGTERM`. The command's exit code is kept either way. Blocking work
-    /// still running a second after that is left behind as the process exits.
+    /// the process exits. `run` cuts the work off at that deadline, or on Ctrl+C
+    /// or `SIGTERM`. The command's exit code is kept either way. The process
+    /// exits without waiting for blocking work still running a second after that.
     #[must_use]
     pub fn run(self) -> ExitCode {
         let mut arguments = std::env::args_os();
@@ -97,7 +97,10 @@ impl Application {
         arguments: Result<Vec<OsString>, String>,
         console: &mut Console,
     ) -> u8 {
-        Context::new(Arc::clone(&self.shared), None)
+        let started = std::time::Instant::now();
+        let context = Context::new(Arc::clone(&self.shared), None);
+        context
+            .clone()
             .scope(async {
                 let result = AssertUnwindSafe(async {
                     self.boot().await?;
@@ -117,10 +120,24 @@ impl Application {
                 .await
                 .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
 
-                match result {
+                // Report the failure in the command's span, so it's part of the command's trace...
+                let span = context.command_span().entered();
+                let code = match result {
                     Ok(code) => code,
                     Err(error) => self.command_failed(&error, console),
+                };
+                span.record("process.exit.code", i64::from(code));
+                if code != 0 {
+                    span.record("otel.status_code", "error");
                 }
+                tracing::debug!(
+                    target: super::logging::COMMAND_TARGET,
+                    exit_code = code,
+                    duration_ms = crate::foundation::logging::duration_ms(started.elapsed()),
+                    "Command finished",
+                );
+
+                code
             })
             .await
     }
@@ -133,28 +150,28 @@ impl Application {
             return 130;
         }
 
-        // A reader of the console that stopped reading, such as `head`, isn't a failure; 141 is SIGPIPE's status...
+        // A console reader that stopped reading, such as `head`, isn't a failure. 141 is SIGPIPE's status...
         if crate::console::OutputClosed::is(error) {
             return 141;
         }
 
-        self.shared.exceptions.report(error);
+        self.shared.exceptions.report_for_console(error);
         console.error(error.to_string());
         1
     }
 
-    /// Boot the application, then serve it until it's told to stop, by
-    /// Ctrl+C or, as process managers and containers do, `SIGTERM`.
+    /// Boot the application, then serve it until Ctrl+C or `SIGTERM` tells it
+    /// to stop. Process managers and containers send `SIGTERM`.
     ///
-    /// Stopping is graceful: the server stops accepting connections, and
+    /// Stopping is graceful. The server stops accepting connections, and
     /// requests in progress get up to the `server` section's
     /// `shutdown_timeout` to finish, so a deploy doesn't cut them off.
-    /// Requests still running after that are cut off with a `503`, even if
-    /// the runtime goes on running other work.
+    /// The server cuts off requests still running after that with a `503`,
+    /// even if the runtime goes on running other work.
     ///
     /// # Errors
     ///
-    /// Fails when the application fails to boot, or the address can't be bound.
+    /// Fails when the application fails to boot, or when the address can't be bound.
     pub async fn serve(self, address: impl tokio::net::ToSocketAddrs) -> std::io::Result<()> {
         self.serve_with_output(address, &mut Console::terminal()).await
     }
@@ -190,7 +207,7 @@ impl Application {
         let ticks = crate::task::ticks::start(&self.shared);
 
         console.info(format!(
-            "\n  {} is running at http://{address}\n\n  Press Ctrl+C to stop the server\n",
+            "{} is running at http://{address}\n\nPress Ctrl+C to stop the server\n",
             self.config().app.name
         ));
 
@@ -231,7 +248,7 @@ impl Application {
             () = deadline => {
                 tracing::warn!(target: "laravel::server", "Stopped with work still in progress after {grace:?}");
 
-                // Connections outlive the server future; cut off requests before allowing connections to close...
+                // Connections outlive the server future, so cut off requests before allowing connections to close...
                 self.shared.shutdown.cut_off();
                 let database = close_database(&self.shared);
                 let _ = tokio::time::timeout(CLOSING, async {
@@ -285,7 +302,7 @@ async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
         }
     };
 
-    // Cut-off work ends at its next poll; let it release connections before the pools close...
+    // Cut-off work ends at its next poll, so let it release connections before the pools close...
     if !finished {
         shared.shutdown.cut_off();
         deadline = tokio::time::Instant::now() + CLOSING;
@@ -313,7 +330,7 @@ fn default_to_serve(arguments: &mut Vec<OsString>) {
 /// How long connections and background work get to close once they are cut off.
 const CLOSING: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Wait to be told to stop: Ctrl+C, or `SIGTERM` where there are signals.
+/// Wait for Ctrl+C, or for `SIGTERM` on platforms with signals.
 pub async fn shutdown_signal() {
     #[cfg(unix)]
     let interrupt = async {
@@ -380,7 +397,7 @@ mod tests {
     ) -> crate::foundation::ApplicationBuilder {
         let work = Work(std::sync::Mutex::new(Some(Box::pin(work))));
         Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_services(|services| {
                 services.instance(work);
             })
@@ -506,7 +523,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn commands_without_background_work_finish_immediately() {
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_config(|config, _| config.server.shutdown_timeout = Duration::from_secs(60))
             .with_routing(|routing, _| {
                 routing.web(|route| {
@@ -524,7 +541,7 @@ mod tests {
     #[test]
     fn output_nobody_reads_ends_the_command_quietly() {
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
         let mut console = Console::captured();
         let closed = std::io::Error::new(std::io::ErrorKind::BrokenPipe, crate::console::OutputClosed);
@@ -536,13 +553,13 @@ mod tests {
     #[tokio::test]
     async fn commands_end_quietly_once_nothing_reads_their_output() {
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
 
         let code = app
             .run_command(
                 "app".into(),
-                Ok(vec!["route:list".into()]),
+                Ok(vec!["route:list".into(), "--json".into()]),
                 &mut Console::with_closed_stdout(),
             )
             .await;
@@ -553,7 +570,7 @@ mod tests {
     #[test]
     fn failures_after_stdout_closes_still_print_their_message() {
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
         let mut console = Console::with_closed_stdout();
         console.line("a row nobody reads");
@@ -566,7 +583,7 @@ mod tests {
     #[test]
     fn other_broken_pipes_are_failures() {
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
         let mut console = Console::captured();
         let child = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
@@ -578,7 +595,7 @@ mod tests {
     #[test]
     fn a_builder_whose_application_cant_start_exits_with_a_failure() {
         let code = Application::configure()
-            .with_env(crate::config::Env::from_iter([("APP_DEBUG", "maybe")]))
+            .replace_env(crate::config::Env::from_iter([("APP_DEBUG", "maybe")]))
             .run();
 
         assert_eq!(code, ExitCode::FAILURE);
@@ -589,7 +606,7 @@ mod tests {
         let file = std::env::temp_dir().join(format!("laravel-unwritable-logs-{}", std::process::id()));
         std::fs::write(&file, "").unwrap();
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_config({
                 let file = file.clone();
                 move |config, _| {
@@ -628,7 +645,7 @@ mod tests {
                 std::process::exit(101);
             });
             let app = Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_config(|config, _| config.logging.channels = Vec::new())
                 .with_commands(|commands, _| {
                     commands.add::<BlockCommand>();
@@ -686,7 +703,7 @@ mod tests {
 
         for held_lease in [false, true] {
             let app = Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
                     config.server.shutdown_timeout = Duration::from_millis(200);
                     config
@@ -834,7 +851,7 @@ mod tests {
             let release = Arc::new(Notify::new());
             let dropped = Arc::new(AtomicUsize::new(0));
             let app = Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
                     config.server.shutdown_timeout = Duration::from_millis(200);
                 })
@@ -941,7 +958,7 @@ mod tests {
         let reported = Arc::new(AtomicUsize::new(0));
         let flushed = Arc::new(AtomicUsize::new(0));
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_services(|services| {
                 services.instance(Ticked(AtomicUsize::new(0)));
             })
@@ -1007,7 +1024,7 @@ mod tests {
         struct Buffer(AtomicUsize);
         let flushed = Arc::new(std::sync::Mutex::new(Vec::new()));
         let app = Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_services(|services| {
                 services.instance(Buffer(AtomicUsize::new(0)));
             })
@@ -1055,7 +1072,7 @@ mod tests {
             let release = Arc::new(Notify::new());
             let events = Arc::new(std::sync::Mutex::new(Vec::new()));
             let app = Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
                     config.server.shutdown_timeout = Duration::from_millis(200);
                 })

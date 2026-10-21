@@ -23,7 +23,7 @@
 //! }
 //!
 //! let app = laravel::Application::configure()
-//!     .with_env(laravel::config::Env::default())
+//!     .replace_env(laravel::config::Env::default())
 //!     .with_services(|services| { services.instance(Greetings); })
 //!     .with_commands(|commands, _| { commands.add::<Greet>(); })
 //!     .create();
@@ -36,10 +36,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
+use std::fmt::Write;
 use std::panic::AssertUnwindSafe;
 
 use futures_util::future::BoxFuture;
 use indexmap::IndexMap;
+use tracing::Instrument;
 
 use crate::Application;
 use crate::config::Section;
@@ -47,12 +49,14 @@ use crate::container::{self, Inject};
 use crate::context::Context;
 use crate::error::Result;
 
+pub(crate) mod markup;
 mod output;
 mod progress;
 mod prompt;
 pub(crate) mod signals;
 mod verbosity;
 
+pub use markup::escape_markup;
 pub use output::Console;
 pub(crate) use output::OutputClosed;
 pub use progress::{Progress, ProgressGroup, ProgressUpdate};
@@ -70,9 +74,9 @@ pub use clap;
 /// On a function, the attribute takes the command's name, then any of clap's `#[command(..)]`
 /// options, such as `visible_alias = "mail"` or `hide = true`. The function's doc comment is the
 /// command's description. Its arguments are the command line, with their doc comments as help
-/// and clap's `#[arg(..)]` options, except for one `&mut Console`, one `&Application`, and any
-/// `Inject<T>` services and `Section<T>` config sections, which are resolved when it runs.
-/// Command functions in the `app` crate are [discovered](Commands::discover).
+/// and clap's `#[arg(..)]` options. The exceptions are one `&mut Console`, one `&Application`, and
+/// any `Inject<T>` services and `Section<T>` config sections, which Laravel Omega resolves when the
+/// command runs. Command functions in the `app` crate are [discovered](Commands::discover).
 ///
 /// ```
 /// use laravel::console::{Console, command};
@@ -95,7 +99,7 @@ pub use clap;
 ///
 /// # fn main() {
 /// let app = laravel::Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .with_commands(|commands, _| { commands.add::<greet>(); })
 ///     .create();
 ///
@@ -109,7 +113,7 @@ pub use clap;
 /// On an impl, the struct derives `clap::Parser` and names itself with `#[command(name = ..)]`.
 /// Its `handle` method consumes `self` and takes the same dependencies in any order. Either form
 /// returns `()`, `u8`, `laravel::Result<()>` or `laravel::Result<u8>`. See the
-/// [module example](self). Generic functions, impls and methods are not supported.
+/// [module example](self). The attribute doesn't support generic functions, impls, or methods.
 ///
 /// ```compile_fail
 /// use laravel::console::clap;
@@ -135,7 +139,7 @@ pub use laravel_omega_macros::command;
 #[doc(hidden)]
 pub use inventory as __inventory;
 
-/// A discovered command: what [`Commands::discover`] registers for its crate.
+/// A discovered command, which [`Commands::discover`] registers for its crate.
 #[doc(hidden)]
 pub struct __Registration {
     pub crate_name: &'static str,
@@ -145,7 +149,7 @@ pub struct __Registration {
 }
 inventory::collect!(__Registration);
 
-/// A typed command. Usually implemented by [`macro@command`].
+/// A typed command, usually implemented by [`macro@command`].
 ///
 /// Its clap definition supplies the name, description, arguments and options.
 /// Every invocation boots the application and receives a fresh application context.
@@ -153,9 +157,10 @@ pub trait Command: clap::Parser + Send + 'static {
     /// Register a synchronous callback for one or more signals during this invocation.
     ///
     /// Import `Command` to use `self.trap`. Callbacks run on the command's task,
-    /// in its application context, whenever it yields. Keep callbacks short:
-    /// request a stop here, then await cleanup in the handler. Registrations end
-    /// when the handler returns, fails, panics or is cancelled. No guard is needed.
+    /// in its application context, whenever it yields. Keep callbacks short.
+    /// Request a stop in the callback, then await cleanup in the handler.
+    /// Registrations end when the handler returns, fails, panics or is
+    /// cancelled. No guard is needed.
     ///
     /// ```no_run
     /// use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
@@ -182,8 +187,8 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// Multiple traps are additive. Each matching callback receives the signal in
     /// registration order. A signal does not automatically stop the handler or
-    /// change its exit status. OS notifications can coalesce. Captured tests only
-    /// deliver signals supplied by [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal).
+    /// change its exit status. OS notifications can coalesce. Captured tests deliver
+    /// only the signals that [`TestCommand::sends_signal`](crate::testing::TestCommand::sends_signal) supplies.
     ///
     /// # Errors
     ///
@@ -192,8 +197,8 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// # Panics
     ///
-    /// Panics outside a command invocation. Callback panics are handled like
-    /// command panics: reported failures with exit status `1`.
+    /// Panics outside a command invocation. A callback panic is handled like a
+    /// command panic, as a reported failure with exit status `1`.
     #[track_caller]
     fn trap(&self, signals: impl Into<Signals>, callback: impl FnMut(Signal) + Send + 'static) -> std::io::Result<()> {
         signals::trap("Command::trap()", signals.into(), callback)
@@ -203,19 +208,19 @@ pub trait Command: clap::Parser + Send + 'static {
     ///
     /// # Errors
     ///
-    /// A failure is reported through the application's exception handler and
-    /// printed to stderr, with exit status `1`.
+    /// Laravel Omega reports a failure through the application's exception
+    /// handler and prints it to stderr. The command ends with exit status `1`.
     fn handle(self, app: &Application, console: &mut Console) -> impl Future<Output = Result<u8>> + Send;
 }
 
 /// The current application's complete console definition, including every command.
 ///
-/// Returns an owned metadata copy: changing it does not change registered commands.
-/// Global options and help are built, and CLI invocations retain their executable name.
+/// Returns an owned copy of the metadata, so changing it doesn't change registered commands.
+/// The copy includes the global options and help, and CLI invocations keep their executable name.
 /// In HTTP handlers and application scopes, the executable name defaults to `app`.
 ///
 /// ```
-/// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+/// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
 /// # laravel::testing::__run(app.scope(async {
 /// let definition = laravel::console::commands();
 /// assert!(definition.find_subcommand("route:list").is_some());
@@ -349,7 +354,7 @@ pub struct Commands {
     registered: IndexMap<String, Registered>,
     /// The crates whose commands have been discovered.
     discovered_crates: HashSet<String>,
-    /// Commands two discovered registrations in one crate both name, as startup errors.
+    /// Startup errors for command names that two discovered registrations in one crate share.
     conflicts: Vec<String>,
 }
 
@@ -390,10 +395,10 @@ impl Commands {
         self
     }
 
-    /// Register this crate's command functions, marked with [`macro@command`]. Command structs
-    /// are registered with [`add`](Self::add). Applications discover the `app` crate
-    /// automatically, before their `with_commands` callbacks, so those can still replace or add
-    /// commands. Packages opt in with [`Registrar::discover`](crate::container::Registrar::discover).
+    /// Register this crate's command functions, marked with [`macro@command`]. Register command
+    /// structs with [`add`](Self::add). Applications discover the `app` crate automatically, before
+    /// their `with_commands` callbacks, so the callbacks can still replace or add commands.
+    /// Packages opt in with [`Registrar::discover`](crate::container::Registrar::discover).
     /// Two of a crate's command functions with the same name stop the application from starting.
     ///
     /// ```
@@ -418,7 +423,7 @@ impl Commands {
             let name = (command.definition)().get_name().to_owned();
             if let Some(previous) = names.insert(name.clone(), (command.name)()) {
                 self.conflicts.push(format!(
-                    "`{name}` is registered by both `{previous}` and `{}`",
+                    "Command [{name}] is registered by both [{previous}] and [{}].",
                     (command.name)()
                 ));
             }
@@ -429,8 +434,21 @@ impl Commands {
     }
 
     pub(crate) fn definition(&self) -> clap::Command {
+        let heading = clap::builder::styling::Style::new().bold();
+        let literal = clap::builder::styling::AnsiColor::Cyan.on_default();
+        let styles = clap::builder::Styles::styled()
+            .header(heading)
+            .usage(heading)
+            .literal(literal)
+            .placeholder(clap::builder::styling::Style::new());
+
         clap::Command::new("app")
-            .about("The application's console")
+            .about("Laravel Omega")
+            .styles(styles)
+            .help_template(format!(
+                "{{about}}\n\n{{usage-heading}} {{usage}}\n\n{heading}Options:{heading:#}\n{{options}}{{after-help}}"
+            ))
+            .after_help(self.listing())
             .disable_help_subcommand(true)
             .subcommand_required(true)
             .arg(
@@ -449,11 +467,55 @@ impl Commands {
                     .global(true)
                     .display_order(usize::MAX - 2)
                     .conflicts_with("verbose")
-                    .help("Suppress ordinary output and progress, while retaining errors")
+                    .help("Show errors only")
                     .action(clap::ArgAction::SetTrue),
             )
             .arg(verbose_option())
             .subcommands(self.registered.values().map(|command| command.definition.clone()))
+    }
+
+    fn listing(&self) -> clap::builder::StyledStr {
+        let mut commands: Vec<_> = self
+            .registered
+            .values()
+            .map(|command| &command.definition)
+            .filter(|command| !command.is_hide_set())
+            .collect();
+        commands.sort_by_key(|command| {
+            let name = command.get_name();
+            (name.split_once(':').map_or("", |(namespace, _)| namespace), name)
+        });
+
+        let width = commands
+            .iter()
+            .map(|command| command.get_name().len())
+            .max()
+            .unwrap_or(0);
+        let heading = clap::builder::styling::Style::new().bold();
+        let literal = clap::builder::styling::AnsiColor::Cyan.on_default();
+        let mut listing = format!("{heading}Commands:{heading:#}\n");
+        let mut previous_namespace = "";
+
+        for command in commands {
+            let name = command.get_name();
+            let namespace = name.split_once(':').map_or("", |(namespace, _)| namespace);
+            if namespace != previous_namespace {
+                let _ = writeln!(listing, "\n{heading} {namespace}{heading:#}");
+                previous_namespace = namespace;
+            }
+
+            let _ = write!(listing, "  {literal}{name:width$}{literal:#}  ");
+            if let Some(about) = command.get_about().or_else(|| command.get_long_about()) {
+                let _ = write!(listing, "{}", about.ansi());
+            }
+            let aliases: Vec<_> = command.get_visible_aliases().collect();
+            if !aliases.is_empty() {
+                let _ = write!(listing, " [aliases: {}]", aliases.join(", "));
+            }
+            listing.push('\n');
+        }
+
+        listing.into()
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
@@ -469,7 +531,9 @@ impl Commands {
 
             for name in std::iter::once(owner).chain(command.definition.get_all_aliases()) {
                 if let Some(previous) = names.insert(name, owner) {
-                    return Err(format!("`{name}` is registered by both `{previous}` and `{owner}`"));
+                    return Err(format!(
+                        "Command [{name}] is registered by both [{previous}] and [{owner}]."
+                    ));
                 }
             }
         }
@@ -496,11 +560,11 @@ impl Commands {
         if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "the argument '--quiet' cannot be used with '--verbose'",
+                "Argument [--quiet] cannot be used with [--verbose].",
             )
             .format(&mut root);
 
-            console.error(error.to_string().trim_end());
+            console.argument_error(&error);
 
             return Ok(2);
         }
@@ -519,12 +583,30 @@ impl Commands {
         let context = Context::expect("console command execution");
         context.set_console_definition(definition);
 
+        // Long-running commands have no span of their own, but their requests and scheduled tasks do...
+        if !LONG_RUNNING.contains(&name.as_str()) {
+            context.set_command_span(tracing::info_span!(
+                target: crate::foundation::logging::COMMAND_TARGET,
+                "command",
+                command = %name,
+                otel.name = %name,
+                otel.status_code = tracing::field::Empty,
+                process.exit.code = tracing::field::Empty,
+            ));
+        }
+
         let (callbacks, signals) = signals::SignalScope::new(console.is_captured(), console.signals.clone());
         context.set_command_signals(callbacks);
 
-        signals.run((registered.run)(matches, app, console)).await?
+        signals
+            .run((registered.run)(matches, app, console))
+            .instrument(context.command_span())
+            .await?
     }
 }
+
+/// Commands that run until they're stopped, whose spans would last as long as the process.
+const LONG_RUNNING: [&str; 2] = ["serve", "schedule:work"];
 
 fn render_parse_error(
     error: &clap::Error,
@@ -535,20 +617,39 @@ fn render_parse_error(
     let code = error.exit_code() as u8;
 
     if error.use_stderr() {
-        console.error(error.to_string().trim_end());
+        console.argument_error(error);
 
         return code;
     }
 
     // Reparse without display actions so help and version output honor verbosity flags...
-    if let Ok(matches) = without_display_actions(with_local_verbosity(definition.clone()))
-        .ignore_errors(true)
-        .try_get_matches_from(arguments)
-    {
+    let mut parser = without_display_actions(with_local_verbosity(definition.clone())).ignore_errors(true);
+    if let Ok(matches) = parser.try_get_matches_from_mut(arguments) {
         console.set_verbosity(Verbosity::from_matches(&matches));
+
+        if error.kind() == clap::error::ErrorKind::DisplayHelp {
+            let mut definition = definition.clone().bin_name(parser.get_bin_name().unwrap_or("app"));
+            definition.build();
+            let mut command = &mut definition;
+            let mut current = &matches;
+            while let Some((name, child)) = current.subcommand() {
+                command = command
+                    .find_subcommand_mut(name)
+                    .expect("a parsed subcommand is registered");
+                current = child;
+            }
+            let help = if matches.subcommand().is_some() {
+                command.render_long_help()
+            } else {
+                command.render_help()
+            };
+            console.help(&help);
+
+            return code;
+        }
     }
 
-    console.line(error.to_string().trim_end());
+    console.help(&error.render());
 
     code
 }
@@ -557,7 +658,7 @@ fn validate_global_options(command: &clap::Command) -> Result<(), String> {
     for argument in command.get_arguments() {
         if is_reserved_option(argument) {
             return Err(format!(
-                "Command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose or no-interaction options. Remove it and use `Console::verbosity()` or `Console::is_interactive()` instead.",
+                "Command [{}] defines argument [{}], which conflicts with the console's reserved quiet, verbose or no-interaction options. Remove it and use [Console::verbosity()] or [Console::is_interactive()] instead.",
                 command.get_name(),
                 argument.get_id(),
             ));
@@ -587,7 +688,7 @@ fn is_reserved_option(argument: &clap::Arg) -> bool {
 }
 
 fn with_local_verbosity(mut command: clap::Command) -> clap::Command {
-    // Local counters let us sum verbosity across subcommands instead of propagating only the last count...
+    // Local counters sum `-v` across subcommands, where a global counter would keep only the last count...
     command = if command.get_arguments().any(|arg| arg.get_id() == "verbose") {
         command.mut_arg("verbose", |arg| arg.global(false))
     } else {
@@ -715,7 +816,7 @@ mod tests {
     #[tokio::test]
     async fn app_commands_are_discovered_before_application_callbacks() {
         let discovered = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
         discovered
             .command("discovered:probe")
@@ -724,7 +825,7 @@ mod tests {
             .assert_output_contains("discovered");
 
         let replaced = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_commands(|commands, _| {
                 commands.add::<Replacement>();
             })
@@ -756,7 +857,7 @@ mod tests {
     #[test]
     fn two_discovered_commands_with_one_name_stop_the_application() {
         let error = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_commands(|commands, _| {
                 commands.discover("conflicting_package").discover("conflicting_package");
             })
@@ -766,7 +867,7 @@ mod tests {
         assert_eq!(
             error,
             StartupError::Commands(
-                "`discovered:probe` is registered by both `conflicting_package::first` and `conflicting_package::second`"
+                "Command [discovered:probe] is registered by both [conflicting_package::first] and [conflicting_package::second]."
                     .to_owned()
             )
         );

@@ -170,10 +170,10 @@ impl<'c> AnyQuery<'c> {
         self.select_one().await?.as_ref().map(T::from_row).transpose()
     }
 
-    /// Decode the first row's only column; nullable decoding distinguishes SQL NULL from no row.
+    /// Decode the first row's only column. Nullable decoding distinguishes SQL NULL from no row.
     ///
     /// # Errors
-    /// Fails on execution/decoding errors or when a returned row has multiple columns.
+    /// Fails on execution or decoding errors, or when a returned row has multiple columns.
     pub async fn scalar<T: Decode>(self) -> Result<Option<T>> {
         self.select_one()
             .await?
@@ -206,7 +206,7 @@ impl<'c> AnyQuery<'c> {
     }
 
     /// Execute an insert on the writer and fetch its first returned row, or `None` for no rows.
-    /// Supply `RETURNING` explicitly where supported; this method does not rewrite SQL.
+    /// Supply `RETURNING` explicitly where the backend supports it. This method does not rewrite SQL.
     /// Modification bookkeeping matches [`Self::insert`].
     ///
     /// ```no_run
@@ -218,7 +218,7 @@ impl<'c> AnyQuery<'c> {
     /// ```
     ///
     /// # Errors
-    /// Fails on acquisition, bindings or execution, including unsupported SQL syntax.
+    /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
     pub async fn insert_returning(self) -> Result<Option<AnyRow>> {
         dispatch!(self, AnyQuery, query => query.insert_returning().await.map(|row| row.map(Into::into)))
     }
@@ -233,7 +233,7 @@ impl<'c> AnyQuery<'c> {
     }
 
     /// Execute an insert and map its first returned row, or `None`.
-    /// Mapping happens after execution; use a transaction to roll back on mapping failure.
+    /// Mapping happens after execution. Use a transaction to roll back on mapping failure.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -247,7 +247,7 @@ impl<'c> AnyQuery<'c> {
     /// ```
     ///
     /// # Errors
-    /// Returns execution or row-mapping errors; backend support is required.
+    /// Returns execution or row-mapping errors. The backend must support `RETURNING`.
     pub async fn insert_returning_as<T: FromRow>(self) -> Result<Option<T>> {
         self.insert_returning().await?.as_ref().map(T::from_row).transpose()
     }
@@ -261,8 +261,8 @@ impl<'c> AnyQuery<'c> {
     }
 
     /// Execute an update on the writer and return its first row, or `None`.
-    /// Supply `RETURNING` explicitly; only positive native affected rows mark modified.
-    /// All results are consumed before returning; additional rows are discarded.
+    /// Supply `RETURNING` explicitly. Only a positive native affected-row count marks the scope modified.
+    /// The method consumes all results before returning and discards additional rows.
     ///
     /// # Errors
     /// Returns acquisition, binding or SQL execution errors, including unsupported syntax.
@@ -282,7 +282,7 @@ impl<'c> AnyQuery<'c> {
     /// See [`Self::insert_returning_as`] for mapping and [`Self::update_returning`] for bookkeeping.
     ///
     /// # Errors
-    /// Returns execution or mapping errors; mapping failure does not undo the write.
+    /// Returns execution or mapping errors. A mapping failure does not undo the write.
     pub async fn update_returning_as<T: FromRow>(self) -> Result<Option<T>> {
         self.update_returning().await?.as_ref().map(T::from_row).transpose()
     }
@@ -315,7 +315,7 @@ impl<'c> AnyQuery<'c> {
     /// See [`Self::insert_returning_as`] for mapping and [`Self::update_returning`] for bookkeeping.
     ///
     /// # Errors
-    /// Returns execution or mapping errors; mapping failure does not undo the write.
+    /// Returns execution or mapping errors. A mapping failure does not undo the write.
     pub async fn delete_returning_as<T: FromRow>(self) -> Result<Option<T>> {
         self.delete_returning().await?.as_ref().map(T::from_row).transpose()
     }
@@ -329,8 +329,8 @@ impl<'c> AnyQuery<'c> {
     }
 
     /// Execute an insert on the writer and return its first generated integer ID.
-    /// PostgreSQL/SQLite require `RETURNING` with one integer column; MySQL uses native
-    /// auto-increment metadata without `RETURNING`. No SQL rewriting is performed.
+    /// PostgreSQL and SQLite require `RETURNING` with one integer column. MySQL uses native
+    /// auto-increment metadata without `RETURNING`. This method does not rewrite SQL.
     /// `None` means no returned row or no MySQL generated ID. Use [`Self::insert_returning`]
     /// for UUIDs, other key types or multiple columns. Modification bookkeeping matches [`Self::insert`].
     ///
@@ -343,12 +343,12 @@ impl<'c> AnyQuery<'c> {
     /// ```
     ///
     /// # Errors
-    /// Fails on execution/decoding, multiple returned columns or MySQL IDs above `i64::MAX`.
+    /// Fails on execution or decoding errors, multiple returned columns, or MySQL IDs above `i64::MAX`.
     pub async fn insert_returning_id(self) -> Result<Option<i64>> {
         dispatch!(self, AnyQuery, query => query.insert_returning_id().await)
     }
 
-    /// Execute an update on the writer; positive affected rows mark the scope modified.
+    /// Execute an update on the writer. A positive affected-row count marks the scope modified.
     ///
     /// # Errors
     /// Fails on acquisition, binding or execution errors.
@@ -372,7 +372,8 @@ impl<'c> AnyQuery<'c> {
         dispatch!(self, AnyQuery, query => query.unprepared().await.map(Into::into))
     }
 
-    /// Collect prepared native result groups. Side effects require writer forcing and explicit modification state.
+    /// Collect prepared native result groups. Use `use_write_connection` for side effects. This read
+    /// does not mark the scope modified.
     ///
     /// # Errors
     /// Fails on acquisition, binding or execution errors.
@@ -394,12 +395,12 @@ impl<'c> AnyQuery<'c> {
         }).collect()))
     }
 
-    /// Stream native-backed rows, retaining the underlying managed cursor's lease and context.
+    /// Stream native-backed rows. The stream keeps the managed cursor's connection and context.
     pub fn cursor(self) -> BoxStream<'c, Result<AnyRow>> {
         dispatch!(self, AnyQuery, query => query.cursor().map_ok(AnyRow::from).boxed())
     }
 
-    /// Stream mapped rows with the managed cursor's lease and context.
+    /// Stream mapped rows. The stream keeps the managed cursor's connection and context.
     /// The stream ends after its first query or decoding error.
     /// See [`Self::select_as`] for a derived mapping example.
     pub fn cursor_as<T: FromRow + Send + 'c>(self) -> BoxStream<'c, Result<T>> {
@@ -411,10 +412,10 @@ impl<'c> AnyQuery<'c> {
         })
     }
 
-    /// Await a callback sequentially for each streamed row; stop on the first query or callback error.
+    /// Await a callback sequentially for each streamed row. Stop on the first query or callback error.
     ///
     /// # Errors
-    /// Returns query, decoding or callback errors. The connection is held while callbacks await.
+    /// Returns query, decoding or callback errors. The query holds its connection while callbacks await.
     pub async fn each<F, Fut>(self, mut callback: F) -> Result<()>
     where
         F: FnMut(AnyRow) -> Fut,
@@ -457,11 +458,11 @@ impl AnyQueryResult {
         dispatch!(self, AnyQueryResult, result => result.rows_affected())
     }
 
-    /// The native last-insert ID when available. Use on insert results, not unrelated statements.
-    /// PostgreSQL returns `None`; use `RETURNING`. SQLite retains its native last-insert-rowid semantics.
+    /// The native last-insert ID when available. Use it on insert results, not unrelated statements.
+    /// PostgreSQL returns `None`, so use `RETURNING`. SQLite keeps its native last-insert-rowid semantics.
     ///
     /// # Errors
-    /// Rejects a MySQL unsigned ID exceeding `i64::MAX`; the enum retains the full native result.
+    /// Rejects a MySQL unsigned ID above `i64::MAX`. The enum still holds the full native result.
     pub fn last_insert_id(&self) -> Result<Option<i64>> {
         match self {
             #[cfg(feature = "database-postgres")]

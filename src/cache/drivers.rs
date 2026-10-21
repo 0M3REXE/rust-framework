@@ -22,7 +22,7 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 ///
 /// A store configured with [`StoreConfig::custom`] names its driver, and the driver's factory
 /// creates the store when it's first used. Later registrations replace earlier ones, including
-/// the built-in `memory`, `database`, `null` and `failover` drivers.
+/// the built-in `memory`, `database`, `redis`, `null` and `failover` drivers.
 ///
 /// ```
 /// use laravel::Application;
@@ -41,9 +41,10 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 ///     });
 /// ```
 ///
-/// Each store using a driver gets its own call, with its [`StoreDefinition`], so several stores
-/// can use one driver differently: give each its own [settings](crate::config::cache::CustomStore::settings),
-/// and read them in the factory with [`StoreDefinition::settings`].
+/// The factory runs once for each store that uses the driver, and receives that store's
+/// [`StoreDefinition`]. To use one driver differently in several stores, give each store its own
+/// [settings](crate::config::cache::CustomStore::settings), and read them in the factory with
+/// [`StoreDefinition::settings`].
 #[derive(Default)]
 pub struct Drivers {
     factories: HashMap<String, Factory>,
@@ -53,9 +54,9 @@ impl Drivers {
     /// Register a store factory under a case-insensitive driver name.
     ///
     /// The factory receives the container resolver, with final configuration and asynchronous
-    /// service resolution, and the definition of the store it creates. It runs on the store's
-    /// first cache operation, once, in a context of its own as a service's factory does: a
-    /// failure or panic fails that operation, and the next one calls the factory again.
+    /// service resolution, and the definition of the store it creates. The factory runs on the
+    /// store's first cache operation, in a context of its own, as a service's factory does. If the
+    /// factory fails or panics, that operation fails, and the next operation calls the factory again.
     pub fn extend<S, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         S: Store,
@@ -74,7 +75,7 @@ impl Drivers {
     }
 
     /// Check every configured store's driver, then hand over the factories for the cache
-    /// manager, unless a provider or the application registered their own.
+    /// manager, unless a provider or the application bound its own `CacheManager`.
     pub(crate) fn register(self, app: &Registrar) -> Result<Option<Factories>> {
         for (name, store) in &app.config().cache.stores {
             if let StoreConfig::Custom(store) = store
@@ -83,7 +84,7 @@ impl Drivers {
                 return Err(Error::msg(
                     500,
                     format!(
-                        "The cache store `{name}` uses the driver `{}`, which isn't registered",
+                        "Cache store [{name}] uses driver [{}], which is not registered.",
                         store.driver
                     ),
                 ));
@@ -107,16 +108,10 @@ fn check_failovers(stores: &BTreeMap<String, StoreConfig>) -> Result<()> {
             return Ok(());
         };
         if path.contains(&name) {
-            return Err(Error::msg(
-                500,
-                format!("The cache store `{name}` fails over to itself"),
-            ));
+            return Err(Error::msg(500, format!("Cache store [{name}] fails over to itself.")));
         }
         if failover.stores.is_empty() {
-            return Err(Error::msg(
-                500,
-                format!("The failover cache store `{name}` has no stores"),
-            ));
+            return Err(Error::msg(500, format!("Failover cache store [{name}] has no stores.")));
         }
 
         path.push(name);
@@ -124,7 +119,7 @@ fn check_failovers(stores: &BTreeMap<String, StoreConfig>) -> Result<()> {
             if !stores.contains_key(store) {
                 return Err(Error::msg(
                     500,
-                    format!("The failover cache store `{name}` uses the store `{store}`, which isn't defined"),
+                    format!("Failover cache store [{name}] uses store [{store}], which is not defined."),
                 ));
             }
             visit(store, stores, path)?;
@@ -170,7 +165,7 @@ impl StoreDefinition {
     ///
     /// # Errors
     ///
-    /// Fails when the store wasn't given settings, or they're of another type.
+    /// Fails when the store wasn't given settings, or the settings are of another type.
     pub fn settings<T: 'static>(&self) -> Result<&T> {
         let StoreConfig::Custom(CustomStore {
             settings: Some(settings),
@@ -180,7 +175,7 @@ impl StoreDefinition {
             return Err(Error::msg(
                 500,
                 format!(
-                    "The cache store `{}` has no settings, but its driver expects `{}`",
+                    "Cache store [{}] has no settings, but its driver expects [{}].",
                     self.name,
                     std::any::type_name::<T>(),
                 ),
@@ -191,7 +186,7 @@ impl StoreDefinition {
             Error::msg(
                 500,
                 format!(
-                    "The cache store `{}` has settings of type `{}`, but its driver expects `{}`",
+                    "Cache store [{}] has settings of type [{}], but its driver expects [{}].",
                     self.name,
                     settings.type_name(),
                     std::any::type_name::<T>(),

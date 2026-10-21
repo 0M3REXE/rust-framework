@@ -1,6 +1,5 @@
 //! The HTTP kernel: what wraps every request.
 
-use std::any::Any;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -9,7 +8,6 @@ use axum::middleware::Next;
 use axum::response::Html;
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, Method, StatusCode, header};
-use tower_http::catch_panic::CatchPanicLayer;
 use tracing::Instrument;
 
 use crate::context::{Context, InContext, RequestState, Shared};
@@ -28,10 +26,10 @@ pub(super) struct Kernel {
     pub(super) health: Option<String>,
 }
 
-/// Wrap the router in the kernel, from the inside out: requests get the
-/// application's services, panics become errors, errors are rendered, and
-/// every request first has its proxies checked, then gets the
-/// application's context and a log line.
+/// Wrap the router in the kernel, from the inside out. Requests get the
+/// application's services, panics become errors, and errors are rendered.
+/// Before that, the kernel checks every request's proxies, then gives the
+/// request the application's context and a log line.
 pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBoundary) -> axum::Router {
     let kernel = Arc::new(kernel);
     let app = Arc::clone(&kernel.app);
@@ -40,7 +38,6 @@ pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBound
         .layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: Next| with_services(request, next, Arc::clone(&app)),
         ))
-        .layer(CatchPanicLayer::custom(panic_response))
         // Enforce LimitBody and LimitUploads for framework input and Axum extractors, not Axum's default limit...
         .layer(DefaultBodyLimit::disable())
         .layer(boundary)
@@ -73,6 +70,9 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let id = RequestId::of(request.headers());
     request.extensions_mut().insert(id.clone());
 
+    let root = root(request.headers(), request.uri());
+
+    // Name the span by its method until routing adds the route, such as `GET /users/{user}`...
     let span = tracing::info_span!(
         target: "laravel::request",
         "request",
@@ -80,9 +80,18 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
         method = %method,
         path = %path,
         route = tracing::field::Empty,
+        otel.name = %method,
+        otel.kind = "server",
+        otel.status_code = tracing::field::Empty,
+        http.request.method = %method,
+        http.route = tracing::field::Empty,
+        http.response.status_code = tracing::field::Empty,
+        url.path = %path,
+        url.scheme = root.split_once("://").map(|(scheme, _)| scheme),
     );
+    #[cfg(feature = "opentelemetry")]
+    super::opentelemetry::continue_trace(&span, request.headers());
 
-    let root = root(request.headers(), request.uri());
     if let Some(RecordRoot(recorded)) = request.extensions().get::<RecordRoot>() {
         let _ = recorded.set(root.clone());
     }
@@ -100,7 +109,7 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     let is_health_check =
         (method == Method::GET || method == Method::HEAD) && kernel.health.as_deref() == Some(path.as_str());
 
-    // The page's reload stream skips middleware too: it holds no session and sends no cookies...
+    // The page's reload stream skips middleware too, since it holds no session and sends no cookies...
     let is_reload_stream = kernel.app.config.app.debug && method == Method::GET && path == super::reload::PATH;
 
     let mut response = if is_health_check {
@@ -138,8 +147,13 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     }
 
     let status = response.status().as_u16();
+    span.record("http.response.status_code", i64::from(status));
+    if response.status().is_server_error() {
+        span.record("otel.status_code", "error");
+    }
+
     let elapsed = started.elapsed();
-    let duration_ms = (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0;
+    let duration_ms = crate::foundation::logging::duration_ms(elapsed);
 
     if is_health_check || is_reload_stream {
         tracing::debug!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
@@ -150,15 +164,15 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     response.map(|body| InContext::wrap(body, context, span.clone()))
 }
 
-/// Marks a test request, whose scheme and host, as the application sees
-/// them behind trusted proxies, are kept for the test client's redirect assertions.
+/// Marks a test request, so the kernel records its scheme and host, as the application
+/// sees them behind trusted proxies, for the test client's redirect assertions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecordRoot(pub(crate) Arc<OnceLock<String>>);
 
-/// Route `/users/` as `/users`, and everything after
-/// routing sees the path without the slash. A directory in `public/` keeps
-/// its slash: the file server sends `/docs` to `/docs/`, to serve its
-/// `index.html`, so trimming it would go round in circles.
+/// Route `/users/` as `/users`, so routing and everything after it sees
+/// the path without the slash. A directory in `public/` keeps its slash.
+/// The file server redirects `/docs` to `/docs/` to serve its `index.html`,
+/// so trimming the slash would cause a redirect loop.
 async fn trim_trailing_slashes(request: &mut axum::extract::Request, config: &crate::config::Config) {
     let path = request.uri().path();
     if path.len() <= 1 || !path.ends_with('/') {
@@ -202,7 +216,7 @@ async fn health(app: &Shared) -> Response {
     }
 }
 
-/// A blank page, fading from Tailwind's `emerald-300` to white: the title
+/// A blank page, fading from Tailwind's `emerald-300` to white. Its title
 /// says the application is up, for anyone who opens it in a browser.
 const HEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application up</title>
 <style>html{min-height:100%;background:linear-gradient(oklch(84.5% 0.143 164.978),#fff)}</style></head><body></body></html>"#;
@@ -210,13 +224,3 @@ const HEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf
 /// The same page, fading from Tailwind's `red-400`.
 const UNHEALTHY: &str = r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Application down</title>
 <style>html{min-height:100%;background:linear-gradient(oklch(70.4% 0.191 22.216),#fff)}</style></head><body></body></html>"#;
-
-/// A panic outside every route's error boundary, such as in a global
-/// middleware.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "`CatchPanicLayer` hands over the panic by value"
-)]
-fn panic_response(panic: Box<dyn Any + Send + 'static>) -> Response {
-    crate::exceptions::panic::into_error(&*panic).into_response()
-}

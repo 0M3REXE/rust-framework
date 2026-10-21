@@ -1,7 +1,7 @@
 //! Authenticated encryption with the application's keys.
 //!
-//! Values are encrypted with AES in CBC mode (authenticated with an
-//! HMAC-SHA256 MAC) or GCM mode, into a base64-encoded JSON payload.
+//! An [`Encrypter`] encrypts values with AES, either in CBC mode with an
+//! HMAC-SHA256 MAC or in GCM mode, into a base64-encoded JSON payload.
 //!
 //! ```
 //! use laravel::crypt::{Cipher, Encrypter};
@@ -40,7 +40,7 @@ use crate::context::Context;
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn encrypt_string(value: &str) -> crate::Result<String> {
     Ok(Context::expect("laravel::crypt::encrypt_string()")
@@ -56,7 +56,7 @@ pub fn encrypt_string(value: &str) -> crate::Result<String> {
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn decrypt_string(payload: &str) -> crate::Result<String> {
     Ok(Context::expect("laravel::crypt::decrypt_string()")
@@ -72,7 +72,7 @@ pub fn decrypt_string(payload: &str) -> crate::Result<String> {
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn encrypt<T: Serialize>(value: T) -> crate::Result<String> {
     Ok(Context::expect("laravel::crypt::encrypt()")
@@ -89,7 +89,7 @@ pub fn encrypt<T: Serialize>(value: T) -> crate::Result<String> {
 ///
 /// # Panics
 ///
-/// Panics outside of the application: see [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn decrypt<T: DeserializeOwned>(payload: &str) -> crate::Result<T> {
     Ok(Context::expect("laravel::crypt::decrypt()")

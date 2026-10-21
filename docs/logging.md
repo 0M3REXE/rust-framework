@@ -10,8 +10,10 @@
     - [Structured fields](#structured-fields)
 - [Request context](#request-context)
     - [Request IDs](#request-ids)
+    - [Command context](#command-context)
     - [Adding context](#adding-context)
 - [Errors and panics](#errors-and-panics)
+- [Framework log lines](#framework-log-lines)
 - [Sending logs elsewhere](#sending-logs-elsewhere)
     - [Sentry](#sentry)
     - [From packages](#from-packages)
@@ -165,6 +167,17 @@ pub async fn show(id: RequestId) -> String {
 }
 ```
 
+<a name="command-context"></a>
+### Command context
+
+Every console command runs inside a `command` span with the command's name, so tracing tools can time a command and group what it did. Each message it writes carries the span, including the error reported if the command fails:
+
+```text
+INFO command{command=reports:generate}: app::reports: Generating the monthly report
+```
+
+`serve` and `schedule:work` run until they're stopped, so they have no command span. Their requests and scheduled tasks have spans of their own. Each [scheduled task](scheduling.md) runs inside a `scheduled_task` span with the task's description.
+
 <a name="adding-context"></a>
 ### Adding context
 
@@ -228,10 +241,33 @@ ERROR request{id=… method=GET path=/reports}: error reported error=Panic at sr
 > [!NOTE]
 > The `type` field is a diagnostic name from Rust's `std::any::type_name`, and may change between compiler versions. Match error types in code with `error.is::<E>()`, not these strings.
 
+<a name="framework-log-lines"></a>
+## Framework log lines
+
+Laravel Omega logs what it does under `laravel::` targets, with structured fields, so you can watch requests, queries, and cache lookups without instrumenting them yourself. Lines below `info` are quiet by default. Raise a target's level to see them:
+
+```ini
+LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
+```
+
+| Target | Level | What it logs |
+| --- | --- | --- |
+| `laravel::request` | `info` | Each request as it finishes, with its `status` and `duration_ms`, inside the [request span](#request-context). Health checks log at `debug` |
+| `laravel::console` | `debug` | Each [console command](console.md) as it finishes, with its `exit_code` and `duration_ms`, inside the [command span](#command-context) |
+| `laravel::http::client` | `debug` | Each [outgoing request](http-client.md) as it finishes, with its `status` or `error` and `duration_ms`, inside an `http_client` span |
+| `laravel::cache` | `debug` | Each key the [cache](cache.md#logging) reads, writes, or removes, with the `store`, `key`, and `duration_ms` |
+| `laravel::redis` | `debug` | Each [Redis](redis.md) command and pipeline, with the `connection`, `command` name, `commands` count, `duration_ms`, and any `error`. Arguments aren't logged |
+| `laravel::view` | `debug` | Each [view](views.md) rendered, with its `view` name and `duration_ms` |
+| `sqlx::query` | `debug` | Each [database](database.md) statement, from SQLx. Statements slower than a second log at `warn` |
+
+Every line written while handling a request carries the request span, and every line written by a command carries the command span, so their queries, cache lookups, and outgoing requests are grouped with them. Queries, cache operations, and Redis commands also run in `debug` spans of their own, for [tracing](tracing.md). Your channels leave those spans out, so a query's line shows only the request or command span. Use these targets for debugging tools and metrics: a [layer](#sending-logs-elsewhere) filtered to the targets you care about receives each line with its fields. Field names are stable. Message wording may change.
+
+With `APP_ENV=local`, text console channels show request completions as `GET /users 200 12ms`. Daily files, JSON, and added layers retain the full request fields. Other log messages and level filters are unchanged.
+
 <a name="sending-logs-elsewhere"></a>
 ## Sending logs elsewhere
 
-Since Laravel Omega logs with `tracing`, anything that receives `tracing` events can receive your logs, such as error trackers, OpenTelemetry exporters, or a layer of your own. Add these `tracing` *layers* alongside your channels with `with_logging` in your application's `src/app.rs`:
+Since Laravel Omega logs with `tracing`, anything that receives `tracing` events can receive your logs, such as error trackers or a layer of your own. To export traces to OpenTelemetry, see [Tracing](tracing.md). Add these `tracing` *layers* alongside your channels with `with_logging` in your application's `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -277,7 +313,7 @@ impl ServiceProvider for TelemetryServiceProvider {
 <a name="installing-the-logger-yourself"></a>
 ## Installing the logger yourself
 
-Your application's binary installs the logger for every [console command](console.md), including `serve`. If the logger can't write to a channel, such as a `daily` channel whose directory isn't writable, the command doesn't run. If you serve your application from your own code, install the logger yourself and keep the guard it returns. Dropping the guard flushes any lines still waiting to be written.
+Your application's binary installs the logger for every [console command](console.md), including `serve`. If the logger can't write to a channel, such as a `daily` channel whose directory isn't writable, the command doesn't run. If you serve your application from your own code, install the logger yourself and keep the guard it returns. Dropping the guard writes any lines that are still waiting, and exports any waiting [spans](tracing.md).
 
 ```rust
 let app = app::create();

@@ -17,9 +17,9 @@ use crate::http::{Request, Response};
 /// # }
 /// ```
 ///
-/// The error is an [`InvalidSignature`](crate::url::InvalidSignature),
-/// which says whether the link was expired or never valid, so you can
-/// render a page offering a new link for the first.
+/// The error is an [`InvalidSignature`](crate::url::InvalidSignature). It
+/// says whether the link expired or was never valid, so you can render a
+/// page that offers a new link when the link expired.
 #[derive(Debug, Clone, Default)]
 pub struct ValidateSignature {
     ignore: Vec<String>,
@@ -34,7 +34,7 @@ impl ValidateSignature {
 
     /// Let these query parameters be added or changed, such as the
     /// `utm_source` an email service adds to links. Your handler can't trust
-    /// them. `expires` is always validated.
+    /// them. The middleware always validates `expires`.
     #[must_use]
     pub fn ignore<I, S>(mut self, parameters: I) -> Self
     where

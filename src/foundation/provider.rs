@@ -12,9 +12,9 @@ use crate::config::{Config, Env};
 use crate::container::{Container, Registrar};
 use crate::error::Result;
 
-/// Adds services, config, routes and middleware to an application: a
-/// package's entry point. An application needs none of its own: its
-/// builder has callbacks for the same registrations, such as
+/// Adds services, config, routes and middleware to an application. A
+/// service provider is a package's entry point. An application needs no
+/// provider of its own, because its builder has callbacks for the same registrations, such as
 /// [`with_services`](super::ApplicationBuilder::with_services) and
 /// [`booted`](super::ApplicationBuilder::booted), which run after every
 /// provider's.
@@ -23,8 +23,8 @@ use crate::error::Result;
 /// order the providers were added, after the framework's internal providers.
 /// When the application is created:
 ///
-/// 1. `config` sets the provider's config defaults;
-/// 2. the application's config files replace what they need;
+/// 1. `config` sets the provider's config defaults.
+/// 2. The application's config files replace what they need.
 /// 3. `register` declares services, routes, views and other definitions with
 ///    the final config, before the application's registration callbacks.
 ///
@@ -75,8 +75,8 @@ pub trait ServiceProvider: Send + Sync + 'static {
     }
 
     /// Declare services and configure the application's subsystem builders
-    /// through [`Registrar`]. Configuration is final; services aren't built
-    /// yet, so factories resolve dependencies rather than this hook.
+    /// through [`Registrar`]. The configuration is final, but services aren't built
+    /// yet, so resolve dependencies in factories rather than in this hook.
     /// Application callbacks run after every provider and can override registrations.
     fn register(&self, app: &mut Registrar) {
         let _ = app;
@@ -84,7 +84,7 @@ pub trait ServiceProvider: Send + Sync + 'static {
 
     /// Validate services and initialize integrations when the application
     /// boots, once every provider has registered. Resolving a service builds
-    /// it, if it isn't yet. Services are shared; configure them in their
+    /// it, if it isn't built yet. Services are shared, so configure them in their
     /// factories, not by mutating them here. The application's `booted`
     /// callbacks run after every provider's.
     ///
@@ -142,8 +142,8 @@ pub struct Provider {
     pub(crate) provider: Arc<dyn AnyProvider>,
 }
 
-/// The application's service providers, in the order they run: usually
-/// packages' first, then any of the application's own.
+/// The application's service providers, in the order they run. Packages'
+/// providers usually come first, then any of the application's own.
 #[derive(Default, Clone)]
 pub struct Providers(Vec<Provider>);
 
@@ -154,6 +154,8 @@ pub(super) fn framework() -> Providers {
     providers.add(crate::view::ViewServiceProvider);
     #[cfg(feature = "database")]
     providers.add(crate::db::DatabaseServiceProvider);
+    #[cfg(feature = "redis")]
+    providers.add(crate::redis::RedisServiceProvider);
     providers.add(crate::cache::CacheServiceProvider);
     providers.add(crate::http::client::ClientServiceProvider);
     providers
@@ -260,7 +262,7 @@ mod tests {
     #[tokio::test]
     async fn multiple_framework_providers_share_every_phase_and_boot_before_application_callbacks() {
         let events = Arc::new(Mutex::new(Vec::new()));
-        let mut builder = Application::configure().with_env(Env::default());
+        let mut builder = Application::configure().replace_env(Env::default());
         for name in ["first", "second"] {
             builder.framework_providers.add(RecordingProvider {
                 name,
@@ -339,7 +341,7 @@ mod tests {
     #[tokio::test]
     async fn command_metadata_retains_the_executable_name_per_invocation() {
         let app = Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_commands(|commands, _| {
                 commands.add::<BinaryName>();
             })
@@ -373,7 +375,7 @@ mod tests {
             }
         }
 
-        let mut builder = Application::configure().with_env(Env::default());
+        let mut builder = Application::configure().replace_env(Env::default());
         builder.framework_providers.add(FailingProvider);
         let app = builder.create();
         for invocation in ["list", "serve --help"] {

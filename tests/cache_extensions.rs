@@ -5,12 +5,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::events::CacheHit;
 use laravel::cache::{self, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::{CustomStore, StoreConfig};
 use laravel::container::Registrar;
-use laravel::event;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -70,7 +68,7 @@ struct StubSettings {
 async fn stores_use_drivers_registered_by_name() -> laravel::Result<()> {
     let created = Arc::new(Mutex::new(Vec::new()));
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "stub")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "stub")]))
         .with_config(|config, _| {
             config
                 .cache
@@ -126,9 +124,9 @@ async fn stores_use_drivers_registered_by_name() -> laravel::Result<()> {
 #[test]
 fn stores_with_unregistered_drivers_stop_the_application_from_starting() {
     let error = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
-            config.cache.add_store("redis", StoreConfig::custom("redis"));
+            config.cache.add_store("dynamodb", StoreConfig::custom("dynamodb"));
         })
         .try_create()
         .unwrap_err();
@@ -137,14 +135,14 @@ fn stores_with_unregistered_drivers_stop_the_application_from_starting() {
     assert!(
         error
             .to_string()
-            .contains("The cache store `redis` uses the driver `redis`, which isn't registered")
+            .contains("Cache store [dynamodb] uses driver [dynamodb], which is not registered.")
     );
 }
 
-/// The error using an application's `stub` store, which reads `StubSettings`, fails with.
+/// The error that the first use of an application's `stub` store fails with. Its driver reads `StubSettings`.
 async fn first_use_error(store: CustomStore) -> String {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(move |config, _| {
             config.cache.add_store("stub", store);
         })
@@ -166,18 +164,18 @@ async fn first_use_error(store: CustomStore) -> String {
 #[tokio::test]
 async fn missing_settings_or_settings_of_another_type_fail_the_first_operation() {
     let wrong = first_use_error(StoreConfig::custom("stub").settings("not the settings")).await;
-    assert!(wrong.contains("Failed to create the cache store `stub`"), "{wrong}");
-    assert!(wrong.contains("has settings of type `&str`"), "{wrong}");
+    assert!(wrong.contains("Failed to create cache store [stub]."), "{wrong}");
+    assert!(wrong.contains("has settings of type [&str]"), "{wrong}");
 
     let missing = first_use_error(StoreConfig::custom("stub")).await;
-    assert!(missing.contains("The cache store `stub` has no settings"), "{missing}");
+    assert!(missing.contains("Cache store [stub] has no settings"), "{missing}");
 }
 
 #[tokio::test]
 async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel::Result<()> {
     let attempts = Arc::new(Mutex::new(0));
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "flaky")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "flaky")]))
         .with_config(|config, _| {
             config.cache.add_store("flaky", StoreConfig::custom("flaky"));
         })
@@ -213,7 +211,7 @@ async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel:
         let error = store.put("key", 1, MINUTE).await.unwrap_err();
         assert!(error.is::<std::io::Error>(), "{error}");
         assert!(
-            error.to_string().contains("Failed to create the cache store `flaky`"),
+            error.to_string().contains("Failed to create cache store [flaky]."),
             "{error}"
         );
 
@@ -238,7 +236,7 @@ async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel:
 /// An application whose default store, `stub`, uses the `stub` driver the test registers.
 fn with_stub_store() -> ApplicationBuilder {
     Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "stub")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "stub")]))
         .with_config(|config, _| {
             config.cache.add_store("stub", StoreConfig::custom("stub"));
         })
@@ -266,7 +264,7 @@ async fn panicking_drivers_fail_their_operations_and_are_tried_again() -> larave
 
     app.scope(async {
         let error = cache::put("key", 1, MINUTE).await.unwrap_err().to_string();
-        assert!(error.contains("Failed to create the cache store `stub`"), "{error}");
+        assert!(error.contains("Failed to create cache store [stub]."), "{error}");
         assert!(error.contains("Panic at tests/cache_extensions.rs:"), "{error}");
         assert!(error.ends_with(": the cache server is unreachable"), "{error}");
 
@@ -319,6 +317,34 @@ async fn an_operation_that_stops_waiting_doesnt_cancel_its_stores_creation() -> 
 struct Warmed;
 
 #[tokio::test]
+async fn a_driver_and_transient_service_cycle_fails_rather_than_hangs() {
+    let app = with_stub_store()
+        .with_services(|services| {
+            services.bind(|_| async {
+                cache::get::<i64>("warm").await?;
+                Ok(Warmed)
+            });
+        })
+        .with_cache(|cache, _| {
+            cache.extend("stub", |app, _definition| async move {
+                app.resolve::<Warmed>().await?;
+                Ok(MemoryStore::default())
+            });
+        })
+        .create();
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        app.scope(async { laravel::resolve::<Warmed>().await.map(drop) }),
+    )
+    .await
+    .expect("the cycle through the shared store must fail rather than hang")
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("the cache store `stub` depends on itself"), "{error}");
+}
+
+#[tokio::test]
 async fn a_driver_needing_a_service_that_uses_its_store_fails_rather_than_hangs() {
     let app = with_stub_store()
         .with_services(|services| {
@@ -369,7 +395,7 @@ impl ServiceProvider for StubPackage {
 #[tokio::test]
 async fn packages_register_drivers_and_the_application_replaces_them() -> laravel::Result<()> {
     let packaged = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_providers(|providers| {
             providers.add(StubPackage);
         })
@@ -383,7 +409,7 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
     );
 
     let replaced = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_providers(|providers| {
             providers.add(StubPackage);
         })
@@ -404,7 +430,7 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
 async fn memo_app() -> laravel::Result<(Application, StubStore)> {
     let stub = StubStore::default();
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "stub")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "stub")]))
         .with_config(|config, _| {
             config.cache.add_store("stub", StoreConfig::custom("stub"));
         })
@@ -493,19 +519,20 @@ async fn memoized_many_reads_only_what_it_hasnt_seen() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn memoized_values_are_announced_when_read_from_the_store() -> laravel::Result<()> {
+async fn memoized_values_are_logged_when_read_from_the_store() -> laravel::Result<()> {
     let (app, _stub) = memo_app().await?;
+    let (lines, _guard) = crate::logging::Lines::capture();
 
     app.scope(async {
         cache::put("user", "Taylor", MINUTE).await?;
-        let events = event::fake();
         let memo = cache::memo()?;
 
         memo.get::<String>("user").await?;
         memo.get::<String>("user").await?;
-
-        events.assert_dispatched_times::<CacheHit>(1);
-        Ok(())
+        Ok::<_, laravel::Error>(())
     })
-    .await
+    .await?;
+
+    assert_eq!(crate::cache_logging::logged(&lines, "Cache hit").len(), 1);
+    Ok(())
 }

@@ -14,7 +14,7 @@ use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Response, header};
 use laravel::routing::Router;
-use laravel::session::{Identity, MemoryStore, Session, SessionStore, StartSession};
+use laravel::session::{Identity, MemoryStore, Session, SessionStore};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::validation::{Valid, Validate};
@@ -128,6 +128,9 @@ fn routes(route: &mut Router) {
     route
         .post("/stream", || async { "streamed" })
         .middleware(LimitBody::bytes(10));
+    route
+        .post("/unlimited", || async { "streamed" })
+        .middleware(LimitBody::none());
     route.post("/uploads", |mut multipart: axum::extract::Multipart| async move {
         let mut fields = Vec::new();
         while let Some(field) = multipart.next_field().await? {
@@ -144,7 +147,7 @@ fn routes(route: &mut Router) {
 
 fn app(driver: Driver) -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(move |config, _| configure(config, driver))
         .with_routing(|routing, _| {
             routing.web(routes).api(|route| {
@@ -222,7 +225,7 @@ async fn sessions_keep_values_with_semicolons_and_non_ascii_text(#[case] driver:
 #[tokio::test]
 async fn cookie_sessions_refuse_a_session_cookie_left_unencrypted() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Cookie))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -242,8 +245,8 @@ async fn cookie_sessions_refuse_a_session_cookie_left_unencrypted() {
 
 #[tokio::test]
 async fn a_semicolon_in_the_url_doesnt_end_a_cookie_session() {
-    // The session remembers the URL as the previous one. A link to such a
-    // URL from another site mustn't be able to log a user out.
+    // The session remembers the URL as the previous one...
+    // A link to such a URL from another site mustn't be able to log a user out...
     let app = app(Driver::Cookie);
     let first = remember_taylor(&app).await;
     let visit = app.get("/show?x;y").with_cookies_from(&first).await;
@@ -265,7 +268,7 @@ async fn response_cookies_keep_values_with_semicolons_and_non_ascii_text() {
         .assert_see("dark; café+");
 }
 
-/// A store of the application's own: memory, counting its writes.
+/// A store of the application's own, in memory, that counts its writes.
 #[derive(Clone, Default)]
 struct CountingStore {
     sessions: MemoryStore,
@@ -291,14 +294,17 @@ impl SessionStore for CountingStore {
 async fn sessions_can_be_kept_in_a_store_of_the_apps_own() {
     let store = CountingStore::default();
     let app = Application::configure()
-        .with_config(|config, _| configure(config, Driver::File))
+        .with_config(|config, _| configure(config, Driver::Custom("counting".to_owned())))
         .with_routing(|routing, _| {
             routing.web(routes);
         })
-        .with_middleware({
+        .with_sessions({
             let store = store.clone();
-            move |middleware, _| {
-                middleware.replace(StartSession::with_store(store));
+            move |sessions, _| {
+                sessions.extend("counting", move |_| {
+                    let store = store.clone();
+                    async move { Ok(store) }
+                });
             }
         })
         .create();
@@ -352,7 +358,7 @@ async fn named_session_drivers_can_be_registered_by_packages(#[case] override_pa
     let package = CountingStore::default();
     let application = CountingStore::default();
     let mut builder = Application::configure()
-        .with_env(Env::from_iter([("SESSION_DRIVER", "PACKAGE")]))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", "PACKAGE")]))
         .with_config(|config, _| {
             config.app.key = Some(key());
             config.session.lifetime = Duration::from_secs(90);
@@ -412,7 +418,7 @@ async fn named_session_drivers_can_be_registered_by_packages(#[case] override_pa
 #[tokio::test]
 async fn session_driver_errors_stop_startup() {
     let error = Application::configure()
-        .with_env(Env::from_iter([("SESSION_DRIVER", "missing")]))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", "missing")]))
         .try_create()
         .unwrap_err();
     assert!(
@@ -426,7 +432,7 @@ async fn session_driver_errors_stop_startup() {
 async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
     let attempts = Arc::new(AtomicUsize::new(0));
     let app = Application::configure()
-        .with_env(Env::from_iter([("SESSION_DRIVER", "broken"), ("APP_DEBUG", "true")]))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", "broken"), ("APP_DEBUG", "true")]))
         .with_config(|config, _| config.app.key = Some(key()))
         .with_sessions({
             let attempts = Arc::clone(&attempts);
@@ -453,7 +459,7 @@ async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
     assert_eq!(attempts.load(Ordering::SeqCst), 2, "a failed build is tried again");
 
     let app = Application::configure()
-        .with_env(Env::from_iter([("SESSION_DRIVER", "unbound"), ("APP_DEBUG", "true")]))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", "unbound"), ("APP_DEBUG", "true")]))
         .with_config(|config, _| config.app.key = Some(key()))
         .with_sessions(|sessions, _| {
             sessions.extend("unbound", |app| async move { app.resolve::<CountingStore>().await });
@@ -473,7 +479,7 @@ async fn session_driver_factory_errors_fail_the_requests_that_use_sessions() {
 async fn named_factories_can_replace_builtin_session_drivers() {
     let store = CountingStore::default();
     let app = Application::configure()
-        .with_env(Env::from_iter([("SESSION_DRIVER", "memory")]))
+        .replace_env(Env::from_iter([("SESSION_DRIVER", "memory")]))
         .with_config(|config, _| config.app.key = Some(key()))
         .with_sessions({
             let store = store.clone();
@@ -517,7 +523,7 @@ async fn redirects_flash_data_to_the_next_request(#[case] driver: Driver) {
 #[tokio::test]
 async fn redirects_flash_nothing_without_a_session() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.api(|route| {
@@ -729,7 +735,7 @@ impl Middleware for CookieAfterResponse {
 #[tokio::test]
 async fn cookies_added_by_outer_middleware_are_sent_unencrypted() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes).api(|route| {
@@ -772,7 +778,7 @@ async fn cookies_added_by_outer_middleware_are_sent_unencrypted() {
 #[tokio::test]
 async fn inner_middleware_cookies_follow_encryption_policy(#[case] excepted: bool) {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -829,7 +835,7 @@ async fn forgotten_cookies_expire() {
     assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
 }
 
-/// A cross-site request: one without the browser's same-origin header.
+/// A cross-site request, which lacks the browser's same-origin header.
 fn cross_site(app: &Application) -> TestRequest {
     app.post("/echo").header("sec-fetch-site", "cross-site")
 }
@@ -910,6 +916,45 @@ async fn raw_bodies_are_left_for_the_route_to_read() {
 }
 
 #[tokio::test]
+async fn bodies_without_a_limit_are_left_for_the_route_to_read() {
+    use futures_util::StreamExt;
+    use tower::ServiceExt;
+
+    let app = app(Driver::Memory);
+    let page = app.get("/token").await;
+    let cookies: Vec<_> = page
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok()?.split(';').next())
+        .collect();
+    // A JSON body that never ends, as a client streaming a large upload sends...
+    let endless = futures_util::stream::once(async { Ok::<_, std::io::Error>(axum::body::Bytes::from("{")) })
+        .chain(futures_util::stream::pending());
+    let mut request = http::Request::post("/unlimited")
+        .header("host", "localhost")
+        .header("sec-fetch-site", "cross-site")
+        .header("content-type", "application/json")
+        .header("cookie", cookies.join("; "))
+        .header("x-csrf-token", page.text())
+        .body(axum::body::Body::from_stream(endless))
+        .unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
+            [127, 0, 0, 1],
+            0,
+        ))));
+
+    let response = tokio::time::timeout(Duration::from_secs(5), app.into_router().oneshot(request))
+        .await
+        .expect("the middleware shouldn't wait for the body")
+        .unwrap();
+
+    assert_eq!(response.status(), 200);
+}
+
+#[tokio::test]
 async fn multipart_forms_are_left_for_the_route_to_read() {
     let app = app(Driver::Memory);
     let page = app.get("/token").await;
@@ -963,7 +1008,7 @@ async fn same_site_writes_need_a_token_unless_allowed() {
     same_site(&app(Driver::Memory)).await.assert_status(419);
 
     let allowing = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -979,7 +1024,7 @@ async fn same_site_writes_need_a_token_unless_allowed() {
 #[tokio::test]
 async fn excepted_cookies_are_sent_as_they_are() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -1017,7 +1062,7 @@ async fn only_routed_pages_are_remembered_as_previous() {
 
 fn origin_only_app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -1057,7 +1102,7 @@ async fn input_is_trimmed_and_empty_strings_become_null() {
 #[tokio::test]
 async fn removed_middleware_doesnt_run() {
     let untrimmed = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(routes);
@@ -1087,7 +1132,7 @@ async fn forwarded_headers_are_ignored_without_trusted_proxies() {
 #[tokio::test]
 async fn web_routes_need_an_encryption_key() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.app.key = None;
             config.app.debug = true;
@@ -1107,7 +1152,7 @@ async fn web_routes_need_an_encryption_key() {
 #[tokio::test]
 async fn routes_can_opt_out_of_group_middleware() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
@@ -1140,7 +1185,7 @@ async fn routes_can_opt_out_of_group_middleware() {
 #[tokio::test]
 async fn fallbacks_handle_the_uris_under_their_groups_prefix() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing
@@ -1172,7 +1217,7 @@ async fn fallbacks_handle_the_uris_under_their_groups_prefix() {
 #[tokio::test]
 async fn fallback_routes_run_their_groups_middleware() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| configure(config, Driver::Memory))
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {

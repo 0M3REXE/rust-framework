@@ -13,7 +13,7 @@ use super::Env;
 /// | `default` | `DB_CONNECTION` | `postgres` |
 /// | `connections` | `DATABASE_URL`, for the default connection | none |
 ///
-/// No database is opened while reading configuration.
+/// Reading configuration opens no database.
 ///
 /// ```
 /// use laravel::config::Env;
@@ -88,13 +88,13 @@ pub struct ConnectionConfig {
     pub source: Source,
     /// Trusted SQL run on every new physical connection, added with [`initialize`](Self::initialize).
     pub init_sql: Vec<sqlx::SqlStr>,
-    /// The most physical connections each host's pool opens. Defaults to 5; use 1 for in-memory SQLite.
+    /// The most physical connections each host's pool opens. Defaults to 5. Use 1 for in-memory SQLite.
     pub max_connections: u32,
     /// How long acquiring a connection from each host's pool may take, including opening it. Defaults to 30 seconds.
     pub acquire_timeout: Duration,
     /// How long an unused physical connection stays open. Defaults to 10 minutes.
     pub idle_timeout: Option<Duration>,
-    /// How long a physical connection is used before it's replaced. Defaults to 30 minutes.
+    /// How long the pool uses a physical connection before replacing it. Defaults to 30 minutes.
     pub max_lifetime: Option<Duration>,
     /// Where writes go, instead of the connection's source.
     pub write: Option<Endpoint>,
@@ -105,7 +105,7 @@ pub struct ConnectionConfig {
 }
 
 impl ConnectionConfig {
-    /// A connection to a URL. The URL isn't parsed, nor a pool created, until the connection is used.
+    /// A connection to a URL. Laravel Omega parses the URL and creates a pool when the connection is used.
     pub fn new(url: impl Into<String>) -> Self {
         Self::from_source(Source::Url(url.into()))
     }
@@ -174,10 +174,10 @@ impl ConnectionConfig {
 
     /// Run trusted SQL on every new physical connection, after the SQL added before it.
     ///
-    /// It runs when a connection opens, including one replacing a lost connection, not on each
-    /// checkout. A connection whose initialization fails is discarded, and the pool opens another
-    /// within the acquire timeout. SQL that isn't a literal needs `sqlx::AssertSqlSafe`: never build
-    /// it from user input.
+    /// The SQL runs when a connection opens, including one replacing a lost connection, not on each
+    /// checkout. The pool discards a connection whose initialization fails and opens another within
+    /// the acquire timeout. SQL that isn't a literal needs `sqlx::AssertSqlSafe`. Never build that
+    /// SQL from user input.
     ///
     /// ```
     /// use laravel::config::database::ConnectionConfig;
@@ -211,7 +211,7 @@ impl fmt::Debug for ConnectionConfig {
 /// What a connection connects to: a URL, or `SQLx`'s typed options for one driver.
 ///
 /// A URL's scheme selects its driver: `sqlite:`, `postgres://` or `postgresql://`, and `mysql://`
-/// or `mariadb://`. SQLite paths, typed options' filenames too, are relative to the application's
+/// or `mariadb://`. SQLite paths, including typed options' filenames, are relative to the application's
 /// base path. Variants for typed options need their driver's feature.
 ///
 /// ```
@@ -220,8 +220,10 @@ impl fmt::Debug for ConnectionConfig {
 /// let mut connection = ConnectionConfig::new("sqlite::memory:");
 /// connection.source = Source::Url("postgres://app:secret@localhost/app".into());
 /// ```
-// Connection settings are built once at boot, so boxing the typed options would only cost callers...
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "fires only for some driver features; settings are built once at boot, so boxing would only cost callers"
+)]
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Source {
@@ -257,7 +259,7 @@ impl fmt::Debug for Source {
 /// Where one side of a connection, its reads or its writes, connects instead of the connection's source.
 ///
 /// `url` replaces the source, and `hosts` replaces its host, keeping its credentials, database and
-/// options. Either can be used alone; with both, the hosts replace the URL's host. Both sides share
+/// options. Either can be used alone. With both, the hosts replace the URL's host. Both sides share
 /// the connection's pool settings and initialization SQL.
 ///
 /// ```

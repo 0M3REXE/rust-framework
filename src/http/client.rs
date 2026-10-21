@@ -9,7 +9,7 @@
 //!
 //! # async fn example(token: &str) -> laravel::Result<()> {
 //! let user: User = client::get("https://api.github.com/user")
-//!     .with_token(token)
+//!     .token(token)
 //!     .accept_json()
 //!     .ensure_successful()
 //!     .await?
@@ -26,9 +26,10 @@
 //! unless the request asked to [`ensure_successful`](PendingRequest::ensure_successful). Errors
 //! are [`Error`]s, which convert into [`laravel::Error`](crate::Error) with `?`.
 //!
-//! Module helpers use the application's [`Client`], found when they're sent. An explicitly
-//! constructed client can start requests too, using its own settings and shared connections.
-//! Both work wherever the application's other helpers do, and [`fake`] answers both in tests.
+//! Module helpers send each request with the application's [`Client`], looked up at send time.
+//! An explicitly constructed client can start requests too, using its own settings and shared
+//! connections. Both work wherever the application's other helpers do, and [`fake`] answers both
+//! in tests.
 
 pub(crate) mod attachment;
 mod body;
@@ -125,7 +126,7 @@ pub fn request(method: Method, url: impl Into<String>) -> PendingRequest {
 ///
 /// fn github(token: &str) -> PendingRequest {
 ///     client::base_url("https://api.github.com")
-///         .with_token(token)
+///         .token(token)
 ///         .accept_json()
 ///         .ensure_successful()
 /// }

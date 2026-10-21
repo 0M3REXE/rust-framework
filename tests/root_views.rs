@@ -1,4 +1,4 @@
-//! Inertia's root view: rendered by the application's middleware, through
+//! Inertia's root view, which the application's middleware renders through
 //! the view system by default.
 
 #![cfg(all(feature = "inertia", feature = "minijinja"))]
@@ -18,7 +18,7 @@ use crate::support;
 
 use support::TempDir;
 
-/// The skeleton's middleware: the default root view.
+/// The skeleton's middleware, which uses the default root view.
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {}
@@ -47,7 +47,7 @@ fn root(name: &str, root_view: &str) -> TempDir {
 
 fn app(root: &Path, debug: bool, middleware: impl inertia::Middleware) -> Application {
     Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", if debug { "true" } else { "false" }),
         ]))
@@ -123,8 +123,8 @@ async fn a_root_view_that_fails_is_an_error_like_any_view() {
 
     response
         .assert_server_error()
-        .assert_see("Template</h2>")
-        .assert_see(r#"aria-current="true"><span class="line-number">2</span>{{ missing.title }}"#);
+        .assert_see_html("Template</h2>")
+        .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ missing.title }}"#);
     assert!(
         response
             .error()
@@ -153,6 +153,6 @@ async fn whole_pages_keep_the_pages_headers() {
         .get("/headed")
         .await
         .assert_ok()
-        .assert_see(r#"data-component="Home""#)
+        .assert_see_html(r#"data-component="Home""#)
         .assert_header("x-page", "home");
 }

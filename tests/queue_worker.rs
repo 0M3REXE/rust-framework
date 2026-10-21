@@ -142,7 +142,7 @@ const NOW: i64 = 1_800_000_000;
 async fn application(url: impl Into<String>) -> Application {
     let url = url.into();
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(move |config, _| {
             config.queue.default = "database".into();
             config.database.default = "primary".into();
@@ -352,7 +352,7 @@ async fn worker_contract(app: &Application) {
     app.command(&format!("queue:retry {second}"))
         .await
         .assert_successful()
-        .assert_error_output_contains("back onto the `default` queue");
+        .assert_error_output_contains("back onto the [default] queue");
     assert!(failed(app).await.is_empty());
     assert_eq!(rows(app).await, [row("default", 0, 0, 70)], "a retried job starts over");
     app.command("queue:clear").await.assert_successful();
@@ -486,7 +486,7 @@ mod sqlite {
 
         let result = work(&app, "--queue=high,low --max-jobs=3").await;
         result.assert_successful().assert_error_output_contains(
-            "Processing jobs from the `high`, `low` queues on the `database` connection.",
+            "Processing jobs from the [high], [low] queues on the [database] connection.",
         );
         assert_eq!(records(&app).await, ["high 1", "high 2", "low 1"]);
         assert_eq!(result.output().matches("integration::queue_worker::Note").count(), 3);
@@ -565,7 +565,7 @@ mod sqlite {
         let failures = failed(&app).await;
         assert_eq!(failures.len(), 2);
         assert!(
-            failures[1].error.contains("after its `retry_for` passed"),
+            failures[1].error.contains("after its [retry_for] passed"),
             "{}",
             failures[1].error
         );
@@ -597,7 +597,7 @@ mod sqlite {
         assert!(failures[0].error.contains("couldn't be read"), "{}", failures[0].error);
         assert_eq!(failures[1].job_id, id);
         assert!(
-            failures[1].error.contains("No job named `removed.job`"),
+            failures[1].error.contains("No job named [removed.job]"),
             "{}",
             failures[1].error
         );
@@ -606,8 +606,8 @@ mod sqlite {
         app.command("queue:retry all")
             .await
             .assert_exit_code(1)
-            .assert_error_output_contains(&format!("Failed job `{}` couldn't be retried", failures[0].job_id))
-            .assert_error_output_contains(&format!("Pushed failed job `{id}`"));
+            .assert_error_output_contains(&format!("Failed job [{}] couldn't be retried", failures[0].job_id))
+            .assert_error_output_contains(&format!("Pushed failed job [{id}]"));
         assert_eq!(rows(&app).await.len(), 1);
         assert_eq!(failed(&app).await.len(), 1);
     }
@@ -619,7 +619,7 @@ mod sqlite {
         app.command("queue:failed")
             .await
             .assert_successful()
-            .assert_error_output_contains("No failed jobs.");
+            .assert_error_output_contains("No failed jobs found.");
 
         let ids = [
             dispatch(&app, Flaky { id: 1, failures: 9 }).await,
@@ -639,7 +639,7 @@ mod sqlite {
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Deleted failed job `{}`.", ids[0]).as_str());
+            .assert_error_output_contains(format!("Deleted failed job [{}].", ids[0]).as_str());
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_exit_code(1)
@@ -653,18 +653,18 @@ mod sqlite {
         app.command("queue:retry nonsense all")
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Pushed failed job `{}`", ids[2]).as_str());
+            .assert_error_output_contains(format!("Pushed failed job [{}]", ids[2]).as_str());
         assert!(failed(&app).await.is_empty());
         assert_eq!(rows(&app).await.len(), 1);
         app.command("queue:retry nonsense")
             .await
             .assert_exit_code(1)
-            .assert_error_output_contains("No failed job has the ID `nonsense`.");
+            .assert_error_output_contains("No failed job has the ID [nonsense].");
 
         app.command("queue:clear")
             .await
             .assert_successful()
-            .assert_error_output_contains("Cleared 1 job from the `default` queue on the `database` connection.");
+            .assert_error_output_contains("Cleared 1 job from the [default] queue on the [database] connection.");
         assert!(rows(&app).await.is_empty());
         app.command("queue:flush").await.assert_successful();
     }
@@ -674,7 +674,7 @@ mod sqlite {
         let (_directory, url) = sqlite("queue-discard");
         drop(application(url.clone()).await);
         let app = Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_config(move |config, _| {
                 config.queue.failed = laravel::config::queue::FailedJobs::Null;
                 config.database.default = "primary".into();
@@ -710,7 +710,7 @@ mod sqlite {
             .await
             .assert_exit_code(1)
             .assert_error_output_contains(
-                "The queue connection `sync` uses the `sync` driver, which keeps no jobs to work",
+                "The queue connection [sync] uses the [sync] driver, which keeps no jobs to work",
             );
     }
 

@@ -190,7 +190,7 @@ pub(super) fn redact(url: &Url) -> String {
     let mut url = url.clone();
     url.set_query(None);
     url.set_fragment(None);
-    // Only URLs that can't have credentials refuse these, and they have none...
+    // These fail only for URLs that can't have credentials, so the error is safe to ignore...
     let _ = url.set_username("");
     let _ = url.set_password(None);
 

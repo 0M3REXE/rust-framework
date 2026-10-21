@@ -178,12 +178,12 @@ let photo = request.file("photo").or_abort(422)?;
 client::post(storage_url).attach("photo", photo).await?;
 ```
 
-The client sends a file on disk with its own name, and a relative path resolves against your application's base path. The client guesses each file's content type from its name, such as `image/png` for `taylor.png`. A received file's content type comes from its bytes, when Laravel Omega recognizes their format. To send a different name or content type, use `named` and `with_mime`. Convert a received file with `Attachment::from(photo)` first:
+The client sends a file on disk with its own name, and a relative path resolves against your application's base path. The client guesses each file's content type from its name, such as `image/png` for `taylor.png`. A received file's content type comes from its bytes, when Laravel Omega recognizes their format. To send a different name or content type, use `named` and `mime`. Convert a received file with `Attachment::from(photo)` first:
 
 ```rust
 Attachment::from_path("storage/app/exports/1234.tmp").named("export.csv")
 
-Attachment::from_data(bytes, "blob").with_mime("image/webp")
+Attachment::from_data(bytes, "blob").mime("image/webp")
 ```
 
 Call `attach` again for more files. To send several files under one field, use the same field name. The client reads files again for each [retry](#retries). If it can't read a file, the request fails with an `Error::Invalid` that names the file. You can't attach files alongside a `json` or raw `body`, so give other fields to `form`.
@@ -207,20 +207,20 @@ To say what content type you expect back, use `accept`, or `accept_json` for JSO
 client::get("https://example.com/users").accept_json().await?;
 ```
 
-Every request sends a `User-Agent` of `Laravel-Omega/` followed by the framework's version, because some APIs, such as GitHub's, reject requests without one. To send your own, use `with_user_agent`, or change the default on the [client](#configuring-the-client).
+Every request sends a `User-Agent` of `Laravel-Omega/` followed by the framework's version, because some APIs, such as GitHub's, reject requests without one. To send your own, use `user_agent`, or change the default on the [client](#configuring-the-client).
 
 If a header is invalid, the request doesn't panic. Sending it returns an `Error::Invalid` that names the header.
 
 <a name="authentication"></a>
 ### Authentication
 
-To send a bearer token, use `with_token`. For HTTP basic authentication, use `with_basic_auth`:
+To send a bearer token, use `token`. For HTTP basic authentication, use `basic_auth`:
 
 ```rust
-client::get("https://example.com/user").with_token(&token).await?;
+client::get("https://example.com/user").token(&token).await?;
 
 client::get("https://example.com/user")
-    .with_basic_auth("taylor@laravel.com", "secret")
+    .basic_auth("taylor@laravel.com", "secret")
     .await?;
 ```
 
@@ -236,7 +236,7 @@ use laravel::http::client::{self, PendingRequest};
 
 fn github(token: &str) -> PendingRequest {
     client::base_url("https://api.github.com")
-        .with_token(token)
+        .token(token)
         .accept_json()
         .ensure_successful()
 }
@@ -397,7 +397,7 @@ use laravel::stream::StreamExt;
 use serde_json::{Value, json};
 
 let mut events = client::post("https://api.openai.com/v1/chat/completions")
-    .with_token(&api_key)
+    .token(&api_key)
     .json(json!({ "model": model, "stream": true, "messages": messages }))
     .ensure_successful()
     .stream()
@@ -473,7 +473,7 @@ Application::configure()
 ```rust
 Client::new().before_sending(|request| {
     if request.url().is_ok_and(|url| url.host_str() == Some("api.example.com")) {
-        request.with_token("secret")
+        request.token("secret")
     } else {
         request
     }
@@ -508,7 +508,7 @@ To change transport options for one outgoing request, call the same method on it
 
 ```rust
 let response = client::get("https://api.example.com/report")
-    .with_token(&token)
+    .token(&token)
     .configure_transport(|transport| {
         transport.redirect(reqwest::redirect::Policy::none())
     })
@@ -532,13 +532,13 @@ let api = Client::new()
         transport.redirect(reqwest::redirect::Policy::none())
     });
 
-let response = api.get("https://api.example.com/report").with_token(&token).await?;
+let response = api.get("https://api.example.com/report").token(&token).await?;
 ```
 
 The client has `get`, `head`, `post`, `put`, `patch`, `delete`, and `request` methods, and `base_url` starts a reusable template:
 
 ```rust
-let api = api.base_url("https://api.example.com").with_token(&token);
+let api = api.base_url("https://api.example.com").token(&token);
 let user = api.get("/user").await?;
 let repos = api.get("/user/repos").await?;
 ```
@@ -582,7 +582,7 @@ laravel::task::background(async move {
 <a name="logging"></a>
 ## Logging
 
-Each request runs in an `http_client` tracing span with its method, URL, and status. Every attempt also logs a `debug` line on the `laravel::http::client` target, with its status and `duration_ms`, or the reason it failed.
+Each request runs in an `http_client` tracing span with its method, URL, and status. When you [export traces](tracing.md#traces-across-services), each request also sends the W3C `traceparent` and `tracestate` headers, so the service it calls can continue your trace. Every attempt also logs a `debug` line on the `laravel::http::client` target, with its status and `duration_ms`, or the reason it failed.
 
 To see these lines, enable the target, for example with `RUST_LOG=laravel::http::client=debug`.
 

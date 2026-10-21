@@ -34,11 +34,11 @@ const LINE_WIDTH: usize = 100;
 /// The longest a worker waits before reserving again after the database fails.
 const MAX_ERROR_WAIT: Duration = Duration::from_secs(60);
 
-/// Process queued jobs as they become available.
+/// Process jobs on the queue.
 #[derive(clap::Parser)]
 #[command(name = "queue:work")]
 struct Work {
-    /// The connection to work, instead of the default one.
+    /// The queue connection to work.
     connection: Option<String>,
     /// The queues to work, in priority order, as `high,default`, instead of the connection's.
     #[arg(long, value_delimiter = ',')]
@@ -76,8 +76,8 @@ impl Work {
             self.queue.clone()
         };
         console.info(format!(
-            "Processing jobs from the `{}` {} on the `{connection}` connection.",
-            queues.join("`, `"),
+            "Processing jobs from the [{}] {} on the [{connection}] connection.",
+            queues.join("], ["),
             if queues.len() == 1 { "queue" } else { "queues" },
         ));
 
@@ -216,7 +216,7 @@ fn duration(duration: Duration) -> String {
     }
 }
 
-/// List the jobs that failed for good.
+/// List failed queue jobs.
 #[derive(clap::Parser)]
 #[command(name = "queue:failed")]
 struct ListFailed;
@@ -230,7 +230,7 @@ impl ListFailed {
         };
         let jobs = failed.all().await?;
         if jobs.is_empty() {
-            console.info("No failed jobs.");
+            console.info("No failed jobs found.");
             return Ok(());
         }
 
@@ -250,7 +250,7 @@ impl ListFailed {
     }
 }
 
-/// Push failed jobs back onto their queues, to run again with all their tries.
+/// Retry failed queue jobs.
 #[derive(clap::Parser)]
 #[command(name = "queue:retry")]
 struct Retry {
@@ -284,18 +284,18 @@ impl Retry {
             let job = match job {
                 Ok(job) => job,
                 Err(id) => {
-                    console.error(format!("No failed job has the ID `{id}`."));
+                    console.error(format!("No failed job has the ID [{id}]."));
                     failing = true;
                     continue;
                 }
             };
             match retry(&manager, &failed, &job).await {
                 Ok(()) => console.info(format!(
-                    "Pushed failed job `{}` back onto the `{}` queue.",
+                    "Pushed failed job [{}] back onto the [{}] queue.",
                     job.id, job.queue
                 )),
                 Err(error) => {
-                    console.error(format!("Failed job `{}` couldn't be retried: {error}", job.id));
+                    console.error(format!("Failed job [{}] couldn't be retried: {error}", job.id));
                     failing = true;
                 }
             }
@@ -319,7 +319,7 @@ async fn retry(manager: &QueueManager, failed: &Failed, job: &FailedJob) -> Resu
     Ok(())
 }
 
-/// Delete a failed job.
+/// Delete a failed queue job.
 #[derive(clap::Parser)]
 #[command(name = "queue:forget")]
 struct Forget {
@@ -339,16 +339,16 @@ impl Forget {
             Err(_) => false,
         };
         if !forgotten {
-            console.error(format!("No failed job has the ID `{}`.", self.id));
+            console.error(format!("No failed job has the ID [{}].", self.id));
             return Ok(1);
         }
 
-        console.info(format!("Deleted failed job `{}`.", self.id));
+        console.info(format!("Deleted failed job [{}].", self.id));
         Ok(0)
     }
 }
 
-/// Delete every failed job, or those older than a number of hours.
+/// Delete failed queue jobs.
 #[derive(clap::Parser)]
 #[command(name = "queue:flush")]
 struct Flush {
@@ -377,11 +377,11 @@ impl Flush {
     }
 }
 
-/// Delete every job waiting on a queue.
+/// Delete all jobs on a queue.
 #[derive(clap::Parser)]
 #[command(name = "queue:clear")]
 struct Clear {
-    /// The connection to clear, instead of the default one.
+    /// The queue connection to clear.
     connection: Option<String>,
     /// The queue to clear, instead of the connection's.
     #[arg(long)]
@@ -399,14 +399,14 @@ impl Clear {
         let deleted = jobs.clear(&queue).await?;
 
         console.info(format!(
-            "Cleared {deleted} {} from the `{queue}` queue on the `{connection}` connection.",
+            "Cleared {deleted} {} from the [{queue}] queue on the [{connection}] connection.",
             if deleted == 1 { "job" } else { "jobs" }
         ));
         Ok(())
     }
 }
 
-const NOT_KEPT: &str = "Failed jobs aren't kept, since `config.queue.failed` is `FailedJobs::Null`.";
+const NOT_KEPT: &str = "Failed jobs aren't kept, since [config.queue.failed] is [FailedJobs::Null].";
 
 fn job_name(job: &FailedJob) -> String {
     serde_json::from_str::<Value>(&job.payload)

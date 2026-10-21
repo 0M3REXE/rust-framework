@@ -17,7 +17,7 @@ use crate::error::{Error, Result};
 use crate::exceptions::panic;
 
 /// A response sent as it's made, chunk by chunk, such as an AI model's
-/// answer as it arrives. Compatible with the `useStream` hooks in
+/// answer as it arrives. It's compatible with the `useStream` hooks in
 /// `@laravel/stream-react` and `@laravel/stream-vue`.
 ///
 /// ```no_run
@@ -34,9 +34,9 @@ use crate::exceptions::panic;
 /// }
 /// ```
 ///
-/// It's `text/plain` unless it's given a [`content_type`](Streamed::content_type),
-/// and it tells proxies such as nginx not to buffer it, so each chunk
-/// reaches the client as soon as it's sent.
+/// It's `text/plain` unless you set a [`content_type`](Streamed::content_type).
+/// It tells proxies such as nginx not to buffer it, so each chunk reaches the
+/// client as soon as it's sent.
 #[must_use = "a streamed response does nothing unless it's returned"]
 pub struct Streamed {
     body: Body,
@@ -60,7 +60,7 @@ impl Streamed {
     /// the request's context, so helpers such as `view()` work in it.
     ///
     /// [`Sender::send`] fails once the client has gone, so `?` stops the
-    /// producer then, without reporting anything. Any other error the
+    /// producer without reporting anything. Any other error the
     /// producer returns, or a panic, is [reported](crate::exceptions), and
     /// the response ends abruptly, so the client can tell it was cut short.
     pub fn channel<F, Fut>(produce: F) -> Self
@@ -98,7 +98,7 @@ impl Streamed {
     }
 
     /// The response's content type, such as `text/markdown`, rather than
-    /// `text/plain`. One that isn't a valid header fails the response.
+    /// `text/plain`. A content type that isn't a valid header value fails the response.
     pub fn content_type(mut self, content_type: impl Into<String>) -> Self {
         self.headers.content_type(&content_type.into());
         self

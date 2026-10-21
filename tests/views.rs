@@ -24,7 +24,7 @@ fn root(name: &str, files: &[(&str, &str)]) -> TempDir {
 
 fn app(root: &Path, debug: bool) -> Application {
     Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", if debug { "true" } else { "false" }),
         ]))
@@ -58,6 +58,25 @@ const INDEX: (&str, &str) = (
 );
 
 const NAV: (&str, &str) = ("resources/views/users/nav.html", "<nav>Users</nav>");
+
+#[tokio::test]
+async fn each_rendered_view_is_logged_once_with_its_name() {
+    let (lines, _guard) = crate::logging::Lines::capture();
+    let root = root("logged", &[LAYOUT, INDEX, NAV]);
+
+    render(&root, view("users.index", data! { users => ["Taylor"] }))
+        .await
+        .unwrap();
+
+    let logged: Vec<_> = lines
+        .json()
+        .into_iter()
+        .filter(|line| line["target"] == "laravel::view")
+        .collect();
+    assert_eq!(logged.len(), 1, "layouts and includes aren't logged separately");
+    assert_eq!(logged[0]["fields"]["message"], "View rendered");
+    assert_eq!(logged[0]["fields"]["view"], "users.index");
+}
 
 #[tokio::test]
 async fn json_numbers_remain_numeric_in_templates() {
@@ -181,7 +200,7 @@ async fn fragments_render_their_block_alone_with_the_templates_imports_and_varia
     );
     let renders = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_views(move |views, _| {
             views.minijinja(move |environment| {
                 let renders = std::sync::Arc::clone(&renders);
@@ -204,7 +223,7 @@ async fn fragments_render_their_block_alone_with_the_templates_imports_and_varia
 async fn applications_choose_between_a_fragment_and_the_whole_page() {
     let root = root("conditional-fragments", &[LAYOUT, INDEX, NAV]);
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.get("/users", |request: Request| async move {
@@ -230,6 +249,24 @@ async fn applications_choose_between_a_fragment_and_the_whole_page() {
             "<title>Users</title><main><nav>Users</nav><ul><li>Taylor</li><li>Abigail</li></ul></main>"
         );
     }
+}
+
+#[tokio::test]
+async fn error_shows_a_fields_first_message_or_nothing() {
+    let root = root(
+        "error-helper",
+        &[(
+            "resources/views/form.html",
+            "[{{ error('address.city') }}][{{ error('name') }}]{% if error('name') %}!{% endif %}",
+        )],
+    );
+    let errors = laravel::validation::InvalidInput::new()
+        .with("address.city", "Required.")
+        .with("address.city", "Too short.");
+
+    let html = render(&root, view("form", ()).with_errors(errors)).await.unwrap();
+    assert_eq!(html, "[Required.][]");
+    assert_eq!(render(&root, view("form", ())).await.unwrap(), "[][]");
 }
 
 #[tokio::test]
@@ -323,7 +360,7 @@ mod admin {
 /// Render a view in an application with routes to link to.
 async fn render_with_routes(root: &Path, view: View) -> laravel::Result<String> {
     Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.get("/posts", posts::index);
@@ -519,8 +556,8 @@ async fn views_are_html_responses() {
         .await
         .assert_ok()
         .assert_header("content-type", "text/html; charset=utf-8")
-        .assert_see("<li>Abigail</li>");
-    app.get("/raw").await.assert_ok().assert_see("<h1>Raw</h1>");
+        .assert_see_html("<li>Abigail</li>");
+    app.get("/raw").await.assert_ok().assert_see_html("<h1>Raw</h1>");
 }
 
 #[tokio::test]
@@ -606,7 +643,7 @@ async fn templates_have_the_csrf_helpers() {
         )],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_config(|config, _| {
             config.app.key = Some(laravel::crypt::Encrypter::generate_key(
                 laravel::crypt::Cipher::Aes256Cbc,
@@ -817,7 +854,7 @@ async fn the_debug_page_shows_the_templates_source() {
         &[("resources/views/missing.html", "<p>\n{{ nmae }}\n</p>")],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", "true"),
         ]))
@@ -831,8 +868,8 @@ async fn the_debug_page_shows_the_templates_source() {
     app.get("/")
         .await
         .assert_server_error()
-        .assert_see("Template</h2>")
-        .assert_see(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
+        .assert_see_html("Template</h2>")
+        .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
 }
 
 #[tokio::test]
@@ -849,7 +886,7 @@ async fn minijinja_renders_whichever_extension_its_registered_for() {
         ],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_views(|views, _| {
             views.engine("jinja", laravel::view::MiniJinja::new());
         })
@@ -887,7 +924,7 @@ async fn packages_and_the_application_configure_minijinja_together() {
         ],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_providers(|providers| {
             providers.add(Shouting);
         })
@@ -925,7 +962,7 @@ async fn templates_read_the_session() {
         )],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_config(|config, _| {
             config.app.key = Some(laravel::crypt::Encrypter::generate_key(
                 laravel::crypt::Cipher::Aes256Cbc,
@@ -1022,7 +1059,7 @@ async fn the_views_data_takes_the_place_of_shared_data() {
         &[("resources/views/who.html", "{{ app }}: {{ user }}, {{ role }}")],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_views(|views, _| {
             views
                 .share("app", "Laravel")
@@ -1170,7 +1207,7 @@ async fn one_engine_serves_each_application_its_own_templates() {
         let root = root(name, &[("resources/views/hello.html", greeting)]);
         let engine = std::sync::Arc::clone(&engine);
         let app = Application::configure()
-            .with_env(Env::from_iter([
+            .replace_env(Env::from_iter([
                 ("APP_BASE_PATH", root.to_str().unwrap()),
                 ("APP_DEBUG", "false"),
             ]))
@@ -1204,7 +1241,7 @@ async fn one_engine_finds_each_extensions_own_templates() {
     );
     let engine = std::sync::Arc::new(laravel::view::MiniJinja::new());
     let app = Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", "false"),
         ]))
@@ -1463,8 +1500,6 @@ fn configuring_the_engine_can_render_views() {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use laravel::view::MiniJinja;
-
     static RENDERING: AtomicBool = AtomicBool::new(false);
     static FOOTER: Mutex<Option<String>> = Mutex::new(None);
 
@@ -1478,18 +1513,14 @@ fn configuring_the_engine_can_render_views() {
         );
 
         let app = Application::configure()
-            .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+            .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
             .with_views(|views, _| {
-                views.engine(
-                    "html",
-                    MiniJinja::new().configure(|_| {
-                        // Rendering a view builds an environment too, so
-                        // only the outermost one renders it.
-                        if !RENDERING.swap(true, Ordering::SeqCst) {
-                            *FOOTER.lock().unwrap() = Some(view("footer", ()).render().unwrap().into_string());
-                        }
-                    }),
-                );
+                views.minijinja(|_| {
+                    // Rendering a view builds an environment too, so only the outermost one renders the footer...
+                    if !RENDERING.swap(true, Ordering::SeqCst) {
+                        *FOOTER.lock().unwrap() = Some(view("footer", ()).render().unwrap().into_string());
+                    }
+                });
             })
             .create();
 
@@ -1504,7 +1535,7 @@ fn configuring_the_engine_can_render_views() {
 
 fn erroring_app(root: &Path, debug: bool) -> Application {
     Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_DEBUG", if debug { "true" } else { "false" }),
         ]))
@@ -1539,15 +1570,15 @@ async fn error_pages_are_the_apps_views_when_it_has_them() {
     app.get("/missing")
         .await
         .assert_not_found()
-        .assert_see("<h1>Lost? 404</h1>");
+        .assert_see_html("<h1>Lost? 404</h1>");
     app.get("/forbidden")
         .await
         .assert_status(403)
-        .assert_see("<h1>403: Only admins may see this.</h1>");
+        .assert_see_html("<h1>403: Only admins may see this.</h1>");
     app.get("/broken")
         .await
         .assert_server_error()
-        .assert_see("<h1>Sorry: Server Error</h1>");
+        .assert_see_html("<h1>Sorry: Server Error</h1>");
 
     app.get("/missing")
         .header("accept", "application/json")
@@ -1605,7 +1636,7 @@ fn dated(timezone: &str) -> (Application, TempDir) {
         ],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_BASE_PATH", root.to_str().unwrap()),
             ("APP_TIMEZONE", timezone),
         ]))
@@ -1710,7 +1741,7 @@ async fn view_routes_render_a_view_with_only_the_shared_data() {
         &[("resources/views/about.html", "<h1>About {{ company }}</h1>")],
     );
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_views(|views, _| {
             views.share("company", "Laravel");
         })
@@ -1726,7 +1757,7 @@ async fn view_routes_render_a_view_with_only_the_shared_data() {
         .await
         .assert_ok()
         .assert_view_is("about")
-        .assert_see("<h1>About Laravel</h1>");
+        .assert_see_html("<h1>About Laravel</h1>");
     app.request(laravel::http::Method::HEAD, "/about").await.assert_ok();
     app.post("/about").await.assert_method_not_allowed();
     app.get("/missing").await.assert_server_error();

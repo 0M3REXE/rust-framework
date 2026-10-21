@@ -11,7 +11,7 @@ use serde_json::json;
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.app.url = "https://example.com".into();
             config.session.path = "/api".into();
@@ -174,4 +174,12 @@ fn cookies_can_be_attached_without_an_application_context() {
         response.headers()[header::SET_COOKIE],
         "theme=dark; HttpOnly; SameSite=Lax; Path=/"
     );
+}
+
+#[test]
+fn lifetimes_count_from_the_system_clock_outside_an_application() {
+    let response = Response::new("saved").with_cookie(Cookie::new("remember", "1").max_age(1.hour()));
+
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.contains("Max-Age=3600"), "{cookie}");
 }

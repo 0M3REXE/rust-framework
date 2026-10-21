@@ -10,64 +10,64 @@ use crate::error::{Error, Result};
 
 /// Keeps encoded cache values by key: the contract behind every cache driver.
 ///
-/// Laravel Omega has [`MemoryStore`](super::MemoryStore), [`NullStore`](super::NullStore) and
-/// a database store. A package adds another by implementing this trait and registering a named
-/// factory with [`Drivers::extend`](super::Drivers::extend):
+/// Laravel Omega has [`MemoryStore`](super::MemoryStore), [`NullStore`](super::NullStore), and
+/// database and Redis stores. A package adds another by implementing this trait and registering a
+/// named factory with [`Drivers::extend`](super::Drivers::extend):
 ///
 /// ```
 /// use std::time::Duration;
 ///
 /// use laravel::cache::Store;
 ///
-/// struct RedisStore { /* a connection */ }
+/// struct MemcachedStore { /* a client */ }
 ///
-/// impl Store for RedisStore {
+/// impl Store for MemcachedStore {
 ///     async fn get(&self, key: &str) -> laravel::Result<Option<String>> {
-///         // GET key...
+///         // get key...
 ///         # Ok(None)
 ///     }
 ///
 ///     async fn put(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<()> {
-///         // SET key value PX ttl...
+///         // set key 0 ttl value...
 ///         # Ok(())
 ///     }
 ///
 ///     async fn add(&self, key: &str, value: String, ttl: Duration) -> laravel::Result<bool> {
-///         // SET key value NX PX ttl...
+///         // add key 0 ttl value...
 ///         # Ok(true)
 ///     }
 ///
 ///     async fn increment(&self, key: &str, by: i64) -> laravel::Result<Option<i64>> {
-///         // A script that runs INCRBY only when the key exists...
+///         // incr key by, which misses when the key doesn't exist...
 ///         # Ok(None)
 ///     }
 ///
 ///     async fn forget(&self, key: &str) -> laravel::Result<bool> {
-///         // DEL key...
+///         // delete key...
 ///         # Ok(false)
 ///     }
 ///
 ///     async fn flush(&self) -> laravel::Result<()> {
-///         // FLUSHDB...
+///         // flush_all...
 ///         # Ok(())
 ///     }
 /// }
 /// ```
 ///
-/// Keys arrive with the cache prefix already applied. Values are JSON, encoded by the
-/// [`Repository`](super::Repository); integers are their decimal digits, so stores can
+/// Keys arrive with the cache prefix already applied. Values are JSON that the
+/// [`Repository`](super::Repository) encodes. Integers are their decimal digits, so stores can
 /// increment them in place. Every value has a TTL, and it's never zero.
 ///
 /// `increment_or_add`, `touch`, `many` and `put_many` combine the required methods unless a
 /// store overrides them with one step.
-/// Locks are optional: the default lock methods fail, so a store supports
+/// Locks are optional. The default lock methods fail, so a store supports
 /// [locks](super::Lock) by implementing all five.
 pub trait Store: Send + Sync + 'static {
     /// The value of a key that hasn't expired.
     ///
     /// # Errors
     ///
-    /// Fails when the store can't be read. A missing or expired key isn't an error: it's `None`.
+    /// Fails when the store can't be read. A missing or expired key isn't an error. It's `None`.
     fn get(&self, key: &str) -> impl Future<Output = Result<Option<String>>> + Send;
 
     /// Store a value, replacing any value and expiry the key had.
@@ -107,8 +107,8 @@ pub trait Store: Send + Sync + 'static {
     fn flush(&self) -> impl Future<Output = Result<()>> + Send;
 
     /// Add `by` to an integer value, keeping its expiry, or [add](Self::add) `by` for `ttl` when
-    /// the key has no value, and return the result. By default, this tries `increment`, then `add`,
-    /// again if another caller changed the key in between.
+    /// the key has no value, and return the result. By default, it tries `increment` and then
+    /// `add`, and tries both again if another caller changed the key in between.
     ///
     /// # Errors
     ///
@@ -132,7 +132,8 @@ pub trait Store: Send + Sync + 'static {
     }
 
     /// Give a value that hasn't expired a new expiry, `ttl` from now, and say whether it had one.
-    /// By default, the value is read and stored again; stores override it to do it in one step.
+    /// By default, `touch` reads the value and stores it again. A store can override `touch` to do
+    /// it in one step.
     ///
     /// # Errors
     ///
@@ -307,8 +308,8 @@ impl<S: Store> Store for Arc<S> {
     }
 }
 
-/// Keeps nothing, so every read misses: the `null` driver. Its locks are always
-/// acquired and released, so they exclude nothing.
+/// Keeps nothing, so every read misses. `NullStore` is the `null` driver. Acquiring or releasing
+/// one of its locks always succeeds, so its locks exclude nothing.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NullStore;
 
@@ -378,7 +379,7 @@ pub(super) fn add_to_integer(key: &str, value: &str, by: i64) -> Result<i64> {
 }
 
 /// A [`Store`] behind a pointer, so stores can be chosen when the application runs.
-/// `Store`'s `async fn`s can't be called through `dyn`, so this boxes their futures.
+/// `Store`'s `async fn`s can't be called through `dyn`, so this trait boxes their futures.
 pub(super) trait ErasedStore: Send + Sync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;
     fn put<'a>(&'a self, key: &'a str, value: String, ttl: Duration) -> BoxFuture<'a, Result<()>>;

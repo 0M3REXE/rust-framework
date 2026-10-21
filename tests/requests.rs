@@ -273,7 +273,7 @@ mod bodies {
 
     fn app() -> Application {
         Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_routing(|routing, _| {
                 routing.api(|route: &mut Router| {
                     route.post("/echo", |request: Request| async move {
@@ -425,7 +425,7 @@ async fn handlers_can_await_helpers_that_borrow_the_request() {
     use laravel::testing::MakesHttpRequests;
 
     let app = laravel::Application::configure()
-        .with_env(laravel::config::Env::default())
+        .replace_env(laravel::config::Env::default())
         .with_routing(|routing, _| {
             routing.api(|route| {
                 route.get("/greet", |request: Request| async move { greeting(&request).await });
@@ -434,4 +434,27 @@ async fn handlers_can_await_helpers_that_borrow_the_request() {
         .create();
 
     app.get("/api/greet?name=Taylor").await.assert_see("Hello, Taylor");
+}
+
+#[test]
+fn debug_output_redacts_credentials_and_passwords() {
+    let request = laravel::Request::from_http(
+        http::Request::get("/login?name=Taylor&password=hunter2&current_password=swordfish")
+            .header("cookie", "laravel_session=session-id")
+            .header("authorization", "Bearer api-token")
+            .header("accept", "text/html")
+            .body(laravel::axum::body::Body::empty())
+            .unwrap(),
+    );
+
+    let debug = format!("{request:?}");
+
+    let leaked = ["session-id", "api-token", "hunter2", "swordfish"]
+        .iter()
+        .filter(|secret| debug.contains(**secret))
+        .count();
+    assert_eq!(leaked, 0, "the debug output shows credentials");
+    for shown in ["/login", "Taylor", "text/html", "\"cookie\": \"[redacted]\""] {
+        assert!(debug.contains(shown), "the debug output doesn't show {shown}");
+    }
 }

@@ -79,7 +79,7 @@ impl Task {
     }
 
     /// Wait for this task and its hooks before admitting subsequent tasks.
-    /// Does not wait for previously admitted concurrent tasks.
+    /// It doesn't wait for concurrent tasks admitted earlier.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -92,8 +92,8 @@ impl Task {
     }
 
     /// Elect one scheduler invocation to run this definition and its repeats for a UTC minute.
-    /// Requires a shared cache store supporting atomic locks. Callbacks must have an explicit name.
-    /// Does not prevent overlap with the next minute's execution.
+    /// This needs a shared cache store that supports atomic locks. Callbacks must have an explicit name.
+    /// The election doesn't prevent overlap with the next minute's execution.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -119,8 +119,8 @@ impl Task {
     }
 
     /// Prevent overlapping executions with an explicit positive lock duration.
-    /// Holds the lock through completion hooks, then releases it. There is no automatic renewal;
-    /// expiration while work is still running allows another invocation to execute.
+    /// The task holds the lock through completion hooks, then releases it. The lock isn't renewed.
+    /// If it expires while the work still runs, another invocation can execute the task.
     ///
     /// ```
     /// use laravel::time::ToSpan;
@@ -134,7 +134,7 @@ impl Task {
     }
 
     /// Append exact process arguments, without quoting, expansion or shell parsing.
-    /// Not supported for callbacks or shell commands.
+    /// Callbacks and shell commands don't accept arguments.
     pub fn args<I, S>(&mut self, arguments: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,
@@ -181,7 +181,7 @@ impl Task {
     }
 
     /// Add an async predicate returning `bool` or `laravel::Result<bool>`.
-    /// Every `when` must pass; service dependencies resolve when the task is checked.
+    /// Every `when` predicate must pass. Service dependencies resolve when the scheduler checks the task.
     ///
     /// ```
     /// laravel::Application::configure().with_schedule(|schedule, _| {
@@ -266,8 +266,8 @@ impl Task {
         self
     }
 
-    /// Overwrite a process output file, merging stdout and stderr. Relative paths use the app base path.
-    /// Callback output is not captured; callbacks should use application logging.
+    /// Overwrite a process output file, merging stdout and stderr. Relative paths use the base path.
+    /// The scheduler doesn't capture callback output, so callbacks should use application logging.
     pub fn send_output_to(&mut self, path: impl Into<PathBuf>) -> &mut Self {
         self.output = Some((path.into(), false));
         self
@@ -287,32 +287,32 @@ impl Task {
             && matches!(self.action, Action::Call(_))
             && self.name.as_deref().is_none_or(str::is_empty)
         {
-            return Err("coordinated callbacks require a nonempty explicit name".to_owned());
+            return Err("coordinated callbacks require a nonempty explicit name.".to_owned());
         }
         if self.overlap_expiration.is_some_and(|duration| duration.is_zero()) {
-            return Err("overlap lock duration must be longer than zero".to_owned());
+            return Err("overlap lock duration must be longer than zero.".to_owned());
         }
         if matches!(self.action, Action::Call(_) | Action::Shell(_)) && !self.arguments.is_empty() {
-            return Err("args are only supported for application commands and external programs".to_owned());
+            return Err("args are only supported for application commands and external programs.".to_owned());
         }
         if matches!(self.action, Action::Call(_)) && self.output.is_some() {
-            return Err("output files are only supported for processes; callbacks use application logging".to_owned());
+            return Err("output files are only supported for processes; callbacks use application logging.".to_owned());
         }
         if let Action::Command(name) = &self.action {
             let definition = commands.definition();
             let command = definition.find_subcommand(name).ok_or_else(|| {
                 let hint = if name.contains(char::is_whitespace) {
-                    "; pass its arguments separately with `args`"
+                    "; pass its arguments separately with [args]"
                 } else {
                     ""
                 };
-                format!("application command `{name}` is not registered{hint}")
+                format!("application command [{name}] is not registered{hint}.")
             })?;
             if matches!(
                 command.get_name(),
                 "schedule:run" | "schedule:work" | "schedule:list" | "schedule:clear-cache"
             ) {
-                return Err("scheduler commands cannot schedule themselves".to_owned());
+                return Err("scheduler commands cannot schedule themselves.".to_owned());
             }
         }
         self.expression = Some(Expression::parse(&self.fields)?);
@@ -337,7 +337,7 @@ impl Task {
         }
     }
 
-    /// The process command line for display, with arguments quoted for a POSIX shell; absent for callbacks.
+    /// The process command line for display, with arguments quoted for a POSIX shell, or `None` for callbacks.
     pub(super) fn command_line(&self) -> Option<String> {
         let mut command = match &self.action {
             Action::Call(_) => return None,
@@ -470,8 +470,8 @@ impl Task {
                 result.exit_code = code;
                 if code != Some(0) {
                     let message = code.map_or_else(
-                        || "Process exited with a signal".to_owned(),
-                        |code| format!("Process exited with status {code}"),
+                        || "Process exited with a signal.".to_owned(),
+                        |code| format!("Process exited with status {code}."),
                     );
                     Context::expect("scheduled process failure").report(crate::Error::msg(500, message.clone()));
                     result.error = Some(message);
@@ -592,11 +592,11 @@ fn cache_store(store: Option<&str>) -> Result<crate::cache::Repository> {
 pub(super) fn parse_time(value: &str) -> Result<Time, String> {
     let (hour, minute) = value
         .split_once(':')
-        .ok_or_else(|| format!("invalid time `{value}`; expected HH:MM"))?;
-    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in `{value}`"))?;
+        .ok_or_else(|| format!("invalid time [{value}]; expected HH:MM."))?;
+    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in [{value}]."))?;
     let minute = minute
         .parse::<i8>()
-        .map_err(|_| format!("invalid minute in `{value}`"))?;
+        .map_err(|_| format!("invalid minute in [{value}]."))?;
     Time::new(hour, minute, 0, 0).map_err(|error| error.to_string())
 }
 

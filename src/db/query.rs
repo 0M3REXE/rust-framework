@@ -8,6 +8,7 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use sqlx::pool::PoolConnection;
 use sqlx::{Column, ColumnIndex, Decode, Either, Encode, Execute, Executor, Row, Type, ValueRef};
+use tracing::Instrument;
 
 use crate::Result;
 
@@ -160,7 +161,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
         self
     }
 
-    /// Explicitly disclose a binding's Debug representation in diagnostics. Never use for secrets.
+    /// Explicitly disclose a binding's Debug representation in diagnostics. Never use this for secrets.
     pub fn bind_visible<'t, T: Encode<'t, DB> + Type<DB> + std::fmt::Debug>(mut self, value: T) -> Self {
         self.bindings.push(Binding {
             type_name: std::any::type_name::<T>(),
@@ -171,7 +172,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     /// Replay this complete non-streaming query once after a classified lost connection.
-    /// Only use for idempotent operations: a disconnected server may already have applied the first attempt.
+    /// Use this only for idempotent operations. A disconnected server may already have applied the first attempt.
     /// Transactions and cursors never replay, even when this option is requested.
     pub const fn retry_on_lost_connection(mut self) -> Self {
         self.replay = true;
@@ -195,6 +196,36 @@ impl<'c, DB: Backend> Query<'c, DB> {
             read,
             elapsed: Duration::ZERO,
         }
+    }
+
+    /// The query's tracing span, at `debug` level and named by its operation, such as `SELECT`.
+    fn span(&self) -> tracing::Span {
+        let system = match DB::NAME {
+            "PostgreSQL" => "postgresql",
+            "MySQL" => "mysql",
+            "SQLite" => "sqlite",
+            name => name,
+        };
+        let span = tracing::debug_span!(
+            target: crate::foundation::logging::DB_TARGET,
+            "db_query",
+            otel.name = system,
+            otel.kind = "client",
+            db.system.name = system,
+            db.operation.name = tracing::field::Empty,
+            db.query.text = self.sql.as_str(),
+        );
+
+        let operation = self.sql.as_str().split_whitespace().next();
+        if !span.is_disabled()
+            && let Some(operation) = operation.filter(|word| word.chars().all(|c| c.is_ascii_alphabetic()))
+        {
+            let operation = operation.to_ascii_uppercase();
+            span.record("otel.name", operation.as_str());
+            span.record("db.operation.name", operation.as_str());
+        }
+
+        span
     }
 }
 
@@ -250,7 +281,7 @@ where
     /// ```
     ///
     /// # Errors
-    /// Fails on execution/decoding errors or when the first row contains more than one column.
+    /// Fails on execution or decoding errors, or when the first row contains more than one column.
     pub async fn scalar<T>(self) -> Result<Option<T>>
     where
         T: for<'r> Decode<'r, DB> + Type<DB>,
@@ -270,12 +301,12 @@ where
             .transpose()
     }
 
-    /// Collect every native result completion from a prepared query (including stored procedures).
-    /// Empty result sets, affected-only groups and a procedure's final completion are retained.
-    /// Use `use_write_connection` for calls with side effects; this read operation does not mark modified.
+    /// Collect every native result completion from a prepared query, including stored procedure calls.
+    /// The result keeps empty result sets, affected-only groups and a procedure's final completion.
+    /// Use `use_write_connection` for calls with side effects. This read does not mark records modified.
     ///
     /// # Errors
-    /// Fails on acquisition, bindings or query execution errors.
+    /// Fails on acquisition, binding or query execution errors.
     pub async fn select_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
         self.run(true, Modification::None, |connection, query| {
             Box::pin(collect_sets(connection.fetch_many(query)))
@@ -284,7 +315,7 @@ where
     }
 
     /// Collect native result groups from unprepared SQL, supporting batches where the driver permits them.
-    /// Bindings are rejected. Routing/modification semantics match `select_result_sets`.
+    /// The method rejects bindings. Routing and modification semantics match `select_result_sets`.
     ///
     /// # Errors
     /// Fails on bindings, acquisition or execution errors.
@@ -301,8 +332,8 @@ where
         .await
     }
 
-    /// Execute on the writer and return the native result. Marks modified before execution,
-    /// including zero-row statements and execution failures after acquisition.
+    /// Execute on the writer and return the native result. The method marks records modified before
+    /// execution, so zero-row statements and execution failures after acquisition count too.
     ///
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
@@ -314,7 +345,7 @@ where
     }
 
     /// Execute unprepared SQL on the writer, including multiple statements where the backend permits them.
-    /// Bindings are not accepted. Successful execution marks modified even when no rows are affected.
+    /// The method rejects bindings. Successful execution marks records modified even when no rows are affected.
     ///
     /// # Errors
     /// Fails on bindings, connection, or SQL execution errors.
@@ -367,8 +398,8 @@ where
     }
 
     /// Execute an update on the writer and return its first row, or `None`.
-    /// Supply `RETURNING` explicitly. Only positive native affected rows mark modified.
-    /// All results are consumed before returning; additional rows are discarded.
+    /// Supply `RETURNING` explicitly. Only a positive native affected-row count marks records modified.
+    /// The method consumes all results before returning and discards additional rows.
     ///
     /// # Errors
     /// Fails on acquisition, binding or execution errors, including unsupported SQL syntax.
@@ -426,9 +457,9 @@ where
     }
 
     /// Execute an insert on the writer and return its first generated integer ID.
-    /// PostgreSQL/SQLite require an explicit `RETURNING` clause with exactly one integer column.
+    /// PostgreSQL and SQLite require an explicit `RETURNING` clause with exactly one integer column.
     /// MySQL uses native auto-increment metadata instead, without a `RETURNING` clause.
-    /// `None` means no returned row, or no MySQL generated ID. No SQL rewriting is performed.
+    /// `None` means no returned row, or no MySQL generated ID. This method does not rewrite SQL.
     /// Use [`Self::insert_returning`] for UUIDs, other key types or multiple returned columns.
     /// Modification bookkeeping matches [`Self::insert`].
     ///
@@ -441,7 +472,7 @@ where
     /// ```
     ///
     /// # Errors
-    /// Fails on execution/decoding errors, multiple returned columns or MySQL IDs above `i64::MAX`.
+    /// Fails on execution or decoding errors, multiple returned columns, or MySQL IDs above `i64::MAX`.
     pub async fn insert_returning_id(self) -> Result<Option<i64>>
     where
         i64: for<'r> Decode<'r, DB> + Type<DB>,
@@ -481,7 +512,7 @@ where
             .transpose()
     }
 
-    /// Execute on the writer, returning affected rows. Only a positive count marks modified.
+    /// Execute on the writer, returning affected rows. Only a positive count marks records modified.
     ///
     /// # Errors
     /// Fails on connection, binding, or SQL execution errors.
@@ -500,7 +531,21 @@ where
         self.update().await
     }
 
+    /// Run the query in its span.
     async fn run<T: Send>(
+        self,
+        read: bool,
+        modification: Modification<T>,
+        execute: impl for<'s> Fn(
+            &'s mut DB::Connection,
+            sqlx::query::Query<'static, DB, DB::Arguments>,
+        ) -> BoxFuture<'s, sqlx::Result<T>>,
+    ) -> Result<T> {
+        let span = self.span();
+        self.run_query(read, modification, execute).instrument(span).await
+    }
+
+    async fn run_query<T: Send>(
         self,
         read: bool,
         modification: Modification<T>,
@@ -567,8 +612,8 @@ where
     }
 
     /// Stream rows to an async callback sequentially, without collecting the complete result.
-    /// Pool leases remain checked out while callbacks run and are released on completion,
-    /// error or cancellation. Transaction queries borrow their transaction's connection instead.
+    /// The query keeps its pool connection checked out while callbacks run, and releases it on
+    /// completion, error or cancellation. Transaction queries borrow their transaction's connection instead.
     /// Routing and replay behavior match [`Self::cursor`].
     ///
     /// ```no_run
@@ -598,13 +643,13 @@ where
         Ok(())
     }
 
-    /// Stream rows incrementally, retaining one physical lease until exhaustion or drop.
+    /// Stream rows incrementally, keeping one physical connection until exhaustion or drop.
     /// Polling restores the creating application context and tracing span. Cursors never replay SQL.
-    /// Successful execution is observed at the first row (or empty completion), not after consumer delays.
-    /// Errors are yielded once and the stream ends; transaction errors retain failure tracking.
+    /// The cursor records the query at its first row or empty completion, so consumer delays do not count.
+    /// The stream yields an error once and then ends. Transaction errors still count toward failure tracking.
     pub fn cursor(self) -> BoxStream<'c, Result<DB::Row>> {
         let context = crate::context::Context::current();
-        let span = tracing::Span::current();
+        let span = self.span();
         let stream = async_stream::try_stream! {
             let entry = self.source.entry();
             let mut info = self.info(true);

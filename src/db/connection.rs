@@ -45,15 +45,15 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// This handle's immutable definition, including any runtime registration overrides.
-    /// Its source may contain credentials; do not serialize or log it.
+    /// The definition's source may contain credentials. Do not serialize or log it.
     #[must_use]
     pub fn configuration(&self) -> &crate::config::database::ConnectionConfig {
         &self.entry.config
     }
 
-    /// Get a cheap clone of the native writer pool. No physical connection opens until acquired.
-    /// Native queries bypass modification bookkeeping and host failover. A clone that outlives every
-    /// handle to this connection is no longer closed by Omega; it closes when its last clone drops.
+    /// Get a cheap clone of the native writer pool. No physical connection opens until you acquire one.
+    /// Native queries bypass modification bookkeeping and host failover. Laravel Omega does not close a
+    /// clone that outlives every handle to this connection. That pool closes when its last clone drops.
     ///
     /// # Errors
     /// Fails when the writer source or pool settings are invalid, or the pool is closed.
@@ -66,7 +66,7 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Get the native pool selected for reads, respecting this scope's writer overrides and sticky state.
-    /// Outside application context, reads use the writer. No physical connection is opened.
+    /// Outside application context, reads use the writer. This method opens no physical connection.
     ///
     /// # Errors
     /// Fails when the selected endpoint's configuration is invalid, or its pool is closed.
@@ -116,9 +116,9 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Begin a transaction pinned to one writer connection. Use `transaction.query` for participating queries.
-    /// Inside another connection's transaction closure it is a separate physical transaction, so its
-    /// after-commit and after-rollback callbacks follow its own outcome. Use `Transaction::begin` to nest.
-    /// Canceling its creation discards the physical connection instead of returning uncertain state to the pool.
+    /// Inside another connection's transaction closure, the new transaction is a separate physical transaction.
+    /// Its after-commit and after-rollback callbacks follow its own outcome. Use `Transaction::begin` to nest.
+    /// Canceling the creation discards the physical connection instead of returning uncertain state to the pool.
     ///
     /// # Errors
     /// Fails when acquiring the writer or starting the transaction fails, or when this task already runs
@@ -151,7 +151,7 @@ impl<DB: Backend> Connection<DB> {
         unreachable!("the second begin attempt always returns")
     }
 
-    /// Run an async closure on one writer transaction. Success commits; errors roll back. No automatic retries.
+    /// Run an async closure on one writer transaction. Success commits, and errors roll back. Nothing retries.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -176,8 +176,8 @@ impl<DB: Backend> Connection<DB> {
     }
 
     /// Retry the complete transaction after a database deadlock, serialization failure or SQLite busy error.
-    /// `attempts` counts the initial attempt and must be positive. This works inside another connection's
-    /// transaction closure too, since this transaction commits independently of it.
+    /// `attempts` counts the initial attempt and must be positive. The method also works inside another
+    /// connection's transaction closure, because this transaction commits independently of that one.
     /// Each failed attempt rolls back and discards callbacks before another attempt begins, and each
     /// attempt calls a fresh clone of the closure.
     ///
@@ -192,8 +192,8 @@ impl<DB: Backend> Connection<DB> {
     /// ```
     ///
     /// # Errors
-    /// Returns non-retryable errors, exhaustion, or rollback failures. Confirmed commits with callback
-    /// failures and lost-connection errors are never retried. External side effects must be retry-safe.
+    /// Returns non-retryable errors, exhaustion, or rollback failures. The method never retries confirmed
+    /// commits with callback failures, or lost-connection errors. External side effects must be retry-safe.
     pub async fn transaction_with_attempts<T, F>(&self, attempts: u32, callback: F) -> Result<T>
     where
         F: AsyncFnOnce(&mut Transaction<'_, DB>) -> Result<T> + Clone,
@@ -234,8 +234,8 @@ impl<DB: Backend> Connection<DB> {
         state.modified.store(value, Ordering::Release);
     }
 
-    /// Retire both pools immediately; future operations through any clone reconnect lazily.
-    /// Checked-out connections and transactions may finish. Scope-local routing state is retained.
+    /// Retire both pools immediately. Future operations through any clone reconnect lazily.
+    /// Checked-out connections and transactions may finish. The scope keeps its routing state.
     pub fn disconnect(&self) {
         self.entry.disconnect();
     }
@@ -246,13 +246,13 @@ impl<DB: Backend> Connection<DB> {
         self.entry.pools().close().await;
     }
 
-    /// Prepare raw SQL with positional bindings. Routing is chosen when the terminal method executes.
+    /// Prepare raw SQL with positional bindings. The terminal method chooses routing when it executes.
     /// Dynamic SQL requires `SQLx`'s `AssertSqlSafe` after auditing it for injection vulnerabilities.
     pub fn query(&self, sql: impl sqlx::SqlSafeStr) -> Query<'static, DB> {
         Query::new(Source::Connection(self.clone()), sql)
     }
 
-    /// Return the writer server's version string. This performs a managed query on first use.
+    /// Return the writer server's version string. Each call runs a managed query on the writer.
     ///
     /// # Errors
     /// Fails on acquisition, execution or version decoding errors.

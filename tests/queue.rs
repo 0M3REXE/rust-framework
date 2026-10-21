@@ -108,7 +108,7 @@ impl Renamed {
 /// `QUEUE_CONNECTION`, since `null` counts as an unset environment variable.
 fn configure(connection: &'static str) -> laravel::foundation::ApplicationBuilder {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(move |config, _| {
             config.queue.default = connection.into();
         })
@@ -220,7 +220,7 @@ async fn dispatching_to_an_undefined_connection_fails() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.to_string(), "The queue connection `redis` is not defined");
+    assert_eq!(error.to_string(), "Queue connection [redis] is not defined.");
     assert_eq!(
         app.scope(async { queue::manager().connection_names() }).await,
         ["database", "null", "sync"],
@@ -230,12 +230,12 @@ async fn dispatching_to_an_undefined_connection_fails() {
 #[tokio::test]
 async fn the_application_refuses_to_start_with_an_undefined_default_connection() {
     let undefined = Application::configure()
-        .with_env(Env::from_iter([("QUEUE_CONNECTION", "redis")]))
+        .replace_env(Env::from_iter([("QUEUE_CONNECTION", "redis")]))
         .try_create()
         .unwrap_err();
     assert_eq!(
         undefined,
-        StartupError::Queue("the default queue connection `redis` isn't defined".into())
+        StartupError::Queue("the default queue connection [redis] isn't defined".into())
     );
 }
 
@@ -397,7 +397,7 @@ async fn missing_services_fail_the_job_naming_it() {
     let result = app.job(NeedsMailer).await;
     let error = result.assert_failed().error().unwrap().to_string();
     assert!(
-        error.contains("Injecting job `integration::queue::NeedsMailer` failed"),
+        error.contains("Injecting job [integration::queue::NeedsMailer] failed"),
         "{error}"
     );
 }
@@ -546,7 +546,7 @@ pub(crate) mod database {
     #[tokio::test]
     async fn the_application_refuses_to_start_with_an_invalid_table() {
         let invalid = Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_config(|config, _| {
                 config.queue.add_connection(
                     "jobs",
@@ -556,7 +556,7 @@ pub(crate) mod database {
             .try_create()
             .unwrap_err();
         assert!(
-            matches!(&invalid, StartupError::Queue(message) if message.contains("the queue connection `jobs` uses the table")),
+            matches!(&invalid, StartupError::Queue(message) if message.contains("the queue connection [jobs] uses the table")),
             "{invalid:?}"
         );
     }

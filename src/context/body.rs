@@ -12,16 +12,17 @@ use super::Context;
 
 /// A response body that's read in its request's context and span.
 ///
-/// The kernel runs the handler in the request's context, but a body may be
-/// produced as it's read, after the handler returns, by the server: an
-/// event stream, or a body of known length read lazily, such as a file's.
-/// Reading it here keeps helpers such as `view()` and `url()` working while
-/// it streams, and tags what it logs with the request.
+/// The kernel runs the handler in the request's context, but the server
+/// reads some bodies after the handler returns, and the body produces its
+/// data as the server reads it. Examples are an event stream, or a body of
+/// known length that's read lazily, such as a file's. Reading the body in
+/// the context keeps helpers such as `view()` and `url()` working while it
+/// streams, and tags what the body logs with the request.
 ///
-/// A body that panics is reported, and fails the response, as its status
-/// has already been sent. It also stops when the server cuts off requests
-/// at the end of its grace period, failing the response so the connection
-/// closes.
+/// When a body panics, `InContext` reports the panic and fails the
+/// response, since the status has already been sent. The body also stops
+/// when the server cuts off requests at the end of its grace period.
+/// `InContext` then fails the response so the connection closes.
 pub struct InContext {
     body: Body,
     context: Context,
@@ -95,8 +96,8 @@ mod tests {
     use crate::routing::Router;
     use crate::testing::MakesHttpRequests;
 
-    /// A body of known length, produced as it's read: whether it's read in
-    /// a context.
+    /// A body of known length, produced as it's read. Its data says whether
+    /// it was read in a context.
     struct Lazy(bool);
 
     impl HttpBody for Lazy {
@@ -119,8 +120,9 @@ mod tests {
         }
     }
 
-    /// Holds a request part way: its handler says when it has started, then
-    /// waits to be released, so a test can stop the server while it runs.
+    /// Holds a request part way. Its handler says when it has started, then
+    /// waits to be released, so a test can stop the server while the request
+    /// runs.
     #[derive(Default)]
     struct Gate {
         started: Notify,
@@ -131,7 +133,7 @@ mod tests {
         let gate = Arc::clone(gate);
 
         Application::configure()
-            .with_env(crate::config::Env::from_iter([("APP_KEY", "")]))
+            .replace_env(crate::config::Env::from_iter([("APP_KEY", "")]))
             .with_routing(|routing, _| {
                 routing.api(move |route: &mut Router| {
                     route.get("/lazy", || async { Body::new(Lazy(false)) });

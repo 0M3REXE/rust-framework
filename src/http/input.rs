@@ -11,8 +11,8 @@ use crate::error::Error;
 type Transform = Arc<dyn Fn(&mut Map<String, Value>) + Send + Sync>;
 
 /// The changes middleware asked for, applied to input whenever it's read,
-/// in the order they were asked for. Kept in the request's extensions, so
-/// they follow it through the middleware stack.
+/// in the order they were asked for. They're kept in the request's extensions,
+/// so they stay with the request through the middleware stack.
 #[derive(Clone, Default)]
 pub struct Transforms(Vec<Transform>);
 
@@ -121,9 +121,9 @@ pub fn parse_pairs(pairs: impl IntoIterator<Item = (String, String)>) -> Map<Str
 /// a limit a long enough key would overflow the stack and abort the process.
 const MAX_NESTING: usize = 64;
 
-/// `user[address][city]` becomes `["user", "address", "city"]`, `tags[]`
-/// becomes `["tags", ""]`. Keys nested deeper than [`MAX_NESTING`] are
-/// `None`, and dropped.
+/// `user[address][city]` becomes `["user", "address", "city"]`, and `tags[]`
+/// becomes `["tags", ""]`. A key nested deeper than [`MAX_NESTING`] becomes
+/// `None`, and the caller drops it.
 pub fn key_segments(key: &str) -> Option<Vec<String>> {
     let Some(bracket) = key.find('[') else {
         return Some(vec![key.to_owned()]);
@@ -180,7 +180,7 @@ fn insert(target: &mut Value, segment: String, mut rest: impl Iterator<Item = St
     }
 }
 
-/// Look up a dot-notation path (`user.name`, `items.0.id`) in the input.
+/// Look up a dot-notation path, such as `user.name` or `items.0.id`, in the input.
 pub fn get<'a>(input: &'a Map<String, Value>, path: &str) -> Option<&'a Value> {
     let mut segments = path.split('.');
     let mut value = input.get(segments.next()?)?;

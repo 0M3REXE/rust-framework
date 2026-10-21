@@ -157,7 +157,7 @@ impl Values {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<Setup>().add::<Values>();
         })
@@ -317,7 +317,7 @@ async fn unmet_expectations_explain_why_the_command_missed_them() {
     .await;
     assert!(invalid_argument.contains("did not ask"), "{invalid_argument}");
     assert!(
-        invalid_argument.contains("exit code: 2") && invalid_argument.contains("unexpected argument '--unknown'"),
+        invalid_argument.contains("exit code: 2") && invalid_argument.contains("Unexpected argument [--unknown]."),
         "{invalid_argument}"
     );
 }
@@ -418,7 +418,7 @@ impl CaughtSelection {
 #[tokio::test]
 async fn caught_typed_errors_fail_expectations_and_optional_empty_answers_keep_their_type() {
     let application = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_commands(|commands, _| {
             commands.add::<CaughtSelection>();
         })

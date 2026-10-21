@@ -21,7 +21,7 @@ use crate::exceptions::panic;
 ///
 /// Define ticks with [`ApplicationBuilder::with_ticks`](crate::foundation::ApplicationBuilder::with_ticks)
 /// or [`Registrar::ticks`](crate::container::Registrar::ticks). Only `serve`
-/// runs them: console commands and tests don't, and a test runs one with
+/// runs them. Console commands and tests don't, and a test runs one with
 /// [`Application::tick`](crate::Application::tick).
 ///
 /// ```
@@ -112,7 +112,7 @@ impl Ticks {
 
 impl Tick {
     /// Name the tick, for its log lines and for [`Application::tick`](crate::Application::tick).
-    /// Unnamed, a function is known by its path and a closure by where it's added.
+    /// Without a name, a function tick is known by its path, and a closure tick by where it's added.
     pub fn name(&mut self, name: impl Into<String>) -> &mut Self {
         self.name = Some(name.into());
         self

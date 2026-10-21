@@ -47,6 +47,8 @@ cargo run -- --help                # show console help
 
 The `--` tells Cargo that the rest of the arguments are for your application rather than for Cargo.
 
+`list`, `help`, and `--help` show the same command listing. Commands without a namespace appear first, followed by groups named after the first segment before `:`. Groups and commands sort alphabetically. Listings and command help use color on a terminal and plain text when redirected or when `NO_COLOR=1` is set.
+
 Because commands run inside your application's binary, they see its routes, configuration, and providers. Every invocation boots the application first, even for help and listings, and gives the command a fresh [application context](context.md), so `config`, `resolve`, URLs, and `once` all work. Booting runs the providers' boot hooks but doesn't build services that nothing resolves, so a command that never uses the database never connects to it. A command has no HTTP request, so request-only helpers aren't available. If the application fails to boot, the command exits with status `1`.
 
 <a name="writing-commands"></a>
@@ -151,7 +153,7 @@ impl SendEmails {
 <a name="output-and-exit-status"></a>
 ### Output and exit status
 
-The console separates messages from results. Messages go to stderr, and on a terminal they carry [Cliclack](https://github.com/fadeevab/cliclack)'s markers:
+The console separates messages from results. Messages go to stderr. On a color-enabled terminal, each message uses Cliclack's default marker and color: a blue dot for info, a green solid diamond for success, a green hollow diamond for a step, a yellow triangle for a warning, or a red square for an error. The message text keeps the terminal's normal color. Continuation lines align under the text, without connecting rails or extra blank lines. Interactive prompts and progress groups keep their connected Cliclack presentation.
 
 ```rust
 console.info("Importing users...");
@@ -175,14 +177,52 @@ console.line("Next steps...");
 console.table(["Name", "Queue"], [["Taylor", "high"], ["Jess", "default"]]);
 ```
 
-The console drops styling when output is redirected or captured in tests, or when `NO_COLOR=1` is set. `line` preserves any escape sequences you pass, so for custom colors you can add `console = "0.16"` to your dependencies and style the text yourself:
+The console drops styling when output is redirected or captured in tests, when `NO_COLOR=1` is set, or when `TERM=dumb`.
+
+Built-in messages use square brackets for identifiers, such as `Cache store [redis] is not defined.` Common argument errors follow the same convention, such as `Unknown command [route:lis].` and `Unexpected argument [--por].`, without suggestion tips. Invalid values have a separate headline, followed by the parser or validator's unchanged detail. Available choices and usage remain visible when supplied by the parser. Argument errors exit with status `2`, including in quiet mode.
+
+Command help uses the same expanded layout through `help <command>`, `<command> --help`, and `<command> -h`. Route and schedule listings write compact JSON to stdout with `--json`. Empty text listings show an info message on stderr and leave stdout empty; empty JSON listings write `[]` to stdout.
+
+### Inline markup
+
+Use `markup` to write a styled line to stdout. `line` remains literal: it does not parse tags or change supplied escape sequences.
 
 ```rust
-console.line(console::style("Hello!").cyan().bold().to_string());
-console.line(format!("Status: {}", console::style("ready").green()));
+console.markup("<fg=sky-400>Hello, Taylor.</>");
+console.markup("<fg=black;bg=cyan> Notice </>");
+console.markup("<fg=emerald-400;options=bold>Ready</>");
+console.markup("<fg=#ff8800;options=bold,underscore>Important</>");
 ```
 
+Tags accept `fg`, `bg`, and `options`, separated by semicolons. Close each tag with `</>`. Nested tags inherit the outer foreground, background, and options; closing the inner tag restores the outer style. Formatting ends at each `markup` call, even if a closing tag is missing.
+
+- **ANSI colors:** `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `gray`, and `bright-red` through `bright-white`. These use the terminal's own palette, not fixed RGB values.
+- **Tailwind shades:** all 26 default color families and their 11 shades (`50`, `100` through `900`, `950`), such as `sky-400`, `emerald-400`, and `mauve-500`.
+- **Hex colors:** `#rgb` or `#rrggbb`, case-insensitive.
+- **Options:** `bold`, `underscore`, `blink`, `reverse`, and `conceal`, separated by commas. Nested options are additive. Terminal support for individual options varies; `conceal` is not a security boundary.
+
+The bundled palette is pinned to [Tailwind CSS v4.3.3](https://github.com/tailwindlabs/tailwindcss/blob/v4.3.3/packages/tailwindcss/theme.css). Its OKLCH values are converted to 8-bit sRGB with out-of-gamut channels clipped. No Node or Tailwind installation is needed at runtime. Application CSS themes, utility classes, opacity modifiers, and semantic tags such as `<info>` are not parsed.
+
+True-color terminals receive RGB colors. Otherwise RGB colors use the nearest standard xterm 256-color entry when `TERM` contains `256color`, or a nearest ANSI color on other color terminals. The ANSI approximation depends on the terminal's configured palette. Terminal capability detection uses the `console` crate. Captured tests, redirected stdout, a nonempty `NO_COLOR`, and `TERM=dumb` receive plain text with recognized tags removed, regardless of color-forcing environment variables. `markup` follows `line`'s quiet-mode and write-error behavior and never writes to stderr.
+
+#### Literal and untrusted text
+
+Use a backslash before `<` to render a literal tag, and `\\` for a literal backslash. Escape interpolated text with `escape_markup`:
+
+```rust
+use laravel::console::escape_markup;
+
+console.markup(r"Literal: \<fg=red>not styled\</>");
+console.markup(format!("<fg=sky-400>Hello, {}.</>", escape_markup(&name)));
+```
+
+`markup` and `escape_markup` remove raw terminal escape sequences and control characters other than newlines and tabs. Use `line` when you deliberately need to write raw terminal sequences. Unknown or invalid tags (including unknown colors/options, repeated attributes, or extra whitespace) remain visible, together with their matching `</>`; they do not change formatting. An unmatched `</>` and an incomplete tag remain literal. Tag names and attributes are case-sensitive. Backslashes before other characters remain unchanged. Only recognized tags are stripped in plain output, so invalid markup is visible for diagnosis.
+
+### Exit status and write failures
+
 A handler that returns `()` or `Ok(())` exits with status `0`. To choose another status, return `u8` or `laravel::Result<u8>`. Errors and panics print their message to stderr, exit with status `1`, and follow your [exception reporting](errors.md#reporting-errors) policy. Invalid arguments exit with status `2`. If nothing reads the output, as in `cargo run -- route:list | head`, the command ends quietly with status `141`, as `SIGPIPE` would, and reports no error.
+
+The built-in stdout and stderr log channels omit the duplicate exception log for an error the console already displays. File channels, custom logging layers, and exception reporters still receive the error. Other log events remain unchanged. Verbosity flags do not add diagnostic details to the error message.
 
 The output methods don't return errors. If a write to stdout or stderr fails, the console skips later writes to that stream, and the command fails with the error when it returns. A command that writes in a long loop can call `ensure_written` to stop as soon as nothing reads its output:
 
@@ -451,10 +491,10 @@ for record in records {
 progress.finish("Imported.")?;
 ```
 
-`with_message` updates the label, `with_hint` shows subdued text below the bar, and the two calls chain:
+`message` updates the label, `hint` shows subdued text below the bar, and the two calls chain:
 
 ```rust
-progress.with_message("Importing users").with_hint("Saving profiles...");
+progress.message("Importing users").hint("Saving profiles...");
 ```
 
 `position` and `length` report the progress so far and the total. End a display with `finish`, `cancel`, or `fail`. These methods change only what's displayed. To set the exit status, return a status or error from your handler.
@@ -469,8 +509,8 @@ A progress display borrows the console until it ends, so other output can't inte
 ```rust
 let updated = console.progress_each("Updating users", users, |user, mut progress| async move {
     progress
-        .with_message(format!("Updating {}", user.name))
-        .with_hint(format!("Created on {}", user.created_at));
+        .message(format!("Updating {}", user.name))
+        .hint(format!("Created on {}", user.created_at));
 
     update_user(user).await
 }).await?;
@@ -769,10 +809,13 @@ cargo run -- route:list
 
 | Option | What it does |
 | --- | --- |
-| `-v`, `-vv`, `-vvv` | Shows each route's middleware. |
+| `-v` | Shows each route's middleware using short type names. |
+| `-vv`, `-vvv` | Shows full handler and middleware paths. |
 | `--path=admin` | Only lists routes whose URI contains `admin`. |
 | `--handler=users` | Only lists routes whose handler's path contains `users`. |
 | `--json` | Prints the routes as JSON, for other tools to read. |
+
+JSON retains the full handler and middleware paths regardless of verbosity.
 
 <a name="generating-an-encryption-key"></a>
 ## Generating an encryption key

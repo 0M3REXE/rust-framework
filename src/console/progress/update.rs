@@ -5,14 +5,14 @@ use cliclack::Theme;
 
 /// Updates the presentation of an automatically advanced progress bar.
 ///
-/// Passed by value to each `Console::progress_each` callback so it can move
-/// into an async block. The helper controls advancing and finishing. Updates
-/// have no effect after the bar finishes, fails or is cancelled.
+/// `Console::progress_each` passes an updater by value to each callback, so the
+/// updater can move into an async block. `progress_each` controls advancing and
+/// finishing. Updates have no effect after the bar finishes, fails or is cancelled.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
 /// console.progress_each("Importing records", ["users", "orders"], |name, mut progress| async move {
-///     progress.with_message(format!("Importing {name}")).with_hint("Please wait...");
+///     progress.message(format!("Importing {name}")).hint("Please wait...");
 ///     tokio::task::yield_now().await;
 ///     Ok(())
 /// }).await?;
@@ -59,14 +59,14 @@ impl ProgressUpdate {
 
     /// Update the active label and return this updater for chaining.
     /// Captured and redirected output still writes only start and finish lines.
-    pub fn with_message(&mut self, message: impl Into<String>) -> &mut Self {
+    pub fn message(&mut self, message: impl Into<String>) -> &mut Self {
         self.update(Some(message.into()), None);
         self
     }
 
     /// Display a subdued hint below the progress bar. An empty string clears it.
     /// See [`ProgressUpdate`] for a chaining example.
-    pub fn with_hint(&mut self, hint: impl Into<String>) -> &mut Self {
+    pub fn hint(&mut self, hint: impl Into<String>) -> &mut Self {
         self.update(None, Some(hint.into()));
         self
     }
@@ -111,7 +111,7 @@ impl ProgressUpdate {
 
         if !hint.is_empty() {
             let hint = console::Style::new().dim().apply_to(hint).to_string();
-            // Hints are literal template text; braces must not become indicatif fields...
+            // Hints are literal template text, so braces must not become indicatif fields...
             let hint = hint.replace('{', "{{").replace('}', "}}");
             let hint = hint
                 .lines()
@@ -139,7 +139,7 @@ impl ProgressUpdate {
         }
     }
 
-    pub(super) fn message(&self) -> String {
+    pub(super) fn current_message(&self) -> String {
         self.presentation().message.clone()
     }
 

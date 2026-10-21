@@ -31,7 +31,7 @@ use crate::{Application, Error};
 /// }
 ///
 /// let app = laravel::Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .create();
 /// laravel::testing::__run(async {
 ///     app.job(ProcessPodcast { podcast_id: 42 }).await.assert_released_after(30.seconds());

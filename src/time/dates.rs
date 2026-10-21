@@ -12,7 +12,7 @@ use jiff::{Span, Timestamp, Unit, Zoned};
 /// use laravel::time::{Dates, ToSpan};
 ///
 /// # laravel::testing::__run(async {
-/// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+/// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
 /// # app.scope(async {
 /// let now = laravel::now().timestamp();
 /// let expires_at = now.plus(7.days());
@@ -25,7 +25,7 @@ use jiff::{Span, Timestamp, Unit, Zoned};
 /// ```
 ///
 /// Calendar checks, such as [`is_today`](Self::is_today), use a [`Zoned`]'s
-/// own timezone and UTC for a [`Timestamp`]. To check a user's day, convert
+/// own timezone, and UTC for a [`Timestamp`]. To check a user's day, convert
 /// first: `timestamp.in_tz("America/Chicago")?.is_today()`.
 pub trait Dates: Sized {
     /// Whether it's before now. A [`civil::Date`](Date) is past once its day ends.
@@ -61,7 +61,7 @@ pub trait Dates: Sized {
     /// `plus(1.month().hours(2))`. Calendar units follow the calendar, so a
     /// month after January 31 is the end of February, and a day keeps the
     /// time of day across a daylight saving change. A [`Timestamp`] counts
-    /// them in UTC.
+    /// calendar units in UTC.
     ///
     /// # Panics
     ///
@@ -94,12 +94,12 @@ pub trait Dates: Sized {
 
     /// How long ago, or until, in words, from now: "3 minutes ago",
     /// "in 2 hours" or "just now". A [`civil::Date`](Date) says "today",
-    /// "2 days ago" or "in 1 week". Templates' `for_humans` filter says the same.
+    /// "2 days ago" or "in 1 week". The `for_humans` template filter returns the same text.
     fn for_humans(&self) -> String;
 
     /// The date in strftime's format: `format("%B %-d, %Y")` is
-    /// `October 5, 2026`. See [Jiff's directives](jiff::fmt::strtime). It
-    /// writes a [`Timestamp`] in UTC.
+    /// `October 5, 2026`. See [Jiff's directives](jiff::fmt::strtime). A
+    /// [`Timestamp`] is formatted in UTC.
     ///
     /// # Panics
     ///
@@ -112,7 +112,7 @@ pub trait Dates: Sized {
 ///
 /// ```
 /// # laravel::testing::__run(async {
-/// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+/// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
 /// # app.scope(async {
 /// let today = laravel::time::today();
 ///
@@ -359,7 +359,7 @@ impl Dates for Date {
             return "today".to_owned();
         }
 
-        // Both at midnight, so the difference is in days or longer units...
+        // Compare both dates at midnight, so the difference is in days or longer units...
         let midnight = |date: Date| date.to_zoned(TimeZone::UTC).expect("a date has a midnight in UTC");
         relative(&midnight(*self), &midnight(today))
     }
@@ -420,7 +420,7 @@ const fn is_weekend(weekday: Weekday) -> bool {
     matches!(weekday, Weekday::Saturday | Weekday::Sunday)
 }
 
-/// The time from one zoned date to another, in the other's timezone converted to the first's.
+/// The span from one zoned date to another, after converting the second date to the first's timezone.
 fn between(from: &Zoned, to: &Zoned, largest: Unit) -> Span {
     from.until((largest, &to.with_time_zone(from.time_zone().clone())))
         .expect("the time between two dates fits in a span")

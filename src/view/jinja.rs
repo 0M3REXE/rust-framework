@@ -16,8 +16,8 @@ use crate::context::Context;
 use crate::error::Result;
 use crate::html::escape_into;
 
-/// The functions templates have. View data with one of their names hides
-/// it, as Jinja scopes them, which an error then explains.
+/// The functions templates have. Under Jinja's scoping, view data with a
+/// helper's name hides that helper, and the render error explains why.
 const HELPERS: &[&str] = &[
     "attributes",
     "vite",
@@ -31,7 +31,7 @@ const HELPERS: &[&str] = &[
     "old",
 ];
 
-pub type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
+pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
 /// The application's and its packages' configuration of the engine, from
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
@@ -44,8 +44,8 @@ impl fmt::Debug for Configures {
     }
 }
 
-/// Renders views in Jinja's syntax with `MiniJinja`: Laravel Omega's default
-/// engine, for `.html` files.
+/// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Omega's
+/// default engine, for `.html` files.
 ///
 /// Templates find each other with view names, as in
 /// `{% extends "layouts.app" %}`, and have Laravel Omega's helpers: the
@@ -57,20 +57,18 @@ impl fmt::Debug for Configures {
 ///
 /// Add filters and functions of your own with
 /// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
-/// [`configure`](Self::configure) configures an engine of its own, such as
-/// one registered for another extension.
 pub struct MiniJinja {
-    configure: Vec<Configure>,
-    /// Environments by application and extension, kept outside of debug
-    /// mode: an engine may serve several applications.
+    /// Environments by application and extension, kept outside debug mode,
+    /// because an engine may serve several applications.
     ///
-    /// One per application and extension, so usually a single entry: a
-    /// list scanned under a read lock, which concurrent renders share, and
-    /// which needs no key built on every render.
+    /// The list holds one entry per application and extension, so it usually
+    /// has a single entry. Concurrent renders scan it under a shared read lock,
+    /// and the scan needs no key built on every render.
     ///
-    /// An application is known by a weak reference to its finder, which
-    /// keeps the finder's address from being reused by another while the
-    /// entry exists, and lets the entry go once the application is dropped.
+    /// Each entry identifies its application by a weak reference to the
+    /// application's finder. The weak reference keeps another finder from
+    /// reusing the address while the entry exists, and lets the engine drop the
+    /// entry once the application is dropped.
     environments: RwLock<Vec<Cached>>,
 }
 
@@ -88,17 +86,8 @@ impl MiniJinja {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            configure: Vec::new(),
             environments: RwLock::default(),
         }
-    }
-
-    /// Adjust each environment the engine builds, such as to add filters,
-    /// functions and globals.
-    #[must_use]
-    pub fn configure(mut self, configure: impl Fn(&mut Environment<'static>) + Send + Sync + 'static) -> Self {
-        self.configure.push(Arc::new(configure));
-        self
     }
 
     fn prepared(&self, template: &Template<'_>) -> Arc<Prepared> {
@@ -208,6 +197,7 @@ impl MiniJinja {
                 .map_or_else(|| Value::from(()), |value| json_value(&value)))
         });
 
+        environment.add_function("error", error);
         environment.add_function("old", |name: &str, default: Option<Value>| {
             Context::current()
                 .and_then(|context| context.session())
@@ -218,8 +208,7 @@ impl MiniJinja {
                 )
         });
 
-        // ViewConfig callbacks run after the engine's callbacks and have the last word...
-        for configure in self.configure.iter().chain(template.minijinja.0.iter()) {
+        for configure in template.minijinja.0.iter() {
             configure(&mut environment);
         }
 
@@ -253,9 +242,10 @@ impl Engine for MiniJinja {
         let failed = |error: minijinja::Error| template_error(error, template);
         let compiled = prepared.environment.get_template(template.name()).map_err(failed)?;
         let markup = match template.block() {
-            // eval_to_state runs extends and top-level assignments without rendering blocks...
-            // This deprecated API remains necessary to render a fragment with the initialized template state...
-            #[allow(deprecated)]
+            #[expect(
+                deprecated,
+                reason = "`eval_to_state` is the only way to render one block with the template's extends and assignments"
+            )]
             Some(block) => compiled
                 .eval_to_state(&context)
                 .and_then(|mut state| state.render_block(block))
@@ -268,9 +258,7 @@ impl Engine for MiniJinja {
 
 impl fmt::Debug for MiniJinja {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MiniJinja")
-            .field("configure", &self.configure.len())
-            .finish_non_exhaustive()
+        f.debug_struct("MiniJinja").finish_non_exhaustive()
     }
 }
 
@@ -322,6 +310,18 @@ fn load(finder: &Weak<ViewFinder>, extension: &str, name: &str) -> Result<Option
         })
 }
 
+/// `{{ error("email") }}` returns the field's first message from `errors`, or
+/// nothing. Fields are named with dots, as in `old(..)`.
+fn error(state: &State<'_, '_>, field: &str) -> Value {
+    state
+        .lookup("errors")
+        .and_then(|errors| errors.get_item(&Value::from(field)).ok())
+        .filter(|messages| messages.kind() == ValueKind::Seq)
+        .and_then(|messages| messages.get_item(&Value::from(0)).ok())
+        .filter(|message| !message.is_undefined())
+        .unwrap_or_else(|| Value::from(()))
+}
+
 /// Display a value: `none` as nothing, booleans as `true` and `false`,
 /// attributes as their markup, and strings escaped for HTML.
 fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Result<(), minijinja::Error> {
@@ -348,7 +348,7 @@ fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Resu
     }
 }
 
-/// Escape a value, as Laravel Omega's formatter does: for `|e` and `|escape`.
+/// Escape a value as Laravel Omega's formatter does, for `|e` and `|escape`.
 fn escape_filter(value: &Value) -> Result<Value, minijinja::Error> {
     if value.is_safe() {
         return Ok(value.clone());
@@ -369,8 +369,8 @@ fn escape_filter(value: &Value) -> Result<Value, minijinja::Error> {
     Ok(Value::from_safe_string(escaped))
 }
 
-/// A `MiniJinja` error, at the file and line of the template it's in, caused
-/// by whatever caused it, such as a template that isn't UTF-8.
+/// A `MiniJinja` error, at the file and line of its template. The result keeps
+/// the original error's cause, such as a template that isn't UTF-8.
 fn template_error(error: minijinja::Error, template: &Template<'_>) -> crate::Error {
     let message = match hidden_helpers(&error, template).as_slice() {
         [] => match error.detail() {
@@ -407,15 +407,15 @@ fn template_error(error: minijinja::Error, template: &Template<'_>) -> crate::Er
     if let Some(contents) = contents {
         located = located.contents(contents);
     }
-    // The MiniJinja error repeats the message, so it's kept only for the cause it carries...
+    // The MiniJinja error repeats the message, so keep it only when it carries a cause...
     if std::error::Error::source(&error).is_some() {
         located = located.caused_by(error);
     }
     located.into()
 }
 
-/// The helpers that view data hides, when the error could be calling one:
-/// that fails as calling a string does, which doesn't say why.
+/// The helpers that view data hides, when the error could come from calling one.
+/// Calling hidden data fails like calling a string, and that error doesn't say why.
 fn hidden_helpers(error: &minijinja::Error, template: &Template<'_>) -> Vec<&'static str> {
     let not_callable = error.kind() == ErrorKind::InvalidOperation
         && error.detail().is_some_and(|detail| detail.ends_with("is not callable"));

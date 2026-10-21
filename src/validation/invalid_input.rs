@@ -15,9 +15,9 @@ use serde::{Deserialize, Serialize};
 ///
 /// [`Request::parse`](crate::Request::parse) fails with one, naming every
 /// field that didn't fit, and [`Request::validate`](crate::Request::validate)
-/// also evaluates declared rules. However it's created, it redirects a browser
-/// form with a session back with errors and old input. Only the field messages
-/// are serialized.
+/// also evaluates declared rules. However an `InvalidInput` is created, it
+/// redirects a browser form that has a session back with errors and old input.
+/// Serialization includes only the field messages.
 ///
 /// ```
 /// use laravel::validation::InvalidInput;

@@ -39,11 +39,11 @@ pub struct Cors {
     /// Regular expressions for other origins allowed to call the
     /// application.
     pub origin_patterns: Vec<OriginPattern>,
-    /// The methods they may use.
+    /// The methods that allowed origins may use.
     pub methods: Allowed<Method>,
-    /// The request headers they may send.
+    /// The request headers that allowed origins may send.
     pub headers: Allowed<HeaderName>,
-    /// The response headers their JavaScript may read.
+    /// The response headers that allowed origins' JavaScript may read.
     pub exposed_headers: Vec<HeaderName>,
     /// How long browsers may cache the answer to a preflight request.
     pub max_age: Option<Duration>,
@@ -69,9 +69,9 @@ impl Default for Cors {
 /// What's allowed: anything, or only the given values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Allowed<T> {
-    /// Anything. With [`Cors::credentials`], the request's own origin,
-    /// method or headers are allowed instead, since browsers refuse a
-    /// wildcard alongside credentials.
+    /// Anything. With [`Cors::credentials`], the response allows the
+    /// request's own origin, method, or headers instead, because browsers
+    /// refuse a wildcard alongside credentials.
     Any,
     /// Only these.
     Only(Vec<T>),
@@ -83,8 +83,8 @@ impl<T> Allowed<T> {
     /// # Panics
     ///
     /// Panics when a value isn't valid, such as a header name with a space.
-    /// Config files run when the application starts, so it never panics
-    /// while serving.
+    /// Config files run when the application starts, so this panic can't
+    /// happen while serving requests.
     #[track_caller]
     pub fn only<I, S>(values: I) -> Self
     where
@@ -121,8 +121,8 @@ impl OriginPattern {
     /// # Panics
     ///
     /// Panics when the pattern isn't a valid regular expression. Config
-    /// files run when the application starts, so it never panics while
-    /// serving.
+    /// files run when the application starts, so this panic can't happen
+    /// while serving requests.
     #[track_caller]
     #[must_use]
     pub fn new(pattern: &str) -> Self {

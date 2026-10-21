@@ -25,9 +25,9 @@ pub(crate) struct Lines(Arc<Mutex<Vec<u8>>>);
 impl Lines {
     /// Capture this thread's log lines, as JSON, until the guard drops.
     pub(crate) fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
-        // With one live thread-local subscriber, tracing decides whether a log line is enabled from
-        // whichever thread reaches it first: a test thread without one caches the kernel's request
-        // line as disabled. A second subscriber kept registered for the whole run prevents that...
+        // With one live thread-local subscriber, tracing decides whether a log line is enabled on whichever thread...
+        // reaches it first, so a test thread without one caches the kernel's request line as disabled...
+        // A second subscriber, registered for the whole run, prevents that caching...
         static REGISTERED: LazyLock<Dispatch> = LazyLock::new(|| {
             let dispatch = Dispatch::new(tracing::subscriber::NoSubscriber::default());
             drop(tracing::dispatcher::set_default(&dispatch));
@@ -46,7 +46,7 @@ impl Lines {
         (lines, tracing::subscriber::set_default(subscriber))
     }
 
-    fn json(&self) -> Vec<Value> {
+    pub(crate) fn json(&self) -> Vec<Value> {
         let bytes = self.0.lock().unwrap();
         String::from_utf8_lossy(&bytes)
             .lines()
@@ -88,7 +88,7 @@ impl<'a> MakeWriter<'a> for Lines {
 
 fn app(env: Env) -> Application {
     Application::configure()
-        .with_env(env)
+        .replace_env(env)
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.get("/users/{user}", |request: Request| async move {
@@ -192,7 +192,7 @@ async fn the_logger_writes_to_every_channel_and_layer() {
     let writer = layer.clone();
 
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
         .with_config(|config, _| {
             config.logging.channels = vec![LogChannel::daily().level("warn"), LogChannel::stderr()];
         })
@@ -258,7 +258,7 @@ async fn fallback_requests_are_logged_as_the_fallback() {
     let (lines, _guard) = Lines::capture();
 
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.fallback(|| async { "nothing here" });
@@ -277,7 +277,7 @@ async fn health_checks_are_logged_quietly() {
     let (lines, _guard) = Lines::capture();
 
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.health("/up");
         })
@@ -289,15 +289,205 @@ async fn health_checks_are_logged_quietly() {
     assert_eq!(lines.find("GET /up 200")["level"], "DEBUG");
 }
 
+#[tokio::test]
+async fn commands_run_in_a_span_that_holds_their_lines_and_failures() {
+    use laravel::testing::MakesConsoleRequests;
+
+    let (lines, _guard) = Lines::capture();
+    let app = app(Env::default());
+
+    app.command("cache:clear").await.assert_successful();
+    app.command("cache:clear missing-store").await.assert_exit_code(1);
+
+    let spans = |line: &Value| line["spans"].clone();
+    let command = serde_json::json!([{ "name": "command", "command": "cache:clear", "otel.name": "cache:clear" }]);
+    assert_eq!(spans(&lines.find("Cache flushed")), command);
+    assert_eq!(spans(&lines.find("error reported")), command);
+
+    let finished: Vec<_> = lines
+        .json()
+        .into_iter()
+        .filter(|line| line["fields"]["message"] == "Command finished")
+        .collect();
+    assert_eq!(finished.len(), 2);
+    assert_eq!(finished[0]["target"], "laravel::console");
+    assert_eq!(finished[0]["fields"]["exit_code"], 0);
+    assert_eq!(finished[1]["fields"]["exit_code"], 1);
+    assert_eq!(
+        spans(&finished[1]),
+        serde_json::json!([{
+            "name": "command",
+            "command": "cache:clear",
+            "otel.name": "cache:clear",
+            "otel.status_code": "error",
+            "process.exit.code": 1,
+        }]),
+        "the command span has its exit code once it's finished",
+    );
+    assert!(finished[0]["fields"]["duration_ms"].as_f64().is_some());
+}
+
+#[test]
+fn local_request_lines_are_concise_without_changing_other_logs() {
+    use laravel::config::logging::LogFormat;
+    use std::process::Command;
+
+    if let Some(root) = std::env::var_os("OMEGA_TEST_LEAN_REQUEST_LOGS") {
+        let environment = std::env::var("OMEGA_TEST_REQUEST_ENV").unwrap();
+        let app = Application::configure()
+            .replace_env(Env::from_iter([("APP_ENV", environment.as_str())]))
+            .with_config(|config, _| {
+                config.app.base_path = root.into();
+                config.logging.channels = vec![
+                    LogChannel::stderr(),
+                    LogChannel::stdout().format(LogFormat::Json),
+                    LogChannel::daily(),
+                ];
+            })
+            .with_routing(|routing, _| {
+                routing.routes(|route| {
+                    route.get("/users/{user}", || async {
+                        laravel::context::add("tenant", "acme");
+                        tracing::warn!(target: "laravel::request", status = 200, duration_ms = 0.5, "application request warning");
+                        "user"
+                    });
+                    route.options("/ready", || async { "ready" });
+                    route.get("/redirect", || async { laravel::http::StatusCode::FOUND });
+                    route.get("/failure", || async { laravel::http::StatusCode::INTERNAL_SERVER_ERROR });
+                });
+            })
+            .create();
+        let guard = app.init_logging().unwrap();
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
+            app.get("/users/7").await.assert_ok();
+            app.request(laravel::http::Method::OPTIONS, "/ready").await.assert_ok();
+            app.get("/missing").await.assert_not_found();
+            app.get("/redirect").await.assert_status(302);
+            app.get("/failure").await.assert_status(500);
+        });
+        drop(guard);
+        return;
+    }
+
+    for (environment, ansi) in [
+        ("local", false),
+        ("local", true),
+        ("staging", false),
+        ("production", false),
+    ] {
+        let root = TempDir::new("request-logs");
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "logging::local_request_lines_are_concise_without_changing_other_logs",
+                "--nocapture",
+            ])
+            .env("OMEGA_TEST_LEAN_REQUEST_LOGS", root.as_os_str())
+            .env("OMEGA_TEST_REQUEST_ENV", environment)
+            .env("NO_COLOR", if ansi { "" } else { "1" })
+            .env("FORCE_COLOR", if ansi { "1" } else { "0" })
+            .env("COLORTERM", "truecolor")
+            .env("TERM", "xterm-256color")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let raw = String::from_utf8(output.stderr).unwrap();
+        let stderr = console::strip_ansi_codes(&raw);
+        let request = stderr
+            .lines()
+            .find(|line| line.starts_with("GET") || line.contains("GET /users/7 200 "))
+            .unwrap();
+        let missing = stderr.lines().find(|line| line.contains("/missing")).unwrap();
+        if environment == "local" {
+            assert!(request.starts_with("GET      /users/7  200  "), "{request}");
+            assert!(missing.starts_with("GET      /missing  404  "), "{missing}");
+            let options = stderr.lines().find(|line| line.starts_with("OPTIONS")).unwrap();
+            assert!(options.starts_with("OPTIONS  /ready  200  "), "{options}");
+            for line in [request, missing, options] {
+                assert_eq!(line.find('/'), Some(9), "{line}");
+                assert!(!line.contains("laravel::request"), "{line}");
+                assert!(!line.contains("status="), "{line}");
+                assert!(!line.contains("duration_ms="), "{line}");
+                assert!(!line.contains("tenant="), "{line}");
+            }
+            if ansi {
+                assert!(raw.contains("\x1b[36mGET    \x1b[0m"), "{raw:?}");
+                for (status, color) in [(200, 41), (302, 75), (404, 220), (500, 203)] {
+                    assert!(raw.contains(&format!("\x1b[38;5;{color}m{status}\x1b[0m")), "{raw:?}");
+                }
+                let request = raw
+                    .lines()
+                    .find(|line| line.contains("/users/7  ") && line.starts_with('\x1b'))
+                    .unwrap();
+                assert!(request.contains("\x1b[2m"), "{request:?}");
+                assert!(request.ends_with("\x1b[0m"), "{request:?}");
+            }
+        } else {
+            assert!(request.contains("laravel::request:"), "{request}");
+            assert!(request.contains("status=200"), "{request}");
+        }
+        let warning = stderr
+            .lines()
+            .find(|line| line.contains("application request warning"))
+            .unwrap();
+        assert!(warning.contains("WARN"), "{warning}");
+        assert!(warning.contains("id="), "{warning}");
+        assert!(warning.contains("tenant=\"acme\""), "{warning}");
+        if !ansi {
+            assert!(!raw.contains('\x1b'));
+        }
+
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let json: Vec<Value> = stdout
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .collect();
+        let request = json
+            .iter()
+            .find(|line| {
+                line["fields"]["message"]
+                    .as_str()
+                    .is_some_and(|message| message.starts_with("GET /users/7 200 "))
+            })
+            .unwrap();
+        assert_eq!(request["span"]["method"], "GET");
+        assert_eq!(request["span"]["path"], "/users/7");
+        assert_eq!(request["span"]["route"], "/users/{user}");
+        assert!(request["fields"]["duration_ms"].is_number());
+        let warning = json
+            .iter()
+            .find(|line| line["fields"]["message"] == "application request warning")
+            .unwrap();
+        assert_eq!(warning["context"]["tenant"], "acme");
+
+        let file = std::fs::read_dir(root.join("storage/logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
+            .unwrap();
+        let file = std::fs::read_to_string(file).unwrap();
+        let request = file.lines().find(|line| line.contains("GET /users/7 200 ")).unwrap();
+        assert!(request.contains("laravel::request:"), "{request}");
+        assert!(request.contains("status=200"), "{request}");
+        assert!(request.contains("duration_ms="), "{request}");
+        let warning = file
+            .lines()
+            .find(|line| line.contains("application request warning"))
+            .unwrap();
+        assert!(warning.contains("tenant=\"acme\""), "{warning}");
+        assert!(!file.contains('\x1b'));
+    }
+}
+
 #[test]
 fn piped_logs_respect_color_overrides() {
     use laravel::config::logging::LogFormat;
     use std::process::Command;
 
-    // Separate processes isolate both the global logger and environment overrides.
+    // Separate processes isolate both the global logger and environment overrides...
     if let Some(root) = std::env::var_os("OMEGA_TEST_LOG_COLORS") {
         let app = Application::configure()
-            .with_env(Env::default())
+            .replace_env(Env::default())
             .with_config(|config, _| {
                 config.app.base_path = root.into();
                 config.logging.channels = vec![LogChannel::stderr(), LogChannel::stdout(), LogChannel::daily()];
@@ -369,9 +559,97 @@ fn piped_logs_respect_color_overrides() {
 }
 
 #[test]
+fn command_errors_are_reported_without_duplicate_console_logs() {
+    use laravel::config::logging::LogFormat;
+    use laravel::testing::MakesConsoleRequests;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    if let Some(root) = std::env::var_os("OMEGA_TEST_COMMAND_ERRORS") {
+        let reports = Arc::new(AtomicUsize::new(0));
+        let count = reports.clone();
+        let layer = Lines::default();
+        let writer = layer.clone();
+        let app = Application::configure()
+            .replace_env(Env::default())
+            .with_config(|config, _| {
+                config.app.base_path = root.into();
+                config.logging.channels = vec![LogChannel::stderr(), LogChannel::stdout(), LogChannel::daily()];
+                if std::env::var_os("OMEGA_TEST_JSON_LOGS").is_some() {
+                    config.logging.format = LogFormat::Json;
+                }
+            })
+            .with_exceptions(move |exceptions, _| {
+                exceptions.report_all(move |_| {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    tracing::warn!("reporter diagnostic");
+                });
+            })
+            .with_logging(move |logging, _| {
+                logging.layer(tracing_subscriber::fmt::layer().json().with_writer(writer));
+            })
+            .create();
+        let guard = app.init_logging().unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        runtime.block_on(async {
+            for flags in ["", " -q", " -vvv"] {
+                let result = app.command(&format!("cache:clear missing-store{flags}")).await;
+                result.assert_exit_code(1);
+                assert_eq!(result.error_output(), "Cache store [missing-store] is not defined.\n");
+                assert!(result.output().is_empty());
+            }
+            app.scope(async { laravel::report(std::io::Error::other("separate reported failure")) })
+                .await;
+        });
+        assert_eq!(reports.load(Ordering::Relaxed), 4);
+        assert_eq!(
+            layer
+                .json()
+                .iter()
+                .filter(|line| line["fields"]["message"] == "error reported")
+                .count(),
+            4
+        );
+        drop(guard);
+        return;
+    }
+
+    for json in [false, true] {
+        let root = TempDir::new("command-errors");
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "logging::command_errors_are_reported_without_duplicate_console_logs",
+                "--nocapture",
+            ])
+            .env("OMEGA_TEST_COMMAND_ERRORS", root.as_os_str())
+            .env_remove("OMEGA_TEST_JSON_LOGS");
+        if json {
+            child.env("OMEGA_TEST_JSON_LOGS", "1");
+        }
+        let result = child.output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        for bytes in [&result.stdout, &result.stderr] {
+            let output = String::from_utf8_lossy(bytes);
+            assert!(!output.contains("missing-store"), "{output}");
+            assert!(output.contains("reporter diagnostic"), "{output}");
+            assert!(output.contains("separate reported failure"), "{output}");
+        }
+        let file = std::fs::read_dir(root.join("storage/logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
+            .unwrap();
+        let output = std::fs::read_to_string(file).unwrap();
+        assert_eq!(output.matches("missing-store").count(), 3, "{output}");
+        assert!(output.contains("separate reported failure"), "{output}");
+    }
+}
+
+#[test]
 fn a_destination_listed_twice_stops_the_application() {
     let error = Application::configure()
-        .with_env(Env::from_iter([("LOG_CHANNEL", "stderr,daily,stderr")]))
+        .replace_env(Env::from_iter([("LOG_CHANNEL", "stderr,daily,stderr")]))
         .try_create()
         .unwrap_err();
 
@@ -381,7 +659,7 @@ fn a_destination_listed_twice_stops_the_application() {
     );
 
     let in_code = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.logging.channels = vec![LogChannel::daily(), LogChannel::daily().level("warn")];
         })

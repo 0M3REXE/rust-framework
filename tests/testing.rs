@@ -43,7 +43,7 @@ async fn theme(request: Request) -> String {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
@@ -314,7 +314,7 @@ async fn absolute_urls_are_requested_at_their_host() {
 #[tokio::test]
 async fn paths_are_requested_at_the_apps_scheme_host_and_port() {
     let app = Application::configure()
-        .with_env(Env::from_iter([
+        .replace_env(Env::from_iter([
             ("APP_ENV", "testing"),
             ("APP_URL", "https://example.com:8443"),
         ]))
@@ -383,7 +383,7 @@ async fn errors_reported_on_the_way_are_reported() {
 #[tokio::test]
 async fn redirects_are_followed_at_the_scheme_they_go_to() {
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get("/start", || async { Redirect::to("/landing") });
@@ -402,7 +402,7 @@ async fn redirects_are_followed_at_the_scheme_they_go_to() {
 #[tokio::test]
 async fn errors_rendered_as_the_redirect_are_reported() {
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get("/", home);
@@ -465,7 +465,7 @@ async fn cookies_are_read_as_given_whether_the_route_decrypts_them_or_not(#[case
 #[tokio::test]
 async fn cookies_the_application_doesnt_encrypt_are_read_as_given(#[case] configure: fn(&mut MiddlewareConfig)) {
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
@@ -486,7 +486,7 @@ async fn cookies_the_application_doesnt_encrypt_are_read_as_given(#[case] config
 #[tokio::test]
 async fn cookies_are_read_as_given_under_global_cookie_encryption() {
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "testing")]))
+        .replace_env(Env::from_iter([("APP_ENV", "testing")]))
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
         })
@@ -724,4 +724,27 @@ async fn inertia_assertions_on_other_responses_show_the_response() {
         message.starts_with("expected an Inertia page.\n\n302 Found, redirecting to http://localhost/dashboard"),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn seen_text_matches_escaped_values_and_a_templates_own_text() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/", || async {
+                    laravel::axum::response::Html("<p>O&#039;Reilly &amp; Sons</p><p>Don't wait</p>")
+                });
+            });
+        })
+        .create();
+
+    app.get("/")
+        .await
+        .assert_see("O'Reilly & Sons")
+        .assert_see("Don't wait")
+        .assert_see_in_order(&["O'Reilly", "Don't"])
+        .assert_dont_see("O'Reilly & Daughters")
+        .assert_see_html("<p>O&#039;Reilly")
+        .assert_dont_see_html("O'Reilly");
 }

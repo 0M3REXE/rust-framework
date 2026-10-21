@@ -29,7 +29,7 @@ pub(super) struct FilePart {
     pub(super) attachment: Attachment,
 }
 
-/// A body ready to send: files on disk are only read as each attempt sends them.
+/// A body ready to send. Each attempt reads files on disk only as it sends them.
 #[derive(Clone)]
 pub(super) enum Outgoing {
     Bytes(Bytes),

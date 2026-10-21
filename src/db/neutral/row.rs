@@ -18,8 +18,8 @@ use super::temporal;
 
 /// Map a driver-neutral row to an owned value without an ORM or Serde requirement.
 ///
-/// Deriving this trait maps named fields by column name; `#[db(rename = "column")]`
-/// overrides a field's name. Extra columns are ignored; missing columns still fail for `Option` fields.
+/// Deriving this trait maps named fields by column name, and `#[db(rename = "column")]`
+/// overrides a field's name. Extra columns are ignored. Missing columns still fail for `Option` fields.
 /// `#[db(json)]` deserializes a non-NULL JSON column into a field implementing
 /// `serde::de::DeserializeOwned`. Optional JSON fields accept JSON null, not SQL NULL.
 /// Use `#[db(json(nullable))]` on an explicit `Option<T>` field to decode SQL NULL
@@ -70,9 +70,9 @@ native_from!(
 
 /// A column's zero-based position or name.
 pub enum ColumnIndex<'a> {
-    /// Zero-based position.
+    /// A zero-based position.
     Position(usize),
-    /// Column name, resolved using the native driver's lookup rules.
+    /// A column name, resolved using the native driver's lookup rules.
     Name(Cow<'a, str>),
 }
 
@@ -111,7 +111,7 @@ impl AnyRow {
         T::decode(self, index)
     }
 
-    /// Number of columns, without decoding their values.
+    /// The number of columns, without decoding their values.
     pub fn len(&self) -> usize {
         dispatch!(self, AnyRow, row => row.len())
     }
@@ -121,14 +121,14 @@ impl AnyRow {
         self.len() == 0
     }
 
-    /// Names of columns in their native result order, without decoding values.
+    /// The names of columns in their native result order, without decoding values.
     pub fn column_names(&self) -> Vec<&str> {
         dispatch!(self, AnyRow, row => row.columns().iter().map(sqlx::Column::name).collect())
     }
 }
 
 /// A value supported by the driver-neutral row interface.
-/// Implemented for primitives, temporal types, decimals, JSON, identifiers and nullable forms.
+/// The trait is implemented for primitives, temporal types, decimals, JSON, identifiers and nullable forms.
 pub trait Decode: private::Sealed + Sized {
     #[doc(hidden)]
     const NULLABLE: bool = false;

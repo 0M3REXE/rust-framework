@@ -133,8 +133,8 @@ enum Parameter<'a> {
     Argument(&'a syn::Ident),
 }
 
-/// Expand `#[command("name")]` on an async function: a clap struct of the same name built from
-/// its arguments, whose `Command::handle` calls the function.
+/// Expand `#[command("name")]` on an async function into a clap struct of the same name, built from
+/// the function's arguments. The struct's `Command::handle` calls the function.
 pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     if signature.asyncness.is_none()
@@ -312,7 +312,7 @@ fn registration(ty: &TokenStream, conditions: &[TokenStream]) -> TokenStream {
         #(#conditions)*
         ::laravel::console::__inventory::submit! {
             ::laravel::console::__Registration {
-                crate_name: env!("CARGO_CRATE_NAME"),
+                crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#ty>(),
                 definition: || <#ty as ::laravel::console::clap::CommandFactory>::command(),
                 register: |commands| { commands.add::<#ty>(); },

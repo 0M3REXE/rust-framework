@@ -5,29 +5,29 @@ use crate::Result;
 
 use super::{Backend, Connection, DatabaseManager, Entry};
 
-/// A binding's Rust type and optionally disclosed diagnostic value. Values are redacted by default.
+/// A binding's Rust type and its optionally disclosed diagnostic value. Values are redacted by default.
 #[derive(Clone, Debug)]
 pub struct Binding {
-    /// Rust type supplied to the native `SQLx` encoder.
+    /// The Rust type supplied to the native `SQLx` encoder.
     pub type_name: &'static str,
-    /// Debug representation, present only for an explicit `bind_visible` call.
+    /// The Debug representation, present only for an explicit `bind_visible` call.
     pub value: Option<String>,
 }
 
 /// Execution metadata for query listeners and query-error context.
 #[derive(Clone, Debug)]
 pub struct QueryInfo {
-    /// Logical connection name.
+    /// The logical connection name.
     pub connection: String,
-    /// Native driver name.
+    /// The native driver name.
     pub driver: &'static str,
-    /// SQL with its original placeholders. Never includes interpolated values.
+    /// SQL with its original placeholders. It never includes interpolated values.
     pub sql: String,
     /// Binding metadata in positional order.
     pub bindings: Vec<Binding>,
     /// Whether this is a read-routed operation. Writer overrides and transactions still take precedence.
     pub read: bool,
-    /// Time executing SQL, excluding pool acquisition.
+    /// The time spent executing SQL, excluding pool acquisition.
     pub elapsed: Duration,
 }
 
@@ -112,7 +112,8 @@ impl Entry {
 }
 
 impl DatabaseManager {
-    /// Guard begins/savepoints on all connections, receiving the name and current physical nesting level.
+    /// Guard each begin and savepoint on all connections.
+    /// The guard receives the connection name and the current physical nesting level.
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         self.diagnostics.before_transaction(callback);
     }
@@ -130,7 +131,7 @@ impl DatabaseManager {
         self.diagnostics.listen(callback);
     }
 
-    /// Run a synchronous guard before acquisition/execution on every managed connection.
+    /// Run a synchronous guard before acquisition and execution on every managed connection.
     /// Returning an error prevents execution. Guards run outside framework locks.
     pub fn before_executing(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
         self.diagnostics.before(callback);
@@ -138,7 +139,8 @@ impl DatabaseManager {
 }
 
 impl<DB: Backend> Connection<DB> {
-    /// Guard each begin/savepoint before SQL is sent, receiving the name and current physical nesting level.
+    /// Guard each begin and savepoint before its SQL is sent.
+    /// The guard receives the connection name and the current physical nesting level.
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         self.entry.diagnostics.before_transaction(callback);
     }
@@ -148,7 +150,7 @@ impl<DB: Backend> Connection<DB> {
         self.entry.diagnostics.listen(callback);
     }
 
-    /// Guard managed queries on this logical connection before acquisition/execution.
+    /// Guard managed queries on this logical connection before acquisition and execution.
     pub fn before_executing(&self, callback: impl Fn(&QueryInfo) -> Result<()> + Send + Sync + 'static) {
         self.entry.diagnostics.before(callback);
     }
@@ -185,7 +187,7 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
 /// Whether MySQL closed an idle connection, which it reports with the generic `HY000` state.
 #[cfg(feature = "database-mysql")]
 fn is_lost_mysql_connection(error: &dyn sqlx::error::DatabaseError) -> bool {
-    // 4031 is ER_CLIENT_INTERACTION_TIMEOUT; other lost connections surface as I/O errors or 08 states...
+    // 4031 is ER_CLIENT_INTERACTION_TIMEOUT. Other lost connections surface as I/O errors or 08 states...
     error
         .try_downcast_ref::<sqlx::mysql::MySqlDatabaseError>()
         .is_some_and(|error| error.number() == 4031)

@@ -14,11 +14,11 @@ use crate::http::{Request, Response};
 
 /// Answers cross-origin requests to the paths in the `cors` [config
 /// section](crate::config::cors::Cors), `api/*` by default, including
-/// preflight requests. Other paths are left alone.
+/// preflight requests. It leaves other paths alone.
 ///
-/// It runs on every request, before routing, so preflight requests are
-/// answered even though no route handles `OPTIONS`. A preflight is an
-/// `OPTIONS` request with an `Access-Control-Request-Method` header; any
+/// It runs on every request, before routing, so it answers preflight
+/// requests even though no route handles `OPTIONS`. A preflight is an
+/// `OPTIONS` request with an `Access-Control-Request-Method` header. Any
 /// other `OPTIONS` request reaches its route, like other requests do.
 #[derive(Debug, Default)]
 pub struct HandleCors {
@@ -36,7 +36,7 @@ impl Middleware for HandleCors {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let shared = request.shared_config();
         let config = &shared.cors;
-        if !config.paths.iter().any(|path| request.is(path)) {
+        if !config.paths.iter().any(|path| request.resembles(path)) {
             return Ok(next.run(request).await);
         }
 
@@ -66,10 +66,10 @@ fn is_preflight<B>(request: &http::Request<B>) -> bool {
     request.method() == Method::OPTIONS && request.headers().contains_key(header::ACCESS_CONTROL_REQUEST_METHOD)
 }
 
-/// The CORS layer for the configuration. Any method or header, listed as
-/// `*` or not, always mirrors the request: a wildcard never covers
-/// `Authorization`, so a request with a bearer token would fail its
-/// preflight.
+/// The CORS layer for the configuration. When the configuration allows any
+/// method or header, either as "any" or by listing `*`, the layer mirrors the
+/// request's. A wildcard never covers `Authorization`, so a request with a
+/// bearer token would fail its preflight.
 fn layer(config: &Cors) -> CorsLayer {
     let origins = allowed_origins(config);
     let methods = match &config.methods {
@@ -80,7 +80,7 @@ fn layer(config: &Cors) -> CorsLayer {
         Allowed::Only(headers) if !has_wildcard(headers) => AllowHeaders::list(headers.iter().cloned()),
         _ => AllowHeaders::mirror_request(),
     };
-    // With credentials, browsers read an exposed `*` as a header's name, so it exposes nothing...
+    // With credentials, browsers read an exposed `*` as a literal header name, so drop it...
     let exposed_headers = ExposeHeaders::list(
         config
             .exposed_headers
@@ -103,7 +103,7 @@ fn layer(config: &Cors) -> CorsLayer {
 }
 
 /// The origins the configuration allows. Browsers refuse a wildcard origin
-/// alongside credentials, so "any" origin mirrors the request then.
+/// alongside credentials, so with credentials, "any" origin mirrors the request's origin.
 fn allowed_origins(config: &Cors) -> AllowOrigin {
     let origins = match &config.origins {
         Allowed::Any if config.credentials => return AllowOrigin::mirror_request(),

@@ -30,7 +30,7 @@ fn taylor() -> User {
 
 fn app() -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.cache.add_store("other", StoreConfig::Memory);
         })
@@ -201,7 +201,7 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
             let manager = cache::manager();
             assert_eq!(
                 manager.store_names(),
-                ["database", "failover", "memory", "null", "other"]
+                ["database", "failover", "memory", "null", "other", "redis"]
             );
             manager.store("memory")?.put("key", "default", MINUTE).await?;
             manager.store("other")?.put("key", "other", MINUTE).await?;
@@ -216,8 +216,8 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
             );
             assert_eq!(manager.store("other")?.name(), "other");
 
-            let missing = manager.store("redis").unwrap_err();
-            assert!(missing.to_string().contains("Cache store `redis` is not defined"));
+            let missing = manager.store("dynamodb").unwrap_err();
+            assert!(missing.to_string().contains("Cache store [dynamodb] is not defined"));
 
             Ok(())
         })
@@ -228,18 +228,18 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
 async fn an_undefined_default_store_stops_the_application_booting() {
     async fn boot_error(store: &str) -> String {
         let app = Application::configure()
-            .with_env(Env::from_iter([("CACHE_STORE", store)]))
+            .replace_env(Env::from_iter([("CACHE_STORE", store)]))
             .create();
 
         app.boot().await.unwrap_err().to_string()
     }
 
     let file = boot_error("file").await;
-    assert!(file.contains("The default cache store `file` isn't defined"), "{file}");
+    assert!(file.contains("Default cache store [file] is not defined"), "{file}");
 
     let array = boot_error("array").await;
     assert!(
-        array.contains("The default cache store `array` isn't defined: the in-memory store is `memory`"),
+        array.contains("Default cache store [array] is not defined. Use [memory] for the in-memory store."),
         "{array}"
     );
 }
@@ -248,7 +248,7 @@ async fn an_undefined_default_store_stops_the_application_booting() {
 async fn the_default_store_may_be_added_while_booting() -> laravel::Result<()> {
     let shared = MemoryStore::default();
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "shared")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "shared")]))
         .booted({
             let shared = shared.clone();
             move |app| async move {
@@ -300,7 +300,7 @@ async fn each_application_has_its_own_memory_store() -> laravel::Result<()> {
 async fn keys_carry_the_prefix_and_stores_can_be_added_at_runtime() -> laravel::Result<()> {
     let shared = MemoryStore::default();
     let app = Application::configure()
-        .with_env(Env::from_iter([("APP_NAME", "My App")]))
+        .replace_env(Env::from_iter([("APP_NAME", "My App")]))
         .booted({
             let shared = shared.clone();
             move |app| async move {
@@ -323,7 +323,7 @@ async fn keys_carry_the_prefix_and_stores_can_be_added_at_runtime() -> laravel::
 #[tokio::test]
 async fn handlers_use_the_cache_through_the_manager_or_the_helpers() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.post("/visits", |cache: Inject<CacheManager>| async move {
@@ -355,11 +355,14 @@ async fn cache_clear_flushes_the_default_or_a_named_store() -> laravel::Result<(
     app.command("cache:clear")
         .await
         .assert_successful()
-        .assert_error_output_contains("The `memory` cache store was cleared.");
+        .assert_error_output_contains("Cache cleared [memory].");
     assert!(!app.scope(cache::has("key")).await?);
     assert!(app.scope(async { cache::store("other")?.has("key").await }).await?);
 
-    app.command("cache:clear other").await.assert_successful();
+    let cleared = app.command("cache:clear other").await;
+    cleared.assert_successful();
+    assert_eq!(cleared.output(), "");
+    assert_eq!(cleared.error_output(), "Cache cleared [other].\n");
     assert!(!app.scope(async { cache::store("other")?.has("key").await }).await?);
 
     app.command("cache:clear redis").await.assert_failed();
@@ -846,7 +849,7 @@ async fn concurrent_first_hits_are_all_counted() -> laravel::Result<()> {
 #[tokio::test]
 async fn handlers_that_time_out_on_a_lock_respond_423() -> laravel::Result<()> {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.get("/reports", || async {
@@ -887,8 +890,11 @@ async fn cache_prune_runs_on_any_store() -> laravel::Result<()> {
     app.command("cache:prune")
         .await
         .assert_successful()
-        .assert_error_output_contains("Expired entries were pruned from the `memory` cache store.");
-    app.command("cache:prune null").await.assert_successful();
+        .assert_error_output_contains("Expired cache entries pruned [memory].");
+    let pruned = app.command("cache:prune null").await;
+    pruned.assert_successful();
+    assert_eq!(pruned.output(), "");
+    assert_eq!(pruned.error_output(), "Expired cache entries pruned [null].\n");
     assert_eq!(app.scope(cache::get::<i64>("kept")).await?, Some(1));
     Ok(())
 }

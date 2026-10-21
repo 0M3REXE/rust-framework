@@ -28,7 +28,7 @@ use crate::validation::InvalidInput;
 #[derive(Debug)]
 #[must_use = "a redirect does nothing unless it is returned"]
 pub struct Redirect {
-    /// A failed route URL is kept for the response, so redirects chain without `?`...
+    /// A failed route URL, kept for the response, so redirects chain without `?`.
     target: Result<String>,
     status: StatusCode,
     flash: Vec<(String, Value)>,
@@ -51,8 +51,8 @@ impl Redirect {
     /// Redirect to the route a handler handles, with parameters as [`route`] takes them.
     ///
     /// When the URL can't be built, such as when the handler handles no route
-    /// or a parameter is missing, the response is that error instead, reported
-    /// and rendered by the exception handler like an error returned with `?`.
+    /// or a parameter is missing, the response is that error instead. The
+    /// exception handler reports and renders it like an error returned with `?`.
     ///
     /// # Panics
     ///

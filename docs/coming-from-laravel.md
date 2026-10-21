@@ -21,6 +21,7 @@
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
     - [Cache](#differs-cache)
+    - [Redis](#differs-redis)
     - [HTTP client](#differs-http-client)
     - [Routing and URLs](#differs-routing)
     - [Requests and input](#differs-requests)
@@ -56,7 +57,7 @@ In PHP, many mistakes wait until a line of code runs: a typo in a config key, a 
 - **Config values are fields, not dot-notation strings.** `config('app.nmae')` returns `null` without complaint, but `config.app.nmae` doesn't compile.
 - **Routes are identified by their handlers, not by names.** `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, so renaming `users::show` breaks the build instead of your links. Templates use the handler's path: `{{ route("users::show", user) }}`.
 - **Services are found by type.** `Inject<Stripe>` gives you a `Stripe`, never whatever was bound to a string key.
-- **Middleware parameters are fields.** `'role:editor'` becomes `EnsureUserHasRole::new(Role::Editor)`, and a typo in the role is a compile error.
+- **Middleware parameters are typed arguments.** `'role:editor'` becomes `ensure_role(Role::Editor)`, and a typo in the role is a compile error.
 
 You'll spend a little more time getting your code to compile, and a lot less time finding out what's wrong with it later.
 
@@ -207,7 +208,7 @@ pub async fn ensure_user_is_admin(request: Request, next: Next) -> laravel::Resu
 }
 ```
 
-The middleware keeps its shape as a function, with `next.run(request)` in place of `$next($request)`. Middleware with parameters are structs that implement `Middleware`, with the parameters as fields. See [Middleware](middleware.md).
+The middleware keeps its shape as a function, with `next.run(request)` in place of `$next($request)`. Parameters come after `next`, as they do after `$next` in Laravel Classic. See [Middleware parameters](middleware.md#middleware-parameters).
 
 <a name="your-applications-services"></a>
 ### Your application's services
@@ -282,6 +283,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `bootstrap/providers.php` | `with_providers` in `src/app.rs` |
 | `artisan`, `public/index.php` | `src/main.rs` |
 | `tests/TestCase.php` | `src/testing.rs` |
+| `<env>` entries in `phpunit.xml` | `with_env` or `with_envs` after `for_testing` in `src/testing.rs` |
 | `app/Console/Commands`, `routes/console.php` | `src/console/` |
 | `app/Events`, `app/Listeners` | `src/events/`, `src/listeners/` |
 | `app/Jobs` | Any module, such as `src/jobs/`, with `#[job]` on each job's `impl` |
@@ -295,6 +297,8 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Env::getOrFail('KEY')` | [`env.require("KEY")`](configuration.md#required-variables), which stops startup when the variable is missing |
 | `Str::snake($value)`, `kebab`, `studly`, `camel`, `slug` | `value.snake()`, `kebab()`, `studly()`, `camel()`, `slug()`, from the [`Str`](strings.md) trait in the prelude, or as functions, such as `Str::snake("createdAt")` |
 | `Str::slug($value, '_')` | `value.slug_with("_")` |
+| `Str::after($value, '/')`, `Str::limit($value, 100)`, and most other `Str` methods | The same names in snake case, such as `value.after("/")` and `value.limit(100)`. See [Strings](strings.md) |
+| `Str::random(40)`, `Str::uuid()`, `Str::ulid()` | `laravel::str::random(40)`, `str::uuid()`, `str::ulid()` |
 | `App\` namespace | The `app` crate |
 | `base_path()`, `storage_path(..)` | `config.app.base_path`, `config.app.storage_path(..)` |
 | `php artisan serve` | `cargo run`, which stops gracefully on `SIGTERM` |
@@ -345,6 +349,13 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Cache::remember('key', 300, fn () => ...)` | `cache::remember("key", ttl, \|\| async { .. }).await?` |
 | `Cache::store('redis')` | `cache::store("redis")?` |
 | `php artisan cache:clear` | `cargo run -- cache:clear` |
+| `Redis::get('key')` | `redis::connection()?.get("key").await?` |
+| `Redis::connection('cache')` | `redis::named("cache")?` |
+| `Redis::pipeline(fn ($pipe) => ...)`, `Redis::transaction(fn ($redis) => ...)` | `connection.pipeline(\|pipe\| { .. })`, `connection.transaction(\|tx\| { .. })` |
+| `Redis::publish('orders', json_encode($order))` | `redis::connection()?.publish("orders", order).await?` |
+| `Redis::command('CLIENT', ['INFO'])` | `connection.command("CLIENT").arg("INFO").await?` |
+| `Redis::eval($script, 1, 'key', $value)` | `connection.eval(script).key("key").arg(value).await?` |
+| `Redis::subscribe(['orders'], fn ($message) => ...)` | `redis::connection()?.subscribe("orders").await?`, a stream of messages |
 | `->middleware('cache.headers:public;max_age=300;etag')` | `.middleware(CacheHeaders::new().public().max_age(..).etag())` |
 | `resources/views/errors/404.blade.php` | `resources/views/errors/404.html`, and `4xx.html` and `5xx.html` for a whole class of statuses |
 | Controller classes | Modules of handler functions |
@@ -367,7 +378,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$request->validate([...])` | `request.validate::<T>().await?` |
 | `redirect()->back()->withErrors(..)` | `Redirect::back().with_errors(errors)` |
 | `old('name')` | `request.old("name")`, or `old('name', default)` in a template |
-| `@error('name')` | `{% if errors.name %}{{ errors.name[0] }}{% endif %}` |
+| `@error('name') {{ $message }} @enderror` | `{% if error('name') %}{{ error('name') }}{% endif %}` |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
 | `TransformsRequest` middleware | `request.transform_input(\|input\| ..)` in a middleware |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
@@ -385,6 +396,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `LOG_STACK=daily,stderr` | `LOG_CHANNEL=daily,stderr` |
 | `LOG_LEVEL=notice`, `warning`, `critical`, `alert`, `emergency` | The closest level. `notice` is `info`, `warning` is `warn`, and the rest are `error` |
 | A Sentry log channel | `with_logging(..)`, adding Sentry's `tracing` layer |
+| An OpenTelemetry package | The `opentelemetry` feature, which reads the standard `OTEL_*` variables. Laravel Omega [traces](tracing.md) requests, commands, queries, cache operations, Redis commands, and outgoing requests without code of your own |
 | `$exceptions->report(fn (Throwable $e) => ...)` | `exceptions.report_all(\|error\| ..)` |
 | `withRouting(health: '/up')` | `routing.health("/up")` |
 | `config/cors.php` | `config.cors`, in a config file |
@@ -424,7 +436,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$this->followingRedirects()->post(...)` | `app.post(..).follow_redirects().await` |
 | `$this->withCookie(...)`, `withUnencryptedCookie(...)` | `.cookie(name, value)` |
 | `assertCookie`, `assertCookieExpired` | `assert_cookie(name, value)`, `assert_cookie_expired(name)` |
-| `Http::withToken($token)->get($url)` | `client::get(url).with_token(token).await?`, from `laravel::http::client` |
+| `Http::withToken($token)->get($url)` | `client::get(url).token(token).await?`, from `laravel::http::client` |
 | `Http::post($url, [...])`, `Http::asForm()->post(...)` | `client::post(url).json(..)`, `.form(..)` |
 | `Http::macro('github', fn () => Http::baseUrl(...))` | A function or service holding `client::base_url(..)`, started with `.get(..)` |
 | `$response->throw()->json()` | `response.ensure_successful()?.json::<T>()?` |
@@ -573,12 +585,36 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | The database store lets a lock's owner acquire it again | No store does. Extend a held lock with `refresh` |
 | `Cache::flexible` defers its refresh until after the response | The refresh starts on a background task right away, without delaying the response |
 | `Cache::many(['a', 'b'])` returns values keyed by key | `cache::many(["a", "b"])` returns them in the keys' order |
-| Events come in pairs, `RetrievingKey` before `CacheHit` and `WritingKey` before `KeyWritten`, with `KeyWriteFailed` and `KeyForgetFailed` for failures | `CacheHit`, `CacheMissed`, `KeyWritten`, `KeyForgotten`, and `CacheFlushed` carry the operation's `duration` instead. A failed operation returns its error |
+| `CacheHit`, `CacheMissed`, `KeyWritten`, `KeyForgotten`, and the other cache events | A `debug` [log line](cache.md#logging) for each read, write, removal, and flush, with the store, key, and duration but not the value. A failed operation returns its error |
 | `Cache::extend('mongo', fn ($app, $config) => ...)` with an array of settings | `app.cache().extend("mongo", \|app, definition\| async { .. })`, registered like session drivers. A store's own settings are the driver's type, read with `definition.settings::<T>()`, and factories run on the store's first operation |
 | `Cache::memo()` forgets a value written through the memoized repository, but not one written through `Cache::put` | Any write to the store forgets the memoized value, so a request always reads its own writes |
 | `CACHE_STORE` can name the `array` or `file` store | Neither store exists, so naming one stops the application from starting |
 | A `failover` store whose stores aren't defined fails on first use | Unknown stores, and failover stores that lead back to themselves, stop the application from starting |
-| Tags, `funnel`, `withoutOverlapping`, and file, Redis, Memcached, and DynamoDB stores | Not yet implemented |
+| Tags, `funnel`, `withoutOverlapping`, and file, Memcached, and DynamoDB stores | Not yet implemented |
+
+<a name="differs-redis"></a>
+### Redis
+
+[Redis](redis.md) keeps Laravel Classic's named connections, its `default` and `cache` connections, and the `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` variables. After a lost connection, including a `READONLY` reply from a primary that a failover demoted, safe commands such as `GET` run once more, as they do with PhpRedis. These differences follow from the Rust client and a long-running server:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| Redis settings live in `database.redis` | They're a section of their own, `config.redis`, and connections need the `redis` Cargo feature |
+| `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, and the `scheme` option | One URL per connection, in `REDIS_URL`, holds the scheme, credentials, host, and port |
+| `REDIS_PREFIX` prefixes every key, with `laravel-database-` by default | Laravel Omega writes keys exactly as given, because the client can't tell which arguments of a command are keys. The cache keeps its own prefix. When several applications share a server, give each its own database or prefix your keys |
+| `REDIS_CLIENT` chooses PhpRedis or Predis | There's one client, the `redis` crate |
+| PhpRedis serializers and compression | Values are strings. Serialize structured values with Serde |
+| Commands are dynamic methods on the facade | The `Commands` trait has a typed method for each command, with a fixed return type. `connection.command("NAME").arg(..)` runs any other command |
+| `Redis::pipeline` and `Redis::transaction` return an array of results | `pipeline` and `transaction` decode the results into the type you give them, such as a tuple. Write `let () =` when you don't need them |
+| `Redis::publish` sends the string you give it, so you `json_encode` other values yourself | `publish` sends strings, numbers and booleans as they are, and structs and collections as JSON, which `message.json()` reads |
+| `Redis::eval($script, $numberOfKeys, ...$arguments)` | `eval` takes keys with `key` and other values with `arg`, so you never count the keys |
+| `Redis::subscribe` takes a callback and blocks | `subscribe` returns a stream of `Message` values, on a connection of its own |
+| A subscription throws an exception when its connection drops | A subscription reconnects and subscribes again for up to 30 seconds. If it can't, its stream ends |
+| Each PHP process has its own connection, so blocking commands such as `BLPOP` run on it | Every request shares one connection per name, so blocking commands and `WATCH` run on a `dedicated()` connection |
+| The `max_retries` and `backoff_*` settings control reconnecting | Reconnecting tries three times, waiting up to a second between attempts, and isn't configurable |
+| Predis can shard keys across servers on the client | Only Redis Cluster spreads keys across servers |
+| `CommandExecuted` events | A `debug` [log line](logging.md#framework-log-lines) for each command and pipeline, with the connection, command name, and duration but not the arguments |
+| `Redis::funnel`, `Redis::throttle`, and the Redis queue driver | Not yet implemented |
 
 <a name="differs-http-client"></a>
 ### HTTP client
@@ -587,7 +623,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| Options come before the verb: `Http::withToken($t)->post($url, $data)` | The verb comes first, as in test requests: `client::post(url).with_token(t).json(data).await?`. A request without a URL is a template for others |
+| Options come before the verb: `Http::withToken($t)->post($url, $data)` | The verb comes first, as in test requests: `client::post(url).token(t).json(data).await?`. A request without a URL is a template for others |
 | `post`, `put`, and `patch` take the data, sent as JSON unless `asForm` | Bodies are explicit, with `json`, `form`, or `body`, and query parameters use `query` |
 | Booleans in query parameters and form bodies are sent as `1` and `0` | They're sent as `true` and `false`. Send `1` and `0` as numbers where an API expects them |
 | `timeout(3)` and `retry(3, 100)` take seconds and milliseconds, and `retry([100, 200])` lists the waits | `timeout(3.seconds())` and `retry(3, 100.milliseconds())` take spans or a `Duration`, and `Backoff::exponential(..)` grows the waits |
@@ -604,7 +640,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `RequestSending`, `ResponseReceived`, and `ConnectionFailed` events | A `debug` log line and tracing span for each request, and the client's `before_sending` and `after_response` hooks |
 | `withUrlParameters([...])` with RFC 6570 templates | `url_parameters(..)` with `{name}`, encoded as one path segment, and `{+name}`, inserted as it is. Other template forms aren't supported, and a missing value or an empty, `.`, or `..` segment is an error |
 | A Guzzle `stream` option and `toPsrResponse()->getBody()` to read a body as it arrives | `.stream()` returns a `StreamedResponse` with `chunks()` and parsed server-sent `events()`. Its timeout limits each wait, not the whole stream |
-| `attach($name, $contents, $filename, $headers)`, with contents or a stream resource | `attach(name, Attachment::from_data(contents, file_name))`, `Attachment::from_path(path)` to stream from disk, or a received file as it is, like mail attachments' `fromData` and `fromPath`. The test client's `attach` takes the same `Attachment`. `named` and `with_mime` replace `as` and `withMime`, and there are no per-file headers |
+| `attach($name, $contents, $filename, $headers)`, with contents or a stream resource | `attach(name, Attachment::from_data(contents, file_name))`, `Attachment::from_path(path)` to stream from disk, or a received file as it is, like mail attachments' `fromData` and `fromPath`. The test client's `attach` takes the same `Attachment`. `named` and `mime` replace `as` and `withMime`, and there are no per-file headers |
 | `withBody($contents, 'image/jpeg')` with a stream resource | `body(contents, "image/jpeg")`, or `body_file(path, "image/jpeg")` to stream from disk |
 | `$request->hasFile('photo', ...)` in assertions | `request.has_file("photo", "taylor.png")`, and `files()` for each file's contents |
 | Guzzle options and middleware, `withoutRedirecting`, and TLS options | `configure_transport` on a client or pending request configures reqwest's builder, including redirect policy, certificates, and proxies. Explicit clients can send requests with their own connection pools, and still use application fakes. Request hooks inspect the resolved URL, method, configured headers, and buffered body |
@@ -664,6 +700,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | CSRF protection is off in tests | It's on. The test client sends requests as the same origin, so they pass |
 | `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
 | The `cookie` driver keeps the session ID in the session cookie and the data in a second cookie, named by the ID | The session cookie holds both, so cookie sessions can't be shared with a Laravel Classic application. Other drivers' session cookies can |
+| The `redis` driver keeps sessions through the `redis` cache store, PHP-serialized, under `REDIS_PREFIX` and the cache prefix, and `SESSION_STORE` can pick another store | It keeps the JSON payload directly on `SESSION_CONNECTION`, under the cache prefix alone, so Redis sessions can't be shared with a Laravel Classic application. There's no `SESSION_STORE` |
 | The `sessions` table's `payload` is base64 and its `last_activity` an `INTEGER` | The `payload` is the JSON as it is, and `last_activity` is a `BIGINT`, so it lasts past 2038. Payloads are JSON rather than PHP's `serialize`, so a table can't be shared with a Laravel Classic application. `user_id` stays `NULL` until there's authentication |
 
 <a name="differs-encryption"></a>
@@ -726,7 +763,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | `view('users/index')` is `users.index` | View names use dots only |
 | Blade recompiles edited views in production | Templates are read once outside debug mode |
 | `HtmlString` is never escaped, wherever it is | Only markup given with `with_html` skips escaping. `Html` inside other data is escaped |
-| `$errors` is a `ViewErrorBag` flashed across redirects, with `@error` | `errors` maps each field to its messages, as in `errors.email[0]`, shared from the session or given with `View::with_errors` |
+| `$errors` is a `ViewErrorBag` flashed across redirects, with `@error` | `errors` maps each field to its messages, and `error('email')` returns the first, shared from the session or given with `View::with_errors` |
 | `@method`, `asset()`, composers, and creators | Not yet |
 | `{{ 10.0 }}` prints `10`, and a `true` attribute is `disabled="disabled"` | `10.0`, and a bare `disabled` |
 | `{{ true }}` prints `1`, and `{{ false }}` prints nothing | They print `true` and `false` |
@@ -831,7 +868,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `app()` and `resolve()` are synchronous, and throw when a service can't be built | `laravel::resolve::<T>()` is awaited, since it may build the service, and returns a `laravel::Result` |
 | Each request has the process to itself, and singleton services can be configured by changing their fields during boot | Services are shared as `Arc<T>` from construction onward, by every request on many threads at once, and boot hooks get a read-only container. Configure services in their factories, and keep per-user or per-tenant request state out of them. A service whose state changes as requests use it has to handle concurrent changes itself |
 | `once` is keyed by its call site and captured variables, per object | It's keyed by call site, per request. A `#[laravel::once]` function is keyed by its arguments, and a `once` closure can't capture variables, so use `once_for` with a key. An error result is kept too |
-| `assertSee` escapes its text, and `assertViewHas` sees shared data | `assert_see` matches the raw text, and `assert_view_has` sees the view's own data |
+| `assertSee` matches only the escaped text, and `assertViewHas` sees shared data | `assert_see` matches the text escaped or as written, so a template's own `Don't` matches too, and `assert_view_has` sees the view's own data |
 | `assertJson` compares values loosely, so `'1'` matches `1` | [`assert_json`](testing.md#testing-json-apis) matches keys and lists the same way, but compares values exactly, as `assert_exact_json` and `assert_similar_json` do, so a string never matches a number |
 | `withCookie` encrypts the cookie, so a route that doesn't decrypt cookies reads the encrypted value, and `getCookie` decrypts a response's cookie | [`cookie`](testing.md#cookies-and-sessions) sends the plain value, which every route reads as given, and the response's `cookie` and `cookies` both decrypt |
 | `followingRedirects` follows every redirect with a `GET`, sending only the test's own cookies | `follow_redirects` repeats the method and body for a `307` or `308`, and stops at a redirect to another scheme or host. It sends the cookies each response set, as a browser does, and `with_cookies_from` the final response sends all of them |
@@ -842,6 +879,12 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `Str::slug` transliterates letters to ASCII, so `Café` is `cafe` | [`slug`](strings.md) keeps letters as they are, so `"Café".slug()` is `café` |
+| `Str::limit` measures display width, so wide characters count double | [`limit`](strings.md#shortening-and-wrapping) counts characters |
+| `Str::wordCount` counts only runs of letters | `word_count` counts words separated by whitespace, so `"Laravel 12"` has 2 |
+| `Str::plural('car', $count)` takes a count | `plural` doesn't. Choose the form yourself, as in `if count == 1` |
+| `Str::is`, `Str::mask`, and `Str::padLeft` accept lists of patterns, negative positions, and multi-character padding | `resembles` takes one pattern, `mask` takes a range of positions, and padding is one character |
+| `Str::ucfirst`, `lcfirst`, `ucsplit`, `padLeft`, `padRight`, `is`, and `numbers` | `upper_first`, `lower_first`, `split_upper`, `pad_start`, `pad_end`, `resembles`, and `digits`, following Rust's naming. `$request->is('admin/*')` is `request.resembles("admin/*")` |
+| Methods such as `Str::take(-5)` count from the end with negative numbers | Counts are never negative. Take the end with `value.chars().rev()` or a range |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet

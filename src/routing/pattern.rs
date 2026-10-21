@@ -44,7 +44,7 @@ pub(super) fn paths(uri: &str) -> Result<Vec<String>, String> {
 }
 
 /// Whether a segment continues after a parameter, as in `{post}.html` or
-/// `{name}-{size}`, which the router can't match.
+/// `{name}-{size}`. The router can't match such segments.
 fn has_text_after_parameter(segment: &str) -> bool {
     let mut characters = segment.char_indices().peekable();
 

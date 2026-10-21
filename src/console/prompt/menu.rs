@@ -11,7 +11,7 @@ use crate::console::Console;
 /// A menu option with a typed value, display label and optional hint.
 ///
 /// `new` preserves the value type. Use an owned `String` for dynamically built text.
-/// Menu values must implement `Clone + Eq + Send + 'static`; enums need no string
+/// Menu values must implement `Clone + Eq + Send + 'static`. Enums need no string
 /// conversion or serialization traits.
 ///
 /// Plain strings passed to `choice` or `multiselect` use the same value and label.
@@ -72,7 +72,7 @@ impl<S: AsRef<str>> From<S> for Choice {
 /// # Ok(()) }
 /// ```
 ///
-/// Menu builders expose selection options; multiline editing belongs to `ask`:
+/// Menu builders expose selection options. Multiline editing belongs to `ask`:
 ///
 /// ```compile_fail
 /// # fn example(console: &mut laravel::console::Console) {
@@ -135,8 +135,8 @@ impl<'a, T: Clone + Eq + Send + 'static> ChoicePrompt<'a, T> {
         self
     }
 
-    /// Validate the selected value. Rejected terminal selections can be corrected;
-    /// invalid scripted answers fail the test, and invalid defaults return an error.
+    /// Validate the selected value. Rejected terminal selections can be corrected.
+    /// Invalid scripted answers fail the test, and invalid defaults return an error.
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where
@@ -180,7 +180,7 @@ impl<'a, T: Clone + Eq + Send + 'static> MultiselectPrompt<'a, T> {
     }
 
     /// Validate the selected values in menu order. Rejected terminal selections
-    /// can be corrected; invalid scripted answers fail the test.
+    /// can be corrected. Invalid scripted answers fail the test.
     #[must_use = "use the returned builder"]
     pub fn validate<F, E>(mut self, validator: F) -> Self
     where
@@ -210,7 +210,7 @@ impl<'a, T: Clone + Eq + Send + 'static> IntoFuture for MultiselectPrompt<'a, T>
     }
 }
 
-// Only scripted selections need erasure: one invocation may ask unrelated typed menus...
+// Only scripted selections need type erasure, because one invocation may ask unrelated typed menus...
 pub struct ChoiceAnswer {
     value: Box<dyn Any + Send>,
     name: &'static str,
@@ -259,12 +259,12 @@ impl<T: Clone + Eq + 'static> Menu<T> {
         let invalid = |message: &str| PromptError::InvalidChoice(question.to_owned(), message.to_owned());
 
         if self.choices.is_empty() {
-            return Err(invalid("provide at least one option"));
+            return Err(invalid("provide at least one option."));
         }
 
         for (index, choice) in self.choices.iter().enumerate() {
             if self.choices[..index].iter().any(|other| other.value == choice.value) {
-                return Err(invalid("provide unique option values"));
+                return Err(invalid("provide unique option values."));
             }
         }
 
@@ -274,10 +274,10 @@ impl<T: Clone + Eq + 'static> Menu<T> {
                 |value| format!("{value:?}"),
             );
             if !self.choices.iter().any(|choice| &choice.value == value) {
-                return Err(invalid(&format!("{description} is not an option")));
+                return Err(invalid(&format!("{description} is not an option.")));
             }
             if values[..index].contains(value) {
-                return Err(invalid(&format!("{description} was selected more than once")));
+                return Err(invalid(&format!("{description} was selected more than once.")));
             }
         }
 
@@ -292,7 +292,7 @@ impl<T: Clone + Eq + 'static> Menu<T> {
         if typed.is_none() && !(string_menu && text.is_some()) {
             return Err(PromptError::InvalidChoice(
                 question.to_owned(),
-                format!("expected value type {}, received {}", type_name::<T>(), answer.name),
+                format!("expected value type {}, received {}.", type_name::<T>(), answer.name),
             ));
         }
 
@@ -300,7 +300,7 @@ impl<T: Clone + Eq + 'static> Menu<T> {
             .iter()
             .find(|choice| typed.map_or_else(|| string_value(&choice.value) == text, |value| &choice.value == value))
             .map(|choice| choice.value.clone())
-            .ok_or_else(|| PromptError::InvalidChoice(question.to_owned(), format!("{answer:?} is not an option")))
+            .ok_or_else(|| PromptError::InvalidChoice(question.to_owned(), format!("{answer:?} is not an option.")))
     }
 
     fn normalize(&self, values: &[T]) -> Vec<T> {
@@ -383,7 +383,7 @@ impl<T: Clone + Eq + Send + 'static> Input<Vec<T>> for Multiple<T> {
                 Err(PromptError::InvalidChoice(
                     question.to_owned(),
                     format!(
-                        "expected value type {}, received {}",
+                        "expected value type {}, received {}.",
                         type_name::<Vec<T>>(),
                         answer.name
                     ),

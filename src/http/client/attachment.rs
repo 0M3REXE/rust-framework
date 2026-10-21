@@ -9,7 +9,7 @@ use crate::http::UploadedFile;
 /// The test client's [`attach`](crate::testing::TestRequest::attach) takes one too.
 ///
 /// Its content type is guessed from its file name unless set with
-/// [`with_mime`](Self::with_mime). A file the application received converts into one, so it
+/// [`mime`](Self::mime). A file the application received converts into one, so it
 /// can be forwarded as it is.
 ///
 /// ```
@@ -17,7 +17,7 @@ use crate::http::UploadedFile;
 ///
 /// let report = Attachment::from_path("storage/app/reports/q3.pdf");
 /// let photo = Attachment::from_data(vec![0x89, 0x50, 0x4e, 0x47], "taylor.png");
-/// let blob = Attachment::from_data("...", "blob").with_mime("image/webp");
+/// let blob = Attachment::from_data("...", "blob").mime("image/webp");
 /// ```
 #[derive(Clone)]
 #[must_use = "an attachment does nothing unless it's attached to a request"]
@@ -31,14 +31,14 @@ pub struct Attachment {
 #[derive(Clone)]
 pub(crate) enum Source {
     Data(Bytes),
-    /// A file read as the request is sent; a relative path is in the base path.
+    /// A file read as the request is sent. A relative path resolves against the base path.
     Path(PathBuf),
 }
 
 impl Attachment {
     /// A file on disk, streamed as the request is sent rather than read into memory first, and
-    /// read again for each retry. A relative path is in the application's base path. It's sent
-    /// with the path's file name.
+    /// read again for each retry. A relative path resolves against the application's base path.
+    /// The request sends it with the path's file name.
     pub fn from_path(path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         let file_name = path
@@ -68,7 +68,7 @@ impl Attachment {
     }
 
     /// Send the file with this content type, rather than one guessed from its name.
-    pub fn with_mime(mut self, mime: impl Into<String>) -> Self {
+    pub fn mime(mut self, mime: impl Into<String>) -> Self {
         self.mime = Some(mime.into());
         self
     }
@@ -142,6 +142,6 @@ mod tests {
 
         let blob = Attachment::from_data("...", "blob");
         assert_eq!(blob.content_type(), "application/octet-stream");
-        assert_eq!(blob.with_mime("image/webp").content_type(), "image/webp");
+        assert_eq!(blob.mime("image/webp").content_type(), "image/webp");
     }
 }

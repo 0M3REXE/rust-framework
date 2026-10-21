@@ -168,7 +168,9 @@ You usually won't add a cron entry on your local machine. Instead, run `schedule
 <a name="listing-tasks"></a>
 #### Listing tasks
 
-`schedule:list` shows every task with its next run time, without evaluating constraints or environment restrictions. `--json` emits a JSON list instead:
+`schedule:list` shows every task with its schedule and next run time in UTC, without evaluating constraints or environment restrictions. Add `-v` to include the full process command line.
+
+`--json` emits the full JSON list regardless of verbosity:
 
 ```json
 [{"expression":"* * * * *","command":"probe","description":"probe","next_due_date":"2026-10-05 08:01:00 +00:00","next_due_date_human":"1 minute from now","timezone":"UTC","has_mutex":false,"repeat_seconds":null,"environments":[],"on_one_server":false}]
@@ -349,7 +351,7 @@ The scheduler dispatches [events](events.md) from `laravel::schedule::events` as
 
 A failed task dispatches `ScheduledTaskFinished` and then `ScheduledTaskFailed`. A constraint or election failure dispatches only `ScheduledTaskFailed`. Tasks excluded by their environment or calendar dispatch nothing. The scheduler reports a listener's error, which makes `schedule:run` fail but doesn't stop any task.
 
-While a task runs, its description is available to your logs as the `scheduled_task` [context](context.md) value.
+While a task runs, its description is available to your logs as the `scheduled_task` [context](context.md) value, and its log lines carry a `scheduled_task` [span](logging.md#command-context) for tracing tools.
 
 <a name="testing"></a>
 ## Testing

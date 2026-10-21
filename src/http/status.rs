@@ -9,8 +9,8 @@ pub trait IntoStatusCode {
     ///
     /// # Panics
     ///
-    /// Panics when a number isn't a status code (100 to 999), which is a
-    /// mistake in the code, like an unknown `StatusCode` constant would be.
+    /// Panics when a number isn't a status code from 100 to 999. Such a number
+    /// is a mistake in the code, like an unknown `StatusCode` constant.
     fn into_status_code(self) -> StatusCode;
 }
 

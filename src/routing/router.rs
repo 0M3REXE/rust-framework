@@ -15,7 +15,7 @@ use crate::http::redirect::Redirect;
 
 /// Registers routes.
 ///
-/// Route files are functions that receive one:
+/// Route files are functions that receive a `Router`:
 ///
 /// ```
 /// use laravel::routing::Router;
@@ -36,8 +36,8 @@ use crate::http::redirect::Redirect;
 ///
 /// Handlers are async functions whose arguments are extractors, such as
 /// [`Request`](crate::Request), and whose return value is a response.
-/// Routes are identified by their handler: [`route(show_user, 1)`](crate::url::route)
-/// is the URL of the route `show_user` handles.
+/// Each route is identified by its handler. [`route(show_user, 1)`](crate::url::route)
+/// is the URL of the route that `show_user` handles.
 #[derive(Debug, Default)]
 pub struct Router {
     routes: Vec<Route>,
@@ -55,7 +55,7 @@ struct Attributes {
 }
 
 impl Router {
-    /// Register a route for `GET` (and `HEAD`) requests.
+    /// Register a route for `GET` and `HEAD` requests.
     pub fn get<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -186,10 +186,10 @@ impl Router {
         &self.attributes.prefix
     }
 
-    /// Redirect one URI to another with a `302 Found`. Parameters the
-    /// destination names are filled in from the request's, wherever they
-    /// appear, and the application fails to start if it names one the route
-    /// doesn't have.
+    /// Redirect one URI to another with a `302 Found`. Parameters that the
+    /// destination names are filled in from the request's parameters, wherever
+    /// they appear. The application fails to start if the destination names a
+    /// parameter the route doesn't have.
     ///
     /// ```
     /// use laravel::routing::Router;
@@ -274,10 +274,11 @@ impl Router {
         route
     }
 
-    /// Handle requests that match no route (and no file in `public/`),
-    /// instead of responding with a `404`. In a group with a prefix, it
-    /// handles the URIs under it: a fallback in the API's routes handles
-    /// `/api/..`, and the closest prefix wins. It accepts the same methods as [`any`](Self::any).
+    /// Handle requests that match no route and no file in `public/`,
+    /// instead of responding with a `404`. In a group with a prefix, the
+    /// fallback handles the URIs under that prefix. For example, a fallback in
+    /// the API's routes handles `/api/..`. The closest prefix wins. A fallback
+    /// accepts the same methods as [`any`](Self::any).
     ///
     /// Like other routes, a fallback can add or opt out of middleware. It has
     /// no URL of its own, so [`url::route`](crate::url::route) doesn't link to it.
@@ -483,8 +484,8 @@ pub const ANY: &[Method] = &[
     Method::OPTIONS,
 ];
 
-/// The filter matching every method, or `None` when a method can't be
-/// routed or there are none.
+/// The filter matching every given method, or `None` when one of the methods
+/// can't be routed or there are none.
 pub fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
     methods
         .iter()

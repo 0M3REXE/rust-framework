@@ -26,7 +26,7 @@ fn rounds_from_env(env: &Env) -> Option<u32> {
     env.get::<Rounds>("BCRYPT_ROUNDS").map(|rounds| rounds.0)
 }
 
-/// A cost bcrypt accepts, so an invalid one is recorded for startup validation.
+/// A cost bcrypt accepts. Parsing rejects other costs, so the `Env` records them for startup validation.
 struct Rounds(u32);
 
 impl FromStr for Rounds {

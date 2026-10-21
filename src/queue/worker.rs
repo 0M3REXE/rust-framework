@@ -114,7 +114,7 @@ impl Worker {
         payload
             .in_context(place, async {
                 tracing::info!(target: "laravel::queue", %outcome, duration_ms = duration.as_millis(), "Job processed");
-                emit(|| JobProcessed {
+                emit(JobProcessed {
                     job: info(&payload, place),
                     outcome,
                     duration,
@@ -167,7 +167,7 @@ impl Worker {
                 let error = Error::msg(
                     500,
                     format!(
-                        "`{}` was still releasing itself after its `retry_for` passed",
+                        "[{}] was still releasing itself after its [retry_for] passed",
                         payload.job
                     ),
                 );
@@ -177,7 +177,7 @@ impl Worker {
                 let error = Error::msg(
                     500,
                     format!(
-                        "`{}` has run {RUN_LIMIT} times without finishing: give it a `retry_for` to keep releasing it",
+                        "[{}] has run {RUN_LIMIT} times without finishing: give it a [retry_for] to keep releasing it",
                         payload.job
                     ),
                 );
@@ -227,7 +227,7 @@ impl Worker {
         }
         payload
             .in_context(place, async {
-                emit(|| JobFailed {
+                emit(JobFailed {
                     job: info(payload, place),
                     error: error.to_string(),
                 })
@@ -358,9 +358,9 @@ fn info(payload: &Payload, place: Place<'_>) -> JobInfo {
     }
 }
 
-/// Dispatch a worker event when something listens, reporting a listener's failure.
-async fn emit<E: Send + Sync + 'static>(event: impl FnOnce() -> E) {
-    if let Err(error) = super::catch(crate::event::dispatch_observed(event)).await {
+/// Dispatch a worker event, reporting a listener's failure.
+async fn emit<E: Send + Sync + 'static>(event: E) {
+    if let Err(error) = super::catch(crate::event::dispatch(event)).await {
         Context::expect("a queue event").report(error);
     }
 }

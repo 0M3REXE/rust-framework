@@ -84,6 +84,47 @@ impl Checkouts for Checkout {
 #[derive(Service)]
 struct Unit;
 
+trait Reports: Send + Sync {
+    fn next(&self) -> String;
+}
+
+#[derive(Service)]
+#[service(transient, as = dyn Reports)]
+struct Report {
+    config: Section<StripeConfig>,
+    http: Inject<HttpClient>,
+    #[service(default)]
+    count: AtomicUsize,
+}
+
+impl Reports for Report {
+    fn next(&self) -> String {
+        format!("{}:{}", self.config.key, self.count.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+}
+
+#[tokio::test]
+async fn derived_transient_services_and_their_contracts_are_built_on_each_resolution() {
+    let app = configure()
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/report", |report: Inject<dyn Reports>| async move { report.next() });
+            });
+        })
+        .create();
+
+    app.get("/report").await.assert_see("sk_test:1");
+    app.get("/report").await.assert_see("sk_test:1");
+    let first: Arc<Report> = app.resolve::<Report>().await.into();
+    let second: Arc<Report> = app.resolve::<Report>().await.into();
+    assert!(!Arc::ptr_eq(&first, &second));
+    assert_eq!(first.next(), "sk_test:1");
+    assert_eq!(first.next(), "sk_test:2");
+    assert_eq!(second.next(), "sk_test:1");
+    let http: Arc<HttpClient> = first.http.clone().into();
+    assert!(Arc::ptr_eq(&http, &second.http.clone().into()));
+}
+
 /// Discovers this crate's services, as a package's provider would.
 struct DiscoveringProvider;
 
@@ -96,7 +137,7 @@ impl ServiceProvider for DiscoveringProvider {
 
 fn configure() -> laravel::foundation::ApplicationBuilder {
     Application::configure()
-        .with_env(Env::from_iter([("APP_ENV", "local")]))
+        .replace_env(Env::from_iter([("APP_ENV", "local")]))
         .with_config(|config, _| {
             config.set(StripeConfig {
                 key: "sk_test".to_owned(),
@@ -185,7 +226,7 @@ async fn the_application_replaces_discovered_services_and_their_contracts_follow
 #[tokio::test]
 async fn failures_name_the_function_that_registered_the_service() {
     let app = Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_providers(|providers| {
             providers.add(DiscoveringProvider);
         })
@@ -214,7 +255,7 @@ async fn failures_name_the_function_that_registered_the_service() {
 
 #[tokio::test]
 async fn services_are_only_discovered_for_crates_that_opt_in() {
-    let app = Application::configure().with_env(Env::default()).create();
+    let app = Application::configure().replace_env(Env::default()).create();
 
     app.scope(async {
         let Err(error) = laravel::resolve::<Mailer>().await else {

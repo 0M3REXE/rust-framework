@@ -234,7 +234,7 @@ fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Re
 
 fn decode<J: Job>(data: Value) -> Result<J> {
     serde_json::from_value(data)
-        .map_err(|error| Error::msg(500, format!("The job `{}` couldn't be decoded: {error}", J::NAME)))
+        .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be decoded: {error}", J::NAME)))
 }
 
 /// A registered job type, found by its name.
@@ -250,7 +250,7 @@ impl Registered {
         registry().get(name).copied().map(Self).ok_or_else(|| {
             Error::msg(
                 500,
-                format!("No job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
+                format!("No job named [{name}] is registered: was it renamed, or removed, after it was dispatched?"),
             )
         })
     }

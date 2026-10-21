@@ -1,4 +1,4 @@
-//! The integration tests, as one binary: each test binary links the whole
+//! The integration tests, as one binary. Each test binary links the whole
 //! framework, so one binary links once, rather than once per file.
 //!
 //! Files that need a process or crate root to themselves, such as one that
@@ -11,10 +11,12 @@ mod boot;
 mod cache;
 #[cfg(feature = "database-sqlite")]
 mod cache_database;
-mod cache_events;
 mod cache_extensions;
 mod cache_failover;
 mod cache_headers;
+mod cache_logging;
+#[cfg(feature = "redis")]
+mod cache_redis;
 mod concurrency;
 mod config;
 mod config_sections;
@@ -63,6 +65,8 @@ mod processes;
 mod queue;
 #[cfg(feature = "database")]
 mod queue_worker;
+#[cfg(feature = "redis")]
+mod redis;
 mod requests;
 mod resources;
 mod root_views;
@@ -71,6 +75,8 @@ mod schedule;
 mod server;
 #[cfg(feature = "database-sqlite")]
 mod session_database;
+#[cfg(feature = "redis")]
+mod session_redis;
 mod signed;
 mod sse;
 mod streamed;

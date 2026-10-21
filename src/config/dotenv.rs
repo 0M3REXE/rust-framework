@@ -4,10 +4,10 @@
 use std::io;
 use std::path::Path;
 
-/// The variables a `.env` file's contents set, in order, as dotenvy reads
-/// them: quotes, `export` prefixes and a leading byte order mark included.
+/// The variables a `.env` file's contents set, in order. `parse` reads quotes,
+/// `export` prefixes, and a leading byte order mark as dotenvy does.
 pub fn parse(contents: &str) -> Result<Vec<(String, String)>, dotenvy::Error> {
-    // dotenvy only skips the byte order mark when loading, not when iterating...
+    // dotenvy skips the byte order mark only when loading, not when iterating...
     let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
 
     dotenvy::from_read_iter(contents.as_bytes()).collect()
@@ -48,9 +48,10 @@ pub fn read(path: &Path) -> Result<Option<DotEnv>, String> {
 /// into the process's environment, without replacing variables that are
 /// already set.
 ///
-/// It's dotenvy's `set_var`, which Rust 2024 marks `unsafe`: C code may read
-/// the environment unlocked from another thread. So it's only done while
-/// the process has one, from `Application::run`, before the runtime starts.
+/// dotenvy loads the variables with `set_var`, which Rust 2024 marks `unsafe`
+/// because C code may read the environment unlocked from another thread. So
+/// only `Application::run` calls `export`, while the process has one thread,
+/// before the runtime starts.
 pub fn export(contents: &str) {
     let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
     let _ = dotenvy::from_read(contents.as_bytes());

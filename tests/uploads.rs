@@ -49,7 +49,7 @@ fn app() -> Application {
 
 fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> Application {
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
             config.session.driver = Driver::Memory;
@@ -124,8 +124,7 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
             });
         })
         .with_middleware(|middleware, _| {
-            // Under the uploads below, so method spoofing, before routing,
-            // can't read them all.
+            // The limit is below the size of the uploads in the tests below, so method spoofing can't read them all...
             middleware.prepend(LimitUploads::bytes(2_000));
         })
         .create()

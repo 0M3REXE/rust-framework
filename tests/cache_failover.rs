@@ -1,20 +1,20 @@
 //! The failover driver: other stores, in order, using the first that works.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::events::{CacheFailedOver, CacheHit};
 use laravel::cache::{self, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
-use laravel::event::{self, Event};
 use laravel::foundation::{ApplicationBuilder, StartupError};
+
+use crate::logging::Lines;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
-/// A store that can be taken down: every operation fails while it's down.
+/// A store that can be taken down. Every operation fails while it's down.
 #[derive(Clone, Default)]
 struct FlakyStore {
     values: MemoryStore,
@@ -91,7 +91,7 @@ fn app() -> (Application, FlakyStore, FlakyStore) {
 fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
     let (primary, backup) = (FlakyStore::default(), FlakyStore::default());
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "failover")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
         .with_config(|config, _| {
             config
                 .cache
@@ -149,65 +149,49 @@ async fn the_first_store_that_works_is_used() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn a_store_that_starts_failing_is_announced_once() -> laravel::Result<()> {
+async fn a_store_that_starts_failing_is_logged_once() -> laravel::Result<()> {
+    let (lines, _guard) = Lines::capture();
     let (app, primary, _backup) = app();
+    let warnings = || {
+        lines
+            .json()
+            .into_iter()
+            .filter(|line| line["fields"]["message"] == "The cache failed over to its next store")
+            .collect::<Vec<_>>()
+    };
 
     app.scope(async {
-        let events = event::fake();
-
         primary.set_down(true);
         cache::put("a", 1, MINUTE).await?;
         cache::get::<i64>("a").await?;
         cache::forget("a").await?;
-        events.assert_dispatched_times::<CacheFailedOver>(1);
-        events.assert_dispatched_where::<CacheFailedOver>(|event| {
-            event.store == "failover" && event.failed_store == "primary" && event.error.contains("down")
-        });
-        events.assert_dispatched_where::<CacheHit>(|hit| hit.store == "failover");
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
 
+    let logged = warnings();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0]["level"], "WARN");
+    assert_eq!(logged[0]["target"], "laravel::cache");
+    assert_eq!(logged[0]["fields"]["store"], "failover");
+    assert_eq!(logged[0]["fields"]["failed_store"], "primary");
+    assert!(logged[0]["fields"]["error"].as_str().unwrap().contains("down"));
+    assert_eq!(
+        crate::cache_logging::logged(&lines, "Cache hit")[0]["fields"]["store"],
+        "failover"
+    );
+
+    app.scope(async {
         primary.set_down(false);
         cache::get::<i64>("a").await?;
         primary.set_down(true);
-        cache::get::<i64>("a").await?;
-        events.assert_dispatched_times::<CacheFailedOver>(2);
-        Ok(())
+        cache::get::<i64>("a").await
     })
-    .await
-}
-
-#[tokio::test]
-async fn listeners_can_use_the_cache_that_failed_over() -> laravel::Result<()> {
-    let announced = Arc::new(AtomicUsize::new(0));
-    let (app, primary, backup) = configure();
-    let app = app
-        .with_events({
-            let announced = Arc::clone(&announced);
-            move |events, _| {
-                events.listen(move |_failed: Event<CacheFailedOver>| {
-                    let announced = Arc::clone(&announced);
-                    async move {
-                        // Stopping after a few nested announcements makes a regression fail, not overflow...
-                        if announced.fetch_add(1, Ordering::SeqCst) < 3 {
-                            cache::add("alerted", true, MINUTE).await?;
-                        }
-                        Ok(())
-                    }
-                });
-            }
-        })
-        .create();
-    primary.set_down(true);
-
-    app.scope(cache::put("user", "Taylor", MINUTE)).await?;
-
+    .await?;
     assert_eq!(
-        announced.load(Ordering::SeqCst),
-        1,
-        "the failing store is announced once"
-    );
-    assert_eq!(
-        Store::get(&backup, "laravel_cache_alerted").await?.as_deref(),
-        Some("true")
+        warnings().len(),
+        2,
+        "a store that recovered and fails again is logged again"
     );
     Ok(())
 }
@@ -243,9 +227,28 @@ async fn locks_use_the_first_store_that_works() -> laravel::Result<()> {
 }
 
 #[tokio::test]
+async fn locks_taken_by_a_later_store_are_kept_there_after_the_first_store_recovers() -> laravel::Result<()> {
+    let (app, primary, _backup) = app();
+    primary.set_down(true);
+
+    app.scope(async {
+        let lock = cache::lock("reports", MINUTE)?;
+        assert!(lock.acquire().await?);
+        primary.set_down(false);
+
+        assert!(cache::lock("reports", MINUTE)?.is_locked().await?);
+        assert!(lock.refresh().await?);
+        assert!(lock.release().await?);
+        assert!(!cache::store("backup")?.lock("reports", MINUTE).is_locked().await?);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn the_default_failover_store_falls_back_to_memory() -> laravel::Result<()> {
     let app = Application::configure()
-        .with_env(Env::from_iter([("CACHE_STORE", "failover")]))
+        .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
         .create();
 
     app.scope(async {
@@ -265,7 +268,7 @@ fn startup_error(stores: &[(&'static str, StoreConfig)]) -> StartupError {
     let stores = stores.to_vec();
 
     Application::configure()
-        .with_env(Env::default())
+        .replace_env(Env::default())
         .with_config(move |config, _| {
             for (name, store) in stores {
                 config.cache.add_store(name, store);
@@ -281,7 +284,7 @@ fn invalid_failover_stores_stop_the_application_from_starting() {
     assert!(
         unknown
             .to_string()
-            .contains("The failover cache store `failover` uses the store `missing`, which isn't defined")
+            .contains("Failover cache store [failover] uses store [missing], which is not defined.")
     );
 
     let cycle = startup_error(&[
@@ -295,6 +298,6 @@ fn invalid_failover_stores_stop_the_application_from_starting() {
     assert!(
         empty
             .to_string()
-            .contains("The failover cache store `failover` has no stores")
+            .contains("Failover cache store [failover] has no stores.")
     );
 }

@@ -9,8 +9,8 @@ use crate::context::Context;
 /// Record this application's events without running their listeners.
 ///
 /// Keep the returned handle alive while exercising the application. Dropping it
-/// removes this fake; an enclosing fake becomes active again. The newest fake
-/// controls dispatch, including when it only selects certain types.
+/// removes this fake, and an enclosing fake becomes active again. The newest fake
+/// controls dispatch, even when it selects only certain types.
 /// HTTP requests, console commands and application scopes share the same fake.
 /// Separate applications never share fake state.
 ///
@@ -22,7 +22,7 @@ use crate::context::Context;
 /// use laravel::{Application, event};
 /// struct OrderPlaced { id: u64 }
 /// let app = Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .create();
 /// laravel::testing::__run(app.scope(async {
 ///     let events = event::fake();
@@ -53,8 +53,8 @@ pub fn fake() -> EventFake {
 
 /// An active event fake and its typed dispatch assertions.
 ///
-/// The handle is not cloneable: its lifetime determines when the fake is active.
-/// Dispatches are kept until this handle and any event snapshots are dropped.
+/// The handle is not cloneable, because its lifetime determines when the fake is active.
+/// The fake keeps dispatched events until this handle and any event snapshots are dropped.
 /// Event payloads need no `Clone`, `Debug` or serialization implementation.
 #[must_use = "Keep the event fake alive while exercising the application; dropping it restores dispatch."]
 pub struct EventFake {
@@ -63,16 +63,16 @@ pub struct EventFake {
 }
 
 impl EventFake {
-    /// Fake only selected types, letting other events run normally without recording them.
+    /// Fake only the selected types. Other events run normally, and the fake doesn't record them.
     ///
-    /// The first call switches from all events to a selection; further calls add
+    /// The first call switches from all events to a selection. Further calls add
     /// types. Configure the selection before dispatching events.
     ///
     /// ```
     /// # use laravel::{Application, event};
     /// # struct OrderPlaced;
     /// # struct OrderCancelled;
-    /// # let app = Application::configure().with_env(laravel::config::Env::default()).create();
+    /// # let app = Application::configure().replace_env(laravel::config::Env::default()).create();
     /// # laravel::testing::__run(app.scope(async {
     /// let events = event::fake()
     ///     .only::<OrderPlaced>()
@@ -91,15 +91,15 @@ impl EventFake {
         self
     }
 
-    /// Fake every event except these types, which run their listeners normally
-    /// without being recorded. Further calls add types. Configure the selection
-    /// before dispatching events.
+    /// Fake every event except these types. Events of these types run their
+    /// listeners normally, and the fake doesn't record them. Further calls add
+    /// types. Configure the selection before dispatching events.
     ///
     /// ```
     /// # use laravel::{Application, event};
     /// # struct OrderPlaced;
     /// # struct OrderShipped;
-    /// # let app = Application::configure().with_env(laravel::config::Env::default()).create();
+    /// # let app = Application::configure().replace_env(laravel::config::Env::default()).create();
     /// # laravel::testing::__run(app.scope(async {
     /// let events = event::fake().except::<OrderShipped>();
     /// # event::dispatch(OrderPlaced).await.unwrap();
@@ -166,7 +166,7 @@ impl EventFake {
     ///
     /// # Panics
     ///
-    /// Panics when the count differs, naming the event and expected and actual counts.
+    /// Panics when the count differs, naming the event, the expected count, and the actual count.
     #[track_caller]
     pub fn assert_dispatched_times<E: Send + Sync + 'static>(&self, expected: usize) -> &Self {
         let actual = self.count::<E>();
@@ -213,7 +213,7 @@ impl EventFake {
 
     /// Assert that this fake recorded no events of any type.
     ///
-    /// For a selective fake, this only checks the selected event types.
+    /// For a selective fake, this checks only the selected event types.
     ///
     /// # Panics
     ///
@@ -264,11 +264,6 @@ impl fmt::Debug for EventFake {
 pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
 
 impl Fakes {
-    /// Whether the active fake records `E`.
-    pub(super) fn records<E: 'static>(&self) -> bool {
-        self.active().is_some_and(|recording| recording.state().records::<E>())
-    }
-
     /// Record the event with the active fake, or hand it back when no fake records its type.
     pub(super) fn intercept<E: Send + Sync + 'static>(&self, event: E) -> Result<(), E> {
         let Some(recording) = self.active() else {
@@ -306,8 +301,8 @@ struct State {
 }
 
 impl State {
-    /// Whether this fake records events of type `E`: every type, or only the
-    /// selected ones, but never the excepted ones.
+    /// Whether this fake records events of type `E`. The fake records every
+    /// type, or only the selected types, and never the excepted types.
     fn records<E: 'static>(&self) -> bool {
         let event = TypeId::of::<E>();
 

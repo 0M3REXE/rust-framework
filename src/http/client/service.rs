@@ -41,7 +41,7 @@ const ERROR_BODY_LIMIT: usize = 8 * 1024;
 /// | [`user_agent`](Self::user_agent) | `Laravel-Omega/` and the framework's version |
 ///
 /// The framework registers one with these defaults. Register your own, as an instance, to change
-/// them; requests reach it without waiting for a build, so they work in other services' factories:
+/// them. Requests reach it without waiting for a build, so they work in other services' factories:
 ///
 /// ```
 /// use laravel::Application;
@@ -50,7 +50,7 @@ const ERROR_BODY_LIMIT: usize = 8 * 1024;
 /// use laravel::time::ToSpan;
 ///
 /// let app = Application::configure()
-///     .with_env(Env::default())
+///     .replace_env(Env::default())
 ///     .with_services(|app| {
 ///         app.instance(
 ///             Client::new()
@@ -129,7 +129,7 @@ impl Client {
     }
 
     /// Start a request with any method using this client. The request owns a shared handle,
-    /// so it can outlive this value. Clones of a client share its connection pool; changing
+    /// so it can outlive this value. Clones of a client share its connection pool. Changing
     /// transport settings on one clone gives that clone a new pool.
     pub fn request(&self, method: Method, url: impl Into<String>) -> PendingRequest {
         PendingRequest {
@@ -146,7 +146,7 @@ impl Client {
     /// use laravel::http::client::Client;
     ///
     /// # async fn example() -> laravel::Result<()> {
-    /// let api = Client::new().base_url("https://api.example.com").with_token("secret");
+    /// let api = Client::new().base_url("https://api.example.com").token("secret");
     /// let response = api.get("/users").await?;
     /// # Ok(()) }
     /// ```
@@ -159,7 +159,7 @@ impl Client {
     }
 
     /// Wait this long for each response, including its body, unless a request sets its own
-    /// [`timeout`](PendingRequest::timeout): a span such as `10.seconds()`, or a
+    /// [`timeout`](PendingRequest::timeout). Pass a span such as `10.seconds()`, or a
     /// `std::time::Duration`. Zero means no limit.
     #[must_use]
     pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
@@ -177,7 +177,7 @@ impl Client {
 
     /// Configure the underlying reqwest transport, such as its certificates, proxy or redirect
     /// policy. Callbacks run in order when the transport is built, after the client's connect
-    /// timeout is set. Concurrent first requests may run them concurrently; keep them free of
+    /// timeout is set. Concurrent first requests may run them concurrently, so keep them free of
     /// side effects. Request timeouts, hooks, retries and fakes still apply.
     ///
     /// ```
@@ -219,7 +219,7 @@ impl Client {
     ///
     /// let client = Client::new().before_sending(|request| {
     ///     if request.url().is_ok_and(|url| url.host_str() == Some("api.example.com")) {
-    ///         request.with_token("secret")
+    ///         request.token("secret")
     ///     } else {
     ///         request
     ///     }
@@ -232,9 +232,9 @@ impl Client {
     }
 
     /// See every response, including each retried attempt's and faked ones, such as to
-    /// record metrics. A [streamed](PendingRequest::stream) response from the network is seen
-    /// as it begins, without its body, unless its status fails the request, in which case the
-    /// hook sees its diagnostic body.
+    /// record metrics. The hook sees a [streamed](PendingRequest::stream) response from the
+    /// network as it begins, without its body. If the response's status fails the request, the
+    /// hook sees its diagnostic body instead.
     #[must_use]
     pub fn after_response(mut self, hook: impl Fn(&Response) + Send + Sync + 'static) -> Self {
         self.after_response.push(Arc::new(hook));
@@ -269,18 +269,43 @@ impl Client {
     /// unless their status fails the request.
     async fn open(&self, pending: PendingRequest, sender: &Sender, streaming: bool) -> Result<Opened, Error> {
         let pending = self.before_sending.iter().fold(pending, |pending, hook| hook(pending));
-        let request = self.prepare(&pending, &sender.base_path)?;
+        #[cfg_attr(
+            not(feature = "opentelemetry"),
+            expect(unused_mut, reason = "only propagating traces changes it")
+        )]
+        let mut request = self.prepare(&pending, &sender.base_path)?;
+        let (method, url) = (&request.head.method, &request.head.url);
         let span = tracing::info_span!(
             target: "laravel::http::client",
             "http_client",
-            method = %request.head.method,
-            url = %redact(&request.head.url),
+            method = %method,
+            url = %redact(url),
             status = tracing::field::Empty,
+            otel.name = %method,
+            otel.kind = "client",
+            otel.status_code = tracing::field::Empty,
+            http.request.method = %method,
+            http.response.status_code = tracing::field::Empty,
+            url.full = %redact(url),
+            server.address = url.host_str(),
+            server.port = url.port_or_known_default().map(i64::from),
         );
+        #[cfg(feature = "opentelemetry")]
+        crate::foundation::opentelemetry::propagate(&span, &mut request.head.headers);
 
-        self.attempts(&pending, &request, &sender.fakes, streaming)
-            .instrument(span)
-            .await
+        let outcome = self
+            .attempts(&pending, &request, &sender.fakes, streaming)
+            .instrument(span.clone())
+            .await;
+        let failed = match &outcome {
+            Ok(opened) => opened.status.is_client_error() || opened.status.is_server_error(),
+            Err(_) => true,
+        };
+        if failed {
+            span.record("otel.status_code", "error");
+        }
+
+        outcome
     }
 
     /// The request to send: its final URL and body, with the client's headers.
@@ -411,7 +436,7 @@ impl Client {
         let mut builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        // A buffered response's timeout covers its whole body; a stream's covers each wait instead...
+        // A buffered response's timeout covers its whole body, but a stream's covers each wait instead...
         if !streaming && !timeout.is_zero() {
             builder = builder.timeout(timeout);
         }
@@ -520,8 +545,8 @@ impl Sender {
     }
 }
 
-/// A request ready to send: its method, URL and headers, and its body, whose files are only
-/// read as each attempt sends it.
+/// A request ready to send: its method, URL and headers, and its body. Each attempt reads the
+/// body's files only as it sends them.
 struct Prepared {
     head: Request,
     body: Outgoing,
@@ -538,7 +563,7 @@ struct Opened {
 }
 
 impl Opened {
-    /// The response so far, for hooks, fakes and errors: without a body that's still arriving.
+    /// The response so far, for hooks, fakes and errors, without a body that's still arriving.
     fn so_far(&self) -> Response {
         let body = match &self.body {
             Body::Read(body) => body.clone(),
@@ -589,13 +614,15 @@ fn should_retry(pending: &PendingRequest, outcome: &Result<Opened, Error>, attem
 
 fn log(request: &Request, outcome: Result<StatusCode, &Error>, started: Instant) {
     let elapsed = started.elapsed();
-    let duration_ms = (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0;
+    let duration_ms = crate::foundation::logging::duration_ms(elapsed);
     let (method, url) = (&request.method, redact(&request.url));
 
     match outcome {
         Ok(status) => {
             let status = status.as_u16();
-            tracing::Span::current().record("status", status);
+            let span = tracing::Span::current();
+            span.record("status", status);
+            span.record("http.response.status_code", i64::from(status));
             tracing::debug!(target: "laravel::http::client", status, duration_ms, "{method} {url} {status} {elapsed:.1?}");
         }
         Err(error) => {
@@ -604,7 +631,7 @@ fn log(request: &Request, outcome: Result<StatusCode, &Error>, started: Instant)
     }
 }
 
-/// Registers the default [`Client`]; an application's own registration replaces it.
+/// Registers the default [`Client`]. An application's own registration replaces it.
 pub(crate) struct ClientServiceProvider;
 
 impl ServiceProvider for ClientServiceProvider {

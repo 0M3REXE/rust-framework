@@ -6,10 +6,8 @@ use http::{Method, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::store::{ErasedStore, Identity, SessionStore};
-use super::{
-    Flash, ID_LENGTH, RecordSession, Saved, SavedSession, Session, SessionSeed, random_string, session_cookie,
-};
+use super::store::{ErasedStore, Identity};
+use super::{Flash, ID_LENGTH, RecordSession, Saved, SavedSession, Session, SessionSeed, session_cookie};
 use crate::config::session::Session as SessionConfig;
 use crate::context::Context;
 use crate::cookie::CookiesDecrypted;
@@ -17,30 +15,21 @@ use crate::crypt::Encrypter;
 use crate::error::Result;
 use crate::http::middleware::{Middleware, Next};
 use crate::http::{Request, Response};
+use crate::str::try_random;
 
 /// The size of session data above which the cookie driver warns that its
-/// cookie is close to browsers' 4 KB limit: encrypting the data makes the
+/// cookie is close to browsers' 4 KB limit. Encrypting the data makes the
 /// cookie almost twice as long.
 const COOKIE_SIZE_WARNING: usize = 1800;
 
 /// Starts the session before the request is handled, and saves it after,
 /// with the configured driver.
 ///
-/// To keep sessions in a store of your own, such as a package's Redis
-/// store, replace it in the application's middleware:
-///
-/// ```
-/// # use laravel::session::{MemoryStore as RedisStore, StartSession};
-/// # use laravel::http::MiddlewareConfig;
-/// # fn configure(middleware: &mut MiddlewareConfig) {
-/// middleware.replace(StartSession::with_store(RedisStore::default()));
-/// # }
-/// ```
-#[derive(Default)]
-pub struct StartSession {
-    /// A directly supplied store, overriding the container's selected backend.
-    store: Option<Backend>,
-}
+/// To keep sessions in a store of your own, such as a package's Memcached
+/// store, register it as a driver with [`Drivers::extend`](super::Drivers::extend)
+/// and select it with `SESSION_DRIVER`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StartSession;
 
 /// Where the selected driver keeps sessions.
 pub(super) enum Backend {
@@ -53,42 +42,21 @@ pub(super) enum Backend {
 /// The cookie driver's cookie: the session's ID and data, and when it expires.
 #[derive(Serialize, Deserialize)]
 struct CookiePayload {
-    /// Empty in a cookie without one, which starts a new ID.
+    /// Empty when the cookie has no ID, so the session starts with a new one.
     #[serde(default)]
     id: String,
     data: Map<String, Value>,
     expires: u64,
 }
 
-impl StartSession {
-    /// Keep sessions in this store, whatever the configured driver.
-    pub fn with_store(store: impl SessionStore) -> Self {
-        Self {
-            store: Some(Backend::Store(Box::new(store))),
-        }
-    }
-}
-
-impl std::fmt::Debug for StartSession {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("StartSession").finish_non_exhaustive()
-    }
-}
-
 impl Middleware for StartSession {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         let shared = request.shared_config();
         let config = &shared.session;
-        let resolved;
-        let backend = if let Some(backend) = &self.store {
-            backend
-        } else {
-            resolved = crate::resolve::<Backend>().await?;
-            &resolved
-        };
+        let backend = crate::resolve::<Backend>().await?;
         let encrypter = config.encrypt.then(|| request.encrypter().cloned()).transpose()?;
 
-        if matches!(backend, Backend::Cookie) {
+        if matches!(*backend, Backend::Cookie) {
             ensure_cookie_is_encrypted(&request, &config.cookie)?;
         }
 
@@ -125,7 +93,7 @@ impl Middleware for StartSession {
             }
         }
 
-        // Version reloads haven't rendered a page; keep flash data for the following full-page visit...
+        // Version reloads haven't rendered a page, so keep flash data for the following full-page visit...
         if response.status() == http::StatusCode::CONFLICT && response.headers().contains_key("x-inertia-location") {
             session.reflash();
         }
@@ -269,7 +237,7 @@ fn unexpired(cookie: &str, now: u64) -> Option<CookiePayload> {
 fn id_or_new(id: Option<String>) -> Result<String> {
     match id.filter(|id| is_valid_id(id)) {
         Some(id) => Ok(id),
-        None => Ok(random_string(ID_LENGTH)?),
+        None => Ok(try_random(ID_LENGTH)?),
     }
 }
 

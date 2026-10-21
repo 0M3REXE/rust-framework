@@ -1,15 +1,18 @@
 use std::io::{self, IsTerminal, Write};
 
-use comfy_table::{ContentArrangement, Table, presets::UTF8_FULL_CONDENSED};
+use comfy_table::{
+    Attribute, Cell, ContentArrangement, Table,
+    presets::{NOTHING, UTF8_FULL_CONDENSED},
+};
 
 use super::Verbosity;
 use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Prompt};
 
 /// A command's output and interactive input.
 ///
-/// Plain lines and tables use stdout; informational and diagnostic messages,
-/// success and step messages, prompts and progress use stderr.
-/// Styling is disabled for redirected streams, `NO_COLOR`, and in-process tests.
+/// Plain lines and tables use stdout. Informational and diagnostic messages,
+/// success and step messages, prompts, and progress use stderr. The console
+/// disables styling for redirected streams, under `NO_COLOR`, and in in-process tests.
 #[derive(Debug)]
 pub struct Console {
     output: Output,
@@ -18,9 +21,9 @@ pub struct Console {
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
-    /// The streams a write failed on, which later writes skip...
+    /// The streams that a write failed on. Later writes skip them.
     closed: Closed,
-    /// The first failed write the command hasn't seen, which it ends with...
+    /// The first failed write that the command hasn't seen. The command ends with it.
     failure: Option<io::Error>,
 }
 
@@ -60,8 +63,8 @@ enum Output {
     },
 }
 
-/// Why a write failed when the terminal's output stopped being read, such as
-/// by `head` once it has its lines: the command can end quietly.
+/// Why a write failed when nothing reads the terminal's output anymore, such
+/// as after `head` has its lines. The command can end quietly.
 #[derive(Debug, thiserror::Error)]
 #[error("the console's output was closed")]
 pub(crate) struct OutputClosed;
@@ -213,7 +216,7 @@ impl Console {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
-    /// Whether progress displays may animate: someone is watching stderr, whatever stdin is.
+    /// Whether progress displays may animate. Unlike [`is_interactive`](Self::is_interactive), it ignores stdin.
     pub(super) fn can_animate(&self) -> bool {
         !self.is_captured() && !self.no_interaction && io::stderr().is_terminal()
     }
@@ -233,25 +236,25 @@ impl Console {
         self.verbosity
     }
 
-    /// Whether ordinary output and progress are suppressed (`-q` or `--quiet`).
+    /// Whether ordinary output and progress are suppressed, with `-q` or `--quiet`.
     #[must_use]
     pub fn is_quiet(&self) -> bool {
         self.verbosity == Verbosity::Quiet
     }
 
-    /// Whether verbose details are enabled (`-v`, `-vv` or `-vvv`).
+    /// Whether verbose details are enabled, with `-v`, `-vv`, or `-vvv`.
     #[must_use]
     pub fn is_verbose(&self) -> bool {
         self.verbosity >= Verbosity::Verbose
     }
 
-    /// Whether very verbose details are enabled (`-vv` or `-vvv`).
+    /// Whether very verbose details are enabled, with `-vv` or `-vvv`.
     #[must_use]
     pub fn is_very_verbose(&self) -> bool {
         self.verbosity >= Verbosity::VeryVerbose
     }
 
-    /// Whether debugging details are enabled (`-vvv` or higher).
+    /// Whether debugging details are enabled, with `-vvv` or higher.
     #[must_use]
     pub fn is_debug(&self) -> bool {
         self.verbosity >= Verbosity::Debug
@@ -293,6 +296,60 @@ impl Console {
         self.write_line(Stream::Stdout, message.as_ref(), Verbosity::Normal);
     }
 
+    /// Write inline styled markup to stdout, followed by a newline.
+    ///
+    /// Supports `fg`, `bg`, and `options` attributes, closed with `</>`. Nested tags inherit
+    /// and restore outer formatting. Colors include ANSI names, Tailwind CSS v4.3.3 shades,
+    /// and `#rgb` or `#rrggbb` values. Options are `bold`, `underscore`, `blink`, `reverse`, and `conceal`.
+    /// Use [`escape_markup`](super::escape_markup) for interpolated literal or untrusted text.
+    ///
+    /// Unknown or invalid tags and their matching `</>` remain literal. Unclosed styles end
+    /// with this call. An unmatched `</>` remains literal. `\<` and `\\` escape `<` and `\`.
+    /// `markup` removes raw terminal escapes, and control characters other than newlines and tabs.
+    /// Captured, redirected, `NO_COLOR`, and `TERM=dumb` output omits recognized tags and
+    /// styling. Quiet mode suppresses the line, as it does for [`line`](Self::line).
+    ///
+    /// ```no_run
+    /// # fn example(console: &mut laravel::console::Console) {
+    /// console.markup("<fg=sky-400>Hello, Taylor.</>");
+    /// console.markup("<fg=black;bg=cyan> Notice </> <fg=emerald-400;options=bold>Ready</>");
+    /// # }
+    /// ```
+    pub fn markup(&mut self, message: impl AsRef<str>) {
+        use super::markup::Colors;
+
+        if self.is_quiet() || self.closed.contains(Stream::Stdout) {
+            return;
+        }
+
+        let terminal = console::Term::stdout();
+        let colors = if self.is_captured()
+            || !io::stdout().is_terminal()
+            || !color_allowed()
+            || !terminal.features().colors_supported()
+        {
+            Colors::Plain
+        } else if terminal.features().true_colors_supported() {
+            Colors::Rgb
+        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
+            Colors::Indexed
+        } else {
+            Colors::Ansi
+        };
+
+        self.line(super::markup::render(message.as_ref(), colors));
+    }
+
+    pub(crate) fn help(&mut self, help: &super::clap::builder::StyledStr) {
+        let message = if !self.is_captured() && io::stdout().is_terminal() && color_allowed() {
+            help.ansi().to_string()
+        } else {
+            help.to_string()
+        };
+
+        self.line(message.trim_end());
+    }
+
     /// Write a blank line to stdout.
     ///
     /// ```no_run
@@ -306,13 +363,13 @@ impl Console {
         self.line("");
     }
 
-    /// Display an informational message on stderr, using Cliclack's info marker.
+    /// Display an informational message on stderr with a blue dot.
     /// Captured, redirected and color-disabled output is a plain line.
     pub fn info(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), |message| cliclack::log::info(message));
+        self.message(message.as_ref(), console::style("●").blue());
     }
 
-    /// Display a successful operation on stderr, using Cliclack's success marker.
+    /// Display a successful operation on stderr with a green solid diamond.
     /// Captured, redirected and color-disabled output is a plain line.
     ///
     /// ```no_run
@@ -321,10 +378,10 @@ impl Console {
     /// # }
     /// ```
     pub fn success(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), |message| cliclack::log::success(message));
+        self.message(message.as_ref(), console::style("◆").green());
     }
 
-    /// Display a step in a process on stderr, using Cliclack's step marker.
+    /// Display a step in a process on stderr with a green hollow diamond.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -332,23 +389,36 @@ impl Console {
     /// # }
     /// ```
     pub fn step(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), |message| cliclack::log::step(message));
+        self.message(message.as_ref(), console::style("◇").green());
     }
 
-    /// Display a warning on stderr, using Cliclack's warning marker.
+    /// Display a warning on stderr with a yellow triangle.
     /// Captured, redirected and color-disabled output is a plain line.
     pub fn warn(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), |message| cliclack::log::warning(message));
+        self.message(message.as_ref(), console::style("▲").yellow());
     }
 
-    /// Display an error on stderr, using Cliclack's error marker, including in quiet mode.
+    /// Display an error on stderr with a red square, including in quiet mode.
     /// Captured, redirected and color-disabled output is a plain line.
     pub fn error(&mut self, message: impl AsRef<str>) {
-        self.message_at(
-            message.as_ref(),
-            |message| cliclack::log::error(message),
-            Verbosity::Quiet,
-        );
+        self.message_at(message.as_ref(), console::style("■").red(), Verbosity::Quiet);
+    }
+
+    pub(crate) fn argument_error(&mut self, error: &clap::Error) {
+        let message = error.to_string();
+        let mut paragraphs = message.strip_prefix("error: ").unwrap_or(&message).split("\n\n");
+        let original = paragraphs.next().unwrap_or_default();
+        let normalized = parser_message(error);
+        let headline = normalized.as_deref().unwrap_or(original);
+        let paragraphs = paragraphs.skip_while(|paragraph| {
+            normalized.is_some() && !paragraph.starts_with("Usage:") && !paragraph.starts_with("For more information,")
+        });
+        let message = std::iter::once(headline)
+            .chain(paragraphs)
+            .filter(|paragraph| !paragraph.trim_start().starts_with("tip:"))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.error(message.trim_end());
     }
 
     /// Display a titled note on stderr. Redirected and captured output is plain text.
@@ -372,7 +442,7 @@ impl Console {
     }
 
     /// Fail with the error of the first write that failed, such as once
-    /// nothing reads stdout. The output methods don't return errors: after a
+    /// nothing reads stdout. The output methods don't return errors. After a
     /// write to stdout or stderr fails, they skip later writes to that stream,
     /// and the command ends with the failure when it returns. A command that
     /// writes in a long loop can call this to stop early.
@@ -388,8 +458,8 @@ impl Console {
     ///
     /// # Errors
     ///
-    /// Fails when a write failed. It returns the error once; the command
-    /// then ends with it, unless it handles the error.
+    /// Fails when a write failed. It returns the error once. The command then
+    /// ends with that error, unless the command handles it.
     pub fn ensure_written(&mut self) -> io::Result<()> {
         self.take_failure().map_or(Ok(()), Err)
     }
@@ -399,17 +469,20 @@ impl Console {
         self.failure.take()
     }
 
-    fn message(&mut self, message: &str, styled: fn(&str) -> io::Result<()>) {
-        self.message_at(message, styled, Verbosity::Normal);
+    fn message(&mut self, message: &str, marker: console::StyledObject<&str>) {
+        self.message_at(message, marker, Verbosity::Normal);
     }
 
-    fn message_at(&mut self, message: &str, styled: fn(&str) -> io::Result<()>, minimum: Verbosity) {
+    fn message_at(&mut self, message: &str, marker: console::StyledObject<&str>, minimum: Verbosity) {
         if self.verbosity < minimum || self.closed.contains(Stream::Stderr) {
             return;
         }
 
         let result = if self.styles_stderr() {
-            styled(message)
+            self.try_write_line(
+                Stream::Stderr,
+                &format!("{} {}", marker.force_styling(true), message.replace('\n', "\n  ")),
+            )
         } else {
             self.try_write_line(Stream::Stderr, message)
         };
@@ -513,6 +586,33 @@ impl Console {
         self.line(table.to_string());
     }
 
+    pub(crate) fn listing(&mut self, headers: Vec<&str>, rows: impl IntoIterator<Item = Vec<Cell>>) {
+        let mut table = Table::new();
+        table.load_preset(NOTHING).force_no_tty().set_header(
+            headers
+                .into_iter()
+                .map(|header| Cell::new(header).add_attribute(Attribute::Dim)),
+        );
+
+        if !self.is_captured() && io::stdout().is_terminal() {
+            table
+                .set_content_arrangement(ContentArrangement::Dynamic)
+                .set_width(console::Term::stdout().size().1);
+            if color_allowed() {
+                table.enforce_styling();
+            }
+        }
+
+        for row in rows {
+            table.add_row(row);
+        }
+        for column in table.column_iter_mut() {
+            column.set_padding((0, 2));
+        }
+
+        self.line(table.trim_fmt());
+    }
+
     /// Ask for editable text. Await the prompt, optionally providing a default.
     ///
     /// ```no_run
@@ -537,7 +637,7 @@ impl Console {
         Prompt::text(self, question.into(), true)
     }
 
-    /// Ask for a yes/no answer. An explicit default is required without interaction.
+    /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -571,9 +671,9 @@ impl Console {
         ChoicePrompt::new(self, question.into(), choices)
     }
 
-    /// Choose multiple values. Space toggles an option; Enter submits.
+    /// Choose multiple values. Space toggles an option, and Enter submits.
     /// Empty selections are accepted unless `required(true)` is set.
-    /// Values are returned in menu order, including in tests and with defaults.
+    /// The prompt returns values in menu order, including in tests and with defaults.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -590,6 +690,101 @@ impl Console {
         let choices = choices.into_iter().map(Into::into).collect();
         MultiselectPrompt::new(self, question.into(), choices)
     }
+}
+
+fn parser_message(error: &clap::Error) -> Option<String> {
+    use clap::error::{ContextKind as Context, ContextValue as Value, ErrorKind as Kind};
+
+    let string = |kind| match error.get(kind) {
+        Some(Value::String(value)) => Some(value.as_str()),
+        _ => None,
+    };
+    let number = |kind| match error.get(kind) {
+        Some(Value::Number(value)) => Some(value),
+        _ => None,
+    };
+    let choices = |kind, label: &str| match error.get(kind) {
+        Some(Value::Strings(values)) if !values.is_empty() => format!("\n{label}: {}.", values.join(", ")),
+        _ => String::new(),
+    };
+
+    Some(match error.kind() {
+        Kind::InvalidSubcommand => format!("Unknown command [{}].", string(Context::InvalidSubcommand)?),
+        Kind::UnknownArgument => format!("Unexpected argument [{}].", string(Context::InvalidArg)?),
+        Kind::MissingRequiredArgument => {
+            let Some(Value::Strings(arguments)) = error.get(Context::InvalidArg) else {
+                return None;
+            };
+            format!("Missing required arguments:\n  {}", arguments.join("\n  "))
+        }
+        Kind::MissingSubcommand => format!(
+            "Command [{}] requires a subcommand.{}",
+            string(Context::InvalidSubcommand)?,
+            choices(Context::ValidSubcommand, "Available commands"),
+        ),
+        Kind::NoEquals => format!(
+            "Argument [{}] requires a value using [=].",
+            string(Context::InvalidArg)?
+        ),
+        Kind::InvalidValue | Kind::ValueValidation => {
+            let argument = string(Context::InvalidArg)?;
+            let value = string(Context::InvalidValue)?;
+            let mut message = if value.is_empty() && error.kind() == Kind::InvalidValue {
+                format!("Argument [{argument}] requires a value.")
+            } else {
+                format!("Invalid value [{value}] for [{argument}].")
+            };
+            message.push_str(&choices(Context::ValidValue, "Valid values"));
+            if error.kind() == Kind::ValueValidation
+                && let Some(source) = std::error::Error::source(error)
+            {
+                message.push('\n');
+                message.push_str(&source.to_string());
+            }
+            message
+        }
+        Kind::TooManyValues => format!(
+            "Unexpected value [{}] for [{}]. No more values were expected.",
+            string(Context::InvalidValue)?,
+            string(Context::InvalidArg)?,
+        ),
+        Kind::TooFewValues | Kind::WrongNumberOfValues => {
+            let expected = number(if error.kind() == Kind::TooFewValues {
+                Context::MinValues
+            } else {
+                Context::ExpectedNumValues
+            })?;
+            let minimum = if error.kind() == Kind::TooFewValues {
+                "at least "
+            } else {
+                ""
+            };
+            let unit = if *expected == 1 { "value" } else { "values" };
+            format!(
+                "Argument [{}] requires {minimum}{expected} {unit}; received {}.",
+                string(Context::InvalidArg)?,
+                number(Context::ActualNumValues)?,
+            )
+        }
+        Kind::ArgumentConflict => {
+            let subject = if let Some(argument) = string(Context::InvalidArg) {
+                format!("Argument [{argument}]")
+            } else {
+                format!("Command [{}]", string(Context::InvalidSubcommand)?)
+            };
+            match error.get(Context::PriorArg)? {
+                Value::String(prior) if Some(prior.as_str()) == string(Context::InvalidArg) => {
+                    format!("{subject} cannot be used multiple times.")
+                }
+                Value::String(prior) => format!("{subject} cannot be used with [{prior}]."),
+                Value::Strings(prior) => format!("{subject} cannot be used with:\n  {}", prior.join("\n  ")),
+                Value::None => format!("{subject} cannot be used with the other specified arguments."),
+                _ => return None,
+            }
+        }
+        Kind::InvalidUtf8 => "An argument contains invalid UTF-8.".to_owned(),
+        _ => return None,
+    })
 }
 
 pub(super) fn color_allowed() -> bool {

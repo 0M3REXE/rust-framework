@@ -1,6 +1,6 @@
 //! Typed events, async listeners and service injection.
 //!
-//! Tagged listeners in the `app` crate are discovered automatically. Register
+//! Applications discover tagged listeners in the `app` crate automatically. Register
 //! other listeners with [`ApplicationBuilder::with_events`](crate::foundation::ApplicationBuilder::with_events).
 //! Dispatching awaits listeners in registration order and returns the first failure.
 //! Events marked [`#[event(after_commit)]`](derive@Event), and listeners registered with
@@ -14,7 +14,7 @@
 //! async fn record_order(event: Event<OrderPlaced>) { assert_eq!(event.id, 42); }
 //!
 //! let app = Application::configure()
-//!     .with_env(laravel::config::Env::default())
+//!     .replace_env(laravel::config::Env::default())
 //!     .with_events(|events, _| { events.listen(record_order); })
 //!     .create();
 //! laravel::testing::__run(async {
@@ -38,7 +38,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
 use crate::Result;
-use crate::container::{self, Inject, Services};
+use crate::container::{self, CallbackResult, Inject, Services};
 use crate::context::Context;
 
 /// Mark an async function as an event listener.
@@ -46,9 +46,9 @@ use crate::context::Context;
 /// Applications automatically discover tagged functions in their `app` library
 /// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
-/// The first argument is an [`Event<T>`](Event), followed by up to fifteen
+/// The first argument is an [`Event<T>`](struct@Event), followed by up to fifteen
 /// `Inject<T>` arguments. Return `()` or `laravel::Result<()>`.
-/// Generic, unsafe and non-async functions are not supported.
+/// The attribute rejects generic, unsafe and non-async functions.
 /// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].
 ///
 /// ```
@@ -75,9 +75,9 @@ pub use laravel_omega_macros::listener;
 /// Give an event type `dispatch` and `dispatch_background` methods.
 ///
 /// `OrderPlaced { .. }.dispatch().await?` is [`dispatch`], and
-/// `.dispatch_background()?` is [`dispatch_background`]. Any `Send + Sync + 'static`
-/// type can be dispatched with those functions; the derive adds the methods and
-/// marks the type as an event.
+/// `.dispatch_background()?` is [`dispatch_background`]. Those functions dispatch
+/// any `Send + Sync + 'static` type. The derive adds the methods and marks the
+/// type as an event.
 ///
 /// `#[event(after_commit)]` holds every dispatch until the active database
 /// transaction commits, and discards it if the transaction rolls back. Without an
@@ -107,7 +107,7 @@ pub use laravel_omega_macros::Event;
 
 /// A read-only handle to an event shared by every listener of one dispatch.
 ///
-/// Dereferences to `T`. Cloning copies the handle, without cloning the event.
+/// `Event<T>` dereferences to `T`. Cloning copies the handle, without cloning the event.
 /// Events need only `Send + Sync + 'static`, with no derives or framework trait.
 ///
 /// ```
@@ -141,15 +141,18 @@ type Call = Box<dyn Fn(Payload) -> BoxFuture<'static, Result<()>> + Send + Sync>
 
 struct Registered {
     call: Call,
-    #[cfg_attr(not(feature = "database"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "database"),
+        expect(dead_code, reason = "only transactions defer listeners until after commit")
+    )]
     after_commit: bool,
 }
 
 /// Listeners configured during application setup, then shared read-only.
 ///
-/// Providers register first, then tagged listeners in `app` are discovered,
-/// followed by the application's `with_events` hooks.
-/// Registering a listener twice runs it twice; repeated discovery of a crate is ignored.
+/// Providers register listeners first. The application then discovers tagged
+/// listeners in `app`, and runs its `with_events` hooks last.
+/// Registering a listener twice runs it twice. The dispatcher ignores repeated discovery of a crate.
 #[derive(Default)]
 pub struct Dispatcher {
     listeners: HashMap<TypeId, Vec<Registered>>,
@@ -180,8 +183,8 @@ impl Dispatcher {
     /// Append a listener that waits for the active database transaction to commit.
     ///
     /// Inside a transaction, dispatch holds this listener until the outermost
-    /// transaction commits and discards it on rollback; the event's other listeners
-    /// run immediately. Without a transaction, it runs in place like any listener.
+    /// transaction commits, and discards it on rollback. The event's other listeners
+    /// run immediately. Without a transaction, the listener runs in place like any other.
     ///
     /// ```
     /// use laravel::event::{Dispatcher, Event};
@@ -225,7 +228,8 @@ impl Dispatcher {
     /// Applications discover the `app` crate automatically, after providers register
     /// listeners and before `with_events` hooks. Pass `env!("CARGO_CRATE_NAME")` from
     /// a package provider or an application with a custom library name to opt in.
-    /// Only compiled modules in that crate are included, once per dispatcher.
+    /// Discovery includes only compiled modules in that crate, and each dispatcher
+    /// discovers a crate once.
     ///
     /// ```
     /// laravel::Application::configure().with_events(|events, _| {
@@ -254,11 +258,6 @@ impl Dispatcher {
                 .built()
                 .expect("the application registers its dispatcher as an instance"),
         )
-    }
-
-    /// Whether dispatching `E` would reach a listener or an active fake.
-    fn observes<E: 'static>(&self) -> bool {
-        self.listeners.contains_key(&TypeId::of::<E>()) || self.fakes.records::<E>()
     }
 
     /// Whether any listener for `E` waits for the active database transaction.
@@ -307,11 +306,12 @@ impl fmt::Debug for Dispatcher {
 
 /// Await every listener for this exact event type, in registration order.
 ///
-/// Inside a database transaction, an [`#[event(after_commit)]`](derive@Event) event
-/// is held until commit; listener failures then return [`AfterCommitError`](crate::db::AfterCommitError)
-/// from the transaction. With no listeners, succeeds. The first error stops dispatch and returns to
-/// the caller; earlier side effects are not undone. Cancellation drops the
-/// current listener future and skips remaining listeners. Nothing is spawned.
+/// Inside a database transaction, dispatch holds an [`#[event(after_commit)]`](derive@Event)
+/// event until the transaction commits. Listener failures then return
+/// [`AfterCommitError`](crate::db::AfterCommitError) from the transaction. With no listeners,
+/// dispatch succeeds. The first error stops dispatch and returns to the caller, and dispatch
+/// doesn't undo earlier side effects. Cancellation drops the current listener future and skips
+/// the remaining listeners. Dispatch spawns no tasks.
 ///
 /// # Errors
 ///
@@ -346,40 +346,14 @@ pub fn dispatch<E: Send + Sync + 'static>(event: E) -> impl Future<Output = Resu
     }
 }
 
-/// Whether dispatching `E` here would reach a listener or an active fake.
-///
-/// # Panics
-///
-/// Panics outside the application, as [`dispatch`] does.
-#[track_caller]
-pub(crate) fn observed<E: 'static>() -> bool {
-    Dispatcher::of(Context::expect("laravel::event::dispatch()").services()).observes::<E>()
-}
-
-/// Dispatch an event built only when a listener or fake would receive it, for the framework's
-/// frequent events.
-///
-/// # Panics
-///
-/// Panics outside the application, as [`dispatch`] does.
-pub(crate) async fn dispatch_observed<E: Send + Sync + 'static>(event: impl FnOnce() -> E) -> Result<()> {
-    let dispatcher = Dispatcher::of(Context::expect("laravel::event::dispatch()").services());
-    if !dispatcher.observes::<E>() {
-        return Ok(());
-    }
-
-    dispatcher.run(event()).await
-}
-
 /// Dispatch in a background task without waiting for listener completion.
 ///
 /// Inside a database transaction, an [`#[event(after_commit)]`](derive@Event) event
-/// is scheduled when the transaction commits, and discarded if it rolls back.
-/// Keeps the caller's context and tracing span. Listener errors and panics are
-/// reported through the exception handler. Work is allowed to finish during
-/// server shutdown or after the process's console command, then cancelled at
-/// the deadline. This is in-process work,
-/// without durability, retries or guarantees after a process exits.
+/// starts its background task when the transaction commits. A rollback discards the event.
+/// The task keeps the caller's context and tracing span. The exception handler reports
+/// listener errors and panics. The task may finish during server shutdown or after the
+/// process's console command, and is cancelled at the deadline. The task runs in the
+/// process, with no durability, no retries, and no guarantees after the process exits.
 ///
 /// # Errors
 ///
@@ -475,8 +449,8 @@ fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation
 
 /// An async function or closure accepting an event and injected services.
 ///
-/// Implemented automatically for supported signatures. `Args` lets Rust infer
-/// the argument types; applications register listeners through [`Dispatcher::listen`].
+/// The framework implements this trait for supported signatures. `Args` lets Rust
+/// infer the argument types. Applications register listeners through [`Dispatcher::listen`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't an event listener",
     label = "expected an async function taking `Event<T>` and `Inject<T>` services",
@@ -485,25 +459,6 @@ fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation
 pub trait Listener<E, Args>: Send + Sync + 'static {
     /// Invoke this listener, resolving its service arguments in the current context.
     fn call(&self, event: Event<E>) -> impl Future<Output = Result<()>> + Send;
-}
-
-/// The return types supported by listeners: `()` and `laravel::Result<()>`.
-pub trait ListenerResult: sealed::Result {
-    /// Normalize the listener's result.
-    #[doc(hidden)]
-    fn into_result(self) -> Result<()>;
-}
-
-impl ListenerResult for () {
-    fn into_result(self) -> Result<()> {
-        Ok(())
-    }
-}
-
-impl ListenerResult for Result<()> {
-    fn into_result(self) -> Result<()> {
-        self
-    }
 }
 
 #[doc(hidden)]
@@ -524,9 +479,6 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
 }
 
 mod sealed {
-    pub trait Result {}
-    impl Result for () {}
-    impl Result for crate::Result<()> {}
     pub trait Dependency {}
     impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
 }
@@ -537,7 +489,7 @@ macro_rules! listener {
         where E: Send + Sync + 'static,
               H: Fn(Event<E>, $($arg),*) -> F + Send + Sync + 'static,
               F: Future<Output = R> + Send,
-              R: ListenerResult,
+              R: CallbackResult,
               $($arg: __Dependency,)*
         {
             async fn call(&self, event: Event<E>) -> Result<()> {
@@ -645,7 +597,7 @@ mod tests {
         }
         for _ in 0..2 {
             let app = crate::Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_services(|services| {
                     services.instance(Registrations::default());
                 })
@@ -679,7 +631,7 @@ mod tests {
         }
         for enabled in [false, true] {
             let app = crate::Application::configure()
-                .with_env(crate::config::Env::default())
+                .replace_env(crate::config::Env::default())
                 .with_services(|services| {
                     services.instance(Counter {
                         calls: AtomicUsize::new(0),
@@ -704,7 +656,7 @@ mod tests {
         let finished = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
         let app = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_events({
                 let finished = Arc::clone(&finished);
                 let release = Arc::clone(&release);
@@ -746,7 +698,7 @@ mod tests {
         let dropped = Arc::new(Notify::new());
         let count = Arc::new(AtomicUsize::new(0));
         let app = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .with_events({
                 let entered = Arc::clone(&entered);
                 move |events, _| {
@@ -780,7 +732,7 @@ mod tests {
     #[tokio::test]
     async fn background_fakes_record_only_after_runtime_and_shutdown_admission_succeed() {
         let app = crate::Application::configure()
-            .with_env(crate::config::Env::default())
+            .replace_env(crate::config::Env::default())
             .create();
         app.scope(async {
             let context = Context::current().unwrap();

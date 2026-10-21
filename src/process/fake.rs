@@ -3,18 +3,17 @@ use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use regex::Regex;
-
 use super::Invocation;
 use crate::Result;
 use crate::context::Context;
+use crate::str::resembles;
 
-/// Fake this application's processes: none run, and each is recorded for assertions.
+/// Fake this application's processes. No process runs, and the fake records each one for assertions.
 ///
 /// Every process gets an empty, successful result unless a [`with`](ProcessFake::with)
 /// pattern matches its command. Keep the returned handle alive while
-/// exercising the application; dropping it lets processes run again, or makes
-/// an enclosing fake active. HTTP requests, console commands and application
+/// exercising the application. Dropping it lets processes run again, or makes
+/// an enclosing fake active again. HTTP requests, console commands and application
 /// scopes share the fake. Separate applications never share fake state.
 ///
 /// # Panics
@@ -25,7 +24,7 @@ use crate::context::Context;
 /// use laravel::{Application, process};
 ///
 /// let app = Application::configure()
-///     .with_env(laravel::config::Env::default())
+///     .replace_env(laravel::config::Env::default())
 ///     .create();
 /// laravel::testing::__run(app.scope(async {
 ///     let processes = process::fake().with("git *", "main\n");
@@ -50,7 +49,7 @@ pub fn fake() -> ProcessFake {
     ProcessFake { fakes, recording }
 }
 
-/// A faked process's result, for [`ProcessFake::with`]. Succeeds with no output unless changed.
+/// A faked process's result, for [`ProcessFake::with`]. The result succeeds with no output unless you change it.
 ///
 /// A non-zero exit code makes the run's result [failed](super::ProcessResult::failed),
 /// as a real process's would.
@@ -84,7 +83,7 @@ where
 
 /// An active process fake, with assertions about the processes that ran.
 ///
-/// The handle is not cloneable: its lifetime determines when the fake is active.
+/// The handle is not cloneable, because its lifetime determines when the fake is active.
 #[must_use = "Keep the process fake alive while exercising the application; dropping it lets processes run."]
 pub struct ProcessFake {
     fakes: Arc<Fakes>,
@@ -105,7 +104,7 @@ impl ProcessFake {
     ///
     /// ```
     /// use laravel::process::{self, Invocation};
-    /// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+    /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
     /// # laravel::testing::__run(app.scope(async {
     /// let processes = process::fake()
     ///     .with("git rev-parse *", "a1b2c3\n")
@@ -117,7 +116,6 @@ impl ProcessFake {
     pub fn with(self, pattern: &str, fake: impl Into<FakeHandler>) -> Self {
         let handler = Handler {
             pattern: pattern.to_owned(),
-            matcher: wildcard(pattern),
             fake: fake.into(),
         };
         self.recording.lock().handlers.push(handler);
@@ -158,7 +156,7 @@ impl ProcessFake {
     ///
     /// ```
     /// # use laravel::process;
-    /// # let app = laravel::Application::configure().with_env(laravel::config::Env::default()).create();
+    /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
     /// # laravel::testing::__run(app.scope(async {
     /// # let processes = process::fake();
     /// # process::Process::new(["bash", "import.sh"]).path("scripts").run().await.unwrap();
@@ -203,7 +201,7 @@ impl ProcessFake {
     ///
     /// # Panics
     ///
-    /// Panics when other commands ran, or in another order.
+    /// Panics when other commands ran, or when the commands ran in another order.
     #[track_caller]
     pub fn assert_ran_in_order<I>(&self, expected: I) -> &Self
     where
@@ -304,7 +302,7 @@ impl FakeResult {
         self
     }
 
-    /// Time out, as a process that ran too long: running it fails with
+    /// Time out, like a process that ran too long. Running it fails with
     /// [`ProcessTimedOut`](super::ProcessTimedOut), whose result holds this fake's output.
     ///
     /// ```
@@ -331,7 +329,7 @@ impl FakeResult {
         self
     }
 
-    /// The error a fake that fails to start fails with.
+    /// The error for a fake that fails to start.
     fn start_failure(&self, process: &Invocation) -> Option<crate::Error> {
         match self.failure {
             Some(Failure::FailedToStart(kind)) => Some(super::failed_to_start(process, kind.into())),
@@ -435,7 +433,7 @@ impl Fakes {
             let handler = state
                 .handlers
                 .iter()
-                .find(|handler| handler.matcher.is_match(&process.command))
+                .find(|handler| resembles(&handler.pattern, &process.command))
                 .map(|handler| (handler.pattern.clone(), handler.fake.clone()));
             (handler, state.prevent_stray_processes)
         };
@@ -508,34 +506,9 @@ struct State {
 
 struct Handler {
     pattern: String,
-    matcher: Regex,
     fake: FakeHandler,
-}
-
-/// A pattern where `*` matches anything, including nothing, as a whole-string regex.
-fn wildcard(pattern: &str) -> Regex {
-    let parts: Vec<String> = pattern.split('*').map(regex::escape).collect();
-
-    Regex::new(&format!("(?s)^{}$", parts.join(".*"))).expect("an escaped pattern is a valid regex")
 }
 
 fn commands(ran: &[Invocation]) -> Vec<String> {
     ran.iter().map(|process| process.command.clone()).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wildcards_match_whole_commands() {
-        let pattern = wildcard("git *");
-
-        assert!(pattern.is_match("git status"));
-        assert!(pattern.is_match("git "));
-        assert!(!pattern.is_match("legit status"));
-        assert!(!pattern.is_match("git"));
-        assert!(wildcard("cat 'a (1).txt'").is_match("cat 'a (1).txt'"));
-        assert!(wildcard("*").is_match("anything\nat all"));
-    }
 }

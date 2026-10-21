@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `database`, `queue`, `cors`, `hashing`, `logging`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
+All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `database`, `queue`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
 
 Every setting is a typed field rather than a string key, so the compiler catches a misspelled setting. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
@@ -280,7 +280,7 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | `expire_on_close` | `SESSION_EXPIRE_ON_CLOSE` | `false` |
 | `encrypt` | `SESSION_ENCRYPT` | `false` |
 | `files` | | `storage/framework/sessions` |
-| `connection` | `SESSION_CONNECTION` | the default database connection |
+| `connection` | `SESSION_CONNECTION` | the default database or Redis connection |
 | `table` | `SESSION_TABLE` | `sessions` |
 | `lottery` | | 2 in 100 |
 | `cookie` | `SESSION_COOKIE` | the app's name, as `my_app_session` |
@@ -296,7 +296,7 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | --- | --- | --- |
 | `default` | `CACHE_STORE` | `memory` |
 | `prefix` | `CACHE_PREFIX` | the app's name, as `my_app_cache_` |
-| `stores` | `DB_CACHE_CONNECTION`, `DB_CACHE_TABLE`, `DB_CACHE_LOCK_CONNECTION` and `DB_CACHE_LOCK_TABLE`, for the `database` store | `memory`, `database`, `null`, and `failover` over `database` then `memory` |
+| `stores` | `DB_CACHE_CONNECTION`, `DB_CACHE_TABLE`, `DB_CACHE_LOCK_CONNECTION` and `DB_CACHE_LOCK_TABLE`, for the `database` store. `REDIS_CACHE_CONNECTION` and `REDIS_CACHE_LOCK_CONNECTION`, for the `redis` store | `memory`, `database`, `redis`, `null`, and `failover` over `database` then `memory` |
 
 [Cache](cache.md#configuration) describes the stores.
 
@@ -318,7 +318,7 @@ These tables list the variables Laravel Omega's own sections read, along with th
 
 [Queues](queues.md#configuration) describes the connections and failed jobs.
 
-[Database](database.md#configuration) covers `config.database`, [Logging](logging.md#configuration) covers `config.logging`, and [CORS](routing.md#cors) covers `config.cors`.
+[Database](database.md#configuration) covers `config.database`, [Redis](redis.md#configuration) covers `config.redis`, [Logging](logging.md#configuration) covers `config.logging`, [Tracing](tracing.md#exporting-traces) covers `config.opentelemetry`, and [CORS](routing.md#cors) covers `config.cors`.
 
 `config.inertia` reads this variable:
 
@@ -359,17 +359,14 @@ let view = config.app.resource_path("views/app.html");
 <a name="configuration-in-tests"></a>
 ## Configuration in tests
 
-Tests often need specific configuration. Every test that runs concurrently shares the process's environment, so rather than changing it, give the application an environment of its own with `with_env`:
+Tests often need specific configuration. Every test that runs concurrently shares the process's environment, so rather than changing it, give the application an environment of its own. `for_testing` gives it a fixed one, with a fresh key and sessions and the cache in memory, and `with_env` adds or replaces a variable:
 
 ```rust
-use laravel::config::Env;
-
-let key = laravel::crypt::Encrypter::generate_key(laravel::crypt::Cipher::Aes256Cbc);
-
 let app = Application::configure()
-    .with_env(Env::from_iter([("SESSION_DRIVER", "memory"), ("APP_KEY", key.as_str())]))
+    .for_testing(env!("CARGO_MANIFEST_DIR"))
+    .with_env("SESSION_LIFETIME", "5")
     .with_config(config::configure)
     .create();
 ```
 
-An application given an environment this way ignores the process's environment and your `.env` file, so the test behaves the same on every machine.
+An application configured this way ignores the process's environment and your `.env` file, so the test behaves the same on every machine. To start from an empty environment instead, pass an `Env` to `replace_env`. [Testing](testing.md#configuring-your-tests) lists the variables `for_testing` sets.

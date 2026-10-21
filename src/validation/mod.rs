@@ -59,8 +59,9 @@ mod rule_error;
 pub use rule_error::RuleError;
 
 /// Declare rules on a named input struct. `String` fields enforce string
-/// input; `Option` fields are nullable. Supports serde field names and aliases,
-/// custom rule expressions, and bare `#[validate]` for child types' rules.
+/// input, and `Option` fields are nullable. The derive supports serde field
+/// names and aliases, custom rule expressions, and bare `#[validate]` for
+/// child types' rules.
 /// The bare attribute uses `nested` for objects and `each` for `Vec` entries.
 ///
 /// ```
@@ -155,7 +156,7 @@ impl<'a> Field<'a> {
     }
 
     /// Read another submitted field relative to the object declaring this rule.
-    /// References inside a list item stay within that item; dots address nested fields.
+    /// References inside a list item stay within that item. Dots address nested fields.
     /// Declared fields also resolve their serde aliases, with the primary name winning.
     pub fn get(&self, name: &str) -> Option<&'a Value> {
         if let Some(definition) = self.rules.0.get(name) {
@@ -317,8 +318,8 @@ impl Rules {
         self
     }
 
-    /// Override a built-in message for each list entry. `:index` is zero based;
-    /// `:position` is one based. Both use the first numeric segment of the input path.
+    /// Override a built-in message for each list entry. `:index` is zero based,
+    /// and `:position` is one based. Both use the first numeric segment of the input path.
     ///
     /// ```
     /// # async fn example() {
@@ -365,7 +366,7 @@ impl Rules {
 
     /// Validate a submitted object with its type's rules, building them lazily.
     ///
-    /// Missing objects are left to decoding or a parent `required` rule.
+    /// Decoding or a parent `required` rule handles a missing object.
     /// Nullable objects skip their children when null.
     ///
     /// ```
@@ -390,7 +391,7 @@ impl Rules {
 
     /// Validate every object in a list with the item type's rules.
     ///
-    /// Item rules are built lazily, allowing recursive input types.
+    /// The item rules are built lazily, so input types can be recursive.
     ///
     /// ```
     /// # async fn example() {
@@ -714,8 +715,8 @@ fn blank(value: &str) -> bool {
 /// Request input decoded and validated before the handler runs.
 ///
 /// Take this as the handler's last argument because it reads the body.
-/// Invalid JSON/API input returns `422`; browser forms redirect back with
-/// errors and old input. For custom form rendering, use [`Request::validate`]
+/// Invalid JSON or API input returns `422`. Browser forms redirect back with
+/// errors and old input. For custom form rendering, call [`Request::validate`]
 /// explicitly and catch its errors to return your form fragment with `422`.
 #[derive(Debug)]
 pub struct Valid<T>(pub T);
@@ -733,9 +734,12 @@ where
     }
 }
 
+/// The input fields that hold passwords, which are never flashed or shown.
+pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
+
 pub(crate) fn old_input(input: &Map<String, Value>) -> Map<String, Value> {
     let mut input = input.clone();
-    for name in ["password", "password_confirmation", "current_password"] {
+    for name in PASSWORD_FIELDS {
         input.remove(name);
     }
     input

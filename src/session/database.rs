@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 /// Keeps sessions in a table with `id`, `user_id`, `ip_address`, `user_agent`, `payload` and
 /// `last_activity` columns. Writes leave `user_id` alone.
 ///
-/// The connection is looked up for each operation, so scoped default connections and replaced
+/// The store looks up the connection for each operation, so scoped default connections and replaced
 /// definitions apply. Last activity is a Unix timestamp in seconds.
 struct DatabaseStore {
     database: Arc<DatabaseManager>,
@@ -22,7 +22,7 @@ struct DatabaseStore {
 }
 
 /// Register the store, built from the database manager when a request first uses the session.
-/// The table is checked now, since it's written into SQL rather than bound.
+/// `register` checks the table name now, because the SQL contains the name rather than binding it.
 pub(super) fn register(app: &mut Registrar) -> Result<()> {
     let config = &app.config().session;
     let (connection, table) = (config.connection.clone(), config.table.clone());

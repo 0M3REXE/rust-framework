@@ -5,7 +5,7 @@ use sqlx::Database;
 use crate::config::database::Source;
 use crate::{Error, Result};
 
-/// The supported `SQLx` backends. Driver implementations are enabled by database features.
+/// The supported `SQLx` backends. Database features enable the driver implementations.
 pub trait Backend: Database<Connection: Sync> + Sync + private::Sealed {
     #[doc(hidden)]
     const INSERT_ID_FROM_RESULT: bool = false;
@@ -67,7 +67,6 @@ fn connect_options<DB: Backend>(source: &Source) -> Result<<DB::Connection as sq
     }
 }
 
-#[allow(unused_macros)]
 macro_rules! connection_methods {
     () => {
         fn clone_arguments(arguments: &Self::Arguments) -> Self::Arguments {

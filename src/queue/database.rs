@@ -348,7 +348,7 @@ fn failed_job(row: &AnyRow) -> Result<FailedJob> {
     Ok(FailedJob {
         id: id
             .parse()
-            .map_err(|error| crate::Error::msg(500, format!("The failed job ID `{id}` isn't a job ID: {error}")))?,
+            .map_err(|error| crate::Error::msg(500, format!("The failed job ID [{id}] isn't a job ID: {error}")))?,
         connection: row.try_get(1_usize)?,
         queue: row.try_get(2_usize)?,
         payload: row.try_get(3_usize)?,

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 /// [`embed!`](crate::embed!): `laravel::embed!("resources/views")`.
 ///
 /// In debug mode, while the directory it was embedded from still exists,
-/// files are read from there instead, so edits show without a rebuild.
+/// files are read from that directory instead, so edits show without a rebuild.
 /// Otherwise, as in production, the embedded files are used.
 #[derive(Clone, Copy)]
 pub struct Embedded {
@@ -51,8 +51,8 @@ impl Embedded {
         self.files.iter().copied()
     }
 
-    /// Whether files are read from the directory rather than the binary:
-    /// in debug mode, while the directory exists.
+    /// Whether files are read from the directory rather than the binary,
+    /// which happens in debug mode while the directory exists.
     pub(crate) fn on_disk(&self, debug: bool) -> bool {
         debug && self.directory().is_dir()
     }
@@ -72,7 +72,7 @@ impl Embedded {
         self.get(path).map(Cow::Borrowed)
     }
 
-    /// Where a file is, or was when it was embedded: for messages.
+    /// Where a file is, or was when it was embedded, for messages.
     pub(crate) fn path(&self, path: &str) -> PathBuf {
         self.directory().join(path)
     }
