@@ -114,7 +114,7 @@ queue.failed = FailedJobs::Null;
 
 The `database` driver needs one of the [database driver features](database.md#drivers), and the `sqs` and `cloud` drivers need the `sqs` feature. Without them, dispatching to the connection returns an error that names the feature. Packages can add more drivers, as [Writing a driver](#writing-a-driver) shows.
 
-The `sync` connection is handy for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
+The `sync` connection is useful for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
 
 <a name="the-jobs-table"></a>
 ### The jobs table
@@ -232,7 +232,7 @@ The `sqs` connection reads these variables:
 | `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
 | `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether payloads too large for SQS go into a cache store, and which store | Off, and the default store |
 
-A queue's name selects an SQS queue. With a prefix, the queue `emails` on the connection above is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Create the queues in SQS yourself. Laravel Omega doesn't create them. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, `credentials`, and `overflow` methods:
+A queue's name selects an SQS queue. With a prefix, the queue `emails` on the connection above is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. The connection uses a queue name that's a full URL as it is. Laravel Omega doesn't create queues, so create them in SQS yourself. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, `credentials`, and `overflow` methods:
 
 ```rust
 use laravel::config::queue::SqsQueue;
@@ -246,9 +246,9 @@ queue.add_connection(
 Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a table:
 
 - A reservation is the message's visibility timeout. A worker receives a message for one minute, and resets that minute every 15 seconds while the job runs.
-- A job's attempt number is how many times SQS has delivered its message. SQS keeps this count only approximately, so on rare occasions a job may get one run more or fewer than its `tries`.
-- A release or retry hides the message for its delay, so the job keeps its place. SQS hides a message for at most 12 hours, so a longer release delay or backoff ends after 12 hours.
-- SQS delays a new message for at most 15 minutes. A longer dispatch delay waits in steps of up to 15 minutes. When a worker receives a message before its job is due, it sends the message on and doesn't run the job.
+- A job's attempt number is how many times SQS has delivered its message. SQS keeps this count only approximately, so a job can occasionally run once more or once less than its `tries`.
+- A release or a retry hides the message until its delay passes, so the job keeps its place and its attempt count. SQS hides a message for at most 12 hours, so a longer release delay or backoff ends after 12 hours.
+- SQS can delay a new message for at most 15 minutes. For a longer dispatch delay, the message carries the time the job is due. A worker that receives the message earlier sends a new copy, delayed up to another 15 minutes, and deletes the one it received. The job runs once it's due, and the early copies don't count toward its `tries`.
 - `queue:clear` purges the SQS queue. SQS allows one purge per queue each minute, and the count it prints is SQS's estimate.
 
 Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
@@ -270,7 +270,9 @@ ShipOrder { order_id: 42 }.dispatch().on_queue("orders.fifo").deduplication_id("
 
 `queue:retry` gives a retried job a new deduplication ID, so the queue doesn't drop it.
 
-SQS can't delay a single message on a FIFO queue, so the message carries the time its job is due. A worker that receives it early hides the message until then, 12 hours at a time, which holds up the rest of its group. Those early deliveries don't count as attempts. A released or retried job keeps its place at the front of its group, so the jobs behind it wait for its next run.
+A released or retried job keeps its place at the front of its group, and the jobs behind it wait for its next run. That keeps the group in order.
+
+A FIFO queue can't delay a new message, and a delayed job would hold up every job behind it in its group. Dispatching a job with a `delay` to a FIFO queue therefore fails. Dispatch delayed jobs to a standard queue instead.
 
 On a standard queue, `on_group` sets the message group that SQS uses to share the queue fairly between groups, and `deduplication_id` is ignored. Other drivers ignore both.
 
@@ -285,16 +287,20 @@ use laravel::config::queue::{SqsOverflow, SqsQueue};
 queue.add_connection("exports", SqsQueue::new().queue("exports").overflow(SqsOverflow::new().store("redis")));
 ```
 
-A payload too large for SQS then goes into the [cache](cache.md) store `SQS_OVERFLOW_STORE` names, or the default store, and the message carries its key. The worker reads the payload from the cache and forgets it once the job is done with. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`. The cache keeps each payload for 14 days after dispatch, as long as SQS keeps a message at most, so a job that hasn't finished by then, such as one delayed longer, fails for good because its payload is gone.
+With overflow enabled, a payload too large for SQS goes into a [cache](cache.md) store, and the message carries its key. `SQS_OVERFLOW_STORE` names the store, and the default store is used without it. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`.
+
+The worker reads the payload from the cache, and deletes it from the cache when the job finishes or fails for good. The cache keeps each payload for 14 days after dispatch, the longest SQS keeps a message. A job that hasn't finished by then, such as one delayed longer, fails for good because its payload is gone.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
 On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection without any configuration. Laravel Cloud describes the managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, and `Queue::from_env` reads them into the `cloud` connection. To use it for every job, set `QUEUE_CONNECTION=cloud`. The `cloud` driver needs the `sqs` feature.
 
-Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue configuration can enable overflow, as can `CLOUD_QUEUE_OVERFLOW_ENABLED`, `CLOUD_QUEUE_OVERFLOW_STORE`, and `CLOUD_QUEUE_OVERFLOW_ALWAYS`. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. If the agent can't be reached, the worker exits so Laravel Cloud can restart it.
+Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue configuration can enable overflow. So can `CLOUD_QUEUE_OVERFLOW_ENABLED`, `CLOUD_QUEUE_OVERFLOW_STORE`, and `CLOUD_QUEUE_OVERFLOW_ALWAYS`.
 
-The `cloud` connection reports to Laravel Cloud as jobs run, so its dashboard shows each job queued, started, processed, released, and failed. When a job fails for good, Laravel Cloud keeps it instead of the [failed jobs table](#the-failed-jobs-table), and the dashboard can retry it. The dashboard retries by running `queue:retry` with a Laravel Cloud URL, which needs a database driver feature, as the other failed jobs commands do. The connection writes these reports to the socket in `LARAVEL_CLOUD_LOG_SOCKET`, which Laravel Cloud sets. If Laravel Cloud can't be reached, the reports are dropped and jobs run as usual.
+Laravel Cloud can run its agent beside a worker for a single queue. The worker then takes jobs from the agent and reports each job's outcome back to it, and the agent manages the job's reservation in SQS. A worker for several queues, such as `--queue=high,default`, receives from SQS itself. If the agent can't be reached, the worker exits so Laravel Cloud can restart it.
+
+The `cloud` connection reports each job to Laravel Cloud as it's queued, started, processed, released, and failed, and the dashboard shows these reports. When a job fails for good, Laravel Cloud keeps it instead of the [failed jobs table](#the-failed-jobs-table), and the dashboard can retry it. To retry a job, the dashboard runs `queue:retry` with a Laravel Cloud URL. Like the other failed jobs commands, `queue:retry` needs a database driver feature. The connection writes its reports to the socket that `LARAVEL_CLOUD_LOG_SOCKET` names, which Laravel Cloud sets. If the socket can't be reached, the connection drops the reports, and jobs run as usual.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -347,7 +353,7 @@ impl ProcessPodcast {
 | `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried. Replaces `tries` | No limit |
 | `name = "podcasts.process"` | The name the job is stored under. See [Job names](#job-names) | The type's path |
 
-Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `max_errors`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. `ProcessPodcast::options()` returns them, which is useful in tests.
+Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `max_errors`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. In tests, `ProcessPodcast::options()` returns them.
 
 <a name="job-names"></a>
 ### Job names
@@ -394,7 +400,7 @@ ProcessPodcast { podcast_id }
     .await?;
 ```
 
-`on_queue` overrides the job's `queue` option, which overrides the connection's default queue. `delay` takes a span or duration, or a `Timestamp` or `Zoned` to wait until. The `sync` connection runs jobs straight away, whatever their delay. On SQS, `on_group` and `deduplication_id` set a job's message group and deduplication ID, as [FIFO queues](#fifo-queues) describes.
+`on_queue` overrides the job's `queue` option, which overrides the connection's default queue. `delay` takes a span or duration, or a `Timestamp` or `Zoned` to wait until. The `sync` connection runs jobs straight away, whatever their delay, and an SQS [FIFO queue](#fifo-queues) refuses delayed jobs. On SQS, `on_group` and `deduplication_id` set a job's message group and deduplication ID, as [FIFO queues](#fifo-queues) describes.
 
 <a name="database-transactions"></a>
 ### Database transactions
@@ -573,14 +579,14 @@ TimeoutStopSec=150
 WantedBy=multi-user.target
 ```
 
-When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. Restart the worker on each deploy so it runs your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`: a job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
+When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. Restart the worker on each deploy so it runs your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`. A job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
 
 While the worker runs a job, it renews the job's reservation every 15 seconds. If the worker is killed or its server shuts down, the reservation lapses a minute after its last renewal, and another worker takes the job. The interrupted run counts as one of the job's attempts, so a job that keeps crashing its worker runs out of tries.
 
 <a name="how-jobs-are-retried"></a>
 ## How jobs are retried
 
-Every run of a job is an attempt, whether it's the first, a retry after an error, a run after a release, or a run its worker didn't finish. Before each run, the worker checks the job can run again:
+Every run of a job is an attempt, whether it's the first, a retry after an error, a run after a release, or a run its worker didn't finish. Before each run, the worker checks that the job may run again:
 
 1. If its `retry_for` has passed since it was dispatched, it fails for good without running.
 2. Otherwise, a job without `retry_for` that has already run `tries` times fails for good without running.
@@ -592,9 +598,17 @@ An attempt fails when `handle` returns an error, panics, runs past its `timeout`
 3. If the job sets `max_errors` and this was its last allowed error, it fails for good.
 4. Otherwise, the worker reports the error and puts the job back on its queue, to run again after its `backoff`.
 
-With `tries = 3` and `backoff = [10.seconds(), 1.minutes()]`, a job that keeps failing runs three times. It waits 10 seconds before the second run and a minute before the third, then fails for good. Each wait follows the run with the same number, so after a release, the next retry waits as if the release had been a failure.
+With `tries = 3` and `backoff = [10.seconds(), 1.minutes()]`, a job that keeps failing runs three times. It waits 10 seconds before the second run and a minute before the third, then fails for good. The worker picks each wait by the number of the run that failed. A release uses up a run, so a retry after a release waits as if the release had failed.
 
 A timeout stops the job at its next `.await`, and counts as a failure with a `JobTimedOut` error. A job that blocks the thread without awaiting can't be stopped this way.
+
+When a job fails for good, the worker:
+
+1. Removes it from its queue.
+2. Keeps it in the [failed jobs table](#the-failed-jobs-table), or in [Laravel Cloud](#laravel-cloud) for the `cloud` connection.
+3. Runs its [`failed` hook](#handling-failures).
+4. Dispatches [`JobFailed`](#events).
+5. Reports its error through your [exception reporting](errors.md#reporting-errors).
 
 <a name="limiting-errors"></a>
 ### Limiting errors
@@ -608,15 +622,7 @@ impl SyncContacts {
 }
 ```
 
-A run that stops its worker, such as one killed during a deploy, counts as an error too. The worker counts a job's errors in your default [cache](cache.md) store, so use a store all your workers share, such as `database` or `redis`. The count lasts a day, and starts over when the job finishes or fails for good. If the cache can't be reached, the worker reports it and doesn't count the error, so the job gets more runs rather than fewer.
-
-When a job fails for good, the worker:
-
-1. Removes it from its queue.
-2. Keeps it in the [failed jobs table](#the-failed-jobs-table), or in [Laravel Cloud](#laravel-cloud) for the `cloud` connection.
-3. Runs its [`failed` hook](#handling-failures).
-4. Dispatches [`JobFailed`](#events).
-5. Reports its error through your [exception reporting](errors.md#reporting-errors).
+A run that stops its worker, such as one killed during a deploy, counts as an error too. The worker counts a job's errors in your default [cache](cache.md) store, so use a store all your workers share, such as `database` or `redis`. The cache keeps the count for a day, and the worker deletes it when the job finishes or fails for good. If the cache can't be reached, the worker reports that and doesn't count the error, so the job gets more runs, not fewer.
 
 <a name="failed-jobs"></a>
 ## Failed jobs
@@ -634,11 +640,11 @@ cargo run -- queue:retry 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 cargo run -- queue:retry all
 ```
 
-`queue:failed`, `queue:forget`, and `queue:flush` don't see the jobs Laravel Cloud keeps. Use the Laravel Cloud dashboard for those.
-
 A retried job keeps its ID, so `attempt.id()` reports the same ID on every run.
 
 To delete failed jobs, use `queue:forget` with an ID, or `queue:flush` to delete them all. `queue:flush --hours=48` deletes only the jobs that failed more than 48 hours ago. To delete the jobs waiting on a queue, use `queue:clear`, which takes a connection and a single `--queue`.
+
+`queue:failed`, `queue:forget`, and `queue:flush` don't see the jobs that Laravel Cloud keeps. Manage those in the Laravel Cloud dashboard.
 
 <a name="events"></a>
 ## Events
@@ -826,6 +832,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, job middleware, chains, batches, FIFO SQS queues, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs, job middleware, chains, batches, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

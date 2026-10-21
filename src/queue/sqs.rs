@@ -7,9 +7,8 @@
 //! message at most 15 minutes, so a longer delay is sent in hops of up to 15 minutes.
 //!
 //! A FIFO queue, whose name ends in `.fifo`, runs each message group's jobs one at a time, in
-//! order, and can't delay a single message. A delayed job's message carries the time it becomes
-//! available, and a worker that receives it early hides it until then, holding up its group.
-//! Those early receives aren't attempts.
+//! order. It can't delay a new message, and a delayed job would hold up its whole group, so
+//! dispatching one fails.
 //!
 //! An SQS message holds at most 1 MiB. With overflow enabled, a larger payload goes into a cache
 //! store, and the message carries its key.
@@ -123,9 +122,8 @@ impl Sqs {
         Ok(url)
     }
 
-    /// Send a job's envelope to a queue, available after `delay`. A standard queue delays it in
-    /// hops of at most 15 minutes. A FIFO queue can't delay a message, so its envelope carries
-    /// the time it's available, and it gets `deduplication_id` or a unique one.
+    /// Send a job's envelope to a queue, available after `delay`, in hops of at most 15 minutes.
+    /// A FIFO queue's message gets `deduplication_id` or a unique one, and can't be delayed.
     pub(crate) async fn send(
         &self,
         url: &str,
@@ -135,7 +133,15 @@ impl Sqs {
     ) -> Result<()> {
         let fifo = is_fifo(url);
         let seconds = seconds(delay);
-        envelope.available_at = if seconds > MAX_DELAY || (fifo && seconds > 0) {
+        if fifo && seconds > 0 {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "The SQS FIFO queue [{url}] can't delay jobs, since a delayed job would hold up every job behind it in its group. Dispatch delayed jobs to a standard queue"
+                ),
+            ));
+        }
+        envelope.available_at = if seconds > MAX_DELAY {
             unix_now().saturating_add(seconds)
         } else {
             0
@@ -158,7 +164,7 @@ impl Sqs {
             .queue_url(url)
             .message_body(body)
             // Without a delay, the queue's own delay applies...
-            .set_delay_seconds((!fifo && seconds > 0).then(|| i32::try_from(seconds.min(MAX_DELAY)).unwrap_or(0)))
+            .set_delay_seconds((seconds > 0).then(|| i32::try_from(seconds.min(MAX_DELAY)).unwrap_or(0)))
             .set_message_group_id(group)
             .set_message_deduplication_id(deduplication_id)
             .send()
@@ -200,7 +206,7 @@ impl Sqs {
     }
 
     /// Read a received message: a job that's due, with its payload, or one that isn't due yet.
-    pub(crate) async fn open(&self, url: &str, body: String, receives: Receives) -> Result<Opened> {
+    pub(crate) async fn open(&self, body: String, received: u32) -> Result<Opened> {
         let envelope = Envelope::read(body);
         let now = unix_now();
         if envelope.available_at > now {
@@ -208,12 +214,7 @@ impl Sqs {
             return Ok(Opened::Early { envelope, wait });
         }
 
-        let early = if is_fifo(url) {
-            receives.early(envelope.available_at)
-        } else {
-            0
-        };
-        let mut reserved = Reserved::new(envelope, receives.count.saturating_sub(early).max(1));
+        let mut reserved = Reserved::new(envelope, received.max(1));
         if let Some(key) = &reserved.cached {
             reserved.payload = self.cache()?.get::<String>(key).await?.unwrap_or_else(|| {
                 tracing::warn!(target: "laravel::queue", key, "A queued job's payload is missing from the cache");
@@ -247,7 +248,6 @@ impl Sqs {
                 .visibility_timeout(VISIBILITY)
                 .wait_time_seconds(0)
                 .message_system_attribute_names(MessageSystemAttributeName::ApproximateReceiveCount)
-                .message_system_attribute_names(MessageSystemAttributeName::ApproximateFirstReceiveTimestamp)
                 .send()
                 .await
                 .map_err(|error| failure("receive a job from", &url, &error))?;
@@ -255,17 +255,14 @@ impl Sqs {
                 return Ok(None);
             };
             let receipt = message.receipt_handle.unwrap_or_default();
-            let attribute = |name| message.attributes.as_ref().and_then(|attributes| attributes.get(&name));
-            let receives = Receives {
-                count: attribute(MessageSystemAttributeName::ApproximateReceiveCount)
-                    .and_then(|count| count.parse().ok())
-                    .unwrap_or(1),
-                first_at: attribute(MessageSystemAttributeName::ApproximateFirstReceiveTimestamp)
-                    .and_then(|time| time.parse::<i64>().ok())
-                    .map(|milliseconds| milliseconds / 1000),
-            };
+            let received = message
+                .attributes
+                .as_ref()
+                .and_then(|attributes| attributes.get(&MessageSystemAttributeName::ApproximateReceiveCount))
+                .and_then(|count| count.parse().ok())
+                .unwrap_or(1);
 
-            match self.open(&url, message.body.unwrap_or_default(), receives).await? {
+            match self.open(message.body.unwrap_or_default(), received).await? {
                 Opened::Due(reserved) => {
                     return Ok(Some(SqsJob {
                         sqs: Arc::clone(self),
@@ -275,9 +272,6 @@ impl Sqs {
                         reserved,
                     }));
                 }
-                Opened::Early { wait, .. } if is_fifo(&url) => {
-                    self.hide(&url, &receipt, hidden_for(wait)).await?;
-                }
                 Opened::Early { envelope, wait } => {
                     self.send(&url, envelope, wait, None).await?;
                     self.delete(&url, &receipt).await?;
@@ -286,9 +280,8 @@ impl Sqs {
         }
     }
 
-    /// Hide a reserved message for `seconds` from now: renewing its reservation, releasing it,
-    /// or putting off a FIFO queue's message that isn't due. Returns whether the receipt is still
-    /// valid.
+    /// Hide a reserved message for `seconds` from now, to renew its reservation or release it.
+    /// Returns whether the receipt is still valid.
     async fn hide(&self, url: &str, receipt: &str, seconds: i32) -> Result<bool> {
         match self
             .client
@@ -429,38 +422,6 @@ fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// How many times SQS handed out a message, and when it first did, as a Unix timestamp.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Receives {
-    pub(crate) count: u32,
-    pub(crate) first_at: Option<i64>,
-}
-
-impl Receives {
-    /// How many of the receives were before a FIFO queue's job was due, each hiding the message
-    /// for up to 12 hours. Without the first receive's time, every earlier receive counts as one,
-    /// so no attempt is counted that didn't run.
-    pub(crate) fn early(self, available_at: i64) -> u32 {
-        let earlier = self.count.saturating_sub(1);
-        if available_at == 0 {
-            return 0;
-        }
-
-        let early = match self.first_at {
-            Some(first_at) if first_at < available_at => u32::try_from(
-                (available_at - first_at)
-                    .unsigned_abs()
-                    .div_ceil(MAX_VISIBILITY.unsigned_abs()),
-            )
-            .unwrap_or(u32::MAX),
-            Some(_) => 0,
-            None => earlier,
-        };
-
-        early.min(earlier)
-    }
-}
-
 /// What a received message holds: a job that's due, or one to put off until it is.
 pub(crate) enum Opened {
     Due(Reserved),
@@ -547,11 +508,6 @@ pub(crate) fn is_fifo(url: &str) -> bool {
     url.ends_with(".fifo")
 }
 
-/// How long to hide a message that's due after `wait`, in whole seconds SQS accepts.
-pub(crate) fn hidden_for(wait: Duration) -> i32 {
-    i32::try_from(seconds(wait).clamp(1, MAX_VISIBILITY)).unwrap_or(1)
-}
-
 /// How long to hide a released message, in whole seconds: its delay, up to SQS's 12 hours.
 pub(crate) fn released_for(delay: Duration) -> i32 {
     let seconds = seconds(delay);
@@ -630,24 +586,6 @@ mod tests {
         assert_eq!(released_for(Duration::ZERO), 0);
         assert_eq!(released_for(Duration::from_millis(1500)), 2);
         assert_eq!(released_for(Duration::from_secs(13 * 60 * 60)), 12 * 60 * 60);
-    }
-
-    #[test]
-    fn receives_before_a_fifo_job_was_due_arent_attempts() {
-        let available_at = 1_000_000;
-        let receives = |count, first_at| Receives { count, first_at };
-
-        // Received once early and hidden until due, then received again...
-        assert_eq!(receives(2, Some(available_at - 600)).early(available_at), 1);
-        // ...and once more after its worker stopped.
-        assert_eq!(receives(3, Some(available_at - 600)).early(available_at), 1);
-        // Hidden twice, 12 hours at a time, for a delay of a day...
-        assert_eq!(receives(3, Some(available_at - 24 * 60 * 60)).early(available_at), 2);
-        // ...and never received before it was due.
-        assert_eq!(receives(2, Some(available_at)).early(available_at), 0);
-        assert_eq!(receives(2, Some(available_at - 600)).early(0), 0);
-        // Without the first receive's time, no earlier receive counts as an attempt.
-        assert_eq!(receives(3, None).early(available_at), 2);
     }
 
     #[test]

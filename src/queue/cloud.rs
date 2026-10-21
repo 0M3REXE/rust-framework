@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
-use super::sqs::{Opened, Receives, Reserved, Sqs, SqsDriver, SqsJob, hidden_for, is_fifo, released_for};
+use super::sqs::{Opened, Reserved, Sqs, SqsDriver, SqsJob, released_for};
 use super::{Driver, Failed, ReservedJob};
 use crate::config::queue::CloudQueue;
 use crate::{Error, Result};
@@ -99,16 +99,15 @@ impl Driver for CloudDriver {
 }
 
 impl CloudDriver {
-    /// The next due job from the agent, putting off the ones that aren't due: a FIFO queue's
-    /// message is released for the agent to hide until it's due, and a standard queue's is sent
-    /// on, as the `sqs` driver does.
+    /// The next due job from the agent, sending on the ones that aren't due, as the `sqs` driver
+    /// does.
     async fn next(&self, agent: &Arc<Agent>, queue: &str) -> Result<Option<AgentJob>> {
         let sqs = &self.sqs.0;
         loop {
             let Some(message) = agent.next(sqs, queue).await? else {
                 return Ok(None);
             };
-            match sqs.open(&message.url, message.body, message.receives).await? {
+            match sqs.open(message.body, message.received).await? {
                 Opened::Due(reserved) => {
                     return Ok(Some(AgentJob {
                         agent: Arc::clone(agent),
@@ -118,12 +117,6 @@ impl CloudDriver {
                         queue: queue.to_owned(),
                         reserved,
                     }));
-                }
-                Opened::Early { wait, .. } if is_fifo(&message.url) => {
-                    let delay = hidden_for(wait);
-                    agent
-                        .report(&message.id, message.receipt.as_deref(), "released", Some(delay))
-                        .await?;
                 }
                 Opened::Early { envelope, wait } => {
                     sqs.send(&message.url, envelope, wait, None).await?;
@@ -283,7 +276,7 @@ struct AgentMessage {
     receipt: Option<String>,
     url: String,
     body: String,
-    receives: Receives,
+    received: u32,
 }
 
 /// The agent can't be reached, or can't serve jobs, so the worker stops for Laravel Cloud to
@@ -380,9 +373,9 @@ impl Agent {
         let Some(message_id) = message["messageId"].as_str().filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
-        let attribute = |name: &str| match &message["attributes"][name] {
-            Value::Number(value) => value.as_i64(),
-            Value::String(value) => value.parse().ok(),
+        let received = match &message["attributes"]["ApproximateReceiveCount"] {
+            Value::Number(count) => count.as_u64(),
+            Value::String(count) => count.parse().ok(),
             _ => None,
         };
         let url = match message["queueUrl"].as_str() {
@@ -395,12 +388,7 @@ impl Agent {
             receipt: message["receiptHandle"].as_str().map(str::to_owned),
             url,
             body: message["body"].as_str().unwrap_or_default().to_owned(),
-            receives: Receives {
-                count: attribute("ApproximateReceiveCount")
-                    .and_then(|count| u32::try_from(count).ok())
-                    .unwrap_or(1),
-                first_at: attribute("ApproximateFirstReceiveTimestamp").map(|milliseconds| milliseconds / 1000),
-            },
+            received: received.and_then(|count| u32::try_from(count).ok()).unwrap_or(1),
         }))
     }
 

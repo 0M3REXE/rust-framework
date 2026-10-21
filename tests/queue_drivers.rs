@@ -546,7 +546,7 @@ mod sqs {
 
     #[tokio::test]
     #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
-    async fn fifo_queues_keep_groups_in_order_drop_duplicates_and_delay_jobs() {
+    async fn fifo_queues_keep_groups_in_order_drop_duplicates_and_refuse_delays() {
         let client = client().await;
         let (name, url) = create_fifo_queue(&client, "ordered").await;
         let directory = crate::support::TempDir::new("queue-sqs-fifo");
@@ -564,12 +564,23 @@ mod sqs {
                 .dispatch()
                 .deduplication_id("order-13")
                 .await?;
-            Flaky { id: 14, failures: 0 }.dispatch().delay(2.seconds()).await?;
             Flaky { id: 15, failures: 1 }.dispatch().on_group("user-2").await?;
             Flaky { id: 16, failures: 0 }.dispatch().on_group("user-2").await
         })
         .await
         .unwrap();
+
+        // A delayed job would hold up its group, so it isn't sent...
+        let error = app
+            .scope(
+                Flaky { id: 14, failures: 0 }
+                    .dispatch()
+                    .delay(2.seconds())
+                    .into_future(),
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("can't delay jobs"), "{error}");
 
         let result = work(&app, "").await;
         result.assert_successful();
@@ -596,19 +607,17 @@ mod sqs {
             1,
             "a job with the same deduplication ID is dropped"
         );
-        assert!(!ran.iter().any(|run| run.starts_with("flaky 14")), "{ran:?}");
         assert!(ran.contains(&"flaky 15 ran as attempt 1".to_owned()), "{ran:?}");
         assert!(
             !ran.iter().any(|run| run.starts_with("flaky 16")),
             "the job behind a retried one waits for it: {ran:?}"
         );
 
-        // A delayed job and a backoff wait their time, and the receives before they were due
-        // aren't attempts...
-        tokio::time::sleep(Duration::from_millis(2500)).await;
+        // ...and a retried job waits out its backoff at the front of its group.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
         work(&app, "").await.assert_successful();
         let ran = records(&app).await;
-        assert!(ran.contains(&"flaky 14 ran as attempt 1".to_owned()), "{ran:?}");
+        assert!(!ran.iter().any(|run| run.starts_with("flaky 14")), "{ran:?}");
         let user_2: Vec<_> = ran
             .iter()
             .filter(|run| run.starts_with("flaky 15 ") || run.starts_with("flaky 16 "))
