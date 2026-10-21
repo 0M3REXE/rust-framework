@@ -21,7 +21,7 @@
 //!
 //! The application's own sections, such as the credentials of
 //! third-party services, are types too. [Set](Config::set) them in the same
-//! function, and read them with [`Config::section`] or as a [`Section`]
+//! function, and read them with [`Config::section`] or as a [`struct@Section`]
 //! handler argument.
 
 pub mod app;
@@ -224,7 +224,7 @@ impl Config {
         self
     }
 
-    /// Set this crate's [derived](Section) sections from the environment.
+    /// Set this crate's [derived](derive@Section) sections from the environment.
     ///
     /// Laravel Omega discovers the application's `app` crate automatically, after every
     /// provider's `config`. A package opts in from its provider's

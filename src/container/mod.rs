@@ -435,7 +435,7 @@ impl Registrar {
 
     /// Register this crate's [`#[singleton]`](singleton) functions and [`#[derive(Service)]`](Service)
     /// types, its [`#[listener]`](crate::event::listener) functions, and its
-    /// [command functions](crate::console::macro@command).
+    /// [command functions](macro@crate::console::command).
     ///
     /// Applications discover the `app` crate automatically. They register its services after
     /// providers register theirs and before `with_services` callbacks, and its listeners as
@@ -574,7 +574,7 @@ impl<T: Send + Sync + 'static> __Service<'_, T> {
 /// Register an async function as the factory of the service it returns.
 ///
 /// The function's arguments are resolved as the service is built: [`Inject<T>`] and `Arc<T>`
-/// for other services, [`Section<T>`](crate::config::Section) for a config section, and a
+/// for other services, [`Section<T>`](struct@crate::config::Section) for a config section, and a
 /// [`Resolver`] for anything decided during the build. The function returns `laravel::Result<T>`,
 /// where `T` is the service. It runs the first time `T` is resolved, as a factory given to
 /// [`Registrar::singleton`] does.
@@ -612,7 +612,7 @@ pub use laravel_omega_macros::singleton;
 /// Register a struct as a service, built from its resolved fields.
 ///
 /// Each field is resolved the way a [`#[singleton]`](singleton) function's arguments are: `Arc<T>`
-/// and [`Inject<T>`] for other services, [`Section<T>`](crate::config::Section) for a config
+/// and [`Inject<T>`] for other services, [`Section<T>`](struct@crate::config::Section) for a config
 /// section, or a [`Resolver`]. Mark a field `#[service(default)]` to start it from its type's
 /// [`Default`] instead. Mark the struct `#[service(as = dyn Trait)]` to also register it under a
 /// trait contract. The struct is discovered like `#[singleton]` functions.
@@ -1277,7 +1277,7 @@ impl fmt::Debug for Container {
 
 /// A service from the container, from anywhere the application runs.
 /// Handlers usually take an [`Inject`] argument instead. Middleware and helpers,
-/// such as the closures given to [`once`](crate::once), have no such argument.
+/// such as the closures given to [`once`](crate::once()), have no such argument.
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Plan;
@@ -1298,7 +1298,7 @@ impl fmt::Debug for Container {
 ///
 /// # Panics
 ///
-/// Panics outside of the application. See [`Context`](crate::context::Context).
+/// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Result<Inject<T>>> + Send {
     let context = Context::expect("laravel::resolve()");

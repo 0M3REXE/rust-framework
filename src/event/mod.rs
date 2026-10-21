@@ -46,7 +46,7 @@ use crate::context::Context;
 /// Applications automatically discover tagged functions in their `app` library
 /// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
-/// The first argument is an [`Event<T>`](Event), followed by up to fifteen
+/// The first argument is an [`Event<T>`](struct@Event), followed by up to fifteen
 /// `Inject<T>` arguments. Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
 /// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].

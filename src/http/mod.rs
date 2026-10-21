@@ -43,7 +43,7 @@ pub use crate::view::Html;
 /// `laravel::Result<Response>` when it can fail, as [`Middleware::handle`] does.
 ///
 /// Arguments before `request` come from the request, the same way a handler's arguments do:
-/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](crate::config::Section)
+/// [`Inject<T>`](crate::container::Inject) services, [`Section<T>`](struct@crate::config::Section)
 /// config sections, route [`Params<T>`](crate::routing::Params), or your own extractors. If one
 /// can't be extracted, the function doesn't run, and the response is the rejection.
 ///

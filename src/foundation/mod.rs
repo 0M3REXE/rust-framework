@@ -127,7 +127,7 @@ impl Application {
 
     /// Run work inside the application, the way it runs a request.
     /// Helpers such as [`resolve`](crate::resolve), [`url::route`](crate::url::route)
-    /// and [`once`](crate::once) work inside the future, and `once` keeps its
+    /// and [`once`](crate::once()) work inside the future, and `once` keeps its
     /// results until the future ends. There's no request, so URLs start with
     /// `APP_URL`, and request helpers such as [`laravel::cookie`](crate::cookie)
     /// can't be used.
@@ -174,7 +174,7 @@ impl Application {
     /// Boots the application first, if it hasn't yet. Singletons are built once,
     /// and transient bindings are built on every resolution. Resolving needs no
     /// scope. If a service's methods use helpers such as [`url::route`](crate::url::route),
-    /// [`once`](crate::once) or cache stores, call those methods inside
+    /// [`once`](crate::once()) or cache stores, call those methods inside
     /// [`scope`](Self::scope). Tests with an `Application` argument already
     /// run in a scope.
     ///

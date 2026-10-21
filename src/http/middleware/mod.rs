@@ -57,7 +57,7 @@ use crate::session::StartSession;
 /// Middleware are attached by value, so parameters are fields and the
 /// compiler checks them: `.middleware(Throttle::per_minute(60))`. Middleware
 /// without parameters is usually simpler as an async function marked with
-/// [`#[middleware]`](crate::http::middleware). Any tower layer can be used as
+/// [`#[middleware]`](macro@crate::http::middleware). Any tower layer can be used as
 /// middleware too, with [`layer`].
 pub trait Middleware: Send + Sync + 'static {
     /// Handle the request, usually by passing it to `next`. The exception

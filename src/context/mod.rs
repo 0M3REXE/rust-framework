@@ -7,7 +7,7 @@
 //! - [`resolve`](crate::resolve), [`url::route`](crate::url::route), [`url::to`](crate::url::to)
 //!   and [`crypt`](crate::crypt)'s helpers need only the application, so they
 //!   work in any context.
-//! - [`once`](crate::once) memoizes within one context, so its results last
+//! - [`once`](crate::once()) memoizes within one context, so its results last
 //!   as long as the request or the scope.
 //! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::Redirect::back)'s
 //!   referer belong to a request.
