@@ -126,17 +126,17 @@ async fn records(app: &Application) -> Vec<String> {
     app.resolve::<Records>().await.all()
 }
 
-/// The queue's jobs, as Redis keeps them.
+/// The queue's jobs, as Redis keeps them, each named by the job its payload holds, such as `flaky 1`.
 #[derive(Debug, PartialEq, Eq)]
 struct State {
-    /// Each available job's number, in order.
-    available: Vec<i64>,
-    /// Each delayed job's number and when it's due.
-    delayed: Vec<(i64, i64)>,
-    /// Each reserved job's number and when its reservation lapses.
-    reserved: Vec<(i64, i64)>,
+    /// Each available job, in order.
+    available: Vec<String>,
+    /// Each delayed job and when it's due.
+    delayed: Vec<(String, i64)>,
+    /// Each reserved job and when its reservation lapses.
+    reserved: Vec<(String, i64)>,
     /// Each job's attempts.
-    attempts: BTreeMap<i64, u32>,
+    attempts: BTreeMap<String, u32>,
     /// How many payloads are kept.
     payloads: usize,
     /// How many tokens are waiting for blocked workers.
@@ -146,14 +146,27 @@ struct State {
 async fn state(app: &Application, queue: &str) -> State {
     let mut redis = app.resolve::<RedisManager>().await.connection().unwrap();
     let key = |suffix: &str| format!("queues:{{{queue}}}{suffix}");
-    let available = client::cmd("LRANGE")
+    let stored: BTreeMap<String, String> = client::cmd("HGETALL")
+        .arg(key(":payloads"))
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+    let names: BTreeMap<String, String> = stored
+        .iter()
+        .map(|(id, payload)| {
+            assert!(id.len() == 36 && id.as_bytes()[14] == b'7', "{id} is a UUID v7");
+            (id.clone(), name(payload))
+        })
+        .collect();
+    let name_of = |id: String| names.get(&id).cloned().unwrap_or_else(|| format!("missing {id}"));
+    let available: Vec<String> = client::cmd("LRANGE")
         .arg(key(""))
         .arg(0)
         .arg(-1)
         .query_async(&mut redis)
         .await
         .unwrap();
-    let mut scored = async |suffix: &str| -> Vec<(i64, i64)> {
+    let mut scored = async |suffix: &str| -> Vec<(String, i64)> {
         client::cmd("ZRANGE")
             .arg(key(suffix))
             .arg(0)
@@ -165,13 +178,8 @@ async fn state(app: &Application, queue: &str) -> State {
     };
     let delayed = scored(":delayed").await;
     let reserved = scored(":reserved").await;
-    let attempts = client::cmd("HGETALL")
+    let attempts: BTreeMap<String, u32> = client::cmd("HGETALL")
         .arg(key(":attempts"))
-        .query_async(&mut redis)
-        .await
-        .unwrap();
-    let payloads = client::cmd("HLEN")
-        .arg(key(":payloads"))
         .query_async(&mut redis)
         .await
         .unwrap();
@@ -181,14 +189,39 @@ async fn state(app: &Application, queue: &str) -> State {
         .await
         .unwrap();
 
+    let scored_by_name = |jobs: Vec<(String, i64)>| jobs.into_iter().map(|(id, at)| (name_of(id), at)).collect();
     State {
-        available,
-        delayed,
-        reserved,
-        attempts,
-        payloads,
+        available: available.into_iter().map(name_of).collect(),
+        delayed: scored_by_name(delayed),
+        reserved: scored_by_name(reserved),
+        attempts: attempts.into_iter().map(|(id, count)| (name_of(id), count)).collect(),
+        payloads: stored.len(),
         notify,
     }
+}
+
+/// The job a payload holds, such as `flaky 1` or a note's text.
+fn name(payload: &str) -> String {
+    let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
+    match payload["job"].as_str().unwrap() {
+        "redis.flaky" => format!("flaky {}", payload["data"]["id"]),
+        "redis.note" => payload["data"].as_str().unwrap().to_owned(),
+        "redis.release_once" => "release".to_owned(),
+        "redis.hold" => "hold".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+fn named<const N: usize>(names: [&str; N]) -> Vec<String> {
+    names.map(str::to_owned).to_vec()
+}
+
+fn scored<const N: usize>(jobs: [(&str, i64); N]) -> Vec<(String, i64)> {
+    jobs.map(|(name, at)| (name.to_owned(), at)).to_vec()
+}
+
+fn attempts<const N: usize>(jobs: [(&str, u32); N]) -> BTreeMap<String, u32> {
+    jobs.into_iter().map(|(name, count)| (name.to_owned(), count)).collect()
 }
 
 fn empty() -> State {
@@ -228,7 +261,7 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
     assert_eq!(
         state(&app, &queue).await,
         State {
-            available: vec![1, 2],
+            available: named(["flaky 1", "flaky 2"]),
             payloads: 2,
             notify: 2,
             ..empty()
@@ -241,8 +274,8 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
     assert_eq!(
         state(&app, &queue).await,
         State {
-            delayed: vec![(1, NOW_MS + 10_000), (2, NOW_MS + 10_000)],
-            attempts: BTreeMap::from([(1, 1), (2, 1)]),
+            delayed: scored([("flaky 1", NOW_MS + 10_000), ("flaky 2", NOW_MS + 10_000)]),
+            attempts: attempts([("flaky 1", 1), ("flaky 2", 1)]),
             payloads: 2,
             ..empty()
         },
@@ -253,7 +286,7 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
     work(&app, "").await.assert_successful();
     assert_eq!(
         state(&app, &queue).await.delayed,
-        [(1, NOW_MS + 70_000), (2, NOW_MS + 70_000)],
+        scored([("flaky 1", NOW_MS + 70_000), ("flaky 2", NOW_MS + 70_000)]),
         "the second failure waits out the second backoff"
     );
 
@@ -291,8 +324,8 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     assert_eq!(
         state(&app, &queue).await,
         State {
-            delayed: vec![(1, NOW_MS + 30_000), (3, NOW_MS + 300_000)],
-            attempts: BTreeMap::from([(1, 1)]),
+            delayed: scored([("release", NOW_MS + 30_000), ("delayed", NOW_MS + 300_000)]),
+            attempts: attempts([("release", 1)]),
             payloads: 2,
             ..empty()
         },
@@ -305,8 +338,8 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     assert_eq!(work(&app, "--max-jobs=1").await.output().matches(" DONE").count(), 1);
     assert_eq!(
         state(&app, &queue).await.available,
-        [1],
-        "the due job joined behind job 4"
+        ["release"],
+        "the due job joined behind the second note"
     );
     work(&app, "").await.assert_successful();
     assert_eq!(
@@ -320,7 +353,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     assert_eq!(records(&app).await[4..], ["delayed as attempt 1"]);
     assert_eq!(state(&app, &queue).await, empty());
 
-    // Clearing deletes every job, and later jobs don't reuse a cleared job's number...
+    // Clearing deletes every job...
     dispatch(&app, Note("cleared".into())).await;
     app.scope(async { Note("cleared later".into()).dispatch().delay(1.minutes()).await })
         .await
@@ -331,7 +364,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
         .assert_error_output_contains("Cleared 2 jobs");
     assert_eq!(state(&app, &queue).await, empty());
     dispatch(&app, Note("after clearing".into())).await;
-    assert_eq!(state(&app, &queue).await.available, [7]);
+    assert_eq!(state(&app, &queue).await.available, ["after clearing"]);
 }
 
 #[tokio::test]
@@ -350,9 +383,12 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
     let others = async {
         // The running job's reservation is renewed...
         let reserved = wait_for(&app, &queue, |state| !state.reserved.is_empty()).await;
-        assert_eq!(reserved.reserved, [(1, NOW_MS + 60_000)]);
+        assert_eq!(reserved.reserved, scored([("hold", NOW_MS + 60_000)]));
         app.travel(45.seconds());
-        wait_for(&app, &queue, |state| state.reserved == [(1, NOW_MS + 105_000)]).await;
+        wait_for(&app, &queue, |state| {
+            state.reserved == scored([("hold", NOW_MS + 105_000)])
+        })
+        .await;
         app.travel(30.seconds());
         work(&app, "").await.assert_successful();
         assert_eq!(
@@ -365,8 +401,8 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
         app.travel(1.minutes());
         let second = work(&app, "");
         let settle = async {
-            let taken = wait_for(&app, &queue, |state| state.attempts.get(&1) == Some(&2)).await;
-            assert_eq!(taken.reserved, [(1, NOW_MS + 195_000)]);
+            let taken = wait_for(&app, &queue, |state| state.attempts.get("hold") == Some(&2)).await;
+            assert_eq!(taken.reserved, scored([("hold", NOW_MS + 195_000)]));
 
             // ...so the first worker, finishing late, leaves the job to the second...
             gate.0.send_replace(1);
@@ -374,8 +410,8 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
             assert_eq!(
                 state(&app, &queue).await,
                 State {
-                    reserved: vec![(1, NOW_MS + 195_000)],
-                    attempts: BTreeMap::from([(1, 2)]),
+                    reserved: scored([("hold", NOW_MS + 195_000)]),
+                    attempts: attempts([("hold", 2)]),
                     payloads: 1,
                     ..empty()
                 }
@@ -434,7 +470,7 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
     assert_eq!(
         state(&app, &queue).await,
         State {
-            available: vec![1],
+            available: named(["kept"]),
             payloads: 1,
             notify: 1,
             ..empty()
