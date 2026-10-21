@@ -55,7 +55,7 @@ enum Target {
 
 impl Connection {
     pub(super) fn new(name: &str, config: &ConnectionConfig) -> Result<Self> {
-        install_crypto_provider();
+        crate::tls::install_crypto_provider();
 
         let invalid = |error| Error::msg(500, format!("Redis connection `{name}` is invalid: {error}"));
         let target = match &config.source {
@@ -546,14 +546,6 @@ impl Cluster {
         };
 
         connecting.await
-    }
-}
-
-fn install_crypto_provider() {
-    // Dependencies enable both of rustls's crypto providers, so TLS connections panic unless one is installed...
-    if rustls::crypto::CryptoProvider::get_default().is_none() {
-        // Another thread may install a provider first, and that provider works too...
-        let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
 

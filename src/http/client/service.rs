@@ -486,6 +486,7 @@ impl Client {
         }
 
         // Configure outside the initialization lock, then share the first transport published...
+        crate::tls::install_crypto_provider();
         let mut builder = reqwest::Client::builder();
         if !self.connect_timeout.is_zero() {
             builder = builder.connect_timeout(self.connect_timeout);

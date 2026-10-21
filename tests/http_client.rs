@@ -347,6 +347,18 @@ async fn timeouts_and_refused_connections_are_connection_errors() {
 }
 
 #[tokio::test]
+async fn https_requests_use_the_installed_crypto_provider() {
+    let (url, _) = server().await;
+    let app = application();
+    app.scope(async {
+        // The server speaks plain HTTP, so the TLS handshake fails instead of the transport panicking...
+        let error = client::get(url.replace("http://", "https://")).await.unwrap_err();
+        assert!(matches!(error, Error::Connection(_)), "{error:?}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn retries_wait_between_attempts_until_one_succeeds() {
     let (url, hits) = server().await;
     let app = application();

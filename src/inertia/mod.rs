@@ -509,6 +509,7 @@ fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Re
     };
 
     if settings.inertia.ssr {
+        crate::tls::install_crypto_provider();
         config.ssr(
             HttpGateway::new()
                 .hot_file(settings.app.public_path("hot"))
