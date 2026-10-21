@@ -5,7 +5,7 @@
 //!
 //! | Key | Type | Holds |
 //! | --- | --- | --- |
-//! | `queues:{name}` | Sorted set | The available jobs, scored by their order |
+//! | `queues:{name}` | List | The available jobs, in the order they became available |
 //! | `queues:{name}:delayed` | Sorted set | The jobs waiting out a delay, scored by when they're due |
 //! | `queues:{name}:reserved` | Sorted set | The reserved jobs, scored by when their reservations lapse |
 //! | `queues:{name}:payloads` | Hash | Each job's payload |
@@ -13,11 +13,13 @@
 //! | `queues:{name}:notify` | List | A token for each available job, which waiting workers block on |
 //! | `queues:{name}:sequence` | String | The last job's number |
 //!
-//! A job is a number from the queue's sequence, which is both its identity and its place in the
-//! queue. A reservation is the job's entry in the reserved set together with its attempt count,
-//! which every reservation increments, so a worker whose reservation another worker took over
-//! sees a different count. Lua scripts move jobs between the sets, so every step is atomic.
-//! Times are Unix timestamps in milliseconds, on the application's clock.
+//! A job is a number from the queue's sequence, which identifies it in every key. A reservation
+//! is the job's entry in the reserved set together with its attempt count, which every
+//! reservation increments, so a worker whose reservation another worker took over sees a
+//! different count. A released or due job goes to the end of the list, as in Laravel Classic, but
+//! a lapsed reservation is taken over where it is, so its worker keeps it until another worker
+//! takes it. Lua scripts move jobs between the keys, so every step is atomic. Times are Unix
+//! timestamps in milliseconds, on the application's clock.
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
@@ -50,7 +52,7 @@ static PUSH: LazyLock<Script> = LazyLock::new(|| {
         if ARGV[2] then
             redis.call('zadd', delayed, ARGV[2], id)
         else
-            redis.call('zadd', available, id, id)
+            redis.call('rpush', available, id)
             redis.call('rpush', notify, 1)
         end
         ",
@@ -67,14 +69,14 @@ static RESERVE: LazyLock<Script> = LazyLock::new(|| {
         if #due > 0 then
             redis.call('zremrangebyrank', delayed, 0, #due - 1)
             for _, id in ipairs(due) do
-                redis.call('zadd', available, id, id)
+                redis.call('rpush', available, id)
                 redis.call('rpush', notify, 1)
             end
         end
 
         local id = redis.call('zrangebyscore', reserved, '-inf', ARGV[1], 'limit', 0, 1)[1]
         if not id then
-            id = redis.call('zpopmin', available)[1]
+            id = redis.call('lpop', available)
             if not id then
                 return false
             end
@@ -116,7 +118,7 @@ static DELETE: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Puts the caller's job back in its place, available now or, with `ARGV[3]`, at that time.
+/// Puts the caller's job back at the end of its queue, now or, with `ARGV[3]`, at that time.
 static RELEASE: LazyLock<Script> = LazyLock::new(|| {
     owned_script(
         r"
@@ -124,7 +126,7 @@ static RELEASE: LazyLock<Script> = LazyLock::new(|| {
         if ARGV[3] then
             redis.call('zadd', delayed, ARGV[3], ARGV[1])
         else
-            redis.call('zadd', available, ARGV[1], ARGV[1])
+            redis.call('rpush', available, ARGV[1])
             redis.call('rpush', notify, 1)
         end
         return 1
@@ -137,7 +139,7 @@ static RELEASE: LazyLock<Script> = LazyLock::new(|| {
 static CLEAR: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
-        local count = redis.call('zcard', available) + redis.call('zcard', delayed) + redis.call('zcard', reserved)
+        local count = redis.call('llen', available) + redis.call('zcard', delayed) + redis.call('zcard', reserved)
         redis.call('del', available, delayed, reserved, payloads, attempts, notify)
         return count
         ",

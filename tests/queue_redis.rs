@@ -146,6 +146,13 @@ struct State {
 async fn state(app: &Application, queue: &str) -> State {
     let mut redis = app.resolve::<RedisManager>().await.connection().unwrap();
     let key = |suffix: &str| format!("queues:{{{queue}}}{suffix}");
+    let available = client::cmd("LRANGE")
+        .arg(key(""))
+        .arg(0)
+        .arg(-1)
+        .query_async(&mut redis)
+        .await
+        .unwrap();
     let mut scored = async |suffix: &str| -> Vec<(i64, i64)> {
         client::cmd("ZRANGE")
             .arg(key(suffix))
@@ -156,7 +163,6 @@ async fn state(app: &Application, queue: &str) -> State {
             .await
             .unwrap()
     };
-    let available = scored("").await.into_iter().map(|(id, _)| id).collect();
     let delayed = scored(":delayed").await;
     let reserved = scored(":reserved").await;
     let attempts = client::cmd("HGETALL")
@@ -272,7 +278,7 @@ async fn failed_attempts_wait_out_their_backoff_then_fail_for_good() {
 
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
-async fn released_jobs_keep_their_place_and_delayed_jobs_wait() {
+async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     let (app, queue) = application(None);
     dispatch(&app, ReleaseOnce).await;
     dispatch(&app, Note("first".into())).await;
@@ -293,13 +299,19 @@ async fn released_jobs_keep_their_place_and_delayed_jobs_wait() {
         "the release waits its delay, keeping its attempt"
     );
 
-    // Once due, the released job runs ahead of a job pushed after it...
+    // Once due, the released job joins the back of the queue, behind a job pushed while it waited...
     dispatch(&app, Note("second".into())).await;
     app.travel(30.seconds());
+    assert_eq!(work(&app, "--max-jobs=1").await.output().matches(" DONE").count(), 1);
+    assert_eq!(
+        state(&app, &queue).await.available,
+        [1],
+        "the due job joined behind job 4"
+    );
     work(&app, "").await.assert_successful();
     assert_eq!(
         records(&app).await[2..],
-        ["release ran as attempt 2", "second as attempt 1"]
+        ["second as attempt 1", "release ran as attempt 2"]
     );
 
     // ...and a delayed job waits for its time.

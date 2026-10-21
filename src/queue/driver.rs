@@ -136,8 +136,8 @@ pub trait ReservedJob: Send + Sync + 'static {
     /// Fails when the backend can't be reached.
     fn delete(&self) -> impl Future<Output = Result<bool>> + Send;
 
-    /// Put the job back on its queue, available after `delay`, keeping its attempts and its
-    /// place, and say whether it was still this worker's.
+    /// Put the job back on its queue, available after `delay`, as the same job with its attempts,
+    /// and say whether it was still this worker's.
     ///
     /// # Errors
     ///

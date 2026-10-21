@@ -255,7 +255,7 @@ The driver pushes, reserves, renews, releases, deletes, and clears jobs with Lua
 
 - A reservation lasts a minute, and the worker renews it every 15 seconds while the job runs. If the reservation lapses, the next worker that checks the queue takes the job ahead of the available jobs.
 - A job's attempt number counts every reservation, including the one that lapsed.
-- A release or a retry waits out its delay, then puts the job back in its place, ahead of the jobs pushed after it.
+- A release or a retry waits out its delay, then puts the job at the back of its queue, as a new job would be.
 - Times are on the application's clock, in milliseconds, so [time travel](testing.md#time-travel) in tests moves them.
 - `queue:clear` deletes every job on the queue, including jobs that workers are running. Those workers leave the jobs alone when they finish.
 
