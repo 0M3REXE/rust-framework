@@ -716,6 +716,7 @@ impl ReservedJob for BeanstalkdJob {
 The worker applies the retry rules and tells the reserved job what to do. A driver follows these rules:
 
 - **Reservations.** A reservation lasts `laravel::queue::LEASE`, a minute. The worker renews it every `HEARTBEAT`, 15 seconds, while the job runs. When a reservation lapses, the job is available again.
+- **Stopping.** `reserve` may wait for a job to arrive, as a long poll does. When the worker receives `SIGTERM` or `SIGINT`, it drops a pending `reserve`. A job reserved at that moment isn't run, and becomes available again once its reservation lapses.
 - **Attempts.** `attempts` counts every reservation of the job, this one included. A release keeps the count, so the next reservation adds one to it.
 - **Ownership.** `renew`, `delete`, and `release` return `false` when the reservation lapsed and another worker took the job, so this worker leaves the job alone.
 - **Failed jobs.** By default, `fail` deletes the job and returns `Failed::Removed`, and the worker keeps the job in the failed jobs table. A backend that keeps failed jobs itself overrides `fail` to record the failure there and return `Failed::Kept`. Return `Failed::Lost` when another worker took the job.

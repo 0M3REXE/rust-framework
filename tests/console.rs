@@ -423,7 +423,7 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         })
         .create();
 
-    // The queue commands work database connections, so they need a database driver...
+    // The failed job commands use the failed jobs table, so they need a database driver...
     let mut expected = vec![
         "alpha",
         "help",
@@ -455,7 +455,9 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "schedule:run",
         "schedule:work",
     ];
-    expected.retain(|name| cfg!(feature = "database") || !name.starts_with("queue"));
+    expected.retain(|name| {
+        cfg!(feature = "database") || !["queue:failed", "queue:flush", "queue:forget", "queue:retry"].contains(name)
+    });
 
     for invocation in ["list", "help", "--help", "-h"] {
         let result = app.command(invocation).await;

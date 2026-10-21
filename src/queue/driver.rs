@@ -90,6 +90,10 @@ pub trait Driver: Send + Sync + 'static {
 
     /// Reserve the next available job for [`LEASE`], from the first of `queues`, in order, that has one.
     ///
+    /// It may wait for a job to arrive, as a long poll does. When the worker is told to stop, it
+    /// drops a pending `reserve`, so a job reserved at that moment is never run, and becomes
+    /// available again once its reservation lapses, as a stopped worker's job does.
+    ///
     /// # Errors
     ///
     /// Fails when the queues can't be read.

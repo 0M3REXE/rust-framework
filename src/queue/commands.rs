@@ -99,7 +99,13 @@ impl Work {
                 continue;
             }
 
-            let wait = match worker.reserve(&queues).await {
+            // Stopping drops a pending reserve, so a long poll, such as Laravel Cloud's, doesn't hold up shutdown...
+            let reserved = tokio::select! {
+                biased;
+                Ok(()) = stop.changed() => continue,
+                reserved = worker.reserve(&queues) => reserved,
+            };
+            let wait = match reserved {
                 Ok(Some(job)) => {
                     taken += 1;
                     error_wait = None;

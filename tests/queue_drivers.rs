@@ -8,6 +8,7 @@ use std::time::Duration;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::config::queue::ConnectionConfig;
+use laravel::console::Signal;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
 use laravel::queue::{Attempt, Driver, ReservedJob, job};
@@ -232,6 +233,50 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
         result.output()
     );
     assert!(memory.jobs.lock().unwrap().is_empty());
+}
+
+/// Holds every reserve open until a job arrives, as a long poll does, and none ever does.
+struct PollingDriver;
+
+impl Driver for PollingDriver {
+    type Job = MemoryJob;
+
+    async fn push(&self, _queue: &str, _payload: String, _delay: Duration) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn reserve(&self, _queues: &[String]) -> laravel::Result<Option<MemoryJob>> {
+        std::future::pending().await
+    }
+
+    async fn clear(&self, _queue: &str) -> laravel::Result<u64> {
+        Ok(0)
+    }
+}
+
+#[tokio::test]
+async fn stopping_the_worker_cancels_a_reserve_that_is_waiting_for_a_job() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.queue.default = "polling".into();
+            config.queue.failed = laravel::config::queue::FailedJobs::Null;
+            config
+                .queue
+                .add_connection("polling", ConnectionConfig::custom("polling"));
+        })
+        .with_queue(|queue, _| {
+            queue.extend("polling", |_app, _definition| async { Ok(PollingDriver) });
+        })
+        .create();
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(10),
+        app.command("queue:work").sends_signal(Signal::Interrupt),
+    )
+    .await
+    .expect("the worker should stop without waiting for the poll to end");
+    result.assert_successful();
 }
 
 #[tokio::test]
