@@ -42,6 +42,8 @@ pub struct PendingDispatch<J> {
     connection: Option<String>,
     queue: Option<String>,
     delay: Option<Delay>,
+    group: Option<String>,
+    deduplication_id: Option<String>,
     caller: &'static Location<'static>,
 }
 
@@ -53,6 +55,8 @@ impl<J: Job> PendingDispatch<J> {
             connection: None,
             queue: None,
             delay: None,
+            group: None,
+            deduplication_id: None,
             caller: Location::caller(),
         }
     }
@@ -76,6 +80,20 @@ impl<J: Job> PendingDispatch<J> {
         self
     }
 
+    /// Keep the job in this message group on an SQS queue. A FIFO queue runs a group's jobs one
+    /// at a time, in the order they were dispatched. Other drivers ignore the group.
+    pub fn on_group(mut self, group: impl Into<String>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
+    /// Give the job this deduplication ID on an SQS FIFO queue, which drops any job dispatched
+    /// with the same ID in the next five minutes. Other queues ignore it.
+    pub fn deduplication_id(mut self, id: impl Into<String>) -> Self {
+        self.deduplication_id = Some(id.into());
+        self
+    }
+
     async fn send(self) -> Result<JobId> {
         let context = Context::expect_for("laravel::queue::dispatch()", self.caller);
         let manager = QueueManager::of(context.services());
@@ -87,7 +105,9 @@ impl<J: Job> PendingDispatch<J> {
             None => manager.default_queue::<J>(&connection)?,
         };
         let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
-        let payload = Payload::new(&self.job, &context)?;
+        let mut payload = Payload::new(&self.job, &context)?;
+        payload.group = self.group;
+        payload.deduplication_id = self.deduplication_id;
         let id = payload.id;
 
         let push = move || async move {

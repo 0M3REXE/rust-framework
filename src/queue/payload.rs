@@ -31,6 +31,12 @@ pub(crate) struct Payload {
     pub(crate) hidden_context: Map<String, Value>,
     /// When the job was dispatched, as a Unix timestamp in seconds.
     pub(crate) dispatched_at: i64,
+    /// The message group an SQS queue keeps the job in, and runs in order within.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) group: Option<String>,
+    /// The ID an SQS FIFO queue drops later copies of the job by.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) deduplication_id: Option<String>,
 }
 
 /// Where and how many times a job is running: its connection, queue and attempt number.
@@ -56,6 +62,8 @@ impl Payload {
             context: values.logged.clone(),
             hidden_context: values.hidden().clone(),
             dispatched_at: unix_now(),
+            group: None,
+            deduplication_id: None,
         })
     }
 

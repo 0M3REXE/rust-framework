@@ -72,6 +72,12 @@ impl Queue {
         queue.add_connection("sqs", SqsQueue::from_env(env));
         if let Some(mut cloud) = env.get::<CloudQueue>("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG") {
             cloud.events = env.get("LARAVEL_CLOUD_LOG_SOCKET").unwrap_or(cloud.events);
+            if cloud.connection.overflow.is_none() && env.get("CLOUD_QUEUE_OVERFLOW_ENABLED").unwrap_or(false) {
+                cloud.connection.overflow = Some(SqsOverflow {
+                    store: env.get("CLOUD_QUEUE_OVERFLOW_STORE"),
+                    always: env.get("CLOUD_QUEUE_OVERFLOW_ALWAYS").unwrap_or(false),
+                });
+            }
             queue.add_connection("cloud", cloud);
         }
         queue.failed = DatabaseFailedJobs::from_env(env).into();
@@ -322,6 +328,8 @@ pub struct SqsQueue {
     pub endpoint: Option<String>,
     /// An access key, or `None` for the credentials the AWS SDK finds, such as an instance's role.
     pub credentials: Option<AwsCredentials>,
+    /// Where payloads too large for an SQS message are kept, or `None` to fail dispatching them.
+    pub overflow: Option<SqsOverflow>,
 }
 
 impl SqsQueue {
@@ -336,6 +344,7 @@ impl SqsQueue {
             queue: "default".into(),
             endpoint: None,
             credentials: None,
+            overflow: None,
         }
     }
 
@@ -349,6 +358,7 @@ impl SqsQueue {
     /// | `SQS_QUEUE` | `queue` |
     /// | `AWS_ENDPOINT_URL_SQS` | `endpoint` |
     /// | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN` | `credentials`, when both the key and the secret are set |
+    /// | `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | `overflow`, in the named cache store or the default one, when enabled |
     pub fn from_env(env: &Env) -> Self {
         let queue = Self::new();
         let credentials = env
@@ -367,6 +377,10 @@ impl SqsQueue {
             queue: env.get("SQS_QUEUE").unwrap_or(queue.queue),
             endpoint: env.get("AWS_ENDPOINT_URL_SQS").or(queue.endpoint),
             credentials,
+            overflow: env.get("SQS_OVERFLOW_ENABLED").unwrap_or(false).then(|| SqsOverflow {
+                store: env.get("SQS_OVERFLOW_STORE"),
+                always: false,
+            }),
         }
     }
 
@@ -405,6 +419,13 @@ impl SqsQueue {
         self
     }
 
+    /// Keep payloads too large for an SQS message in a cache store.
+    #[must_use]
+    pub fn overflow(mut self, overflow: SqsOverflow) -> Self {
+        self.overflow = Some(overflow);
+        self
+    }
+
     /// Sign requests with this access key, instead of the credentials the AWS SDK finds.
     #[must_use]
     pub fn credentials(mut self, key: impl Into<String>, secret: impl Into<String>) -> Self {
@@ -432,7 +453,49 @@ impl fmt::Debug for SqsQueue {
             .field("queue", &self.queue)
             .field("endpoint", &self.endpoint)
             .field("credentials", &self.credentials)
+            .field("overflow", &self.overflow)
             .finish()
+    }
+}
+
+/// Where an SQS connection keeps payloads too large for an SQS message: a cache store.
+///
+/// An SQS message holds at most 1 MiB. A larger payload goes into the cache, and the message
+/// carries its key instead. The worker reads the payload back from the cache, and forgets it
+/// once the job is done with. Use a store every process shares, such as `database` or `redis`.
+///
+/// ```
+/// use laravel::config::queue::{SqsOverflow, SqsQueue};
+///
+/// let queue = SqsQueue::new().queue("exports").overflow(SqsOverflow::new().store("redis"));
+/// ```
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SqsOverflow {
+    /// The cache store, or `None` for the default store.
+    pub store: Option<String>,
+    /// Whether every payload goes into the cache, not only those too large for SQS.
+    pub always: bool,
+}
+
+impl SqsOverflow {
+    /// Payloads too large for SQS, in the default cache store.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Use this cache store.
+    #[must_use]
+    pub fn store(mut self, store: impl Into<String>) -> Self {
+        self.store = Some(store.into());
+        self
+    }
+
+    /// Keep every payload in the cache.
+    #[must_use]
+    pub const fn always(mut self) -> Self {
+        self.always = true;
+        self
     }
 }
 
@@ -502,6 +565,18 @@ struct CloudConnection {
     secret: Option<String>,
     #[serde(default)]
     token: Option<String>,
+    #[serde(default)]
+    overflow: Option<CloudOverflow>,
+}
+
+#[derive(Deserialize)]
+struct CloudOverflow {
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    store: Option<String>,
+    #[serde(default)]
+    always: bool,
 }
 
 /// The managed queues: a list of names, or a map keyed by them.
@@ -551,6 +626,13 @@ impl FromStr for CloudQueue {
                 queue: connection.queue,
                 endpoint: None,
                 credentials,
+                overflow: connection
+                    .overflow
+                    .filter(|overflow| overflow.enabled)
+                    .map(|overflow| SqsOverflow {
+                        store: overflow.store.filter(|store| !store.is_empty()),
+                        always: overflow.always,
+                    }),
             },
             queues: match config.queues {
                 CloudQueues::None => Vec::new(),
@@ -688,6 +770,9 @@ mod tests {
             ("SQS_PREFIX", "https://sqs.eu-west-1.amazonaws.com/123456789012"),
             ("SQS_SUFFIX", "-production"),
             ("SQS_QUEUE", "emails"),
+            ("SQS_OVERFLOW_ENABLED", "true"),
+            ("SQS_OVERFLOW_STORE", "redis"),
+            ("CLOUD_QUEUE_OVERFLOW_ENABLED", "true"),
             ("LARAVEL_CLOUD_LOG_SOCKET", "unix:///run/cloud-events.sock"),
             (
                 "LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG",
@@ -715,6 +800,7 @@ mod tests {
             Some("AKIAEXAMPLE")
         );
         assert!(!format!("{sqs:?}").contains("secret"), "debug output hides the secret");
+        assert_eq!(sqs.overflow, Some(SqsOverflow::new().store("redis")));
 
         let ConnectionConfig::Cloud(cloud) = &queue.connections["cloud"] else {
             panic!("Laravel Cloud's managed queues use the cloud driver");
@@ -731,6 +817,7 @@ mod tests {
             Some(std::path::Path::new("/tmp/cloud-agent.sock"))
         );
         assert_eq!(cloud.events, "unix:///run/cloud-events.sock");
+        assert_eq!(cloud.connection.overflow, Some(SqsOverflow::new()));
         assert!(!Queue::default().connections.contains_key("cloud"));
     }
 

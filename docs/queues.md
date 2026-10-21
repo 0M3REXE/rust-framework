@@ -233,8 +233,9 @@ The `sqs` connection reads these variables:
 | `SQS_SUFFIX` | Appended to every queue's name, such as `-production` | None |
 | `SQS_QUEUE` | The connection's default queue | `default` |
 | `AWS_ENDPOINT_URL_SQS` | Another SQS endpoint, such as a local emulator's | AWS's endpoint for the region |
+| `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE` | Whether payloads too large for SQS go into a cache store, and which store | Off, and the default store |
 
-A queue's name selects an SQS queue. With a prefix, the queue `emails` on the connection above is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Create the queues in SQS yourself. Laravel Omega doesn't create them. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, and `credentials` methods:
+A queue's name selects an SQS queue. With a prefix, the queue `emails` on the connection above is `https://sqs.us-east-1.amazonaws.com/123456789012/emails-production`. A queue name that's a full URL is used as it is. Create the queues in SQS yourself. Laravel Omega doesn't create them. In code, build a connection with `SqsQueue::new()` and its `region`, `prefix`, `suffix`, `queue`, `endpoint`, `credentials`, and `overflow` methods:
 
 ```rust
 use laravel::config::queue::SqsQueue;
@@ -254,15 +255,46 @@ Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a ta
 
 Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
 
-> [!NOTE]
-> The `sqs` driver doesn't support FIFO queues yet. An SQS message holds at most 1 MiB, so keep large data elsewhere and queue its ID.
+<a name="fifo-queues"></a>
+#### FIFO queues
+
+A queue whose name ends in `.fifo` is an SQS FIFO queue. With a suffix, the suffix goes before `.fifo`, so `orders.fifo` becomes `orders-production.fifo`. A FIFO queue keeps jobs in message groups and runs each group's jobs one at a time, in the order they were dispatched. Choose a job's group with `on_group`. Jobs dispatched without a group share one group named after the queue:
+
+```rust
+ShipOrder { order_id: 42 }.dispatch().on_queue("orders.fifo").on_group(format!("customer-{customer_id}")).await?;
+```
+
+A FIFO queue drops a job dispatched with the same deduplication ID as another in the last five minutes. Each job gets a unique ID unless you set one with `deduplication_id`, so a job dispatched twice runs twice by default:
+
+```rust
+ShipOrder { order_id: 42 }.dispatch().on_queue("orders.fifo").deduplication_id("ship-order-42").await?;
+```
+
+`queue:retry` gives a retried job a new deduplication ID, so the queue doesn't drop it.
+
+SQS can't delay a single message on a FIFO queue, so the message carries the time its job is due. A worker that receives it early hides the message until then, 12 hours at a time, which holds up the rest of its group. Those early deliveries don't count as failures. A released job joins the back of its group.
+
+On a standard queue, `on_group` sets the message group that SQS uses to share the queue fairly between groups, and `deduplication_id` is ignored. Other drivers ignore both.
+
+<a name="large-payloads"></a>
+#### Large payloads
+
+An SQS message holds at most 1 MiB, and dispatching a larger job fails. To dispatch larger jobs, enable overflow with `SQS_OVERFLOW_ENABLED=true`, or in code:
+
+```rust
+use laravel::config::queue::{SqsOverflow, SqsQueue};
+
+queue.add_connection("exports", SqsQueue::new().queue("exports").overflow(SqsOverflow::new().store("redis")));
+```
+
+A payload too large for SQS then goes into the [cache](cache.md) store `SQS_OVERFLOW_STORE` names, or the default store, and the message carries its key. The worker reads the payload from the cache and forgets it once the job is done with. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`. A payload whose job never finishes, such as one on a cleared queue, stays in the cache for a year.
 
 <a name="laravel-cloud"></a>
 ### Laravel Cloud
 
 On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection without any configuration. Laravel Cloud describes the managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, and `Queue::from_env` reads them into the `cloud` connection. To use it for every job, set `QUEUE_CONNECTION=cloud`. The `cloud` driver needs the `sqs` feature.
 
-Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. If the agent can't be reached, the worker exits so Laravel Cloud can restart it.
+Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes, including [FIFO queues](#fifo-queues) and [large payloads](#large-payloads). Laravel Cloud's queue configuration can enable overflow, as can `CLOUD_QUEUE_OVERFLOW_ENABLED`, `CLOUD_QUEUE_OVERFLOW_STORE`, and `CLOUD_QUEUE_OVERFLOW_ALWAYS`. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. If the agent can't be reached, the worker exits so Laravel Cloud can restart it.
 
 The `cloud` connection reports to Laravel Cloud as jobs run, so its dashboard shows each job queued, started, processed, released, and failed. When a job fails for good, Laravel Cloud keeps it instead of the [failed jobs table](#the-failed-jobs-table), and the dashboard can retry it. The dashboard retries by running `queue:retry` with a Laravel Cloud URL, which needs a database driver feature, as the other failed jobs commands do. The connection writes these reports to the socket in `LARAVEL_CLOUD_LOG_SOCKET`, which Laravel Cloud sets. If Laravel Cloud can't be reached, the reports are dropped and jobs run as usual.
 
@@ -363,7 +395,7 @@ ProcessPodcast { podcast_id }
     .await?;
 ```
 
-`on_queue` overrides the job's `queue` option, which overrides the connection's default queue. `delay` takes a span or duration, or a `Timestamp` or `Zoned` to wait until. The `sync` connection runs jobs straight away, whatever their delay.
+`on_queue` overrides the job's `queue` option, which overrides the connection's default queue. `delay` takes a span or duration, or a `Timestamp` or `Zoned` to wait until. The `sync` connection runs jobs straight away, whatever their delay. On SQS, `on_group` and `deduplication_id` set a job's message group and deduplication ID, as [FIFO queues](#fifo-queues) describes.
 
 <a name="database-transactions"></a>
 ### Database transactions

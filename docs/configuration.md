@@ -313,7 +313,7 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | Field | Variable | Default |
 | --- | --- | --- |
 | `default` | `QUEUE_CONNECTION` | `database` |
-| `connections` | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, for the `database` connection. `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, `AWS_ENDPOINT_URL_SQS`, and the AWS credentials, for the `sqs` connection. `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG` and `LARAVEL_CLOUD_LOG_SOCKET`, for the `cloud` connection | `database`, `sqs`, `sync`, and `null`, and `cloud` on Laravel Cloud |
+| `connections` | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, for the `database` connection. `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, `AWS_ENDPOINT_URL_SQS`, `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE`, and the AWS credentials, for the `sqs` connection. `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, `LARAVEL_CLOUD_LOG_SOCKET`, and the `CLOUD_QUEUE_OVERFLOW_*` variables, for the `cloud` connection | `database`, `sqs`, `sync`, and `null`, and `cloud` on Laravel Cloud |
 | `failed` | `DB_QUEUE_FAILED_CONNECTION` and `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table on the default connection |
 
 [Queues](queues.md#configuration) describes the connections and failed jobs.

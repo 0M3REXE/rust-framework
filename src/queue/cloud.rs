@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
-use super::sqs::{Envelope, Reserved, Sqs, SqsDriver, SqsJob};
+use super::sqs::{Opened, Receives, Reserved, Sqs, SqsDriver, SqsJob, hidden_for, is_fifo};
 use super::{Driver, Failed, ReservedJob};
 use crate::config::queue::CloudQueue;
 use crate::{Error, Result};
@@ -64,7 +64,7 @@ impl Driver for CloudDriver {
     /// The agent serves one queue, so a worker for several queues receives from SQS itself.
     async fn reserve(&self, queues: &[String]) -> Result<Option<CloudJob>> {
         let source = match (&self.agent, queues) {
-            (Some(agent), [queue]) => agent.next(&self.sqs.0, queue).await?.map(Source::Agent),
+            (Some(agent), [queue]) => self.next(agent, queue).await?.map(Source::Agent),
             _ => self.sqs.reserve(queues).await?.map(Source::Sqs),
         };
         let Some(source) = source else {
@@ -98,6 +98,45 @@ impl Driver for CloudDriver {
     }
 }
 
+impl CloudDriver {
+    /// The next due job from the agent, putting off the ones that aren't due: a FIFO queue's
+    /// message is released for the agent to hide until it's due, and a standard queue's is sent
+    /// on, as the `sqs` driver does.
+    async fn next(&self, agent: &Arc<Agent>, queue: &str) -> Result<Option<AgentJob>> {
+        let sqs = &self.sqs.0;
+        loop {
+            let Some(message) = agent.next(sqs, queue).await? else {
+                return Ok(None);
+            };
+            match sqs.open(&message.url, message.body, message.receives).await? {
+                Opened::Due(reserved) => {
+                    return Ok(Some(AgentJob {
+                        agent: Arc::clone(agent),
+                        sqs: Arc::clone(sqs),
+                        message_id: message.id,
+                        receipt: message.receipt,
+                        url: message.url,
+                        queue: queue.to_owned(),
+                        reserved,
+                    }));
+                }
+                Opened::Early { wait, .. } if is_fifo(&message.url) => {
+                    let delay = hidden_for(wait);
+                    agent
+                        .report(&message.id, message.receipt.as_deref(), "released", Some(delay))
+                        .await?;
+                }
+                Opened::Early { envelope, wait } => {
+                    sqs.send(&message.url, envelope, wait, None).await?;
+                    agent
+                        .report(&message.id, message.receipt.as_deref(), "processed", None)
+                        .await?;
+                }
+            }
+        }
+    }
+}
+
 /// A job from a managed queue, which reports how it ends to Laravel Cloud.
 pub(crate) struct CloudJob {
     source: Source,
@@ -127,6 +166,7 @@ impl CloudJob {
             Source::Sqs(job) => job.delete().await,
             Source::Agent(job) => {
                 job.agent.processed(job).await?;
+                job.sqs.forget(&job.reserved).await;
                 Ok(true)
             }
         }
@@ -188,7 +228,9 @@ impl ReservedJob for CloudJob {
         let released = match &self.source {
             Source::Sqs(job) => job.release(delay, failures).await?,
             Source::Agent(job) => {
-                job.sqs.send(&job.url, job.reserved.released(failures), delay).await?;
+                job.sqs
+                    .send(&job.url, job.reserved.released(failures), delay, None)
+                    .await?;
                 job.agent.processed(job).await?;
                 true
             }
@@ -240,6 +282,15 @@ pub(crate) struct AgentJob {
     reserved: Reserved,
 }
 
+/// A message the agent handed out, before it's read.
+struct AgentMessage {
+    id: String,
+    receipt: Option<String>,
+    url: String,
+    body: String,
+    receives: Receives,
+}
+
 /// The agent can't be reached, or can't serve jobs, so the worker stops for Laravel Cloud to
 /// restart it.
 #[derive(Debug, thiserror::Error)]
@@ -284,7 +335,7 @@ impl Agent {
 
     /// Ask the agent for the next job, which it holds the request for until one arrives. A
     /// failed request is tried twice more, after no wait and then half a second.
-    async fn next(self: &Arc<Self>, sqs: &Arc<Sqs>, queue: &str) -> Result<Option<AgentJob>> {
+    async fn next(&self, sqs: &Sqs, queue: &str) -> Result<Option<AgentMessage>> {
         let mut waits = [Duration::ZERO, Duration::from_millis(500)].into_iter();
         let response = loop {
             let sent = self
@@ -334,9 +385,9 @@ impl Agent {
         let Some(message_id) = message["messageId"].as_str().filter(|id| !id.is_empty()) else {
             return Ok(None);
         };
-        let received = match &message["attributes"]["ApproximateReceiveCount"] {
-            Value::Number(count) => count.as_u64(),
-            Value::String(count) => count.parse().ok(),
+        let attribute = |name: &str| match &message["attributes"][name] {
+            Value::Number(value) => value.as_i64(),
+            Value::String(value) => value.parse().ok(),
             _ => None,
         };
         let url = match message["queueUrl"].as_str() {
@@ -344,28 +395,38 @@ impl Agent {
             None => sqs.url(queue).await?,
         };
 
-        Ok(Some(AgentJob {
-            agent: Arc::clone(self),
-            sqs: Arc::clone(sqs),
-            message_id: message_id.to_owned(),
+        Ok(Some(AgentMessage {
+            id: message_id.to_owned(),
             receipt: message["receiptHandle"].as_str().map(str::to_owned),
             url,
-            queue: queue.to_owned(),
-            reserved: Reserved::new(
-                Envelope::read(message["body"].as_str().unwrap_or_default().to_owned()),
-                received.and_then(|count| u32::try_from(count).ok()).unwrap_or(1).max(1),
-            ),
+            body: message["body"].as_str().unwrap_or_default().to_owned(),
+            receives: Receives {
+                count: attribute("ApproximateReceiveCount")
+                    .and_then(|count| u32::try_from(count).ok())
+                    .unwrap_or(1),
+                first_at: attribute("ApproximateFirstReceiveTimestamp").map(|milliseconds| milliseconds / 1000),
+            },
         }))
     }
 
-    /// Tell the agent a job's message is done with, so it deletes the message. A request that
-    /// can't connect is tried three times, a tenth of a second apart.
+    /// Tell the agent a job's message is done with, so it deletes the message.
     async fn processed(&self, job: &AgentJob) -> Result<()> {
-        let mut outcome = json!({ "messageId": job.message_id });
-        if let Some(receipt) = &job.receipt {
-            outcome["receiptHandle"] = receipt.as_str().into();
+        self.report(&job.message_id, job.receipt.as_deref(), "processed", None)
+            .await
+    }
+
+    /// Report what became of a message: `processed`, for the agent to delete it, or `released`,
+    /// for the agent to hide it for `delay` seconds. A request that can't connect is tried three
+    /// times, a tenth of a second apart.
+    async fn report(&self, id: &str, receipt: Option<&str>, status: &str, delay: Option<i32>) -> Result<()> {
+        let mut outcome = json!({ "messageId": id });
+        if let Some(receipt) = receipt {
+            outcome["receiptHandle"] = receipt.into();
         }
-        outcome["status"] = "processed".into();
+        outcome["status"] = status.into();
+        if let Some(delay) = delay {
+            outcome["delay"] = delay.into();
+        }
         let body = outcome.to_string();
 
         let mut attempt = 1;

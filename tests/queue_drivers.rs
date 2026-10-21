@@ -58,6 +58,23 @@ impl Later {
     }
 }
 
+/// Carries more data than an SQS message holds.
+#[derive(Serialize, Deserialize)]
+struct Large {
+    data: String,
+}
+
+#[job(name = "drivers.large", tries = 2)]
+impl Large {
+    async fn handle(self, records: Inject<Records>, attempt: &Attempt) {
+        records.push(format!(
+            "large job of {} bytes ran as attempt {}",
+            self.data.len(),
+            attempt.number()
+        ));
+    }
+}
+
 async fn work(app: &Application, options: &str) -> TestCommandResult {
     tokio::time::timeout(
         Duration::from_secs(60),
@@ -249,11 +266,13 @@ async fn connections_using_an_unregistered_driver_stop_the_application() {
 
 #[cfg(all(feature = "sqs", feature = "database-sqlite"))]
 mod sqs {
+    use std::future::IntoFuture;
+
     use aws_sdk_sqs::Client;
     use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
     use aws_sdk_sqs::types::QueueAttributeName;
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
-    use laravel::config::queue::{CloudQueue, SqsQueue};
+    use laravel::config::queue::{CloudQueue, SqsOverflow, SqsQueue};
     use laravel::db;
 
     use super::*;
@@ -285,6 +304,20 @@ mod sqs {
     async fn create_queue(client: &Client, name: &str) -> (String, String) {
         let name = format!("{name}-{}", laravel::str::random(8).to_lowercase());
         let output = client.create_queue().queue_name(&name).send().await.unwrap();
+
+        (name, output.queue_url.unwrap())
+    }
+
+    /// A fresh SQS FIFO queue with a unique name, returning its name and URL.
+    async fn create_fifo_queue(client: &Client, name: &str) -> (String, String) {
+        let name = format!("{name}-{}.fifo", laravel::str::random(8).to_lowercase());
+        let output = client
+            .create_queue()
+            .queue_name(&name)
+            .attributes(QueueAttributeName::FifoQueue, "true")
+            .send()
+            .await
+            .unwrap();
 
         (name, output.queue_url.unwrap())
     }
@@ -511,6 +544,126 @@ mod sqs {
             count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesDelayed).await,
             0
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn fifo_queues_keep_groups_in_order_drop_duplicates_and_delay_jobs() {
+        let client = client().await;
+        let (name, url) = create_fifo_queue(&client, "ordered").await;
+        let directory = crate::support::TempDir::new("queue-sqs-fifo");
+        let app = application(&directory, connection().queue(&name).into()).await;
+
+        app.scope(async {
+            for id in [10, 11, 12] {
+                Flaky { id, failures: 0 }.dispatch().on_group("user-1").await?;
+            }
+            Flaky { id: 13, failures: 0 }
+                .dispatch()
+                .deduplication_id("order-13")
+                .await?;
+            Flaky { id: 13, failures: 0 }
+                .dispatch()
+                .deduplication_id("order-13")
+                .await?;
+            Flaky { id: 14, failures: 0 }.dispatch().delay(2.seconds()).await?;
+            Flaky { id: 15, failures: 1 }.dispatch().on_group("user-2").await
+        })
+        .await
+        .unwrap();
+
+        let result = work(&app, "").await;
+        result.assert_successful();
+        let ran = records(&app).await;
+        let user_1: Vec<_> = ran
+            .iter()
+            .filter(|run| {
+                ["flaky 10 ", "flaky 11 ", "flaky 12 "]
+                    .iter()
+                    .any(|id| run.starts_with(id))
+            })
+            .collect();
+        assert_eq!(
+            user_1,
+            [
+                "flaky 10 ran as attempt 1",
+                "flaky 11 ran as attempt 1",
+                "flaky 12 ran as attempt 1",
+            ],
+            "a group's jobs run in order"
+        );
+        assert_eq!(
+            ran.iter().filter(|run| run.starts_with("flaky 13")).count(),
+            1,
+            "a job with the same deduplication ID is dropped"
+        );
+        assert!(!ran.iter().any(|run| run.starts_with("flaky 14")), "{ran:?}");
+        assert!(ran.contains(&"flaky 15 ran as attempt 1".to_owned()), "{ran:?}");
+
+        // A delayed job and a backoff wait their time, and the receives before they were due
+        // don't count as failures...
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        work(&app, "").await.assert_successful();
+        let ran = records(&app).await;
+        assert!(ran.contains(&"flaky 14 ran as attempt 1".to_owned()), "{ran:?}");
+        assert!(ran.contains(&"flaky 15 ran as attempt 2".to_owned()), "{ran:?}");
+        assert!(failed(&app).await.is_empty());
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesNotVisible).await,
+            0
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn payloads_too_large_for_sqs_overflow_into_the_cache() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "large").await;
+        let directory = crate::support::TempDir::new("queue-sqs-large");
+        let app = application(
+            &directory,
+            connection().queue(&name).overflow(SqsOverflow::new()).into(),
+        )
+        .await;
+        let data = "x".repeat(1024 * 1024);
+
+        app.scope(
+            Large { data: data.clone() }
+                .dispatch()
+                .on_group("exports")
+                .into_future(),
+        )
+        .await
+        .unwrap();
+
+        // The message carries the payload's key in the cache...
+        let received = client
+            .receive_message()
+            .queue_url(&url)
+            .visibility_timeout(0)
+            .send()
+            .await
+            .unwrap();
+        let body = received.messages.unwrap().remove(0).body.unwrap();
+        assert!(body.len() < 200, "{body}");
+        let envelope: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(envelope["cached"], true);
+        let key = envelope["payload"].as_str().unwrap().to_owned();
+        assert!(key.starts_with("laravel:sqs-payloads:"), "{key}");
+        let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
+        assert!(cached.unwrap().contains(&data));
+
+        // ...which the worker runs from, then forgets.
+        work(&app, "").await.assert_successful().assert_output_contains("DONE");
+        assert_eq!(records(&app).await, ["large job of 1048576 bytes ran as attempt 2"]);
+        let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
+        assert_eq!(cached, None);
+
+        // Without overflow, the dispatch fails...
+        let directory = crate::support::TempDir::new("queue-sqs-too-large");
+        let app = application(&directory, connection().queue(&name).into()).await;
+        let error = app.scope(Large { data }.dispatch().into_future()).await.unwrap_err();
+        assert!(error.to_string().contains("more than an SQS message holds"), "{error}");
     }
 
     /// The outcomes the fake agent was told about.
