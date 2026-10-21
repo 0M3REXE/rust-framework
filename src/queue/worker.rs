@@ -12,7 +12,7 @@ use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
 use super::job::Registered;
 use super::payload::{Outcome, Payload, Place, unix_now};
-use super::{ErasedDriver, ErasedJob, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
+use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -206,8 +206,8 @@ impl Worker {
         }
     }
 
-    /// Fail a job for good: remove it, keep it with the failed jobs, run its `failed` hook and
-    /// report its error.
+    /// Fail a job for good: remove it, keep it with the failed jobs unless its driver kept it, run
+    /// its `failed` hook and report its error.
     async fn fail(
         &self,
         job: &Reserved,
@@ -216,11 +216,14 @@ impl Worker {
         timeout: Duration,
         error: Error,
     ) -> Result<JobOutcome> {
-        if !self.finish(job.delete().await?) {
-            return Ok(JobOutcome::Failed);
+        match job.fail(&error).await? {
+            Failed::Lost => {
+                self.finish(false);
+                return Ok(JobOutcome::Failed);
+            }
+            Failed::Removed => self.record(job, payload.id, &error).await,
+            Failed::Kept => {}
         }
-
-        self.record(job, payload.id, &error).await;
         if tokio::time::timeout(timeout, payload.run_failed_hook(place, &error))
             .await
             .is_err()
@@ -251,12 +254,15 @@ impl Worker {
         };
         let name = field("job").unwrap_or_else(|| "an unreadable job".to_owned());
 
-        if self.finish(job.delete().await?) {
+        let failed = job.fail(&error).await?;
+        if failed == Failed::Removed {
             let id = match field("id").and_then(|id| id.parse().ok()) {
                 Some(id) => id,
                 None => JobId::generate()?,
             };
             self.record(job, id, &error).await;
+        }
+        if self.finish(failed != Failed::Lost) {
             Context::expect("a queue worker").report(error);
         }
 

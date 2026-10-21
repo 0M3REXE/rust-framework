@@ -262,7 +262,9 @@ Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-job
 
 On [Laravel Cloud](https://cloud.laravel.com), an application with managed queues gets a `cloud` connection without any configuration. Laravel Cloud describes the managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, and `Queue::from_env` reads them into the `cloud` connection. To use it for every job, set `QUEUE_CONNECTION=cloud`. The `cloud` driver needs the `sqs` feature.
 
-Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. Failed jobs go to the failed jobs table.
+Managed queues are SQS queues, so they behave as the [`sqs` driver](#amazon-sqs) describes. When Laravel Cloud runs its agent beside a worker for a single queue, the worker takes jobs from the agent and reports each job back to it, and the agent manages the job's reservation in SQS. A worker for several queues, as `--queue=high,default`, receives from SQS itself. If the agent can't be reached, the worker exits so Laravel Cloud can restart it.
+
+The `cloud` connection reports to Laravel Cloud as jobs run, so its dashboard shows each job queued, started, processed, released, and failed. When a job fails for good, Laravel Cloud keeps it instead of the [failed jobs table](#the-failed-jobs-table), and the dashboard can retry it. The dashboard retries by running `queue:retry` with a Laravel Cloud URL, which needs a database driver feature, as the other failed jobs commands do. The connection writes these reports to the socket in `LARAVEL_CLOUD_LOG_SOCKET`, which Laravel Cloud sets. If Laravel Cloud can't be reached, the reports are dropped and jobs run as usual.
 
 <a name="creating-jobs"></a>
 ## Creating jobs
@@ -562,8 +564,8 @@ A timeout stops the job at its next `.await`, and counts as a failure with a `Jo
 
 When a job fails for good, the worker:
 
-1. Removes it from the jobs table.
-2. Keeps it in the [failed jobs table](#the-failed-jobs-table).
+1. Removes it from its queue.
+2. Keeps it in the [failed jobs table](#the-failed-jobs-table), or in [Laravel Cloud](#laravel-cloud) for the `cloud` connection.
 3. Runs its [`failed` hook](#handling-failures).
 4. Dispatches [`JobFailed`](#events).
 5. Reports its error through your [exception reporting](errors.md#reporting-errors).
@@ -583,6 +585,8 @@ To run a failed job again, pass its ID to `queue:retry`, or pass `all` to retry 
 cargo run -- queue:retry 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 cargo run -- queue:retry all
 ```
+
+`queue:failed`, `queue:forget`, and `queue:flush` don't see the jobs Laravel Cloud keeps. Use the Laravel Cloud dashboard for those.
 
 A retried job keeps its ID, so `attempt.id()` reports the same ID on every run.
 
@@ -610,7 +614,7 @@ async fn alert_on_failure(event: Event<JobFailed>, slack: Inject<Slack>) -> lara
 }
 ```
 
-The `sync` connection and `dispatch_sync` don't dispatch these events. Neither does a job whose stored payload can't be read: the worker moves it to the failed jobs table and reports its error.
+The `sync` connection and `dispatch_sync` don't dispatch these events. Neither does a job whose stored payload can't be read: the worker fails it for good and reports its error.
 
 <a name="writing-a-driver"></a>
 ## Writing a driver
@@ -618,7 +622,7 @@ The `sync` connection and `dispatch_sync` don't dispatch these events. Neither d
 A package can keep jobs somewhere else, such as Beanstalkd, by adding a driver. A driver implements two traits from `laravel::queue`:
 
 - `Driver` pushes a job's payload to a queue, reserves the next available job from a list of queues in priority order, and clears a queue.
-- `ReservedJob` is one reservation of a job. It has the job's queue and payload, its run and failure counts, and whether its previous reservation lapsed. It can renew the reservation, delete the job, or release it with a delay and a new failure count.
+- `ReservedJob` is one reservation of a job. It has the job's queue and payload, its run and failure counts, and whether its previous reservation lapsed. It can renew the reservation, delete the job, release it with a delay and a new failure count, or fail it for good.
 
 ```rust
 use std::time::Duration;
@@ -662,6 +666,7 @@ The worker applies the retry rules and tells the reserved job what to do. A driv
 - **Reservations.** A reservation lasts `laravel::queue::LEASE`, a minute. The worker renews it every `HEARTBEAT`, 15 seconds, while the job runs. When a reservation lapses, the job is available again.
 - **Counts.** `attempts` counts every reservation of the job, this one included. `failures` is the count the last `release` passed, plus one when `abandoned` is true, because the previous reservation lapsed before its worker settled the job.
 - **Ownership.** `renew`, `delete`, and `release` return `false` when the reservation lapsed and another worker took the job, so this worker leaves the job alone.
+- **Failed jobs.** By default, `fail` deletes the job and returns `Failed::Removed`, and the worker keeps the job in the failed jobs table. A backend that keeps failed jobs itself overrides `fail` to record the failure there and return `Failed::Kept`. Return `Failed::Lost` when another worker took the job.
 
 Register the driver by name in your service provider's `register` method, or in your application's `with_queue`:
 

@@ -58,7 +58,7 @@ impl ListFailed {
 #[derive(clap::Parser)]
 #[command(name = "queue:retry")]
 struct Retry {
-    /// The failed jobs' IDs, or `all`.
+    /// The failed jobs' IDs, `all`, or a Laravel Cloud URL for failed jobs it kept.
     #[arg(required = true)]
     ids: Vec<String>,
 }
@@ -66,15 +66,29 @@ struct Retry {
 #[crate::console::command]
 impl Retry {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<u8> {
+        #[cfg(feature = "sqs")]
+        let (urls, ids): (Vec<String>, Vec<String>) = self.ids.into_iter().partition(|id| id.starts_with("https://"));
+        #[cfg(not(feature = "sqs"))]
+        let ids = self.ids;
+        let mut failing = false;
+        #[cfg(feature = "sqs")]
+        for url in &urls {
+            failing |= !retry_from_cloud(&manager, url, console).await;
+        }
+        #[cfg(feature = "sqs")]
+        if ids.is_empty() && !urls.is_empty() {
+            return Ok(u8::from(failing));
+        }
+
         let Some(failed) = manager.failed()? else {
             console.warn(NOT_KEPT);
             return Ok(1);
         };
-        let jobs = if self.ids.iter().any(|id| id == "all") {
+        let jobs = if ids.iter().any(|id| id == "all") {
             failed.all().await?.into_iter().rev().map(Ok).collect()
         } else {
             let mut jobs = Vec::new();
-            for id in &self.ids {
+            for id in &ids {
                 jobs.push(match id.parse() {
                     Ok(parsed) => failed.find(parsed).await?.ok_or_else(|| id.clone()),
                     Err(_) => Err(id.clone()),
@@ -83,7 +97,6 @@ impl Retry {
             jobs
         };
 
-        let mut failing = false;
         for job in jobs {
             let job = match job {
                 Ok(job) => job,
@@ -107,6 +120,56 @@ impl Retry {
 
         Ok(u8::from(failing))
     }
+}
+
+/// Push the failed jobs Laravel Cloud kept at `url` back onto their queues, telling Laravel Cloud
+/// about each, and return whether all of them were.
+#[cfg(feature = "sqs")]
+async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Console) -> bool {
+    use crate::queue::cloud::{Events, dashboard};
+
+    let Some(cloud) = manager.cloud() else {
+        console.error(format!("No failed job has the ID [{url}]."));
+        return false;
+    };
+    let jobs = match dashboard::jobs(url).await {
+        Ok(jobs) => jobs,
+        Err(error) => {
+            console.error(error.to_string());
+            return false;
+        }
+    };
+    if jobs.is_empty() {
+        console.error(format!("No failed jobs were found at [{url}]."));
+        return false;
+    }
+
+    let events = Events::new(&cloud.events);
+    let mut retried = true;
+    for job in jobs {
+        let pushed = async {
+            let mut payload = Payload::decode(&job.payload)?;
+            payload.dispatched_at = unix_now();
+            manager
+                .push(&job.connection, &job.queue, &payload, Duration::ZERO)
+                .await
+        };
+        match pushed.await {
+            Ok(()) => {
+                events.retried(&job).await;
+                console.info(format!(
+                    "Pushed failed job [{}] back onto the [{}] queue.",
+                    job.id, job.queue
+                ));
+            }
+            Err(error) => {
+                console.error(format!("Failed job [{}] couldn't be retried: {error}", job.id));
+                retried = false;
+            }
+        }
+    }
+
+    retried
 }
 
 /// Push a failed job back onto its queue, then remove it from the failed jobs.

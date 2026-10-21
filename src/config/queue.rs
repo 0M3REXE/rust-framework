@@ -70,7 +70,8 @@ impl Queue {
         queue.default = env.get("QUEUE_CONNECTION").unwrap_or(queue.default);
         queue.add_connection("database", DatabaseQueue::from_env(env));
         queue.add_connection("sqs", SqsQueue::from_env(env));
-        if let Some(cloud) = env.get::<CloudQueue>("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG") {
+        if let Some(mut cloud) = env.get::<CloudQueue>("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG") {
+            cloud.events = env.get("LARAVEL_CLOUD_LOG_SOCKET").unwrap_or(cloud.events);
             queue.add_connection("cloud", cloud);
         }
         queue.failed = DatabaseFailedJobs::from_env(env).into();
@@ -459,7 +460,9 @@ impl fmt::Debug for AwsCredentials {
 /// Laravel Cloud describes an application's managed queues in `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`,
 /// which [`Queue::from_env`] reads into the `cloud` connection, so applications don't build one
 /// themselves. Managed queues are SQS queues. A worker for a single queue takes its jobs from
-/// Laravel Cloud's agent when the agent is enabled, and from SQS otherwise.
+/// Laravel Cloud's agent when the agent is enabled, and from SQS otherwise. The connection reports
+/// each job's progress, and the jobs that fail for good, to Laravel Cloud's event socket, which
+/// `LARAVEL_CLOUD_LOG_SOCKET` names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudQueue {
     /// The SQS queues behind the managed queues.
@@ -468,6 +471,9 @@ pub struct CloudQueue {
     pub queues: Vec<String>,
     /// The agent's Unix socket, when the agent is enabled.
     pub agent: Option<PathBuf>,
+    /// The socket Laravel Cloud receives queue events and failed jobs on, as
+    /// `unix:///tmp/cloud-init.sock` or `tcp://127.0.0.1:9000`.
+    pub events: String,
 }
 
 /// Laravel Cloud's description of an application's managed queues.
@@ -555,6 +561,7 @@ impl FromStr for CloudQueue {
                 .agent
                 .filter(|agent| agent.enabled)
                 .map(|agent| agent.socket.unwrap_or_else(|| "/tmp/cloud-agent.sock".into())),
+            events: "unix:///tmp/cloud-init.sock".into(),
         })
     }
 }
@@ -681,6 +688,7 @@ mod tests {
             ("SQS_PREFIX", "https://sqs.eu-west-1.amazonaws.com/123456789012"),
             ("SQS_SUFFIX", "-production"),
             ("SQS_QUEUE", "emails"),
+            ("LARAVEL_CLOUD_LOG_SOCKET", "unix:///run/cloud-events.sock"),
             (
                 "LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG",
                 r#"{"driver":"cloud","connection":{"driver":"sqs","region":"us-east-2",
@@ -722,6 +730,7 @@ mod tests {
             cloud.agent.as_deref(),
             Some(std::path::Path::new("/tmp/cloud-agent.sock"))
         );
+        assert_eq!(cloud.events, "unix:///run/cloud-events.sock");
         assert!(!Queue::default().connections.contains_key("cloud"));
     }
 

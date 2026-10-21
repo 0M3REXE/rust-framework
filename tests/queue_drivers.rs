@@ -583,14 +583,54 @@ mod sqs {
         results
     }
 
+    /// A fake Laravel Cloud event socket, collecting the events written to it.
+    fn events(socket: &std::path::Path) -> Results {
+        use tokio::io::AsyncBufReadExt;
+
+        let events = Results::default();
+        let listener = tokio::net::UnixListener::bind(socket).unwrap();
+        let collected = Arc::clone(&events);
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let collected = Arc::clone(&collected);
+                tokio::spawn(async move {
+                    let mut lines = tokio::io::BufReader::new(stream).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        collected.lock().unwrap().push(serde_json::from_str(&line).unwrap());
+                    }
+                });
+            }
+        });
+
+        events
+    }
+
+    /// The events collected once there are `expected` of them.
+    async fn collected(events: &Results, expected: usize) -> Vec<serde_json::Value> {
+        for _ in 0..50 {
+            if events.lock().unwrap().len() >= expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        events.lock().unwrap().clone()
+    }
+
+    fn of_type<'a>(events: &'a [serde_json::Value], kind: &str) -> Vec<&'a serde_json::Value> {
+        events.iter().filter(|event| event["type"] == kind).collect()
+    }
+
     #[tokio::test]
     #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
-    async fn cloud_workers_take_jobs_from_the_agent_and_report_them() {
+    async fn cloud_workers_take_jobs_from_the_agent_and_report_them_to_laravel_cloud() {
         let client = client().await;
         let (name, url) = create_queue(&client, "managed").await;
         let directory = crate::support::TempDir::new("queue-cloud");
         let socket = directory.join("agent.sock");
         let results = agent(socket.clone(), url.clone()).await;
+        let events_socket = directory.join("events.sock");
+        let events = events(&events_socket);
 
         let config = serde_json::json!({
             "driver": "cloud",
@@ -600,37 +640,83 @@ mod sqs {
         });
         let mut cloud: CloudQueue = config.to_string().parse().unwrap();
         cloud.connection.endpoint = Some(endpoint());
+        cloud.events = format!("unix://{}", events_socket.display());
         assert_eq!(cloud.queues, std::slice::from_ref(&name));
         let app = application(&directory, cloud.into()).await;
-        app.scope(async { Later.dispatch().await }).await.unwrap();
+        app.scope(async {
+            Later.dispatch().await?;
+            Flaky { id: 7, failures: 5 }.dispatch().await
+        })
+        .await
+        .unwrap();
 
-        work(&app, "")
-            .await
-            .assert_successful()
-            .assert_output_contains("RELEASED");
+        let result = work(&app, "").await;
+        result.assert_successful();
+        assert_eq!(result.output().matches("RELEASED").count(), 1, "{}", result.output());
+        assert_eq!(result.output().matches("RETRYING").count(), 1, "{}", result.output());
         tokio::time::sleep(Duration::from_millis(1500)).await;
-        work(&app, "").await.assert_successful().assert_output_contains("DONE");
+        let result = work(&app, "").await;
+        result
+            .assert_successful()
+            .assert_output_contains("DONE")
+            .assert_output_contains("FAILED");
 
+        let mut ran = records(&app).await;
+        ran.sort();
         assert_eq!(
-            records(&app).await,
+            ran,
             [
+                "failed hook for flaky 7: flaky 7 broke".to_owned(),
+                "flaky 7 ran as attempt 1".to_owned(),
+                "flaky 7 ran as attempt 2".to_owned(),
                 format!("later ran as attempt 1 on {name}"),
                 format!("later ran as attempt 2 on {name}"),
             ]
         );
         let results = results.lock().unwrap().clone();
-        assert_eq!(results.len(), 2, "{results:?}");
+        assert_eq!(results.len(), 4, "{results:?}");
         assert!(
             results.iter().all(|result| result["status"] == "processed"),
             "{results:?}"
         );
-        assert_ne!(
-            results[0]["messageId"], results[1]["messageId"],
-            "a release sends a new message"
-        );
         assert_eq!(
             count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
             0
+        );
+
+        // Laravel Cloud hears about every job, and keeps the one that failed for good...
+        let events = collected(&events, 11).await;
+        assert!(
+            events.iter().all(|event| event["queue"] == name.as_str()),
+            "{events:#?}"
+        );
+        assert_eq!(of_type(&events, "queued").len(), 2, "{events:#?}");
+        assert_eq!(of_type(&events, "started").len(), 4, "{events:#?}");
+        assert_eq!(of_type(&events, "released").len(), 2, "{events:#?}");
+        assert_eq!(of_type(&events, "processed").len(), 1, "{events:#?}");
+        assert_eq!(of_type(&events, "failed").len(), 1, "{events:#?}");
+        assert!(of_type(&events, "failed")[0]["duration_ms"].is_u64());
+        let failed_jobs: Vec<_> = events
+            .iter()
+            .filter(|event| event["_cloud_event"] == "failed_job")
+            .collect();
+        assert_eq!(failed_jobs.len(), 1, "{events:#?}");
+        let failed_job = failed_jobs[0];
+        assert_eq!(failed_job["job_name"], "drivers.flaky");
+        assert_eq!(failed_job["attempts"], 2);
+        assert!(
+            failed_job["payload"].as_str().unwrap().contains(r#""id":7"#),
+            "{failed_job}"
+        );
+        let preview = failed_job["exception_preview"].as_str().unwrap();
+        assert!(
+            preview.contains(": flaky 7 broke in tests/queue_drivers.rs:"),
+            "{preview}"
+        );
+        assert!(failed_job["started_at"].as_str().unwrap().len() == 26, "{failed_job}");
+        assert!(
+            failed(&app).await.is_empty(),
+            "Laravel Cloud keeps the failed job, not the table"
         );
     }
 }

@@ -107,8 +107,8 @@ pub trait Driver: Send + Sync + 'static {
 
 /// One reservation of a job, which a worker runs and then settles.
 ///
-/// `renew`, `delete` and `release` return `false` when the reservation lapsed and another worker
-/// took the job, so the worker leaves it alone.
+/// `renew`, `delete` and `release` return `false`, and `fail` returns [`Failed::Lost`], when the
+/// reservation lapsed and another worker took the job, so the worker leaves it alone.
 pub trait ReservedJob: Send + Sync + 'static {
     /// The queue the job was reserved from.
     fn queue(&self) -> &str;
@@ -149,6 +149,37 @@ pub trait ReservedJob: Send + Sync + 'static {
     ///
     /// Fails when the backend can't be reached.
     fn release(&self, delay: Duration, failures: u32) -> impl Future<Output = Result<bool>> + Send;
+
+    /// Remove a job that failed for good with `error`, and say what became of it.
+    ///
+    /// By default, the job is [deleted](Self::delete), and the worker keeps it with the
+    /// application's failed jobs. A driver whose backend keeps failed jobs itself, such as
+    /// Laravel Cloud's, records the failure there and returns [`Failed::Kept`].
+    ///
+    /// # Errors
+    ///
+    /// Fails when the backend can't be reached.
+    fn fail(&self, error: &Error) -> impl Future<Output = Result<Failed>> + Send {
+        let _ = error;
+        async move {
+            Ok(if self.delete().await? {
+                Failed::Removed
+            } else {
+                Failed::Lost
+            })
+        }
+    }
+}
+
+/// What became of a job that failed for good, as [`ReservedJob::fail`] reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failed {
+    /// The job was removed, and the worker keeps it with the application's failed jobs.
+    Removed,
+    /// The job was removed, and the driver kept the failure itself.
+    Kept,
+    /// The reservation lapsed and another worker took the job, so this worker leaves it alone.
+    Lost,
 }
 
 /// A [`Driver`] behind a pointer, so connections can be chosen when the application runs.
@@ -185,6 +216,7 @@ pub(crate) trait ErasedJob: Send + Sync {
     fn renew(&self) -> BoxFuture<'_, Result<bool>>;
     fn delete(&self) -> BoxFuture<'_, Result<bool>>;
     fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>>;
+    fn fail<'a>(&'a self, error: &'a Error) -> BoxFuture<'a, Result<Failed>>;
 }
 
 impl<J: ReservedJob> ErasedJob for J {
@@ -218,6 +250,10 @@ impl<J: ReservedJob> ErasedJob for J {
 
     fn release(&self, delay: Duration, failures: u32) -> BoxFuture<'_, Result<bool>> {
         Box::pin(ReservedJob::release(self, delay, failures))
+    }
+
+    fn fail<'a>(&'a self, error: &'a Error) -> BoxFuture<'a, Result<Failed>> {
+        Box::pin(ReservedJob::fail(self, error))
     }
 }
 

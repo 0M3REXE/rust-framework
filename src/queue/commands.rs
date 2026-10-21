@@ -112,7 +112,7 @@ impl Work {
                     error_wait = None;
                     (!self.stop_when_empty).then_some(sleep)
                 }
-                Err(error) if self.stop_when_empty => {
+                Err(error) if self.stop_when_empty || stops_worker(&error) => {
                     while let Some(finished) = running.next().await {
                         write(finished, console);
                     }
@@ -148,6 +148,18 @@ impl Work {
         }
 
         Ok(())
+    }
+}
+
+/// Whether an error means the worker can't go on, so it stops rather than trying again: Laravel
+/// Cloud's agent is unreachable, and Laravel Cloud restarts the worker.
+fn stops_worker(error: &Error) -> bool {
+    #[cfg(feature = "sqs")]
+    return error.is::<super::cloud::AgentUnreachable>();
+    #[cfg(not(feature = "sqs"))]
+    {
+        let _ = error;
+        false
     }
 }
 

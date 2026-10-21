@@ -333,6 +333,13 @@ pub(crate) struct SqsJob {
     reserved: Reserved,
 }
 
+impl SqsJob {
+    /// The message's job, with its counts.
+    pub(crate) const fn reserved(&self) -> &Reserved {
+        &self.reserved
+    }
+}
+
 impl ReservedJob for SqsJob {
     fn queue(&self) -> &str {
         &self.queue

@@ -33,7 +33,7 @@
 
 mod attempt;
 #[cfg(feature = "sqs")]
-mod cloud;
+pub(crate) mod cloud;
 pub(crate) mod commands;
 #[cfg(feature = "database")]
 mod database;
@@ -64,7 +64,7 @@ use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
 pub use self::dispatch::{Delay, PendingDispatch};
-pub use self::driver::{ConnectionDefinition, Driver, Drivers, HEARTBEAT, LEASE, ReservedJob};
+pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{Pushed, QueueFake, fake};
 #[doc(hidden)]
@@ -277,6 +277,15 @@ impl QueueManager {
         }
         .boxed()
         .shared()
+    }
+
+    /// Laravel Cloud's managed queues, when the application has them.
+    #[cfg(all(feature = "sqs", feature = "database"))]
+    pub(crate) fn cloud(&self) -> Option<&crate::config::queue::CloudQueue> {
+        self.connections.values().find_map(|connection| match connection {
+            ConnectionConfig::Cloud(cloud) => Some(cloud),
+            _ => None,
+        })
     }
 
     fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
