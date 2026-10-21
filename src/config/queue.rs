@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -15,11 +16,12 @@ use super::{DriverSettings, Env};
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
 /// | `default` | `QUEUE_CONNECTION` | `database` |
-/// | `connections` | | `database`, `sqs`, `sync` and `null`, and `cloud` on Laravel Cloud |
+/// | `connections` | | `database`, `redis`, `sqs`, `sync` and `null`, and `cloud` on Laravel Cloud |
 /// | `failed` | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table |
 ///
-/// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, and the
-/// `sqs` connection reads the variables [`SqsQueue::from_env`] lists. When
+/// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, the
+/// `redis` connection reads `REDIS_QUEUE_CONNECTION` and `REDIS_QUEUE`, and the `sqs` connection
+/// reads the variables [`SqsQueue::from_env`] lists. When
 /// `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG` is set, as Laravel Cloud sets it for an application with
 /// managed queues, the `cloud` connection uses them. No connection is opened while reading
 /// configuration.
@@ -55,6 +57,7 @@ impl Default for Queue {
         };
         queue
             .add_connection("database", DatabaseQueue::new())
+            .add_connection("redis", RedisQueue::new())
             .add_connection("sqs", SqsQueue::new())
             .add_connection("sync", ConnectionConfig::Sync)
             .add_connection("null", ConnectionConfig::Null);
@@ -69,6 +72,7 @@ impl Queue {
         let mut queue = Self::default();
         queue.default = env.get("QUEUE_CONNECTION").unwrap_or(queue.default);
         queue.add_connection("database", DatabaseQueue::from_env(env));
+        queue.add_connection("redis", RedisQueue::from_env(env));
         queue.add_connection("sqs", SqsQueue::from_env(env));
         if let Some(mut cloud) = env.get::<CloudQueue>("LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG") {
             cloud.events = env.get("LARAVEL_CLOUD_LOG_SOCKET").unwrap_or(cloud.events);
@@ -107,6 +111,8 @@ impl Queue {
 pub enum ConnectionConfig {
     /// In a database table, which the application creates with the jobs table schema.
     Database(DatabaseQueue),
+    /// In Redis, through a named Redis connection. Needs the `redis` feature.
+    Redis(RedisQueue),
     /// In Amazon SQS queues. Needs the `sqs` feature.
     Sqs(SqsQueue),
     /// In Laravel Cloud's managed queues, which are SQS queues. Needs the `sqs` feature.
@@ -139,11 +145,12 @@ impl ConnectionConfig {
         }
     }
 
-    /// The connection's driver: `database`, `sqs`, `cloud`, `sync`, `null`, or a registered driver's name.
+    /// The connection's driver: `database`, `redis`, `sqs`, `cloud`, `sync`, `null`, or a registered driver's name.
     #[must_use]
     pub fn driver(&self) -> &str {
         match self {
             Self::Database(_) => "database",
+            Self::Redis(_) => "redis",
             Self::Sqs(_) => "sqs",
             Self::Cloud(_) => "cloud",
             Self::Sync => "sync",
@@ -157,6 +164,7 @@ impl ConnectionConfig {
     pub fn queue(&self) -> &str {
         match self {
             Self::Database(database) => &database.queue,
+            Self::Redis(redis) => &redis.queue,
             Self::Sqs(sqs) => &sqs.queue,
             Self::Cloud(cloud) => &cloud.connection.queue,
             Self::Sync | Self::Null => "default",
@@ -168,6 +176,12 @@ impl ConnectionConfig {
 impl From<DatabaseQueue> for ConnectionConfig {
     fn from(queue: DatabaseQueue) -> Self {
         Self::Database(queue)
+    }
+}
+
+impl From<RedisQueue> for ConnectionConfig {
+    fn from(queue: RedisQueue) -> Self {
+        Self::Redis(queue)
     }
 }
 
@@ -294,6 +308,78 @@ impl DatabaseQueue {
 }
 
 impl Default for DatabaseQueue {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A connection keeping jobs in Redis, through a named Redis connection: the `redis` driver. Needs
+/// the `redis` feature.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use laravel::config::queue::RedisQueue;
+///
+/// let queue = RedisQueue::new().connection("queues").queue("emails").block_for(Duration::from_secs(5));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedisQueue {
+    /// The Redis connection's name, `default` by default.
+    pub connection: String,
+    /// The queue jobs join unless they name another.
+    pub queue: String,
+    /// How long a worker waits for a job to be pushed when none is available, or `None` to return
+    /// straight away. Waiting needs a connection to one server, not a cluster.
+    pub block_for: Option<Duration>,
+}
+
+impl RedisQueue {
+    /// A connection using the `default` Redis connection and the `default` queue, without waiting for jobs.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            connection: "default".into(),
+            queue: "default".into(),
+            block_for: None,
+        }
+    }
+
+    /// A connection using `REDIS_QUEUE_CONNECTION` and `REDIS_QUEUE`, when they're set.
+    pub fn from_env(env: &Env) -> Self {
+        let queue = Self::new();
+
+        Self {
+            connection: env.get("REDIS_QUEUE_CONNECTION").unwrap_or(queue.connection),
+            queue: env.get("REDIS_QUEUE").unwrap_or(queue.queue),
+            block_for: queue.block_for,
+        }
+    }
+
+    /// Use another Redis connection.
+    #[must_use]
+    pub fn connection(mut self, name: impl Into<String>) -> Self {
+        self.connection = name.into();
+        self
+    }
+
+    /// Use another default queue.
+    #[must_use]
+    pub fn queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = queue.into();
+        self
+    }
+
+    /// Have a worker wait up to `block_for` for a job to be pushed when none is available, so it
+    /// takes the job as soon as it's pushed. A zero duration doesn't wait.
+    #[must_use]
+    pub const fn block_for(mut self, block_for: Duration) -> Self {
+        self.block_for = Some(block_for);
+        self
+    }
+}
+
+impl Default for RedisQueue {
     fn default() -> Self {
         Self::new()
     }
@@ -739,6 +825,8 @@ mod tests {
             ("DB_QUEUE", "emails"),
             ("DB_QUEUE_FAILED_CONNECTION", "audit"),
             ("DB_QUEUE_FAILED_TABLE", "dead_jobs"),
+            ("REDIS_QUEUE_CONNECTION", "queues"),
+            ("REDIS_QUEUE", "mail"),
         ]);
         let queue = Queue::from_env(&env);
 
@@ -750,6 +838,10 @@ mod tests {
                 table: "queued_jobs".into(),
                 queue: "emails".into(),
             })
+        );
+        assert_eq!(
+            queue.connections["redis"],
+            RedisQueue::new().connection("queues").queue("mail").into()
         );
         assert_eq!(
             queue.failed,

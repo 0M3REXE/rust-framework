@@ -5,6 +5,7 @@
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
     - [The failed jobs table](#the-failed-jobs-table)
+    - [Redis](#redis)
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
 - [Creating jobs](#creating-jobs)
@@ -64,21 +65,24 @@ The queue's configuration names the default connection and the connections thems
 | `connections["database"]` connection | `DB_QUEUE_CONNECTION` | the default database connection |
 | `connections["database"]` table | `DB_QUEUE_TABLE` | `jobs` |
 | `connections["database"]` queue | `DB_QUEUE` | `default` |
+| `connections["redis"]` connection | `REDIS_QUEUE_CONNECTION` | `default` |
+| `connections["redis"]` queue | `REDIS_QUEUE` | `default` |
 | `connections["sqs"]` | `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, and the AWS credentials | See [Amazon SQS](#amazon-sqs) |
 | `connections["cloud"]` | `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, which Laravel Cloud sets | See [Laravel Cloud](#laravel-cloud) |
 | `failed` connection | `DB_QUEUE_FAILED_CONNECTION` | the default database connection |
 | `failed` table | `DB_QUEUE_FAILED_TABLE` | `failed_jobs` |
 
-Laravel Omega defines `database`, `sqs`, `sync`, and `null` connections by default, and a `cloud` connection on Laravel Cloud. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
+Laravel Omega defines `database`, `redis`, `sqs`, `sync`, and `null` connections by default, and a `cloud` connection on Laravel Cloud. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
-use laravel::config::queue::{ConnectionConfig, DatabaseQueue, Queue, SqsQueue};
+use laravel::config::queue::{ConnectionConfig, DatabaseQueue, Queue, RedisQueue, SqsQueue};
 
 pub fn config(env: &Env) -> Queue {
     let mut queue = Queue::from_env(env);
 
     queue.add_connection("database", DatabaseQueue::from_env(env));
+    queue.add_connection("redis", RedisQueue::from_env(env));
     queue.add_connection("sqs", SqsQueue::from_env(env));
     queue.add_connection("sync", ConnectionConfig::Sync);
     queue.add_connection("null", ConnectionConfig::Null);
@@ -104,7 +108,7 @@ queue.failed = FailedJobs::Null;
 ```
 
 > [!NOTE]
-> The default connection must exist, and a connection using a [driver of your own](#writing-a-driver) needs that driver registered. The table names of database connections and of failed jobs can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed or a worker starts, so an unreachable database or SQS endpoint never stops the application from booting.
+> The default connection must exist, and a connection using a [driver of your own](#writing-a-driver) needs that driver registered. The table names of database connections and of failed jobs can contain only letters, digits, underscores, and a schema qualifier. Otherwise, the application stops before it serves a request or runs a command. Connections don't open their backend until a job is pushed or a worker starts, so an unreachable database, Redis server, or SQS endpoint never stops the application from booting.
 
 <a name="drivers"></a>
 ### Drivers
@@ -112,12 +116,13 @@ queue.failed = FailedJobs::Null;
 | Driver | Keeps jobs |
 | --- | --- |
 | `database` | In a table, through a [database connection](database.md), for [`queue:work`](#running-the-worker) to run. Every process and server that uses the table shares the jobs. |
+| `redis` | In [Redis](#redis), through a [Redis connection](redis.md), for `queue:work` to run. Needs the `redis` feature. |
 | `sqs` | In [Amazon SQS](#amazon-sqs) queues, for `queue:work` to run. Needs the `sqs` feature. |
 | `cloud` | In [Laravel Cloud's managed queues](#laravel-cloud), for `queue:work` to run. Needs the `sqs` feature. |
 | `sync` | Nowhere. Each job runs as it's dispatched, in the dispatching process, and its error is returned from the dispatch. |
 | `null` | Nowhere. Each job is discarded. |
 
-The `database` driver needs one of the [database driver features](database.md#drivers), and the `sqs` and `cloud` drivers need the `sqs` feature. Without them, dispatching to the connection returns an error that names the feature. Packages can add more drivers, as [Writing a driver](#writing-a-driver) shows.
+The `database` driver needs one of the [database driver features](database.md#drivers), the `redis` driver needs the `redis` feature, and the `sqs` and `cloud` drivers need the `sqs` feature. Without them, dispatching to the connection returns an error that names the feature. Packages can add more drivers, as [Writing a driver](#writing-a-driver) shows.
 
 The `sync` connection is useful for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
 
@@ -215,6 +220,46 @@ CREATE TABLE failed_jobs (
 ```
 
 `job_id` is the `JobId` the dispatch returned, and `error` is the error the job failed with. If this table is missing when a job fails for good, the worker reports that it couldn't keep the job, and the job is lost.
+
+<a name="redis"></a>
+### Redis
+
+The `redis` driver keeps jobs in Redis, through one of your [Redis connections](redis.md). Enable Laravel Omega's `redis` feature in your `Cargo.toml`:
+
+```toml
+laravel-omega = { path = "../omega-framework", features = ["database-postgres", "redis"] }
+```
+
+The `redis` connection reads these variables:
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `REDIS_QUEUE_CONNECTION` | The Redis connection | `default` |
+| `REDIS_QUEUE` | The connection's default queue | `default` |
+
+Keep jobs in a different Redis database from your cache store, because clearing the cache deletes every key in the cache's database. By default, the `default` connection uses database 0 and the `cache` connection uses database 1. If `REDIS_URL` names a database, both connections use it, so give the queue a connection of its own in `config.redis`.
+
+In code, build a connection with `RedisQueue::new()` and its `connection`, `queue`, and `block_for` methods:
+
+```rust
+use std::time::Duration;
+
+use laravel::config::queue::RedisQueue;
+
+queue.add_connection("redis", RedisQueue::from_env(env).block_for(Duration::from_secs(5)));
+```
+
+Without `block_for`, a worker that finds no job sleeps for `--sleep` seconds before it checks again. With `block_for`, the worker waits up to that long for a job to be pushed, and takes the job as soon as it arrives. Each worker waits on a Redis connection of its own, so `block_for` doesn't work with a Redis Cluster. With `--stop-when-empty`, the worker waits up to `block_for` one last time before it stops.
+
+The driver pushes, reserves, renews, releases, deletes, and clears jobs with Lua scripts. Redis runs each script without running other commands in between, so two workers never reserve the same job, and no job is left half moved. Jobs on Redis follow the same [retry rules](#how-jobs-are-retried) as jobs in a table:
+
+- A reservation lasts a minute, and the worker renews it every 15 seconds while the job runs. If the reservation lapses, the next worker that checks the queue takes the job ahead of the available jobs.
+- A job's attempt number counts every reservation, including the one that lapsed.
+- A release or a retry waits out its delay, then puts the job back in its place, ahead of the jobs pushed after it.
+- Times are on the application's clock, in milliseconds, so [time travel](testing.md#time-travel) in tests moves them.
+- `queue:clear` deletes every job on the queue, including jobs that workers are running. Those workers leave the jobs alone when they finish.
+
+A queue's keys start with `queues:{name}`, such as `queues:{emails}:delayed`. The braces keep a queue's keys on one node of a Redis Cluster. Laravel Omega writes keys without a prefix, so applications that share a Redis server need different databases. Failed jobs from a Redis connection go to the [failed jobs table](#the-failed-jobs-table), so the `redis` driver needs a database driver feature too, unless you set `queue.failed` to `FailedJobs::Null`.
 
 <a name="amazon-sqs"></a>
 ### Amazon SQS
@@ -696,7 +741,7 @@ Before it stops, the worker waits for the jobs it's running to finish.
 
 `queue:work` works any connection that keeps jobs. It fails for the `sync` connection, which runs its jobs as they're dispatched, and the `null` connection, which discards them.
 
-If the database or SQS is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
+If the database, Redis, or SQS is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
 
 <a name="running-jobs-at-the-same-time"></a>
 ### Running jobs at the same time
@@ -709,7 +754,7 @@ cargo run -- queue:work --concurrency=8
 
 The jobs share one process and the application's services. Concurrency suits jobs that spend their time waiting on the network or the database. Run code that blocks the thread, such as image processing, in [`task::spawn_blocking`](tasks.md#blocking-work). Otherwise it stalls the other jobs.
 
-You can also run several workers, on one server or many. Only one worker takes each job: the `database` driver claims a job with a conditional `UPDATE`, and SQS hides a message from other workers while one has it.
+You can also run several workers, on one server or many. Only one worker takes each job: the `database` driver claims a job with a conditional `UPDATE`, the `redis` driver reserves it with a Lua script, and SQS hides a message from other workers while one has it.
 
 <a name="running-workers-in-production"></a>
 ### Running workers in production
@@ -902,7 +947,7 @@ queue.add_connection(
 );
 ```
 
-Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in `database`, `sqs`, and `cloud` drivers. The factory runs once for each connection that uses the driver, the first time a job is pushed to the connection or a worker works it. If the factory fails, that push or worker fails, and the next one tries again. A connection using a driver that isn't registered stops the application from starting.
+Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in `database`, `redis`, `sqs`, and `cloud` drivers. The factory runs once for each connection that uses the driver, the first time a job is pushed to the connection or a worker works it. If the factory fails, that push or worker fails, and the next one tries again. A connection using a driver that isn't registered stops the application from starting.
 
 <a name="testing"></a>
 ## Testing
@@ -987,6 +1032,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, built-in job middleware such as rate limiting and overlap prevention, chains, batches, and the Redis driver aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs, built-in job middleware such as rate limiting and overlap prevention, chains, and batches aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

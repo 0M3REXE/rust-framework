@@ -48,7 +48,7 @@ database-sqlite = ["database", "sqlx/sqlite"]
 database-postgres = ["database", "sqlx/postgres"]
 ## MySQL and MariaDB database connections.
 database-mysql = ["database", "sqlx/mysql"]
-## Named, lazy Redis connections: `laravel::redis`.
+## Named, lazy Redis connections: `laravel::redis`, and the `redis` cache store, session driver and queue driver.
 redis = ["dep:redis", "dep:rustls"]
 ## Queue connections on Amazon SQS and Laravel Cloud's managed queues: the `sqs` and `cloud` queue drivers.
 sqs = ["dep:aws-config", "dep:aws-sdk-sqs"]

@@ -614,7 +614,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | The `max_retries` and `backoff_*` settings control reconnecting | Reconnecting tries three times, waiting up to a second between attempts, and isn't configurable |
 | Predis can shard keys across servers on the client | Only Redis Cluster spreads keys across servers |
 | `CommandExecuted` events | A `debug` [log line](logging.md#framework-log-lines) for each command and pipeline, with the connection, command name, and duration but not the arguments |
-| `Redis::funnel`, `Redis::throttle`, and the Redis queue driver | Not yet implemented |
+| `Redis::funnel` and `Redis::throttle` | Not yet implemented |
 
 <a name="differs-http-client"></a>
 ### HTTP client
@@ -824,7 +824,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-queues"></a>
 ### Queues
 
-[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*` and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `sqs`, `sync`, and `null` drivers. These differences follow from Rust's types:
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, `sync`, and `null` drivers. These differences follow from Rust's types:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -847,12 +847,13 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `queue:listen` runs each job in a fresh process, so code changes apply | There's no `queue:listen`. A worker runs the code it was compiled with. In development, `npm run dev` restarts the worker when your code changes |
 | `queue:restart` signals workers through the cache | Not yet. Restart workers with your process manager. On `SIGTERM`, a worker finishes its running jobs before it exits |
 | `Queue::extend` registers a connector that returns a `Queue` and its `Job` classes | `app.queue().extend(..)` registers a factory for a `Driver`, whose reserved jobs implement `ReservedJob`. The worker applies the retry rules, and a driver only pushes, reserves, renews, deletes, and releases. See [Writing a driver](queues.md#writing-a-driver) |
+| The `redis` driver keeps each job's payload, with its attempts inside, in a list. It moves lapsed and released jobs to the back of the queue, and its `block_for` and `migration_batch_size` are array settings | The `redis` driver keeps each job's payload and attempts in hashes, under keys such as `queues:{emails}`. A lapsed or released job keeps its place in the queue. `block_for` is a `RedisQueue` setting, and there's no `REDIS_QUEUE_RETRY_AFTER` or `migration_batch_size`. Queues on Redis aren't compatible with Laravel Classic's workers |
 | On FIFO queues, a job's `delay` is ignored | Dispatching a delayed job to a FIFO queue fails, since the job would hold up its group. Dispatch delays longer than SQS's 15 minutes work on standard queues. `on_group` and `deduplication_id` replace `onGroup` and `withDeduplicator`, and overflow to the cache is `SqsOverflow`, without `delete_after_processing` or `flush_on_clear`. SQS queue settings are `SqsQueue` fields, not an array with `key` and `secret` |
 | `queue:retry` takes IDs, `all`, `--queue`, and `--range`, and `queue:prune-failed` deletes old failed jobs | `queue:retry` takes IDs or `all`. `queue:flush --hours=N` deletes old failed jobs, and there's no `queue:prune-failed` or `queue:flush --queue` |
 | `Queue::before`, `Queue::after`, `Queue::failing`, and the `JobProcessing` family of events | Listen for `JobProcessed`, which has the attempt's outcome and duration, and `JobFailed` |
 | A job's `middleware()` method returns job middleware objects, and `through()` adds more to a dispatch | A `middleware(&self)` method on the `#[job]` impl returns a middleware or a tuple of them, and Laravel Omega calls it before each attempt. Middleware aren't stored with the job, so a dispatch can't add any. To choose middleware for one dispatch, store the choice in a field that `middleware` reads. See [Job middleware](queues.md#job-middleware) |
 | A job middleware's `handle` receives the job and `$next`, and calls `$job->release()` | A job middleware is a `#[middleware]` function or a `Middleware` type. It receives an `&Attempt` and `next`, and calls `next.run().await` and `attempt.release(..)`. Values it needs from the job are parameters that the job's `middleware` method passes. A panic in `handle` reaches it as an error |
-| Unique jobs, built-in job middleware such as `WithoutOverlapping` and `RateLimited`, `Bus::pipeThrough`, chains, batches, `queue:monitor`, `queue:pause`, and the Redis and Beanstalkd drivers | Not yet |
+| Unique jobs, built-in job middleware such as `WithoutOverlapping` and `RateLimited`, `Bus::pipeThrough`, chains, batches, `queue:monitor`, `queue:pause`, and the Beanstalkd driver | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing

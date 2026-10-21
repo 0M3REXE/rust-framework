@@ -26,8 +26,8 @@
 //! # Ok(()) }
 //! ```
 //!
-//! The connections are named in `config.queue`, each using the `database`, `sqs`, `cloud`,
-//! `sync` or `null` driver, or a driver an application or package registered with
+//! The connections are named in `config.queue`, each using the `database`, `redis`, `sqs`,
+//! `cloud`, `sync` or `null` driver, or a driver an application or package registered with
 //! [`Drivers::extend`]. A connection's driver is created when a job is first pushed to it, or a
 //! worker first works it.
 
@@ -44,6 +44,8 @@ mod fake;
 mod job;
 mod middleware;
 mod payload;
+#[cfg(feature = "redis")]
+mod redis;
 #[cfg(feature = "sqs")]
 mod sqs;
 mod worker;
@@ -378,8 +380,8 @@ impl QueueManager {
 
 /// Create a built-in driver for a connection.
 #[cfg_attr(
-    not(feature = "database"),
-    expect(unused_variables, reason = "only the database driver resolves services")
+    not(any(feature = "database", feature = "redis")),
+    expect(unused_variables, reason = "only the database and redis drivers resolve services")
 )]
 async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Result<Arc<dyn ErasedDriver>> {
     match definition.config() {
@@ -395,6 +397,15 @@ async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Resul
             500,
             "The database queue needs a database driver feature: [database-sqlite], [database-postgres] or [database-mysql]",
         )),
+        #[cfg(feature = "redis")]
+        ConnectionConfig::Redis(config) => {
+            let redis = services
+                .built::<crate::redis::RedisManager>()
+                .ok_or_else(|| Error::msg(500, "The redis queue needs the Redis manager"))?;
+            Ok(Arc::new(redis::RedisDriver::new(redis, config)))
+        }
+        #[cfg(not(feature = "redis"))]
+        ConnectionConfig::Redis(_) => Err(Error::msg(500, "The [redis] queue driver needs the [redis] feature")),
         #[cfg(feature = "sqs")]
         ConnectionConfig::Sqs(config) => Ok(Arc::new(sqs::SqsDriver(Arc::new(sqs::Sqs::connect(config).await)))),
         #[cfg(feature = "sqs")]

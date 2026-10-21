@@ -20,7 +20,7 @@ pub const LEASE: Duration = Duration::from_secs(60);
 
 /// Keeps a connection's queued jobs, and hands them to workers: the contract behind every queue driver.
 ///
-/// Laravel Omega has `database`, `sqs` and `cloud` drivers. A package adds another by implementing
+/// Laravel Omega has `database`, `redis`, `sqs` and `cloud` drivers. A package adds another by implementing
 /// this trait and [`ReservedJob`], and registering a named factory with [`Drivers::extend`]:
 ///
 /// ```
@@ -251,8 +251,8 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 ///
 /// A connection configured with [`ConnectionConfig::custom`] names its driver, and the driver's
 /// factory creates the connection's driver when a job is first pushed to it or a worker first
-/// works it. Later registrations replace earlier ones, including the built-in `database`, `sqs`
-/// and `cloud` drivers.
+/// works it. Later registrations replace earlier ones, including the built-in `database`,
+/// `redis`, `sqs` and `cloud` drivers.
 ///
 /// ```
 /// use laravel::Application;

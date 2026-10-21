@@ -65,6 +65,8 @@ mod processes;
 mod queue;
 mod queue_drivers;
 mod queue_middleware;
+#[cfg(feature = "redis")]
+mod queue_redis;
 #[cfg(feature = "database")]
 mod queue_worker;
 #[cfg(feature = "redis")]
