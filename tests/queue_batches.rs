@@ -104,7 +104,7 @@ impl Note {
 struct Notes(std::sync::Mutex<Vec<BatchId>>);
 
 /// Matches the batches tables in the queue docs.
-fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
+pub(crate) fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
     match driver {
         Driver::MySql => [
             "CREATE TABLE job_batches (

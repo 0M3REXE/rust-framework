@@ -13,6 +13,7 @@ use super::dispatch::{Delay, send};
 use super::job::Registered;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
+use crate::config::queue::ConnectionConfig;
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -180,14 +181,56 @@ impl Chain {
         member_of: Option<BatchId>,
     ) -> Result<JobId> {
         let manager = QueueManager::of(context.services());
-        let (connection, queue) = self.route(&manager, &job.job)?;
-        let mut payload = Payload::new(job, context);
-        payload.batch = member_of.map(Batched::Member);
-        payload.chain = self;
+        let (payload, connection, queue) = self.into_payload(&manager, job, context, member_of)?;
         let id = payload.id;
 
         send(manager, payload, connection, queue, delay).await?;
         Ok(id)
+    }
+
+    /// The payload of `job` carrying this chain as the rest of it, with the connection and queue
+    /// it goes to.
+    fn into_payload(
+        self,
+        manager: &QueueManager,
+        job: EncodedJob,
+        context: &Context,
+        member_of: Option<BatchId>,
+    ) -> Result<(Payload, String, String)> {
+        let (connection, queue) = self.route(manager, &job.job)?;
+        let mut payload = Payload::new(job, context);
+        payload.batch = member_of.map(Batched::Member);
+        payload.chain = self;
+
+        Ok((payload, connection, queue))
+    }
+
+    /// The payload of the chain's next step, with the connection and queue it goes to, when that
+    /// step can be pushed together with others: a job that isn't debounced, for a connection
+    /// other than `sync`. Otherwise, the chain is given back, to dispatch on its own.
+    pub(crate) fn into_bulk_payload(
+        mut self,
+        manager: &QueueManager,
+        context: &Context,
+        member_of: Option<BatchId>,
+    ) -> Result<Result<(Payload, String, String), Self>> {
+        if self.jobs.is_empty() {
+            return Ok(Err(self));
+        }
+        let job = match self.jobs.remove(0) {
+            Link::Job(job) if job.debounce_id.is_none() => job,
+            link => {
+                self.jobs.insert(0, link);
+                return Ok(Err(self));
+            }
+        };
+        let (connection, _) = self.route(manager, &job.job)?;
+        if matches!(manager.connection(&connection)?, ConnectionConfig::Sync) {
+            self.jobs.insert(0, Link::Job(job));
+            return Ok(Err(self));
+        }
+
+        self.into_payload(manager, job, context, member_of).map(Ok)
     }
 
     /// Dispatch the chain's next step from `context`, carrying the rest of the chain: its next

@@ -20,11 +20,11 @@ use std::time::Duration;
 use aws_sdk_sqs::Client;
 use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_sqs::error::{DisplayErrorContext, ProvideErrorMetadata};
-use aws_sdk_sqs::types::{MessageSystemAttributeName, QueueAttributeName};
+use aws_sdk_sqs::types::{MessageSystemAttributeName, QueueAttributeName, SendMessageBatchRequestEntry};
 use serde::{Deserialize, Serialize};
 
 use super::payload::unix_now;
-use super::{Driver, LEASE, ReservedJob};
+use super::{Driver, LEASE, QueueSizes, ReservedJob};
 use crate::cache::Repository;
 use crate::config::queue::{SqsOverflow, SqsQueue};
 use crate::{Error, Result};
@@ -37,6 +37,9 @@ const MAX_VISIBILITY: i64 = 12 * 60 * 60;
 
 /// The largest message body SQS accepts, in bytes.
 const MAX_MESSAGE: usize = 1024 * 1024;
+
+/// The most messages SQS takes in one batch.
+const MAX_BATCH: usize = 10;
 
 /// Where overflowing payloads are kept in the cache, before a unique ID.
 const OVERFLOW_PREFIX: &str = "laravel:sqs-payloads:";
@@ -126,10 +129,83 @@ impl Sqs {
     pub(crate) async fn send(
         &self,
         url: &str,
-        mut envelope: Envelope,
+        envelope: Envelope,
         delay: Duration,
         deduplication_id: Option<&str>,
     ) -> Result<()> {
+        let message = self.message(url, envelope, delay, deduplication_id).await?;
+
+        self.client
+            .send_message()
+            .queue_url(url)
+            .message_body(message.body)
+            .set_delay_seconds(message.delay_seconds)
+            .set_message_group_id(message.group)
+            .set_message_deduplication_id(message.deduplication_id)
+            .send()
+            .await
+            .map_err(|error| failure("send a job to", url, &error))?;
+
+        Ok(())
+    }
+
+    /// Send jobs' envelopes to a queue in order, in batches of up to 10 messages and 1 MiB.
+    /// Sending stops at the first batch SQS doesn't take in full, so no job arrives ahead of one
+    /// that wasn't sent.
+    async fn send_batches(&self, url: &str, messages: Vec<Message>) -> Result<()> {
+        let mut messages = messages.into_iter().peekable();
+        while messages.peek().is_some() {
+            let mut entries = Vec::new();
+            let mut size = 0;
+            while let Some(message) = messages.next_if(|message| {
+                entries.len() < MAX_BATCH && (entries.is_empty() || size + message.body.len() <= MAX_MESSAGE)
+            }) {
+                size += message.body.len();
+                entries.push(
+                    SendMessageBatchRequestEntry::builder()
+                        .id(entries.len().to_string())
+                        .message_body(message.body)
+                        .set_delay_seconds(message.delay_seconds)
+                        .set_message_group_id(message.group)
+                        .set_message_deduplication_id(message.deduplication_id)
+                        .build()
+                        .map_err(|error| Error::msg(500, format!("A job couldn't be sent to SQS: {error}")))?,
+                );
+            }
+
+            let output = self
+                .client
+                .send_message_batch()
+                .queue_url(url)
+                .set_entries(Some(entries))
+                .send()
+                .await
+                .map_err(|error| failure("send jobs to", url, &error))?;
+            if let Some(failed) = output.failed.first() {
+                return Err(Error::msg(
+                    500,
+                    format!(
+                        "SQS refused {} of the jobs sent to the queue [{url}]: {} {}",
+                        output.failed.len(),
+                        failed.code,
+                        failed.message.as_deref().unwrap_or_default()
+                    ),
+                ));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// The message for a job's envelope, available after `delay`, in hops of at most 15 minutes.
+    /// A FIFO queue's message gets `deduplication_id` or a unique one, and can't be delayed.
+    async fn message(
+        &self,
+        url: &str,
+        mut envelope: Envelope,
+        delay: Duration,
+        deduplication_id: Option<&str>,
+    ) -> Result<Message> {
         let fifo = is_fifo(url);
         let seconds = seconds(delay);
         if fifo && seconds > 0 {
@@ -158,19 +234,44 @@ impl Sqs {
             None => crate::str::uuid7().to_string(),
         });
 
-        self.client
-            .send_message()
-            .queue_url(url)
-            .message_body(body)
+        Ok(Message {
+            body,
             // Without a delay, the queue's own delay applies...
-            .set_delay_seconds((seconds > 0).then(|| i32::try_from(seconds.min(MAX_DELAY)).unwrap_or(0)))
-            .set_message_group_id(group)
-            .set_message_deduplication_id(deduplication_id)
+            delay_seconds: (seconds > 0).then(|| i32::try_from(seconds.min(MAX_DELAY)).unwrap_or(0)),
+            group,
+            deduplication_id,
+        })
+    }
+
+    /// Count a queue's messages by state, as SQS estimates them.
+    async fn sizes(&self, queue: &str) -> Result<QueueSizes> {
+        let url = self.url(queue).await?;
+        let attributes = self
+            .client
+            .get_queue_attributes()
+            .queue_url(&url)
+            .attribute_names(QueueAttributeName::ApproximateNumberOfMessages)
+            .attribute_names(QueueAttributeName::ApproximateNumberOfMessagesDelayed)
+            .attribute_names(QueueAttributeName::ApproximateNumberOfMessagesNotVisible)
             .send()
             .await
-            .map_err(|error| failure("send a job to", url, &error))?;
+            .map_err(|error| failure("count the jobs on", &url, &error))?
+            .attributes
+            .unwrap_or_default();
+        let count = |name: QueueAttributeName| {
+            attributes
+                .get(&name)
+                .and_then(|count| count.parse::<u64>().ok())
+                .unwrap_or_default()
+        };
 
-        Ok(())
+        Ok(QueueSizes {
+            pending: count(QueueAttributeName::ApproximateNumberOfMessages),
+            delayed: count(QueueAttributeName::ApproximateNumberOfMessagesDelayed),
+            reserved: count(QueueAttributeName::ApproximateNumberOfMessagesNotVisible),
+            oldest_pending: None,
+            approximate: true,
+        })
     }
 
     /// Put an envelope's payload in the cache, returning the body of a message carrying its key.
@@ -320,15 +421,28 @@ impl Driver for SqsDriver {
 
     async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
         let url = self.0.url(queue).await?;
-        let grouping = serde_json::from_str::<Grouping>(&payload).unwrap_or_default();
-        let envelope = Envelope {
-            group: grouping.group,
-            ..Envelope::new(payload)
-        };
+        let (envelope, deduplication_id) = Envelope::grouped(payload);
 
-        self.0
-            .send(&url, envelope, delay, grouping.deduplication_id.as_deref())
-            .await
+        self.0.send(&url, envelope, delay, deduplication_id.as_deref()).await
+    }
+
+    async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
+        let url = self.0.url(queue).await?;
+        let mut messages = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let (envelope, deduplication_id) = Envelope::grouped(payload);
+            messages.push(
+                self.0
+                    .message(&url, envelope, Duration::ZERO, deduplication_id.as_deref())
+                    .await?,
+            );
+        }
+
+        self.0.send_batches(&url, messages).await
+    }
+
+    async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
+        self.0.sizes(queue).await.map(Some)
     }
 
     async fn reserve(&self, queues: &[String]) -> Result<Option<SqsJob>> {
@@ -343,25 +457,8 @@ impl Driver for SqsDriver {
 
     /// Purge the queue, returning how many messages SQS counted in it beforehand.
     async fn clear(&self, queue: &str) -> Result<u64> {
+        let count = self.0.sizes(queue).await?.total();
         let url = self.0.url(queue).await?;
-        let attributes = self
-            .0
-            .client
-            .get_queue_attributes()
-            .queue_url(&url)
-            .attribute_names(QueueAttributeName::ApproximateNumberOfMessages)
-            .attribute_names(QueueAttributeName::ApproximateNumberOfMessagesDelayed)
-            .attribute_names(QueueAttributeName::ApproximateNumberOfMessagesNotVisible)
-            .send()
-            .await
-            .map_err(|error| failure("count the jobs on", &url, &error))?;
-        let count = attributes
-            .attributes
-            .unwrap_or_default()
-            .values()
-            .filter_map(|count| count.parse::<u64>().ok())
-            .sum();
-
         self.0
             .client
             .purge_queue()
@@ -408,6 +505,18 @@ impl Envelope {
         }
     }
 
+    /// The envelope for a payload, in the message group its dispatch chose, with the
+    /// deduplication ID its dispatch gave it.
+    fn grouped(payload: String) -> (Self, Option<String>) {
+        let grouping = serde_json::from_str::<Grouping>(&payload).unwrap_or_default();
+        let envelope = Self {
+            group: grouping.group,
+            ..Self::new(payload)
+        };
+
+        (envelope, grouping.deduplication_id)
+    }
+
     /// Read a message's body: an envelope, or a payload some other sender put on the queue.
     pub(crate) fn read(body: String) -> Self {
         serde_json::from_str(&body).unwrap_or_else(|_| Self::new(body))
@@ -416,6 +525,14 @@ impl Envelope {
 
 fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+/// A message ready to send: its body, and the attributes SQS sends it with.
+struct Message {
+    body: String,
+    delay_seconds: Option<i32>,
+    group: Option<String>,
+    deduplication_id: Option<String>,
 }
 
 /// What a received message holds: a job that's due, or one to put off until it is.

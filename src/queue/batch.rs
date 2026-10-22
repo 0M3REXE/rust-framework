@@ -12,13 +12,16 @@ use std::fmt;
 use std::future::IntoFuture;
 use std::panic::Location;
 use std::str::FromStr;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::chain::{Chain, IntoJobs, Link};
+use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
+use crate::config::queue::ConnectionConfig;
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -166,9 +169,11 @@ impl BatchSpec {
 
 /// Dispatch a batch's jobs, each a chain, to the batch's connection and queue if it has them.
 ///
-/// A job on the `sync` connection runs as it's dispatched, and its failure is already recorded,
-/// so its error is reported. Any other error cancels the batch, skips the jobs not yet dispatched
-/// and is returned.
+/// Consecutive jobs for the same connection and queue are pushed together with the driver's
+/// [`bulk`](super::Driver::bulk). A job that's debounced, on the `sync` connection, or a batch
+/// is dispatched on its own. A job on the `sync` connection runs as it's dispatched, and its
+/// failure is already recorded, so its error is reported. Any other error cancels the batch,
+/// skips the jobs not known to be dispatched and is returned.
 async fn push(
     manager: &QueueManager,
     store: &Store,
@@ -178,6 +183,7 @@ async fn push(
     context: &Context,
 ) -> Result<()> {
     let mut jobs = jobs.into_iter();
+    let mut bulk = Bulk::default();
     while let Some(mut chain) = jobs.next() {
         if options.connection.is_some() {
             chain.connection.clone_from(&options.connection);
@@ -185,35 +191,118 @@ async fn push(
         if options.queue.is_some() {
             chain.queue.clone_from(&options.queue);
         }
+        let members: Vec<_> = chain.member_ids().collect();
+
+        let chain = match chain.into_bulk_payload(manager, context, Some(id))? {
+            Ok((payload, connection, queue)) => {
+                if manager.fakes.record(&payload, &connection, &queue, Duration::ZERO) {
+                    continue;
+                }
+                if !bulk.goes_to(&connection, &queue) {
+                    if let Err((error, unpushed)) = bulk.flush(context).await {
+                        return skip(store, id, error, [unpushed, members], jobs, context).await;
+                    }
+                    bulk = Bulk::new(connection, queue);
+                }
+                bulk.add(payload, members);
+                continue;
+            }
+            Err(chain) => chain,
+        };
+
+        if let Err((error, unpushed)) = bulk.flush(context).await {
+            return skip(store, id, error, [unpushed, members], jobs, context).await;
+        }
         let connection = chain
             .connection
             .clone()
             .unwrap_or_else(|| manager.default_connection().to_owned());
-        let members: Vec<_> = chain.member_ids().collect();
-
         let Err(error) = chain.dispatch_next(context, Some(id)).await else {
             continue;
         };
-        if matches!(
-            manager.connection(&connection),
-            Ok(crate::config::queue::ConnectionConfig::Sync)
-        ) {
+        if matches!(manager.connection(&connection), Ok(ConnectionConfig::Sync)) {
             context.report(error);
             continue;
         }
 
-        store.cancel(id).await?;
-        let unpushed: Vec<_> = members
-            .into_iter()
-            .chain(jobs.flat_map(|chain| chain.member_ids().collect::<Vec<_>>()))
-            .collect();
-        if let Some((first, rest)) = unpushed.split_first() {
-            record(id, *first, Ended::Skipped, rest.to_vec(), context.clone()).await?;
-        }
-        return Err(error);
+        return skip(store, id, error, [members, Vec::new()], jobs, context).await;
     }
 
-    Ok(())
+    match bulk.flush(context).await {
+        Ok(()) => Ok(()),
+        Err((error, unpushed)) => skip(store, id, error, [unpushed, Vec::new()], jobs, context).await,
+    }
+}
+
+/// Cancel a batch whose job couldn't be dispatched, skip the `unpushed` members and the jobs of
+/// every chain in `rest`, and return `error`.
+async fn skip(
+    store: &Store,
+    id: BatchId,
+    error: Error,
+    unpushed: [Vec<uuid::Uuid>; 2],
+    rest: impl Iterator<Item = Chain>,
+    context: &Context,
+) -> Result<()> {
+    store.cancel(id).await?;
+    let unpushed: Vec<_> = unpushed
+        .into_iter()
+        .flatten()
+        .chain(rest.flat_map(|chain| chain.member_ids().collect::<Vec<_>>()))
+        .collect();
+    if let Some((first, rest)) = unpushed.split_first() {
+        record(id, *first, Ended::Skipped, rest.to_vec(), context.clone()).await?;
+    }
+
+    Err(error)
+}
+
+/// A batch's jobs waiting to be pushed together to one queue of one connection.
+#[derive(Default)]
+struct Bulk {
+    /// The connection and queue, once a job is waiting.
+    target: Option<(String, String)>,
+    payloads: Vec<Payload>,
+    members: Vec<uuid::Uuid>,
+}
+
+impl Bulk {
+    fn new(connection: String, queue: String) -> Self {
+        Self {
+            target: Some((connection, queue)),
+            ..Self::default()
+        }
+    }
+
+    fn goes_to(&self, connection: &str, queue: &str) -> bool {
+        self.target
+            .as_ref()
+            .is_some_and(|(own_connection, own_queue)| own_connection == connection && own_queue == queue)
+    }
+
+    fn add(&mut self, payload: Payload, members: Vec<uuid::Uuid>) {
+        self.payloads.push(payload);
+        self.members.extend(members);
+    }
+
+    /// Push the waiting jobs, once the current database transaction commits. A failure returns
+    /// the waiting jobs' members, since the driver may have stored only some of them.
+    async fn flush(&mut self, context: &Context) -> Result<(), (Error, Vec<uuid::Uuid>)> {
+        let Some((connection, queue)) = self.target.take() else {
+            return Ok(());
+        };
+        let payloads = std::mem::take(&mut self.payloads);
+        let members = std::mem::take(&mut self.members);
+        let manager = QueueManager::of(context.services());
+        let push = move || async move { manager.bulk(&connection, &queue, &payloads).await };
+
+        #[cfg(feature = "database")]
+        let pushed = crate::db::after_commit(push).await;
+        #[cfg(not(feature = "database"))]
+        let pushed = push().await;
+
+        pushed.map_err(|error| (error, members))
+    }
 }
 
 /// The result of storing a batch.

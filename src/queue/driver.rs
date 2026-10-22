@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use jiff::Timestamp;
 
 use crate::config::queue::{ConnectionConfig, CustomConnection};
 use crate::container::{Registrar, Resolver};
@@ -105,6 +106,74 @@ pub trait Driver: Send + Sync + 'static {
     ///
     /// Fails when the queue can't be cleared.
     fn clear(&self, queue: &str) -> impl Future<Output = Result<u64>> + Send;
+
+    /// Add several jobs to `queue`, available now, in as few round trips as the backend allows.
+    ///
+    /// By default, each payload is [pushed](Self::push) in turn. A driver whose backend stores
+    /// many jobs at once overrides it. The jobs are stored in order, and storing stops at the
+    /// first job that fails, so the jobs after it aren't stored.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a job can't be stored. The jobs before it may have been stored.
+    fn bulk(&self, queue: &str, payloads: Vec<String>) -> impl Future<Output = Result<()>> + Send {
+        async move {
+            for payload in payloads {
+                self.push(queue, payload, Duration::ZERO).await?;
+            }
+
+            Ok(())
+        }
+    }
+
+    /// Count the jobs on `queue` by state, or return `None` when the backend can't count them.
+    ///
+    /// By default, it returns `None`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the queue can't be read.
+    fn sizes(&self, queue: &str) -> impl Future<Output = Result<Option<QueueSizes>>> + Send {
+        let _ = queue;
+        async { Ok(None) }
+    }
+}
+
+/// How many jobs a queue holds in each state, as [`QueueManager::sizes`](super::QueueManager::sizes) reports them.
+///
+/// A driver builds it from its defaults, so fields added later don't break it:
+///
+/// ```
+/// use laravel::queue::QueueSizes;
+///
+/// let sizes = QueueSizes {
+///     pending: 12,
+///     reserved: 2,
+///     ..QueueSizes::default()
+/// };
+///
+/// assert_eq!(sizes.total(), 14);
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QueueSizes {
+    /// Jobs a worker can take now, including jobs whose reservation lapsed.
+    pub pending: u64,
+    /// Jobs waiting out a delay, from their dispatch or a release.
+    pub delayed: u64,
+    /// Jobs a worker has reserved and is running.
+    pub reserved: u64,
+    /// When the next pending job was dispatched, if the backend knows.
+    pub oldest_pending: Option<Timestamp>,
+    /// Whether the backend only estimates the counts, as SQS does.
+    pub approximate: bool,
+}
+
+impl QueueSizes {
+    /// Every job on the queue: pending, delayed and reserved.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.pending.saturating_add(self.delayed).saturating_add(self.reserved)
+    }
 }
 
 /// One reservation of a job, which a worker runs and then settles.
@@ -181,6 +250,8 @@ pub(crate) trait ErasedDriver: Send + Sync {
     fn push<'a>(&'a self, queue: &'a str, payload: String, delay: Duration) -> BoxFuture<'a, Result<()>>;
     fn reserve<'a>(&'a self, queues: &'a [String]) -> BoxFuture<'a, Result<Option<Arc<dyn ErasedJob>>>>;
     fn clear<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<u64>>;
+    fn bulk<'a>(&'a self, queue: &'a str, payloads: Vec<String>) -> BoxFuture<'a, Result<()>>;
+    fn sizes<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<Option<QueueSizes>>>;
 }
 
 impl<D: Driver> ErasedDriver for D {
@@ -197,6 +268,14 @@ impl<D: Driver> ErasedDriver for D {
 
     fn clear<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<u64>> {
         Box::pin(Driver::clear(self, queue))
+    }
+
+    fn bulk<'a>(&'a self, queue: &'a str, payloads: Vec<String>) -> BoxFuture<'a, Result<()>> {
+        Box::pin(Driver::bulk(self, queue, payloads))
+    }
+
+    fn sizes<'a>(&'a self, queue: &'a str) -> BoxFuture<'a, Result<Option<QueueSizes>>> {
+        Box::pin(Driver::sizes(self, queue))
     }
 }
 

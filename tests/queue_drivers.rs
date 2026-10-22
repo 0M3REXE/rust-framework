@@ -226,6 +226,15 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
         result.output()
     );
     assert!(memory.jobs.lock().unwrap().is_empty());
+
+    let sizes = app
+        .scope(async {
+            let manager = laravel::queue::manager();
+            manager.sizes("memory", "drivers").await
+        })
+        .await
+        .unwrap();
+    assert_eq!(sizes, None, "a driver that doesn't count its jobs says so");
 }
 
 /// Never returns from `reserve`, like a long poll on an empty queue.
@@ -302,9 +311,11 @@ mod sqs {
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
     use laravel::config::queue::{CloudQueue, SqsOverflow, SqsQueue};
     use laravel::db;
+    use laravel::queue::QueueSizes;
 
     use super::*;
     use crate::queue::database::create_failed_table;
+    use crate::queue_batches::create_batch_tables;
 
     fn endpoint() -> String {
         std::env::var("OMEGA_TEST_SQS_ENDPOINT").expect("OMEGA_TEST_SQS_ENDPOINT names an SQS emulator")
@@ -367,15 +378,95 @@ mod sqs {
             .create();
         app.scope(async {
             let connection = db::connection()?;
-            connection
-                .query(create_failed_table(connection.driver()))
-                .statement()
-                .await
+            let driver = connection.driver();
+            for sql in std::iter::once(create_failed_table(driver)).chain(create_batch_tables(driver)) {
+                connection.query(sql).statement().await?;
+            }
+            Ok::<_, laravel::Error>(())
         })
         .await
         .unwrap();
 
         app
+    }
+
+    /// Dispatch a batch of `count` jobs, which pushes them to the connection in bulk.
+    async fn dispatch_batch(app: &Application, count: u32) {
+        app.scope(async {
+            laravel::queue::batch((0..count).map(|id| Flaky { id, failures: 0 }).collect::<Vec<_>>()).await
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn sizes(app: &Application, queue: &str) -> QueueSizes {
+        app.scope(async {
+            let manager = laravel::queue::manager();
+            manager.sizes("remote", queue).await
+        })
+        .await
+        .unwrap()
+        .expect("SQS counts its jobs")
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn batches_send_their_jobs_to_sqs_ten_at_a_time() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "bulk").await;
+        let directory = crate::support::TempDir::new("queue-sqs-bulk");
+        let app = application(&directory, connection().queue(&name).into()).await;
+
+        dispatch_batch(&app, 23).await;
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
+            23
+        );
+        assert_eq!(
+            sizes(&app, &name).await,
+            QueueSizes {
+                pending: 23,
+                approximate: true,
+                ..QueueSizes::default()
+            }
+        );
+
+        work(&app, "").await.assert_successful();
+        let mut ran = records(&app).await;
+        ran.sort();
+        let mut expected: Vec<_> = (0..23).map(|id| format!("flaky {id} ran as attempt 1")).collect();
+        expected.sort();
+        assert_eq!(ran, expected);
+        assert_eq!(sizes(&app, &name).await.total(), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn cloud_batches_send_their_jobs_to_sqs_and_report_each_one_queued() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "managed-bulk").await;
+        let directory = crate::support::TempDir::new("queue-cloud-bulk");
+        let events_socket = directory.join("events.sock");
+        let events = events(&events_socket);
+
+        let config = serde_json::json!({
+            "driver": "cloud",
+            "connection": { "driver": "sqs", "region": "us-east-1", "key": "test", "secret": "test", "queue": name },
+            "queues": [name],
+        });
+        let mut cloud: CloudQueue = config.to_string().parse().unwrap();
+        cloud.connection.endpoint = Some(endpoint());
+        cloud.events = format!("unix://{}", events_socket.display());
+        let app = application(&directory, cloud.into()).await;
+
+        dispatch_batch(&app, 12).await;
+        assert_eq!(
+            count(&client, &url, QueueAttributeName::ApproximateNumberOfMessages).await,
+            12
+        );
+        assert_eq!(sizes(&app, &name).await.pending, 12);
+        let events = collected(&events, 12).await;
+        assert_eq!(of_type(&events, "queued").len(), 12, "{events:#?}");
     }
 
     #[derive(db::FromRow)]

@@ -23,12 +23,15 @@
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::{Driver, LEASE, ReservedJob};
+use super::{Driver, LEASE, QueueSizes, ReservedJob};
 use crate::config::queue::RedisQueue;
 use crate::error::{Error, Result};
 use crate::redis::client::Script;
 use crate::redis::client::aio::MultiplexedConnection;
 use crate::redis::{Commands, Connection, RedisManager};
+
+/// How many jobs one bulk script stores at most, so a large bulk doesn't hold up Redis.
+const BULK_JOBS: usize = 1000;
 
 /// How much longer than `block_for` a worker waits for Redis to answer `BLPOP`, before it gives
 /// up on the connection.
@@ -54,6 +57,37 @@ static PUSH: LazyLock<Script> = LazyLock::new(|| {
             redis.call('rpush', available, id)
             redis.call('rpush', notify, 1)
         end
+        ",
+    )
+});
+
+/// Stores jobs available now, given as `ARGV` pairs of the job's ID and its payload.
+static BULK: LazyLock<Script> = LazyLock::new(|| {
+    script(
+        r"
+        for i = 1, #ARGV, 2 do
+            redis.call('hset', payloads, ARGV[i], ARGV[i + 1])
+            redis.call('rpush', available, ARGV[i])
+            redis.call('rpush', notify, 1)
+        end
+        ",
+    )
+});
+
+/// Counts the jobs pending, delayed and reserved at `ARGV[1]`, and returns them with the payload
+/// of the job at the front of the queue. Due delayed jobs and lapsed reservations count as pending.
+static SIZES: LazyLock<Script> = LazyLock::new(|| {
+    script(
+        r"
+        local due = redis.call('zcount', delayed, '-inf', ARGV[1])
+        local lapsed = redis.call('zcount', reserved, '-inf', ARGV[1])
+        local first = redis.call('lindex', available, 0)
+        return {
+            redis.call('llen', available) + due + lapsed,
+            redis.call('zcard', delayed) - due,
+            redis.call('zcard', reserved) - lapsed,
+            first and redis.call('hget', payloads, first) or false,
+        }
         ",
     )
 });
@@ -259,6 +293,48 @@ impl Driver for RedisDriver {
     async fn clear(&self, queue: &str) -> Result<u64> {
         Ok(CLEAR.key(&keys(queue)).invoke_async(&mut self.connection()?).await?)
     }
+
+    /// Store the jobs with one script for every thousand, so each thousand is stored atomically.
+    async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
+        let mut connection = self.connection()?;
+        let keys = keys(queue);
+        for chunk in payloads.chunks(BULK_JOBS) {
+            let mut bulk = BULK.key(&keys);
+            for payload in chunk {
+                bulk.arg(crate::str::uuid7().to_string()).arg(payload);
+            }
+            let () = bulk.invoke_async(&mut connection).await?;
+        }
+
+        Ok(())
+    }
+
+    async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
+        let (pending, delayed, reserved, first): (u64, u64, u64, Option<String>) = SIZES
+            .key(&keys(queue))
+            .arg(unix_millis())
+            .invoke_async(&mut self.connection()?)
+            .await?;
+
+        Ok(Some(QueueSizes {
+            pending,
+            delayed,
+            reserved,
+            oldest_pending: first.as_deref().and_then(dispatched_at),
+            approximate: false,
+        }))
+    }
+}
+
+/// When a payload's job was dispatched, read from the payload.
+fn dispatched_at(payload: &str) -> Option<jiff::Timestamp> {
+    #[derive(serde::Deserialize)]
+    struct Dispatched {
+        dispatched_at: i64,
+    }
+
+    let dispatched: Dispatched = serde_json::from_str(payload).ok()?;
+    jiff::Timestamp::from_second(dispatched.dispatched_at).ok()
 }
 
 pub(crate) struct RedisJob {

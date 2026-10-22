@@ -6,7 +6,8 @@ use laravel::config::Env;
 use laravel::config::queue::{FailedJobs, RedisQueue};
 use laravel::config::redis::ConnectionConfig;
 use laravel::container::Inject;
-use laravel::queue::{Attempt, job};
+use laravel::foundation::ApplicationBuilder;
+use laravel::queue::{Attempt, QueueSizes, job};
 use laravel::redis::{RedisManager, client};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::{Timestamp, ToSpan};
@@ -77,11 +78,11 @@ impl Hold {
 const NOW: i64 = 1_800_000_000;
 const NOW_MS: i64 = NOW * 1000;
 
-fn application(block_for: Option<Duration>) -> (Application, String) {
+fn configure(block_for: Option<Duration>) -> (ApplicationBuilder, String) {
     let (url, queue) = (server(), key("jobs"));
     let mut connection = RedisQueue::new().queue(&queue);
     connection.block_for = block_for;
-    let app = Application::configure()
+    let builder = Application::configure()
         .replace_env(Env::default())
         .with_config(move |config, _| {
             config
@@ -94,8 +95,14 @@ fn application(block_for: Option<Duration>) -> (Application, String) {
         .with_services(|services| {
             services.instance(Records::default());
             services.instance(Gate::default());
-        })
-        .create();
+        });
+
+    (builder, queue)
+}
+
+fn application(block_for: Option<Duration>) -> (Application, String) {
+    let (builder, queue) = configure(block_for);
+    let app = builder.create();
     app.travel_to(Timestamp::from_second(NOW).unwrap());
 
     (app, queue)
@@ -475,6 +482,99 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     assert_eq!(records(&app).await[1..], ["woken as attempt 1"]);
     assert_eq!(state(&app, &queue).await, empty());
+}
+
+async fn sizes(app: &Application, queue: &str) -> QueueSizes {
+    app.scope(async {
+        let manager = laravel::queue::manager();
+        manager.sizes("redis", queue).await
+    })
+    .await
+    .unwrap()
+    .expect("Redis counts its jobs")
+}
+
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
+    let (app, queue) = application(None);
+    dispatch(&app, Note("first".into())).await;
+    app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
+        .await
+        .unwrap();
+    let mut redis = app.resolve::<RedisManager>().await.connection().unwrap();
+    let () = client::cmd("ZADD")
+        .arg(format!("queues:{{{queue}}}:reserved"))
+        .arg(NOW_MS + 60_000)
+        .arg("running")
+        .arg(NOW_MS - 1)
+        .arg("abandoned")
+        .query_async(&mut redis)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sizes(&app, &queue).await,
+        QueueSizes {
+            pending: 2,
+            delayed: 1,
+            reserved: 1,
+            oldest_pending: Some(Timestamp::from_second(NOW).unwrap()),
+            approximate: false,
+        }
+    );
+    app.travel(30.seconds());
+    let due = sizes(&app, &queue).await;
+    assert_eq!((due.pending, due.delayed, due.reserved), (3, 0, 1));
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
+    use laravel::config::database::ConnectionConfig as DatabaseConnection;
+    use laravel::db;
+
+    let directory = crate::support::TempDir::new("queue-redis-bulk");
+    let url = format!("sqlite://{}?mode=rwc", directory.join("batches.sqlite").display());
+    let (builder, queue) = configure(None);
+    let app = builder
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), DatabaseConnection::new(url));
+        })
+        .create();
+    app.scope(async {
+        let connection = db::connection()?;
+        for sql in crate::queue_batches::create_batch_tables(connection.driver()) {
+            connection.query(sql).statement().await?;
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+
+    let notes: Vec<_> = (0..1100).map(|note| format!("note {note:04}")).collect();
+    let id = app
+        .scope(async { laravel::queue::batch(notes.iter().cloned().map(Note).collect::<Vec<_>>()).await })
+        .await
+        .unwrap();
+    let state = state(&app, &queue).await;
+    assert_eq!(state.available, notes);
+    assert_eq!((state.payloads, state.notify), (1100, 1100));
+
+    work(&app, "").await.assert_successful();
+    let ran: Vec<_> = notes.iter().map(|note| format!("{note} as attempt 1")).collect();
+    assert_eq!(records(&app).await, ran);
+    let batch = app
+        .scope(async { laravel::queue::find_batch(id).await })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(batch.is_finished());
 }
 
 #[tokio::test]

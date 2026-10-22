@@ -5,12 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::payload::unix_now;
-use super::{Driver, JobId, LEASE, ReservedJob};
+use super::{Driver, JobId, LEASE, QueueSizes, ReservedJob};
 use crate::config::queue::{DatabaseFailedJobs, DatabaseQueue};
 use crate::db::{AnyConnection, AnyQuery, AnyRow, DatabaseManager};
 use crate::error::Result;
 
 const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
+
+/// How many jobs one `INSERT` adds at most, which keeps its bound values under every database's limit.
+const BULK_ROWS: usize = 500;
 
 /// How many available jobs a worker considers at once, so concurrent workers rarely race for one.
 const CANDIDATES: i64 = 5;
@@ -75,6 +78,72 @@ impl Driver for Jobs {
             .bind(queue)
             .delete()
             .await
+    }
+
+    async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
+        let table = Table::new(self.connection()?, &self.table);
+        let now = unix_now();
+        let mut payloads = payloads.into_iter().peekable();
+        while payloads.peek().is_some() {
+            let rows: Vec<_> = payloads.by_ref().take(BULK_ROWS).collect();
+            let values = vec!["(?, ?, 0, NULL, ?, ?)"; rows.len()].join(", ");
+            let mut insert = table.query(&format!(
+                "INSERT INTO {{table}} ({{queue}}, {{payload}}, {{attempts}}, {{reserved_at}}, {{available_at}}, {{created_at}}) \
+                 VALUES {values}"
+            ));
+            for payload in rows {
+                insert = insert.bind(queue).bind(payload).bind(now).bind(now);
+            }
+            insert.insert().await?;
+        }
+
+        Ok(())
+    }
+
+    /// Count the queue's jobs by state, and read when the next pending job was pushed.
+    async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
+        let table = Table::new(self.connection()?, &self.table);
+        let now = unix_now();
+        let lapsed = now - LEASE_SECONDS;
+        let counts = table
+            .query(
+                "SELECT \
+                 COUNT(CASE WHEN ({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ? THEN 1 END), \
+                 COUNT(CASE WHEN {reserved_at} IS NULL AND {available_at} > ? THEN 1 END), \
+                 COUNT(CASE WHEN {reserved_at} > ? THEN 1 END) \
+                 FROM {table} WHERE {queue} = ?",
+            )
+            .bind(now)
+            .bind(lapsed)
+            .bind(now)
+            .bind(lapsed)
+            .bind(queue)
+            .use_write_connection()
+            .select()
+            .await?;
+        let Some(counts) = counts.first() else {
+            return Ok(Some(QueueSizes::default()));
+        };
+        let oldest = table
+            .query(
+                "SELECT {created_at} FROM {table} \
+                 WHERE {queue} = ? AND (({reserved_at} IS NULL AND {available_at} <= ?) OR {reserved_at} <= ?) \
+                 ORDER BY {id} LIMIT 1",
+            )
+            .bind(queue)
+            .bind(now)
+            .bind(lapsed)
+            .use_write_connection()
+            .scalar::<i64>()
+            .await?;
+
+        Ok(Some(QueueSizes {
+            pending: int(counts, 0)?.cast_unsigned(),
+            delayed: int(counts, 1)?.cast_unsigned(),
+            reserved: int(counts, 2)?.cast_unsigned(),
+            oldest_pending: oldest.and_then(|seconds| jiff::Timestamp::from_second(seconds).ok()),
+            approximate: false,
+        }))
     }
 }
 

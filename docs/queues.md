@@ -42,6 +42,7 @@
     - [Running workers in production](#running-workers-in-production)
     - [Restarting workers](#restarting-workers)
     - [Pausing queues](#pausing-queues)
+    - [Counting jobs](#counting-jobs)
 - [How jobs are retried](#how-jobs-are-retried)
 - [Failed jobs](#failed-jobs)
 - [Events](#events)
@@ -724,7 +725,7 @@ Each job of the batch keeps its own [options](#job-options) and [middleware](#jo
 
 A batch that you dispatch inside a [database transaction](#database-transactions) waits for the transaction to commit, as a single job does. If the transaction rolls back, the queue discards the batch. On the `sync` connection, each job runs when it's dispatched. If a job fails there, its error goes to your [exception reporting](errors.md#reporting-errors), and awaiting the batch still succeeds.
 
-If the queue can't dispatch one of the jobs, it cancels the batch, and awaiting returns the error. The jobs that were already dispatched still run, and the jobs that weren't dispatched count as skipped.
+The queue pushes the batch's jobs in bulk, so a batch of thousands of jobs takes a few round trips to the queue's backend. If the queue can't dispatch one of the jobs, it cancels the batch, and awaiting returns the error. The jobs that were already dispatched still run, and the jobs that weren't dispatched count as skipped.
 
 <a name="batch-callbacks"></a>
 ### Batch callbacks
@@ -1183,6 +1184,32 @@ cargo run -- queue:continue database:emails
 
 The default cache store keeps pauses too. A worker checks them before it takes each job, and prints a line when a queue it works is paused or resumed. While the worker can't read the cache, it uses the pauses it last read. With `--stop-when-empty`, a worker whose queues are all paused stops.
 
+<a name="counting-jobs"></a>
+### Counting jobs
+
+To see how far behind your workers are, count a queue's jobs with the queue manager's `sizes` method. Name the connection and the queue:
+
+```rust
+use laravel::queue;
+
+let manager = queue::manager();
+if let Some(sizes) = manager.sizes("database", "emails").await? {
+    tracing::info!(pending = sizes.pending, running = sizes.reserved, total = sizes.total(), "emails");
+}
+```
+
+`sizes` returns a `QueueSizes`, or `None` when the connection's driver can't count its jobs. It has these fields:
+
+| Field | Counts |
+| --- | --- |
+| `pending` | Jobs that a worker can take now. This includes delayed jobs whose delay has passed, and jobs whose reservation lapsed |
+| `delayed` | Jobs that are waiting out a dispatch delay or a release |
+| `reserved` | Jobs that a worker is running |
+| `oldest_pending` | When the next pending job was dispatched, if the driver knows |
+| `approximate` | Whether the counts are estimates |
+
+The `database` and `redis` drivers count exactly and know `oldest_pending`. On `sqs` and Laravel Cloud, the counts are SQS's estimates, `oldest_pending` is `None`, and a released job counts as reserved until its delay passes. The `sync` and `null` connections keep no jobs, so their counts are zero.
+
 <a name="how-jobs-are-retried"></a>
 ## How jobs are retried
 
@@ -1312,6 +1339,11 @@ impl ReservedJob for BeanstalkdJob {
     async fn release(&self, delay: Duration) -> laravel::Result<bool> { /* release the job with the delay... */ }
 }
 ```
+
+`Driver` has two more methods, which a driver can override:
+
+- `bulk` stores several jobs on a queue, in order and without a delay. A [batch](#job-batches) uses it to push its jobs. By default, it pushes each job in turn. Override it when the backend can store many jobs in one request.
+- `sizes` [counts the jobs](#counting-jobs) on a queue. By default, it returns `None`. Build the `QueueSizes` with `..QueueSizes::default()`, so fields added later don't break your driver.
 
 The worker applies the retry rules and tells the reserved job what to do. A driver follows these rules:
 

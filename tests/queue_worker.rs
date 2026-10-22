@@ -7,7 +7,7 @@ use laravel::container::Inject;
 use laravel::db;
 use laravel::event::Event;
 use laravel::queue::events::{JobFailed, JobProcessed};
-use laravel::queue::{Attempt, JobId, job};
+use laravel::queue::{Attempt, JobId, QueueSizes, job};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::{Timestamp, ToSpan};
 use serde::{Deserialize, Serialize};
@@ -438,11 +438,66 @@ async fn records_after(app: &Application, prefix: &str) -> Vec<String> {
         .collect()
 }
 
+async fn sizes(app: &Application) -> QueueSizes {
+    app.scope(async {
+        let manager = laravel::queue::manager();
+        manager.sizes("database", "default").await
+    })
+    .await
+    .unwrap()
+    .expect("the database driver counts its jobs")
+}
+
+/// A running job counts as reserved until its reservation lapses, then as pending again.
+async fn sizes_contract(app: &Application) {
+    dispatch(app, Note("now".into())).await;
+    app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
+        .await
+        .unwrap();
+    dispatch(app, Note("running".into())).await;
+    dispatch(app, Note("abandoned".into())).await;
+    statement(
+        app,
+        &format!("UPDATE jobs SET attempts = 1, reserved_at = {NOW} WHERE payload LIKE '%running%'"),
+    )
+    .await;
+    statement(
+        app,
+        &format!(
+            "UPDATE jobs SET attempts = 1, reserved_at = {} WHERE payload LIKE '%abandoned%'",
+            NOW - 120
+        ),
+    )
+    .await;
+
+    assert_eq!(
+        sizes(app).await,
+        QueueSizes {
+            pending: 2,
+            delayed: 1,
+            reserved: 1,
+            oldest_pending: Some(Timestamp::from_second(NOW).unwrap()),
+            approximate: false,
+        }
+    );
+    app.travel(30.seconds());
+    let due = sizes(app).await;
+    assert_eq!((due.pending, due.delayed, due.reserved), (3, 0, 1));
+    app.travel(1.minutes());
+    assert_eq!(sizes(app).await.pending, 4);
+
+    statement(app, "DELETE FROM jobs").await;
+    app.travel_to(Timestamp::from_second(NOW).unwrap());
+    assert_eq!(sizes(app).await, QueueSizes::default());
+}
+
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 async fn sqlite_workers_retry_fail_and_recover_jobs() {
     let (_directory, url) = sqlite("queue-worker");
-    worker_contract(&application(url).await).await;
+    let app = application(url).await;
+    sizes_contract(&app).await;
+    worker_contract(&app).await;
 }
 
 #[cfg(feature = "database-postgres")]
@@ -467,7 +522,9 @@ async fn database_contracts(url: String) {
     let app = crate::queue::database::application(url.clone()).await;
     crate::queue::database::push_contract(&app).await;
     crate::queue::database::transaction_contract(&app).await;
-    worker_contract(&application(url.clone()).await).await;
+    let app = application(url.clone()).await;
+    sizes_contract(&app).await;
+    worker_contract(&app).await;
     #[cfg(feature = "database-sqlite")]
     crate::queue_batches::concurrent_completion_contract(&crate::queue_batches::application(url, "database").await)
         .await;

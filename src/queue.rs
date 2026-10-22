@@ -77,7 +77,7 @@ pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch,
 pub use self::chain::{Chain, EncodedJob, Link};
 pub use self::chain::{IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingDispatch};
-pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, ReservedJob};
+pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
@@ -285,6 +285,44 @@ impl QueueManager {
                     .await
             }
         }
+    }
+
+    /// Push several jobs to one queue of a connection, in order, in as few round trips as its
+    /// driver allows.
+    pub(crate) async fn bulk(&self, connection: &str, queue: &str, payloads: &[Payload]) -> Result<()> {
+        if matches!(self.connection(connection)?, ConnectionConfig::Null) {
+            return Ok(());
+        }
+        let payloads = payloads.iter().map(Payload::encode).collect::<Result<Vec<_>>>()?;
+
+        self.driver(connection).await?.bulk(queue, payloads).await
+    }
+
+    /// Count the jobs on a connection's queue by state, or return `None` when its driver can't.
+    ///
+    /// The `sync` and `null` connections keep no jobs, so their counts are zero.
+    ///
+    /// ```no_run
+    /// # async fn example() -> laravel::Result<()> {
+    /// let manager = laravel::queue::manager();
+    /// if let Some(sizes) = manager.sizes(manager.default_connection(), "podcasts").await? {
+    ///     println!("{} waiting, {} running", sizes.pending, sizes.reserved);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails when the connection isn't defined, or its queue can't be read.
+    pub async fn sizes(&self, connection: &str, queue: &str) -> Result<Option<QueueSizes>> {
+        if matches!(
+            self.connection(connection)?,
+            ConnectionConfig::Sync | ConnectionConfig::Null
+        ) {
+            return Ok(Some(QueueSizes::default()));
+        }
+
+        self.driver(connection).await?.sizes(queue).await
     }
 
     /// A connection's driver and its default queue, for a worker or command.

@@ -20,7 +20,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
 use super::sqs::{Opened, Reserved, Sqs, SqsDriver, SqsJob, released_for};
-use super::{Driver, Failed, ReservedJob};
+use super::{Driver, Failed, QueueSizes, ReservedJob};
 use crate::config::queue::CloudQueue;
 use crate::{Error, Result};
 
@@ -49,16 +49,24 @@ impl Driver for CloudDriver {
 
     async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
         self.sqs.push(queue, payload, delay).await?;
-        self.events
-            .emit(json!({
-                "_cloud_event": "queue",
-                "timestamp": timestamp(),
-                "type": "queued",
-                "queue": queue,
-            }))
-            .await;
+        self.queued(queue).await;
 
         Ok(())
+    }
+
+    /// Send the jobs in SQS batches, then report each one queued.
+    async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
+        let count = payloads.len();
+        self.sqs.bulk(queue, payloads).await?;
+        for _ in 0..count {
+            self.queued(queue).await;
+        }
+
+        Ok(())
+    }
+
+    async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
+        self.sqs.sizes(queue).await
     }
 
     /// The agent serves one queue, so a worker for several queues receives from SQS itself.
@@ -99,6 +107,18 @@ impl Driver for CloudDriver {
 }
 
 impl CloudDriver {
+    /// Report a job queued to Laravel Cloud.
+    async fn queued(&self, queue: &str) {
+        self.events
+            .emit(json!({
+                "_cloud_event": "queue",
+                "timestamp": timestamp(),
+                "type": "queued",
+                "queue": queue,
+            }))
+            .await;
+    }
+
     /// The next due job from the agent, sending on the ones that aren't due, as the `sqs` driver
     /// does.
     async fn next(&self, agent: &Arc<Agent>, queue: &str) -> Result<Option<AgentJob>> {
