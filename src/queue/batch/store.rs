@@ -12,13 +12,24 @@ use uuid::Uuid;
 use super::{Batch, BatchId, BatchSpec, Created, Ended, Options, Reached};
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, AnyQuery, AnyRow, AnyTransaction};
-use crate::queue::QueueManager;
 use crate::queue::payload::unix_now;
+use crate::queue::{JobId, QueueManager};
 use crate::{Error, Result};
 
 /// How many jobs' rows one statement inserts or updates, within every database's limit on
 /// placeholders.
 const CHUNK: usize = 200;
+
+/// Which batches `queue:prune-batches` deletes, by when they were finished or created.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Prune {
+    /// Finished batches, by when they finished.
+    Finished,
+    /// Batches that haven't finished, by when they were created.
+    Unfinished,
+    /// Cancelled batches, finished or not, by when they were created.
+    Cancelled,
+}
 
 /// The batches tables on one database connection.
 pub(crate) struct Store {
@@ -287,6 +298,71 @@ impl Store {
             .await?;
 
         Ok(())
+    }
+
+    /// The IDs of the batch's jobs that failed, and haven't succeeded since on a retry.
+    pub(crate) async fn failed_jobs(&self, id: BatchId) -> Result<Vec<JobId>> {
+        let rows = self
+            .query("SELECT job_id FROM {jobs} WHERE batch_id = ? AND status = 'failed' ORDER BY job_id")
+            .bind(id.to_string())
+            .use_write_connection()
+            .select()
+            .await?;
+
+        rows.iter()
+            .map(|row| {
+                let job: String = row.try_get(0_usize)?;
+                job.parse().map_err(|error| {
+                    Error::msg(500, format!("The batch [{id}] has an invalid job ID [{job}]: {error}"))
+                })
+            })
+            .collect()
+    }
+
+    /// Delete the batches that `prune` selects from before `before`, a Unix timestamp, with their
+    /// jobs' rows. Returns how many batches were deleted.
+    pub(crate) async fn prune(&self, prune: Prune, before: i64) -> Result<u64> {
+        let selected = match prune {
+            Prune::Finished => "finished_at IS NOT NULL AND finished_at < ?",
+            Prune::Unfinished => "finished_at IS NULL AND created_at < ?",
+            Prune::Cancelled => "cancelled_at IS NOT NULL AND created_at < ?",
+        };
+        let mut deleted = 0;
+        loop {
+            let rows = self
+                .query(&format!(
+                    "SELECT id FROM {{batches}} WHERE {selected} ORDER BY id LIMIT {CHUNK}"
+                ))
+                .bind(before)
+                .use_write_connection()
+                .select()
+                .await?;
+            let ids = rows
+                .iter()
+                .map(|row| row.try_get::<String>(0_usize))
+                .collect::<Result<Vec<_>, _>>()?;
+            if ids.is_empty() {
+                return Ok(deleted);
+            }
+
+            let placeholders = vec!["?"; ids.len()].join(", ");
+            deleted += self
+                .connection
+                .transaction(async |tx| {
+                    let mut deleted = 0;
+                    for (table, column) in [("jobs", "batch_id"), ("batches", "id")] {
+                        let mut query =
+                            tx.query(self.sql(&format!("DELETE FROM {{{table}}} WHERE {column} IN ({placeholders})")));
+                        for id in &ids {
+                            query = query.bind(id.as_str());
+                        }
+                        deleted = query.delete().await?;
+                    }
+
+                    Ok(deleted)
+                })
+                .await?;
+        }
     }
 
     /// The batch as it's stored now.

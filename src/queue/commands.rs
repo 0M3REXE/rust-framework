@@ -1,5 +1,7 @@
-//! The `queue:*` commands: working a connection's queues, and managing failed jobs.
+//! The `queue:*` commands: working a connection's queues, and managing failed jobs and batches.
 
+#[cfg(feature = "database")]
+mod batches;
 #[cfg(feature = "database")]
 mod failed;
 
@@ -21,6 +23,8 @@ pub(crate) fn register(commands: &mut Commands) {
     commands.add::<Work>().add::<Clear>();
     #[cfg(feature = "database")]
     failed::register(commands);
+    #[cfg(feature = "database")]
+    batches::register(commands);
 }
 
 /// The widest a worker's output line is padded to.

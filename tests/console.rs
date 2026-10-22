@@ -442,7 +442,9 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "queue:failed",
         "queue:flush",
         "queue:forget",
+        "queue:prune-batches",
         "queue:retry",
+        "queue:retry-batch",
         "queue:work",
         "reports",
         "reports:build",
@@ -456,7 +458,16 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "schedule:work",
     ];
     expected.retain(|name| {
-        cfg!(feature = "database") || !["queue:failed", "queue:flush", "queue:forget", "queue:retry"].contains(name)
+        cfg!(feature = "database")
+            || ![
+                "queue:failed",
+                "queue:flush",
+                "queue:forget",
+                "queue:prune-batches",
+                "queue:retry",
+                "queue:retry-batch",
+            ]
+            .contains(name)
     });
 
     for invocation in ["list", "help", "--help", "-h"] {

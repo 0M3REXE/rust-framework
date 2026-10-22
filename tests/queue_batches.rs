@@ -632,3 +632,127 @@ async fn test_attempts_in_a_batch_report_what_the_job_asked_of_it() {
             .contains("isn't one of a batch's jobs")
     );
 }
+
+#[tokio::test]
+async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancelled() {
+    let directory = crate::support::TempDir::new("queue-batches-retry");
+    let app = sqlite(&directory, "database").await;
+    let cancelled = dispatch(&app, queue::batch([item_then("x", "fail")])).await;
+    let id = dispatch(
+        &app,
+        queue::batch([item("a"), item_then("b", "fail"), item_then("c", "fail")])
+            .allow_failures()
+            .then(Note("then".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+    assert_eq!(counts(&app, id).await, (3, 2, 2));
+
+    clear(&app).await;
+    app.resolve::<Repaired>().await.0.store(true, Ordering::SeqCst);
+    let result = app
+        .command(&format!("queue:retry-batch {id} {cancelled} missing"))
+        .await;
+    result
+        .assert_exit_code(1)
+        .assert_error_output_contains(&format!(
+            "Batch [{cancelled}] was cancelled, so its failed jobs can't be retried."
+        ))
+        .assert_error_output_contains("No batch has the ID [missing].");
+    assert_eq!(result.error_output().matches("Pushed failed job [").count(), 2);
+    work(&app, "").await.assert_successful();
+    let mut retried = records(&app).await;
+    retried[..2].sort();
+    assert_eq!(retried, ["b", "c", "then"]);
+    assert_eq!(counts(&app, id).await, (3, 0, 0));
+
+    app.command(&format!("queue:retry-batch {id}"))
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!("Batch [{id}] has no failed jobs."));
+    let failed: Option<i64> = app
+        .scope(async {
+            db::connection()?
+                .query("SELECT COUNT(*) FROM failed_jobs")
+                .scalar()
+                .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(failed, Some(1), "the cancelled batch's failed job is kept");
+}
+
+#[tokio::test]
+async fn prune_batches_deletes_old_batches_with_their_jobs() {
+    let directory = crate::support::TempDir::new("queue-batches-prune");
+    let app = sqlite(&directory, "database").await;
+    let now = jiff::Timestamp::now().as_second();
+    let (old, recent) = (now - 48 * 3600, now - 3600);
+    let mut ids = Vec::new();
+    for name in ["old finished", "recent finished", "old unfinished", "old cancelled"] {
+        ids.push(dispatch(&app, queue::batch([item(name), item(name)])).await);
+    }
+    for (id, set) in ids.iter().zip([
+        format!("created_at = {old}, finished_at = {old}"),
+        format!("created_at = {old}, finished_at = {recent}"),
+        format!("created_at = {old}"),
+        format!("created_at = {old}, finished_at = {recent}, cancelled_at = {recent}"),
+    ]) {
+        statement(&app, &format!("UPDATE job_batches SET {set} WHERE id = '{id}'")).await;
+    }
+
+    app.command("queue:prune-batches")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("Deleted 1 finished batch.");
+    assert_eq!(
+        stored_batches(&app).await,
+        [(ids[1], 2), (ids[2], 2), (ids[3], 2)].map(|(id, jobs)| (id.to_string(), jobs))
+    );
+
+    let result = app.command("queue:prune-batches --unfinished=24 --cancelled=24").await;
+    result.assert_successful();
+    assert_eq!(
+        result.error_output().lines().collect::<Vec<_>>(),
+        [
+            "Deleted 0 finished batches.",
+            "Deleted 1 unfinished batch.",
+            "Deleted 1 cancelled batch."
+        ]
+    );
+    assert_eq!(stored_batches(&app).await, [(ids[1].to_string(), 2)]);
+}
+
+async fn statement(app: &Application, sql: &str) {
+    app.scope(async {
+        db::connection()?
+            .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
+            .statement()
+            .await
+    })
+    .await
+    .unwrap();
+}
+
+/// Each stored batch's ID, in order, with how many job rows it has.
+async fn stored_batches(app: &Application) -> Vec<(String, i64)> {
+    app.scope(async {
+        let rows = db::connection()?
+            .query(
+                "SELECT job_batches.id, (SELECT COUNT(*) FROM job_batch_jobs WHERE batch_id = job_batches.id) \
+                 FROM job_batches ORDER BY job_batches.id",
+            )
+            .select()
+            .await?;
+        let orphans: Option<i64> = db::connection()?
+            .query("SELECT COUNT(*) FROM job_batch_jobs WHERE batch_id NOT IN (SELECT id FROM job_batches)")
+            .scalar()
+            .await?;
+        assert_eq!(orphans, Some(0), "no job rows outlive their batch");
+        rows.iter()
+            .map(|row| Ok((row.try_get(0_usize)?, row.try_get(1_usize)?)))
+            .collect::<laravel::Result<Vec<_>>>()
+    })
+    .await
+    .unwrap()
+}

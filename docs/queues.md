@@ -27,6 +27,7 @@
     - [Chains and batches](#chains-and-batches)
     - [Adding jobs and cancelling batches](#adding-jobs-and-cancelling-batches)
     - [Inspecting batches](#inspecting-batches)
+    - [Pruning batches](#pruning-batches)
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
@@ -290,7 +291,7 @@ use laravel::config::queue::DatabaseBatches;
 queue.batches = DatabaseBatches::new().connection("reporting").table("report_batches").jobs_table("report_batch_jobs");
 ```
 
-Batches need a database driver feature, whichever connection runs their jobs. Laravel Omega doesn't delete old batches, so delete the rows of finished batches yourself when you no longer need them.
+Batches need a database driver feature, whichever connection runs their jobs. To delete old batches, use [`queue:prune-batches`](#pruning-batches).
 
 <a name="redis"></a>
 ### Redis
@@ -749,6 +750,14 @@ queue::batch(jobs).allow_failures().catch(ImportFailed { import_id }).await?;
 
 The `catch` jobs of a batch that allows failures run after the first failure. Its `then` jobs run only if a [retry](#failed-jobs) of each failed job succeeds. A failed job of a batch goes to the failed jobs table. When you retry it with `queue:retry` and the retry succeeds, the job no longer counts as failed.
 
+To retry every failed job of a batch, pass the batch's ID to `queue:retry-batch`. The command takes more than one ID:
+
+```shell
+cargo run -- queue:retry-batch 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
+```
+
+`queue:retry-batch` refuses a cancelled batch, because the worker skips every job of a cancelled batch. A batch is cancelled after its first failure unless it allows failures, so the command is mostly for batches that allow failures.
+
 When a job in a chain fails, the rest of that chain doesn't run, so the batch counts the rest of the chain as skipped.
 
 <a name="chains-and-batches"></a>
@@ -810,6 +819,17 @@ if let Some(batch) = queue::find_batch(batch_id).await? {
 ```
 
 A `Batch` has the accessors `id`, `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, `processed_jobs`, `progress`, `created_at`, `cancelled_at`, and `finished_at`. `progress` is a percentage from 0 to 100. It also has `is_finished`, `is_cancelled`, and `has_failures`. The total includes every job of each chain in the batch, and the jobs that were added to the batch. A failed job is still pending until a retry succeeds. `Batch` implements `Serialize`, so a route can return it as JSON to show the batch's progress.
+
+<a name="pruning-batches"></a>
+### Pruning batches
+
+The batches tables keep every batch until you delete it. `queue:prune-batches` deletes the batches that finished more than 24 hours ago, with their jobs' rows. Use `--hours` to keep them longer, and schedule the command to run daily:
+
+```rust
+schedule.command("queue:prune-batches").args(["--hours=48"]).daily();
+```
+
+The command doesn't delete unfinished batches unless you ask. `--unfinished=N` deletes the unfinished batches created more than N hours ago, and `--cancelled=N` deletes the cancelled batches created more than N hours ago. Delete an unfinished batch only when you've given up on it. Its queued jobs still run, even if the batch was cancelled, because the worker can no longer find the batch. The batch dispatches no callback jobs, and if the batch is a step of a chain, the rest of the chain never runs.
 
 <a name="inside-a-job"></a>
 ## Inside a job
@@ -1446,6 +1466,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet. There's no command to retry the failed jobs of a batch or to prune old batches yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

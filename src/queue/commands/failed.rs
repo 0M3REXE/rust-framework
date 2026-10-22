@@ -106,16 +106,7 @@ impl Retry {
                     continue;
                 }
             };
-            match retry(&manager, &failed, &job).await {
-                Ok(()) => console.info(format!(
-                    "Pushed failed job [{}] back onto the [{}] queue.",
-                    job.id, job.queue
-                )),
-                Err(error) => {
-                    console.error(format!("Failed job [{}] couldn't be retried: {error}", job.id));
-                    failing = true;
-                }
-            }
+            failing |= !retry_and_report(&manager, &failed, &job, console).await;
         }
 
         Ok(u8::from(failing))
@@ -171,6 +162,28 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
     }
 
     retried
+}
+
+/// Retry a failed job, reporting whether it was pushed, and return whether it was.
+pub(super) async fn retry_and_report(
+    manager: &QueueManager,
+    failed: &Failed,
+    job: &FailedJob,
+    console: &mut Console,
+) -> bool {
+    match retry(manager, failed, job).await {
+        Ok(()) => {
+            console.success(format!(
+                "Pushed failed job [{}] back onto the [{}] queue.",
+                job.id, job.queue
+            ));
+            true
+        }
+        Err(error) => {
+            console.error(format!("Failed job [{}] couldn't be retried: {error}", job.id));
+            false
+        }
+    }
 }
 
 /// Push a failed job back onto its queue, then remove it from the failed jobs.
@@ -247,7 +260,7 @@ impl Flush {
     }
 }
 
-const NOT_KEPT: &str = "Failed jobs aren't kept, since [config.queue.failed] is [FailedJobs::Null].";
+pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept, since [config.queue.failed] is [FailedJobs::Null].";
 
 fn job_name(job: &FailedJob) -> String {
     serde_json::from_str::<Value>(&job.payload)

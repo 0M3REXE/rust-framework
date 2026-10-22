@@ -6,7 +6,7 @@
 //! job, dispatches the batch's `then`, `catch` and `finally` jobs.
 
 #[cfg(feature = "database")]
-mod store;
+pub(crate) mod store;
 
 use std::fmt;
 use std::future::IntoFuture;
