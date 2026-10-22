@@ -1,7 +1,7 @@
 //! Request helpers: typed input, URLs and content negotiation.
 
-use laravel::Request;
 use laravel::axum::body::Body;
+use laravel::http::Request;
 use serde::Deserialize;
 
 fn request(uri: &str, headers: &[(&str, &str)]) -> Request {
@@ -235,14 +235,12 @@ fn bearer_tokens_are_read_whatever_the_schemes_case() {
 }
 
 mod bodies {
-    use http_body_util::BodyExt;
     use laravel::config::Env;
-    use laravel::http::{Middleware, Next, Response};
+    use laravel::http::{Middleware, Next, Request, Response};
     use laravel::routing::Router;
     use laravel::testing::MakesHttpRequests;
-    use laravel::{Application, OrAbort, Request};
+    use laravel::{Application, OrAbort};
     use serde::Deserialize;
-    use tower::ServiceExt;
 
     #[derive(Debug, Deserialize)]
     struct Item {
@@ -309,17 +307,12 @@ mod bodies {
 
     /// Send a body exactly as given, as a webhook's sender would.
     async fn send(uri: &str, body: &'static str, headers: &[(&str, &str)]) -> (u16, String) {
-        let mut request = http::Request::post(uri)
-            .header("host", "localhost")
-            .header("content-type", "application/json");
+        let mut request = app().post(uri).header("content-type", "application/json").body(body);
         for (name, value) in headers {
-            request = request.header(*name, *value);
+            request = request.header(name, value);
         }
-        let request = request.body(laravel::axum::body::Body::from(body)).unwrap();
-        let response = app().into_router().oneshot(request).await.unwrap();
-        let status = response.status().as_u16();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, String::from_utf8(body.to_vec()).unwrap())
+        let response = request.await;
+        (response.status().as_u16(), response.text())
     }
 
     #[tokio::test]
@@ -438,7 +431,7 @@ async fn handlers_can_await_helpers_that_borrow_the_request() {
 
 #[test]
 fn debug_output_redacts_credentials_and_passwords() {
-    let request = laravel::Request::from_http(
+    let request = laravel::http::Request::from_http(
         http::Request::get("/login?name=Taylor&password=hunter2&current_password=swordfish")
             .header("cookie", "laravel_session=session-id")
             .header("authorization", "Bearer api-token")

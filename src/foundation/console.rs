@@ -23,6 +23,10 @@ impl Application {
     /// Commands run in the app's own binary, so they see its routes:
     /// `cargo run -- route:list`.
     ///
+    /// It starts its own async runtime, so call it from a synchronous `main`,
+    /// outside any runtime. Inside a runtime, `run` fails with exit status `1`.
+    /// Use [`serve`](Self::serve) there instead.
+    ///
     /// It loads `.env` into the process's environment first, for libraries
     /// that read it directly, so call it from `main` before starting threads
     /// of your own.
@@ -47,6 +51,15 @@ impl Application {
 
     /// Run a command as the process's own, as [`run`](Self::run) does.
     fn run_with(self, program: OsString, arguments: Vec<OsString>) -> ExitCode {
+        // Fail before exporting `.env`, which is only safe before any runtime thread starts...
+        if tokio::runtime::Handle::try_current().is_ok() {
+            eprintln!(
+                "`Application::run` starts its own async runtime, so call it from a synchronous `fn main`. \
+                 Inside a runtime, use `Application::serve`."
+            );
+            return ExitCode::FAILURE;
+        }
+
         // Export `.env` for external libraries before the runtime and logging threads can read it...
         if let Some(contents) = &self.dotenv {
             dotenv::export(contents);
@@ -714,7 +727,7 @@ mod tests {
                 })
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
-            let connection = manager.connection_for::<Sqlite>()?;
+            let connection = manager.default_connection_for::<Sqlite>()?;
             let pool = connection.pool().await?;
             let lease = if held_lease { Some(pool.acquire().await?) } else { None };
             let entered = Arc::new(Notify::new());
@@ -791,7 +804,9 @@ mod tests {
             let release = Arc::clone(&release);
             let finished = Arc::clone(&finished);
             async move {
-                let connection = crate::resolve::<DatabaseManager>().await?.connection_for::<Sqlite>()?;
+                let connection = crate::resolve::<DatabaseManager>()
+                    .await?
+                    .default_connection_for::<Sqlite>()?;
                 let mut tx = connection.begin().await?;
                 entered.notify_one();
                 release.notified().await;
@@ -813,7 +828,7 @@ mod tests {
         let pool = app
             .resolve::<DatabaseManager>()
             .await
-            .connection_for::<Sqlite>()?
+            .default_connection_for::<Sqlite>()?
             .pool()
             .await?;
 

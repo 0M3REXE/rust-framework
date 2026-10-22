@@ -553,7 +553,7 @@ impl ApplicationBuilder {
     /// # use laravel::http::{Middleware, Next, Response};
     /// # struct Debugbar;
     /// # impl Middleware for Debugbar {
-    /// #     async fn handle(&self, request: laravel::Request, next: Next) -> laravel::Result<Response> {
+    /// #     async fn handle(&self, request: laravel::http::Request, next: Next) -> laravel::Result<Response> {
     /// #         Ok(next.run(request).await)
     /// #     }
     /// # }
@@ -721,7 +721,7 @@ impl ApplicationBuilder {
             configure(&mut config, &env);
         }
 
-        env.validate()?;
+        config.validate_env(&env)?;
         if let Some(destination) = config.logging.duplicate_destination() {
             return Err(StartupError::DuplicateLogChannel(destination.name()));
         }

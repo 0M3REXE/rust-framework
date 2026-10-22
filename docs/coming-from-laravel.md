@@ -348,13 +348,13 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Cache::remember('key', 300, fn () => ...)` | `cache::remember("key", ttl, \|\| async { .. }).await?` |
 | `Cache::store('redis')` | `cache::store("redis")?` |
 | `php artisan cache:clear` | `cargo run -- cache:clear` |
-| `Redis::get('key')` | `redis::connection()?.get("key").await?` |
-| `Redis::connection('cache')` | `redis::named("cache")?` |
+| `Redis::get('key')` | `redis::default_connection()?.get("key").await?` |
+| `Redis::connection('cache')` | `redis::connection("cache")?` |
 | `Redis::pipeline(fn ($pipe) => ...)`, `Redis::transaction(fn ($redis) => ...)` | `connection.pipeline(\|pipe\| { .. })`, `connection.transaction(\|tx\| { .. })` |
-| `Redis::publish('orders', json_encode($order))` | `redis::connection()?.publish("orders", order).await?` |
+| `Redis::publish('orders', json_encode($order))` | `redis::default_connection()?.publish("orders", order).await?` |
 | `Redis::command('CLIENT', ['INFO'])` | `connection.command("CLIENT").arg("INFO").await?` |
 | `Redis::eval($script, 1, 'key', $value)` | `connection.eval(script).key("key").arg(value).await?` |
-| `Redis::subscribe(['orders'], fn ($message) => ...)` | `redis::connection()?.subscribe("orders").await?`, a stream of messages |
+| `Redis::subscribe(['orders'], fn ($message) => ...)` | `redis::default_connection()?.subscribe("orders").await?`, a stream of messages |
 | `->middleware('cache.headers:public;max_age=300;etag')` | `.middleware(CacheHeaders::new().public().max_age(..).etag())` |
 | `resources/views/errors/404.blade.php` | `resources/views/errors/404.html`, and `4xx.html` and `5xx.html` for a whole class of statuses |
 | Controller classes | Modules of handler functions |
@@ -382,6 +382,9 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `TransformsRequest` middleware | `request.transform_input(\|input\| ..)` in a middleware |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
 | `DB::select('select * from users where email = ?', [$email])` | `db::query!("SELECT * FROM users WHERE email = {email}").select().await?` |
+| `DB::connection('reporting')->select(..)` | `db::query!(db::connection("reporting")?, "..").select().await?` |
+| `DB::transaction(fn () => ..)`, `DB::beginTransaction()` | `db::transaction(async \|tx\| { .. }).await?`, `db::begin().await?` |
+| `DB::listen(fn ($query) => ..)` | `db::listen(\|query\| { .. })` |
 | `abort(404)` | `laravel::abort!(404)` |
 | `abort(429, headers: [...])` | `laravel::abort(429).with_header(..)` |
 | An exception's status | [`#[derive(Status)]`](errors.md#errors-with-their-own-status) with `#[status(402)]` on the error type, or `exceptions.status::<E>(402)` for another crate's type |
@@ -520,7 +523,7 @@ Laravel Omega aims to feel like Laravel Classic without copying it. Some differe
 | The default session driver is `database` | `cookie`, which needs no table. The `database` driver works once you [create its table](session.md#the-database-session-table) |
 | The in-memory session and cache drivers are named `array` | They're named `memory`, as in `SESSION_DRIVER=memory` and `CACHE_STORE=memory` |
 | Database connections use individual `DB_HOST`, `DB_DATABASE`, and credential settings, or `DB_URL` | Each named connection has a SQLx URL or SQLx's typed options. `DB_CONNECTION` and `DATABASE_URL`, not `DB_URL`, configure the default |
-| Connection lookup and query results are dynamically typed | Lookup is driver-neutral and decodes primitive values by default. `connection_for` and `typed` give typed SQLx access |
+| Connection lookup and query results are dynamically typed | Lookup is driver-neutral and decodes primitive values by default. `default_connection_for` and `typed` give typed SQLx access |
 | Logs go to `storage/logs/laravel.log` at `debug` | Logs go to standard error at `info`. `LOG_CHANNEL` lists channels, such as `daily,stderr`, instead of naming a `stack` |
 | Daily files are named `laravel-2026-10-05.log` | `laravel.2026-10-05.log` |
 | A log file that can't be written fails the request that logs | It stops every command, including `serve`, from starting |
@@ -601,7 +604,8 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | Flysystem adapters, including FTP and SFTP | Local and S3-compatible disks only. S3 requires the `s3` Cargo feature |
 | `Storage` facade | `laravel::storage`, named `Disk` handles, and an injectable `StorageManager` |
 | Writes may return `false`, depending on `throw` | Operations return `Result`. Storage failures return errors |
-| Object visibility and ACL methods | No visibility API. Bucket policy controls S3 access. Local disks serve files publicly or through signed URLs |
+| Object visibility and ACL methods | No visibility API. Bucket policy controls S3 access. Local disks serve files publicly or through signed URLs. Files on public local disks are `0644` and files on other local disks are `0600`, regardless of the umask |
+| `Storage::fake` builds unsigned temporary URLs with an `expiration` parameter | Fakes of disks without a mount build unsigned URLs with `expires` and `operation` parameters, under the disk's name |
 | `storage:link` publishes local files | Configurable URL paths serve files without symlinks. Signed URLs permit either a download or an upload, never both |
 | `get` reads the whole object | `get` reads at most 8 MiB by default. `get_with_limit` accepts a different limit, and `read_stream` avoids loading the whole file into memory |
 | `files` returns a collected list | Listings return streams that can fail while being read. S3 results arrive one page at a time |
@@ -686,7 +690,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| `$file->store('avatars')` saves an upload to a disk | Not yet. Copy the file from its `path` |
+| `$file->store('avatars')` saves an upload to a disk | `avatar.store("avatars").await?` saves to the default disk. `.disk("public")` selects another disk before awaiting |
 | Invalid input in a form redirects back with its errors and old input | So does any `InvalidInput`, whether from [`Valid<T>`](validation.md), `request.validate()`, `request.parse()`, or the handler itself. JSON requests get the same `422` JSON as in Laravel Classic |
 | A body that isn't valid JSON is ignored | It's a `400`. Laravel Omega parses `application/json` and `+json` media types as JSON |
 | A JSON body that's a list or a single value is input, keyed `0`, `1`, … | It isn't input. Read it with `request.json::<T>()?` |
@@ -717,6 +721,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | Cookies can be queued independently of the returned response | Attach cookies to the response with `with_cookie` or `without_cookie`. A discarded response sends none. Outside `web`, cookies are unencrypted |
 | CSRF protection is off in tests | It's on. The test client sends requests as the same origin, so they pass |
 | `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
+| `regenerate()` keeps the old ID's stored session until `regenerate(true)` or garbage collection | `regenerate()` always destroys it, as logging in does in Laravel Classic |
 | The `cookie` driver keeps the session ID in the session cookie and the data in a second cookie, named by the ID | The session cookie holds both, so cookie sessions can't be shared with a Laravel Classic application. Other drivers' session cookies can |
 | The `redis` driver keeps sessions through the `redis` cache store, PHP-serialized, under `REDIS_PREFIX` and the cache prefix, and `SESSION_STORE` can pick another store | It keeps the JSON payload directly on `SESSION_CONNECTION`, under the cache prefix alone, so Redis sessions can't be shared with a Laravel Classic application. There's no `SESSION_STORE` |
 | The `sessions` table's `payload` is base64 and its `last_activity` an `INTEGER` | The `payload` is the JSON as it is, and `last_activity` is a `BIGINT`, so it lasts past 2038. Payloads are JSON rather than PHP's `serialize`, so a table can't be shared with a Laravel Classic application. `user_id` stays `NULL` until there's authentication |
