@@ -8,18 +8,21 @@ use serde_json::{Map, Value};
 use tracing::Instrument;
 
 use super::attempt::Requested;
+use super::chain::{Chain, Link};
 use super::job::Registered;
-use super::{Attempt, Job, JobId};
+use super::{Attempt, JobId};
 use crate::context::Context;
 use crate::{Error, Result};
 
 /// The payload format this version of Laravel Omega writes and reads.
 const VERSION: u32 = 1;
 
-/// A job as the queue stores it: its name and data, with the context it was dispatched in.
+/// A job as the queue stores it: its name and data, with the context it was dispatched in and the
+/// rest of its chain.
 ///
 /// Options such as tries and backoff aren't stored: the worker reads them from the job's type
-/// when it runs, so a deployment that changes them applies to jobs already queued.
+/// when it runs, so a deployment that changes them applies to jobs already queued. The chain is
+/// stored, since only the payload knows which jobs follow this one.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Payload {
     pub(crate) version: u32,
@@ -38,6 +41,9 @@ pub(crate) struct Payload {
     /// The ID an SQS FIFO queue drops later copies of the job by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deduplication_id: Option<String>,
+    /// The jobs to dispatch once this one succeeds, and where they go.
+    #[serde(default, skip_serializing_if = "Chain::is_empty")]
+    pub(crate) chain: Chain,
 }
 
 /// Where and how many times a job is running: its connection, queue and attempt number.
@@ -49,22 +55,21 @@ pub(crate) struct Place<'a> {
 }
 
 impl Payload {
-    /// The payload for dispatching `job` from `context`, with a new ID.
-    pub(crate) fn new<J: Job>(job: &J, context: &Context) -> Result<Self> {
-        let data = serde_json::to_value(job)
-            .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
+    /// The payload for dispatching an encoded job from `context`, with a new ID and no chain.
+    pub(crate) fn new(job: Link, context: &Context) -> Result<Self> {
         let values = context.values();
 
         Ok(Self {
             version: VERSION,
             id: JobId::generate()?,
-            job: J::NAME.to_owned(),
-            data,
+            job: job.job,
+            data: job.data,
             context: values.logged.clone(),
             hidden_context: values.hidden().clone(),
             dispatched_at: unix_now(),
             group: None,
             deduplication_id: None,
+            chain: Chain::default(),
         })
     }
 
@@ -80,8 +85,9 @@ impl Payload {
     }
 
     /// Run one attempt of the job in a fresh context of the current application, with the values
-    /// of the context it was dispatched in.
-    pub(crate) async fn run(&self, place: Place<'_>) -> Outcome {
+    /// of the context it was dispatched in. Returns how it ended, and the rest of its chain with
+    /// the jobs it added, which is empty when the job couldn't run.
+    pub(crate) async fn run(&self, place: Place<'_>) -> (Outcome, Chain) {
         if self.version != VERSION {
             let error = Error::msg(
                 500,
@@ -90,13 +96,13 @@ impl Payload {
                     self.job, self.version
                 ),
             );
-            return Outcome::Failed { error, retry: false };
+            return (Outcome::Failed { error, retry: false }, Chain::default());
         }
 
         self.in_context(place, async {
             let registered = match Registered::find(&self.job) {
                 Ok(registered) => registered,
-                Err(error) => return Outcome::Failed { error, retry: false },
+                Err(error) => return (Outcome::Failed { error, retry: false }, Chain::default()),
             };
             let attempt = Arc::new(Attempt::new(
                 self.id,
@@ -104,25 +110,32 @@ impl Payload {
                 place.connection,
                 place.queue,
                 place.number,
+                self.chain.jobs.clone(),
             ));
             let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
                 Ok(handle) => super::catch(handle).await,
-                Err(error) => return Outcome::Failed { error, retry: false },
+                Err(error) => return (Outcome::Failed { error, retry: false }, Chain::default()),
+            };
+            let chain = Chain {
+                jobs: attempt.take_chain(),
+                ..self.chain.clone()
             };
 
-            match (attempt.take_request(), result) {
+            let outcome = match (attempt.take_request(), result) {
                 (Some(Requested::Fail(error)), _) => Outcome::Failed { error, retry: false },
                 (_, Err(error)) => Outcome::Failed { error, retry: true },
                 (Some(Requested::Release(delay)), Ok(())) => Outcome::Released(delay),
                 (Some(Requested::Delete), Ok(())) => Outcome::Deleted,
                 (None, Ok(())) => Outcome::Succeeded,
-            }
+            };
+            (outcome, chain)
         })
         .await
     }
 
     /// Run the job once, as the `sync` connection does: a failure runs its `failed` hook and is
-    /// returned, while a release or delete just ends it.
+    /// returned, while a release just ends it. A success or delete dispatches the next job of
+    /// its chain, and returns that dispatch's error, such as the next job's own on `sync`.
     pub(crate) async fn run_once(&self, connection: &str, queue: &str) -> Result<()> {
         let place = Place {
             connection,
@@ -130,23 +143,55 @@ impl Payload {
             number: 1,
         };
         match self.run(place).await {
-            Outcome::Failed { error, .. } => {
+            (Outcome::Failed { error, .. }, _) => {
                 self.run_failed_hook(place, &error).await;
                 Err(error)
             }
-            Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => Ok(()),
+            (Outcome::Succeeded | Outcome::Deleted, chain) => self.dispatch_next(place, chain).await,
+            (Outcome::Released(_), _) => Ok(()),
         }
     }
 
-    /// Run the job's `failed` hook, on a fresh copy decoded from the payload, once it has failed
-    /// for good. The hook's own failure is reported. Jobs that can't be found or decoded are skipped.
+    /// Dispatch the next job of the chain, carrying the rest of the chain, from the job's context.
+    pub(crate) async fn dispatch_next(&self, place: Place<'_>, mut chain: Chain) -> Result<()> {
+        if chain.jobs.is_empty() {
+            return Ok(());
+        }
+        let next = chain.jobs.remove(0);
+
+        self.in_context(place, async {
+            let context = Context::expect("a chained job");
+            chain.dispatch(next, &context, Duration::ZERO).await.map(drop)
+        })
+        .await
+    }
+
+    /// Once the job has failed for good, dispatch its chain's catch jobs, then run its `failed`
+    /// hook on a fresh copy decoded from the payload. Their failures are reported. A job that
+    /// can't be found or decoded doesn't run its hook.
     pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error) {
+        self.in_context(place, async {
+            let context = Context::expect("a failed job's chain");
+            for job in self.chain.catch.iter().cloned() {
+                if let Err(error) = self.chain.dispatch_catch(job, &context).await {
+                    context.report(error);
+                }
+            }
+        })
+        .await;
         let Ok(registered) = Registered::find(&self.job) else {
             return;
         };
 
         self.in_context(place, async {
-            let attempt = Attempt::new(self.id, registered.name(), place.connection, place.queue, place.number);
+            let attempt = Attempt::new(
+                self.id,
+                registered.name(),
+                place.connection,
+                place.queue,
+                place.number,
+                Vec::new(),
+            );
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
                 Ok(failed) => super::catch(failed).await,
                 Err(_) => Ok(()),

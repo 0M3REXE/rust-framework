@@ -1,10 +1,11 @@
-use std::any::{TypeId, type_name};
+use std::any::type_name;
 use std::collections::HashSet;
 use std::fmt;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::context::Context;
@@ -82,7 +83,7 @@ impl QueueFake {
             .state()
             .only
             .get_or_insert_with(HashSet::new)
-            .insert(TypeId::of::<J>());
+            .insert(J::NAME);
         self
     }
 
@@ -90,7 +91,7 @@ impl QueueFake {
     /// calls add jobs. Configure the selection before dispatching jobs.
     #[must_use = "Keep the selected queue fake alive while exercising the application."]
     pub fn except<J: Job>(self) -> Self {
-        self.recording.state().except.insert(TypeId::of::<J>());
+        self.recording.state().except.insert(J::NAME);
         self
     }
 
@@ -105,7 +106,7 @@ impl QueueFake {
             .state()
             .records
             .iter()
-            .filter(|record| record.job == TypeId::of::<J>())
+            .filter(|record| record.payload.job == J::NAME)
             .cloned()
             .collect();
 
@@ -123,6 +124,8 @@ impl QueueFake {
                 connection: record.connection,
                 queue: record.queue,
                 delay: record.delay,
+                chain: JobList(record.payload.chain.jobs),
+                catch: JobList(record.payload.chain.catch),
             })
             .collect()
     }
@@ -207,6 +210,54 @@ impl QueueFake {
         self
     }
 
+    /// Assert that a chain of these job types was dispatched: a job of the first type, with the
+    /// others as the rest of its chain, in order, as `assert_chained::<(ShipOrder, RecordShipment)>()`.
+    ///
+    /// To check the jobs' data, read [`Pushed::chain`] in [`assert_pushed_where`](Self::assert_pushed_where).
+    ///
+    /// # Panics
+    ///
+    /// Panics when no job of the first type was recorded with that chain, naming the recorded chains.
+    #[track_caller]
+    pub fn assert_chained<C: JobTypes>(&self) -> &Self {
+        let expected = C::names();
+        let (first, rest) = expected.split_first().expect("a tuple of job types has at least one");
+        let chains = self.chains(first);
+        assert!(
+            chains.iter().any(|chain| chain == rest),
+            "Expected job `{first}` to be pushed with the chain {rest:?}. Recorded chains of `{first}`: {chains:?}.",
+        );
+        self
+    }
+
+    /// Assert that a job of this type was dispatched without a chain.
+    ///
+    /// # Panics
+    ///
+    /// Panics when every recorded job of this type has a chain, or none was recorded.
+    #[track_caller]
+    pub fn assert_pushed_without_chain<J: Job>(&self) -> &Self {
+        let chains = self.chains(J::NAME);
+        assert!(
+            chains.iter().any(Vec::is_empty),
+            "Expected job `{}` to be pushed without a chain. Recorded chains of `{}`: {chains:?}.",
+            type_name::<J>(),
+            J::NAME,
+        );
+        self
+    }
+
+    /// The names of the chained jobs following each recorded job named `name`.
+    fn chains(&self, name: &str) -> Vec<Vec<String>> {
+        self.recording
+            .state()
+            .records
+            .iter()
+            .filter(|record| record.payload.job == name)
+            .map(|record| record.payload.chain.jobs.iter().map(|link| link.job.clone()).collect())
+            .collect()
+    }
+
     /// Assert that this fake recorded no jobs. For a selective fake, this only checks the
     /// selected jobs.
     ///
@@ -223,12 +274,12 @@ impl QueueFake {
         self
     }
 
-    fn count<J: 'static>(&self) -> usize {
+    fn count<J: Job>(&self) -> usize {
         self.recording
             .state()
             .records
             .iter()
-            .filter(|record| record.job == TypeId::of::<J>())
+            .filter(|record| record.payload.job == J::NAME)
             .count()
     }
 
@@ -268,6 +319,8 @@ pub struct Pushed<J> {
     connection: String,
     queue: String,
     delay: Duration,
+    chain: JobList,
+    catch: JobList,
 }
 
 impl<J> Pushed<J> {
@@ -295,7 +348,89 @@ impl<J> Pushed<J> {
     pub const fn delay(&self) -> Duration {
         self.delay
     }
+
+    /// The jobs chained after it, in the order they'll run.
+    pub const fn chain(&self) -> &JobList {
+        &self.chain
+    }
+
+    /// The jobs its chain dispatches if a job in the chain fails for good.
+    pub const fn chain_catch(&self) -> &JobList {
+        &self.catch
+    }
 }
+
+/// Jobs waiting in a chain, as a test sees them: each job's name, and the job decoded on request.
+#[derive(Debug, Clone, Default)]
+pub struct JobList(Vec<Link>);
+
+impl JobList {
+    pub(crate) const fn new(jobs: Vec<Link>) -> Self {
+        Self(jobs)
+    }
+
+    /// How many jobs there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each job's name, in order, as `Job::NAME` gives it.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        self.0.iter().map(|link| link.job.as_str()).collect()
+    }
+
+    /// The job at `index`, decoded, or `None` when there's no job there or it's another type.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the job at `index` is of this type but can't be decoded.
+    #[must_use]
+    pub fn get<J: Job>(&self, index: usize) -> Option<J> {
+        let link = self.0.get(index).filter(|link| link.job == J::NAME)?;
+
+        Some(serde_json::from_value(link.data.clone()).unwrap_or_else(|error| {
+            panic!(
+                "The chained job `{}` couldn't be decoded from its payload: {error}",
+                type_name::<J>()
+            )
+        }))
+    }
+}
+
+/// A tuple of job types, such as `(ShipOrder, RecordShipment)`, naming a chain for
+/// [`QueueFake::assert_chained`].
+pub trait JobTypes {
+    /// The jobs' names, in order.
+    #[doc(hidden)]
+    fn names() -> Vec<&'static str>;
+}
+
+macro_rules! job_types {
+    ($($name:ident),+) => {
+        impl<$($name: Job),+> JobTypes for ($($name,)+) {
+            fn names() -> Vec<&'static str> {
+                vec![$($name::NAME),+]
+            }
+        }
+    };
+}
+
+job_types!(A);
+job_types!(A, B);
+job_types!(A, B, C);
+job_types!(A, B, C, D);
+job_types!(A, B, C, D, E);
+job_types!(A, B, C, D, E, F);
+job_types!(A, B, C, D, E, F, G);
+job_types!(A, B, C, D, E, F, G, H);
 
 impl<J> Deref for Pushed<J> {
     type Target = J;
@@ -310,24 +445,16 @@ pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
 
 impl Fakes {
     /// Record the job with the active fake, returning whether it did.
-    pub(super) fn record(
-        &self,
-        job: TypeId,
-        payload: &Payload,
-        connection: &str,
-        queue: &str,
-        delay: Duration,
-    ) -> bool {
+    pub(super) fn record(&self, payload: &Payload, connection: &str, queue: &str, delay: Duration) -> bool {
         let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
             return false;
         };
         let mut state = recording.state();
-        if !state.selects(job) {
+        if !state.selects(&payload.job) {
             return false;
         }
 
         state.records.push(Record {
-            job,
             payload: payload.clone(),
             connection: connection.to_owned(),
             queue: queue.to_owned(),
@@ -348,22 +475,21 @@ impl Recording {
 
 #[derive(Default)]
 struct State {
-    only: Option<HashSet<TypeId>>,
-    except: HashSet<TypeId>,
+    only: Option<HashSet<&'static str>>,
+    except: HashSet<&'static str>,
     records: Vec<Record>,
 }
 
 impl State {
     /// Whether this fake records the job: every job, or only the selected ones, but never the
     /// excepted ones.
-    fn selects(&self, job: TypeId) -> bool {
-        !self.except.contains(&job) && self.only.as_ref().is_none_or(|jobs| jobs.contains(&job))
+    fn selects(&self, job: &str) -> bool {
+        !self.except.contains(job) && self.only.as_ref().is_none_or(|jobs| jobs.contains(job))
     }
 }
 
 #[derive(Clone)]
 struct Record {
-    job: TypeId,
     payload: Payload,
     connection: String,
     queue: String,

@@ -92,7 +92,15 @@ impl Worker {
                 let outcome = self
                     .with_heartbeat(&job, async {
                         match tokio::time::timeout(timeout, payload.run(place)).await {
-                            Ok(outcome) => outcome,
+                            Ok((outcome @ (Outcome::Succeeded | Outcome::Deleted), chain)) => {
+                                // The job stays queued until the next one is, so a chain is never
+                                // lost. A failed dispatch retries the job, as an error would...
+                                match payload.dispatch_next(place, chain).await {
+                                    Ok(()) => outcome,
+                                    Err(error) => Outcome::Failed { error, retry: true },
+                                }
+                            }
+                            Ok((outcome, _)) => outcome,
                             Err(_) => Outcome::Failed {
                                 error: JobTimedOut::new(timeout).into(),
                                 retry: true,

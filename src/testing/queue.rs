@@ -5,13 +5,14 @@ use std::pin::Pin;
 use jiff::ZonedArithmetic;
 
 use crate::context::Context;
-use crate::queue::{Job, Outcome, Payload, Place};
+use crate::queue::{Job, JobList, Link, Outcome, Payload, Place};
 use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
 ///
 /// The job goes through its payload as a worker's would, so it must survive serialization, and
-/// runs in a fresh context of the application. A failure doesn't run its `failed` hook.
+/// runs in a fresh context of the application. A failure doesn't run its `failed` hook, and a
+/// success doesn't dispatch the jobs it added to its chain: [`TestJobResult::chain`] lists them.
 ///
 /// ```
 /// use laravel::queue::{Attempt, job};
@@ -81,7 +82,7 @@ impl<J: Job> TestJob<J> {
                 let context = Context::expect("laravel::testing::RunsJobs::job()");
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
-                let outcome = match Payload::new(&job, &context) {
+                let (outcome, chain) = match Link::new(job).and_then(|job| Payload::new(job, &context)) {
                     Ok(payload) => {
                         let place = Place {
                             connection: &connection,
@@ -90,10 +91,14 @@ impl<J: Job> TestJob<J> {
                         };
                         payload.run(place).await
                     }
-                    Err(error) => Outcome::Failed { error, retry: false },
+                    Err(error) => (Outcome::Failed { error, retry: false }, Default::default()),
                 };
 
-                TestJobResult { job: J::NAME, outcome }
+                TestJobResult {
+                    job: J::NAME,
+                    outcome,
+                    chain: JobList::new(chain.jobs),
+                }
             })
             .await
     }
@@ -113,9 +118,18 @@ impl<J: Job> IntoFuture for TestJob<J> {
 pub struct TestJobResult {
     job: &'static str,
     outcome: Outcome,
+    chain: JobList,
 }
 
 impl TestJobResult {
+    /// The jobs the attempt added to its chain with
+    /// [`Attempt::prepend_to_chain`](crate::queue::Attempt::prepend_to_chain) and
+    /// [`append_to_chain`](crate::queue::Attempt::append_to_chain), in the order they'd run.
+    #[must_use]
+    pub const fn chain(&self) -> &JobList {
+        &self.chain
+    }
+
     /// The error the job returned, or failed with, if it failed.
     #[must_use]
     pub const fn error(&self) -> Option<&Error> {

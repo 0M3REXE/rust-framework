@@ -15,6 +15,10 @@
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Database transactions](#database-transactions)
     - [Running a job straight away](#running-a-job-straight-away)
+- [Job chains](#job-chains)
+    - [Chain connection and queue](#chain-connection-and-queue)
+    - [Adding jobs to the chain](#adding-jobs-to-the-chain)
+    - [Chain failures](#chain-failures)
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
@@ -34,6 +38,7 @@
 - [Testing](#testing)
     - [Faking the queue](#faking-the-queue)
     - [Testing a job](#testing-a-job)
+    - [Testing chains](#testing-chains)
     - [Testing the worker](#testing-the-worker)
 - [Current scope](#current-scope)
 
@@ -478,6 +483,88 @@ ProcessPodcast { podcast_id }.dispatch_sync().await?;
 
 The job runs as a worker would run it, in a fresh context with your context's values, and its error is returned to you. If it fails, its [`failed` hook](#handling-failures) runs first. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job's queries run outside the transaction, so they can't see its uncommitted data.
 
+<a name="job-chains"></a>
+## Job chains
+
+A chain is a list of jobs that run one after another. Each job is dispatched only after the job before it succeeds. Start a chain with `queue::chain`, add jobs with `then`, and await it:
+
+```rust
+use laravel::queue;
+
+queue::chain(ProcessPodcast { podcast_id })
+    .then(OptimizePodcast { podcast_id })
+    .then(ReleasePodcast { podcast_id })
+    .await?;
+```
+
+Awaiting dispatches the first job and returns its `JobId`. The rest of the chain is stored with that job. After the job succeeds, the worker dispatches the next job, and the rest of the chain is stored with that one. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
+
+How an attempt ends decides what happens to the chain:
+
+| The attempt | The chain |
+| --- | --- |
+| Succeeds | Continues with the next job |
+| Calls `attempt.delete()` | Continues with the next job |
+| Calls `attempt.release(..)` | Waits. The job runs again later, and the chain continues once a run succeeds |
+| Fails, and the job is retried | Waits for the retry |
+| Fails for good | Stops. The rest of the chain doesn't run, and the chain's [`catch` jobs](#chain-failures) are dispatched |
+
+The worker dispatches the next job before it removes the finished one from its queue. If the next job can't be dispatched, such as when its connection's table is missing, the attempt fails with that error. Like any other failure, the job is retried while it has tries left, so the rest of the chain isn't lost. A job that runs again this way has already done its work once, so make jobs in a chain safe to run twice.
+
+A chain dispatched inside a [database transaction](#database-transactions) waits for the transaction to commit, as a single job does, and is discarded if the transaction rolls back. Chains run the same way on the worker, on the `sync` connection, and with `dispatch_sync`. On `sync`, the whole chain runs as it's dispatched. If a job fails, its error is returned from the dispatch. The `sync` connection never runs a job again, so a release there ends the chain.
+
+<a name="chain-connection-and-queue"></a>
+### Chain connection and queue
+
+By default, each job in a chain goes to the default connection, on the queue its `queue` option names, or else the connection's queue. To send every job in the chain to one connection and queue, call `on_connection` and `on_queue`:
+
+```rust
+queue::chain(ProcessPodcast { podcast_id })
+    .then(OptimizePodcast { podcast_id })
+    .on_connection("redis")
+    .on_queue("podcasts")
+    .await?;
+```
+
+As on a single dispatch, `on_queue` overrides each job's `queue` option. `delay` delays only the first job, and each job after it is dispatched as soon as the job before it finishes.
+
+<a name="adding-jobs-to-the-chain"></a>
+### Adding jobs to the chain
+
+A running job can add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job straight after this one, and `append_to_chain` runs it after every job already in the chain:
+
+```rust
+async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+    // ...
+
+    // Run next...
+    attempt.prepend_to_chain(TranscribePodcast { podcast_id: self.podcast_id });
+
+    // Run at the end of the chain...
+    attempt.append_to_chain(TranscribePodcast { podcast_id: self.podcast_id });
+
+    Ok(())
+}
+```
+
+A job that isn't in a chain can add jobs too, which starts a chain. This works on every connection and with `dispatch_sync`. The added jobs join the chain only if the attempt succeeds or deletes the job. If the attempt is released or fails, they're discarded, and the next run starts again from the chain that was stored with the job. If a job can't be encoded, the method calls `attempt.fail` with the encoding error.
+
+<a name="chain-failures"></a>
+### Chain failures
+
+When a job in a chain fails for good, the rest of the chain doesn't run. To respond to the failure, pass a job to `catch`. When any job in the chain fails for good, the catch job is dispatched the way the chain's jobs are, to the chain's [connection and queue](#chain-connection-and-queue) if it has them:
+
+```rust
+queue::chain(ProcessPodcast { podcast_id })
+    .then(OptimizePodcast { podcast_id })
+    .catch(NotifyPodcastFailed { podcast_id })
+    .await?;
+```
+
+Call `catch` again to dispatch more jobs. Each `catch` job runs on its own, without the chain. The catch jobs are dispatched before the failed job's own [`failed` hook](#handling-failures) runs, and they get the context values of the failed job. A catch job doesn't receive the error, so store any data it needs in its fields. If a catch job can't be dispatched, the error goes to your [exception reporting](errors.md#reporting-errors).
+
+A failed job keeps the rest of its chain in the [failed jobs table](#failed-jobs). When you retry it with `queue:retry` and the retry succeeds, the chain continues from that job.
+
 <a name="inside-a-job"></a>
 ## Inside a job
 
@@ -634,7 +721,7 @@ pub fn external_api() -> MiddlewareGroup {
 
 A job's middleware are part of its type, as its [options](#job-options) are, so changing them applies to jobs that are already queued. A dispatch can't add middleware to a job. To choose a job's middleware when you dispatch it, store your choice in one of the job's fields, such as `retry_errors` in the example above, and read that field in `middleware`.
 
-Middleware run the same way wherever a job runs: on the worker, on the `sync` connection, with [`dispatch_sync`](#running-a-job-straight-away), and in [test attempts](#testing-a-job).
+Middleware run the same way wherever a job runs: on the worker, on the `sync` connection, with [`dispatch_sync`](#running-a-job-straight-away), and in [test attempts](#testing-a-job). A middleware shares the attempt with `handle`, so it can also [add jobs to the chain](#adding-jobs-to-the-chain).
 
 <a name="middleware-parameters"></a>
 ### Middleware parameters
@@ -1010,6 +1097,40 @@ The job is serialized and decoded, then runs through its [middleware](#job-middl
 
 In tests, the default connection is usually `sync`, so jobs that aren't faked run as they're dispatched. [`for_testing`](testing.md#configuring-your-tests) sets `QUEUE_CONNECTION=sync` for you.
 
+<a name="testing-chains"></a>
+### Testing chains
+
+The [queue fake](#faking-the-queue) records a chain's first job, with the rest of the chain. `assert_chained` takes the chain's job types as a tuple, in order:
+
+```rust
+let queue = queue::fake();
+
+// ...
+
+queue.assert_chained::<(ShipOrder, RecordShipment, UpdateInventory)>();
+queue.assert_pushed_without_chain::<SendInvoice>();
+```
+
+To check the chained jobs' data, read `chain()` on the `Pushed` job in `assert_pushed_where`. It returns the chained jobs as a `JobList`, which has `len`, `names`, and `get::<T>(index)`. `get` decodes the job at that position, and returns `None` if the job there is another type. `chain_catch()` returns the chain's [`catch` jobs](#chain-failures) the same way:
+
+```rust
+queue.assert_pushed_where::<ShipOrder>(|job| {
+    job.chain().get::<RecordShipment>(0).is_some_and(|next| next.order_id == 42)
+        && job.chain_catch().names() == [NotifyOrderFailed::NAME]
+});
+```
+
+The fake records only the first job, so the rest of the chain doesn't run. To test a job that [adds to its chain](#adding-jobs-to-the-chain), run it with [`app.job(..)`](#testing-a-job). The result's `chain()` lists the jobs it added, without running them:
+
+```rust
+let result = app.job(ProcessPodcast { podcast_id: 42 }).await;
+
+result.assert_succeeded();
+assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
+```
+
+To run a whole chain in a test, dispatch it to the `sync` connection, or to the `database` connection and [run the worker](#testing-the-worker).
+
 <a name="testing-the-worker"></a>
 ### Testing the worker
 
@@ -1032,6 +1153,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, built-in job middleware such as rate limiting and overlap prevention, chains, and batches aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs, built-in job middleware such as rate limiting and overlap prevention, and batches aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

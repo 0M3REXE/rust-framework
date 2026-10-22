@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
-use super::JobId;
+use super::chain::Link;
+use super::{Job, JobId};
 use crate::Error;
 
 /// One run of a job: which job, where it came from, and how many times it has run.
@@ -43,6 +44,8 @@ pub struct Attempt {
     queue: String,
     number: u32,
     requested: Mutex<Option<Requested>>,
+    /// The jobs still to run in the job's chain, with any it added.
+    chain: Mutex<Vec<Link>>,
 }
 
 /// What a job asked the queue to do once it returns.
@@ -54,7 +57,14 @@ pub(crate) enum Requested {
 }
 
 impl Attempt {
-    pub(crate) fn new(id: JobId, name: &'static str, connection: &str, queue: &str, number: u32) -> Self {
+    pub(crate) fn new(
+        id: JobId,
+        name: &'static str,
+        connection: &str,
+        queue: &str,
+        number: u32,
+        chain: Vec<Link>,
+    ) -> Self {
         Self {
             id,
             name,
@@ -62,6 +72,7 @@ impl Attempt {
             queue: queue.to_owned(),
             number,
             requested: Mutex::new(None),
+            chain: Mutex::new(chain),
         }
     }
 
@@ -109,6 +120,37 @@ impl Attempt {
     /// Fail the job for good, without retrying it: its `failed` hook runs with `error`.
     pub fn fail(&self, error: impl Into<Error>) {
         self.request(Requested::Fail(error.into()));
+    }
+
+    /// Run `job` straight after this one, ahead of the rest of the chain. A job that isn't in a
+    /// chain starts one. The job joins the chain only if this attempt succeeds or deletes the job.
+    ///
+    /// If `job` can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
+    pub fn prepend_to_chain<J: Job>(&self, job: J) {
+        match Link::new(job) {
+            Ok(link) => self.chain().insert(0, link),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// Run `job` at the end of the chain, after every job already in it. A job that isn't in a
+    /// chain starts one. The job joins the chain only if this attempt succeeds or deletes the job.
+    ///
+    /// If `job` can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
+    pub fn append_to_chain<J: Job>(&self, job: J) {
+        match Link::new(job) {
+            Ok(link) => self.chain().push(link),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    fn chain(&self) -> std::sync::MutexGuard<'_, Vec<Link>> {
+        self.chain.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The jobs still to run in the chain, taken once the job returns.
+    pub(crate) fn take_chain(&self) -> Vec<Link> {
+        std::mem::take(&mut *self.chain())
     }
 
     fn request(&self, requested: Requested) {

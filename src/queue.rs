@@ -32,6 +32,7 @@
 //! worker first works it.
 
 mod attempt;
+mod chain;
 #[cfg(feature = "sqs")]
 pub(crate) mod cloud;
 pub(crate) mod commands;
@@ -66,10 +67,12 @@ use crate::context::Context;
 use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
+pub(crate) use self::chain::Link;
+pub use self::chain::PendingChain;
 pub use self::dispatch::{Delay, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
-pub use self::fake::{Pushed, QueueFake, fake};
+pub use self::fake::{JobList, JobTypes, Pushed, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
@@ -243,12 +246,12 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("Queue connection [{name}] is not defined.")))
     }
 
-    /// The queue a job joins on a connection when its dispatch doesn't name one: the job's own,
-    /// or else the connection's.
-    fn default_queue<J: Job>(&self, connection: &str) -> Result<String> {
+    /// The queue a job joins on a connection when its dispatch doesn't name one: the job's `own`
+    /// queue option, or else the connection's.
+    fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
         let connection = self.connection(connection)?;
 
-        Ok(J::options().queue.unwrap_or_else(|| connection.queue()).to_owned())
+        Ok(own.unwrap_or_else(|| connection.queue()).to_owned())
     }
 
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
@@ -501,6 +504,27 @@ pub fn manager() -> Inject<QueueManager> {
 #[track_caller]
 pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
     PendingDispatch::new(job)
+}
+
+/// Chain jobs: await the returned [`PendingChain`] to dispatch `job`, then each job added with
+/// [`then`](PendingChain::then) once the one before it succeeds.
+///
+/// Awaiting returns the first job's [`JobId`]. The rest of the chain travels in each job's
+/// payload, so a worker that runs the job dispatches the next one. A job may add to its chain as
+/// it runs, with [`Attempt::prepend_to_chain`] and [`Attempt::append_to_chain`].
+///
+/// # Errors
+///
+/// Awaiting fails as [`dispatch`] does: when the connection isn't defined, a job can't be encoded,
+/// or the connection can't take the first job. On the `sync` connection, the chain runs as it's
+/// dispatched, and the first error returns.
+///
+/// # Panics
+///
+/// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
+#[track_caller]
+pub fn chain<J: Job>(job: J) -> PendingChain {
+    PendingChain::new(job)
 }
 
 /// Run a job straight away in this process, rather than queueing it, as the `sync` connection

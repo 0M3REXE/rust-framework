@@ -1,6 +1,5 @@
 //! Dispatching a job: choosing its connection, queue and delay, then pushing it.
 
-use std::any::TypeId;
 use std::future::IntoFuture;
 use std::panic::Location;
 use std::time::Duration;
@@ -8,9 +7,11 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
+use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::Result;
+use crate::container::Inject;
 use crate::context::Context;
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
@@ -103,31 +104,41 @@ impl<J: Job> PendingDispatch<J> {
             .unwrap_or_else(|| manager.default_connection().to_owned());
         let queue = match self.queue {
             Some(queue) => queue,
-            None => manager.default_queue::<J>(&connection)?,
+            None => manager.default_queue(J::options().queue, &connection)?,
         };
         let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
-        let mut payload = Payload::new(&self.job, &context)?;
+        let mut payload = Payload::new(Link::new(self.job)?, &context)?;
         payload.group = self.group;
         payload.deduplication_id = self.deduplication_id;
         let id = payload.id;
 
-        let push = move || async move {
-            if manager
-                .fakes
-                .record(TypeId::of::<J>(), &payload, &connection, &queue, delay)
-            {
-                return Ok(());
-            }
-
-            manager.push(&connection, &queue, &payload, delay).await
-        };
-        #[cfg(feature = "database")]
-        crate::db::after_commit(push).await?;
-        #[cfg(not(feature = "database"))]
-        push().await?;
-
+        send(manager, payload, connection, queue, delay).await?;
         Ok(id)
     }
+}
+
+/// Send a job where it goes: to the active fake, which records it, or to its connection once the
+/// current database transaction commits.
+///
+/// Boxed, since on the `sync` connection the job runs here, and its chain sends the next job.
+pub(super) fn send(
+    manager: Inject<QueueManager>,
+    payload: Payload,
+    connection: String,
+    queue: String,
+    delay: Duration,
+) -> BoxFuture<'static, Result<()>> {
+    let push = move || async move {
+        if manager.fakes.record(&payload, &connection, &queue, delay) {
+            return Ok(());
+        }
+
+        manager.push(&connection, &queue, &payload, delay).await
+    };
+    #[cfg(feature = "database")]
+    return Box::pin(crate::db::after_commit(push));
+    #[cfg(not(feature = "database"))]
+    Box::pin(push())
 }
 
 impl<J: Job> IntoFuture for PendingDispatch<J> {
@@ -148,11 +159,8 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
     let queue = J::options().queue.unwrap_or("default");
-    let payload = Payload::new(&job, &context)?;
-    if manager
-        .fakes
-        .record(TypeId::of::<J>(), &payload, "sync", queue, Duration::ZERO)
-    {
+    let payload = Payload::new(Link::new(job)?, &context)?;
+    if manager.fakes.record(&payload, "sync", queue, Duration::ZERO) {
         return Ok(());
     }
 
@@ -173,7 +181,7 @@ enum Kind {
 
 impl Delay {
     /// How long is left to wait, from now on the application's clock.
-    fn remaining(&self) -> Duration {
+    pub(super) fn remaining(&self) -> Duration {
         match &self.0 {
             Kind::For(duration) => *duration,
             Kind::Until(time) => {
