@@ -526,7 +526,8 @@ Debouncing works the same way on every driver. These cases have rules of their o
 - The `sync` connection runs each dispatch straight away, so no dispatch is replaced. `dispatch_sync` and [`app.job(..)`](#testing-a-job) don't debounce the job.
 - A dispatch inside a [database transaction](#database-transactions) replaces earlier dispatches when the transaction commits. If the transaction rolls back, the dispatch replaces nothing, so the latest earlier dispatch runs.
 - If the connection refuses a dispatch, such as when the jobs table is missing, the queue forgets the debounce ID. Every earlier dispatch that's still waiting then runs.
-- A replaced job doesn't continue its [chain](#job-chains). A debounced job in a chain is dispatched when the job before it finishes, and then waits its `debounce_for`.
+- If a later dispatch replaces a job, the job's [chain](#job-chains) doesn't run. The replacing dispatch doesn't take over the chain.
+- A debounced job later in a chain doesn't claim its debounce ID until the job before it finishes. The worker then dispatches it, and it waits its `debounce_for`.
 - The queue checks a job before its middleware, on every run. A job that's waiting for a retry, or that released itself, is removed if a later dispatch replaced it. A job that's already running finishes, even if a later dispatch is made while it runs.
 - `queue:retry` puts a failed job back without making it the latest dispatch. If a later dispatch replaced it, the retried job ends as `DEBOUNCED`.
 - The [queue fake](#faking-the-queue) records every dispatch, and `delay()` on a `Pushed` job returns the delay that debouncing chose.
