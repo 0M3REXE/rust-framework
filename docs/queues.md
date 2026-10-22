@@ -1173,13 +1173,13 @@ cargo run -- queue:pause database:emails
 cargo run -- queue:pause emails
 ```
 
-The workers finish the jobs they're running, then take no more jobs from the paused queue. Jobs dispatched to it wait until you resume it. A worker for several queues, such as `--queue=high,default`, keeps taking jobs from the queues that aren't paused. To resume the queue, run `queue:resume`:
+The workers finish the jobs they're running, then take no more jobs from the paused queue. Jobs dispatched to it wait until you resume it. A worker for several queues, such as `--queue=high,default`, keeps taking jobs from the queues that aren't paused. To resume the queue, run `queue:continue`:
 
 ```shell
-cargo run -- queue:resume database:emails
+cargo run -- queue:continue database:emails
 ```
 
-`queue:pause --all` pauses every queue on every connection, and `queue:resume --all` resumes them. This pause is separate from the pauses of single queues. `queue:resume --all` doesn't resume a queue you paused by name, and `emails` stays paused after `queue:resume emails` while every queue is paused.
+`queue:pause --all` pauses every queue on every connection, and `queue:continue --all` resumes them. This pause is separate from the pauses of single queues. `queue:continue --all` doesn't resume a queue you paused by name, and `emails` stays paused after `queue:continue emails` while every queue is paused.
 
 The default cache store keeps pauses too. A worker checks them before it takes each job, and prints a line when a queue it works is paused or resumed. While the worker can't read the cache, it uses the pauses it last read. With `--stop-when-empty`, a worker whose queues are all paused stops.
 

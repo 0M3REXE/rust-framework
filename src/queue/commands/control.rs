@@ -15,7 +15,7 @@ use crate::queue::job::time_ordered_uuid;
 use crate::{Error, Result};
 
 pub(super) fn register(commands: &mut Commands) {
-    commands.add::<Restart>().add::<Pause>().add::<Resume>();
+    commands.add::<Restart>().add::<Pause>().add::<Continue>();
 }
 
 const RESTART: &str = "laravel:queue-restart";
@@ -75,20 +75,20 @@ impl Pause {
     }
 }
 
-/// Resume a paused queue.
+/// Continue a paused queue.
 #[derive(clap::Parser)]
-#[command(name = "queue:resume")]
-struct Resume {
-    /// The queue to resume, as `connection:queue`, or a queue on the default connection.
+#[command(name = "queue:continue")]
+struct Continue {
+    /// The queue to continue, as `connection:queue`, or a queue on the default connection.
     #[arg(required_unless_present = "all", conflicts_with = "all")]
     queue: Option<String>,
-    /// Resume every queue that `queue:pause --all` paused.
+    /// Continue every queue that `queue:pause --all` paused.
     #[arg(long)]
     all: bool,
 }
 
 #[crate::console::command]
-impl Resume {
+impl Continue {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
         let paused = Paused::parse(self.queue, self.all, &manager)?;
         warn_unless_shared(console);
@@ -105,13 +105,13 @@ impl Resume {
             console.info(format!("{paused} isn't paused."));
         }
         if store.has(ALL_PAUSED).await? {
-            console.warn("All queues are still paused. Resume them with [queue:resume --all].");
+            console.warn("All queues are still paused. Continue them with [queue:continue --all].");
         }
         Ok(())
     }
 }
 
-/// What `queue:pause` pauses and `queue:resume` resumes.
+/// What `queue:pause` pauses and `queue:continue` continues.
 enum Paused {
     All,
     Queue { connection: String, queue: String },

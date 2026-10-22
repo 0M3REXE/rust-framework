@@ -861,7 +861,7 @@ mod sqlite {
             .assert_error_output_contains("Queue [high] paused.");
         assert_eq!(records(&app).await, ["low"]);
 
-        app.command("queue:resume high")
+        app.command("queue:continue high")
             .await
             .assert_successful()
             .assert_error_output_contains("Queue [database:high] resumed.");
@@ -875,12 +875,12 @@ mod sqlite {
             .assert_error_output_contains("All queues paused.");
         work(&app, "").await.assert_successful();
         assert_eq!(records(&app).await, ["low", "high"]);
-        app.command("queue:resume database:default")
+        app.command("queue:continue database:default")
             .await
             .assert_successful()
             .assert_error_output_contains("Queue [database:default] isn't paused.")
-            .assert_error_output_contains("All queues are still paused. Resume them with [queue:resume --all].");
-        app.command("queue:resume --all")
+            .assert_error_output_contains("All queues are still paused. Continue them with [queue:continue --all].");
+        app.command("queue:continue --all")
             .await
             .assert_successful()
             .assert_error_output_contains("All queues resumed.");
@@ -911,7 +911,7 @@ mod sqlite {
                 "the worker took a job from a paused queue"
             );
 
-            app.command("queue:resume default").await.assert_successful();
+            app.command("queue:continue default").await.assert_successful();
             tokio::time::timeout(Duration::from_secs(10), async {
                 while records(&app).await.is_empty() {
                     tokio::time::sleep(Duration::from_millis(50)).await;
