@@ -1,6 +1,3 @@
-//! Job batches: on the `sync` connection, through the worker on SQLite, in the fake, and in test
-//! attempts.
-
 use std::future::IntoFuture;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -18,8 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::queue::Records;
 use crate::queue::database::{create_failed_table, create_table};
 
-/// Records its name, then does what `then` says: `fail`, `cancel`, or `add:x,y` to add jobs to
-/// its batch. `fail` succeeds once the application is `Repaired`.
 #[derive(Debug, Serialize, Deserialize)]
 struct Item {
     name: String,
@@ -40,11 +35,9 @@ fn item_then(name: &str, then: &str) -> Item {
     }
 }
 
-/// Whether failing items succeed now.
 #[derive(Default)]
 struct Repaired(AtomicBool);
 
-/// Holds an item's first attempt until it's opened.
 struct Gate(tokio::sync::watch::Sender<bool>);
 
 impl Default for Gate {
@@ -82,7 +75,6 @@ impl Item {
     }
 }
 
-/// Records its name, and holds its first attempt until the gate opens.
 #[derive(Serialize, Deserialize)]
 struct Hold(String);
 
@@ -97,7 +89,6 @@ impl Hold {
     }
 }
 
-/// A batch's `then`, `catch` or `finally` job, which records its batch's ID.
 #[derive(Serialize, Deserialize)]
 struct Note(String);
 
@@ -109,11 +100,10 @@ impl Note {
     }
 }
 
-/// The batch IDs that `Note` jobs saw.
 #[derive(Default)]
 struct Notes(std::sync::Mutex<Vec<BatchId>>);
 
-/// The batches tables as the queue docs give them for each database.
+/// Matches the batches tables in the queue docs.
 fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
     match driver {
         Driver::MySql => [
@@ -157,8 +147,6 @@ fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
     }
 }
 
-/// An application whose default queue connection is `default`, with the jobs, failed jobs and
-/// batches tables on the database at `url`.
 pub(crate) async fn application(url: String, default: &'static str) -> Application {
     let app = Application::configure()
         .replace_env(Env::default())
@@ -234,7 +222,6 @@ async fn find(app: &Application, id: BatchId) -> queue::Batch {
         .expect("the batch is stored")
 }
 
-/// The batch's counts as its row holds them: total, pending and failed.
 async fn counts(app: &Application, id: BatchId) -> (i64, i64, i64) {
     app.scope(async {
         let row = db::connection()?
@@ -315,7 +302,6 @@ async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
     assert_eq!(records(&app).await, ["a", "b", "catch", "failed b", "c", "finally"]);
     assert!(!find(&app, id).await.is_cancelled());
 
-    // An empty batch finishes as it's dispatched...
     clear(&app).await;
     let id = dispatch(
         &app,
@@ -481,8 +467,7 @@ async fn a_job_that_runs_twice_is_counted_once() {
     );
 }
 
-/// Many jobs finishing on concurrent workers dispatch `then` once. PostgreSQL and MySQL run it
-/// with the other queue contracts in `queue_worker`, since they share the database's tables.
+/// PostgreSQL and MySQL run this with the other contracts in `queue_worker`, since they share tables.
 pub(crate) async fn concurrent_completion_contract(app: &Application) {
     let id = dispatch(
         app,
@@ -734,7 +719,6 @@ async fn statement(app: &Application, sql: &str) {
     .unwrap();
 }
 
-/// Each stored batch's ID, in order, with how many job rows it has.
 async fn stored_batches(app: &Application) -> Vec<(String, i64)> {
     app.scope(async {
         let rows = db::connection()?

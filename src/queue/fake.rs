@@ -642,7 +642,6 @@ impl Fakes {
         true
     }
 
-    /// A batch an active fake recorded.
     pub(super) fn find_batch(&self, id: BatchId) -> Option<BatchSpec> {
         let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
 

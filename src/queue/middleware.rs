@@ -94,7 +94,6 @@ impl MiddlewareGroup {
         self
     }
 
-    /// Run `handle` inside the group's middleware.
     pub(crate) async fn run(self, attempt: Arc<Attempt>, handle: BoxFuture<'static, Result<()>>) -> Result<()> {
         let mut next = Next(handle);
         // Each middleware wraps the ones after it, so the last goes on first...
@@ -121,7 +120,6 @@ trait Erased: Send {
 
 impl<M: Middleware> Erased for M {
     fn handle(self: Box<Self>, attempt: Arc<Attempt>, next: Next) -> BoxFuture<'static, Result<()>> {
-        // The future owns its share of the attempt, so `Next` borrows nothing...
         Box::pin(async move { Middleware::handle(*self, &attempt, next).await })
     }
 }

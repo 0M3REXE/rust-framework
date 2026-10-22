@@ -1,6 +1,3 @@
-//! The `redis` queue driver against the server `OMEGA_TEST_REDIS_URL` names, on database 14.
-//! Each test works a queue of its own.
-
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -18,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::queue::Records;
 use crate::redis::{key, server};
 
-/// Fails its first `failures` runs, then succeeds.
 #[derive(Serialize, Deserialize)]
 struct Flaky {
     id: u32,
@@ -41,7 +37,6 @@ impl Flaky {
     }
 }
 
-/// Releases itself for 30 seconds on its first run.
 #[derive(Serialize, Deserialize)]
 struct ReleaseOnce;
 
@@ -55,7 +50,6 @@ impl ReleaseOnce {
     }
 }
 
-/// Records its name.
 #[derive(Serialize, Deserialize)]
 struct Note(String);
 
@@ -66,7 +60,6 @@ impl Note {
     }
 }
 
-/// Runs until the test's `Gate` reaches the attempt's number.
 #[derive(Serialize, Deserialize)]
 struct Hold;
 
@@ -84,7 +77,6 @@ impl Hold {
 const NOW: i64 = 1_800_000_000;
 const NOW_MS: i64 = NOW * 1000;
 
-/// An application whose default queue connection is a fresh Redis queue, at a fixed time, and the queue's name.
 fn application(block_for: Option<Duration>) -> (Application, String) {
     let (url, queue) = (server(), key("jobs"));
     let mut connection = RedisQueue::new().queue(&queue);
@@ -126,18 +118,13 @@ async fn records(app: &Application) -> Vec<String> {
     app.resolve::<Records>().await.all()
 }
 
-/// The queue's jobs, as Redis keeps them, each named by the job its payload holds, such as `flaky 1`.
 #[derive(Debug, PartialEq, Eq)]
 struct State {
-    /// Each available job, in order.
     available: Vec<String>,
-    /// Each delayed job and when it's due.
     delayed: Vec<(String, i64)>,
     /// Each reserved job and when its reservation lapses.
     reserved: Vec<(String, i64)>,
-    /// Each job's attempts.
     attempts: BTreeMap<String, u32>,
-    /// How many payloads are kept.
     payloads: usize,
     /// How many tokens are waiting for blocked workers.
     notify: usize,
@@ -200,7 +187,6 @@ async fn state(app: &Application, queue: &str) -> State {
     }
 }
 
-/// The job a payload holds, such as `flaky 1` or a note's text.
 fn name(payload: &str) -> String {
     let payload: serde_json::Value = serde_json::from_str(payload).unwrap();
     match payload["job"].as_str().unwrap() {
@@ -235,7 +221,6 @@ fn empty() -> State {
     }
 }
 
-/// Poll until the queue's state satisfies `expected`, returning it.
 async fn wait_for(app: &Application, queue: &str, expected: impl Fn(&State) -> bool) -> State {
     let waited = async {
         loop {
@@ -353,7 +338,6 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     assert_eq!(records(&app).await[4..], ["delayed as attempt 1"]);
     assert_eq!(state(&app, &queue).await, empty());
 
-    // Clearing deletes every job...
     dispatch(&app, Note("cleared".into())).await;
     app.scope(async { Note("cleared later".into()).dispatch().delay(1.minutes()).await })
         .await
@@ -464,7 +448,7 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
     let waiting = tokio::time::timeout(Duration::from_millis(500), app.command("queue:work")).await;
     assert!(waiting.is_err(), "the worker was still waiting");
 
-    // ...which closes its connection, so its wait doesn't take the next job's token.
+    // ...which closes its connection, so its wait doesn't take the next job's token...
     tokio::time::sleep(Duration::from_millis(200)).await;
     dispatch(&app, Note("kept".into())).await;
     assert_eq!(

@@ -819,7 +819,6 @@ impl PendingBatch {
         })
     }
 
-    /// The batch, unless a job couldn't be encoded.
     fn into_spec(self) -> Result<BatchSpec> {
         match self.error {
             Some(error) => Err(error),

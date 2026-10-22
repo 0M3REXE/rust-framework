@@ -10,7 +10,6 @@ use crate::config::queue::{DatabaseFailedJobs, DatabaseQueue};
 use crate::db::{AnyConnection, AnyQuery, AnyRow, DatabaseManager};
 use crate::error::Result;
 
-/// How long a reservation lasts without being renewed, in seconds.
 const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
 
 /// How many available jobs a worker considers at once, so concurrent workers rarely race for one.
@@ -41,7 +40,6 @@ impl Jobs {
 impl Driver for Jobs {
     type Job = Reserved;
 
-    /// Add a job, available once `delay` has passed.
     async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
         let now = unix_now();
 
@@ -71,7 +69,6 @@ impl Driver for Jobs {
         Ok(None)
     }
 
-    /// Delete every job on `queue`, returning how many there were.
     async fn clear(&self, queue: &str) -> Result<u64> {
         Table::new(self.connection()?, &self.table)
             .query("DELETE FROM {table} WHERE {queue} = ?")
@@ -81,7 +78,6 @@ impl Driver for Jobs {
     }
 }
 
-/// The jobs table on one database connection.
 #[derive(Clone)]
 struct Table {
     connection: AnyConnection,
@@ -267,7 +263,6 @@ pub(crate) struct FailedJob {
     pub(crate) failed_at: i64,
 }
 
-/// The failed jobs table.
 pub(crate) struct Failed {
     connection: AnyConnection,
     table: String,
@@ -329,7 +324,6 @@ impl Failed {
         rows.iter().map(failed_job).collect()
     }
 
-    /// The failed job with this ID.
     pub(crate) async fn find(&self, id: JobId) -> Result<Option<FailedJob>> {
         let row = self
             .query(&format!("SELECT {} FROM {{table}} WHERE {{job_id}} = ?", Self::COLUMNS))

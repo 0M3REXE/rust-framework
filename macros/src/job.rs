@@ -5,7 +5,6 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, ReturnType, Token, Type};
 
-/// A job's options, from `#[job(..)]`.
 #[derive(Default)]
 pub(crate) struct Options {
     name: Option<syn::LitStr>,

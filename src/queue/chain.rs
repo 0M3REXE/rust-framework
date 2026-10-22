@@ -24,13 +24,11 @@ pub struct EncodedJob {
     pub(crate) id: JobId,
     pub(crate) job: String,
     pub(crate) data: Value,
-    /// The job's debounce ID, when it's debounced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) debounce_id: Option<String>,
 }
 
 impl EncodedJob {
-    /// Encode a job to wait in a chain or a batch, or to be dispatched.
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
@@ -56,7 +54,6 @@ pub enum Link {
 }
 
 impl Link {
-    /// Encode a job to wait in a chain.
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         EncodedJob::new(job).map(Self::Job)
     }

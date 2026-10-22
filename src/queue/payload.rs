@@ -108,12 +108,10 @@ impl Payload {
         }
     }
 
-    /// The payload as it's stored.
     pub(crate) fn encode(&self) -> Result<String> {
         serde_json::to_string(self).map_err(|error| Error::msg(500, format!("A job couldn't be encoded: {error}")))
     }
 
-    /// Read a stored payload.
     pub(crate) fn decode(payload: &str) -> Result<Self> {
         serde_json::from_str(payload)
             .map_err(|error| Error::msg(500, format!("A queued job couldn't be read: {error}")))

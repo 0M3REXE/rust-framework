@@ -423,7 +423,6 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         })
         .create();
 
-    // The failed job commands use the failed jobs table, so they need a database driver...
     let mut expected = vec![
         "alpha",
         "help",

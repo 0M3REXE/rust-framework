@@ -15,10 +15,10 @@
 //! Each push gives the job a fresh UUID v7, which identifies it in every key. A reservation
 //! is the job's entry in the reserved set together with its attempt count, which every
 //! reservation increments, so a worker whose reservation another worker took over sees a
-//! different count. A released or due job goes to the end of the list, as in Laravel Classic, but
-//! a lapsed reservation is taken over where it is, so its worker keeps it until another worker
-//! takes it. Lua scripts move jobs between the keys, so every step is atomic. Times are Unix
-//! timestamps in milliseconds, on the application's clock.
+//! different count. A released or due job goes to the end of the list, but a lapsed reservation
+//! is taken over where it is, so its worker keeps it until another worker takes it. Lua scripts
+//! move jobs between the keys, so every step is atomic. Times are Unix timestamps in
+//! milliseconds, on the application's clock.
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
@@ -261,7 +261,6 @@ impl Driver for RedisDriver {
     }
 }
 
-/// A job a worker reserved from Redis.
 pub(crate) struct RedisJob {
     connection: Connection,
     queue: String,

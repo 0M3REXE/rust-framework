@@ -40,7 +40,6 @@ fn id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<
     })
 }
 
-/// One page of failed jobs, and the next page's URL.
 #[derive(Deserialize)]
 struct Page {
     data: Vec<Job>,

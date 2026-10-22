@@ -139,7 +139,6 @@ pub(crate) struct CloudJob {
     started_at: String,
 }
 
-/// Where a managed queue's job came from: SQS, or the agent.
 enum Source {
     Sqs(SqsJob),
     Agent(AgentJob),
@@ -260,7 +259,6 @@ impl ReservedJob for CloudJob {
     }
 }
 
-/// A job the agent handed out.
 pub(crate) struct AgentJob {
     agent: Arc<Agent>,
     sqs: Arc<Sqs>,
@@ -270,7 +268,6 @@ pub(crate) struct AgentJob {
     reserved: Reserved,
 }
 
-/// A message the agent handed out, before it's read.
 struct AgentMessage {
     id: String,
     receipt: Option<String>,

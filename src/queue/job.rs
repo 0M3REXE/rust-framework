@@ -165,7 +165,6 @@ impl JobId {
     }
 }
 
-/// A new UUID v7, ordered by the time it's generated.
 pub(crate) fn time_ordered_uuid() -> Result<uuid::Uuid> {
     let mut random = [0_u8; 10];
     getrandom::fill(&mut random).map_err(|error| Error::msg(500, format!("Couldn't generate an ID: {error}")))?;
@@ -315,12 +314,10 @@ impl Registered {
         })
     }
 
-    /// The job's name.
     pub(crate) const fn name(&self) -> &'static str {
         self.0.name
     }
 
-    /// The job's queue, retries and timeout.
     pub(crate) fn options(&self) -> JobOptions {
         (self.0.options)()
     }
@@ -341,7 +338,7 @@ impl Registered {
     }
 }
 
-/// Every registered job, by name. Duplicates are found by [`check_names`] before the application starts.
+/// Duplicates are found by [`check_names`] before the application starts.
 fn registry() -> &'static HashMap<&'static str, &'static __Registration> {
     static REGISTRY: LazyLock<HashMap<&'static str, &'static __Registration>> = LazyLock::new(|| {
         inventory::iter::<__Registration>

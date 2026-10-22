@@ -164,7 +164,6 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
     retried
 }
 
-/// Retry a failed job, reporting whether it was pushed, and return whether it was.
 pub(super) async fn retry_and_report(
     manager: &QueueManager,
     failed: &Failed,
@@ -189,8 +188,7 @@ pub(super) async fn retry_and_report(
 /// Push a failed job back onto its queue, then remove it from the failed jobs.
 async fn retry(manager: &QueueManager, failed: &Failed, job: &FailedJob) -> Result<()> {
     let mut payload = Payload::decode(&job.payload)?;
-    // A retried job is dispatched again, so its `retry_for` starts over, and a FIFO queue
-    // mustn't drop it as a copy of the job that failed...
+    // A retry restarts `retry_for`, and a FIFO queue mustn't deduplicate it against the failed message...
     payload.dispatched_at = unix_now();
     payload.deduplication_id = None;
     manager

@@ -1,6 +1,3 @@
-//! Job middleware, on the `sync` connection, `dispatch_sync` and test attempts. The worker's
-//! tests are in `queue_worker`.
-
 use laravel::Application;
 use laravel::config::Env;
 use laravel::container::Inject;
@@ -19,7 +16,6 @@ pub(crate) struct Refused;
 #[error("the handler broke")]
 pub(crate) struct Broke;
 
-/// Records each step around the rest of the job, with its label.
 #[middleware]
 pub(crate) async fn record(records: Inject<Records>, next: Next, label: &'static str) -> laravel::Result<()> {
     records.push(format!("{label} before"));
@@ -32,7 +28,6 @@ pub(crate) async fn record(records: Inject<Records>, next: Next, label: &'static
     result
 }
 
-/// What `Decide` does with an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Decision {
     Run,
@@ -45,7 +40,6 @@ pub(crate) enum Decision {
     ReleaseOnError,
 }
 
-/// Decides whether the rest of the job runs, and how the attempt ends.
 pub(crate) struct Decide(Decision);
 
 impl Middleware for Decide {
@@ -77,11 +71,9 @@ impl Middleware for Decide {
     }
 }
 
-/// Runs `handle` inside `record("outer")`, `Decide` and `record("inner")`.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Guarded {
     pub(crate) decision: Decision,
-    /// What `handle` does: `ok`, `error` or `panic`.
     pub(crate) handle: String,
 }
 
@@ -119,7 +111,6 @@ impl Guarded {
     }
 }
 
-/// Every step of a job that runs through its middleware and succeeds.
 pub(crate) const WRAPPED: [&str; 5] = ["outer before", "inner before", "handled", "inner after", "outer after"];
 
 fn application(connection: &'static str) -> Application {
@@ -134,7 +125,6 @@ fn application(connection: &'static str) -> Application {
         .create()
 }
 
-/// What the jobs recorded, emptying the record.
 async fn take(app: &Application) -> Vec<String> {
     let records = app.resolve::<Records>().await;
     let all = records.all();

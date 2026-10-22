@@ -218,10 +218,8 @@ pub struct QueueManager {
     batches: DatabaseBatches,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    /// Each connection's driver, created on first use and shared once it's created. The manager
-    /// keeps the creation, so a caller that stops waiting doesn't cancel it for the others.
+    /// The manager owns each creation, so a caller that stops waiting doesn't cancel it for the others.
     created: Mutex<HashMap<String, Creation>>,
-    /// Gives drivers' factories the application's services.
     services: Resolver,
 }
 
@@ -296,7 +294,6 @@ impl QueueManager {
         Ok((driver, self.connection(connection)?.queue().to_owned()))
     }
 
-    /// A connection's driver, created first if it isn't yet.
     async fn driver(&self, name: &str) -> Result<Arc<dyn ErasedDriver>> {
         let config = self.connection(name)?;
         if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Null) {
@@ -333,7 +330,6 @@ impl QueueManager {
         creation.await
     }
 
-    /// Start creating a connection's driver, with its registered factory or the built-in driver.
     fn create(&self, name: &str, config: &ConnectionConfig, work: &str) -> Creation {
         let factory = self
             .drivers
@@ -356,7 +352,6 @@ impl QueueManager {
         .shared()
     }
 
-    /// Laravel Cloud's managed queues, when the application has them.
     #[cfg(all(feature = "sqs", feature = "database"))]
     pub(crate) fn cloud(&self) -> Option<&crate::config::queue::CloudQueue> {
         self.connections.values().find_map(|connection| match connection {
@@ -403,7 +398,6 @@ impl QueueManager {
     }
 }
 
-/// Create a built-in driver for a connection.
 #[cfg_attr(
     not(any(feature = "database", feature = "redis")),
     expect(unused_variables, reason = "only the database and redis drivers resolve services")

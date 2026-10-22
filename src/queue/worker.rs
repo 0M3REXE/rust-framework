@@ -16,16 +16,13 @@ use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTi
 use crate::context::Context;
 use crate::{Error, Result};
 
-/// How many times a job may run when it doesn't set `tries`.
 const DEFAULT_TRIES: u32 = 1;
 
-/// How long one attempt may run when the job doesn't set `timeout`.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long the cache keeps a job's error count and its running marker.
 const ERRORS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// One finished attempt, as the worker reports it.
 #[derive(Debug)]
 pub(crate) struct Processed {
     pub(crate) name: String,
@@ -33,10 +30,9 @@ pub(crate) struct Processed {
     pub(crate) duration: Duration,
 }
 
-/// A job a worker reserved, shared with its heartbeat.
+/// Shared with the job's heartbeat task.
 pub(crate) type Reserved = Arc<dyn ErasedJob>;
 
-/// Runs jobs from one connection.
 pub(crate) struct Worker {
     connection: String,
     driver: Arc<dyn ErasedDriver>,
@@ -93,8 +89,7 @@ impl Worker {
                     .with_heartbeat(&job, async {
                         match tokio::time::timeout(timeout, payload.attempt(place)).await {
                             Ok(Ran { outcome, chain, batch }) => {
-                                // The job stays queued until its batch and the next job of its
-                                // chain have it, so neither is lost. A failure retries the job...
+                                // The job stays queued until its batch and chain have it, so neither is lost...
                                 match payload.finish(place, &outcome, chain, batch).await {
                                     Ok(()) => outcome,
                                     Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
@@ -299,7 +294,7 @@ impl Worker {
     #[expect(clippy::unused_async, reason = "the same signature as with a database")]
     async fn record(&self, _job: &Reserved, _id: JobId, _error: &Error) {}
 
-    /// Note when the job was no longer this worker's to delete or release, returning whether it was.
+    /// Warn when another worker took the job over, passing `owned` through.
     fn finish(&self, owned: bool) -> bool {
         if !owned {
             tracing::warn!(
@@ -334,7 +329,6 @@ async fn heartbeat(job: Reserved) {
     }
 }
 
-/// Stops a task once its owner is dropped.
 struct AbortOnDrop<T>(JoinHandle<T>);
 
 impl<T> Drop for AbortOnDrop<T> {

@@ -1,6 +1,3 @@
-//! Queue drivers other than `database`: a driver an application registers, and the `sqs` and
-//! `cloud` drivers against an SQS emulator when `OMEGA_TEST_SQS_ENDPOINT` names one.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -18,7 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-/// Fails its first `failures` runs, then succeeds.
 #[derive(Serialize, Deserialize)]
 struct Flaky {
     id: u32,
@@ -41,7 +37,6 @@ impl Flaky {
     }
 }
 
-/// Releases itself on its first run, then succeeds.
 #[derive(Serialize, Deserialize)]
 struct Later;
 
@@ -59,7 +54,6 @@ impl Later {
     }
 }
 
-/// Carries more data than an SQS message holds.
 #[derive(Serialize, Deserialize)]
 struct Large {
     data: String,
@@ -89,7 +83,6 @@ async fn records(app: &Application) -> Vec<String> {
     app.resolve::<Records>().await.all()
 }
 
-/// Jobs in memory, shared by every connection using the driver.
 #[derive(Default)]
 struct Memory {
     jobs: Mutex<VecDeque<(String, String, u32)>>,
@@ -235,7 +228,7 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
     assert!(memory.jobs.lock().unwrap().is_empty());
 }
 
-/// Holds every reserve open until a job arrives, as a long poll does, and none ever does.
+/// Never returns from `reserve`, like a long poll on an empty queue.
 struct PollingDriver;
 
 impl Driver for PollingDriver {
@@ -335,7 +328,6 @@ mod sqs {
         Client::from_conf(config)
     }
 
-    /// A fresh SQS queue with a unique name, returning its name and URL.
     async fn create_queue(client: &Client, name: &str) -> (String, String) {
         let name = format!("{name}-{}", laravel::str::random(8).to_lowercase());
         let output = client.create_queue().queue_name(&name).send().await.unwrap();
@@ -343,7 +335,6 @@ mod sqs {
         (name, output.queue_url.unwrap())
     }
 
-    /// A fresh SQS FIFO queue with a unique name, returning its name and URL.
     async fn create_fifo_queue(client: &Client, name: &str) -> (String, String) {
         let name = format!("{name}-{}.fifo", laravel::str::random(8).to_lowercase());
         let output = client
@@ -357,7 +348,6 @@ mod sqs {
         (name, output.queue_url.unwrap())
     }
 
-    /// An application with `connection` as its default queue connection, keeping failed jobs in SQLite.
     async fn application(directory: &crate::support::TempDir, connection: ConnectionConfig) -> Application {
         let url = format!("sqlite://{}?mode=rwc", directory.join("failed.sqlite").display());
         let app = Application::configure()
@@ -658,7 +648,7 @@ mod sqs {
             "the job behind a retried one waits for it: {ran:?}"
         );
 
-        // ...and a retried job waits out its backoff at the front of its group.
+        // ...and a retried job waits out its backoff at the front of its group...
         tokio::time::sleep(Duration::from_millis(1500)).await;
         work(&app, "").await.assert_successful();
         let ran = records(&app).await;
@@ -705,7 +695,6 @@ mod sqs {
         .await
         .unwrap();
 
-        // The message carries the payload's key in the cache...
         let received = client
             .receive_message()
             .queue_url(&url)
@@ -722,20 +711,17 @@ mod sqs {
         let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
         assert!(cached.unwrap().contains(&data));
 
-        // ...which the worker runs from, then forgets.
         work(&app, "").await.assert_successful().assert_output_contains("DONE");
         assert_eq!(records(&app).await, ["large job of 1048576 bytes ran as attempt 2"]);
         let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
         assert_eq!(cached, None);
 
-        // Without overflow, the dispatch fails...
         let directory = crate::support::TempDir::new("queue-sqs-too-large");
         let app = application(&directory, connection().queue(&name).into()).await;
         let error = app.scope(Large { data }.dispatch().into_future()).await.unwrap_err();
         assert!(error.to_string().contains("more than an SQS message holds"), "{error}");
     }
 
-    /// The outcomes the fake agent was told about.
     type Results = Arc<Mutex<Vec<serde_json::Value>>>;
 
     /// A fake Laravel Cloud agent: it receives the worker's messages from SQS, and deletes each
@@ -818,7 +804,6 @@ mod sqs {
         results
     }
 
-    /// A fake Laravel Cloud event socket, collecting the events written to it.
     fn events(socket: &std::path::Path) -> Results {
         use tokio::io::AsyncBufReadExt;
 
@@ -840,7 +825,6 @@ mod sqs {
         events
     }
 
-    /// The events collected once there are `expected` of them.
     async fn collected(events: &Results, expected: usize) -> Vec<serde_json::Value> {
         for _ in 0..50 {
             if events.lock().unwrap().len() >= expected {
@@ -928,7 +912,6 @@ mod sqs {
             0
         );
 
-        // Laravel Cloud hears about every job, and keeps the one that failed for good...
         let events = collected(&events, 11).await;
         assert!(
             events.iter().all(|event| event["queue"] == name.as_str()),

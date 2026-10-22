@@ -45,7 +45,6 @@ const OVERFLOW_PREFIX: &str = "laravel:sqs-payloads:";
 /// such as those on a purged queue, don't stay forever.
 const OVERFLOW_TTL: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
-/// The reservation's length, as SQS's visibility timeout.
 const VISIBILITY: i32 = LEASE.as_secs() as i32;
 
 /// A connection to SQS, and how it names its queues.
@@ -196,7 +195,6 @@ impl Sqs {
         encode(&envelope)
     }
 
-    /// The cache store overflowing payloads are kept in.
     fn cache(&self) -> Result<Repository> {
         let manager = crate::cache::manager();
         match self.overflow.as_ref().and_then(|overflow| overflow.store.as_deref()) {
@@ -315,7 +313,6 @@ impl Sqs {
     }
 }
 
-/// The `sqs` driver.
 pub(crate) struct SqsDriver(pub(crate) Arc<Sqs>);
 
 impl Driver for SqsDriver {
@@ -394,7 +391,6 @@ pub(crate) struct Envelope {
     /// Whether the payload was too large for SQS, so went into the cache.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) cached: bool,
-    /// The message group the job's messages join.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) group: Option<String>,
     /// When the job becomes available, as a Unix timestamp, for a delay longer than SQS's.
@@ -428,7 +424,6 @@ pub(crate) enum Opened {
     Early { envelope: Envelope, wait: Duration },
 }
 
-/// A reserved message's job, and its attempts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reserved {
     pub(crate) payload: String,
@@ -438,7 +433,6 @@ pub(crate) struct Reserved {
 }
 
 impl Reserved {
-    /// A message's job on its run numbered `attempts`.
     pub(crate) fn new(envelope: Envelope, attempts: u32) -> Self {
         let (payload, cached) = if envelope.cached {
             (String::new(), Some(envelope.payload))
@@ -454,7 +448,6 @@ impl Reserved {
     }
 }
 
-/// A message reserved from SQS.
 pub(crate) struct SqsJob {
     sqs: Arc<Sqs>,
     url: String,
@@ -464,7 +457,6 @@ pub(crate) struct SqsJob {
 }
 
 impl SqsJob {
-    /// The message's job, with its counts.
     pub(crate) const fn reserved(&self) -> &Reserved {
         &self.reserved
     }
@@ -503,7 +495,6 @@ impl ReservedJob for SqsJob {
     }
 }
 
-/// Whether a queue's URL names a FIFO queue.
 pub(crate) fn is_fifo(url: &str) -> bool {
     url.ends_with(".fifo")
 }
@@ -536,7 +527,6 @@ fn is_lost<E: ProvideErrorMetadata>(error: &E) -> bool {
     }
 }
 
-/// An SQS request's error, naming what it tried and the queue.
 fn failure<E>(action: &str, queue: &str, error: &E) -> Error
 where
     E: ProvideErrorMetadata + std::error::Error + 'static,

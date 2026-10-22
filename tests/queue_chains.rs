@@ -1,6 +1,3 @@
-//! Job chains: on the `sync` connection, with `dispatch_sync`, in the fake, in test attempts, and
-//! through the worker on SQLite.
-
 use std::collections::BTreeMap;
 use std::future::IntoFuture;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -18,9 +15,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-/// Records where it ran, then does what `then` says: `fail`, `release`, `delete`, or
-/// `prepend:x,y` and `append:name` to add steps to its chain. `fail` succeeds once the
-/// application is `Repaired`.
 #[derive(Debug, Serialize, Deserialize)]
 struct Step {
     name: String,
@@ -41,7 +35,6 @@ fn step_then(name: &str, then: &str) -> Step {
     }
 }
 
-/// Whether failing steps succeed now.
 #[derive(Default)]
 struct Repaired(AtomicBool);
 
@@ -76,7 +69,6 @@ impl Step {
     }
 }
 
-/// A step on its own queue.
 #[derive(Serialize, Deserialize)]
 struct Publish(String);
 
@@ -92,7 +84,6 @@ impl Publish {
     }
 }
 
-/// A chain's catch job.
 #[derive(Serialize, Deserialize)]
 struct Alert(String);
 
@@ -335,7 +326,6 @@ async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
     );
 }
 
-/// Runs a `Step`, then releases itself.
 #[derive(Serialize, Deserialize)]
 struct ReleaseAfter(Step);
 
@@ -444,7 +434,6 @@ async fn a_test_attempt_lists_the_jobs_it_added_without_running_them() {
     assert!(result.error().unwrap().to_string().contains("couldn't be encoded"));
 }
 
-/// Adds a job to its chain that can't be encoded.
 #[derive(Serialize, Deserialize)]
 struct AddsUnencodable;
 
@@ -465,8 +454,6 @@ mod database {
     use super::*;
     use crate::queue::database::{create_failed_table, create_table};
 
-    /// An application with the `default` connection, and a `database` connection on a SQLite file with fresh jobs
-    /// and failed jobs tables, and a `broken` connection whose table doesn't exist.
     async fn application(directory: &crate::support::TempDir, default: &'static str) -> Application {
         let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
         let app = configure(default)

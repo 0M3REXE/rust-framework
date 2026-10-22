@@ -32,7 +32,6 @@ impl Records {
 #[error("the podcast is corrupt")]
 struct Corrupt;
 
-/// Records what it was given, then does what `outcome` says.
 #[derive(Serialize, Deserialize)]
 struct ProcessPodcast {
     podcast_id: i64,
@@ -89,7 +88,6 @@ impl ProcessPodcast {
     }
 }
 
-/// Has no options, so it uses each connection's default queue and the type's path as its name.
 #[derive(Serialize, Deserialize)]
 struct Ping;
 
@@ -108,8 +106,7 @@ impl Renamed {
     async fn handle(self) {}
 }
 
-/// An application whose default queue connection is `connection`. Set in config rather than
-/// `QUEUE_CONNECTION`, since `null` counts as an unset environment variable.
+/// Sets the connection in config, since `QUEUE_CONNECTION=null` reads as unset.
 fn configure(connection: &'static str) -> laravel::foundation::ApplicationBuilder {
     Application::configure()
         .replace_env(Env::default())
@@ -424,7 +421,7 @@ pub(crate) mod database {
 
     use super::*;
 
-    /// The jobs table as the queue docs give it for each database.
+    /// Matches the jobs tables in the queue docs.
     pub(crate) fn create_table(driver: Driver) -> &'static str {
         match driver {
             Driver::Postgres => {
@@ -504,7 +501,7 @@ pub(crate) mod database {
             .unwrap()
     }
 
-    /// The failed jobs table as the queue docs give it for each database.
+    /// Matches the failed jobs tables in the queue docs.
     pub(crate) fn create_failed_table(driver: Driver) -> &'static str {
         match driver {
             Driver::Postgres => {
@@ -561,7 +558,6 @@ pub(crate) mod database {
         );
     }
 
-    /// The behavior every database the driver supports shares.
     pub(crate) async fn push_contract(app: &Application) {
         let now = laravel::time::Timestamp::from_second(1_800_000_000).unwrap();
         app.travel_to(now);

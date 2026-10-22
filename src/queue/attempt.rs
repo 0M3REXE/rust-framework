@@ -50,7 +50,6 @@ pub struct Attempt {
     chain: Mutex<Vec<Link>>,
     debounce_id: Option<String>,
     batch: Option<Batched>,
-    /// The jobs it added to its batch, and whether it cancelled the batch.
     batch_changes: Mutex<BatchChanges>,
 }
 
@@ -63,7 +62,6 @@ pub(crate) enum Requested {
 }
 
 impl Attempt {
-    /// A run of the job `payload` holds, registered as `name`, at `place`.
     pub(crate) fn new(payload: &Payload, name: &'static str, place: Place<'_>) -> Self {
         Self {
             id: payload.id,
@@ -109,7 +107,6 @@ impl Attempt {
         self.number
     }
 
-    /// The debounce ID the job was dispatched with, when it was debounced.
     pub(crate) fn debounce_id(&self) -> Option<&str> {
         self.debounce_id.as_deref()
     }
@@ -200,7 +197,6 @@ impl Attempt {
         self.batch_changes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// What the job asked of its batch, taken once it returns.
     pub(crate) fn take_batch_changes(&self) -> BatchChanges {
         std::mem::take(&mut *self.batch_changes())
     }
@@ -209,7 +205,6 @@ impl Attempt {
         self.chain.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The jobs still to run in the chain, taken once the job returns.
     pub(crate) fn take_chain(&self) -> Vec<Link> {
         std::mem::take(&mut *self.chain())
     }
@@ -223,7 +218,6 @@ impl Attempt {
         drop(replaced);
     }
 
-    /// What the job asked for, taken once it returns.
     pub(crate) fn take_request(&self) -> Option<Requested> {
         self.requested.lock().unwrap_or_else(PoisonError::into_inner).take()
     }

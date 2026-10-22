@@ -365,7 +365,6 @@ impl Store {
         }
     }
 
-    /// The batch as it's stored now.
     pub(crate) async fn find(&self, id: BatchId) -> Result<Option<Batch>> {
         let row = self
             .query(

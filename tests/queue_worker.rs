@@ -1,6 +1,3 @@
-//! The queue worker and the failed job commands, on SQLite, and on PostgreSQL and MySQL when
-//! they're available.
-
 use std::time::Duration;
 
 use laravel::Application;
@@ -18,7 +15,6 @@ use serde::{Deserialize, Serialize};
 use crate::queue::Records;
 use crate::queue::database::{create_failed_table, create_table};
 
-/// Fails its first `failures` runs, then succeeds.
 #[derive(Serialize, Deserialize)]
 struct Flaky {
     id: u32,
@@ -41,7 +37,6 @@ impl Flaky {
     }
 }
 
-/// Releases itself whenever it runs.
 #[derive(Serialize, Deserialize)]
 struct Poll;
 
@@ -53,7 +48,6 @@ impl Poll {
     }
 }
 
-/// Releases itself whenever it runs, for at most an hour.
 #[derive(Serialize, Deserialize)]
 struct PollForAnHour;
 
@@ -64,7 +58,6 @@ impl PollForAnHour {
     }
 }
 
-/// Releases itself on its first run, then fails, with more tries than errors.
 #[derive(Serialize, Deserialize)]
 struct Unsteady(u32);
 
@@ -81,7 +74,6 @@ impl Unsteady {
     }
 }
 
-/// Records its name, on the queue its dispatch chooses.
 #[derive(Serialize, Deserialize)]
 struct Note(String);
 
@@ -92,7 +84,6 @@ impl Note {
     }
 }
 
-/// Runs past its timeout.
 #[derive(Serialize, Deserialize)]
 struct Slow;
 
@@ -103,15 +94,13 @@ impl Slow {
     }
 }
 
-/// Waits for another `Meet` to be running at the same time.
 #[derive(Serialize, Deserialize)]
 struct Meet(u32);
 
-/// How many `Meet` jobs are running, and whether two ever ran at once.
 #[derive(Default)]
 struct Meeting(tokio::sync::watch::Sender<(usize, bool)>);
 
-/// Counts a `Meet` job as running until it's dropped, including by its timeout.
+/// Stops counting a `Meet` job in `Drop`, so a run cut off by its timeout stops counting too.
 struct Present<'a>(&'a Meeting);
 
 impl Drop for Present<'_> {
@@ -133,11 +122,9 @@ impl Meet {
     }
 }
 
-/// Runs until the test opens its `Gate`.
 #[derive(Serialize, Deserialize)]
 struct Hold;
 
-/// Whether `Hold` jobs may finish.
 #[derive(Default)]
 struct Gate(tokio::sync::watch::Sender<bool>);
 
@@ -148,14 +135,11 @@ impl Hold {
     }
 }
 
-/// What the worker's events said, kept apart from what jobs record.
 #[derive(Default)]
 struct Seen(Records);
 
 const NOW: i64 = 1_800_000_000;
 
-/// An application working the `database` connection on `url`, with fresh jobs and failed jobs
-/// tables, at a fixed time.
 async fn application(url: impl Into<String>) -> Application {
     let url = url.into();
     let app = Application::configure()
@@ -213,7 +197,6 @@ fn sqlite(name: &str) -> (crate::support::TempDir, String) {
     (directory, url)
 }
 
-/// Run the worker until no job is available.
 async fn work(app: &Application, options: &str) -> TestCommandResult {
     tokio::time::timeout(
         Duration::from_secs(30),
@@ -293,9 +276,6 @@ fn row(queue: &str, attempts: i64, available_in: i64) -> Row {
     }
 }
 
-/// The behavior every database the worker supports shares: retrying after the backoff, failing
-/// for good once tries run out, retrying a failed job, and recovering an abandoned job, whose
-/// interrupted run counts as an attempt.
 async fn worker_contract(app: &Application) {
     let flaky = "integration::queue_worker::Flaky";
     let first = dispatch(app, Flaky { id: 1, failures: 2 }).await;
@@ -416,7 +396,6 @@ async fn worker_contract(app: &Application) {
         .assert_output_contains("Hold")
         .assert_output_contains("DONE");
 
-    // Workers racing for the same jobs each claim different ones...
     for note in 0..40 {
         dispatch(app, Note(format!("note {note:02}"))).await;
     }
@@ -429,7 +408,6 @@ async fn worker_contract(app: &Application) {
     assert!(rows(app).await.is_empty());
 }
 
-/// Wait until the first job is reserved at a time that satisfies `expected`, returning the time.
 async fn wait_for_reservation(app: &Application, expected: impl Fn(i64) -> bool) -> i64 {
     let reserved_at = async {
         loop {
@@ -478,7 +456,7 @@ async fn mysql_queues_push_and_work_jobs() {
     database_contracts(url).await;
 }
 
-/// Every queue contract on one database, in turn, since they share its tables.
+/// Runs every contract in one test, since they share the database's tables.
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn database_contracts(url: String) {
     let app = crate::queue::database::application(url.clone()).await;
@@ -657,7 +635,6 @@ mod sqlite {
         let app = application(url).await;
         let id = dispatch(&app, Unsteady(1)).await;
 
-        // Released on its first run, then failing on its second and third...
         work(&app, "").await.assert_output_contains(" RELEASED");
         app.travel(30.seconds());
         work(&app, "")
@@ -688,8 +665,7 @@ mod sqlite {
             "its first run released it again"
         );
 
-        // ...and a run that stopped its worker counts as one: the worker left its running marker
-        // and one error behind.
+        // ...and a run that stopped its worker counts as one, from the running marker and error it left...
         app.scope(async {
             laravel::cache::put(&format!("laravel:job-running:{id}"), true, 1.hours()).await?;
             laravel::cache::put(&format!("laravel:job-errors:{id}"), 1, 1.hours()).await

@@ -1,6 +1,3 @@
-//! Debounced jobs: only the latest dispatch with a debounce ID runs, on the worker, on the `sync`
-//! connection, and with the queue fake.
-
 use std::time::Duration;
 
 use laravel::Application;
@@ -12,7 +9,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::queue::Records;
 
-/// Reindexes a product, debounced by the product.
 #[derive(Serialize, Deserialize)]
 struct Reindex {
     product: u32,
@@ -39,7 +35,7 @@ impl Reindex {
     }
 }
 
-/// Rebuilds the sitemap, debounced without an ID, so every dispatch shares one.
+/// Has no `debounce_id`, so every dispatch shares one.
 #[derive(Serialize, Deserialize)]
 struct RebuildSitemap(u32);
 
@@ -74,11 +70,9 @@ async fn the_sync_connection_runs_every_dispatch_straight_away() {
     );
 }
 
-/// Debounced for 30 seconds, and run once a dispatch has waited a minute.
 #[derive(Serialize, Deserialize)]
 struct Recount {
     revision: u32,
-    /// Whether a middleware releases the job before `handle` runs.
     hold: bool,
 }
 
@@ -166,7 +160,6 @@ mod database {
     use super::*;
     use crate::queue::database::create_table;
 
-    /// Records which job ran.
     #[derive(Serialize, Deserialize)]
     struct Note(String);
 
@@ -177,14 +170,11 @@ mod database {
         }
     }
 
-    /// What the worker's events said.
     #[derive(Default)]
     struct Seen(Records);
 
     const NOW: i64 = 1_800_000_000;
 
-    /// An application working the `database` connection on a fresh SQLite database, at a fixed
-    /// time, with a `broken` connection whose table doesn't exist.
     async fn application(directory: &crate::support::TempDir) -> Application {
         let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
         let app = Application::configure()
@@ -232,7 +222,6 @@ mod database {
         available_at: i64,
     }
 
-    /// When each job becomes available, in seconds from the start of the test.
     async fn available_at(app: &Application) -> Vec<i64> {
         let rows: Vec<Row> = app
             .scope(async {
@@ -311,8 +300,7 @@ mod database {
         work(&app).await.assert_successful();
         assert_eq!(records(&app).await, ["recount 3"]);
 
-        // A run starts a new wait, so a dispatch more than a minute after the last wait began
-        // waits again...
+        // A run starts a new wait, so a dispatch over a minute after the last wait began waits again...
         app.travel(10.minutes());
         dispatch(4, false).await.unwrap();
         app.travel(30.seconds());

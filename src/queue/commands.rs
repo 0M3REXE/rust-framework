@@ -27,10 +27,8 @@ pub(crate) fn register(commands: &mut Commands) {
     batches::register(commands);
 }
 
-/// The widest a worker's output line is padded to.
 const LINE_WIDTH: usize = 100;
 
-/// The longest a worker waits before reserving again after the database fails.
 const MAX_ERROR_WAIT: Duration = Duration::from_secs(60);
 
 /// Process jobs on the queue.
@@ -129,7 +127,7 @@ impl Work {
                     return Err(error);
                 }
                 Err(error) => {
-                    // Back off while the database is unavailable, rather than reporting every poll...
+                    // Back off while the backend is unavailable, rather than reporting every poll...
                     let wait = error_wait.map_or(sleep.max(Duration::from_secs(1)), |wait: Duration| {
                         (wait * 2).min(MAX_ERROR_WAIT)
                     });
@@ -214,7 +212,6 @@ fn styled(outcome: JobOutcome) -> ::console::StyledObject<&'static str> {
     }
 }
 
-/// The outcome as the worker prints it.
 const fn label(outcome: JobOutcome) -> &'static str {
     match outcome {
         JobOutcome::Succeeded => "DONE",
