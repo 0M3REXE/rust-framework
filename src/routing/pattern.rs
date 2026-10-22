@@ -10,16 +10,8 @@ pub(super) fn paths(uri: &str) -> Result<Vec<String>, String> {
             "`{segment}` isn't a parameter: parameters are written in braces, such as `{{id}}` or `{{*path}}`"
         ));
     }
-    if let Some(segment) = uri.split('/').find(|segment| has_text_after_parameter(segment)) {
-        return Err(format!(
-            "`{segment}` has text after a parameter: a parameter must end its segment, \
-             though text may come before it, as in `post-{{id}}`"
-        ));
-    }
-    if let Some(segment) = uri.split('/').find(|segment| has_unmatched_brace(segment)) {
-        return Err(format!(
-            "`{segment}` has an unmatched brace: write `{{{{` or `}}}}` for a literal brace"
-        ));
+    for segment in uri.split('/') {
+        validate_segment(segment)?;
     }
     if !uri.contains('?') {
         return Ok(vec![encode(uri)]);
@@ -59,40 +51,33 @@ fn encode(uri: &str) -> String {
         .join("/")
 }
 
-/// Whether a segment has a `}` that closes nothing, or a `{` that's never closed.
-fn has_unmatched_brace(segment: &str) -> bool {
+/// Check escaped braces and require a parameter to end its segment.
+fn validate_segment(segment: &str) -> Result<(), String> {
     let mut characters = segment.char_indices().peekable();
 
     while let Some((index, character)) = characters.next() {
-        match character {
-            '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => {}
-            '{' => return !segment[index..].contains('}'),
-            '}' => return true,
-            _ => {}
+        let end = match character {
+            '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => continue,
+            '{' => segment[index..].find('}'),
+            '}' => None,
+            _ => continue,
+        };
+        let Some(end) = end else {
+            return Err(format!(
+                "`{segment}` has an unmatched brace: write `{{{{` or `}}}}` for a literal brace"
+            ));
+        };
+        if index + end + 1 < segment.len() {
+            return Err(format!(
+                "`{segment}` has text after a parameter: a parameter must end its segment, \
+                 though text may come before it, as in `post-{{id}}`"
+            ));
         }
+
+        return Ok(());
     }
 
-    false
-}
-
-/// Whether a segment continues after a parameter, as in `{post}.html` or
-/// `{name}-{size}`. The router can't match such segments.
-fn has_text_after_parameter(segment: &str) -> bool {
-    let mut characters = segment.char_indices().peekable();
-
-    while let Some((index, character)) = characters.next() {
-        match character {
-            '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => {}
-            '{' => {
-                return segment[index..]
-                    .find('}')
-                    .is_some_and(|end| index + end + 1 < segment.len());
-            }
-            _ => {}
-        }
-    }
-
-    false
+    Ok(())
 }
 
 /// The concrete paths used to select and compile a scoped fallback.
