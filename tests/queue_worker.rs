@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
+use laravel::config::{Config, Env};
 use laravel::container::Inject;
 use laravel::db;
 use laravel::event::Event;
@@ -141,10 +141,15 @@ struct Seen(Records);
 const NOW: i64 = 1_800_000_000;
 
 async fn application(url: impl Into<String>) -> Application {
+    application_with(url, |_| {}).await
+}
+
+async fn application_with(url: impl Into<String>, configure: impl FnOnce(&mut Config) + 'static) -> Application {
     let url = url.into();
     let app = Application::configure()
         .replace_env(Env::default())
         .with_config(move |config, _| {
+            configure(config);
             config.queue.default = "database".into();
             config.database.default = "primary".into();
             config
@@ -834,4 +839,144 @@ mod sqlite {
 
         work(&app, "").await.assert_exit_code(1);
     }
+
+    #[tokio::test]
+    async fn workers_skip_paused_queues_until_they_are_resumed() {
+        let (_directory, url) = sqlite("queue-pause");
+        let app = application(url).await;
+        for (name, queue) in [("high", "high"), ("low", "low")] {
+            app.scope(async { Note(name.into()).dispatch().on_queue(queue).await })
+                .await
+                .unwrap();
+        }
+
+        app.command("queue:pause database:high")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Queue [database:high] paused.")
+            .assert_error_output_contains("The default cache store [memory] is kept in this process's memory");
+        work(&app, "--queue=high,low")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Queue [high] paused.");
+        assert_eq!(records(&app).await, ["low"]);
+
+        app.command("queue:resume high")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Queue [database:high] resumed.");
+        work(&app, "--queue=high,low").await.assert_successful();
+        assert_eq!(records(&app).await, ["low", "high"]);
+
+        dispatch(&app, Note("default".into())).await;
+        app.command("queue:pause --all")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("All queues paused.");
+        work(&app, "").await.assert_successful();
+        assert_eq!(records(&app).await, ["low", "high"]);
+        app.command("queue:resume database:default")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("Queue [database:default] isn't paused.")
+            .assert_error_output_contains("All queues are still paused. Resume them with [queue:resume --all].");
+        app.command("queue:resume --all")
+            .await
+            .assert_successful()
+            .assert_error_output_contains("All queues resumed.");
+        work(&app, "").await.assert_successful();
+        assert_eq!(records(&app).await, ["low", "high", "default"]);
+
+        app.command("queue:pause reports:high")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains("Queue connection [reports] is not defined.");
+        app.command("queue:pause").await.assert_exit_code(2);
+    }
+
+    #[tokio::test]
+    async fn a_waiting_worker_notices_pauses_and_restarts() {
+        let (_directory, url) = sqlite("queue-idle-signals");
+        let app = application(url).await;
+
+        let worker = serve(&app, "--sleep=1");
+        let signals = async {
+            app.command("queue:pause default").await.assert_successful();
+            // Wait for any reservation that began before the pause...
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            dispatch(&app, Note("while paused".into())).await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            assert!(
+                records(&app).await.is_empty(),
+                "the worker took a job from a paused queue"
+            );
+
+            app.command("queue:resume default").await.assert_successful();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while records(&app).await.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .expect("the worker should take jobs once the queue is resumed");
+            app.command("queue:restart")
+                .await
+                .assert_successful()
+                .assert_error_output_contains("Restart signal sent.");
+        };
+
+        let (worker, ()) = tokio::join!(worker, signals);
+        worker
+            .assert_successful()
+            .assert_error_output_contains("Queue [default] paused.")
+            .assert_error_output_contains("Queue [default] resumed.")
+            .assert_error_output_contains("Restarting, as [queue:restart] asked.");
+        assert_eq!(records(&app).await, ["while paused"]);
+    }
+
+    #[tokio::test]
+    async fn a_restarting_worker_finishes_its_running_job_and_takes_no_more() {
+        let (_directory, url) = sqlite("queue-restart");
+        let app = application(url).await;
+        dispatch(&app, Hold).await;
+
+        let worker = serve(&app, "");
+        let restart = async {
+            wait_for_reservation(&app, |_| true).await;
+            app.command("queue:restart").await.assert_successful();
+            dispatch(&app, Note("after the restart".into())).await;
+            app.resolve::<Gate>().await.0.send_replace(true);
+        };
+
+        let (worker, ()) = tokio::join!(worker, restart);
+        worker
+            .assert_successful()
+            .assert_output_contains("Hold")
+            .assert_output_contains("DONE")
+            .assert_error_output_contains("Restarting, as [queue:restart] asked.");
+        assert!(!worker.output().contains("Note"), "{}", worker.output());
+        assert_eq!(rows(&app).await, [row("default", 0, 0)]);
+
+        // A worker started after the signal doesn't restart...
+        work(&app, "").await.assert_successful();
+        assert_eq!(records(&app).await, ["after the restart"]);
+    }
+
+    #[tokio::test]
+    async fn workers_keep_working_while_the_cache_is_unavailable() {
+        let (_directory, url) = sqlite("queue-signals-unavailable");
+        let app = application_with(url, |config| config.cache.default = "database".into()).await;
+        dispatch(&app, Note("cache unavailable".into())).await;
+
+        app.command("queue:pause default").await.assert_exit_code(1);
+        work(&app, "").await.assert_successful();
+        assert_eq!(records(&app).await, ["cache unavailable"]);
+    }
+}
+
+/// Run a worker that doesn't stop when the queue is empty.
+async fn serve(app: &Application, options: &str) -> TestCommandResult {
+    tokio::time::timeout(Duration::from_secs(30), app.command(&format!("queue:work {options}")))
+        .await
+        .expect("the worker should restart")
 }

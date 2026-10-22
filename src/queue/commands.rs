@@ -2,6 +2,7 @@
 
 #[cfg(feature = "database")]
 mod batches;
+mod control;
 #[cfg(feature = "database")]
 mod failed;
 
@@ -11,6 +12,7 @@ use std::time::Duration;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::time::Instant;
 
+use self::control::{Next, Signals};
 use super::QueueManager;
 use super::events::JobOutcome;
 use super::worker::{Processed, Worker};
@@ -21,6 +23,7 @@ use crate::{Error, Result};
 
 pub(crate) fn register(commands: &mut Commands) {
     commands.add::<Work>().add::<Clear>();
+    control::register(commands);
     #[cfg(feature = "database")]
     failed::register(commands);
     #[cfg(feature = "database")]
@@ -85,6 +88,7 @@ impl Work {
         let mut running = FuturesUnordered::new();
         let mut taken = 0_u64;
         let mut error_wait = None;
+        let mut signals = Signals::new(&connection, &queues).await;
         loop {
             if *stop.borrow()
                 || self.max_jobs.is_some_and(|max| taken >= max)
@@ -101,11 +105,22 @@ impl Work {
                 continue;
             }
 
+            let unpaused = match signals.check(console).await {
+                Next::Restart => {
+                    console.info("Restarting, as [queue:restart] asked.");
+                    break;
+                }
+                Next::Reserve(unpaused) => unpaused,
+            };
             // Stopping drops a pending reserve, so a long poll, such as Laravel Cloud's, doesn't hold up shutdown...
-            let reserved = tokio::select! {
-                biased;
-                Ok(()) = stop.changed() => continue,
-                reserved = worker.reserve(&queues) => reserved,
+            let reserved = if unpaused.is_empty() {
+                Ok(None)
+            } else {
+                tokio::select! {
+                    biased;
+                    Ok(()) = stop.changed() => continue,
+                    reserved = worker.reserve(&unpaused) => reserved,
+                }
             };
             let wait = match reserved {
                 Ok(Some(job)) => {

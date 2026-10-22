@@ -40,6 +40,8 @@
     - [Worker options](#worker-options)
     - [Running jobs at the same time](#running-jobs-at-the-same-time)
     - [Running workers in production](#running-workers-in-production)
+    - [Restarting workers](#restarting-workers)
+    - [Pausing queues](#pausing-queues)
 - [How jobs are retried](#how-jobs-are-retried)
 - [Failed jobs](#failed-jobs)
 - [Events](#events)
@@ -1142,9 +1144,44 @@ TimeoutStopSec=150
 WantedBy=multi-user.target
 ```
 
-When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. Restart the worker on each deploy so it runs your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`. A job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
+When the worker receives `SIGTERM` or `SIGINT`, it stops taking jobs and waits for its running jobs to finish. [Restart your workers](#restarting-workers) on each deploy so they run your new code. Set the process manager's stop timeout longer than twice your longest job's `timeout`. A job that times out on its last try then runs its `failed` hook, which gets its own `timeout`.
 
 While the worker runs a job, it renews the job's reservation every 15 seconds. If the worker is killed or its server shuts down, the reservation lapses a minute after its last renewal, and another worker takes the job. The interrupted run counts as one of the job's attempts, so a job that keeps crashing its worker runs out of tries.
+
+<a name="restarting-workers"></a>
+### Restarting workers
+
+A worker runs the code it was compiled with, so restart your workers after each deploy. The `queue:restart` command restarts every worker:
+
+```shell
+cargo run -- queue:restart
+```
+
+Each worker stops taking jobs, waits for its running jobs to finish, and exits, as it does on `SIGTERM`. Your process manager then starts it again with the new code. A worker that starts after the command doesn't restart.
+
+A worker checks for the restart before it takes each job. An idle worker checks again after each `--sleep`, and a worker that's waiting on a long poll checks when the poll returns.
+
+The command and the workers share the restart through the default [cache](cache.md) store. Use a store that every worker can reach, such as `database` or `redis`. Each process has its own `memory` store, so with that store the command warns that workers in other processes won't see the restart. While a worker can't read the cache, it logs a warning and keeps working. If you ran `queue:restart` in the meantime, the worker restarts once it can read the cache again.
+
+<a name="pausing-queues"></a>
+### Pausing queues
+
+To stop workers from taking a queue's jobs without stopping the workers, such as during maintenance, pause the queue. Name the connection and the queue, or only the queue to use the default connection:
+
+```shell
+cargo run -- queue:pause database:emails
+cargo run -- queue:pause emails
+```
+
+The workers finish the jobs they're running, then take no more jobs from the paused queue. Jobs dispatched to it wait until you resume it. A worker for several queues, such as `--queue=high,default`, keeps taking jobs from the queues that aren't paused. To resume the queue, run `queue:resume`:
+
+```shell
+cargo run -- queue:resume database:emails
+```
+
+`queue:pause --all` pauses every queue on every connection, and `queue:resume --all` resumes them. This pause is separate from the pauses of single queues. `queue:resume --all` doesn't resume a queue you paused by name, and `emails` stays paused after `queue:resume emails` while every queue is paused.
+
+The default cache store keeps pauses too. A worker checks them before it takes each job, and prints a line when a queue it works is paused or resumed. While the worker can't read the cache, it uses the pauses it last read. With `--stop-when-empty`, a worker whose queues are all paused stops.
 
 <a name="how-jobs-are-retried"></a>
 ## How jobs are retried
@@ -1280,6 +1317,7 @@ The worker applies the retry rules and tells the reserved job what to do. A driv
 
 - **Reservations.** A reservation lasts `laravel::queue::LEASE`, a minute. The worker renews it every `HEARTBEAT`, 15 seconds, while the job runs. When a reservation lapses, the job is available again.
 - **Stopping.** `reserve` may wait for a job to arrive, as a long poll does. When the worker receives `SIGTERM` or `SIGINT`, it drops a pending `reserve`. A job reserved at that moment isn't run, and becomes available again once its reservation lapses.
+- **Pausing.** The worker leaves [paused queues](#pausing-queues) out of the queues it passes to `reserve`, and doesn't call `reserve` while all of them are paused. A driver doesn't need to handle pauses itself.
 - **Attempts.** `attempts` counts every reservation of the job, this one included. A release keeps the count, so the next reservation adds one to it.
 - **Ownership.** `renew`, `delete`, and `release` return `false` when the reservation lapsed and another worker took the job, so this worker leaves the job alone.
 - **Failed jobs.** By default, `fail` deletes the job and returns `Failed::Removed`, and the worker keeps the job in the failed jobs table. A backend that keeps failed jobs itself overrides `fail` to record the failure there and return `Failed::Kept`. Return `Failed::Lost` when another worker took the job.
@@ -1466,6 +1504,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.
