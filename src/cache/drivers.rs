@@ -60,12 +60,11 @@ impl Drivers {
         F: Fn(Resolver, StoreDefinition) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<S>> + Send + 'static,
     {
-        let factory = Arc::new(factory);
         self.factories.insert(
             name.to_ascii_lowercase(),
             Arc::new(move |app, definition| {
-                let factory = Arc::clone(&factory);
-                Box::pin(async move { Ok(Arc::new(factory(app, definition).await?) as Arc<dyn ErasedStore>) })
+                let store = factory(app, definition);
+                Box::pin(async move { Ok(Arc::new(store.await?) as Arc<dyn ErasedStore>) })
             }),
         );
         self

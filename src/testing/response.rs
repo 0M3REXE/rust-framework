@@ -543,17 +543,15 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_similar_json(&self, expected: impl Serialize) -> &Self {
-        let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
-
-        self.assert_json_matches(sorted(&expected), Match::Similar, "be, with lists in any order,")
+        self.assert_json_matches(expected, Match::Similar, "be, with lists in any order,")
     }
 
     #[track_caller]
     fn assert_json_matches(&self, expected: impl Serialize, matching: Match, wanted: &str) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
-        let actual = match matching {
-            Match::Similar => sorted(&self.json()),
-            Match::Contains | Match::Exact => self.json(),
+        let (actual, expected) = match matching {
+            Match::Similar => (sorted(&self.json()), sorted(&expected)),
+            Match::Contains | Match::Exact => (self.json(), expected),
         };
 
         if let Some(difference) = difference(&actual, &expected, "", matching) {

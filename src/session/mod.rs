@@ -400,8 +400,8 @@ fn lookup<'a>(attributes: &'a Map<String, Value>, key: &str) -> Option<&'a Value
 }
 
 fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
-    let mut segments: Vec<&str> = key.split('.').collect();
-    let last = segments.pop().unwrap_or_default();
+    let mut segments = key.split('.');
+    let last = segments.next_back().unwrap_or_default();
     let mut map = attributes;
 
     for segment in segments {
@@ -419,8 +419,8 @@ fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
 }
 
 fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
-    let mut segments: Vec<&str> = key.split('.').collect();
-    let last = segments.pop()?;
+    let mut segments = key.split('.');
+    let last = segments.next_back()?;
     let mut map = attributes;
 
     for segment in segments {

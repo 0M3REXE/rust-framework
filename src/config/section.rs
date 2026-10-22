@@ -63,11 +63,7 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        config_of(&parts.extensions)
-            .sections
-            .shared()
-            .map(Section)
-            .ok_or_else(|| abort_with(500, missing::<T>()))
+        Self::of(config_of(&parts.extensions))
     }
 }
 

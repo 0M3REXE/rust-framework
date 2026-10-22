@@ -95,12 +95,7 @@ impl Pending {
 }
 
 async fn run_hook<'a>(hook: impl FnOnce() -> BoxFuture<'a, Result<()>>) -> Result<()> {
-    let hook = match std::panic::catch_unwind(AssertUnwindSafe(hook)) {
-        Ok(hook) => hook,
-        Err(panic) => return Err(panic::into_error(&*panic)),
-    };
-
-    AssertUnwindSafe(hook)
+    AssertUnwindSafe(async move { hook().await })
         .catch_unwind()
         .await
         .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
