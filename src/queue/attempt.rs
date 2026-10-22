@@ -122,7 +122,7 @@ impl Attempt {
         self.request(Requested::Fail(error.into()));
     }
 
-    /// Run `job` straight after this one, ahead of the rest of the chain. A job that isn't in a
+    /// Run `job` next, before the rest of the chain. A job that isn't in a
     /// chain starts one. The job joins the chain only if this attempt succeeds or deletes the job.
     ///
     /// If `job` can't be encoded, this calls [`fail`](Self::fail) with the encoding error.

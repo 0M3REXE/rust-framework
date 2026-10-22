@@ -98,10 +98,11 @@ impl Chain {
 
 /// A chain of jobs on its way to the queue. Await it to dispatch its first job.
 ///
-/// Each job is dispatched once the one before it succeeds, or deletes itself. A job that
-/// releases itself runs again before the chain moves on, and a job that fails for good stops
-/// the chain and dispatches its [`catch`](Self::catch) jobs. Inside a database transaction,
-/// the chain waits for the transaction to commit, as a [`dispatch`](super::dispatch) does.
+/// The queue dispatches each job once the job before it succeeds or deletes itself. A job that
+/// releases itself runs again before the chain continues. A job that fails for good stops the
+/// chain, and the queue dispatches the chain's [`catch`](Self::catch) jobs. Inside a database
+/// transaction, the chain waits for the transaction to commit, as a [`dispatch`](super::dispatch)
+/// does.
 ///
 /// ```no_run
 /// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ProcessPodcast { pub podcast_id: i64 }
