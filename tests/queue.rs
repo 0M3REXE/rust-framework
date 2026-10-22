@@ -275,6 +275,67 @@ async fn fakes_record_jobs_with_where_they_were_sent() {
 }
 
 #[tokio::test]
+async fn bulk_dispatches_push_each_job_where_it_goes_in_order() {
+    let app = configure("sync").create();
+    app.scope(async {
+        let queue = queue::fake();
+        let ids = queue::bulk((ProcessPodcast::new(1), Ping, ProcessPodcast::new(2)))
+            .on_connection("database")
+            .await
+            .unwrap();
+        queue::bulk([Ping]).on_queue("urgent").await.unwrap();
+        assert!(queue::bulk(Vec::<Ping>::new()).await.unwrap().is_empty());
+
+        let podcasts = queue.pushed::<ProcessPodcast>();
+        assert_eq!([podcasts[0].id(), podcasts[1].id()], [ids[0], ids[2]]);
+        assert!(
+            podcasts
+                .iter()
+                .all(|job| job.connection() == "database" && job.queue() == "podcasts")
+        );
+        let pings: Vec<_> = queue
+            .pushed::<Ping>()
+            .iter()
+            .map(|job| job.queue().to_owned())
+            .collect();
+        assert_eq!(pings, ["default", "urgent"]);
+        assert_eq!(queue.pushed::<Ping>()[0].id(), ids[1]);
+
+        let batch = queue::bulk(queue::batch([Ping])).await.unwrap_err();
+        assert!(batch.to_string().contains("not batches"), "{batch}");
+    })
+    .await;
+
+    assert!(records(&app).await.is_empty(), "faked jobs don't run");
+}
+
+#[tokio::test]
+async fn bulk_dispatches_on_sync_run_in_order_and_stop_at_the_first_error() {
+    let app = configure("sync").create();
+    let error = app
+        .scope(
+            queue::bulk([
+                ProcessPodcast::new(1),
+                ProcessPodcast::new(2).then("error"),
+                ProcessPodcast::new(3),
+            ])
+            .into_future(),
+        )
+        .await
+        .unwrap_err();
+
+    assert!(error.is::<Corrupt>(), "{error}");
+    assert_eq!(
+        records(&app).await,
+        [
+            "processed 1 for \"\" on sync/podcasts as attempt 1",
+            "processed 2 for \"\" on sync/podcasts as attempt 1",
+            "failed 2: the podcast is corrupt",
+        ]
+    );
+}
+
+#[tokio::test]
 async fn selective_fakes_let_other_jobs_run_and_dropping_a_fake_restores_dispatch() {
     let app = configure("sync").create();
     app.scope(async {
@@ -637,12 +698,59 @@ pub(crate) mod database {
         assert_eq!(payloads[0]["data"]["podcast_id"], 1);
     }
 
+    pub(crate) async fn bulk_contract(app: &Application) {
+        let (ids, during, after) = app
+            .scope(async {
+                db::connection()?.query("DELETE FROM jobs").statement().await?;
+                let connection = db::connection().unwrap();
+                let (ids, during) = connection
+                    .transaction(async |tx| {
+                        let ids = queue::bulk((ProcessPodcast::new(1), Ping, ProcessPodcast::new(2), Ping)).await?;
+                        let during = tx.query("SELECT COUNT(*) FROM jobs").scalar::<i64>().await?;
+                        Ok::<_, laravel::Error>((ids, during))
+                    })
+                    .await
+                    .unwrap();
+                let rolled_back = connection
+                    .transaction(async |_| {
+                        queue::bulk([Ping, Ping]).await?;
+                        Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                    })
+                    .await;
+                assert!(rolled_back.is_err());
+                queue::bulk([ProcessPodcast::new(3), ProcessPodcast::new(4)])
+                    .on_queue("urgent")
+                    .await
+                    .unwrap();
+                Ok::<_, laravel::Error>((ids, during, rows(&connection).await))
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(during, Some(0), "the jobs wait for the commit");
+        let stored: Vec<_> = after
+            .iter()
+            .map(|row| {
+                let payload: Value = serde_json::from_str(&row.payload).unwrap();
+                (row.queue.as_str(), payload["id"].as_str().unwrap().to_owned())
+            })
+            .collect();
+        let queues: Vec<_> = stored.iter().map(|(queue, _)| *queue).collect();
+        assert_eq!(
+            queues,
+            ["podcasts", "default", "podcasts", "default", "urgent", "urgent"]
+        );
+        let first_ids: Vec<_> = stored[..4].iter().map(|(_, id)| id.clone()).collect();
+        assert_eq!(first_ids, ids.iter().map(ToString::to_string).collect::<Vec<_>>());
+    }
+
     #[cfg(feature = "database-sqlite")]
     #[tokio::test]
     async fn sqlite_stores_jobs_with_their_queue_delay_and_context() {
         let app = application("sqlite::memory:").await;
         push_contract(&app).await;
         transaction_contract(&app).await;
+        bulk_contract(&app).await;
     }
 
     #[cfg(feature = "database-sqlite")]

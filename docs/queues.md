@@ -16,6 +16,7 @@
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Database transactions](#database-transactions)
     - [Running a job straight away](#running-a-job-straight-away)
+    - [Dispatching jobs in bulk](#dispatching-jobs-in-bulk)
     - [Debounced jobs](#debounced-jobs)
 - [Job chains](#job-chains)
     - [Chain connection and queue](#chain-connection-and-queue)
@@ -554,6 +555,23 @@ ProcessPodcast { podcast_id }.dispatch_sync().await?;
 ```
 
 The job runs as a worker would run it, in a fresh context with your context's values, and its error is returned to you. If it fails, its [`failed` hook](#handling-failures) runs first. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job's queries run outside the transaction, so they can't see its uncommitted data.
+
+<a name="dispatching-jobs-in-bulk"></a>
+### Dispatching jobs in bulk
+
+To dispatch many jobs at once, pass them to `queue::bulk` and await it. The queue pushes them in as few requests as the connection's backend allows:
+
+```rust
+use laravel::queue;
+
+let jobs: Vec<_> = subscriber_ids.into_iter().map(|subscriber_id| NotifySubscriber { podcast_id, subscriber_id }).collect();
+
+queue::bulk(jobs).on_queue("notifications").await?;
+```
+
+`queue::bulk` takes a job, a `Vec` or array of jobs of one type, or a tuple of jobs of different types. Awaiting returns the jobs' IDs, in the order you passed the jobs. `on_connection` and `on_queue` choose where every job goes. Otherwise, each job goes where a dispatch would send it, and the queue pushes each run of jobs for the same queue together. On the `database` connection, that's one statement per 500 jobs. On `redis`, it's one request per 1,000 jobs, and on `sqs` and Laravel Cloud, one request per 10 jobs.
+
+Inside a [database transaction](#database-transactions), the jobs wait for the commit, as a single job does. On the `sync` connection, each job runs in turn, and awaiting returns the first error. A [debounced job](#debounced-jobs) is pushed on its own. If the queue can't push a job, awaiting returns the error, and the jobs before it may already be on the queue. To track the jobs together, or to run jobs once they've all finished, use a [batch](#job-batches).
 
 <a name="debounced-jobs"></a>
 ### Debounced jobs
@@ -1342,7 +1360,7 @@ impl ReservedJob for BeanstalkdJob {
 
 `Driver` has two more methods, which a driver can override:
 
-- `bulk` stores several jobs on a queue, in order and without a delay. A [batch](#job-batches) uses it to push its jobs. By default, it pushes each job in turn. Override it when the backend can store many jobs in one request.
+- `bulk` stores several jobs on a queue, in order and without a delay. [`queue::bulk`](#dispatching-jobs-in-bulk) and [batches](#job-batches) use it. By default, it pushes each job in turn. Override it when the backend can store many jobs in one request.
 - `sizes` [counts the jobs](#counting-jobs) on a queue. By default, it returns `None`. Build the `QueueSizes` with `..QueueSizes::default()`, so fields added later don't break your driver.
 
 The worker applies the retry rules and tells the reserved job what to do. A driver follows these rules:

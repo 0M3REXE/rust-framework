@@ -7,13 +7,14 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
-use super::chain::EncodedJob;
+use super::chain::{Chain, EncodedJob, IntoJobs, Link};
 use super::debounce;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
-use crate::Result;
+use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
+use crate::{Error, Result};
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
 ///
@@ -154,6 +155,135 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
+    }
+}
+
+/// Jobs on their way to the queue together. Await it to push them, in as few round trips as the
+/// connection's driver allows.
+///
+/// Each job keeps its own options and middleware, and goes to its own queue unless
+/// [`on_queue`](Self::on_queue) chooses one for all of them. Inside a database transaction, the
+/// jobs are held until the transaction commits, as a [`dispatch`](super::dispatch) is.
+///
+/// ```no_run
+/// # #[derive(serde::Serialize, serde::Deserialize)]
+/// # pub struct NotifySubscriber { pub subscriber_id: i64 }
+/// # #[laravel::queue::job]
+/// # impl NotifySubscriber { async fn handle(self) {} }
+/// use laravel::queue;
+///
+/// # async fn example(subscribers: Vec<i64>) -> laravel::Result<()> {
+/// let jobs: Vec<_> = subscribers.into_iter().map(|subscriber_id| NotifySubscriber { subscriber_id }).collect();
+/// queue::bulk(jobs).on_queue("notifications").await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "jobs are dispatched only when the bulk dispatch is awaited"]
+pub struct PendingBulk {
+    jobs: Result<Vec<Link>>,
+    connection: Option<String>,
+    queue: Option<String>,
+    caller: &'static Location<'static>,
+}
+
+impl PendingBulk {
+    #[track_caller]
+    pub(super) fn new(jobs: impl IntoJobs) -> Self {
+        Self {
+            jobs: jobs.into_links(),
+            connection: None,
+            queue: None,
+            caller: Location::caller(),
+        }
+    }
+
+    /// Push the jobs to this connection rather than the default one.
+    pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
+        self.connection = Some(connection.into());
+        self
+    }
+
+    /// Push the jobs to this queue rather than the ones their options or connection choose.
+    pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = Some(queue.into());
+        self
+    }
+
+    async fn send(self) -> Result<Vec<JobId>> {
+        let jobs = self
+            .jobs?
+            .into_iter()
+            .map(|link| match link {
+                Link::Job(job) => Ok(job),
+                Link::Batch { .. } => Err(Error::msg(500, "Bulk dispatches take jobs, not batches")),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let context = Context::expect_for("laravel::queue::bulk()", self.caller);
+        let manager = QueueManager::of(context.services());
+        let route = Chain {
+            connection: self.connection,
+            queue: self.queue,
+            ..Chain::default()
+        };
+        let mut ids = Vec::with_capacity(jobs.len());
+        let mut payloads = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            let (connection, queue) = route.route(&manager, &job.job)?;
+            let payload = Payload::new(job, &context);
+            ids.push(payload.id);
+            payloads.push((payload, connection, queue));
+        }
+
+        let push = move || send_bulk(manager, payloads);
+        #[cfg(feature = "database")]
+        crate::db::after_commit(push).await?;
+        #[cfg(not(feature = "database"))]
+        push().await?;
+
+        Ok(ids)
+    }
+}
+
+impl IntoFuture for PendingBulk {
+    type Output = Result<Vec<JobId>>;
+    type IntoFuture = BoxFuture<'static, Result<Vec<JobId>>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.send())
+    }
+}
+
+/// Push jobs in order, each run of consecutive jobs for one connection and queue with the driver's
+/// [`bulk`](super::Driver::bulk). A debounced job, or one on the `sync` connection, is sent on its
+/// own, and the active fake records each job.
+async fn send_bulk(manager: Inject<QueueManager>, payloads: Vec<(Payload, String, String)>) -> Result<()> {
+    let mut target: Option<(String, String)> = None;
+    let mut group = Vec::new();
+    for (payload, connection, queue) in payloads {
+        let alone = payload.debounce_id.is_some() || matches!(manager.connection(&connection)?, ConnectionConfig::Sync);
+        if alone {
+            flush(&manager, target.take(), &mut group).await?;
+            send(manager.clone(), payload, connection, queue, None).await?;
+            continue;
+        }
+        if manager.fakes.record(&payload, &connection, &queue, Duration::ZERO) {
+            continue;
+        }
+
+        let next = (connection, queue);
+        if target.as_ref() != Some(&next) {
+            flush(&manager, target.replace(next), &mut group).await?;
+        }
+        group.push(payload);
+    }
+
+    flush(&manager, target, &mut group).await
+}
+
+async fn flush(manager: &QueueManager, target: Option<(String, String)>, group: &mut Vec<Payload>) -> Result<()> {
+    let payloads = std::mem::take(group);
+    match target {
+        Some((connection, queue)) if !payloads.is_empty() => manager.bulk(&connection, &queue, &payloads).await,
+        _ => Ok(()),
     }
 }
 

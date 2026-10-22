@@ -522,6 +522,7 @@ async fn database_contracts(url: String) {
     let app = crate::queue::database::application(url.clone()).await;
     crate::queue::database::push_contract(&app).await;
     crate::queue::database::transaction_contract(&app).await;
+    crate::queue::database::bulk_contract(&app).await;
     let app = application(url.clone()).await;
     sizes_contract(&app).await;
     worker_contract(&app).await;

@@ -76,7 +76,7 @@ pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch,
 #[doc(hidden)]
 pub use self::chain::{Chain, EncodedJob, Link};
 pub use self::chain::{IntoJobs, PendingChain};
-pub use self::dispatch::{Delay, PendingDispatch};
+pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
@@ -589,6 +589,29 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
 #[track_caller]
 pub fn chain(jobs: impl IntoJobs) -> PendingChain {
     PendingChain::new(jobs)
+}
+
+/// Push several jobs at once: await the returned [`PendingBulk`] to push `jobs`, in order, in as
+/// few round trips as the connection's driver allows. `jobs` is a job, a tuple of jobs of any
+/// types, or a `Vec` or array of jobs of one type.
+///
+/// Awaiting returns the jobs' [`JobId`]s, in order. Unlike a [`batch`], the jobs aren't tracked
+/// together, so they need no batches tables. Inside a database transaction, the jobs wait for the
+/// transaction to commit, and are discarded if it rolls back.
+///
+/// # Errors
+///
+/// Awaiting fails when the connection isn't defined, a job can't be encoded, `jobs` holds a
+/// batch, or the connection can't take the jobs, in which case the jobs before the failing one
+/// may have been pushed. On the `sync` connection, the jobs run as they're pushed, and the first
+/// error returns.
+///
+/// # Panics
+///
+/// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
+#[track_caller]
+pub fn bulk(jobs: impl IntoJobs) -> PendingBulk {
+    PendingBulk::new(jobs)
 }
 
 /// Batch jobs: await the returned [`PendingBatch`] to dispatch every one of `jobs` at once, and
