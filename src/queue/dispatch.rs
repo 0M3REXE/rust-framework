@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
-use super::chain::Link;
+use super::chain::EncodedJob;
 use super::debounce;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
@@ -108,7 +108,7 @@ impl<J: Job> PendingDispatch<J> {
             None => manager.default_queue(J::options().queue, &connection)?,
         };
         let delay = self.delay.map(|delay| delay.remaining());
-        let mut payload = Payload::new(Link::new(self.job)?, &context)?;
+        let mut payload = Payload::new(EncodedJob::new(self.job)?, &context);
         payload.group = self.group;
         payload.deduplication_id = self.deduplication_id;
         let id = payload.id;
@@ -166,7 +166,7 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
     let queue = J::options().queue.unwrap_or("default");
-    let mut payload = Payload::new(Link::new(job)?, &context)?;
+    let mut payload = Payload::new(EncodedJob::new(job)?, &context);
     payload.debounce_id = None;
     if manager.fakes.record(&payload, "sync", queue, Duration::ZERO) {
         return Ok(());

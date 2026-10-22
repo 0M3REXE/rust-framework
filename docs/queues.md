@@ -5,6 +5,7 @@
     - [Drivers](#drivers)
     - [The jobs table](#the-jobs-table)
     - [The failed jobs table](#the-failed-jobs-table)
+    - [The batches tables](#the-batches-tables)
     - [Redis](#redis)
     - [Amazon SQS](#amazon-sqs)
     - [Laravel Cloud](#laravel-cloud)
@@ -20,6 +21,12 @@
     - [Chain connection and queue](#chain-connection-and-queue)
     - [Adding jobs to the chain](#adding-jobs-to-the-chain)
     - [Chain failures](#chain-failures)
+- [Job batches](#job-batches)
+    - [Batch callbacks](#batch-callbacks)
+    - [Batch failures](#batch-failures)
+    - [Chains and batches](#chains-and-batches)
+    - [Adding jobs and cancelling batches](#adding-jobs-and-cancelling-batches)
+    - [Inspecting batches](#inspecting-batches)
 - [Inside a job](#inside-a-job)
     - [Releasing, deleting, and failing](#releasing-deleting-and-failing)
     - [Handling failures](#handling-failures)
@@ -40,6 +47,7 @@
     - [Faking the queue](#faking-the-queue)
     - [Testing a job](#testing-a-job)
     - [Testing chains](#testing-chains)
+    - [Testing batches](#testing-batches)
     - [Testing the worker](#testing-the-worker)
 - [Current scope](#current-scope)
 
@@ -226,6 +234,63 @@ CREATE TABLE failed_jobs (
 ```
 
 `job_id` is the `JobId` the dispatch returned, and `error` is the error the job failed with. If this table is missing when a job fails for good, the worker reports that it couldn't keep the job, and the job is lost.
+
+<a name="the-batches-tables"></a>
+### The batches tables
+
+[Batches](#job-batches) keep their state in two tables: `job_batches` has a row for each batch, and `job_batch_jobs` has a row for each job of a batch. Create both tables if you use batches:
+
+```sql
+-- SQLite and PostgreSQL
+CREATE TABLE job_batches (
+    id VARCHAR(36) PRIMARY KEY,
+    name VARCHAR(255),
+    total_jobs INTEGER NOT NULL,
+    pending_jobs INTEGER NOT NULL,
+    failed_jobs INTEGER NOT NULL,
+    options TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    cancelled_at BIGINT,
+    finished_at BIGINT
+);
+CREATE TABLE job_batch_jobs (
+    batch_id VARCHAR(36) NOT NULL,
+    job_id VARCHAR(36) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    PRIMARY KEY (batch_id, job_id)
+);
+```
+
+```sql
+-- MySQL and MariaDB
+CREATE TABLE job_batches (
+    id VARCHAR(36) PRIMARY KEY,
+    name VARCHAR(255) NULL,
+    total_jobs INT NOT NULL,
+    pending_jobs INT NOT NULL,
+    failed_jobs INT NOT NULL,
+    options LONGTEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    cancelled_at BIGINT NULL,
+    finished_at BIGINT NULL
+);
+CREATE TABLE job_batch_jobs (
+    batch_id VARCHAR(36) NOT NULL,
+    job_id VARCHAR(36) NOT NULL,
+    status VARCHAR(16) NOT NULL,
+    PRIMARY KEY (batch_id, job_id)
+);
+```
+
+`options` holds the batch's connection, queue, and callback jobs as JSON. A job's `status` is `pending`, `succeeded`, `failed`, or `skipped`. Times are Unix timestamps in seconds. The tables are on the default database connection. To use other tables, or another connection, set `queue.batches` in `src/config/queue.rs`:
+
+```rust
+use laravel::config::queue::DatabaseBatches;
+
+queue.batches = DatabaseBatches::new().connection("reporting").table("report_batches").jobs_table("report_batch_jobs");
+```
+
+Batches need a database driver feature, whichever connection runs their jobs. Laravel Omega doesn't delete old batches, so delete the rows of finished batches yourself when you no longer need them.
 
 <a name="redis"></a>
 ### Redis
@@ -629,6 +694,122 @@ queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
 To dispatch several catch jobs, pass a tuple or a `Vec`, or call `catch` again. Each catch job runs on its own, outside the chain. The queue dispatches the catch jobs before the failed job's [`failed` hook](#handling-failures) runs. The catch jobs get the failed job's context values, but not its error, so store the data a catch job needs in its fields. If the queue can't dispatch a catch job, it sends the error to your [exception reporting](errors.md#reporting-errors).
 
 The [failed jobs table](#failed-jobs) keeps a failed job's payload, with the rest of its chain. If you retry the job with `queue:retry` and the retry succeeds, the chain continues after that job.
+
+<a name="job-batches"></a>
+## Job batches
+
+A batch is a group of jobs that run in parallel on your workers. When its jobs have run, the batch dispatches the callback jobs you gave it. Pass the jobs to `queue::batch` and await it:
+
+```rust
+use laravel::queue;
+
+let batch_id = queue::batch([
+    ImportCsv { import_id, rows: 1..=100 },
+    ImportCsv { import_id, rows: 101..=200 },
+    ImportCsv { import_id, rows: 201..=300 },
+])
+.name("Import CSV")
+.then(ImportSucceeded { import_id })
+.catch(ImportFailed { import_id })
+.finally(CleanUpImport { import_id })
+.await?;
+```
+
+`queue::batch` takes an array or a `Vec` of jobs of one type, or a tuple of jobs of different types. Awaiting stores the batch in the [batches tables](#the-batches-tables), dispatches every job, and returns the batch's `BatchId`. The jobs can finish in any order. To run jobs one after another, use a [chain](#chains-and-batches) in the batch.
+
+Each job of the batch keeps its own [options](#job-options) and [middleware](#job-middleware). By default, each job goes to the default connection and to the queue its options choose. To send every job, and the batch's callback jobs, to one connection and queue, call `on_connection` and `on_queue`.
+
+A batch that you dispatch inside a [database transaction](#database-transactions) waits for the transaction to commit, as a single job does. If the transaction rolls back, the queue discards the batch. On the `sync` connection, each job runs when it's dispatched. If a job fails there, its error goes to your [exception reporting](errors.md#reporting-errors), and awaiting the batch still succeeds.
+
+If the queue can't dispatch one of the jobs, it cancels the batch, and awaiting returns the error. The jobs that were already dispatched still run, and the jobs that weren't dispatched count as skipped.
+
+<a name="batch-callbacks"></a>
+### Batch callbacks
+
+A batch's callbacks are jobs. The queue dispatches them, as it dispatches the batch's other jobs:
+
+| Method | The queue dispatches the jobs |
+| --- | --- |
+| `then` | When every job of the batch has succeeded. Never for a cancelled batch |
+| `catch` | When the first job of the batch fails for good |
+| `finally` | When every job of the batch has run. Each job has succeeded, failed, or been skipped |
+
+Each method takes a job, or a tuple, array, or `Vec` of jobs, and you can call each one more than once. Callback jobs don't receive the batch or an error. Store the data that a callback job needs in its fields. `attempt.batch_id()` returns the ID of the batch that dispatched the job. A batch with no jobs dispatches its `then` and `finally` jobs as soon as you dispatch it.
+
+The worker that records a batch's last job dispatches the callback jobs. Each worker records a job in a database transaction, so only one worker dispatches each callback, even when several jobs finish at the same time. If the queue can't dispatch a callback job, it sends the error to your [exception reporting](errors.md#reporting-errors).
+
+<a name="batch-failures"></a>
+### Batch failures
+
+When a job of a batch fails for good, the queue cancels the batch, dispatches its `catch` jobs, and skips the jobs that haven't run yet. A skipped job doesn't run, and the worker reports it as `DELETED`. To keep a batch running after a failure, call `allow_failures`:
+
+```rust
+queue::batch(jobs).allow_failures().catch(ImportFailed { import_id }).await?;
+```
+
+The `catch` jobs of a batch that allows failures run after the first failure. Its `then` jobs run only if a [retry](#failed-jobs) of each failed job succeeds. A failed job of a batch goes to the failed jobs table. When you retry it with `queue:retry` and the retry succeeds, the job no longer counts as failed.
+
+When a job in a chain fails, the rest of that chain doesn't run, so the batch counts the rest of the chain as skipped.
+
+<a name="chains-and-batches"></a>
+### Chains and batches
+
+A [chain](#job-chains) can be a job of a batch. The chain's jobs run one after another, in parallel with the batch's other jobs. Every job in the chain counts as a job of the batch:
+
+```rust
+queue::batch((
+    queue::chain(ReleasePodcast { podcast_id: 1 }).then(SendReleaseNotification { podcast_id: 1 }),
+    queue::chain(ReleasePodcast { podcast_id: 2 }).then(SendReleaseNotification { podcast_id: 2 }),
+))
+.then(ReleaseFinished)
+.await?;
+```
+
+If the batch sets `on_connection` or `on_queue`, its setting replaces the chain's.
+
+A batch can also be a step of a chain. Pass the batch to `then`, and the chain continues when every job of the batch has run:
+
+```rust
+queue::chain(FlushPodcastCache)
+    .then(queue::batch([ReleasePodcast { podcast_id: 1 }, ReleasePodcast { podcast_id: 2 }]))
+    .then(queue::batch([SendReleaseNotification { podcast_id: 1 }, SendReleaseNotification { podcast_id: 2 }]))
+    .await?;
+```
+
+A chain starts with a job, so put a batch after the first job. The chain continues after a batch that wasn't cancelled, including a batch that [allows failures](#batch-failures) and has failed jobs. If the batch is cancelled, the chain stops, and the queue dispatches the chain's [`catch` jobs](#chain-failures). The batch's own `then` jobs run only if every job succeeded, so the chain can continue after a batch whose `then` jobs never run.
+
+Chains and batches can be nested to any depth. When a batch is a step of a chain that's inside another batch, the inner batch counts as one job of the outer batch.
+
+<a name="adding-jobs-and-cancelling-batches"></a>
+### Adding jobs and cancelling batches
+
+A job of a batch can add jobs to its batch through its [`&Attempt`](#inside-a-job). This helps when you dispatch a large batch, because a few loader jobs can add the rest of the batch's jobs:
+
+```rust
+async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
+    let contacts = self.load_contacts().await?;
+    attempt.add_to_batch(contacts.into_iter().map(|contact| ImportContact { contact }).collect::<Vec<_>>());
+
+    Ok(())
+}
+```
+
+`add_to_batch` takes the same jobs and chains as `queue::batch`. The added jobs join the batch only if the attempt succeeds or deletes the job, and the batch waits for them before it finishes. A job that isn't one of a batch's jobs fails when it calls `add_to_batch`.
+
+To cancel the batch, call `attempt.cancel_batch()`. The queue cancels the batch when `handle` returns. The jobs that haven't run yet are skipped, the `then` jobs never run, and the `finally` jobs run once the running jobs finish. You don't need to check for cancellation in your jobs, because the worker doesn't run a job of a cancelled batch. Outside a job, cancel a batch with `queue::cancel_batch(batch_id).await?`.
+
+<a name="inspecting-batches"></a>
+### Inspecting batches
+
+`queue::find_batch` reads a batch by its ID. It returns `None` if the batch doesn't exist, or doesn't exist yet because its transaction hasn't committed:
+
+```rust
+if let Some(batch) = queue::find_batch(batch_id).await? {
+    tracing::info!(progress = batch.progress(), failed = batch.failed_jobs(), "importing");
+}
+```
+
+A `Batch` has the accessors `id`, `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, `processed_jobs`, `progress`, `created_at`, `cancelled_at`, and `finished_at`. `progress` is a percentage from 0 to 100. It also has `is_finished`, `is_cancelled`, and `has_failures`. The total includes every job of each chain in the batch, and the jobs that were added to the batch. A failed job is still pending until a retry succeeds. `Batch` implements `Serialize`, so a route can return it as JSON to show the batch's progress.
 
 <a name="inside-a-job"></a>
 ## Inside a job
@@ -1207,6 +1388,42 @@ assert_eq!(result.chain().names(), [TranscribePodcast::NAME]);
 
 To run a whole chain in a test, dispatch it to the `sync` connection, or to the `database` connection and [run the worker](#testing-the-worker).
 
+<a name="testing-batches"></a>
+### Testing batches
+
+The [queue fake](#faking-the-queue) records each batch that you dispatch. It doesn't store the batch or push its jobs. Assert on the batch with `assert_batched`, which takes a predicate:
+
+```rust
+let queue = queue::fake();
+
+// ...
+
+queue.assert_batched(|batch| {
+    batch.name() == Some("Import CSV")
+        && batch.jobs().len() == 3
+        && batch.jobs().get::<ImportCsv>(0).is_some_and(|job| job.rows == (1..=100))
+        && batch.then().names() == [ImportSucceeded::NAME]
+});
+queue.assert_batch_count(1);
+```
+
+The predicate receives a `PushedBatch`. Its `jobs()` method returns the batch's jobs as a `JobList`, with the first job of each chain. `chain(index)` returns the rest of the chain at that index. `then()`, `catch()`, and `finally()` return the batch's callback jobs. A `PushedBatch` also has `id()`, `name()`, `allows_failures()`, `connection()`, and `queue()`. `queue.batches()` returns every recorded batch, and `assert_nothing_batched()` checks that no batch was dispatched. The fake records every batch, whatever `only` and `except` select. Under the fake, `queue::find_batch` returns a recorded batch with every job pending.
+
+When a chain has a batch, `job.chain().batch(index)` on the `Pushed` job returns that batch as a `PushedBatch`. In `job.chain().names()`, a batch is named `batch`.
+
+To test a job that adds jobs to its batch or cancels it, run the job [`in_batch`](#testing-a-job). The job gets a batch ID, but no batch is stored, and the jobs it adds don't run:
+
+```rust
+let result = app.job(LoadImport { import_id: 42 }).in_batch().await;
+
+result.assert_succeeded();
+assert_eq!(result.added_to_batch().names(), [ImportContact::NAME, ImportContact::NAME]);
+```
+
+`assert_batch_cancelled()` checks that the job called `attempt.cancel_batch()`.
+
+To run a whole batch in a test, create the [batches tables](#the-batches-tables), dispatch the batch, and [run the worker](#testing-the-worker), or dispatch it to the `sync` connection.
+
 <a name="testing-the-worker"></a>
 ### Testing the worker
 
@@ -1229,6 +1446,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 <a name="current-scope"></a>
 ## Current scope
 
-Unique jobs, built-in job middleware such as rate limiting and overlap prevention, and batches aren't available yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
+Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet. There's no command to retry the failed jobs of a batch or to prune old batches yet. A worker doesn't restart itself after a deploy, so restart it with your process manager.
 
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

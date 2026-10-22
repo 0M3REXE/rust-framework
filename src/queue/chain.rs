@@ -8,6 +8,7 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::batch::{BatchId, BatchSpec, Batched};
 use super::dispatch::{Delay, send};
 use super::job::Registered;
 use super::payload::Payload;
@@ -15,10 +16,12 @@ use super::{Job, JobId, QueueManager};
 use crate::context::Context;
 use crate::{Error, Result};
 
-/// A job waiting in a chain for its turn: its name and data, as its payload will hold them.
+/// A job encoded for its payload: its ID, name and data. The ID is chosen when the job is
+/// encoded, so a job waiting in a chain or a batch is known by it before it's dispatched.
 #[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Link {
+pub struct EncodedJob {
+    pub(crate) id: JobId,
     pub(crate) job: String,
     pub(crate) data: Value,
     /// The job's debounce ID, when it's debounced.
@@ -26,18 +29,44 @@ pub struct Link {
     pub(crate) debounce_id: Option<String>,
 }
 
-impl Link {
-    /// Encode a job to wait in a chain, or to be dispatched.
+impl EncodedJob {
+    /// Encode a job to wait in a chain or a batch, or to be dispatched.
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
             .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
+            id: JobId::generate()?,
             job: J::NAME.to_owned(),
             data,
             debounce_id,
         })
+    }
+}
+
+/// A step waiting in a chain for its turn: a job, or a batch whose jobs all run before the chain
+/// goes on.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Link {
+    Job(EncodedJob),
+    Batch { batch: Box<BatchSpec> },
+}
+
+impl Link {
+    /// Encode a job to wait in a chain.
+    pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
+        EncodedJob::new(job).map(Self::Job)
+    }
+
+    /// The job's name, or `batch` for a batch.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Job(job) => &job.job,
+            Self::Batch { .. } => "batch",
+        }
     }
 }
 
@@ -120,14 +149,15 @@ tuple_jobs!(A, B, C, D, E, F, G, H, I, K);
 tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L);
 tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 
-mod sealed {
+pub(super) mod sealed {
     pub trait Sealed {}
 }
 
 /// The rest of a job's chain, kept in its payload: the jobs still to run, the connection and
 /// queue they go to, and the jobs to dispatch if one of them fails for good.
+#[doc(hidden)]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Chain {
+pub struct Chain {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) jobs: Vec<Link>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -143,11 +173,19 @@ impl Chain {
         *self == Self::default()
     }
 
-    /// Dispatch `job` from `context`, carrying this chain as the rest of it.
-    pub(crate) async fn dispatch(self, job: Link, context: &Context, delay: Option<Duration>) -> Result<JobId> {
+    /// Dispatch `job` from `context`, carrying this chain as the rest of it. The job, like the
+    /// rest of the chain, belongs to the batch `member_of` names.
+    pub(crate) async fn dispatch(
+        self,
+        job: EncodedJob,
+        context: &Context,
+        delay: Option<Duration>,
+        member_of: Option<BatchId>,
+    ) -> Result<JobId> {
         let manager = QueueManager::of(context.services());
         let (connection, queue) = self.route(&manager, &job.job)?;
-        let mut payload = Payload::new(job, context)?;
+        let mut payload = Payload::new(job, context);
+        payload.batch = member_of.map(Batched::Member);
         payload.chain = self;
         let id = payload.id;
 
@@ -155,18 +193,53 @@ impl Chain {
         Ok(id)
     }
 
+    /// Dispatch the chain's next step from `context`, carrying the rest of the chain: its next
+    /// job, or its next batch, which dispatches the rest once it finishes. Does nothing when no
+    /// step is left.
+    pub(crate) fn dispatch_next(
+        mut self,
+        context: &Context,
+        member_of: Option<BatchId>,
+    ) -> BoxFuture<'static, Result<()>> {
+        let context = context.clone();
+
+        Box::pin(async move {
+            if self.jobs.is_empty() {
+                return Ok(());
+            }
+
+            match self.jobs.remove(0) {
+                Link::Job(job) => self.dispatch(job, &context, None, member_of).await.map(drop),
+                Link::Batch { batch } => batch.dispatch(context, Some((self, member_of))).await.map(drop),
+            }
+        })
+    }
+
     /// Dispatch one of the chain's catch jobs from `context`, on its own.
     pub(crate) async fn dispatch_catch(&self, job: Link, context: &Context) -> Result<()> {
+        let job = match job {
+            Link::Job(job) => job,
+            Link::Batch { batch } => return batch.dispatch(context.clone(), None).await.map(drop),
+        };
         let manager = QueueManager::of(context.services());
         let (connection, queue) = self.route(&manager, &job.job)?;
-        let payload = Payload::new(job, context)?;
+        let payload = Payload::new(job, context);
 
         send(manager, payload, connection, queue, None).await
     }
 
+    /// The IDs its steps are counted by in the batch the chain belongs to: each job's, and each
+    /// batch's, which counts as one job of that batch.
+    pub(crate) fn member_ids(&self) -> impl Iterator<Item = uuid::Uuid> + '_ {
+        self.jobs.iter().map(|link| match link {
+            Link::Job(job) => job.id.into_uuid(),
+            Link::Batch { batch } => batch.id.into_uuid(),
+        })
+    }
+
     /// The connection and queue a job of this chain goes to: the chain's, or else the job's own
     /// and the default connection's.
-    fn route(&self, manager: &QueueManager, job: &str) -> Result<(String, String)> {
+    pub(crate) fn route(&self, manager: &QueueManager, job: &str) -> Result<(String, String)> {
         let connection = self
             .connection
             .clone()
@@ -285,6 +358,31 @@ impl PendingChain {
         self
     }
 
+    /// The chain as it waits in a batch, with every job, the first included, in `jobs`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a job couldn't be encoded, the chain has no jobs, or it has a delay, which
+    /// only a dispatched chain can have.
+    pub(super) fn into_chain(self) -> Result<Chain> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        if self.jobs.is_empty() {
+            return Err(Error::msg(500, "The chain has no jobs to dispatch"));
+        }
+        if self.delay.is_some() {
+            return Err(Error::msg(500, "A chain in a batch can't have a delay"));
+        }
+
+        Ok(Chain {
+            jobs: self.jobs,
+            connection: self.connection,
+            queue: self.queue,
+            catch: self.catch,
+        })
+    }
+
     async fn send(self) -> Result<JobId> {
         if let Some(error) = self.error {
             return Err(error);
@@ -292,8 +390,15 @@ impl PendingChain {
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
         let delay = self.delay.map(|delay| delay.remaining());
         let mut jobs = self.jobs.into_iter();
-        let Some(first) = jobs.next() else {
-            return Err(Error::msg(500, "The chain has no jobs to dispatch"));
+        let first = match jobs.next() {
+            Some(Link::Job(first)) => first,
+            Some(Link::Batch { .. }) => {
+                return Err(Error::msg(
+                    500,
+                    "A chain must start with a job, not a batch: dispatch the batch on its own, or start the chain with a job",
+                ));
+            }
+            None => return Err(Error::msg(500, "The chain has no jobs to dispatch")),
         };
         let rest = Chain {
             jobs: jobs.collect(),
@@ -302,7 +407,7 @@ impl PendingChain {
             catch: self.catch,
         };
 
-        rest.dispatch(first, &context, delay).await
+        rest.dispatch(first, &context, delay, None).await
     }
 }
 

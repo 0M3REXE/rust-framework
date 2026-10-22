@@ -6,7 +6,9 @@ use std::time::Duration;
 use jiff::ZonedArithmetic;
 
 use super::JobId;
+use super::batch::{BatchChanges, BatchId, Batched, IntoBatchJobs};
 use super::chain::{IntoJobs, Link};
+use super::payload::{Payload, Place};
 use crate::Error;
 
 /// One run of a job: which job, where it came from, and how many times it has run.
@@ -47,6 +49,9 @@ pub struct Attempt {
     /// The jobs still to run in the job's chain, with any it added.
     chain: Mutex<Vec<Link>>,
     debounce_id: Option<String>,
+    batch: Option<Batched>,
+    /// The jobs it added to its batch, and whether it cancelled the batch.
+    batch_changes: Mutex<BatchChanges>,
 }
 
 /// What a job asked the queue to do once it returns.
@@ -58,24 +63,19 @@ pub(crate) enum Requested {
 }
 
 impl Attempt {
-    pub(crate) fn new(
-        id: JobId,
-        name: &'static str,
-        connection: &str,
-        queue: &str,
-        number: u32,
-        chain: Vec<Link>,
-        debounce_id: Option<String>,
-    ) -> Self {
+    /// A run of the job `payload` holds, registered as `name`, at `place`.
+    pub(crate) fn new(payload: &Payload, name: &'static str, place: Place<'_>) -> Self {
         Self {
-            id,
+            id: payload.id,
             name,
-            connection: connection.to_owned(),
-            queue: queue.to_owned(),
-            number,
+            connection: place.connection.to_owned(),
+            queue: place.queue.to_owned(),
+            number: place.number,
             requested: Mutex::new(None),
-            chain: Mutex::new(chain),
-            debounce_id,
+            chain: Mutex::new(payload.chain.jobs.clone()),
+            debounce_id: payload.debounce_id.clone(),
+            batch: payload.batch,
+            batch_changes: Mutex::default(),
         }
     }
 
@@ -154,6 +154,55 @@ impl Attempt {
             Ok(links) => self.chain().extend(links),
             Err(error) => self.fail(error),
         }
+    }
+
+    /// The ID of the batch the job belongs to, or that dispatched it once the batch's jobs had run.
+    #[must_use]
+    pub const fn batch_id(&self) -> Option<BatchId> {
+        match self.batch {
+            Some(batched) => Some(batched.id()),
+            None => None,
+        }
+    }
+
+    /// Add `jobs` to the job's batch: a job or chain, a tuple of jobs and chains, or a `Vec` or
+    /// array of them. They join the batch, and are dispatched where its jobs go, only if this
+    /// attempt succeeds or deletes the job. The batch doesn't finish before they've run.
+    ///
+    /// If the job isn't one of a batch's jobs, or a job can't be encoded, this calls
+    /// [`fail`](Self::fail) with the error.
+    pub fn add_to_batch(&self, jobs: impl IntoBatchJobs) {
+        if self.batch.and_then(Batched::member).is_none() {
+            self.fail(Error::msg(
+                500,
+                format!(
+                    "The job [{}] added jobs to its batch, but it isn't one of a batch's jobs",
+                    self.name
+                ),
+            ));
+            return;
+        }
+
+        match jobs.into_chains() {
+            Ok(chains) => self.batch_changes().added.extend(chains),
+            Err(error) => self.fail(error),
+        }
+    }
+
+    /// Cancel the job's batch once this attempt ends, however it ends. The batch's jobs that
+    /// haven't run yet are skipped, and its `then` jobs never run. A job that isn't one of a
+    /// batch's jobs, such as a batch's `then` job, ignores this.
+    pub fn cancel_batch(&self) {
+        self.batch_changes().cancel = true;
+    }
+
+    fn batch_changes(&self) -> std::sync::MutexGuard<'_, BatchChanges> {
+        self.batch_changes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the job asked of its batch, taken once it returns.
+    pub(crate) fn take_batch_changes(&self) -> BatchChanges {
+        std::mem::take(&mut *self.batch_changes())
     }
 
     fn chain(&self) -> std::sync::MutexGuard<'_, Vec<Link>> {

@@ -8,7 +8,8 @@ use serde_json::{Map, Value};
 use tracing::Instrument;
 
 use super::attempt::Requested;
-use super::chain::{Chain, Link};
+use super::batch::{self, BatchChanges, Batched, Ended};
+use super::chain::{Chain, EncodedJob};
 use super::job::Registered;
 use super::{Attempt, JobId};
 use crate::context::Context;
@@ -17,12 +18,13 @@ use crate::{Error, Result};
 /// The payload format this version of Laravel Omega writes and reads.
 const VERSION: u32 = 1;
 
-/// A job as the queue stores it: its name and data, with the context it was dispatched in and the
-/// rest of its chain.
+/// A job as the queue stores it: its name and data, with the context it was dispatched in, the
+/// rest of its chain and its batch.
 ///
 /// Options such as tries and backoff aren't stored: the worker reads them from the job's type
-/// when it runs, so a deployment that changes them applies to jobs already queued. The chain is
-/// stored, since only the payload knows which jobs follow this one.
+/// when it runs, so a deployment that changes them applies to jobs already queued. The chain and
+/// batch are stored, since only the payload knows which jobs follow this one and what it belongs
+/// to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Payload {
     pub(crate) version: u32,
@@ -48,6 +50,33 @@ pub(crate) struct Payload {
     /// The jobs to dispatch once this one succeeds, and where they go.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub(crate) chain: Chain,
+    /// The batch the job belongs to, or dispatched it once the batch's jobs had run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) batch: Option<Batched>,
+}
+
+/// How one run of a job ended, with the rest of its chain, including the jobs it added, and what
+/// it asked of its batch.
+#[derive(Debug)]
+pub(crate) struct Ran {
+    pub(crate) outcome: Outcome,
+    pub(crate) chain: Chain,
+    pub(crate) batch: BatchChanges,
+}
+
+impl Ran {
+    /// A run that ended before the job's own code ran.
+    fn ended(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            chain: Chain::default(),
+            batch: BatchChanges::default(),
+        }
+    }
+
+    fn failed(error: Error) -> Self {
+        Self::ended(Outcome::Failed { error, retry: false })
+    }
 }
 
 /// Where and how many times a job is running: its connection, queue and attempt number.
@@ -59,13 +88,13 @@ pub(crate) struct Place<'a> {
 }
 
 impl Payload {
-    /// The payload for dispatching an encoded job from `context`, with a new ID and no chain.
-    pub(crate) fn new(job: Link, context: &Context) -> Result<Self> {
+    /// The payload for dispatching an encoded job from `context`, with its ID, and no chain or batch.
+    pub(crate) fn new(job: EncodedJob, context: &Context) -> Self {
         let values = context.values();
 
-        Ok(Self {
+        Self {
             version: VERSION,
-            id: JobId::generate()?,
+            id: job.id,
             job: job.job,
             data: job.data,
             context: values.logged.clone(),
@@ -75,7 +104,8 @@ impl Payload {
             deduplication_id: None,
             debounce_id: job.debounce_id,
             chain: Chain::default(),
-        })
+            batch: None,
+        }
     }
 
     /// The payload as it's stored.
@@ -89,41 +119,46 @@ impl Payload {
             .map_err(|error| Error::msg(500, format!("A queued job couldn't be read: {error}")))
     }
 
+    /// Run one attempt of the job, unless its batch has been cancelled, which skips it.
+    pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
+        let cancelled = match self.batch.and_then(Batched::member) {
+            Some(id) => self.in_context(place, batch::is_cancelled(id)).await,
+            None => Ok(false),
+        };
+
+        match cancelled {
+            Ok(true) => Ran::ended(Outcome::Skipped),
+            Ok(false) => self.run(place).await,
+            Err(error) => Ran::ended(Outcome::Failed { error, retry: true }),
+        }
+    }
+
     /// Run one attempt of the job in a fresh context of the current application, with the values
-    /// of the context it was dispatched in. Returns how it ended, and the rest of its chain with
-    /// the jobs it added, which is empty when the job couldn't run.
-    pub(crate) async fn run(&self, place: Place<'_>) -> (Outcome, Chain) {
+    /// of the context it was dispatched in. Returns how it ended, the rest of its chain with the
+    /// jobs it added, which is empty when the job couldn't run, and what it asked of its batch.
+    pub(crate) async fn run(&self, place: Place<'_>) -> Ran {
         if self.version != VERSION {
-            let error = Error::msg(
+            return Ran::failed(Error::msg(
                 500,
                 format!(
                     "The job [{}] was queued in payload format {}, which this application can't read",
                     self.job, self.version
                 ),
-            );
-            return (Outcome::Failed { error, retry: false }, Chain::default());
+            ));
         }
 
         self.in_context(place, async {
             let registered = match Registered::find(&self.job) {
                 Ok(registered) => registered,
-                Err(error) => return (Outcome::Failed { error, retry: false }, Chain::default()),
+                Err(error) => return Ran::failed(error),
             };
             if super::debounce::superseded(self).await {
-                return (Outcome::Debounced, Chain::default());
+                return Ran::ended(Outcome::Debounced);
             }
-            let attempt = Arc::new(Attempt::new(
-                self.id,
-                registered.name(),
-                place.connection,
-                place.queue,
-                place.number,
-                self.chain.jobs.clone(),
-                self.debounce_id.clone(),
-            ));
+            let attempt = Arc::new(Attempt::new(self, registered.name(), place));
             let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
                 Ok(handle) => super::catch(handle).await,
-                Err(error) => return (Outcome::Failed { error, retry: false }, Chain::default()),
+                Err(error) => return Ran::failed(error),
             };
             let chain = Chain {
                 jobs: attempt.take_chain(),
@@ -137,7 +172,50 @@ impl Payload {
                 (Some(Requested::Delete), Ok(())) => Outcome::Deleted,
                 (None, Ok(())) => Outcome::Succeeded,
             };
-            (outcome, chain)
+            Ran {
+                outcome,
+                chain,
+                batch: attempt.take_batch_changes(),
+            }
+        })
+        .await
+    }
+
+    /// After a run, apply what it asked of its batch and record how it ended there, then
+    /// dispatch the next step of its chain if it succeeded or deleted itself. A failure is
+    /// recorded once the job fails for good, and a skipped job's chain stops.
+    ///
+    /// A job is recorded before the next step of its chain is dispatched. The next step is
+    /// already counted, so the batch can't finish early, and a job that runs again because the
+    /// dispatch failed isn't counted twice.
+    pub(crate) async fn finish(
+        &self,
+        place: Place<'_>,
+        outcome: &Outcome,
+        chain: Chain,
+        changes: BatchChanges,
+    ) -> Result<()> {
+        let ended = match outcome {
+            Outcome::Succeeded | Outcome::Deleted => Some(Ended::Succeeded),
+            Outcome::Skipped | Outcome::Debounced => Some(Ended::Skipped),
+            Outcome::Released(_) | Outcome::Failed { .. } => None,
+        };
+        if let Some(id) = self.batch.and_then(Batched::member) {
+            self.in_context(place, async {
+                let context = Context::expect("a batched job");
+                batch::settle(id, self.id, ended, &self.chain, changes, &context).await
+            })
+            .await?;
+        }
+        if ended != Some(Ended::Succeeded) {
+            return Ok(());
+        }
+
+        self.in_context(place, async {
+            let context = Context::expect("a chained job");
+            chain
+                .dispatch_next(&context, self.batch.and_then(Batched::member))
+                .await
         })
         .await
     }
@@ -152,36 +230,40 @@ impl Payload {
             queue,
             number: 1,
         };
-        match self.run(place).await {
-            (Outcome::Failed { error, .. }, _) => {
+        let Ran { outcome, chain, batch } = self.attempt(place).await;
+        let finished = self.finish(place, &outcome, chain, batch).await;
+
+        match outcome {
+            Outcome::Failed { error, .. } => {
+                if let Err(error) = finished {
+                    self.report(place, error).await;
+                }
                 self.run_failed_hook(place, &error).await;
                 Err(error)
             }
-            (Outcome::Succeeded | Outcome::Deleted, chain) => self.dispatch_next(place, chain).await,
-            (Outcome::Released(_) | Outcome::Debounced, _) => Ok(()),
+            _ => finished,
         }
     }
 
-    /// Dispatch the next job of the chain, carrying the rest of the chain, from the job's context.
-    pub(crate) async fn dispatch_next(&self, place: Place<'_>, mut chain: Chain) -> Result<()> {
-        if chain.jobs.is_empty() {
-            return Ok(());
-        }
-        let next = chain.jobs.remove(0);
-
-        self.in_context(place, async {
-            let context = Context::expect("a chained job");
-            chain.dispatch(next, &context, None).await.map(drop)
-        })
-        .await
-    }
-
-    /// Once the job has failed for good, dispatch its chain's catch jobs, then run its `failed`
-    /// hook on a fresh copy decoded from the payload. Their failures are reported. A job that
-    /// can't be found or decoded doesn't run its hook.
+    /// Once the job has failed for good, record the failure in its batch, dispatch its chain's
+    /// catch jobs, then run its `failed` hook on a fresh copy decoded from the payload. Their
+    /// failures are reported. A job that can't be found or decoded doesn't run its hook.
     pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error) {
         self.in_context(place, async {
             let context = Context::expect("a failed job's chain");
+            if let Some(id) = self.batch.and_then(Batched::member) {
+                let recorded = batch::settle(
+                    id,
+                    self.id,
+                    Some(Ended::Failed),
+                    &self.chain,
+                    BatchChanges::default(),
+                    &context,
+                );
+                if let Err(error) = recorded.await {
+                    context.report(error);
+                }
+            }
             for job in self.chain.catch.iter().cloned() {
                 if let Err(error) = self.chain.dispatch_catch(job, &context).await {
                     context.report(error);
@@ -194,15 +276,7 @@ impl Payload {
         };
 
         self.in_context(place, async {
-            let attempt = Attempt::new(
-                self.id,
-                registered.name(),
-                place.connection,
-                place.queue,
-                place.number,
-                Vec::new(),
-                None,
-            );
+            let attempt = Attempt::new(self, registered.name(), place);
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
                 Ok(failed) => super::catch(failed).await,
                 Err(_) => Ok(()),
@@ -246,6 +320,8 @@ pub(crate) enum Outcome {
     Deleted,
     /// A later dispatch of the debounced job replaced it, so it didn't run.
     Debounced,
+    /// Its batch was cancelled, so it didn't run.
+    Skipped,
     /// The attempt failed. Without `retry`, the job asked to fail for good, or can't run at all.
     Failed {
         error: Error,

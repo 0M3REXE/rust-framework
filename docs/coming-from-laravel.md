@@ -864,7 +864,18 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `#[DebounceFor(30, maxWait: 120)]` with a `debounceId()` method, and `debounceVia()` to choose the cache store | `#[job(debounce_for = 30.seconds(), max_wait = 2.minutes())]` with a `debounce_id(&self)` method. Debounced jobs use the default cache store, and there's no `debounceVia` |
 | A debounced job claims its debounce ID when it's dispatched, and a transaction that rolls back gives the claim back | A dispatch inside a transaction claims its debounce ID when the transaction commits. A dispatch whose connection refuses the job gives its claim back, so the job it replaced still runs |
 | A replaced job dispatches `JobDebounced` | The worker prints `DEBOUNCED`, and dispatches `JobProcessed` with the outcome `JobOutcome::Debounced` |
-| Unique jobs, built-in job middleware such as `WithoutOverlapping` and `RateLimited`, `Bus::pipeThrough`, batches, chains containing batches, `queue:monitor`, `queue:pause`, and the Beanstalkd driver | Not yet |
+| `Bus::batch([..])` with the `Batchable` trait | `queue::batch([..]).await?`, which returns the `BatchId`. Jobs need no trait. An array inside a batch is a chain, so use `queue::chain(..)` in the batch's tuple instead |
+| `then`, `catch`, `finally`, and `progress` take closures, which are serialized with the batch | `then`, `catch`, and `finally` take jobs, which don't receive the batch or the error. There's no `progress` or `before` callback. Read the progress with `queue::find_batch`, or listen for `JobProcessed` |
+| `allowFailures(closure)` runs the closure for each failure | `allow_failures()` takes no closure. Use each job's `failed` hook for its own failure |
+| A job checks `$this->batch()->cancelled()` or uses `SkipIfBatchCancelled` | The worker skips the jobs of a cancelled batch for you, and reports them as `DELETED`. `attempt.cancel_batch()` cancels it |
+| `$this->batch()->add(..)` adds jobs, and a cancelled batch whose jobs skip themselves still runs `then` | `attempt.add_to_batch(..)` adds jobs once the attempt succeeds. A cancelled batch never runs its `then` jobs |
+| A job that runs twice is counted twice, and a chain that stops in a batch keeps the batch from finishing | Each job of a batch has a row, so a job that runs twice is counted once, and the rest of a stopped chain counts as skipped |
+| An empty batch never finishes | It runs its `then` and `finally` jobs as soon as it's dispatched |
+| A failure while adding the jobs deletes the batch | It cancels the batch, and the jobs not yet dispatched count as skipped |
+| `job_batches` keeps `failed_job_ids`, and batches can be stored in DynamoDB | A `job_batch_jobs` table keeps each job's status, and batches are stored only in a database. There's no `make:queue-batches-table`, so create the [batches tables](queues.md#the-batches-tables) yourself |
+| `BatchDispatched`, `BatchStarted`, `BatchFinished`, and `BatchCanceled` events, and `dispatchIf` | Not available. Use `then` and `finally` jobs, and put the dispatch in an `if` |
+| `Bus::assertBatched`, `assertBatchCount`, `assertNothingBatched`, `Bus::chainedBatch`, and `withFakeBatch` | `queue.assert_batched(\|batch\| ..)`, `assert_batch_count`, `assert_nothing_batched`, `job.chain().batch(index)`, and `app.job(job).in_batch()` |
+| Unique jobs, built-in job middleware such as `WithoutOverlapping` and `RateLimited`, `Bus::pipeThrough`, `queue:retry-batch`, `queue:prune-batches`, `queue:monitor`, `queue:pause`, and the Beanstalkd driver | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing
@@ -905,4 +916,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, job batches, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.

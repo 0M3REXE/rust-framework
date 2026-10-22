@@ -5,6 +5,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use super::batch::{BatchId, BatchSpec};
 use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
@@ -254,8 +255,80 @@ impl QueueFake {
             .records
             .iter()
             .filter(|record| record.payload.job == name)
-            .map(|record| record.payload.chain.jobs.iter().map(|link| link.job.clone()).collect())
+            .map(|record| {
+                record
+                    .payload
+                    .chain
+                    .jobs
+                    .iter()
+                    .map(|link| link.name().to_owned())
+                    .collect()
+            })
             .collect()
+    }
+
+    /// The batches dispatched while this fake was active, in dispatch order. The fake records
+    /// every batch, whatever [`only`](Self::only) and [`except`](Self::except) select, and pushes
+    /// none of their jobs.
+    pub fn batches(&self) -> Vec<PushedBatch> {
+        self.recording
+            .state()
+            .batches
+            .iter()
+            .cloned()
+            .map(PushedBatch)
+            .collect()
+    }
+
+    /// Assert that a batch satisfying the predicate was dispatched. It receives a [`PushedBatch`],
+    /// which tells the batch's jobs, name and options.
+    ///
+    /// # Panics
+    ///
+    /// Panics when no matching batch was recorded, or if the predicate panics.
+    #[track_caller]
+    pub fn assert_batched(&self, predicate: impl Fn(&PushedBatch) -> bool) -> &Self {
+        let batches = self.batches();
+        assert!(
+            batches.iter().any(predicate),
+            "Expected a batch matching the predicate. Recorded {} batch(es).",
+            batches.len(),
+        );
+        self
+    }
+
+    /// Assert the exact number of batches dispatched, including zero.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the count differs.
+    #[track_caller]
+    pub fn assert_batch_count(&self, expected: usize) -> &Self {
+        let actual = self.recording.state().batches.len();
+        assert_eq!(
+            actual, expected,
+            "Expected {expected} batch(es) to be dispatched, but recorded {actual}."
+        );
+        self
+    }
+
+    /// Assert that no batch was dispatched.
+    ///
+    /// # Panics
+    ///
+    /// Panics when a batch was recorded, naming the jobs of each.
+    #[track_caller]
+    pub fn assert_nothing_batched(&self) -> &Self {
+        let batches: Vec<Vec<String>> = self
+            .batches()
+            .iter()
+            .map(|batch| batch.jobs().names().into_iter().map(str::to_owned).collect())
+            .collect();
+        assert!(
+            batches.is_empty(),
+            "Expected no batches to be dispatched. Recorded batches of: {batches:?}."
+        );
+        self
     }
 
     /// Assert that this fake recorded no jobs. For a selective fake, this only checks the
@@ -360,7 +433,9 @@ impl<J> Pushed<J> {
     }
 }
 
-/// Jobs waiting in a chain, as a test sees them: each job's name, and the job decoded on request.
+/// Jobs waiting in a chain or a batch, as a test sees them: each job's name, and the job decoded
+/// on request. A batch that's a step of a chain is named `batch`, and [`batch`](Self::batch)
+/// returns it.
 #[derive(Debug, Clone, Default)]
 pub struct JobList(Vec<Link>);
 
@@ -381,10 +456,10 @@ impl JobList {
         self.0.is_empty()
     }
 
-    /// Each job's name, in order, as `Job::NAME` gives it.
+    /// Each job's name, in order, as `Job::NAME` gives it, and `batch` for a batch.
     #[must_use]
     pub fn names(&self) -> Vec<&str> {
-        self.0.iter().map(|link| link.job.as_str()).collect()
+        self.0.iter().map(Link::name).collect()
     }
 
     /// The job at `index`, decoded, or `None` when there's no job there or it's another type.
@@ -394,14 +469,108 @@ impl JobList {
     /// Panics when the job at `index` is of this type but can't be decoded.
     #[must_use]
     pub fn get<J: Job>(&self, index: usize) -> Option<J> {
-        let link = self.0.get(index).filter(|link| link.job == J::NAME)?;
+        let Some(Link::Job(job)) = self.0.get(index) else {
+            return None;
+        };
+        if job.job != J::NAME {
+            return None;
+        }
 
-        Some(serde_json::from_value(link.data.clone()).unwrap_or_else(|error| {
+        Some(serde_json::from_value(job.data.clone()).unwrap_or_else(|error| {
             panic!(
                 "The chained job `{}` couldn't be decoded from its payload: {error}",
                 type_name::<J>()
             )
         }))
+    }
+
+    /// The batch at `index`, or `None` when there's no batch there.
+    #[must_use]
+    pub fn batch(&self, index: usize) -> Option<PushedBatch> {
+        match self.0.get(index)? {
+            Link::Batch { batch } => Some(PushedBatch((**batch).clone())),
+            Link::Job(_) => None,
+        }
+    }
+}
+
+/// A batch a [`QueueFake`] recorded, or a batch that's a step of a chain: its jobs, name and
+/// options.
+#[derive(Debug, Clone)]
+pub struct PushedBatch(BatchSpec);
+
+impl PushedBatch {
+    /// The batch's ID, which awaiting its dispatch returned.
+    #[must_use]
+    pub const fn id(&self) -> BatchId {
+        self.0.id
+    }
+
+    /// The batch's name, if it has one.
+    #[must_use]
+    pub fn name(&self) -> Option<&str> {
+        self.0.name.as_deref()
+    }
+
+    /// The batch's jobs, in the order they were given. For a chain, this is its first job.
+    #[must_use]
+    pub fn jobs(&self) -> JobList {
+        JobList(
+            self.0
+                .jobs
+                .iter()
+                .filter_map(|chain| chain.jobs.first().cloned())
+                .collect(),
+        )
+    }
+
+    /// The jobs chained after the batch's job at `index`, in the order they'll run. Empty for a
+    /// job that isn't a chain.
+    #[must_use]
+    pub fn chain(&self, index: usize) -> JobList {
+        JobList(
+            self.0
+                .jobs
+                .get(index)
+                .map(|chain| chain.jobs.iter().skip(1).cloned().collect())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// The jobs the batch dispatches once every job has succeeded.
+    #[must_use]
+    pub fn then(&self) -> JobList {
+        JobList(self.0.options.then.clone())
+    }
+
+    /// The jobs the batch dispatches when its first job fails for good.
+    #[must_use]
+    pub fn catch(&self) -> JobList {
+        JobList(self.0.options.catch.clone())
+    }
+
+    /// The jobs the batch dispatches once every job has run.
+    #[must_use]
+    pub fn finally(&self) -> JobList {
+        JobList(self.0.options.finally.clone())
+    }
+
+    /// Whether the batch keeps running when a job fails for good.
+    #[must_use]
+    pub const fn allows_failures(&self) -> bool {
+        self.0.options.allow_failures
+    }
+
+    /// The connection the batch sends its jobs to, if it chose one.
+    #[must_use]
+    pub fn connection(&self) -> Option<&str> {
+        self.0.options.connection.as_deref()
+    }
+
+    /// The queue the batch sends its jobs to, if it chose one.
+    #[must_use]
+    pub fn queue(&self) -> Option<&str> {
+        self.0.options.queue.as_deref()
     }
 }
 
@@ -462,6 +631,25 @@ impl Fakes {
         });
         true
     }
+
+    /// Record the batch with the active fake, returning whether there was one.
+    pub(super) fn record_batch(&self, batch: &BatchSpec) -> bool {
+        let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
+            return false;
+        };
+
+        recording.state().batches.push(batch.clone());
+        true
+    }
+
+    /// A batch an active fake recorded.
+    pub(super) fn find_batch(&self, id: BatchId) -> Option<BatchSpec> {
+        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+
+        recordings
+            .iter()
+            .find_map(|recording| recording.state().batches.iter().find(|batch| batch.id == id).cloned())
+    }
 }
 
 #[derive(Default)]
@@ -478,6 +666,7 @@ struct State {
     only: Option<HashSet<&'static str>>,
     except: HashSet<&'static str>,
     records: Vec<Record>,
+    batches: Vec<BatchSpec>,
 }
 
 impl State {

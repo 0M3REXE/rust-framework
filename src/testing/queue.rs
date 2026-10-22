@@ -5,7 +5,7 @@ use std::pin::Pin;
 use jiff::ZonedArithmetic;
 
 use crate::context::Context;
-use crate::queue::{Job, JobList, Link, Outcome, Payload, Place};
+use crate::queue::{BatchId, Batched, EncodedJob, Job, JobList, Link, Outcome, Payload, Place, Ran};
 use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
@@ -13,6 +13,8 @@ use crate::{Application, Error};
 /// The job goes through its payload as a worker's would, so it must survive serialization, and
 /// runs in a fresh context of the application. A failure doesn't run its `failed` hook, and a
 /// success doesn't dispatch the jobs it added to its chain: [`TestJobResult::chain`] lists them.
+/// A job run [`in_batch`](TestJob::in_batch) doesn't touch a batch either:
+/// [`TestJobResult::added_to_batch`] lists the jobs it added to its batch.
 ///
 /// ```
 /// use laravel::queue::{Attempt, job};
@@ -50,6 +52,7 @@ impl RunsJobs for Application {
             application: self.clone(),
             job,
             attempt: 1,
+            batch: None,
         }
     }
 }
@@ -61,6 +64,7 @@ pub struct TestJob<J> {
     application: Application,
     job: J,
     attempt: u32,
+    batch: Option<BatchId>,
 }
 
 impl<J: Job> TestJob<J> {
@@ -70,11 +74,23 @@ impl<J: Job> TestJob<J> {
         self
     }
 
+    /// Run as one of a batch's jobs, so [`Attempt::batch_id`](crate::queue::Attempt::batch_id)
+    /// returns an ID, and the job can add jobs to its batch and cancel it. No batch is stored.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the system's random number generator fails.
+    pub fn in_batch(mut self) -> Self {
+        self.batch = Some(BatchId::generate().expect("the system generates random IDs"));
+        self
+    }
+
     async fn run(self) -> TestJobResult {
         let Self {
             application,
             job,
             attempt,
+            batch,
         } = self;
 
         application
@@ -82,9 +98,10 @@ impl<J: Job> TestJob<J> {
                 let context = Context::expect("laravel::testing::RunsJobs::job()");
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
-                let (outcome, chain) = match Link::new(job).and_then(|job| Payload::new(job, &context)) {
+                let ran = match EncodedJob::new(job).map(|job| Payload::new(job, &context)) {
                     Ok(mut payload) => {
                         payload.debounce_id = None;
+                        payload.batch = batch.map(Batched::Member);
                         let place = Place {
                             connection: &connection,
                             queue,
@@ -92,13 +109,25 @@ impl<J: Job> TestJob<J> {
                         };
                         payload.run(place).await
                     }
-                    Err(error) => (Outcome::Failed { error, retry: false }, Default::default()),
+                    Err(error) => Ran {
+                        outcome: Outcome::Failed { error, retry: false },
+                        chain: Default::default(),
+                        batch: Default::default(),
+                    },
                 };
 
                 TestJobResult {
                     job: J::NAME,
-                    outcome,
-                    chain: JobList::new(chain.jobs),
+                    outcome: ran.outcome,
+                    chain: JobList::new(ran.chain.jobs),
+                    added_to_batch: JobList::new(
+                        ran.batch
+                            .added
+                            .into_iter()
+                            .filter_map(|chain| chain.jobs.into_iter().next())
+                            .collect::<Vec<Link>>(),
+                    ),
+                    cancelled_batch: ran.batch.cancel,
                 }
             })
             .await
@@ -120,6 +149,8 @@ pub struct TestJobResult {
     job: &'static str,
     outcome: Outcome,
     chain: JobList,
+    added_to_batch: JobList,
+    cancelled_batch: bool,
 }
 
 impl TestJobResult {
@@ -131,12 +162,39 @@ impl TestJobResult {
         &self.chain
     }
 
+    /// The jobs the attempt added to its batch with
+    /// [`Attempt::add_to_batch`](crate::queue::Attempt::add_to_batch), in order. For a chain,
+    /// this lists its first job.
+    #[must_use]
+    pub const fn added_to_batch(&self) -> &JobList {
+        &self.added_to_batch
+    }
+
+    /// Assert that the attempt cancelled its batch with
+    /// [`Attempt::cancel_batch`](crate::queue::Attempt::cancel_batch).
+    ///
+    /// # Panics
+    ///
+    /// Panics when it didn't.
+    #[track_caller]
+    pub fn assert_batch_cancelled(&self) -> &Self {
+        assert!(
+            self.cancelled_batch,
+            "Expected job `{}` to cancel its batch, but it {} without cancelling it.",
+            self.job,
+            self.ended(),
+        );
+        self
+    }
+
     /// The error the job returned, or failed with, if it failed.
     #[must_use]
     pub const fn error(&self) -> Option<&Error> {
         match &self.outcome {
             Outcome::Failed { error, .. } => Some(error),
-            Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted | Outcome::Debounced => None,
+            Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted | Outcome::Debounced | Outcome::Skipped => {
+                None
+            }
         }
     }
 
@@ -244,6 +302,7 @@ impl TestJobResult {
             Outcome::Released(delay) => format!("was released for {delay:?}"),
             Outcome::Deleted => "was deleted".to_owned(),
             Outcome::Debounced => "was debounced".to_owned(),
+            Outcome::Skipped => "was skipped".to_owned(),
             Outcome::Failed { error, .. } => format!("failed: {error}"),
         }
     }

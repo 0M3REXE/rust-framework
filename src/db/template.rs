@@ -9,7 +9,11 @@ use super::{AnyConnection, AnyQuery, Driver};
 /// driver. The function replaces each name with its quoted identifier and numbers placeholders on
 /// PostgreSQL. Check identifiers with [`is_identifier_path`] first.
 pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &[(&str, &str)]) -> AnyQuery<'static> {
-    let driver = connection.driver();
+    connection.query(AssertSqlSafe(render(connection.driver(), template, identifiers)))
+}
+
+/// The SQL [`prepare`] runs, for a query that runs on a transaction instead.
+pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)]) -> String {
     let quote = |identifier: &str| {
         identifier
             .split('.')
@@ -29,7 +33,7 @@ pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &
         sql = numbered_placeholders(&sql);
     }
 
-    connection.query(AssertSqlSafe(sql))
+    sql
 }
 
 /// Whether a table name is safe to quote into SQL. It must be an identifier, optionally schema-qualified.

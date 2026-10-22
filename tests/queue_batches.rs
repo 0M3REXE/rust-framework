@@ -1,0 +1,634 @@
+//! Job batches: on the `sync` connection, through the worker on SQLite, in the fake, and in test
+//! attempts.
+
+use std::future::IntoFuture;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::config::database::ConnectionConfig as DatabaseConnection;
+use laravel::container::Inject;
+use laravel::db::{self, Driver};
+use laravel::queue::{self, Attempt, BatchId, Job, job};
+use laravel::testing::{MakesConsoleRequests, RunsJobs, TestCommandResult};
+use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
+
+use crate::queue::Records;
+use crate::queue::database::{create_failed_table, create_table};
+
+/// Records its name, then does what `then` says: `fail`, `cancel`, or `add:x,y` to add jobs to
+/// its batch. `fail` succeeds once the application is `Repaired`.
+#[derive(Debug, Serialize, Deserialize)]
+struct Item {
+    name: String,
+    then: Option<String>,
+}
+
+fn item(name: &str) -> Item {
+    Item {
+        name: name.into(),
+        then: None,
+    }
+}
+
+fn item_then(name: &str, then: &str) -> Item {
+    Item {
+        name: name.into(),
+        then: Some(then.into()),
+    }
+}
+
+/// Whether failing items succeed now.
+#[derive(Default)]
+struct Repaired(AtomicBool);
+
+/// Holds an item's first attempt until it's opened.
+struct Gate(tokio::sync::watch::Sender<bool>);
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self(tokio::sync::watch::channel(false).0)
+    }
+}
+
+#[job]
+impl Item {
+    async fn handle(
+        self,
+        records: Inject<Records>,
+        repaired: Inject<Repaired>,
+        attempt: &Attempt,
+    ) -> laravel::Result<()> {
+        records.push(self.name.clone());
+        match self.then.as_deref().unwrap_or_default() {
+            "fail" if !repaired.0.load(Ordering::SeqCst) => {
+                return Err(laravel::Error::msg(500, format!("{} broke", self.name)));
+            }
+            "cancel" => attempt.cancel_batch(),
+            then => {
+                if let Some(names) = then.strip_prefix("add:") {
+                    attempt.add_to_batch(names.split(',').map(item).collect::<Vec<_>>());
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    async fn failed(self, records: Inject<Records>) {
+        records.push(format!("failed {}", self.name));
+    }
+}
+
+/// Records its name, and holds its first attempt until the gate opens.
+#[derive(Serialize, Deserialize)]
+struct Hold(String);
+
+#[job(tries = 2)]
+impl Hold {
+    async fn handle(self, records: Inject<Records>, gate: Inject<Gate>, attempt: &Attempt) {
+        records.push(self.0);
+        if attempt.number() == 1 {
+            let mut open = gate.0.subscribe();
+            let _ = tokio::time::timeout(Duration::from_secs(20), open.wait_for(|open| *open)).await;
+        }
+    }
+}
+
+/// A batch's `then`, `catch` or `finally` job, which records its batch's ID.
+#[derive(Serialize, Deserialize)]
+struct Note(String);
+
+#[job]
+impl Note {
+    async fn handle(self, records: Inject<Records>, notes: Inject<Notes>, attempt: &Attempt) {
+        records.push(self.0);
+        notes.0.lock().unwrap().extend(attempt.batch_id());
+    }
+}
+
+/// The batch IDs that `Note` jobs saw.
+#[derive(Default)]
+struct Notes(std::sync::Mutex<Vec<BatchId>>);
+
+/// The batches tables as the queue docs give them for each database.
+fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
+    match driver {
+        Driver::MySql => [
+            "CREATE TABLE job_batches (
+                id VARCHAR(36) PRIMARY KEY,
+                name VARCHAR(255) NULL,
+                total_jobs INT NOT NULL,
+                pending_jobs INT NOT NULL,
+                failed_jobs INT NOT NULL,
+                options LONGTEXT NOT NULL,
+                created_at BIGINT NOT NULL,
+                cancelled_at BIGINT NULL,
+                finished_at BIGINT NULL
+            )",
+            "CREATE TABLE job_batch_jobs (
+                batch_id VARCHAR(36) NOT NULL,
+                job_id VARCHAR(36) NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                PRIMARY KEY (batch_id, job_id)
+            )",
+        ],
+        _ => [
+            "CREATE TABLE job_batches (
+                id VARCHAR(36) PRIMARY KEY,
+                name VARCHAR(255),
+                total_jobs INTEGER NOT NULL,
+                pending_jobs INTEGER NOT NULL,
+                failed_jobs INTEGER NOT NULL,
+                options TEXT NOT NULL,
+                created_at BIGINT NOT NULL,
+                cancelled_at BIGINT,
+                finished_at BIGINT
+            )",
+            "CREATE TABLE job_batch_jobs (
+                batch_id VARCHAR(36) NOT NULL,
+                job_id VARCHAR(36) NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                PRIMARY KEY (batch_id, job_id)
+            )",
+        ],
+    }
+}
+
+/// An application whose default queue connection is `default`, with the jobs, failed jobs and
+/// batches tables on the database at `url`.
+pub(crate) async fn application(url: String, default: &'static str) -> Application {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            config.queue.default = default.into();
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), DatabaseConnection::new(url));
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+            services.instance(Repaired::default());
+            services.instance(Gate::default());
+            services.instance(Notes::default());
+        })
+        .create();
+    app.scope(async {
+        let connection = db::connection()?;
+        for table in ["job_batch_jobs", "job_batches", "failed_jobs", "jobs"] {
+            connection
+                .query(db::sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
+                .statement()
+                .await?;
+        }
+        let driver = connection.driver();
+        for sql in [create_table(driver), create_failed_table(driver)]
+            .into_iter()
+            .chain(create_batch_tables(driver))
+        {
+            connection.query(sql).statement().await?;
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+
+    app
+}
+
+async fn sqlite(directory: &crate::support::TempDir, default: &'static str) -> Application {
+    let url = format!("sqlite://{}?mode=rwc", directory.join("batches.sqlite").display());
+
+    application(url, default).await
+}
+
+async fn records(app: &Application) -> Vec<String> {
+    app.resolve::<Records>().await.all()
+}
+
+async fn clear(app: &Application) {
+    app.resolve::<Records>().await.clear();
+}
+
+async fn work(app: &Application, options: &str) -> TestCommandResult {
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        app.command(&format!("queue:work database --stop-when-empty {options}")),
+    )
+    .await
+    .expect("the worker should stop once no job is available")
+}
+
+async fn dispatch(app: &Application, batch: queue::PendingBatch) -> BatchId {
+    app.scope(batch.into_future()).await.unwrap()
+}
+
+async fn find(app: &Application, id: BatchId) -> queue::Batch {
+    app.scope(queue::find_batch(id))
+        .await
+        .unwrap()
+        .expect("the batch is stored")
+}
+
+/// The batch's counts as its row holds them: total, pending and failed.
+async fn counts(app: &Application, id: BatchId) -> (i64, i64, i64) {
+    app.scope(async {
+        let row = db::connection()?
+            .query(db::sqlx::AssertSqlSafe(format!(
+                "SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches WHERE id = '{id}'"
+            )))
+            .select_one()
+            .await?
+            .unwrap();
+        Ok::<_, laravel::Error>((row.try_get(0_usize)?, row.try_get(1_usize)?, row.try_get(2_usize)?))
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
+    let directory = crate::support::TempDir::new("queue-batches-sync");
+    let app = sqlite(&directory, "sync").await;
+
+    let id = dispatch(
+        &app,
+        queue::batch([item("a"), item("b")])
+            .name("letters")
+            .then(Note("then".into()))
+            .catch(Note("catch".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    assert_eq!(records(&app).await, ["a", "b", "then", "finally"]);
+    let batch = find(&app, id).await;
+    assert_eq!(batch.name(), Some("letters"));
+    assert_eq!(
+        (
+            batch.total_jobs(),
+            batch.pending_jobs(),
+            batch.processed_jobs(),
+            batch.progress()
+        ),
+        (2, 0, 2, 100)
+    );
+    assert!(batch.is_finished() && !batch.is_cancelled());
+    assert_eq!(
+        *app.resolve::<Notes>().await.0.lock().unwrap(),
+        [id, id],
+        "callbacks know their batch"
+    );
+
+    // The first failure cancels the batch, so the jobs after it are skipped...
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch([item("a"), item_then("b", "fail"), item("c")])
+            .then(Note("then".into()))
+            .catch(Note("catch".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    assert_eq!(records(&app).await, ["a", "b", "catch", "failed b", "finally"]);
+    let batch = find(&app, id).await;
+    assert_eq!(
+        (batch.total_jobs(), batch.pending_jobs(), batch.failed_jobs()),
+        (3, 1, 1)
+    );
+    assert!(batch.is_cancelled() && batch.is_finished() && batch.has_failures());
+
+    // ...unless the batch allows failures. Then `then` waits for every job to succeed...
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch([item("a"), item_then("b", "fail"), item("c")])
+            .allow_failures()
+            .then(Note("then".into()))
+            .catch(Note("catch".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    assert_eq!(records(&app).await, ["a", "b", "catch", "failed b", "c", "finally"]);
+    assert!(!find(&app, id).await.is_cancelled());
+
+    // An empty batch finishes as it's dispatched...
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch(Vec::<Item>::new())
+            .then(Note("then".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    assert_eq!(records(&app).await, ["then", "finally"]);
+    assert!(find(&app, id).await.is_finished());
+}
+
+#[tokio::test]
+async fn chains_in_batches_and_batches_in_chains_run_in_order_and_count_as_their_jobs() {
+    let directory = crate::support::TempDir::new("queue-batches-nested");
+    let app = sqlite(&directory, "database").await;
+
+    let inner = queue::batch([item("bb1"), item("bb2")]).then(Note("inner then".into()));
+    let outer = queue::batch((item("b1"), queue::chain(item("bc1")).then(inner).then(item("bc2"))))
+        .then(Note("outer then".into()));
+    app.scope(queue::chain(item("c1")).then(outer).then(item("c2")).into_future())
+        .await
+        .unwrap();
+    work(&app, "").await.assert_successful();
+
+    assert_eq!(
+        records(&app).await,
+        ["c1", "b1", "bc1", "bb1", "bb2", "inner then", "bc2", "outer then", "c2"],
+        "each batch waits for its chains, and each chain waits for its batches",
+    );
+    let totals: Vec<(i64, i64, i64)> = app
+        .scope(async {
+            db::connection()?
+                .query("SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches ORDER BY total_jobs DESC")
+                .select()
+                .await?
+                .iter()
+                .map(|row| Ok((row.try_get(0_usize)?, row.try_get(1_usize)?, row.try_get(2_usize)?)))
+                .collect::<laravel::Result<_>>()
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        totals,
+        [(4, 0, 0), (2, 0, 0)],
+        "the inner batch counts as one job of the outer one"
+    );
+}
+
+#[tokio::test]
+async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() {
+    let directory = crate::support::TempDir::new("queue-batches-chain-failure");
+    let app = sqlite(&directory, "database").await;
+
+    let chain = |batch: queue::PendingBatch| {
+        queue::chain(item("c1"))
+            .then(batch.catch(Note("batch catch".into())))
+            .then(item("c2"))
+            .catch(Note("chain catch".into()))
+    };
+    let failing = || queue::batch([item("b1"), item_then("b2", "fail"), item("b3")]);
+
+    app.scope(chain(failing()).into_future()).await.unwrap();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["c1", "b1", "b2", "failed b2", "batch catch", "chain catch"],
+        "the failure cancels the batch, which skips b3 and stops the chain",
+    );
+
+    clear(&app).await;
+    app.scope(chain(failing().allow_failures()).into_future())
+        .await
+        .unwrap();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["c1", "b1", "b2", "failed b2", "b3", "batch catch", "c2"],
+    );
+}
+
+#[tokio::test]
+async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
+    let directory = crate::support::TempDir::new("queue-batches-running");
+    let app = sqlite(&directory, "database").await;
+
+    let id = dispatch(
+        &app,
+        queue::batch([item_then("loader", "add:x,y")]).then(Note("then".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["loader", "x", "y", "then"]);
+    assert_eq!(counts(&app, id).await, (3, 0, 0));
+
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch([item_then("a", "cancel"), item("b")])
+            .then(Note("then".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    work(&app, "")
+        .await
+        .assert_successful()
+        .assert_output_contains("DELETED");
+    assert_eq!(
+        records(&app).await,
+        ["a", "finally"],
+        "b is skipped, and `then` never runs"
+    );
+    assert!(find(&app, id).await.is_cancelled());
+
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch([item("a"), item_then("b", "fail")])
+            .allow_failures()
+            .then(Note("then".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["a", "b", "failed b", "finally"]);
+    assert_eq!(counts(&app, id).await, (2, 1, 1));
+
+    clear(&app).await;
+    app.resolve::<Repaired>().await.0.store(true, Ordering::SeqCst);
+    app.command("queue:retry all").await.assert_successful();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["b", "then"],
+        "the retry succeeds, so every job has"
+    );
+    assert_eq!(counts(&app, id).await, (2, 0, 0));
+}
+
+#[tokio::test]
+async fn a_job_that_runs_twice_is_counted_once() {
+    let directory = crate::support::TempDir::new("queue-batches-twice");
+    let app = sqlite(&directory, "database").await;
+    let id = dispatch(&app, queue::batch([Hold("twice".into())]).then(Note("then".into()))).await;
+
+    // While the first worker holds the job, its reservation lapses and a second worker runs it...
+    let second = async {
+        while !records(&app).await.contains(&"twice".to_owned()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        app.travel(2.minutes());
+        work(&app, "").await.assert_successful();
+        app.resolve::<Gate>().await.0.send_replace(true);
+    };
+    let (first, ()) = tokio::join!(work(&app, ""), second);
+    first.assert_successful();
+
+    assert_eq!(records(&app).await, ["twice", "twice", "then"]);
+    assert_eq!(
+        counts(&app, id).await,
+        (1, 0, 0),
+        "the second success of the same job isn't counted"
+    );
+}
+
+/// Many jobs finishing on concurrent workers dispatch `then` once. PostgreSQL and MySQL run it
+/// with the other queue contracts in `queue_worker`, since they share the database's tables.
+pub(crate) async fn concurrent_completion_contract(app: &Application) {
+    let id = dispatch(
+        app,
+        queue::batch((0..30).map(|n| item(&format!("job {n:02}"))).collect::<Vec<_>>())
+            .then(Note("then".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    let (first, second) = tokio::join!(work(app, "--concurrency=8"), work(app, "--concurrency=8"));
+    first.assert_successful();
+    second.assert_successful();
+
+    let records = records(app).await;
+    assert_eq!(records.iter().filter(|record| record.starts_with("job")).count(), 30);
+    assert_eq!(
+        records.iter().filter(|record| *record == "then").count(),
+        1,
+        "{records:?}"
+    );
+    assert_eq!(
+        records.iter().filter(|record| *record == "finally").count(),
+        1,
+        "{records:?}"
+    );
+    assert_eq!(counts(app, id).await, (30, 0, 0));
+}
+
+#[tokio::test]
+async fn sqlite_batches_finish_once_when_jobs_finish_concurrently() {
+    let directory = crate::support::TempDir::new("queue-batches-concurrent");
+    concurrent_completion_contract(&sqlite(&directory, "database").await).await;
+}
+
+#[tokio::test]
+async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
+    let directory = crate::support::TempDir::new("queue-batches-transaction");
+    let app = sqlite(&directory, "database").await;
+
+    let (during, committed) = app
+        .scope(async {
+            let connection = db::connection().unwrap();
+            let rolled_back = connection
+                .transaction(async |_| {
+                    queue::batch([item("never")]).await?;
+                    Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                })
+                .await;
+            assert!(rolled_back.is_err());
+            let mut id = None;
+            let during = connection
+                .transaction(async |tx| {
+                    id = Some(queue::batch([item("a")]).await?);
+                    tx.query("SELECT COUNT(*) FROM job_batches").scalar::<i64>().await
+                })
+                .await
+                .unwrap();
+            (during, id.unwrap())
+        })
+        .await;
+
+    assert_eq!(during, Some(0));
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["a"]);
+    assert!(find(&app, committed).await.is_finished());
+}
+
+fn fake_application() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_services(|services| {
+            services.instance(Records::default());
+            services.instance(Repaired::default());
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn the_fake_records_batches_without_running_them() {
+    let app = fake_application();
+
+    app.scope(async {
+        let queue = queue::fake();
+        queue.assert_nothing_batched();
+
+        let id = queue::batch((item("a"), queue::chain(item("b")).then(item("c"))))
+            .name("letters")
+            .on_queue("letters")
+            .allow_failures()
+            .then(Note("then".into()))
+            .await
+            .unwrap();
+        queue::chain(item("first"))
+            .then(queue::batch([item("x"), item("y")]))
+            .await
+            .unwrap();
+
+        queue.assert_batch_count(1).assert_batched(|batch| {
+            batch.id() == id
+                && batch.name() == Some("letters")
+                && batch.jobs().names() == [Item::NAME, Item::NAME]
+                && batch.jobs().get::<Item>(1).is_some_and(|job| job.name == "b")
+                && batch.chain(1).get::<Item>(0).is_some_and(|job| job.name == "c")
+                && batch.chain(0).is_empty()
+                && batch.then().names() == [Note::NAME]
+                && batch.allows_failures()
+                && batch.queue() == Some("letters")
+        });
+        queue.assert_pushed_where::<Item>(|job| {
+            job.name == "first"
+                && job.chain().names() == ["batch"]
+                && job.chain().batch(0).is_some_and(|batch| batch.jobs().len() == 2)
+        });
+        queue.assert_not_pushed_where::<Item>(|job| job.name == "a");
+
+        let batch = queue::find_batch(id).await.unwrap().unwrap();
+        assert_eq!((batch.total_jobs(), batch.pending_jobs(), batch.progress()), (3, 3, 0));
+        assert_eq!(
+            serde_json::to_value(&batch).unwrap()["total_jobs"],
+            serde_json::json!(3),
+            "a batch serializes for a route to return"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn test_attempts_in_a_batch_report_what_the_job_asked_of_it() {
+    let app = fake_application();
+
+    let result = app.job(item_then("loader", "add:x,y")).in_batch().await;
+    result.assert_succeeded();
+    assert_eq!(result.added_to_batch().names(), [Item::NAME, Item::NAME]);
+    assert_eq!(result.added_to_batch().get::<Item>(1).unwrap().name, "y");
+
+    app.job(item_then("a", "cancel"))
+        .in_batch()
+        .await
+        .assert_batch_cancelled();
+
+    let outside = app.job(item_then("loader", "add:x")).await;
+    outside.assert_failed();
+    assert!(
+        outside
+            .error()
+            .unwrap()
+            .to_string()
+            .contains("isn't one of a batch's jobs")
+    );
+}

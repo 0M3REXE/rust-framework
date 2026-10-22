@@ -157,18 +157,24 @@ pub struct JobId(uuid::Uuid);
 impl JobId {
     /// A new ID, ordered by the time it's generated.
     pub(crate) fn generate() -> Result<Self> {
-        let mut random = [0_u8; 10];
-        getrandom::fill(&mut random)
-            .map_err(|error| Error::msg(500, format!("Couldn't generate a job ID: {error}")))?;
-        let millis = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-
-        Ok(Self(
-            uuid::Builder::from_unix_timestamp_millis(u64::try_from(millis).unwrap_or(u64::MAX), &random).into_uuid(),
-        ))
+        time_ordered_uuid().map(Self)
     }
+
+    pub(crate) const fn into_uuid(self) -> uuid::Uuid {
+        self.0
+    }
+}
+
+/// A new UUID v7, ordered by the time it's generated.
+pub(crate) fn time_ordered_uuid() -> Result<uuid::Uuid> {
+    let mut random = [0_u8; 10];
+    getrandom::fill(&mut random).map_err(|error| Error::msg(500, format!("Couldn't generate an ID: {error}")))?;
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+
+    Ok(uuid::Builder::from_unix_timestamp_millis(u64::try_from(millis).unwrap_or(u64::MAX), &random).into_uuid())
 }
 
 impl fmt::Display for JobId {

@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
 use super::job::Registered;
-use super::payload::{Outcome, Payload, Place, unix_now};
+use super::payload::{Outcome, Payload, Place, Ran, unix_now};
 use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
 use crate::context::Context;
 use crate::{Error, Result};
@@ -91,16 +91,19 @@ impl Worker {
             None => {
                 let outcome = self
                     .with_heartbeat(&job, async {
-                        match tokio::time::timeout(timeout, payload.run(place)).await {
-                            Ok((outcome @ (Outcome::Succeeded | Outcome::Deleted), chain)) => {
-                                // The job stays queued until the next one is, so a chain is never
-                                // lost. A failed dispatch retries the job, as an error would...
-                                match payload.dispatch_next(place, chain).await {
+                        match tokio::time::timeout(timeout, payload.attempt(place)).await {
+                            Ok(Ran { outcome, chain, batch }) => {
+                                // The job stays queued until its batch and the next job of its
+                                // chain have it, so neither is lost. A failure retries the job...
+                                match payload.finish(place, &outcome, chain, batch).await {
                                     Ok(()) => outcome,
+                                    Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
+                                        payload.report(place, error).await;
+                                        outcome
+                                    }
                                     Err(error) => Outcome::Failed { error, retry: true },
                                 }
                             }
-                            Ok((outcome, _)) => outcome,
                             Err(_) => Outcome::Failed {
                                 error: JobTimedOut::new(timeout).into(),
                                 retry: true,
@@ -168,6 +171,10 @@ impl Worker {
             Outcome::Debounced => {
                 self.finish(job.delete().await?);
                 JobOutcome::Debounced
+            }
+            Outcome::Skipped => {
+                self.finish(job.delete().await?);
+                JobOutcome::Deleted
             }
             Outcome::Released(delay) => {
                 self.finish(job.release(delay).await?);

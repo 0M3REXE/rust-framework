@@ -46,6 +46,8 @@ pub struct Queue {
     pub connections: BTreeMap<String, ConnectionConfig>,
     /// Where jobs that have failed for good are kept, so they can be retried.
     pub failed: FailedJobs,
+    /// Where batches keep their counts and the outcome of each of their jobs.
+    pub batches: DatabaseBatches,
 }
 
 impl Default for Queue {
@@ -54,6 +56,7 @@ impl Default for Queue {
             default: "database".into(),
             connections: BTreeMap::new(),
             failed: FailedJobs::default(),
+            batches: DatabaseBatches::new(),
         };
         queue
             .add_connection("database", DatabaseQueue::new())
@@ -807,6 +810,62 @@ impl DatabaseFailedJobs {
 }
 
 impl Default for DatabaseFailedJobs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Batches kept in two database tables: one row for each batch, and one for each of its jobs.
+///
+/// ```
+/// use laravel::config::queue::DatabaseBatches;
+///
+/// let batches = DatabaseBatches::new().connection("reporting").table("report_batches").jobs_table("report_batch_jobs");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseBatches {
+    /// The database connection's name, or `None` for the default connection.
+    pub connection: Option<String>,
+    /// The table of batches, optionally qualified by its schema.
+    pub table: String,
+    /// The table of the batches' jobs, optionally qualified by its schema.
+    pub jobs_table: String,
+}
+
+impl DatabaseBatches {
+    /// Batches in the `job_batches` and `job_batch_jobs` tables of the default database connection.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            connection: None,
+            table: "job_batches".into(),
+            jobs_table: "job_batch_jobs".into(),
+        }
+    }
+
+    /// Use a named database connection rather than the default one.
+    #[must_use]
+    pub fn connection(mut self, name: impl Into<String>) -> Self {
+        self.connection = Some(name.into());
+        self
+    }
+
+    /// Use another table for the batches.
+    #[must_use]
+    pub fn table(mut self, table: impl Into<String>) -> Self {
+        self.table = table.into();
+        self
+    }
+
+    /// Use another table for the batches' jobs.
+    #[must_use]
+    pub fn jobs_table(mut self, table: impl Into<String>) -> Self {
+        self.jobs_table = table.into();
+        self
+    }
+}
+
+impl Default for DatabaseBatches {
     fn default() -> Self {
         Self::new()
     }

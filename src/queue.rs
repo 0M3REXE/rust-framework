@@ -32,6 +32,7 @@
 //! worker first works it.
 
 mod attempt;
+mod batch;
 mod chain;
 #[cfg(feature = "sqs")]
 pub(crate) mod cloud;
@@ -62,23 +63,28 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 
-use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
+use crate::config::queue::{ConnectionConfig, DatabaseBatches, FailedJobs, Queue as QueueConfig};
 use crate::container::{self, Inject, Resolver, Services};
 use crate::context::Context;
 use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
-pub(crate) use self::chain::Link;
+#[doc(hidden)]
+pub use self::batch::BatchSpec;
+pub(crate) use self::batch::Batched;
+pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch, cancel_batch, find_batch};
+#[doc(hidden)]
+pub use self::chain::{Chain, EncodedJob, Link};
 pub use self::chain::{IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
-pub use self::fake::{JobList, JobTypes, Pushed, QueueFake, fake};
+pub use self::fake::{JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
-pub(crate) use self::payload::{Outcome, Payload, Place};
+pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
 
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
@@ -208,6 +214,8 @@ pub struct QueueManager {
     connections: BTreeMap<String, ConnectionConfig>,
     #[cfg_attr(not(feature = "database"), allow(dead_code))]
     failed: FailedJobs,
+    #[cfg_attr(not(feature = "database"), allow(dead_code))]
+    batches: DatabaseBatches,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
     /// Each connection's driver, created on first use and shared once it's created. The manager
@@ -225,6 +233,7 @@ impl QueueManager {
             default: config.default.clone(),
             connections: config.connections.clone(),
             failed: config.failed.clone(),
+            batches: config.batches.clone(),
             fakes: Arc::default(),
             drivers,
             created: Mutex::default(),
@@ -476,6 +485,14 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
         }
     }
     #[cfg(feature = "database")]
+    for table in [&config.batches.table, &config.batches.jobs_table] {
+        if !database::is_valid_table(table) {
+            return Err(format!(
+                "batches use the table [{table}], which must be letters, digits and underscores, optionally schema-qualified"
+            ));
+        }
+    }
+    #[cfg(feature = "database")]
     if let FailedJobs::Database(failed) = &config.failed
         && !database::is_valid_table(&failed.table)
     {
@@ -540,6 +557,31 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
 #[track_caller]
 pub fn chain(jobs: impl IntoJobs) -> PendingChain {
     PendingChain::new(jobs)
+}
+
+/// Batch jobs: await the returned [`PendingBatch`] to dispatch every one of `jobs` at once, and
+/// once they've all run, the batch's [`then`](PendingBatch::then),
+/// [`catch`](PendingBatch::catch) and [`finally`](PendingBatch::finally) jobs. `jobs` is a job or
+/// [`chain`], a tuple of jobs and chains of any types, or a `Vec` or array of jobs or chains of
+/// one type.
+///
+/// Awaiting returns the batch's [`BatchId`], which [`find_batch`] reads the batch by. Each job of
+/// the batch can read the ID with [`Attempt::batch_id`], add jobs to the batch with
+/// [`Attempt::add_to_batch`], and cancel it with [`Attempt::cancel_batch`]. A batch passed to
+/// [`PendingChain::then`] is a step of the chain.
+///
+/// # Errors
+///
+/// Awaiting fails when a job can't be encoded, the batches table can't be written, or a job
+/// can't be dispatched, which cancels the batch. On the `sync` connection, the jobs run as
+/// they're dispatched, and their errors are reported rather than returned.
+///
+/// # Panics
+///
+/// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
+#[track_caller]
+pub fn batch(jobs: impl IntoBatchJobs) -> PendingBatch {
+    PendingBatch::new(jobs)
 }
 
 /// Run a job straight away in this process, rather than queueing it, as the `sync` connection
