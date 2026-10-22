@@ -69,7 +69,7 @@ use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
 pub(crate) use self::chain::Link;
-pub use self::chain::PendingChain;
+pub use self::chain::{IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
@@ -519,8 +519,9 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
     PendingDispatch::new(job)
 }
 
-/// Chain jobs: await the returned [`PendingChain`] to dispatch `job`, then each job added with
-/// [`then`](PendingChain::then) once the one before it succeeds.
+/// Chain jobs: await the returned [`PendingChain`] to dispatch the first of `jobs`, then each
+/// later job once the one before it succeeds. `jobs` is a job, a tuple of jobs of any types, or a
+/// `Vec` or array of jobs of one type, and [`then`](PendingChain::then) adds more.
 ///
 /// Awaiting returns the first job's [`JobId`]. The rest of the chain travels in each job's
 /// payload, so a worker that runs the job dispatches the next one. A job may add to its chain as
@@ -529,15 +530,16 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
 /// # Errors
 ///
 /// Awaiting fails as [`dispatch`] does: when the connection isn't defined, a job can't be encoded,
-/// or the connection can't take the first job. On the `sync` connection, the chain runs as it's
+/// or the connection can't take the first job. It also fails when the chain has no jobs, such as
+/// from an empty `Vec`. On the `sync` connection, the chain runs as it's
 /// dispatched, and the first error returns.
 ///
 /// # Panics
 ///
 /// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
 #[track_caller]
-pub fn chain<J: Job>(job: J) -> PendingChain {
-    PendingChain::new(job)
+pub fn chain(jobs: impl IntoJobs) -> PendingChain {
+    PendingChain::new(jobs)
 }
 
 /// Run a job straight away in this process, rather than queueing it, as the `sync` connection

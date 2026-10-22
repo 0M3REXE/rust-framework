@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::queue::Records;
 
 /// Records where it ran, then does what `then` says: `fail`, `release`, `delete`, or
-/// `prepend:name` and `append:name` to add a step to its chain. `fail` succeeds once the
+/// `prepend:x,y` and `append:name` to add steps to its chain. `fail` succeeds once the
 /// application is `Repaired`.
 #[derive(Debug, Serialize, Deserialize)]
 struct Step {
@@ -55,7 +55,7 @@ impl Step {
     ) -> laravel::Result<()> {
         records.push(format!("{} on {}/{}", self.name, attempt.connection(), attempt.queue()));
         match self.then.as_deref().unwrap_or_default().split_once(':') {
-            Some(("prepend", name)) => attempt.prepend_to_chain(step(name)),
+            Some(("prepend", names)) => attempt.prepend_to_chain(names.split(',').map(step).collect::<Vec<_>>()),
             Some(("append", name)) => attempt.append_to_chain(step(name)),
             _ => {}
         }
@@ -206,6 +206,51 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
 }
 
 #[tokio::test]
+async fn chains_take_tuples_of_mixed_jobs_and_lists_of_one_type() {
+    let app = configure("sync").create();
+
+    app.scope(
+        queue::chain((step("a"), Publish("b".into())))
+            .then([step("c"), step("d")])
+            .then(vec![Publish("e".into())])
+            .into_future(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        records(&app).await,
+        [
+            "a on sync/default",
+            "publish b on sync/podcasts",
+            "c on sync/default",
+            "d on sync/default",
+            "publish e on sync/podcasts",
+        ]
+    );
+
+    let error = app
+        .scope(
+            queue::chain(Vec::<Step>::new())
+                .then(Vec::<Publish>::new())
+                .into_future(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "The chain has no jobs to dispatch");
+
+    app.scope(async {
+        let fake = queue::fake();
+        queue::chain((step("a"), Publish("b".into()), step("c")))
+            .catch((Alert("x".into()), Alert("y".into())))
+            .await
+            .unwrap();
+        fake.assert_chained::<(Step, Publish, Step)>()
+            .assert_pushed_where::<Step>(|job| job.chain_catch().names() == [Alert::NAME, Alert::NAME]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() {
     let app = configure("sync").create();
 
@@ -252,9 +297,13 @@ async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() 
 async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
     let app = configure("sync").create();
 
-    app.scope(queue::chain(step_then("a", "prepend:x")).then(step("b")).into_future())
-        .await
-        .unwrap();
+    app.scope(
+        queue::chain(step_then("a", "prepend:x,w"))
+            .then(step("b"))
+            .into_future(),
+    )
+    .await
+    .unwrap();
     app.scope(queue::chain(step_then("c", "append:y")).then(step("d")).into_future())
         .await
         .unwrap();
@@ -263,6 +312,7 @@ async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
         [
             "a on sync/default",
             "x on sync/default",
+            "w on sync/default",
             "b on sync/default",
             "c on sync/default",
             "d on sync/default",

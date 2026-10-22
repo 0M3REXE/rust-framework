@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
-use super::chain::Link;
-use super::{Job, JobId};
+use super::JobId;
+use super::chain::{IntoJobs, Link};
 use crate::Error;
 
 /// One run of a job: which job, where it came from, and how many times it has run.
@@ -130,24 +130,28 @@ impl Attempt {
         self.request(Requested::Fail(error.into()));
     }
 
-    /// Run `job` next, before the rest of the chain. A job that isn't in a
-    /// chain starts one. The job joins the chain only if this attempt succeeds or deletes the job.
+    /// Run `jobs` next, in order, before the rest of the chain: a job, a tuple of jobs, or a `Vec`
+    /// or array of jobs of one type. A job that isn't in a chain starts one. The jobs join the
+    /// chain only if this attempt succeeds or deletes the job.
     ///
-    /// If `job` can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
-    pub fn prepend_to_chain<J: Job>(&self, job: J) {
-        match Link::new(job) {
-            Ok(link) => self.chain().insert(0, link),
+    /// If a job can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
+    pub fn prepend_to_chain(&self, jobs: impl IntoJobs) {
+        match jobs.into_links() {
+            Ok(links) => {
+                self.chain().splice(0..0, links);
+            }
             Err(error) => self.fail(error),
         }
     }
 
-    /// Run `job` at the end of the chain, after every job already in it. A job that isn't in a
-    /// chain starts one. The job joins the chain only if this attempt succeeds or deletes the job.
+    /// Run `jobs` at the end of the chain, in order, after every job already in it: a job, a tuple
+    /// of jobs, or a `Vec` or array of jobs of one type. A job that isn't in a chain starts one.
+    /// The jobs join the chain only if this attempt succeeds or deletes the job.
     ///
-    /// If `job` can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
-    pub fn append_to_chain<J: Job>(&self, job: J) {
-        match Link::new(job) {
-            Ok(link) => self.chain().push(link),
+    /// If a job can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
+    pub fn append_to_chain(&self, jobs: impl IntoJobs) {
+        match jobs.into_links() {
+            Ok(links) => self.chain().extend(links),
             Err(error) => self.fail(error),
         }
     }

@@ -535,16 +535,33 @@ Debouncing works the same way on every driver. These cases have rules of their o
 <a name="job-chains"></a>
 ## Job chains
 
-A chain is a list of jobs that run one after another. The queue dispatches each job only after the job before it succeeds. Start a chain with `queue::chain`, add jobs with `then`, and await it:
+A chain is a list of jobs that run one after another. The queue dispatches each job only after the job before it succeeds. Pass the jobs to `queue::chain` as a tuple, in the order they run, and await the chain. The jobs in a tuple can have different types:
 
 ```rust
 use laravel::queue;
 
-queue::chain(ProcessPodcast { podcast_id })
-    .then(OptimizePodcast { podcast_id })
-    .then(ReleasePodcast { podcast_id })
+queue::chain((
+    ProcessPodcast { podcast_id },
+    OptimizePodcast { podcast_id },
+    ReleasePodcast { podcast_id },
+))
+.await?;
+```
+
+`queue::chain` also takes a single job, or a `Vec` or array of jobs of one type. To add more jobs, call `then` with any of the same forms. A `Vec` builds a chain whose length you only know at runtime:
+
+```rust
+let mut chain = queue::chain(ProcessPodcast { podcast_id });
+if needs_transcript {
+    chain = chain.then(TranscribePodcast { podcast_id });
+}
+
+chain
+    .then(platforms.iter().map(|platform| PublishTo { podcast_id, platform: platform.clone() }).collect::<Vec<_>>())
     .await?;
 ```
+
+Awaiting a chain with no jobs, such as one built from an empty `Vec`, returns an error.
 
 Awaiting dispatches the first job and returns its `JobId`. The first job's payload holds the rest of the chain. When the first job succeeds, the worker dispatches the second job with the rest of the chain in its payload, and so on. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
 
@@ -569,8 +586,7 @@ A chain that you dispatch inside a [database transaction](#database-transactions
 By default, each job in a chain goes to the default connection. It joins the queue that its `queue` option names, or else the connection's queue. To send every job in the chain to one connection and queue, call `on_connection` and `on_queue`:
 
 ```rust
-queue::chain(ProcessPodcast { podcast_id })
-    .then(OptimizePodcast { podcast_id })
+queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
     .on_connection("redis")
     .on_queue("podcasts")
     .await?;
@@ -581,7 +597,7 @@ As on a single dispatch, `on_queue` overrides each job's `queue` option. `delay`
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
 
-A running job can add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, before the rest of the chain. `append_to_chain` runs a job after every job already in the chain:
+A running job can add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, before the rest of the chain. `append_to_chain` runs a job after every job already in the chain. Both methods take the same forms as `then`, so a tuple or a `Vec` adds several jobs in order:
 
 ```rust
 async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
@@ -605,13 +621,12 @@ A job that isn't in a chain can add jobs too, and they start a new chain. Adding
 When a job in a chain fails for good, the rest of the chain doesn't run. To respond to the failure, pass a job to `catch`. The queue dispatches the catch job when any job in the chain fails for good. The catch job goes where the chain's jobs go, including the chain's [connection and queue](#chain-connection-and-queue) if you set them:
 
 ```rust
-queue::chain(ProcessPodcast { podcast_id })
-    .then(OptimizePodcast { podcast_id })
+queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
     .catch(NotifyPodcastFailed { podcast_id })
     .await?;
 ```
 
-To dispatch more catch jobs, call `catch` again. Each catch job runs on its own, outside the chain. The queue dispatches the catch jobs before the failed job's [`failed` hook](#handling-failures) runs. The catch jobs get the failed job's context values, but not its error, so store the data a catch job needs in its fields. If the queue can't dispatch a catch job, it sends the error to your [exception reporting](errors.md#reporting-errors).
+To dispatch several catch jobs, pass a tuple or a `Vec`, or call `catch` again. Each catch job runs on its own, outside the chain. The queue dispatches the catch jobs before the failed job's [`failed` hook](#handling-failures) runs. The catch jobs get the failed job's context values, but not its error, so store the data a catch job needs in its fields. If the queue can't dispatch a catch job, it sends the error to your [exception reporting](errors.md#reporting-errors).
 
 The [failed jobs table](#failed-jobs) keeps a failed job's payload, with the rest of its chain. If you retry the job with `queue:retry` and the retry succeeds, the chain continues after that job.
 

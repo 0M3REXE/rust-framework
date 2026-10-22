@@ -16,8 +16,9 @@ use crate::context::Context;
 use crate::{Error, Result};
 
 /// A job waiting in a chain for its turn: its name and data, as its payload will hold them.
+#[doc(hidden)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Link {
+pub struct Link {
     pub(crate) job: String,
     pub(crate) data: Value,
     /// The job's debounce ID, when it's debounced.
@@ -38,6 +39,89 @@ impl Link {
             debounce_id,
         })
     }
+}
+
+/// One or more jobs to add to a chain, in order: a job, a tuple of jobs of any types, or a `Vec`
+/// or array of jobs of one type.
+///
+/// [`queue::chain`](super::chain), [`PendingChain::then`], [`PendingChain::catch`],
+/// [`Attempt::prepend_to_chain`](super::Attempt::prepend_to_chain) and
+/// [`Attempt::append_to_chain`](super::Attempt::append_to_chain) take it.
+///
+/// ```no_run
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ShipOrder { pub id: i64 }
+/// # #[laravel::queue::job] impl ShipOrder { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct RecordShipment { pub id: i64 }
+/// # #[laravel::queue::job] impl RecordShipment { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct NotifyBuyer { pub id: i64 }
+/// # #[laravel::queue::job] impl NotifyBuyer { async fn handle(self) {} }
+/// use laravel::queue;
+///
+/// # async fn example(id: i64, buyers: Vec<i64>) -> laravel::Result<()> {
+/// queue::chain((ShipOrder { id }, RecordShipment { id }))
+///     .then(buyers.into_iter().map(|id| NotifyBuyer { id }).collect::<Vec<_>>())
+///     .await?;
+/// # Ok(()) }
+/// ```
+pub trait IntoJobs: sealed::Sealed {
+    /// Encode the jobs, in order.
+    #[doc(hidden)]
+    fn into_links(self) -> Result<Vec<Link>>;
+}
+
+impl<J: Job> sealed::Sealed for J {}
+
+impl<J: Job> IntoJobs for J {
+    fn into_links(self) -> Result<Vec<Link>> {
+        Ok(vec![Link::new(self)?])
+    }
+}
+
+impl<J: Job> sealed::Sealed for Vec<J> {}
+
+impl<J: Job> IntoJobs for Vec<J> {
+    fn into_links(self) -> Result<Vec<Link>> {
+        self.into_iter().map(Link::new).collect()
+    }
+}
+
+impl<J: Job, const N: usize> sealed::Sealed for [J; N] {}
+
+impl<J: Job, const N: usize> IntoJobs for [J; N] {
+    fn into_links(self) -> Result<Vec<Link>> {
+        self.into_iter().map(Link::new).collect()
+    }
+}
+
+macro_rules! tuple_jobs {
+    ($($name:ident),+) => {
+        impl<$($name: Job),+> sealed::Sealed for ($($name,)+) {}
+
+        impl<$($name: Job),+> IntoJobs for ($($name,)+) {
+            #[expect(non_snake_case, reason = "the bindings reuse the type parameters' names")]
+            fn into_links(self) -> Result<Vec<Link>> {
+                let ($($name,)+) = self;
+                Ok(vec![$(Link::new($name)?),+])
+            }
+        }
+    };
+}
+
+tuple_jobs!(A);
+tuple_jobs!(A, B);
+tuple_jobs!(A, B, C);
+tuple_jobs!(A, B, C, D);
+tuple_jobs!(A, B, C, D, E);
+tuple_jobs!(A, B, C, D, E, F);
+tuple_jobs!(A, B, C, D, E, F, G);
+tuple_jobs!(A, B, C, D, E, F, G, H);
+tuple_jobs!(A, B, C, D, E, F, G, H, I);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
+
+mod sealed {
+    pub trait Sealed {}
 }
 
 /// The rest of a job's chain, kept in its payload: the jobs still to run, the connection and
@@ -121,8 +205,7 @@ impl Chain {
 /// use laravel::queue;
 ///
 /// # async fn example(podcast_id: i64) -> laravel::Result<()> {
-/// queue::chain(ProcessPodcast { podcast_id })
-///     .then(OptimizePodcast { podcast_id })
+/// queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
 ///     .then(ReleasePodcast { podcast_id })
 ///     .on_queue("podcasts")
 ///     .catch(PodcastFailed { podcast_id })
@@ -143,7 +226,7 @@ pub struct PendingChain {
 
 impl PendingChain {
     #[track_caller]
-    pub(super) fn new<J: Job>(job: J) -> Self {
+    pub(super) fn new(jobs: impl IntoJobs) -> Self {
         let chain = Self {
             jobs: Vec::new(),
             connection: None,
@@ -154,13 +237,14 @@ impl PendingChain {
             caller: Location::caller(),
         };
 
-        chain.then(job)
+        chain.then(jobs)
     }
 
-    /// Run `job` once the jobs before it have succeeded.
-    pub fn then<J: Job>(mut self, job: J) -> Self {
-        match Link::new(job) {
-            Ok(link) => self.jobs.push(link),
+    /// Run `jobs`, in order, once the jobs before them have succeeded: a job, a tuple of jobs, or
+    /// a `Vec` or array of jobs of one type.
+    pub fn then(mut self, jobs: impl IntoJobs) -> Self {
+        match jobs.into_links() {
+            Ok(links) => self.jobs.extend(links),
             Err(error) => {
                 self.error.get_or_insert(error);
             }
@@ -188,12 +272,12 @@ impl PendingChain {
         self
     }
 
-    /// Dispatch `job` if a job in the chain fails for good, after which the chain stops. It goes
+    /// Dispatch `jobs` if a job in the chain fails for good, after which the chain stops. They go
     /// where the chain's jobs go: to the chain's connection and queue, if it has them. Further
     /// calls add more jobs.
-    pub fn catch<J: Job>(mut self, job: J) -> Self {
-        match Link::new(job) {
-            Ok(link) => self.catch.push(link),
+    pub fn catch(mut self, jobs: impl IntoJobs) -> Self {
+        match jobs.into_links() {
+            Ok(links) => self.catch.extend(links),
             Err(error) => {
                 self.error.get_or_insert(error);
             }
@@ -208,7 +292,9 @@ impl PendingChain {
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
         let delay = self.delay.map(|delay| delay.remaining());
         let mut jobs = self.jobs.into_iter();
-        let first = jobs.next().expect("a chain starts with the job `chain` was given");
+        let Some(first) = jobs.next() else {
+            return Err(Error::msg(500, "The chain has no jobs to dispatch"));
+        };
         let rest = Chain {
             jobs: jobs.collect(),
             connection: self.connection,
