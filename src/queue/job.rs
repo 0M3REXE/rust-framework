@@ -40,6 +40,14 @@ pub trait Job: Serialize + DeserializeOwned + Send + 'static {
         MiddlewareGroup::new()
     }
 
+    /// What tells this job's debounced dispatches apart: of the dispatches with the same ID, only
+    /// the latest runs. Used only when the job sets `debounce_for`. Defaults to an empty ID, so
+    /// every dispatch of the job shares one.
+    #[must_use]
+    fn debounce_id(&self) -> String {
+        String::new()
+    }
+
     /// Run the job.
     fn handle(self, attempt: &Attempt) -> impl Future<Output = Result<()>> + Send;
 
@@ -69,6 +77,12 @@ pub struct JobOptions {
     pub timeout: Option<Duration>,
     /// How long after dispatch the job may keep being retried, or `None` for no limit.
     pub retry_for: Option<Duration>,
+    /// How long each dispatch waits before it may run, of which only the latest with the same
+    /// [debounce ID](Job::debounce_id) runs. `None` doesn't debounce the job.
+    pub debounce_for: Option<Duration>,
+    /// How long the first of a debounced job's waiting dispatches may wait before a dispatch runs
+    /// without waiting, or `None` for no limit. Ignored without `debounce_for`.
+    pub max_wait: Option<Duration>,
 }
 
 impl JobOptions {
@@ -117,6 +131,20 @@ impl JobOptions {
     #[must_use]
     pub fn retry_for(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
         self.retry_for = Some(crate::clock::exact_duration(lifetime));
+        self
+    }
+
+    /// Hold each dispatch this long, and run only the latest with the same debounce ID.
+    #[must_use]
+    pub fn debounce_for(mut self, delay: impl Into<ZonedArithmetic>) -> Self {
+        self.debounce_for = Some(crate::clock::exact_duration(delay));
+        self
+    }
+
+    /// Run a dispatch without waiting once the first waiting dispatch has waited this long.
+    #[must_use]
+    pub fn max_wait(mut self, wait: impl Into<ZonedArithmetic>) -> Self {
+        self.max_wait = Some(crate::clock::exact_duration(wait));
         self
     }
 }
@@ -241,7 +269,12 @@ fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, 
     let middleware = job.middleware();
     let handle = {
         let attempt = Arc::clone(&attempt);
-        Box::pin(async move { job.handle(&attempt).await })
+        Box::pin(async move {
+            if let Some(id) = attempt.debounce_id() {
+                super::debounce::running(J::NAME, id).await;
+            }
+            job.handle(&attempt).await
+        })
     };
 
     Ok(Box::pin(middleware.run(attempt, handle)))

@@ -10,7 +10,13 @@ use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Retur
 pub(crate) struct Options {
     name: Option<syn::LitStr>,
     setters: Vec<TokenStream>,
+    /// The `debounce_for` option, which `max_wait` and a `debounce_id` method need.
+    debounce_for: bool,
+    max_wait: Option<proc_macro2::Span>,
 }
+
+const OPTIONS: &str =
+    "`name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
 
 impl Parse for Options {
     fn parse(input: ParseStream) -> syn::Result<Self> {
@@ -20,7 +26,7 @@ impl Parse for Options {
             let Meta::NameValue(option) = option else {
                 return Err(syn::Error::new_spanned(
                     option,
-                    "expected an option such as `tries = 3`: `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout` or `retry_for`",
+                    format!("expected an option such as `tries = 3`: {OPTIONS}"),
                 ));
             };
             let key = option.path.get_ident().map(ToString::to_string).unwrap_or_default();
@@ -53,10 +59,20 @@ impl Parse for Options {
                 }
                 "timeout" => options.setters.push(quote_spanned!(value.span()=> .timeout(#value))),
                 "retry_for" => options.setters.push(quote_spanned!(value.span()=> .retry_for(#value))),
+                "debounce_for" => {
+                    options.debounce_for = true;
+                    options
+                        .setters
+                        .push(quote_spanned!(value.span()=> .debounce_for(#value)));
+                }
+                "max_wait" => {
+                    options.max_wait = Some(option.path.span());
+                    options.setters.push(quote_spanned!(value.span()=> .max_wait(#value)));
+                }
                 _ => {
                     return Err(syn::Error::new_spanned(
                         &option.path,
-                        "unknown job option: expected `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout` or `retry_for`",
+                        format!("unknown job option: expected {OPTIONS}"),
                     ));
                 }
             }
@@ -141,6 +157,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         })
         .transpose()?;
     let middleware = middleware(ty, &implementation)?;
+    let debounce_id = debounce_id(ty, &implementation, &options)?;
 
     let name = options.name.map_or_else(
         || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
@@ -168,6 +185,8 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             }
 
             #middleware
+
+            #debounce_id
 
             async fn handle(self, __laravel_attempt: &::laravel::queue::Attempt) -> ::laravel::Result<()> {
                 #handle
@@ -269,11 +288,65 @@ fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream
     })
 }
 
-/// Forward to the impl's `middleware` method, if it has one: a safe, synchronous method taking
-/// only `&self`, whose result converts into a middleware group.
+/// Forward to the impl's `middleware` method, if it has one, converting its result into a
+/// middleware group.
 fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenStream>> {
+    let Some(method) = borrowing_method(implementation, "middleware")? else {
+        return Ok(None);
+    };
+    let output = match &method.sig.output {
+        ReturnType::Type(_, output) => output.span(),
+        ReturnType::Default => method.sig.ident.span(),
+    };
+    let group = quote_spanned! {output=> ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)};
+
+    Ok(Some(quote! {
+        fn middleware(&self) -> ::laravel::queue::MiddlewareGroup {
+            let __laravel_middleware = <#ty>::middleware(self);
+            #group
+        }
+    }))
+}
+
+/// Forward to the impl's `debounce_id` method, if it has one, formatting its result. The method
+/// only means something for a job with `debounce_for`, and `max_wait` only with it too.
+fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::Result<Option<TokenStream>> {
+    let method = borrowing_method(implementation, "debounce_id")?;
+    if !options.debounce_for {
+        if let Some(max_wait) = options.max_wait {
+            return Err(syn::Error::new(
+                max_wait,
+                "`max_wait` limits how long a debounced job waits: add `debounce_for`",
+            ));
+        }
+        if let Some(method) = method {
+            return Err(syn::Error::new_spanned(
+                &method.sig.ident,
+                "`debounce_id` tells a debounced job's dispatches apart: add `debounce_for` to `#[job(..)]`",
+            ));
+        }
+    }
+    let Some(method) = method else {
+        return Ok(None);
+    };
+    let output = match &method.sig.output {
+        ReturnType::Type(_, output) => output.span(),
+        ReturnType::Default => method.sig.ident.span(),
+    };
+    let id = quote_spanned! {output=> ::std::string::ToString::to_string(&__laravel_id)};
+
+    Ok(Some(quote! {
+        fn debounce_id(&self) -> ::std::string::String {
+            let __laravel_id = <#ty>::debounce_id(self);
+            #id
+        }
+    }))
+}
+
+/// A method of the impl that must be safe, synchronous and non-generic, taking only `&self`.
+fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(method) = implementation.items.iter().find_map(|item| match item {
-        ImplItem::Fn(method) if method.sig.ident == "middleware" => Some(method),
+        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
         _ => None,
     }) else {
         return Ok(None);
@@ -293,21 +366,11 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
     {
         return Err(syn::Error::new_spanned(
             signature,
-            "`middleware` must be a safe, non-async method without generic parameters, taking only `&self`",
+            format!("`{name}` must be a safe, non-async method without generic parameters, taking only `&self`"),
         ));
     }
-    let output = match &signature.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => signature.ident.span(),
-    };
-    let group = quote_spanned! {output=> ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)};
 
-    Ok(Some(quote! {
-        fn middleware(&self) -> ::laravel::queue::MiddlewareGroup {
-            let __laravel_middleware = <#ty>::middleware(self);
-            #group
-        }
-    }))
+    Ok(Some(method))
 }
 
 /// A method of the impl, which must be a safe, non-generic async method consuming `self`.
@@ -448,6 +511,21 @@ mod tests {
                 "impl Example { async fn handle(self) {} }",
                 "expected an option",
             ),
+            (
+                "max_wait = 2.minutes()",
+                "impl Example { async fn handle(self) {} }",
+                "add `debounce_for`",
+            ),
+            (
+                "",
+                "impl Example { async fn handle(self) {} fn debounce_id(&self) -> i64 { 1 } }",
+                "add `debounce_for`",
+            ),
+            (
+                "debounce_for = 30.seconds()",
+                "impl Example { async fn handle(self) {} fn debounce_id(self) -> i64 { 1 } }",
+                "`debounce_id` must be a safe, non-async method",
+            ),
         ] {
             let error = error(options, input);
             assert!(error.contains(expected), "{options} {input}: {error}");
@@ -457,7 +535,8 @@ mod tests {
     #[test]
     fn options_become_setters_and_names_default_to_the_type_path() {
         let options: Options = syn::parse_str(
-            "queue = \"podcasts\", tries = 3, max_errors = 2, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes()",
+            "queue = \"podcasts\", tries = 3, max_errors = 2, backoff = [1.seconds(), 5.seconds()], timeout = 2.minutes(), \
+             debounce_for = 30.seconds(), max_wait = 2.minutes()",
         )
         .unwrap();
         let expanded = expand(
@@ -472,6 +551,8 @@ mod tests {
             ". max_errors (2)",
             ". backoff ([1 . seconds () , 5 . seconds ()])",
             ". timeout (2 . minutes ())",
+            ". debounce_for (30 . seconds ())",
+            ". max_wait (2 . minutes ())",
             "stringify ! (Example)",
         ] {
             assert!(expanded.contains(expected), "{expected}: {expanded}");

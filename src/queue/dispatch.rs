@@ -8,6 +8,7 @@ use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
 use super::chain::Link;
+use super::debounce;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::Result;
@@ -106,7 +107,7 @@ impl<J: Job> PendingDispatch<J> {
             Some(queue) => queue,
             None => manager.default_queue(J::options().queue, &connection)?,
         };
-        let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+        let delay = self.delay.map(|delay| delay.remaining());
         let mut payload = Payload::new(Link::new(self.job)?, &context)?;
         payload.group = self.group;
         payload.deduplication_id = self.deduplication_id;
@@ -118,7 +119,8 @@ impl<J: Job> PendingDispatch<J> {
 }
 
 /// Send a job where it goes: to the active fake, which records it, or to its connection once the
-/// current database transaction commits.
+/// current database transaction commits. A debounced job becomes the latest of its debounce ID
+/// then, and waits for its `debounce_for` unless `delay` is given.
 ///
 /// Boxed, since on the `sync` connection the job runs here, and its chain sends the next job.
 pub(super) fn send(
@@ -126,14 +128,19 @@ pub(super) fn send(
     payload: Payload,
     connection: String,
     queue: String,
-    delay: Duration,
+    delay: Option<Duration>,
 ) -> BoxFuture<'static, Result<()>> {
     let push = move || async move {
+        let delay = debounce::claim(&payload, delay).await?;
         if manager.fakes.record(&payload, &connection, &queue, delay) {
             return Ok(());
         }
 
-        manager.push(&connection, &queue, &payload, delay).await
+        let pushed = manager.push(&connection, &queue, &payload, delay).await;
+        if pushed.is_err() {
+            debounce::release(&payload).await;
+        }
+        pushed
     };
     #[cfg(feature = "database")]
     return Box::pin(crate::db::after_commit(push));
@@ -154,12 +161,13 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
 ///
 /// The job runs as a worker would run it, in a fresh context of the application with the
 /// dispatching context's values. A failure runs its `failed` hook. Unlike a dispatch, this
-/// doesn't wait for a database transaction to commit.
+/// doesn't wait for a database transaction to commit, and doesn't debounce the job.
 pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) -> Result<()> {
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
     let queue = J::options().queue.unwrap_or("default");
-    let payload = Payload::new(Link::new(job)?, &context)?;
+    let mut payload = Payload::new(Link::new(job)?, &context)?;
+    payload.debounce_id = None;
     if manager.fakes.record(&payload, "sync", queue, Duration::ZERO) {
         return Ok(());
     }

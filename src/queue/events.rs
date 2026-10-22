@@ -67,6 +67,8 @@ pub enum JobOutcome {
     Released,
     /// It deleted the job.
     Deleted,
+    /// A later dispatch of the debounced job replaced it, so the job was removed without running.
+    Debounced,
     /// It failed, and the job will be retried after its backoff.
     Retrying,
     /// It failed for good.
@@ -79,6 +81,7 @@ impl fmt::Display for JobOutcome {
             Self::Succeeded => "succeeded",
             Self::Released => "released",
             Self::Deleted => "deleted",
+            Self::Debounced => "debounced",
             Self::Retrying => "retrying",
             Self::Failed => "failed",
         })

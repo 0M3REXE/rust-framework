@@ -20,17 +20,22 @@ use crate::{Error, Result};
 pub(crate) struct Link {
     pub(crate) job: String,
     pub(crate) data: Value,
+    /// The job's debounce ID, when it's debounced.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) debounce_id: Option<String>,
 }
 
 impl Link {
     /// Encode a job to wait in a chain, or to be dispatched.
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
+        let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
             .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
             job: J::NAME.to_owned(),
             data,
+            debounce_id,
         })
     }
 }
@@ -55,7 +60,7 @@ impl Chain {
     }
 
     /// Dispatch `job` from `context`, carrying this chain as the rest of it.
-    pub(crate) async fn dispatch(self, job: Link, context: &Context, delay: Duration) -> Result<JobId> {
+    pub(crate) async fn dispatch(self, job: Link, context: &Context, delay: Option<Duration>) -> Result<JobId> {
         let manager = QueueManager::of(context.services());
         let (connection, queue) = self.route(&manager, &job.job)?;
         let mut payload = Payload::new(job, context)?;
@@ -72,7 +77,7 @@ impl Chain {
         let (connection, queue) = self.route(&manager, &job.job)?;
         let payload = Payload::new(job, context)?;
 
-        send(manager, payload, connection, queue, Duration::ZERO).await
+        send(manager, payload, connection, queue, None).await
     }
 
     /// The connection and queue a job of this chain goes to: the chain's, or else the job's own
@@ -201,7 +206,7 @@ impl PendingChain {
             return Err(error);
         }
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
-        let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+        let delay = self.delay.map(|delay| delay.remaining());
         let mut jobs = self.jobs.into_iter();
         let first = jobs.next().expect("a chain starts with the job `chain` was given");
         let rest = Chain {

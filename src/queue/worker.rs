@@ -165,6 +165,10 @@ impl Worker {
                 self.finish(job.delete().await?);
                 JobOutcome::Deleted
             }
+            Outcome::Debounced => {
+                self.finish(job.delete().await?);
+                JobOutcome::Debounced
+            }
             Outcome::Released(delay) => {
                 self.finish(job.release(delay).await?);
                 return Ok(JobOutcome::Released);

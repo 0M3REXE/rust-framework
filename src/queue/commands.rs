@@ -204,7 +204,7 @@ fn line(time: &str, processed: &Processed) -> String {
 fn styled(outcome: JobOutcome) -> ::console::StyledObject<&'static str> {
     let label = ::console::style(label(outcome)).bold();
     match outcome {
-        JobOutcome::Succeeded | JobOutcome::Deleted => label.green(),
+        JobOutcome::Succeeded | JobOutcome::Deleted | JobOutcome::Debounced => label.green(),
         JobOutcome::Released | JobOutcome::Retrying => label.yellow(),
         JobOutcome::Failed => label.red(),
     }
@@ -216,6 +216,7 @@ const fn label(outcome: JobOutcome) -> &'static str {
         JobOutcome::Succeeded => "DONE",
         JobOutcome::Released => "RELEASED",
         JobOutcome::Deleted => "DELETED",
+        JobOutcome::Debounced => "DEBOUNCED",
         JobOutcome::Retrying => "RETRYING",
         JobOutcome::Failed => "FAILED",
     }

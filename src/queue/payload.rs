@@ -41,6 +41,10 @@ pub(crate) struct Payload {
     /// The ID an SQS FIFO queue drops later copies of the job by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deduplication_id: Option<String>,
+    /// The job's debounce ID, when it's debounced. A job runs only while the cache names it as
+    /// the latest dispatch with this ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) debounce_id: Option<String>,
     /// The jobs to dispatch once this one succeeds, and where they go.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub(crate) chain: Chain,
@@ -69,6 +73,7 @@ impl Payload {
             dispatched_at: unix_now(),
             group: None,
             deduplication_id: None,
+            debounce_id: job.debounce_id,
             chain: Chain::default(),
         })
     }
@@ -104,6 +109,9 @@ impl Payload {
                 Ok(registered) => registered,
                 Err(error) => return (Outcome::Failed { error, retry: false }, Chain::default()),
             };
+            if super::debounce::superseded(self).await {
+                return (Outcome::Debounced, Chain::default());
+            }
             let attempt = Arc::new(Attempt::new(
                 self.id,
                 registered.name(),
@@ -111,6 +119,7 @@ impl Payload {
                 place.queue,
                 place.number,
                 self.chain.jobs.clone(),
+                self.debounce_id.clone(),
             ));
             let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
                 Ok(handle) => super::catch(handle).await,
@@ -134,8 +143,9 @@ impl Payload {
     }
 
     /// Run the job once, as the `sync` connection does: a failure runs its `failed` hook and is
-    /// returned, while a release just ends it. A success or delete dispatches the next job of
-    /// its chain, and returns that dispatch's error, such as the next job's own on `sync`.
+    /// returned, while a release or a later dispatch replacing it just ends it. A success or
+    /// delete dispatches the next job of its chain, and returns that dispatch's error, such as
+    /// the next job's own on `sync`.
     pub(crate) async fn run_once(&self, connection: &str, queue: &str) -> Result<()> {
         let place = Place {
             connection,
@@ -148,7 +158,7 @@ impl Payload {
                 Err(error)
             }
             (Outcome::Succeeded | Outcome::Deleted, chain) => self.dispatch_next(place, chain).await,
-            (Outcome::Released(_), _) => Ok(()),
+            (Outcome::Released(_) | Outcome::Debounced, _) => Ok(()),
         }
     }
 
@@ -161,7 +171,7 @@ impl Payload {
 
         self.in_context(place, async {
             let context = Context::expect("a chained job");
-            chain.dispatch(next, &context, Duration::ZERO).await.map(drop)
+            chain.dispatch(next, &context, None).await.map(drop)
         })
         .await
     }
@@ -191,6 +201,7 @@ impl Payload {
                 place.queue,
                 place.number,
                 Vec::new(),
+                None,
             );
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
                 Ok(failed) => super::catch(failed).await,
@@ -233,6 +244,8 @@ pub(crate) enum Outcome {
     Succeeded,
     Released(Duration),
     Deleted,
+    /// A later dispatch of the debounced job replaced it, so it didn't run.
+    Debounced,
     /// The attempt failed. Without `retry`, the job asked to fail for good, or can't run at all.
     Failed {
         error: Error,

@@ -83,7 +83,8 @@ impl<J: Job> TestJob<J> {
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
                 let (outcome, chain) = match Link::new(job).and_then(|job| Payload::new(job, &context)) {
-                    Ok(payload) => {
+                    Ok(mut payload) => {
+                        payload.debounce_id = None;
                         let place = Place {
                             connection: &connection,
                             queue,
@@ -135,7 +136,7 @@ impl TestJobResult {
     pub const fn error(&self) -> Option<&Error> {
         match &self.outcome {
             Outcome::Failed { error, .. } => Some(error),
-            Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted => None,
+            Outcome::Succeeded | Outcome::Released(_) | Outcome::Deleted | Outcome::Debounced => None,
         }
     }
 
@@ -242,6 +243,7 @@ impl TestJobResult {
             Outcome::Succeeded => "succeeded".to_owned(),
             Outcome::Released(delay) => format!("was released for {delay:?}"),
             Outcome::Deleted => "was deleted".to_owned(),
+            Outcome::Debounced => "was debounced".to_owned(),
             Outcome::Failed { error, .. } => format!("failed: {error}"),
         }
     }

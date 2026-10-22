@@ -38,6 +38,7 @@ pub(crate) mod cloud;
 pub(crate) mod commands;
 #[cfg(feature = "database")]
 mod database;
+mod debounce;
 mod dispatch;
 mod driver;
 pub mod events;
@@ -90,6 +91,9 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// An optional `middleware` method taking `&self` returns the [`Middleware`] each attempt runs
 /// `handle` inside: one middleware, a tuple of them, an `Option` or a [`MiddlewareGroup`].
 ///
+/// An optional `debounce_id` method taking `&self` returns the job's [debounce
+/// ID](Job::debounce_id), as any type that implements `Display`. The job needs `debounce_for`.
+///
 /// The attribute adds `dispatch` and `dispatch_sync` methods, implements [`Job`] and registers
 /// the job, so a worker can find it by name. Its options are all optional:
 ///
@@ -102,6 +106,8 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// | `backoff = 30.seconds()` or `backoff = [10.seconds(), 1.minutes()]` | How long to wait before each retry |
 /// | `timeout = 2.minutes()` | How long one attempt may run |
 /// | `retry_for = 1.hours()` | How long after dispatch it may keep being retried, instead of `tries` |
+/// | `debounce_for = 30.seconds()` | How long each dispatch waits. Only the latest with the same debounce ID runs |
+/// | `max_wait = 2.minutes()` | How long a debounced job's dispatches may keep waiting, with `debounce_for` |
 ///
 /// Durations are [`ToSpan`](crate::time::ToSpan) spans, or any other duration.
 ///
@@ -134,6 +140,13 @@ pub(crate) use self::payload::{Outcome, Payload, Place};
 /// struct Invalid;
 /// #[laravel::queue::job(tries = 0)]
 /// impl Invalid { async fn handle(self) {} }
+/// ```
+///
+/// ```compile_fail
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// struct WaitsWithoutDebouncing;
+/// #[laravel::queue::job(max_wait = 2.minutes())]
+/// impl WaitsWithoutDebouncing { async fn handle(self) {} }
 /// ```
 ///
 /// ```compile_fail

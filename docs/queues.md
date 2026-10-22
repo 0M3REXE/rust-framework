@@ -15,6 +15,7 @@
     - [Connections, queues, and delays](#connections-queues-and-delays)
     - [Database transactions](#database-transactions)
     - [Running a job straight away](#running-a-job-straight-away)
+    - [Debounced jobs](#debounced-jobs)
 - [Job chains](#job-chains)
     - [Chain connection and queue](#chain-connection-and-queue)
     - [Adding jobs to the chain](#adding-jobs-to-the-chain)
@@ -406,6 +407,8 @@ impl ProcessPodcast {
 | `backoff = 30.seconds()` | How long to wait before each retry. A list, such as `[10.seconds(), 1.minutes()]`, gives each retry its own wait, and the last one repeats | No wait |
 | `timeout = 2.minutes()` | How long one attempt may run | 60 seconds |
 | `retry_for = 1.hours()` | How long after its dispatch the job may keep being retried. Replaces `tries` | No limit |
+| `debounce_for = 30.seconds()` | How long each dispatch waits. Only the latest dispatch with the same debounce ID runs. See [Debounced jobs](#debounced-jobs) | Not debounced |
+| `max_wait = 2.minutes()` | How long a debounced job's dispatches may keep waiting. Needs `debounce_for` | No limit |
 | `name = "podcasts.process"` | The name the job is stored under. See [Job names](#job-names) | The type's path |
 
 Durations are spans, written with `ToSpan`, which the attribute imports for you, or any other duration. [How jobs are retried](#how-jobs-are-retried) explains how `tries`, `max_errors`, `backoff`, `timeout`, and `retry_for` work together. A job's options are part of its type, not the stored job, so changing them applies to jobs that are already queued. In tests, `ProcessPodcast::options()` returns them.
@@ -483,6 +486,51 @@ ProcessPodcast { podcast_id }.dispatch_sync().await?;
 
 The job runs as a worker would run it, in a fresh context with your context's values, and its error is returned to you. If it fails, its [`failed` hook](#handling-failures) runs first. Unlike `dispatch`, it doesn't wait for a database transaction to commit. The job's queries run outside the transaction, so they can't see its uncommitted data.
 
+<a name="debounced-jobs"></a>
+### Debounced jobs
+
+Sometimes a job is dispatched many times in a short while, and only the latest dispatch needs to run. For example, a product edited three times in a few seconds needs its search index updated once, with the last edit. To run only the latest dispatch, give the job a `debounce_for` option, and a `debounce_id` method that says which dispatches replace each other:
+
+```rust
+#[job(debounce_for = 30.seconds())]
+impl UpdateSearchIndex {
+    fn debounce_id(&self) -> i64 {
+        self.product_id
+    }
+
+    async fn handle(self, search: Inject<Search>) -> laravel::Result<()> {
+        search.index(self.product_id).await
+    }
+}
+```
+
+Each dispatch waits 30 seconds before it may run. When a job's turn comes, the queue checks for a later dispatch with the same debounce ID. If it finds one, it removes the job without running it. The worker prints `DEBOUNCED` for the removed job, and dispatches [`JobProcessed`](#events) with the outcome `JobOutcome::Debounced`. Dispatches with different debounce IDs don't affect each other.
+
+`debounce_id` takes `&self` and returns any type that implements `Display`, such as a number or a string. Without `debounce_id`, every dispatch of the job has the same ID, so only the latest dispatch of the job runs. A dispatch's own [`delay`](#connections-queues-and-delays) replaces `debounce_for`, and the dispatch still replaces earlier dispatches.
+
+A job that's dispatched again and again would wait forever, since each dispatch waits its full `debounce_for`. To limit the wait, add `max_wait`:
+
+```rust
+#[job(debounce_for = 30.seconds(), max_wait = 2.minutes())]
+impl UpdateSearchIndex {
+    // ...
+}
+```
+
+The first dispatch of a debounce ID starts a wait. A dispatch made `max_wait` or longer after the wait started doesn't wait, and the wait ends. The next dispatch starts a new wait. A job that starts its `handle` ends the wait too, since that job has run. A job that a [middleware](#job-middleware) releases before `handle` hasn't run, so its wait goes on.
+
+For each debounce ID, the queue records the latest dispatch's job ID in your default [cache](cache.md) store, so use a store that all your processes share, such as `database` or `redis`. The cache keeps each debounce ID for ten times `debounce_for` after its latest dispatch, and at least five minutes. If the cache can't be written, dispatching a debounced job fails. If the worker can't read the cache, or the cache has lost a debounce ID, the job runs. A debounced job can run more often than it should, but it's never lost.
+
+Debouncing works the same way on every driver. These cases have rules of their own:
+
+- The `sync` connection runs each dispatch straight away, so no dispatch is replaced. `dispatch_sync` and [`app.job(..)`](#testing-a-job) don't debounce the job.
+- A dispatch inside a [database transaction](#database-transactions) replaces earlier dispatches when the transaction commits. If the transaction rolls back, the dispatch replaces nothing, so the latest earlier dispatch runs.
+- If the connection refuses a dispatch, such as when the jobs table is missing, the queue forgets the debounce ID. Every earlier dispatch that's still waiting then runs.
+- A replaced job doesn't continue its [chain](#job-chains). A debounced job in a chain is dispatched when the job before it finishes, and then waits its `debounce_for`.
+- The queue checks a job before its middleware, on every run. A job that's waiting for a retry, or that released itself, is removed if a later dispatch replaced it. A job that's already running finishes, even if a later dispatch is made while it runs.
+- `queue:retry` puts a failed job back without making it the latest dispatch. If a later dispatch replaced it, the retried job ends as `DEBOUNCED`.
+- The [queue fake](#faking-the-queue) records every dispatch, and `delay()` on a `Pushed` job returns the delay that debouncing chose.
+
 <a name="job-chains"></a>
 ## Job chains
 
@@ -505,6 +553,7 @@ How an attempt ends decides what happens to the chain:
 | --- | --- |
 | Succeeds | Continues with the next job |
 | Calls `attempt.delete()` | Continues with the next job |
+| Is replaced by a later dispatch of the [debounced job](#debounced-jobs) | Stops. The rest of the chain doesn't run |
 | Calls `attempt.release(..)` | Waits. The job runs again later, and the chain continues once a run succeeds |
 | Fails, and has tries left | Waits for the retry |
 | Fails for good | Stops. The rest of the chain doesn't run, and the queue dispatches the chain's [`catch` jobs](#chain-failures) |
@@ -798,7 +847,18 @@ The worker takes the oldest available job, runs it, and then takes the next. Aft
   2026-10-19 14:00:02 app::jobs::SendInvoice ................................... 18.20ms RETRYING
 ```
 
-An attempt ends as `DONE`, `RELEASED`, `DELETED`, `RETRYING`, or `FAILED`. The worker also logs `Job processed` for each attempt, inside the job's `job` span, with the outcome and the duration in milliseconds.
+Each attempt ends in one of these outcomes. [`JobProcessed`](#events) carries it as a `JobOutcome`:
+
+| Printed | `JobOutcome` | The attempt |
+| --- | --- | --- |
+| `DONE` | `Succeeded` | Finished, and the worker removed the job from its queue |
+| `RELEASED` | `Released` | [Released the job](#releasing-deleting-and-failing), which runs again after the delay |
+| `DELETED` | `Deleted` | [Deleted the job](#releasing-deleting-and-failing) |
+| `DEBOUNCED` | `Debounced` | Didn't run, because a later dispatch of the [debounced job](#debounced-jobs) replaced it. The worker removed the job |
+| `RETRYING` | `Retrying` | Failed, and the job runs again after its [backoff](#how-jobs-are-retried) |
+| `FAILED` | `Failed` | Failed for good |
+
+The worker also logs `Job processed` for each attempt, inside the job's `job` span, with the outcome and the duration in milliseconds.
 
 The worker runs the code it was compiled with. In development, the skeleton's `npm run dev` runs a worker alongside the server and restarts both when your code changes.
 
@@ -939,7 +999,7 @@ The worker dispatches [events](events.md) as it runs jobs:
 
 | Event | Dispatched |
 | --- | --- |
-| `JobProcessed` | After each attempt, with the job, its `outcome`, and its `duration` |
+| `JobProcessed` | After each attempt, with the job, its [`outcome`](#running-the-worker), and its `duration` |
 | `JobFailed` | When a job fails for good, after its `failed` hook, with the job and its `error` |
 
 Both are in `laravel::queue::events`, and their `job` field holds the job's ID, name, connection, queue, and attempt number. Listeners run in the job's context, so they see the context values it was dispatched with:

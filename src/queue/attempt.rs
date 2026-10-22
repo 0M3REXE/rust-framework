@@ -46,6 +46,7 @@ pub struct Attempt {
     requested: Mutex<Option<Requested>>,
     /// The jobs still to run in the job's chain, with any it added.
     chain: Mutex<Vec<Link>>,
+    debounce_id: Option<String>,
 }
 
 /// What a job asked the queue to do once it returns.
@@ -64,6 +65,7 @@ impl Attempt {
         queue: &str,
         number: u32,
         chain: Vec<Link>,
+        debounce_id: Option<String>,
     ) -> Self {
         Self {
             id,
@@ -73,6 +75,7 @@ impl Attempt {
             number,
             requested: Mutex::new(None),
             chain: Mutex::new(chain),
+            debounce_id,
         }
     }
 
@@ -104,6 +107,11 @@ impl Attempt {
     #[must_use]
     pub const fn number(&self) -> u32 {
         self.number
+    }
+
+    /// The debounce ID the job was dispatched with, when it was debounced.
+    pub(crate) fn debounce_id(&self) -> Option<&str> {
+        self.debounce_id.as_deref()
     }
 
     /// Put the job back on its queue, to run again after `delay`. The next run is another attempt,
