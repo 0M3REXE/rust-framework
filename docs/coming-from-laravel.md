@@ -36,6 +36,7 @@
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
+    - [Broadcasting](#differs-broadcasting)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
 - [What isn't here yet](#what-isnt-here-yet)
@@ -946,6 +947,21 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `Str::is`, `Str::mask`, and `Str::padLeft` accept lists of patterns, negative positions, and multi-character padding | `resembles` takes one pattern, `mask` takes a range of positions, and padding is one character |
 | `Str::ucfirst`, `lcfirst`, `ucsplit`, `padLeft`, `padRight`, `is`, and `numbers` | `upper_first`, `lower_first`, `split_upper`, `pad_start`, `pad_end`, `resembles`, and `digits`, following Rust's naming. `$request->is('admin/*')` is `request.resembles("admin/*")` |
 | Methods such as `Str::take(-5)` count from the end with negative numbers | Counts are never negative. Take the end with `value.chars().rev()` or a range |
+
+<a name="differs-broadcasting"></a>
+### Broadcasting
+
+[Broadcasting](broadcasting.md) publishes events to Reverb using the same HTTP publishing protocol. `#[event(broadcast(private = "orders.{order_id}"))]` supplies channels on the event struct. Use bare `#[event(broadcast)]` and an `impl Broadcast` for custom behavior. Both forms keep ordinary event listeners.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `ShouldBroadcast` queues an event for broadcasting | The event derive registers broadcasting. The dispatcher prepares one delivery job before local listeners |
+| The default payload contains public properties | The default payload contains unrestricted `pub` fields. Private and restricted-public fields stay out. `#[event(skip)]` and `#[event(rename = "...")]` control fields |
+| The worker evaluates channels and payload, and may restore models | Channels and payload are frozen when the event executes. Retries reuse that result, without deserializing the application event or reloading models |
+| The default event name is the class's qualified name | The default is the struct name without its Rust module path. Echo uses a leading dot to listen to an exact name |
+| Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
+| `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
+| Reverb, Pusher, Ably, Redis, and other transports, with channel authorization routes | Reverb publishing only in this slice. Authorization endpoints and channel callbacks are not available yet |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet

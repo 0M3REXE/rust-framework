@@ -206,6 +206,13 @@ pub fn once(args: TokenStream, input: TokenStream) -> TokenStream {
 
 /// Give an event type `dispatch` and `dispatch_background` methods, and hold it until commit with
 /// `#[event(after_commit)]`. Use through `laravel::event::Event`.
+///
+/// Add `#[event(broadcast(private = "orders.{order_id}"))]` to queue a broadcast of
+/// unrestricted public fields. `broadcast_now` publishes immediately instead. Channels
+/// support repeated `public`, `private`, and `presence` entries and an optional event `name`.
+/// Fields support `#[event(skip)]` and `#[event(rename = "...")]`.
+/// Bare `#[event(broadcast)]` lets a manual `laravel::broadcast::Broadcast` implementation
+/// choose channels and override the default payload.
 #[proc_macro_derive(Event, attributes(event))]
 pub fn event(input: TokenStream) -> TokenStream {
     event::expand(parse_macro_input!(input as syn::DeriveInput))

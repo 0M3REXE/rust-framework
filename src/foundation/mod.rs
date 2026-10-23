@@ -806,6 +806,7 @@ impl ApplicationBuilder {
             .register(&registrar)
             .map_err(StartupError::Queue)?;
         crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
+        crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -900,6 +901,7 @@ impl ApplicationBuilder {
             clock: Clock::default(),
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
+            broadcast_fakes: Arc::default(),
         });
         if let Some(factories) = drivers.cache {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
@@ -956,6 +958,9 @@ pub enum StartupError {
     /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
     #[error("The application's queue is invalid: {0}")]
     Queue(String),
+    /// Broadcasting selects an undefined connection or invalid Reverb settings.
+    #[error("The application's broadcasting is invalid: {0}")]
+    Broadcast(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),

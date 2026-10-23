@@ -7,6 +7,7 @@
 - [Dispatching events](#dispatching-events)
     - [Failures and cancellation](#failures-and-cancellation)
     - [Background dispatch](#background-dispatch)
+- [Broadcasting events](broadcasting.md)
 - [Queued listeners](#queued-listeners)
     - [Queue options](#queue-options)
     - [Listener structs](#listener-structs)

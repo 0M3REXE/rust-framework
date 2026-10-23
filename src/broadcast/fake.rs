@@ -1,0 +1,161 @@
+use std::any::TypeId;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use serde_json::Value;
+
+use super::Broadcast;
+use crate::context::Context;
+
+/// A recorded broadcast's public payload and delivery metadata.
+#[derive(Debug, Clone)]
+pub struct Broadcasted {
+    /// The exact event name sent to subscribers.
+    pub name: String,
+    /// Wire channel names, including private and presence prefixes.
+    pub channels: Vec<String>,
+    /// The browser-visible JSON object, without socket metadata.
+    pub payload: Value,
+    /// The excluded socket, if any.
+    pub socket: Option<String>,
+    /// The selected broadcast connection, or `None` when broadcasting is disabled.
+    pub connection: Option<String>,
+    /// Whether delivery uses the queue rather than immediate broadcasting.
+    pub queued: bool,
+}
+
+/// Record broadcasts without enqueueing delivery jobs or contacting Reverb.
+///
+/// Local event listeners still run. Queued broadcasts are recorded at transaction commit;
+/// immediate broadcasts are recorded in place. Dropping the handle restores the enclosing fake.
+/// All requests and scopes in this application share the fake; other applications do not.
+///
+/// # Panics
+///
+/// Panics outside an application context.
+#[track_caller]
+pub fn fake() -> BroadcastFake {
+    let fakes = Arc::clone(Context::expect("laravel::broadcast::fake()").broadcast_fakes());
+    let recording = Arc::new(Recording::default());
+    fakes
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(Arc::clone(&recording));
+    BroadcastFake { fakes, recording }
+}
+
+/// An active broadcast recording and assertions on the dispatched event types.
+#[must_use = "keep the fake alive while exercising the application"]
+pub struct BroadcastFake {
+    fakes: Arc<Fakes>,
+    recording: Arc<Recording>,
+}
+
+impl BroadcastFake {
+    /// Broadcasts of this event type, in recording order.
+    pub fn broadcasted<E: Broadcast>(&self) -> Vec<Broadcasted> {
+        self.recording
+            .records()
+            .iter()
+            .filter(|(id, _)| *id == TypeId::of::<E>())
+            .map(|(_, record)| record.clone())
+            .collect()
+    }
+
+    /// Assert this event was broadcast at least once.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no broadcast of this type was recorded.
+    pub fn assert_broadcasted<E: Broadcast>(&self) -> &Self {
+        assert!(
+            !self.broadcasted::<E>().is_empty(),
+            "Event [{}] was not broadcast",
+            std::any::type_name::<E>()
+        );
+        self
+    }
+
+    /// Assert a broadcast of this type matches the predicate.
+    ///
+    /// # Panics
+    ///
+    /// Panics if no recorded broadcast matches.
+    pub fn assert_broadcasted_where<E: Broadcast>(&self, predicate: impl Fn(&Broadcasted) -> bool) -> &Self {
+        assert!(
+            self.broadcasted::<E>().iter().any(predicate),
+            "No matching broadcast of [{}]",
+            std::any::type_name::<E>()
+        );
+        self
+    }
+
+    /// Assert this event was broadcast exactly this many times.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the count differs.
+    pub fn assert_broadcasted_times<E: Broadcast>(&self, expected: usize) -> &Self {
+        assert_eq!(
+            self.broadcasted::<E>().len(),
+            expected,
+            "Unexpected broadcast count for [{}]",
+            std::any::type_name::<E>()
+        );
+        self
+    }
+
+    /// Assert no broadcast of this type was recorded.
+    ///
+    /// # Panics
+    ///
+    /// Panics if this event was broadcast.
+    pub fn assert_not_broadcasted<E: Broadcast>(&self) -> &Self {
+        self.assert_broadcasted_times::<E>(0)
+    }
+
+    /// Assert no events were broadcast.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any broadcast was recorded.
+    pub fn assert_nothing_broadcasted(&self) -> &Self {
+        assert!(
+            self.recording.records().is_empty(),
+            "Unexpected broadcasts were recorded"
+        );
+        self
+    }
+}
+
+impl Drop for BroadcastFake {
+    fn drop(&mut self) {
+        self.fakes
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+
+impl Fakes {
+    pub(super) fn active(&self) -> Option<Arc<Recording>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Recording(Mutex<Vec<(TypeId, Broadcasted)>>);
+
+impl Recording {
+    pub(super) fn record<E: 'static>(&self, record: Broadcasted) {
+        self.records().push((TypeId::of::<E>(), record));
+    }
+
+    fn records(&self) -> MutexGuard<'_, Vec<(TypeId, Broadcasted)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

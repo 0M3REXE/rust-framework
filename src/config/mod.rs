@@ -29,6 +29,7 @@ use std::any::TypeId;
 use indexmap::IndexMap;
 
 pub mod app;
+pub mod broadcast;
 pub mod cache;
 pub mod cors;
 #[cfg(feature = "database")]
@@ -158,6 +159,8 @@ pub fn config() -> std::sync::Arc<Config> {
 pub struct Config {
     /// The application: name, environment, URL and encryption key.
     pub app: App,
+    /// Named broadcast connections and delivery queue routing.
+    pub broadcast: broadcast::Broadcasting,
     /// Sessions.
     pub session: Session,
     /// Named cache stores.
@@ -199,6 +202,7 @@ impl Config {
     pub fn from_env(env: &Env) -> Self {
         Self {
             app: App::from_env(env),
+            broadcast: broadcast::Broadcasting::from_env(env),
             session: Session::from_env(env),
             cache: Cache::from_env(env),
             filesystems: filesystems::Filesystems::from_env(env),
