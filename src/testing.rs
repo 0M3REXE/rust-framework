@@ -23,12 +23,14 @@ mod console;
 #[cfg(feature = "database")]
 mod database;
 mod json;
+mod queue;
 mod request;
 mod response;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
+pub use self::queue::{RunsJobs, TestCallback, TestCallbackResult, TestJob, TestJobResult};
 pub use self::request::TestRequest;
 pub use self::response::TestResponse;
 

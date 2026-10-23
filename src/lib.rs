@@ -72,6 +72,7 @@ pub mod inertia;
 pub mod numeric;
 pub mod prelude;
 pub mod process;
+pub mod queue;
 #[cfg(feature = "redis")]
 pub mod redis;
 pub mod routing;

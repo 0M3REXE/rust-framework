@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
+All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
 
 Every setting is a typed field rather than a string key, so the compiler catches a misspelled setting. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
@@ -307,6 +307,16 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | `rounds` | `BCRYPT_ROUNDS`, between 4 and 31 | `12` |
 
 [Hashing](hashing.md#configuration) explains the rounds.
+
+`config.queue` reads these variables:
+
+| Field | Variable | Default |
+| --- | --- | --- |
+| `default` | `QUEUE_CONNECTION` | `database` |
+| `connections` | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, for the `database` connection. `REDIS_QUEUE_CONNECTION` and `REDIS_QUEUE`, for the `redis` connection. `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, `AWS_ENDPOINT_URL_SQS`, `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE`, and the AWS credentials, for the `sqs` connection. `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, `LARAVEL_CLOUD_LOG_SOCKET`, and the `CLOUD_QUEUE_OVERFLOW_*` variables, for the `cloud` connection | `database`, `redis`, `sqs`, `sync`, and `null`, and `cloud` on Laravel Cloud |
+| `failed` | `DB_QUEUE_FAILED_CONNECTION` and `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table on the default connection |
+
+[Queues](queues.md#configuration) describes the connections and failed jobs.
 
 [Database](database.md#configuration) covers `config.database`, [Redis](redis.md#configuration) covers `config.redis`, [Logging](logging.md#configuration) covers `config.logging`, [Tracing](tracing.md#exporting-traces) covers `config.opentelemetry`, and [CORS](routing.md#cors) covers `config.cors`.
 

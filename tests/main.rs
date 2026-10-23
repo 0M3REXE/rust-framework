@@ -59,6 +59,17 @@ mod once_attribute;
 #[path = "fixtures/postgres_proxy.rs"]
 mod postgres_proxy;
 mod processes;
+mod queue;
+#[cfg(feature = "database-sqlite")]
+mod queue_batches;
+mod queue_chains;
+mod queue_debounce;
+mod queue_drivers;
+mod queue_middleware;
+#[cfg(feature = "redis")]
+mod queue_redis;
+#[cfg(feature = "database")]
+mod queue_worker;
 #[cfg(feature = "redis")]
 mod redis;
 mod requests;

@@ -7,7 +7,11 @@ use super::{AnyConnection, AnyQuery, Driver};
 /// driver. The function replaces each name with its quoted identifier and numbers placeholders on
 /// PostgreSQL. Check identifiers with [`is_identifier_path`] first.
 pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &[(&str, &str)]) -> AnyQuery<'static> {
-    let driver = connection.driver();
+    connection.query(AssertSqlSafe(render(connection.driver(), template, identifiers)))
+}
+
+/// The SQL [`prepare`] runs, for a query that runs on a transaction instead.
+pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)]) -> String {
     let mut sql = template.to_owned();
     for (name, identifier) in identifiers {
         sql = sql.replace(&format!("{{{name}}}"), &quote(driver, identifier));
@@ -16,7 +20,7 @@ pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &
         sql = numbered_placeholders(&sql);
     }
 
-    connection.query(AssertSqlSafe(sql))
+    sql
 }
 
 /// Quote an identifier, optionally schema-qualified, for the driver. Check it with [`is_identifier_path`] first.

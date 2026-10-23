@@ -34,6 +34,7 @@ pub mod cors;
 #[cfg(feature = "database")]
 pub mod database;
 pub(crate) mod dotenv;
+mod driver_settings;
 mod env;
 pub mod filesystems;
 pub mod hashing;
@@ -42,6 +43,7 @@ pub mod inertia;
 pub mod logging;
 #[cfg(feature = "opentelemetry")]
 pub mod opentelemetry;
+pub mod queue;
 pub mod redis;
 pub(crate) mod section;
 pub mod server;
@@ -51,6 +53,7 @@ mod unknown_value;
 pub use self::app::App;
 pub use self::cache::Cache;
 pub use self::cors::Cors;
+pub use self::driver_settings::DriverSettings;
 use self::env::Problems;
 pub use self::env::{Env, InvalidEnv};
 pub use self::hashing::Hashing;
@@ -59,6 +62,7 @@ pub use self::inertia::Inertia;
 pub use self::logging::Logging;
 #[cfg(feature = "opentelemetry")]
 pub use self::opentelemetry::OpenTelemetry;
+pub use self::queue::Queue;
 pub use self::section::Section;
 use self::section::Sections;
 #[doc(hidden)]
@@ -175,6 +179,8 @@ pub struct Config {
     /// Exporting traces to OpenTelemetry.
     #[cfg(feature = "opentelemetry")]
     pub opentelemetry: OpenTelemetry,
+    /// Named queue connections.
+    pub queue: Queue,
     /// Named Redis connections.
     pub redis: redis::Redis,
     /// Serving the application: its address, and how it shuts down.
@@ -205,6 +211,7 @@ impl Config {
             logging: Logging::from_env(env),
             #[cfg(feature = "opentelemetry")]
             opentelemetry: OpenTelemetry::from_env(env),
+            queue: Queue::from_env(env),
             redis: redis::Redis::from_env(env),
             server: Server::from_env(env),
             sections: Sections::default(),

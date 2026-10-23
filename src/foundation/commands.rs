@@ -22,6 +22,7 @@ impl ServiceProvider for ConsoleServiceProvider {
         commands.add::<List>();
         commands.add::<Help>();
         crate::schedule::commands::register(commands);
+        crate::queue::commands::register(commands);
     }
 }
 

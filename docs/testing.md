@@ -38,7 +38,7 @@ async fn the_application_returns_a_successful_response(app: Application) {
 
 The `get` method makes a `GET` request into the application, and `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application, including its middleware, routing, and error handling, without opening a socket or running a server. For frontend behavior, use browser tests as well.
 
-The request methods come from the `MakesHttpRequests` trait, which the [prelude](README.md#the-prelude) brings in, along with `MakesConsoleRequests` for testing commands. Without the prelude, import them from `laravel::testing`.
+The request methods come from the `MakesHttpRequests` trait, which the [prelude](README.md#the-prelude) brings in, along with `MakesConsoleRequests` for testing commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). Without the prelude, import them from `laravel::testing`.
 
 <a name="testing-console-commands"></a>
 ## Testing console commands
@@ -645,6 +645,7 @@ The variables replace any with the same name, whichever method runs first. To re
 | `SESSION_DRIVER` | `memory` |
 | `CACHE_STORE` | `memory` |
 | `BCRYPT_ROUNDS` | `4` |
+| `QUEUE_CONNECTION` | `sync` |
 
 To test that your application *refuses* to start, such as with an invalid route or environment variable, use `try_create`. It returns the reason as a `StartupError`:
 

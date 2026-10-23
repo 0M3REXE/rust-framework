@@ -423,6 +423,55 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         })
         .create();
 
+    let mut expected = vec![
+        "alpha",
+        "help",
+        "list",
+        "serve",
+        "zebra",
+        "cache",
+        "cache:clear",
+        "cache:prune",
+        "key",
+        "key:generate",
+        "mail",
+        "mail:send",
+        "queue",
+        "queue:clear",
+        "queue:continue",
+        "queue:failed",
+        "queue:flush",
+        "queue:forget",
+        "queue:pause",
+        "queue:prune-batches",
+        "queue:restart",
+        "queue:retry",
+        "queue:retry-batch",
+        "queue:work",
+        "reports",
+        "reports:build",
+        "reports:cache:refresh",
+        "route",
+        "route:list",
+        "schedule",
+        "schedule:clear-cache",
+        "schedule:list",
+        "schedule:run",
+        "schedule:work",
+    ];
+    expected.retain(|name| {
+        cfg!(feature = "database")
+            || ![
+                "queue:failed",
+                "queue:flush",
+                "queue:forget",
+                "queue:prune-batches",
+                "queue:retry",
+                "queue:retry-batch",
+            ]
+            .contains(name)
+    });
+
     for invocation in ["list", "help", "--help", "-h"] {
         let result = app.command(invocation).await;
         result.assert_successful();
@@ -431,34 +480,7 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
             .lines()
             .filter_map(|line| line.split_whitespace().next())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "alpha",
-                "help",
-                "list",
-                "serve",
-                "zebra",
-                "cache",
-                "cache:clear",
-                "cache:prune",
-                "key",
-                "key:generate",
-                "mail",
-                "mail:send",
-                "reports",
-                "reports:build",
-                "reports:cache:refresh",
-                "route",
-                "route:list",
-                "schedule",
-                "schedule:clear-cache",
-                "schedule:list",
-                "schedule:run",
-                "schedule:work",
-            ],
-            "{invocation}"
-        );
+        assert_eq!(names, expected, "{invocation}");
         assert!(listing.contains("Refresh cached reports [aliases: refresh-reports]"));
         assert!(!listing.contains("reports:private"));
         assert!(!result.output().contains('\x1b'));

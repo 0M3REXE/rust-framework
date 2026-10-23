@@ -35,6 +35,7 @@
     - [Vite and Inertia](#differs-vite-inertia)
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
+    - [Queues](#differs-queues)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
 - [What isn't here yet](#what-isnt-here-yet)
@@ -286,6 +287,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `<env>` entries in `phpunit.xml` | `with_env` or `with_envs` after `for_testing` in `src/testing.rs` |
 | `app/Console/Commands`, `routes/console.php` | `src/console/` |
 | `app/Events`, `app/Listeners` | `src/events/`, `src/listeners/` |
+| `app/Jobs` | Any module, such as `src/jobs/`, with `#[job]` on each job's `impl` |
 | `routes/web.php`, `routes/api.php` | `src/routes/web.rs`, `src/routes/api.rs` |
 | `app/Http/Controllers` | `src/http/handlers/` |
 | `app/Http/Middleware` | `src/http/middleware/` |
@@ -636,7 +638,7 @@ Moving a file between buckets copies it first, then deletes the original. If del
 | The `max_retries` and `backoff_*` settings control reconnecting | Reconnecting tries three times, waiting up to a second between attempts, and isn't configurable |
 | Predis can shard keys across servers on the client | Only Redis Cluster spreads keys across servers |
 | `CommandExecuted` events | A `debug` [log line](logging.md#framework-log-lines) for each command and pipeline, with the connection, command name, and duration but not the arguments |
-| `Redis::funnel`, `Redis::throttle`, and the Redis queue driver | Not yet implemented |
+| `Redis::funnel` and `Redis::throttle` | Not yet implemented |
 
 <a name="differs-http-client"></a>
 ### HTTP client
@@ -706,7 +708,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `php.ini` limits time and body size, with `post_max_size` and `upload_max_filesize` | Every route has a 30 second timeout (`503`). A body over its `LimitBody`, 2 MB, or a multipart form over its `LimitUploads`, 16 MB, is a `413`. Each is configurable per route |
 | HTTP exceptions, even `abort(500)`, and expected types such as validation and authorization failures are never reported, but other exceptions are | Server error statuses are reported and other statuses, such as client errors, aren't, whatever the error's type |
 | `Context` values are a log record's `extra` | They're a JSON line's `context`, and follow the message's fields in text |
-| `Context` has stacks, counters, `remember`, and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, and `all`, and hidden twins of `add`, `get`, and `forget`, for the request or scope. There are no queues yet |
+| `Context` has stacks, counters, `remember`, and `scope`, and travels with queued jobs | It has `add`, `get`, `has`, `forget`, and `all`, and hidden twins of `add`, `get`, and `forget`, for the request or scope. Its values, hidden ones included, travel with queued jobs |
 | An error page's message is the status's ("Not Found"), and `abort(404)` JSON has an empty message | A client error's page shows its message, and its JSON message is "Not Found". A server error's message is hidden, in JSON too |
 | A `419` page reads "Page Expired" | It reads "CSRF token mismatch.", as the JSON does in both |
 | `response()->file()` of a missing file is a `500` | It's a `404` |
@@ -833,7 +835,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Schedules use the app timezone, with per-task overrides, and listings can convert expressions into a display timezone | Schedules and listings always use UTC, without timezone overrides or conversion |
 | `between` compares the moment the schedule was defined, so a run starting just after its end time is excluded | `between` and `unless_between` compare the invocation's minute, including both boundary minutes |
 | `schedule:list --json` describes PHP commands and callback locations | The same 13.x JSON fields and UTC date formatting. Commands have an `app` prefix, functions their Rust path, and closures their location, as in `Closure at: src/console/mod.rs:12`. Human-readable next-due labels are in English |
-| `runInBackground` starts commands independently | There's no background option for tasks. Dispatch durable jobs from callbacks once queues are available |
+| `runInBackground` starts commands independently | There's no background option for tasks. [Dispatch a queued job](queues.md#dispatching-jobs) from a callback instead |
 | `thenPing`, ping hooks, and `emailOutputTo` send external notifications | There's no ping or email-output API. Use typed hooks and your own services |
 | `onOneServer` elects one invocation for a minute and reuses the result for sub-minute repeats | `on_one_runner()` uses [cache locks](cache.md#atomic-locks) with the same election lifetime, in the store `Schedule::use_cache` selects. Callbacks need explicit names, and the JSON keeps the `on_one_server` field |
 | Callback election identities use their names, and process identities use the cron expression and command | Identities include the name, cron expression, repeat interval, action kind, and exact process arguments, and keys include the full UTC minute, so they aren't shared with Laravel Classic. Names can tell identical process definitions apart |
@@ -844,6 +846,67 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Maintenance-mode controls | Not yet |
 | Callback failures may stop the rest of `schedule:run`, and command failures don't set its exit status | Failing tasks, filters, hooks, and events are reported, later tasks still run, and the invocation exits with status `1` |
 | Command completion hooks receive the captured output | Hooks receive `Event<TaskResult>`, with the status, duration, and an optional output file path. Output isn't loaded into memory |
+
+<a name="differs-queues"></a>
+### Queues
+
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, `sync`, and `null` drivers. They differ in these ways:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A job is a class implementing `ShouldQueue`, with `Queueable` and a `handle` method | A job is a struct deriving `Serialize` and `Deserialize`, with `#[job]` on the `impl` holding its async `handle`. Services are `Inject<T>` arguments |
+| `$tries`, `$maxExceptions`, `$backoff`, `$timeout`, `retryUntil()`, and `#[Queue]` are properties, methods, or attributes | They're `#[job(tries = 3, max_errors = 2, backoff = [..], timeout = 2.minutes(), retry_for = 1.hours(), queue = "..")]` options, read from the job's type when it runs rather than stored with it. `$maxExceptions` is `max_errors`, since Rust has errors, not exceptions |
+| The `jobs` and `failed_jobs` tables come from migrations | There's no migration yet, so create the tables from the [jobs](queues.md#the-jobs-table) and [failed jobs](queues.md#the-failed-jobs-table) schemas. `failed_jobs` has `job_id` and `error` where Laravel Classic has `uuid` and `exception`, with `failed_at` as a Unix timestamp |
+| Jobs are stored with PHP's serialization, under their class name | Jobs are stored as JSON, under their type's path or the `#[job(name = "..")]` you give them. Payloads aren't compatible with Laravel Classic's workers |
+| `ProcessPodcast::dispatch($podcast)` dispatches when the pending dispatch is destroyed | `ProcessPodcast { .. }.dispatch().await?` dispatches when it's awaited, and returns the job's ID |
+| `afterCommit`, `beforeCommit`, and the connection's `after_commit` choose whether jobs wait for transactions | Every dispatch inside a transaction waits for it to commit, and is discarded on rollback. `dispatch_sync` doesn't wait |
+| `delay` takes seconds or a `DateTime` | `delay` takes a span, a duration, a `Timestamp`, or a `Zoned` |
+| `$this->release()`, `$this->delete()`, and `$this->fail()` act on the job straight away | `attempt.release(..)`, `attempt.delete()`, and `attempt.fail(..)` on an `&Attempt` argument take effect when `handle` returns |
+| `$maxExceptions` counts exceptions in the cache, and `#[CountCrashesAsExceptions]` counts a run that crashed its worker | `max_errors` counts errors in the default cache store, and always counts a run that stopped its worker |
+| Closures can be dispatched as jobs | A closure can't be serialized, so make it a job, or use [`task::background`](tasks.md#managed-background-work) for in-process work |
+| `Bus::chain([..])`, `withChain`, `->chain([..])`, `Bus::dispatchChain`, `dispatchIf`, and `dispatchUnless` start a chain | `queue::chain((first, second)).await?` takes a tuple of jobs of any types, or a `Vec` or array of one type, in place of an array. `then(..)` adds more jobs in the same forms, so a conditional chain adds jobs inside an `if`. A chain with no jobs fails to dispatch |
+| A chained job's own `onConnection`, `onQueue`, and `delay` override the chain's `onConnection` and `onQueue` | A job in a chain has no dispatch settings of its own. The chain's `on_connection` and `on_queue` apply to every job in the chain. As on a single dispatch, `on_queue` overrides each job's `queue` option. `delay` applies only to the first job |
+| `catch` takes closures, which are serialized with the chain and receive the `Throwable` | `catch` takes a `#[callback]` struct whose `catch` method receives the `&laravel::Error`. Rust can't serialize closures, so the struct's fields carry its data. The worker calls it straight away, as Laravel Classic calls the closure. See [Callbacks](queues.md#callbacks) |
+| Closures can be chained | A closure can't be serialized, so make each step a job |
+| `$this->prependToChain(..)` and `$this->appendToChain(..)` | `attempt.prepend_to_chain(..)` and `attempt.append_to_chain(..)`, which take a job, a tuple, or a `Vec`. The added jobs join the chain only when the attempt succeeds or deletes the job |
+| On the `sync` connection, a job that fails deep in a chain also fails every job before it, which runs their `failed` methods and the chain's `catch` callbacks again | Only the job that failed fails. Its `failed` hook and the chain's `catch` callbacks run once, and its error is returned from the dispatch |
+| If dispatching the next job throws, the finished job fails like any other job | The finished job fails the same way. It also stays on its queue until the worker dispatches the next job, so a retry keeps the rest of the chain |
+| `Bus::assertChained([..])`, `assertDispatchedWithoutChain`, `Queue::assertPushedWithChain`, and a job's `assertHasChain` | `queue.assert_chained::<(A, B, C)>()`, `assert_pushed_without_chain::<T>()`, and `job.chain()` on a `Pushed` job. For a job that adds to its chain, `app.job(job).await.chain()` lists the added jobs |
+| `QUEUE_CONNECTION=null` selects the `null` connection | `null` counts as unset for every environment variable, so set `config.queue.default` instead |
+| `Queue::fake()` and `Bus::fake()`, with `assertPushedOn` and job class names | `queue::fake()`, with typed assertions such as `assert_pushed_where::<T>(\|job\| job.queue() == "podcasts")` |
+| `withFakeQueueInteractions()` and `assertReleased` | `app.job(job).await.assert_released()`, from the `RunsJobs` testing trait |
+| `queue:work` checks a job against the connection's `retry_after`, so `--timeout` must be shorter, or a long job runs twice | The worker renews a running job's reservation every 15 seconds, so there's no `retry_after`. Another worker takes a job a minute after its worker dies, and the interrupted run counts as an attempt |
+| `queue:work --tries`, `--backoff`, and `--timeout` set defaults for every job | Each job sets its own. A job without them gets one try, no backoff, and a 60-second timeout |
+| `queue:work --memory`, `--rest`, `--name`, and `--force` | Not available. `--concurrency=N` runs several jobs in one worker |
+| `queue:listen` runs each job in a fresh process, so code changes apply | There's no `queue:listen`. A worker runs the code it was compiled with. In development, `npm run dev` restarts the worker when your code changes |
+| `queue:restart`, `queue:pause`, and `queue:resume` keep their signals in the cache. A worker that can't read the cache exits with an error. `Worker::$restartable`, `Worker::$pausable`, and `Queue::withoutInterruptionPolling()` turn the checks off | The commands work the same way, through the default cache store, and fail when that store is `null`. A worker that can't read the cache logs a warning, keeps working, and uses the pauses it last read. The checks can't be turned off. `queue:resume` is `queue:continue`, with no `queue:resume` alias |
+| `Queue::pause`, `pauseFor`, `pauseAll`, `resume`, `isPaused`, and the `QueuePaused` and `WorkerQueuePaused` families of events | Pause and resume queues with the `queue:pause` and `queue:continue` commands. A worker prints a line when a queue it works is paused or resumed |
+| `Queue::extend` registers a connector that returns a `Queue` and its `Job` classes | `app.queue().extend(..)` registers a factory for a `Driver`, whose reserved jobs implement `ReservedJob`. The worker applies the retry rules, and a driver only pushes, reserves, renews, deletes, and releases. See [Writing a driver](queues.md#writing-a-driver) |
+| `Queue::size`, `pendingSize`, `delayedSize`, `reservedSize`, and `creationTimeOfOldestPendingJob` are separate calls that every driver defines | `queue::manager().sizes(connection, queue)` returns every count in one `QueueSizes`, or `None` when a custom driver can't count. Due delayed jobs and lapsed reservations count as pending. On SQS, the counts say they're approximate, and there's no oldest time. See [Counting jobs](queues.md#counting-jobs) |
+| `Queue::bulk($jobs, $data, $queue)` pushes an array of jobs, and SQS and Laravel Cloud push them one at a time | `queue::bulk(jobs).on_queue(..).await?` returns the jobs' IDs and takes no `$data`. It and batches push in bulk on every driver: one statement per 500 jobs on `database`, one script per 1,000 on `redis`, and one `SendMessageBatch` per 10 on `sqs` and Laravel Cloud. Without `on_queue`, each job goes to its own queue. Bulk jobs have no delay, and a debounced job is pushed on its own. See [Dispatching jobs in bulk](queues.md#dispatching-jobs-in-bulk) |
+| The `redis` driver keeps each job's payload, with its attempts inside, in a list. It moves lapsed and released jobs to the back of the queue, and its `block_for` and `migration_batch_size` are array settings | The `redis` driver gives each pushed job a UUID v7 and keeps a list of those IDs, with each job's payload and attempts in hashes, under keys such as `queues:{emails}`. Released jobs go to the back of the queue, but the next worker takes a lapsed job over before any available job. `block_for` is a `RedisQueue` setting, and there's no `REDIS_QUEUE_RETRY_AFTER` or `migration_batch_size`. Queues on Redis aren't compatible with Laravel Classic's workers |
+| On FIFO queues, a job's `delay` is ignored | Dispatching a delayed job to a FIFO queue fails, since the job would hold up its group. Dispatch delays longer than SQS's 15 minutes work on standard queues. `on_group` and `deduplication_id` replace `onGroup` and `withDeduplicator`, and overflow to the cache is `SqsOverflow`, without `delete_after_processing` or `flush_on_clear`. SQS queue settings are `SqsQueue` fields, not an array with `key` and `secret` |
+| `queue:retry` takes IDs, `all`, `--queue`, and `--range`, and `queue:prune-failed` deletes old failed jobs | `queue:retry` takes IDs or `all`. `queue:flush --hours=N` deletes old failed jobs, and there's no `queue:prune-failed` or `queue:flush --queue` |
+| `Queue::before`, `Queue::after`, `Queue::failing`, and the `JobProcessing` family of events | Listen for `JobProcessed`, which has the attempt's outcome and duration, and `JobFailed` |
+| A job's `middleware()` method returns job middleware objects, and `through()` adds more to a dispatch | A `middleware(&self)` method on the `#[job]` impl returns a middleware or a tuple of them, and Laravel Omega calls it before each attempt. Middleware aren't stored with the job, so a dispatch can't add any. To choose middleware for one dispatch, store the choice in a field that `middleware` reads. See [Job middleware](queues.md#job-middleware) |
+| A job middleware's `handle` receives the job and `$next`, and calls `$job->release()` | A job middleware is a `#[middleware]` function or a `Middleware` type. It receives an `&Attempt` and `next`, and calls `next.run().await` and `attempt.release(..)`. Values it needs from the job are parameters that the job's `middleware` method passes. A panic in `handle` reaches it as an error |
+| `#[DebounceFor(30, maxWait: 120)]` with a `debounceId()` method, and `debounceVia()` to choose the cache store | `#[job(debounce_for = 30.seconds(), max_wait = 2.minutes())]` with a `debounce_id(&self)` method. Debounced jobs use the default cache store, and there's no `debounceVia` |
+| A debounced job claims its debounce ID when it's dispatched, and a transaction that rolls back gives the claim back | A dispatch inside a transaction claims its debounce ID when the transaction commits. A dispatch whose connection refuses the job gives its claim back, so the job it replaced still runs |
+| A dispatch made after `maxWait` runs without waiting, but a later dispatch can still replace it | A dispatch made after `max_wait` runs without waiting, and no later dispatch replaces it |
+| A replaced job dispatches `JobDebounced` | The worker prints `DEBOUNCED`, and dispatches `JobProcessed` with the outcome `JobOutcome::Debounced` |
+| `Bus::batch([..])` with the `Batchable` trait | `queue::batch([..]).await?`, which returns the `BatchId`. Jobs need no trait. An array inside a batch is a chain, so use `queue::chain(..)` in the batch's tuple instead |
+| `then`, `catch`, `finally`, and `progress` take closures, which are serialized with the batch and receive the `Batch` and the `Throwable` | `then`, `catch`, and `finally` take `#[callback]` structs, whose methods receive the `&Batch` and, for `catch`, the `&laravel::Error`. The worker calls them straight away, as Laravel Classic calls the closures, and reports their errors. There's no `progress` or `before` callback. Read the progress with `queue::find_batch`, or listen for `JobProcessed` |
+| `allowFailures(closure)` runs the closure for each failure | `allow_failures()` takes no closure. Use each job's `failed` hook for its own failure |
+| A job checks `$this->batch()->cancelled()` or uses `SkipIfBatchCancelled` | The worker skips the jobs of a cancelled batch for you, and reports them as `DELETED`. `attempt.cancel_batch()` cancels it |
+| `$this->batch()->add(..)` adds jobs, and a cancelled batch whose jobs skip themselves still runs `then` | `attempt.add_to_batch(..)` adds jobs once the attempt succeeds. A cancelled batch never calls its `then` callbacks |
+| A job that runs twice is counted twice, and a chain that stops in a batch keeps the batch from finishing | Each job of a batch has a row, so a job that runs twice is counted once, and the rest of a stopped chain counts as skipped |
+| An empty batch never finishes | It calls its `then` and `finally` callbacks as soon as it's dispatched |
+| A failure while adding the jobs deletes the batch | It cancels the batch, and the jobs not yet dispatched count as skipped |
+| `job_batches` keeps `failed_job_ids`, and batches can be stored in DynamoDB | A `job_batch_jobs` table keeps each job's status, and batches are stored only in a database. There's no `make:queue-batches-table`, so create the [batches tables](queues.md#the-batches-tables) yourself. `queue:prune-batches` deletes each batch's job rows with it |
+| `queue:retry-batch` pushes back the failed jobs of any batch, and is isolatable | `queue:retry-batch` refuses a cancelled batch, whose retried jobs the worker would skip, and reports a batch without failed jobs as information, not a failure. There's no `--isolated` |
+| `BatchDispatched`, `BatchStarted`, `BatchFinished`, and `BatchCanceled` events, and `dispatchIf` | Not available. Use `then` and `finally` callbacks, and put the dispatch in an `if` |
+| `Bus::assertBatched`, `assertBatchCount`, `assertNothingBatched`, `Bus::chainedBatch`, and `withFakeBatch` | `queue.assert_batched(\|batch\| ..)`, `assert_batch_count`, `assert_nothing_batched`, `job.chain().batch(index)`, and `app.job(job).in_batch()` |
+| Unique jobs, built-in job middleware such as `WithoutOverlapping` and `RateLimited`, `Bus::pipeThrough`, `queue:monitor`, and the Beanstalkd driver | Not yet |
 
 <a name="differs-services"></a>
 ### Services, `once`, and testing
@@ -886,4 +949,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, queues, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.

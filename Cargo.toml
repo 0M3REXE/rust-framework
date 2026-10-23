@@ -48,8 +48,10 @@ database-sqlite = ["database", "sqlx/sqlite"]
 database-postgres = ["database", "sqlx/postgres"]
 ## MySQL and MariaDB database connections.
 database-mysql = ["database", "sqlx/mysql"]
-## Named, lazy Redis connections: `laravel::redis`.
+## Named, lazy Redis connections: `laravel::redis`, and the `redis` cache store, session driver and queue driver.
 redis = ["dep:redis", "dep:rustls"]
+## Queue connections on Amazon SQS and Laravel Cloud's managed queues: the `sqs` and `cloud` queue drivers.
+sqs = ["dep:aws-config", "dep:aws-sdk-sqs"]
 ## Export traces to OpenTelemetry over OTLP, configured by the standard `OTEL_*` variables.
 opentelemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
 
@@ -58,8 +60,9 @@ aes = "0.9"
 aes-gcm = "0.11"
 anyhow = "1"
 async-stream = { version = "0.3" }
+aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "default-https-client", "credentials-process", "sso"] }
 aws-sdk-s3 = { version = "1", optional = true }
-aws-config = { version = "1", optional = true }
+aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio", "default-https-client"] }
 cap-std = "4"
 axum = { version = "0.8", features = ["original-uri", "matched-path"] }
 backtrace = "0.3"

@@ -13,7 +13,7 @@ Most examples in these docs assume Laravel Omega's prelude, which imports the ty
 use laravel::prelude::*;
 ```
 
-The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode`, `Middleware`, `Session`, the service provider and container types, the `OrAbort` and [`Str`](strings.md) traits, and the `MakesHttpRequests` and `MakesConsoleRequests` traits for [tests](testing.md), among others. It leaves out `Result` and `Error` because they would shadow the standard library's types, so write those as `laravel::Result` and `laravel::Error`.
+The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode`, `Middleware`, `Session`, the service provider and container types, the `OrAbort` and [`Str`](strings.md) traits, and the `MakesHttpRequests`, `MakesConsoleRequests`, and `RunsJobs` traits for [tests](testing.md), among others. It leaves out `Result` and `Error` because they would shadow the standard library's types, so write those as `laravel::Result` and `laravel::Error`.
 
 Examples also assume your own application's types, such as `User` and `Users`, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
 
@@ -63,6 +63,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
 - [Processes](processes.md)
+- [Queues](queues.md)
 - [Console](console.md)
 - [Task scheduling](scheduling.md)
 - [Dates and time](time.md)
@@ -81,4 +82,4 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 <a name="whats-next"></a>
 ## What's next
 
-Laravel Omega is young, and some features aren't built yet: route model binding, route parameter constraints, rate limiting, a database query builder and ORM, queues, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.
+Laravel Omega is young, and some features aren't built yet: route model binding, route parameter constraints, rate limiting, a database query builder and ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.

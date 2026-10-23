@@ -122,7 +122,19 @@ pub fn all() -> Map<String, Value> {
     Context::expect("laravel::context::all()").values().logged.clone()
 }
 
+impl Values {
+    /// The values log lines don't carry.
+    pub(crate) const fn hidden(&self) -> &Map<String, Value> {
+        &self.hidden
+    }
+}
+
 impl Context {
+    /// Replace the context's values, such as with those a queued job carried from its dispatch.
+    pub(crate) fn restore_values(&self, logged: Map<String, Value>, hidden: Map<String, Value>) {
+        self.change_values(|values| *values = Values { logged, hidden });
+    }
+
     pub(crate) fn values(&self) -> Arc<Values> {
         Arc::clone(&self.state.values.lock().unwrap_or_else(PoisonError::into_inner))
     }
