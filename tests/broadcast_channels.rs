@@ -209,6 +209,31 @@ async fn the_last_body_extractor_receives_the_original_json() {
 }
 
 #[tokio::test]
+async fn log_and_null_connections_do_not_issue_subscription_grants() {
+    for driver in ["log", "null"] {
+        let app = Application::configure()
+            .replace_env(Env::from_iter([("BROADCAST_CONNECTION", driver)]))
+            .with_routing(|routing, _| {
+                routing.routes(|routes| {
+                    let mut channels = Channels::default();
+                    channels.private("orders.{order}", || async { Ok(true) });
+                    channels.presence("rooms.{room}", || async {
+                        Ok(Some(Member::new("trusted", json!({"name": "Taylor"}))?))
+                    });
+                    routes.post("/broadcasting/auth", channels);
+                });
+            })
+            .create();
+        for channel in ["private-orders.42", "presence-rooms.9"] {
+            app.post("/broadcasting/auth")
+                .json(json!({"socket_id": "13.27", "channel_name": channel}))
+                .await
+                .assert_forbidden();
+        }
+    }
+}
+
+#[tokio::test]
 async fn matching_is_whole_channel_kind_specific_and_strips_only_one_prefix() {
     let mut channels = Channels::default();
     channels.private("orders.{id}", |Params(id): Params<String>| async move {

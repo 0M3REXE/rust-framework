@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::Env;
 
-/// Broadcasting connections, disabled until a default connection is selected.
+/// Broadcasting connections, using the null connection by default.
 #[derive(Clone, Debug)]
 pub struct Broadcasting {
     /// The connection used for broadcasts. `None` disables broadcasting.
@@ -22,8 +22,12 @@ pub struct Broadcasting {
 impl Default for Broadcasting {
     fn default() -> Self {
         Self {
-            default: None,
-            connections: BTreeMap::from([("reverb".into(), Reverb::default().into())]),
+            default: Some("null".into()),
+            connections: BTreeMap::from([
+                ("reverb".into(), Reverb::default().into()),
+                ("log".into(), ConnectionConfig::Log),
+                ("null".into(), ConnectionConfig::Null),
+            ]),
             queue_connection: None,
             queue: None,
         }
@@ -33,13 +37,17 @@ impl Default for Broadcasting {
 impl Broadcasting {
     /// Read `BROADCAST_CONNECTION`, `BROADCAST_QUEUE_CONNECTION`, `BROADCAST_QUEUE`,
     /// and the default Reverb connection's environment variables.
+    /// A missing, empty, or null connection value selects the null connection.
     pub fn from_env(env: &Env) -> Self {
-        Self {
-            default: env.get("BROADCAST_CONNECTION"),
-            connections: BTreeMap::from([("reverb".into(), Reverb::from_env(env).into())]),
+        let mut config = Self {
+            default: Some(env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "null".into())),
             queue_connection: env.get("BROADCAST_QUEUE_CONNECTION"),
             queue: env.get("BROADCAST_QUEUE"),
-        }
+            ..Self::default()
+        };
+        config.add_connection("reverb", Reverb::from_env(env));
+
+        config
     }
 
     /// Add a named connection, replacing an existing connection with that name.
@@ -64,6 +72,10 @@ impl Broadcasting {
 pub enum ConnectionConfig {
     /// Publish events to a Reverb server.
     Reverb(Reverb),
+    /// Log the event name, channels, payload, and excluded socket at info level.
+    Log,
+    /// Discard delivery without logging or publishing.
+    Null,
 }
 
 impl From<Reverb> for ConnectionConfig {
@@ -205,7 +217,9 @@ mod tests {
             ("REVERB_SCHEME", "https"),
         ]);
         let broadcasting = Broadcasting::from_env(&env);
-        let ConnectionConfig::Reverb(settings) = &broadcasting.connections["reverb"];
+        let ConnectionConfig::Reverb(settings) = &broadcasting.connections["reverb"] else {
+            panic!("expected Reverb settings");
+        };
 
         assert_eq!(broadcasting.default.as_deref(), Some("reverb"));
         assert_eq!(broadcasting.queue_connection.as_deref(), Some("redis"));

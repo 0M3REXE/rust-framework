@@ -234,11 +234,15 @@ impl Channels {
             .as_ref()
             .or(config.broadcast.default.as_ref())
             .ok_or_else(|| Error::msg(500, "Broadcast authorization requires a broadcast connection"))?;
-        let Some(ConnectionConfig::Reverb(settings)) = config.broadcast.connections.get(connection) else {
-            return Err(Error::msg(
-                500,
-                format!("Broadcast connection [{connection}] is not configured"),
-            ));
+        let settings = match config.broadcast.connections.get(connection) {
+            Some(ConnectionConfig::Reverb(settings)) => settings,
+            Some(ConnectionConfig::Log | ConnectionConfig::Null) => return Err(crate::abort(403)),
+            None => {
+                return Err(Error::msg(
+                    500,
+                    format!("Broadcast connection [{connection}] is not configured"),
+                ));
+            }
         };
         crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         let socket = socket.to_owned();

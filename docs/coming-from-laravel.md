@@ -961,7 +961,8 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | The default event name is the class's qualified name | The default is the struct name without its Rust module path. Echo uses a leading dot to listen to an exact name |
 | Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
 | `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
-| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels |
+| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels, plus log and null connections |
+| Log and null broadcasters return no authorization response | Log and null connections return 403 without issuing subscription grants |
 | Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access. Registration alone does not authenticate the request |
 | Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
 | One channel registry. Null callback results may fall through | Private and presence channels have separate registrations. The first matching handler decides access. `false` and `None` deny without trying later registrations |

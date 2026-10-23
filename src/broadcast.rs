@@ -297,6 +297,17 @@ async fn publish(connection: &str, message: &Message) -> Result<()> {
             crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
             reverb::publish(settings, message).await
         }
+        Some(ConnectionConfig::Log) => {
+            tracing::info!(
+                event = %message.name,
+                channels = %message.channels.join(", "),
+                payload = %message.data,
+                socket_id = message.socket.as_deref(),
+                "Broadcasting event"
+            );
+            Ok(())
+        }
+        Some(ConnectionConfig::Null) => Ok(()),
         None => Err(Error::msg(
             500,
             format!("Broadcast connection [{connection}] is not configured"),
@@ -308,6 +319,7 @@ pub(crate) fn validate(config: &crate::config::Config) -> std::result::Result<()
     if let Some(connection) = &config.broadcast.default {
         match config.broadcast.connections.get(connection) {
             Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
+            Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
             None => return Err(format!("Broadcast connection [{connection}] is not configured")),
         }
     }
@@ -423,6 +435,7 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
         Some(ConnectionConfig::Reverb(settings)) => {
             crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         }
+        Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
         None => {
             return Err(Error::msg(
                 500,

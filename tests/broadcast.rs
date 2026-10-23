@@ -119,6 +119,69 @@ fn publishing() -> laravel::foundation::ApplicationBuilder {
 }
 
 #[tokio::test]
+async fn log_and_null_deliver_without_reverb_and_preserve_local_listeners() {
+    for driver in ["log", "null"] {
+        let (lines, _guard) = crate::logging::Lines::capture();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let listener_calls = Arc::clone(&calls);
+        let app = Application::configure()
+            .replace_env(Env::from_iter([("BROADCAST_CONNECTION", driver)]))
+            .with_config(|config, _| {
+                config.broadcast.queue_connection = Some("sync".into());
+            })
+            .with_events(move |events, _| {
+                events.listen(move |_: Event<Shipped>| {
+                    let calls = Arc::clone(&listener_calls);
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            })
+            .create();
+        app.scope(async {
+            assert_eq!(laravel::config().broadcast.default.as_deref(), Some(driver));
+            let http = client::fake();
+            broadcast::event(shipped())
+                .except_socket("17.93")
+                .unwrap()
+                .await
+                .unwrap();
+            broadcast::event(Updated { id: 81 }).via(driver).await.unwrap();
+            http.assert_nothing_sent();
+        })
+        .await;
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let records: Vec<_> = lines
+            .json()
+            .into_iter()
+            .filter(|line| line["target"] == "laravel::broadcast")
+            .collect();
+        if driver == "null" {
+            assert!(records.is_empty());
+            continue;
+        }
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["level"], "INFO");
+        let fields = &records[0]["fields"];
+        assert_eq!(fields["event"], "order.shipped");
+        assert_eq!(
+            fields["channels"],
+            "private-orders.42, shipping.west, private-orders.42.updates, presence-rooms.9"
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(fields["payload"].as_str().unwrap()).unwrap(),
+            json!({"order_id": 42, "status": "shipped"})
+        );
+        assert_eq!(fields["socket_id"], "17.93");
+        assert_eq!(records[1]["fields"]["event"], "Updated");
+        assert_eq!(
+            serde_json::from_str::<Value>(records[1]["fields"]["payload"].as_str().unwrap()).unwrap(),
+            json!({"id": 81})
+        );
+    }
+}
+
+#[tokio::test]
 async fn shorthand_only_exposes_unrestricted_public_fields_and_interpolates_all_channels() {
     let app = configure().create();
     app.scope(async {
@@ -140,7 +203,7 @@ async fn shorthand_only_exposes_unrestricted_public_fields_and_interpolates_all_
             ]
         );
         assert!(records[0].queued);
-        assert_eq!(records[0].connection, None);
+        assert_eq!(records[0].connection.as_deref(), Some("null"));
         assert_eq!(records[0].socket, None);
         let records = broadcasts.broadcasted::<Updated>();
         assert_eq!(records.len(), 1);
