@@ -16,7 +16,7 @@ use super::{DriverSettings, Env};
 /// | Field | Variable | Default |
 /// | --- | --- | --- |
 /// | `default` | `QUEUE_CONNECTION` | `database` |
-/// | `connections` | | `database`, `redis`, `sqs`, `sync` and `null`, and `cloud` on Laravel Cloud |
+/// | `connections` | | `database`, `redis`, `sqs`, `sync` and `discard`, and `cloud` on Laravel Cloud |
 /// | `failed` | `DB_QUEUE_FAILED_CONNECTION`, `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table |
 ///
 /// The `database` connection reads `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, the
@@ -63,7 +63,7 @@ impl Default for Queue {
             .add_connection("redis", RedisQueue::new())
             .add_connection("sqs", SqsQueue::new())
             .add_connection("sync", ConnectionConfig::Sync)
-            .add_connection("null", ConnectionConfig::Null);
+            .add_connection("discard", ConnectionConfig::Discard);
 
         queue
     }
@@ -123,7 +123,7 @@ pub enum ConnectionConfig {
     /// Nowhere: each job runs as it's dispatched, in the dispatching process.
     Sync,
     /// Nowhere: each job is discarded. Useful for turning queued work off.
-    Null,
+    Discard,
     /// With a driver an application or package registered by name. See [`ConnectionConfig::custom`].
     Custom(CustomConnection),
 }
@@ -148,7 +148,7 @@ impl ConnectionConfig {
         }
     }
 
-    /// The connection's driver: `database`, `redis`, `sqs`, `cloud`, `sync`, `null`, or a registered driver's name.
+    /// The connection's driver: `database`, `redis`, `sqs`, `cloud`, `sync`, `discard`, or a registered driver's name.
     #[must_use]
     pub fn driver(&self) -> &str {
         match self {
@@ -157,7 +157,7 @@ impl ConnectionConfig {
             Self::Sqs(_) => "sqs",
             Self::Cloud(_) => "cloud",
             Self::Sync => "sync",
-            Self::Null => "null",
+            Self::Discard => "discard",
             Self::Custom(connection) => &connection.driver,
         }
     }
@@ -170,7 +170,7 @@ impl ConnectionConfig {
             Self::Redis(redis) => &redis.queue,
             Self::Sqs(sqs) => &sqs.queue,
             Self::Cloud(cloud) => &cloud.connection.queue,
-            Self::Sync | Self::Null => "default",
+            Self::Sync | Self::Discard => "default",
             Self::Custom(connection) => &connection.queue,
         }
     }
@@ -744,7 +744,7 @@ pub enum FailedJobs {
     /// In a database table, which the application creates with the failed jobs table schema.
     Database(DatabaseFailedJobs),
     /// Nowhere: a job that fails for good is reported, then discarded.
-    Null,
+    Discard,
 }
 
 impl Default for FailedJobs {

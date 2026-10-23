@@ -14,7 +14,7 @@ use super::{App, DriverSettings, Env};
 /// | --- | --- | --- |
 /// | `default` | `CACHE_STORE` | `memory` |
 /// | `prefix` | `CACHE_PREFIX` | the app's name, as `my_app_cache_` |
-/// | `stores` | | `memory`, `database`, `redis`, `null`, and `failover` over `database` then `memory` |
+/// | `stores` | | `memory`, `database`, `redis`, `discard`, and `failover` over `database` then `memory` |
 ///
 /// The `database` store reads `DB_CACHE_CONNECTION`, `DB_CACHE_TABLE`, `DB_CACHE_LOCK_CONNECTION`
 /// and `DB_CACHE_LOCK_TABLE`, and the `redis` store reads `REDIS_CACHE_CONNECTION` and
@@ -53,7 +53,7 @@ impl Default for Cache {
             .add_store("memory", StoreConfig::Memory)
             .add_store("database", DatabaseStore::new())
             .add_store("redis", RedisStore::new())
-            .add_store("null", StoreConfig::Null)
+            .add_store("discard", StoreConfig::Discard)
             .add_store("failover", StoreConfig::failover(["database", "memory"]));
 
         cache
@@ -103,7 +103,7 @@ pub enum StoreConfig {
     /// In Redis, through a named Redis connection. Needs the `redis` feature.
     Redis(RedisStore),
     /// Nowhere: every read misses. Use it to turn caching off.
-    Null,
+    Discard,
     /// In the first of several other stores that works. See [`StoreConfig::failover`].
     Failover(FailoverStore),
     /// With a driver an application or package registered by name. See [`StoreConfig::custom`].
@@ -151,7 +151,7 @@ impl StoreConfig {
             Self::Memory => "memory",
             Self::Database(_) => "database",
             Self::Redis(_) => "redis",
-            Self::Null => "null",
+            Self::Discard => "discard",
             Self::Failover(_) => "failover",
             Self::Custom(store) => &store.driver,
         }
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(cache.prefix, "laravel_cache_");
         assert_eq!(
             cache.stores.keys().collect::<Vec<_>>(),
-            ["database", "failover", "memory", "null", "redis"]
+            ["database", "discard", "failover", "memory", "redis"]
         );
         assert_eq!(cache.stores["failover"], StoreConfig::failover(["database", "memory"]));
         assert_eq!(cache.stores["database"], DatabaseStore::new().into());

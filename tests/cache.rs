@@ -199,7 +199,7 @@ async fn named_stores_are_created_once_and_kept_apart() -> laravel::Result<()> {
             let manager = cache::manager();
             assert_eq!(
                 manager.store_names(),
-                ["database", "failover", "memory", "null", "other", "redis"]
+                ["database", "discard", "failover", "memory", "other", "redis"]
             );
             manager.store("memory")?.put("key", "default", MINUTE).await?;
             manager.store("other")?.put("key", "other", MINUTE).await?;
@@ -266,18 +266,18 @@ async fn the_default_store_may_be_added_while_booting() -> laravel::Result<()> {
 }
 
 #[tokio::test]
-async fn the_null_store_keeps_nothing() -> laravel::Result<()> {
+async fn the_discard_store_keeps_nothing() -> laravel::Result<()> {
     app()
         .scope(async {
-            let null = cache::store("null")?;
+            let discard = cache::store("discard")?;
 
-            null.put("key", 1, MINUTE).await?;
-            assert_eq!(null.get::<i64>("key").await?, None);
-            assert!(!null.add("key", 1, MINUTE).await?);
-            assert_eq!(null.increment("key", 1).await?, None);
-            assert_eq!(null.increment_or_add("key", 1, MINUTE).await?, 1);
-            assert!(!null.forget("key").await?);
-            assert_eq!(null.remember("key", MINUTE, || async { Ok(7) }).await?, 7);
+            discard.put("key", 1, MINUTE).await?;
+            assert_eq!(discard.get::<i64>("key").await?, None);
+            assert!(!discard.add("key", 1, MINUTE).await?);
+            assert_eq!(discard.increment("key", 1).await?, None);
+            assert_eq!(discard.increment_or_add("key", 1, MINUTE).await?, 1);
+            assert!(!discard.forget("key").await?);
+            assert_eq!(discard.remember("key", MINUTE, || async { Ok(7) }).await?, 7);
 
             Ok(())
         })
@@ -590,14 +590,14 @@ async fn restored_locks_are_released_by_their_owner_token() -> laravel::Result<(
 }
 
 #[tokio::test]
-async fn null_store_locks_exclude_nothing() -> laravel::Result<()> {
+async fn discard_store_locks_exclude_nothing() -> laravel::Result<()> {
     app()
         .scope(async {
-            let null = cache::store("null")?;
-            let lock = null.lock("reports", MINUTE);
+            let discard = cache::store("discard")?;
+            let lock = discard.lock("reports", MINUTE);
 
             assert!(lock.acquire().await?);
-            assert!(null.lock("reports", MINUTE).acquire().await?);
+            assert!(discard.lock("reports", MINUTE).acquire().await?);
             assert!(!lock.is_locked().await?);
             assert!(lock.release().await?);
             Ok(())
@@ -889,10 +889,10 @@ async fn cache_prune_runs_on_any_store() -> laravel::Result<()> {
         .await
         .assert_successful()
         .assert_error_output_contains("Expired cache entries pruned [memory].");
-    let pruned = app.command("cache:prune null").await;
+    let pruned = app.command("cache:prune discard").await;
     pruned.assert_successful();
     assert_eq!(pruned.output(), "");
-    assert_eq!(pruned.error_output(), "Expired cache entries pruned [null].\n");
+    assert_eq!(pruned.error_output(), "Expired cache entries pruned [discard].\n");
     assert_eq!(app.scope(cache::get::<i64>("kept")).await?, Some(1));
     Ok(())
 }

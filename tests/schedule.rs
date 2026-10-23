@@ -479,7 +479,7 @@ async fn one_server_uses_shared_database_locks_and_distinguishes_process_definit
             configure()
                 .with_config(move |config, _| {
                     config.database.add_connection("elections", ConnectionConfig::new(url));
-                    config.cache.default = "null".to_owned();
+                    config.cache.default = "discard".to_owned();
                     config.cache.add_store(
                         "elections",
                         laravel::config::cache::DatabaseStore::new()
@@ -560,7 +560,7 @@ async fn overlap_backend_failures_fail_closed_and_release_errors_fail_the_invoca
     let app = configure()
         .with_config(move |config, _| {
             config.database.add_connection("locks", ConnectionConfig::new(url));
-            config.cache.default = "null".to_owned();
+            config.cache.default = "discard".to_owned();
             config.cache.add_store(
                 "locks",
                 laravel::config::cache::DatabaseStore::new()

@@ -173,7 +173,7 @@ async fn middleware_wrap_handle_in_order_on_the_sync_connection_dispatch_sync_an
 
 #[tokio::test]
 async fn middleware_decide_how_an_attempt_ends() {
-    let app = application("null");
+    let app = application("discard");
     let skipped = ["outer before", "outer after"];
 
     app.job(Guarded::new(Decision::Skip)).await.assert_succeeded();
@@ -286,7 +286,7 @@ async fn a_middlewares_missing_service_fails_the_job_naming_it() {
         }
     }
 
-    let app = application("null");
+    let app = application("discard");
     let result = app.job(Limited).await;
     let error = result.assert_failed().error().unwrap().to_string();
     assert!(

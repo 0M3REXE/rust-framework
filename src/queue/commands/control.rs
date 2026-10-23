@@ -145,7 +145,7 @@ impl fmt::Display for Paused {
 fn shared_store(console: &mut Console) -> Result<Repository> {
     let cache = &crate::config().cache;
     match cache.stores.get(&cache.default) {
-        Some(StoreConfig::Null) => {
+        Some(StoreConfig::Discard) => {
             return Err(Error::msg(
                 500,
                 format!(

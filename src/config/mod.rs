@@ -441,6 +441,17 @@ mod tests {
     }
 
     #[test]
+    fn the_environment_selects_the_discard_queue_connection_and_cache_store() {
+        let config = Config::from_env(&Env::from_iter([
+            ("QUEUE_CONNECTION", "discard"),
+            ("CACHE_STORE", "discard"),
+        ]));
+
+        assert_eq!(config.queue.connections[&config.queue.default].driver(), "discard");
+        assert_eq!(config.cache.stores[&config.cache.default].driver(), "discard");
+    }
+
+    #[test]
     fn lifetimes_too_long_to_hold_are_invalid() {
         let env = Env::from_iter([("SESSION_LIFETIME", u64::MAX.to_string())]);
 
