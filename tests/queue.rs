@@ -189,10 +189,10 @@ async fn sync_failures_run_the_failed_hook_once_and_return_the_error() {
 
 #[tokio::test]
 async fn dispatch_sync_runs_jobs_now_whatever_the_default_connection() {
-    let app = configure("null").create();
+    let app = configure("discard").create();
     app.scope(async {
         Ping.dispatch().await.unwrap();
-        assert!(records(&app).await.is_empty(), "the null connection discards jobs");
+        assert!(records(&app).await.is_empty(), "the discard connection discards jobs");
 
         Ping.dispatch_sync().await.unwrap();
         queue::dispatch_sync(Ping).await.unwrap();
@@ -223,7 +223,7 @@ async fn dispatching_to_an_undefined_connection_fails() {
     assert_eq!(error.to_string(), "Queue connection [beanstalkd] is not defined.");
     assert_eq!(
         app.scope(async { queue::manager().connection_names() }).await,
-        ["database", "null", "redis", "sqs", "sync"],
+        ["database", "discard", "redis", "sqs", "sync"],
     );
 }
 
@@ -407,7 +407,7 @@ async fn handlers_dispatch_jobs() {
 
 #[tokio::test]
 async fn test_jobs_report_how_an_attempt_ended() {
-    let app = configure("null").create();
+    let app = configure("discard").create();
 
     app.job(ProcessPodcast::new(1)).await.assert_succeeded();
     app.job(ProcessPodcast::new(2).then("release"))
@@ -433,11 +433,11 @@ async fn test_jobs_report_how_an_attempt_ended() {
     assert_eq!(
         records(&app).await,
         [
-            "processed 1 for \"\" on null/podcasts as attempt 1",
-            "processed 2 for \"\" on null/podcasts as attempt 1",
-            "processed 3 for \"\" on null/podcasts as attempt 1",
-            "processed 4 for \"\" on null/podcasts as attempt 2",
-            "processed 5 for \"\" on null/podcasts as attempt 1",
+            "processed 1 for \"\" on discard/podcasts as attempt 1",
+            "processed 2 for \"\" on discard/podcasts as attempt 1",
+            "processed 3 for \"\" on discard/podcasts as attempt 1",
+            "processed 4 for \"\" on discard/podcasts as attempt 2",
+            "processed 5 for \"\" on discard/podcasts as attempt 1",
         ],
         "test jobs don't run failed hooks"
     );
@@ -448,7 +448,7 @@ async fn test_jobs_report_how_an_attempt_ended() {
     expected = "Expected job `integration::queue::ProcessPodcast` to be released for 60s, but it was released for 30s."
 )]
 async fn failed_test_job_assertions_say_how_the_job_ended() {
-    let app = configure("null").create();
+    let app = configure("discard").create();
     app.job(ProcessPodcast::new(1).then("release"))
         .await
         .assert_released_after(1.minutes());

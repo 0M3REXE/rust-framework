@@ -60,7 +60,7 @@ pub use self::lock::{Block, Lock, LockTimeout};
 pub(crate) use self::memo::Memos;
 pub use self::memory::MemoryStore;
 pub use self::repository::Repository;
-pub use self::store::{NullStore, Store};
+pub use self::store::{DiscardStore, Store};
 
 /// The application's cache stores, by name. Looking a store up never opens its backend.
 ///
@@ -227,7 +227,7 @@ impl CacheManager {
 
         match config {
             StoreConfig::Memory => Ok(Arc::new(MemoryStore::default())),
-            StoreConfig::Null => Ok(Arc::new(NullStore)),
+            StoreConfig::Discard => Ok(Arc::new(DiscardStore)),
             #[cfg(feature = "database")]
             StoreConfig::Database(store) => self.create_database_store(store),
             #[cfg(not(feature = "database"))]

@@ -93,7 +93,7 @@ The queue's configuration names the default connection and the connections thems
 | `failed` connection | `DB_QUEUE_FAILED_CONNECTION` | the default database connection |
 | `failed` table | `DB_QUEUE_FAILED_TABLE` | `failed_jobs` |
 
-Laravel Omega defines `database`, `redis`, `sqs`, `sync`, and `null` connections by default, and a `cloud` connection on Laravel Cloud. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
+Laravel Omega defines `database`, `redis`, `sqs`, `sync`, and `discard` connections by default, and a `cloud` connection on Laravel Cloud. As with [cache stores](cache.md#configuration), you choose the names, and several connections can use the same driver with different settings. The skeleton defines its connections in `src/config/queue.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
@@ -106,7 +106,7 @@ pub fn config(env: &Env) -> Queue {
     queue.add_connection("redis", RedisQueue::from_env(env));
     queue.add_connection("sqs", SqsQueue::from_env(env));
     queue.add_connection("sync", ConnectionConfig::Sync);
-    queue.add_connection("null", ConnectionConfig::Null);
+    queue.add_connection("discard", ConnectionConfig::Discard);
 
     queue.add_connection("reports", DatabaseQueue::new().connection("reporting").table("report_jobs").queue("reports"));
 
@@ -116,7 +116,7 @@ pub fn config(env: &Env) -> Queue {
 
 `DatabaseQueue::new()` uses the default database connection, the `jobs` table, and the `default` queue. The `connection`, `table`, and `queue` methods change these settings, and `DatabaseQueue::from_env` reads them from the `DB_QUEUE_*` variables above. `add_connection` replaces any connection with the same name.
 
-`queue.failed` says where [failed jobs](#failed-jobs) are kept. It defaults to the `failed_jobs` table on the default database connection. To keep them in another table, set `queue.failed` in the same file. To discard them, set it to `FailedJobs::Null`:
+`queue.failed` says where [failed jobs](#failed-jobs) are kept. It defaults to the `failed_jobs` table on the default database connection. To keep them in another table, set `queue.failed` in the same file. To discard them, set it to `FailedJobs::Discard`:
 
 ```rust
 use laravel::config::queue::{DatabaseFailedJobs, FailedJobs};
@@ -125,7 +125,7 @@ use laravel::config::queue::{DatabaseFailedJobs, FailedJobs};
 queue.failed = DatabaseFailedJobs::new().connection("reporting").table("failed_report_jobs").into();
 
 // Or discard them...
-queue.failed = FailedJobs::Null;
+queue.failed = FailedJobs::Discard;
 ```
 
 > [!NOTE]
@@ -141,11 +141,11 @@ queue.failed = FailedJobs::Null;
 | `sqs` | In [Amazon SQS](#amazon-sqs) queues, for `queue:work` to run. Needs the `sqs` feature. |
 | `cloud` | In [Laravel Cloud's managed queues](#laravel-cloud), for `queue:work` to run. Needs the `sqs` feature. |
 | `sync` | Nowhere. Each job runs as it's dispatched, in the dispatching process, and its error is returned from the dispatch. |
-| `null` | Nowhere. Each job is discarded. |
+| `discard` | Nowhere. Each job is discarded. |
 
 The `database` driver needs one of the [database driver features](database.md#drivers), the `redis` driver needs the `redis` feature, and the `sqs` and `cloud` drivers need the `sqs` feature. Without them, dispatching to the connection returns an error that names the feature. Packages can add more drivers, as [Writing a driver](#writing-a-driver) shows.
 
-The `sync` connection is useful for tests and local development, since jobs run without a worker. To turn queued work off, set `queue.default = String::from("null")` in your config file. `QUEUE_CONNECTION=null` doesn't work, because `null` counts as an unset value for every environment variable.
+The `sync` connection is useful for tests and local development, since jobs run without a worker. To turn queued work off, set `QUEUE_CONNECTION=discard`.
 
 <a name="the-jobs-table"></a>
 ### The jobs table
@@ -337,7 +337,7 @@ The driver pushes, reserves, renews, releases, deletes, and clears jobs with Lua
 - Times are on the application's clock, in milliseconds, so [time travel](testing.md#time-travel) in tests moves them.
 - `queue:clear` deletes every job on the queue, including jobs that workers are running. Those workers leave the jobs alone when they finish.
 
-A queue's keys start with `queues:{name}`, such as `queues:{emails}:delayed`. The braces keep a queue's keys on one node of a Redis Cluster. Laravel Omega writes keys without a prefix, so applications that share a Redis server need different databases. Failed jobs from a Redis connection go to the [failed jobs table](#the-failed-jobs-table), so the `redis` driver needs a database driver feature too, unless you set `queue.failed` to `FailedJobs::Null`.
+A queue's keys start with `queues:{name}`, such as `queues:{emails}:delayed`. The braces keep a queue's keys on one node of a Redis Cluster. Laravel Omega writes keys without a prefix, so applications that share a Redis server need different databases. Failed jobs from a Redis connection go to the [failed jobs table](#the-failed-jobs-table), so the `redis` driver needs a database driver feature too, unless you set `queue.failed` to `FailedJobs::Discard`.
 
 <a name="amazon-sqs"></a>
 ### Amazon SQS
@@ -380,7 +380,7 @@ Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a ta
 - A worker receives with the queue's receive message wait time. Set it to up to 20 seconds to have an idle worker wait for a job on a long poll, instead of asking again after each `--sleep`.
 - `queue:clear` purges the SQS queue. SQS allows one purge per queue each minute, and the count it prints is SQS's estimate.
 
-Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
+Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Discard`.
 
 <a name="fifo-queues"></a>
 #### FIFO queues
@@ -1227,7 +1227,7 @@ With several queues, the worker takes a job from `high` whenever one is availabl
 
 Before it stops, the worker waits for the jobs it's running to finish.
 
-`queue:work` works any connection that keeps jobs. It fails for the `sync` connection, which runs its jobs as they're dispatched, and the `null` connection, which discards them.
+`queue:work` works any connection that keeps jobs. It fails for the `sync` connection, which runs its jobs as they're dispatched, and the `discard` connection, which discards them.
 
 If the database, Redis, or SQS is unavailable, the worker reports the error and tries again. It doubles the wait each time, up to a minute. With `--stop-when-empty`, it stops and exits with status 1 instead.
 
@@ -1283,7 +1283,7 @@ Each worker stops taking jobs, waits for its running jobs to finish, and exits, 
 
 A worker checks for the restart before it takes each job. An idle worker checks again after each `--sleep`, and a worker that's waiting on a long poll checks when the poll returns.
 
-The command and the workers share the restart through the default [cache](cache.md) store. Use a store that every worker can reach, such as `database` or `redis`. Each process has its own `memory` store, so with that store the command warns that workers in other processes won't see the restart. The `null` store keeps nothing, so with it the command fails. While a worker can't read the cache, it logs a warning and keeps working. If you ran `queue:restart` in the meantime, the worker restarts once it can read the cache again.
+The command and the workers share the restart through the default [cache](cache.md) store. Use a store that every worker can reach, such as `database` or `redis`. Each process has its own `memory` store, so with that store the command warns that workers in other processes won't see the restart. The `discard` store keeps nothing, so with it the command fails. While a worker can't read the cache, it logs a warning and keeps working. If you ran `queue:restart` in the meantime, the worker restarts once it can read the cache again.
 
 <a name="pausing-queues"></a>
 ### Pausing queues
@@ -1329,7 +1329,7 @@ if let Some(sizes) = manager.sizes("database", "emails").await? {
 | `oldest_pending` | When the next pending job was dispatched, if the driver knows |
 | `approximate` | Whether the counts are estimates |
 
-The `database` and `redis` drivers count exactly and know `oldest_pending`. On `sqs` and Laravel Cloud, the counts are SQS's estimates, `oldest_pending` is `None`, and a released job counts as reserved until its delay passes. The `sync` and `null` connections keep no jobs, so their counts are zero.
+The `database` and `redis` drivers count exactly and know `oldest_pending`. On `sqs` and Laravel Cloud, the counts are SQS's estimates, `oldest_pending` is `None`, and a released job counts as reserved until its delay passes. The `sync` and `discard` connections keep no jobs, so their counts are zero.
 
 <a name="how-jobs-are-retried"></a>
 ## How jobs are retried

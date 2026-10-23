@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 
 /// Keeps encoded cache values by key: the contract behind every cache driver.
 ///
-/// Laravel Omega has [`MemoryStore`](super::MemoryStore), [`NullStore`](super::NullStore), and
+/// Laravel Omega has [`MemoryStore`](super::MemoryStore), [`DiscardStore`](super::DiscardStore), and
 /// database and Redis stores. A package adds another by implementing this trait and registering a
 /// named factory with [`Drivers::extend`](super::Drivers::extend):
 ///
@@ -306,12 +306,12 @@ impl<S: Store> Store for Arc<S> {
     }
 }
 
-/// Keeps nothing, so every read misses. `NullStore` is the `null` driver. Acquiring or releasing
+/// Keeps nothing, so every read misses. `DiscardStore` is the `discard` driver. Acquiring or releasing
 /// one of its locks always succeeds, so its locks exclude nothing.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct NullStore;
+pub struct DiscardStore;
 
-impl Store for NullStore {
+impl Store for DiscardStore {
     async fn get(&self, _key: &str) -> Result<Option<String>> {
         Ok(None)
     }

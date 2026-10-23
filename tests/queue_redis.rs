@@ -89,7 +89,7 @@ fn configure(block_for: Option<Duration>) -> (ApplicationBuilder, String) {
                 .redis
                 .add_connection("default", ConnectionConfig::new(url).database(14));
             config.queue.default = "redis".into();
-            config.queue.failed = FailedJobs::Null;
+            config.queue.failed = FailedJobs::Discard;
             config.queue.add_connection("redis", connection);
         })
         .with_services(|services| {
@@ -593,7 +593,7 @@ async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
                 .redis
                 .add_connection("default", ConnectionConfig::cluster([node]));
             config.queue.default = "redis".into();
-            config.queue.failed = FailedJobs::Null;
+            config.queue.failed = FailedJobs::Discard;
             config.queue.add_connection("redis", RedisQueue::new());
         })
         .with_services(|services| {

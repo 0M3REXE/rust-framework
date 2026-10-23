@@ -230,7 +230,7 @@ The claim lasts an hour and isn't released when the task finishes, so a late inv
 
 Elections use the default cache store, or the store you select with `schedule.use_cache`, which applies to the whole schedule, including packages' tasks.
 
-Every server must use the same shared store and cache prefix, with synchronized clocks and the same schedule. The `database` store works once you've created its [lock table](cache.md#the-database-lock-table). The `memory` store coordinates only within one application, and `null` doesn't coordinate at all. Avoid a `failover` store over independent backends too, because servers that fail over differently can both win.
+Every server must use the same shared store and cache prefix, with synchronized clocks and the same schedule. The `database` store works once you've created its [lock table](cache.md#the-database-lock-table). The `memory` store coordinates only within one application, and `discard` doesn't coordinate at all. Avoid a `failover` store over independent backends too, because servers that fail over differently can both win.
 
 If the store is missing, doesn't support locks, or fails, the task fails safely. It doesn't run, the scheduler dispatches `ScheduledTaskFailed`, and `schedule:run` exits with status `1`. Other tasks still run, and a later repeat may try again.
 

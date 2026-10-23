@@ -842,7 +842,7 @@ mod sqlite {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_config(move |config, _| {
-                config.queue.failed = laravel::config::queue::FailedJobs::Null;
+                config.queue.failed = laravel::config::queue::FailedJobs::Discard;
                 config.database.default = "primary".into();
                 config
                     .database
@@ -1023,14 +1023,14 @@ mod sqlite {
 
     #[tokio::test]
     async fn signals_need_a_cache_store_that_keeps_them() {
-        let (_directory, url) = sqlite("queue-signals-null");
-        let app = application_with(url, |config| config.cache.default = "null".into()).await;
+        let (_directory, url) = sqlite("queue-signals-discard");
+        let app = application_with(url, |config| config.cache.default = "discard".into()).await;
 
         for command in ["queue:restart", "queue:pause default", "queue:continue default"] {
             app.command(command)
                 .await
                 .assert_exit_code(1)
-                .assert_error_output_contains("The default cache store [null] keeps nothing");
+                .assert_error_output_contains("The default cache store [discard] keeps nothing");
         }
     }
 }

@@ -27,7 +27,7 @@
 //! ```
 //!
 //! The connections are named in `config.queue`, each using the `database`, `redis`, `sqs`,
-//! `cloud`, `sync` or `null` driver, or a driver an application or package registered with
+//! `cloud`, `sync` or `discard` driver, or a driver an application or package registered with
 //! [`Drivers::extend`]. A connection's driver is created when a job is first pushed to it, or a
 //! worker first works it.
 
@@ -358,7 +358,7 @@ impl QueueManager {
 
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
         match self.connection(connection)? {
-            ConnectionConfig::Null => Ok(()),
+            ConnectionConfig::Discard => Ok(()),
             ConnectionConfig::Sync => payload.run_once(connection, queue).await,
             _ => {
                 self.driver(connection)
@@ -370,7 +370,7 @@ impl QueueManager {
     }
 
     pub(crate) async fn bulk(&self, connection: &str, queue: &str, payloads: &[Payload]) -> Result<()> {
-        if matches!(self.connection(connection)?, ConnectionConfig::Null) {
+        if matches!(self.connection(connection)?, ConnectionConfig::Discard) {
             return Ok(());
         }
         let payloads = payloads.iter().map(Payload::encode).collect::<Result<Vec<_>>>()?;
@@ -380,7 +380,7 @@ impl QueueManager {
 
     /// Count the jobs on a connection's queue by state, or return `None` when its driver can't.
     ///
-    /// The `sync` and `null` connections keep no jobs, so their counts are zero.
+    /// The `sync` and `discard` connections keep no jobs, so their counts are zero.
     ///
     /// ```no_run
     /// # async fn example() -> laravel::Result<()> {
@@ -397,7 +397,7 @@ impl QueueManager {
     pub async fn sizes(&self, connection: &str, queue: &str) -> Result<Option<QueueSizes>> {
         if matches!(
             self.connection(connection)?,
-            ConnectionConfig::Sync | ConnectionConfig::Null
+            ConnectionConfig::Sync | ConnectionConfig::Discard
         ) {
             return Ok(Some(QueueSizes::default()));
         }
@@ -413,7 +413,7 @@ impl QueueManager {
 
     async fn driver(&self, name: &str) -> Result<Arc<dyn ErasedDriver>> {
         let config = self.connection(name)?;
-        if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Null) {
+        if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Discard) {
             return Err(Error::msg(
                 500,
                 format!(
@@ -494,7 +494,7 @@ impl QueueManager {
                 let database = self.database()?;
                 Ok(Some(database::Failed::new(&database, config)?))
             }
-            FailedJobs::Null => Ok(None),
+            FailedJobs::Discard => Ok(None),
         }
     }
 
@@ -505,9 +505,9 @@ impl QueueManager {
                 500,
                 "Failed jobs are kept in a database table, which needs a database driver feature: \
                  [database-sqlite], [database-postgres] or [database-mysql]. To discard them, set \
-                 [config.queue.failed] to [FailedJobs::Null].",
+                 [config.queue.failed] to [FailedJobs::Discard].",
             )),
-            FailedJobs::Null => Ok(None),
+            FailedJobs::Discard => Ok(None),
         }
     }
 }
@@ -551,7 +551,7 @@ async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Resul
                 definition.config().driver()
             ),
         )),
-        ConnectionConfig::Sync | ConnectionConfig::Null | ConnectionConfig::Custom(_) => Err(Error::msg(
+        ConnectionConfig::Sync | ConnectionConfig::Discard | ConnectionConfig::Custom(_) => Err(Error::msg(
             500,
             format!(
                 "Queue connection [{}] uses the driver [{}], which is not registered.",

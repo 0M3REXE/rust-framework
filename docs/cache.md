@@ -59,7 +59,7 @@ The cache's configuration names the default store, the key prefix, and the store
 | `stores["redis"]` connection | `REDIS_CACHE_CONNECTION` | `cache` |
 | `stores["redis"]` lock connection | `REDIS_CACHE_LOCK_CONNECTION` | `default` |
 
-Laravel Omega defines `memory`, `database`, `redis`, `null`, and `failover` stores by default. As with [database connections](database.md#configuration), you choose the store names, and several stores can use the same driver with different settings. The skeleton defines its stores in `src/config/cache.rs`, where you can add your own:
+Laravel Omega defines `memory`, `database`, `redis`, `discard`, and `failover` stores by default. As with [database connections](database.md#configuration), you choose the store names, and several stores can use the same driver with different settings. The skeleton defines its stores in `src/config/cache.rs`, where you can add your own:
 
 ```rust
 use laravel::config::Env;
@@ -71,7 +71,7 @@ pub fn config(env: &Env) -> Cache {
     cache.add_store("memory", StoreConfig::Memory);
     cache.add_store("database", DatabaseStore::from_env(env));
     cache.add_store("redis", RedisStore::from_env(env));
-    cache.add_store("null", StoreConfig::Null);
+    cache.add_store("discard", StoreConfig::Discard);
     cache.add_store("failover", StoreConfig::failover(["database", "memory"]));
 
     cache.add_store("reports", DatabaseStore::new().connection("reporting").table("report_cache"));
@@ -96,11 +96,11 @@ The prefix applies to every store, so applications that share a store don't read
 | `database` | In a table, through a [database connection](database.md). Every process and server that uses the table shares the values. |
 | `redis` | In Redis, through a [Redis connection](redis.md). Every process and server that uses the connection shares the values. See [The Redis store](#the-redis-store). |
 | `failover` | In the first of several other stores that works. See [Failing over](#failing-over). |
-| `null` | Nowhere. Every read misses, `add` stores nothing, and `remember` always runs its callback. |
+| `discard` | Nowhere. Every read misses, `add` stores nothing, and `remember` always runs its callback. |
 
 The `memory` store is the default because it needs no setup. An application server is one long-running process, so the `memory` store caches across requests. Use the `database` or `redis` store when several processes or servers need to share values.
 
-To turn caching off, set `cache.default = String::from("null")` in your config file. `CACHE_STORE=null` doesn't work, because `null` counts as an unset value for every environment variable.
+To turn caching off, set `CACHE_STORE=discard`.
 
 <a name="failing-over"></a>
 ### Failing over
@@ -352,7 +352,7 @@ Each request, command, and `Application::scope` remembers its own values, and wo
 <a name="atomic-locks"></a>
 ## Atomic locks
 
-A lock makes sure that only one process does something at a time. Every process and server that uses a `database` or `redis` store shares its locks. The `memory` store's locks cover only one application. The `null` store's locks always succeed, so they exclude nothing.
+A lock makes sure that only one process does something at a time. Every process and server that uses a `database` or `redis` store shares its locks. The `memory` store's locks cover only one application. The `discard` store's locks always succeed, so they exclude nothing.
 
 <a name="managing-locks"></a>
 ### Managing locks
@@ -609,7 +609,7 @@ app.cache().extend("memcached", |_app, definition| async move {
 
 If the store has no settings, or settings of another type, `settings` fails, and so does the store's first operation.
 
-`MemoryStore` and `NullStore` are public too. To add a single store instance under a name without registering a driver, for example in a test, call `CacheManager::add_store` from a `booted` callback.
+`MemoryStore` and `DiscardStore` are public too. To add a single store instance under a name without registering a driver, for example in a test, call `CacheManager::add_store` from a `booted` callback.
 
 <a name="clearing-the-cache"></a>
 ## Clearing the cache

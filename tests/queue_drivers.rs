@@ -174,7 +174,7 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
         .replace_env(Env::default())
         .with_config(|config, _| {
             config.queue.default = "memory".into();
-            config.queue.failed = laravel::config::queue::FailedJobs::Null;
+            config.queue.failed = laravel::config::queue::FailedJobs::Discard;
             config.queue.add_connection(
                 "memory",
                 ConnectionConfig::custom("Memory")
@@ -261,7 +261,7 @@ async fn stopping_the_worker_cancels_a_reserve_that_is_waiting_for_a_job() {
         .replace_env(Env::default())
         .with_config(|config, _| {
             config.queue.default = "polling".into();
-            config.queue.failed = laravel::config::queue::FailedJobs::Null;
+            config.queue.failed = laravel::config::queue::FailedJobs::Discard;
             config
                 .queue
                 .add_connection("polling", ConnectionConfig::custom("polling"));

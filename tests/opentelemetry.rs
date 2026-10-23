@@ -156,7 +156,7 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
                 .queue
                 .add_connection("memory", ConnectionConfig::custom("memory").queue("receipts"));
             config.queue.default = "memory".to_owned();
-            config.queue.failed = FailedJobs::Null;
+            config.queue.failed = FailedJobs::Discard;
         })
         .with_queue(|queue, _| {
             let jobs = MemoryQueue::default();

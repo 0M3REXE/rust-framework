@@ -252,7 +252,7 @@ impl Flush {
     }
 }
 
-pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept, since [config.queue.failed] is [FailedJobs::Null].";
+pub(super) const NOT_KEPT: &str = "Failed jobs aren't kept, since [config.queue.failed] is [FailedJobs::Discard].";
 
 fn job_name(job: &FailedJob) -> String {
     serde_json::from_str::<Value>(&job.payload)
