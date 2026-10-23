@@ -6,6 +6,7 @@ use aws_sdk_s3::{
     primitives::ByteStream as AwsStream,
     types::{CompletedMultipartUpload, CompletedPart},
 };
+use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
 use bytes::{Bytes, BytesMut};
 use futures_util::StreamExt;
 use std::{sync::Arc, time::SystemTime};
@@ -52,6 +53,11 @@ impl S3 {
         self.client
             .get_or_init(|| async {
                 let mut config = aws_config::defaults(aws_config::BehaviorVersion::latest())
+                    .http_client(
+                        aws_smithy_http_client::Builder::new()
+                            .tls_provider(Provider::Rustls(CryptoMode::Ring))
+                            .build_https(),
+                    )
                     .region(Region::new(self.config.region.clone()));
                 if let Some(credentials) = &self.config.credentials {
                     config = config.credentials_provider(Credentials::new(

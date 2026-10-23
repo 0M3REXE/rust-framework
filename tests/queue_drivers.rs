@@ -308,6 +308,7 @@ mod sqs {
     use aws_sdk_sqs::Client;
     use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
     use aws_sdk_sqs::types::QueueAttributeName;
+    use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
     use laravel::config::database::ConnectionConfig as DatabaseConnection;
     use laravel::config::queue::{CloudQueue, SqsOverflow, SqsQueue};
     use laravel::db;
@@ -331,6 +332,11 @@ mod sqs {
     async fn client() -> Client {
         let config = aws_sdk_sqs::Config::builder()
             .behavior_version(BehaviorVersion::latest())
+            .http_client(
+                aws_smithy_http_client::Builder::new()
+                    .tls_provider(Provider::Rustls(CryptoMode::Ring))
+                    .build_https(),
+            )
             .region(Region::new("us-east-1"))
             .endpoint_url(endpoint())
             .credentials_provider(Credentials::new("test", "test", None, None, "test"))

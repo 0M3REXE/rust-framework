@@ -21,6 +21,7 @@ use aws_sdk_sqs::Client;
 use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
 use aws_sdk_sqs::error::{DisplayErrorContext, ProvideErrorMetadata};
 use aws_sdk_sqs::types::{MessageSystemAttributeName, QueueAttributeName, SendMessageBatchRequestEntry};
+use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
 use serde::{Deserialize, Serialize};
 
 use super::payload::unix_now;
@@ -63,7 +64,11 @@ pub(crate) struct Sqs {
 impl Sqs {
     /// A client for the connection's region, endpoint and credentials. No request is sent.
     pub(crate) async fn connect(config: &SqsQueue) -> Self {
-        let mut loader = aws_config::defaults(BehaviorVersion::latest());
+        let mut loader = aws_config::defaults(BehaviorVersion::latest()).http_client(
+            aws_smithy_http_client::Builder::new()
+                .tls_provider(Provider::Rustls(CryptoMode::Ring))
+                .build_https(),
+        );
         if let Some(region) = &config.region {
             loader = loader.region(Region::new(region.clone()));
         }
