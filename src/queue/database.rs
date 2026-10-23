@@ -280,7 +280,10 @@ impl ReservedJob for Reserved {
     async fn renew(&self) -> Result<bool> {
         let renewed = self
             .table
-            .query("UPDATE {table} SET {reserved_at} = ? WHERE {id} = ? AND {attempts} = ?")
+            .query(
+                "UPDATE {table} SET {reserved_at} = ? \
+                 WHERE {id} = ? AND {attempts} = ? AND {reserved_at} IS NOT NULL",
+            )
             .bind(unix_now())
             .bind(self.id)
             .bind(i64::from(self.attempts))
@@ -480,5 +483,47 @@ mod tests {
         assert_eq!(seconds(Duration::from_millis(1)), 1);
         assert_eq!(seconds(Duration::from_secs(90)), 90);
         assert_eq!(seconds(Duration::from_millis(90_500)), 91);
+    }
+
+    #[cfg(feature = "database-sqlite")]
+    #[tokio::test]
+    async fn a_renewal_landing_after_a_release_leaves_the_job_released() {
+        use crate::config::database::{ConnectionConfig, Database};
+
+        let directory = std::env::temp_dir().join(format!("omega-queue-renew-{}", JobId::generate().unwrap()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut config = Database {
+            default: "sqlite".into(),
+            ..Database::default()
+        };
+        let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
+        config.add_connection("sqlite", ConnectionConfig::new(url));
+        let database = Arc::new(DatabaseManager::new(&config, &directory));
+        database
+            .connection()
+            .unwrap()
+            .query(
+                "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, queue VARCHAR(255) NOT NULL, \
+                 payload TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, reserved_at BIGINT, \
+                 available_at BIGINT NOT NULL, created_at BIGINT NOT NULL)",
+            )
+            .statement()
+            .await
+            .unwrap();
+        let jobs = Jobs::new(database, &DatabaseQueue::new());
+        let queues = ["default".to_owned()];
+
+        jobs.push("default", "{}".into(), Duration::ZERO).await.unwrap();
+        let reserved = jobs.reserve(&queues).await.unwrap().unwrap();
+        assert!(reserved.release(Duration::from_secs(600)).await.unwrap());
+
+        assert!(
+            !reserved.renew().await.unwrap(),
+            "a released job has no reservation to renew"
+        );
+        let sizes = jobs.sizes("default").await.unwrap().unwrap();
+        assert_eq!((sizes.reserved, sizes.delayed), (0, 1), "{sizes:?}");
+
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

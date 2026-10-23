@@ -413,7 +413,7 @@ use laravel::config::queue::{SqsOverflow, SqsQueue};
 queue.add_connection("exports", SqsQueue::new().queue("exports").overflow(SqsOverflow::new().store("redis")));
 ```
 
-With overflow enabled, a payload too large for SQS goes into a [cache](cache.md) store, and the message carries its key. `SQS_OVERFLOW_STORE` names the store, and the default store is used without it. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`.
+With overflow enabled, a payload too large for SQS goes into a [cache](cache.md) store, and the message carries its key. `SQS_OVERFLOW_STORE` names the store. Without it, overflow uses the default store. `SqsOverflow::always()` puts every payload in the cache. Use a store that all your processes share, such as `database` or `redis`.
 
 The worker reads the payload from the cache, and deletes it from the cache when the job finishes or fails for good. The cache keeps each payload for 14 days after dispatch, the longest SQS keeps a message. A job that hasn't finished by then, such as one delayed longer, fails for good because its payload is gone.
 
@@ -604,9 +604,9 @@ impl UpdateSearchIndex {
 }
 ```
 
-The first dispatch of a debounce ID starts a wait. A dispatch made `max_wait` or longer after the wait started doesn't wait, and the wait ends. The next dispatch starts a new wait. A job that starts its `handle` ends the wait too, since that job has run. A job that a [middleware](#job-middleware) releases before `handle` hasn't run, so its wait goes on.
+The first dispatch of a debounce ID starts a wait. A dispatch made `max_wait` or longer after the wait started doesn't wait, and the wait ends. Later dispatches can't replace that dispatch's job, so it runs, and the next dispatch starts a new wait. Any other debounced job ends the wait when it starts its `handle`, since it has run. A job that a [middleware](#job-middleware) releases before `handle` hasn't run, so its wait goes on.
 
-For each debounce ID, the queue records the latest dispatch's job ID in your default [cache](cache.md) store, so use a store that all your processes share, such as `database` or `redis`. The cache keeps each debounce ID for ten times `debounce_for` after its latest dispatch, and at least five minutes. If the cache can't be written, dispatching a debounced job fails. If the worker can't read the cache, or the cache has lost a debounce ID, the job runs. A debounced job can run more often than it should, but it's never lost.
+For each debounce ID, the queue records the latest dispatch's job ID in your default [cache](cache.md) store, so use a store that all your processes share, such as `database` or `redis`. The cache keeps each debounce ID for ten times `debounce_for` after its latest dispatch, and at least five minutes. It keeps the start of a wait for at least `max_wait`. If the cache can't be written, dispatching a debounced job fails. If the worker can't read the cache, or the cache has lost a debounce ID, the job runs. A debounced job can run more often than it should, and then a replaced job can run after the job that replaced it, but a job is never lost.
 
 Debouncing works the same way on every driver. These cases have rules of their own:
 
@@ -615,7 +615,7 @@ Debouncing works the same way on every driver. These cases have rules of their o
 - If the connection refuses a dispatch, such as when the jobs table is missing, the queue forgets the debounce ID. Every earlier dispatch that's still waiting then runs.
 - If a later dispatch replaces a job, the job's [chain](#job-chains) doesn't run. The replacing dispatch doesn't take over the chain.
 - A debounced job later in a chain doesn't claim its debounce ID until the job before it finishes. The worker then dispatches it, and it waits its `debounce_for`.
-- The queue checks a job before its middleware, on every run. A job that's waiting for a retry, or that released itself, is removed if a later dispatch replaced it. A job that's already running finishes, even if a later dispatch is made while it runs.
+- The queue checks a job before its middleware, on every run. A job that's waiting for a retry, or that released itself, is removed if a later dispatch replaced it and the cache still keeps the debounce ID. A job that's already running finishes, even if a later dispatch is made while it runs.
 - `queue:retry` puts a failed job back without making it the latest dispatch. If a later dispatch replaced it, the retried job ends as `DEBOUNCED`.
 - The [queue fake](#faking-the-queue) records every dispatch, and `delay()` on a `Pushed` job returns the delay that debouncing chose.
 
@@ -779,12 +779,12 @@ cargo run -- queue:retry-batch 0199f3c2-5b8d-7f3e-9a16-2d4b8e0c7f53
 
 `queue:retry-batch` refuses a cancelled batch, because the worker skips every job of a cancelled batch. A batch is cancelled after its first failure unless it allows failures, so the command is mostly for batches that allow failures.
 
-When a job in a chain fails, the rest of that chain doesn't run, so the batch counts the rest of the chain as skipped.
+When a job in a chain fails, the rest of that chain doesn't run, so the batch counts the rest of the chain as skipped. If a retry of the job succeeds, the rest of the chain runs, and the batch counts it as pending again.
 
 <a name="chains-and-batches"></a>
 ### Chains and batches
 
-A [chain](#job-chains) can be a job of a batch. The chain's jobs run one after another, in parallel with the batch's other jobs. Every job in the chain counts as a job of the batch:
+A [chain](#job-chains) can be a job of a batch. The chain's jobs run one after another, in parallel with the batch's other jobs. Every job in the chain counts as a job of the batch, including the jobs that its jobs add with [`prepend_to_chain` or `append_to_chain`](#adding-jobs-to-the-chain):
 
 ```rust
 queue::batch((
@@ -806,14 +806,14 @@ queue::chain(FlushPodcastCache)
     .await?;
 ```
 
-A chain starts with a job, so put a batch after the first job. The chain continues after a batch that wasn't cancelled, including a batch that [allows failures](#batch-failures) and has failed jobs. If the batch is cancelled, the chain stops, and the queue dispatches the chain's [`catch` jobs](#chain-failures). The batch's own `then` jobs run only if every job succeeded, so the chain can continue after a batch whose `then` jobs never run.
+A chain starts with a job, so put a batch after the first job. The chain continues after a batch that wasn't cancelled, including a batch that [allows failures](#batch-failures) and has failed jobs. If the batch is cancelled, the chain stops, and the queue dispatches the chain's [`catch` jobs](#chain-failures). That includes a batch whose jobs the queue can't dispatch. The queue cancels it and sends the error to your [exception reporting](errors.md#reporting-errors), and the job before the batch still succeeds. The batch's own `then` jobs run only if every job succeeded, so the chain can continue after a batch whose `then` jobs never run.
 
 Chains and batches can be nested to any depth. When a batch is a step of a chain that's inside another batch, the inner batch counts as one job of the outer batch.
 
 <a name="adding-jobs-and-cancelling-batches"></a>
 ### Adding jobs and cancelling batches
 
-A job of a batch can add jobs to its batch through its [`&Attempt`](#inside-a-job). This helps when you dispatch a large batch, because a few loader jobs can add the rest of the batch's jobs:
+A job of a batch can add jobs to its batch through its [`&Attempt`](#inside-a-job). For a large batch, a few loader jobs can add the rest of the batch's jobs:
 
 ```rust
 async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
@@ -896,12 +896,12 @@ async fn handle(self, audio: Inject<AudioProcessor>, attempt: &Attempt) -> larav
 - `delete()` removes the job without running it again or failing it.
 - `fail(error)` fails the job for good, without retrying it, and runs its `failed` hook with the error.
 
-Each request takes effect when `handle` returns, and a later request replaces an earlier one. A job that returns an error fails, even if it asked to be released. The `sync` connection never runs a job again, so a release there just ends the job.
+Each request takes effect when `handle` returns, and a later request replaces an earlier one. A job that returns an error fails, even if it asked to be released. The `sync` connection never runs a job again, so a release there ends the job.
 
 <a name="handling-failures"></a>
 ### Handling failures
 
-A job fails when `handle` returns an error, panics, or calls `attempt.fail`. To clean up once a job has failed for good, add an async `failed` method to its `impl`:
+A job fails when `handle` returns an error, panics, or calls `attempt.fail`. A panic in the job's `middleware` method fails it too. To clean up once a job has failed for good, add an async `failed` method to its `impl`:
 
 ```rust
 #[job]
@@ -1180,7 +1180,7 @@ Each worker stops taking jobs, waits for its running jobs to finish, and exits, 
 
 A worker checks for the restart before it takes each job. An idle worker checks again after each `--sleep`, and a worker that's waiting on a long poll checks when the poll returns.
 
-The command and the workers share the restart through the default [cache](cache.md) store. Use a store that every worker can reach, such as `database` or `redis`. Each process has its own `memory` store, so with that store the command warns that workers in other processes won't see the restart. While a worker can't read the cache, it logs a warning and keeps working. If you ran `queue:restart` in the meantime, the worker restarts once it can read the cache again.
+The command and the workers share the restart through the default [cache](cache.md) store. Use a store that every worker can reach, such as `database` or `redis`. Each process has its own `memory` store, so with that store the command warns that workers in other processes won't see the restart. The `null` store keeps nothing, so with it the command fails. While a worker can't read the cache, it logs a warning and keeps working. If you ran `queue:restart` in the meantime, the worker restarts once it can read the cache again.
 
 <a name="pausing-queues"></a>
 ### Pausing queues
@@ -1267,7 +1267,7 @@ impl SyncContacts {
 }
 ```
 
-A run that stops its worker, such as one killed during a deploy, counts as an error too. The worker counts a job's errors in your default [cache](cache.md) store, so use a store all your workers share, such as `database` or `redis`. The cache keeps the count for a day, and the worker deletes it when the job finishes or fails for good. If the cache can't be reached, the worker reports that and doesn't count the error, so the job gets more runs, not fewer.
+A run that stops its worker, such as one killed during a deploy, counts as an error too. The worker counts a job's errors in your default [cache](cache.md) store, so use a store all your workers share, such as `database` or `redis`. The cache keeps the count for a day, and the worker deletes it when the job finishes or fails for good. If the worker can't reach the cache, it reports the cache's error and doesn't count the job's error, so the job gets more runs, not fewer.
 
 <a name="failed-jobs"></a>
 ## Failed jobs
@@ -1426,7 +1426,7 @@ async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
 }
 ```
 
-The predicate receives a `Pushed<T>`, which dereferences to your job, so you can read its fields directly, and also has the job's `id()`, `connection()`, `queue()`, and `delay()`. To inspect jobs yourself, `queue.pushed::<ProcessPodcast>()` returns them in dispatch order. You may also use `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
+The predicate receives a `Pushed<T>`, which dereferences to your job, so you can read its fields directly, and also has the job's `id()`, `connection()`, `queue()`, and `delay()`. To inspect jobs yourself, `queue.pushed::<ProcessPodcast>()` returns them in dispatch order. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
 
 The fake decodes each job from the data it would have stored, so a job that doesn't survive serialization fails the test. It records `dispatch_sync` too, on the `sync` connection, and records jobs dispatched inside a transaction when it commits.
 
@@ -1515,7 +1515,7 @@ queue.assert_batched(|batch| {
 queue.assert_batch_count(1);
 ```
 
-The predicate receives a `PushedBatch`. Its `jobs()` method returns the batch's jobs as a `JobList`, with the first job of each chain. `chain(index)` returns the rest of the chain at that index. `then()`, `catch()`, and `finally()` return the batch's callback jobs. A `PushedBatch` also has `id()`, `name()`, `allows_failures()`, `connection()`, and `queue()`. `queue.batches()` returns every recorded batch, and `assert_nothing_batched()` checks that no batch was dispatched. The fake records every batch, whatever `only` and `except` select. Under the fake, `queue::find_batch` returns a recorded batch with every job pending.
+The predicate receives a `PushedBatch`. Its `jobs()` method returns the batch's jobs as a `JobList`, with the first job of each chain. `chain(index)` returns the rest of the chain at that index. `then()`, `catch()`, and `finally()` return the batch's callback jobs. A `PushedBatch` also has `id()`, `name()`, `allows_failures()`, `connection()`, and `queue()`. `queue.batches()` returns every recorded batch, and `assert_nothing_batched()` checks that no batch was dispatched. The fake records every batch, whatever `only` and `except` select. Under the fake, `queue::find_batch` returns a recorded batch with every job pending, and `queue::cancel_batch` marks a recorded batch as cancelled.
 
 When a chain has a batch, `job.chain().batch(index)` on the `Pushed` job returns that batch as a `PushedBatch`. In `job.chain().names()`, a batch is named `batch`.
 

@@ -191,7 +191,7 @@ impl Payload {
         place: Place<'_>,
         outcome: &Outcome,
         chain: Chain,
-        changes: BatchChanges,
+        mut changes: BatchChanges,
     ) -> Result<()> {
         let ended = match outcome {
             Outcome::Succeeded | Outcome::Deleted => Some(Ended::Succeeded),
@@ -199,6 +199,12 @@ impl Payload {
             Outcome::Released(_) | Outcome::Failed { .. } => None,
         };
         if let Some(id) = self.batch.and_then(Batched::member) {
+            if ended == Some(Ended::Succeeded) {
+                changes.chained = chain
+                    .member_ids()
+                    .filter(|member| !self.chain.member_ids().any(|own| own == *member))
+                    .collect();
+            }
             self.in_context(place, async {
                 let context = Context::expect("a batched job");
                 batch::settle(id, self.id, ended, &self.chain, changes, &context).await

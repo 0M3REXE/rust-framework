@@ -101,7 +101,6 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let fields: Vec<_> = (0..parameters.len())
         .map(|index| format_ident!("__laravel_parameter_{index}"))
         .collect();
-    // Parameters are tuple fields, so the struct's constructor reads as a call: `skip_unless_active(account_id)`...
     let (definition, destructure) = if parameters.is_empty() {
         (
             quote! {

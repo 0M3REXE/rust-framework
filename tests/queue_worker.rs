@@ -358,7 +358,6 @@ async fn worker_contract(app: &Application) {
     assert_eq!(rows(app).await, [row("default", 0, 70)], "a retried job starts over");
     app.command("queue:clear").await.assert_successful();
 
-    // A job whose worker stopped mid-run is reserved again, and the run counts as an attempt...
     dispatch(app, Flaky { id: 3, failures: 0 }).await;
     dispatch(app, Poll).await;
     statement(
@@ -384,7 +383,6 @@ async fn worker_contract(app: &Application) {
         failures[0].error
     );
 
-    // A running job's reservation is renewed, so it doesn't lapse and go to another worker...
     dispatch(app, Hold).await;
     let held = async {
         let reserved_at = wait_for_reservation(app, |_| true).await;
@@ -623,7 +621,6 @@ mod sqlite {
             failures[0].error
         );
 
-        // With `retry_for`, a job releases itself until its time runs out, however many runs...
         dispatch(&app, PollForAnHour).await;
         statement(&app, "UPDATE jobs SET attempts = 500").await;
         work(&app, "--queue=polls").await.assert_output_contains(" RELEASED");
@@ -719,7 +716,6 @@ mod sqlite {
         );
         assert_eq!(failures[0].error, "unsteady 1 broke");
 
-        // A retried job's errors start over...
         app.command(&format!("queue:retry {id}")).await.assert_successful();
         work(&app, "").await.assert_successful();
         assert_eq!(
@@ -728,7 +724,6 @@ mod sqlite {
             "its first run released it again"
         );
 
-        // ...and a run that stopped its worker counts as one, from the running marker and error it left...
         app.scope(async {
             laravel::cache::put(&format!("laravel:job-running:{id}"), true, 1.hours()).await?;
             laravel::cache::put(&format!("laravel:job-errors:{id}"), 1, 1.hours()).await
@@ -777,7 +772,6 @@ mod sqlite {
             failures[1].error
         );
 
-        // Retrying every failed job skips the one that can't be read, rather than stopping at it...
         app.command("queue:retry all")
             .await
             .assert_exit_code(1)
@@ -1015,7 +1009,6 @@ mod sqlite {
         assert!(!worker.output().contains("Note"), "{}", worker.output());
         assert_eq!(rows(&app).await, [row("default", 0, 0)]);
 
-        // A worker started after the signal doesn't restart...
         work(&app, "").await.assert_successful();
         assert_eq!(records(&app).await, ["after the restart"]);
     }
@@ -1029,6 +1022,19 @@ mod sqlite {
         app.command("queue:pause default").await.assert_exit_code(1);
         work(&app, "").await.assert_successful();
         assert_eq!(records(&app).await, ["cache unavailable"]);
+    }
+
+    #[tokio::test]
+    async fn signals_need_a_cache_store_that_keeps_them() {
+        let (_directory, url) = sqlite("queue-signals-null");
+        let app = application_with(url, |config| config.cache.default = "null".into()).await;
+
+        for command in ["queue:restart", "queue:pause default", "queue:continue default"] {
+            app.command(command)
+                .await
+                .assert_exit_code(1)
+                .assert_error_output_contains("The default cache store [null] keeps nothing");
+        }
     }
 }
 

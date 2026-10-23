@@ -372,8 +372,13 @@ impl Sqs {
                     }));
                 }
                 Opened::Early { envelope, wait } => {
-                    self.send(&url, envelope, wait, None).await?;
-                    self.delete(&url, &receipt).await?;
+                    // A spawned hop finishes when the worker stops, so it can't send a copy and keep the message...
+                    let (sqs, url) = (Arc::clone(self), url.clone());
+                    crate::task::spawn(async move {
+                        sqs.send(&url, envelope, wait, None).await?;
+                        sqs.delete(&url, &receipt).await
+                    })
+                    .await??;
                 }
             }
         }

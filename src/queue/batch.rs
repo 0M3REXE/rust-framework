@@ -136,7 +136,8 @@ impl BatchSpec {
     ///
     /// Dispatching a batch that's already stored does nothing, so a chain dispatching it twice
     /// doesn't run its jobs twice. If a job can't be dispatched, the batch is cancelled, and the
-    /// jobs that weren't dispatched count as skipped.
+    /// jobs that weren't dispatched count as skipped. The error is returned, or reported for a
+    /// batch that's a step of a chain, since the cancelled batch stops the chain itself.
     pub(crate) fn dispatch(
         mut self,
         context: Context,
@@ -150,6 +151,7 @@ impl BatchSpec {
             }
 
             let store = Store::open(&manager)?;
+            let continues = continuation.is_some();
             self.options.continuation = continuation.map(|(chain, member_of)| Continuation { chain, member_of });
             match store.create(&self).await? {
                 Created::Already => return Ok(id),
@@ -161,7 +163,10 @@ impl BatchSpec {
             }
 
             let options = self.options.clone();
-            push(&manager, &store, id, &options, self.jobs, &context).await?;
+            match push(&manager, &store, id, &options, self.jobs, &context).await {
+                Err(error) if continues => context.report(error),
+                pushed => pushed?,
+            }
             Ok(id)
         })
     }
@@ -193,8 +198,8 @@ async fn push(
         }
         let members: Vec<_> = chain.member_ids().collect();
 
-        let chain = match chain.into_bulk_payload(manager, context, Some(id))? {
-            Ok((payload, connection, queue)) => {
+        let chain = match chain.into_bulk_payload(manager, context, Some(id)) {
+            Ok(Ok((payload, connection, queue))) => {
                 if manager.fakes.record(&payload, &connection, &queue, Duration::ZERO) {
                     continue;
                 }
@@ -207,7 +212,11 @@ async fn push(
                 bulk.add(payload, members);
                 continue;
             }
-            Err(chain) => chain,
+            Ok(Err(chain)) => chain,
+            Err(error) => {
+                let waiting = std::mem::take(&mut bulk.members);
+                return skip(store, id, error, [waiting, members], jobs, context).await;
+            }
         };
 
         if let Err((error, unpushed)) = bulk.flush(context).await {
@@ -251,7 +260,7 @@ async fn skip(
         .chain(rest.flat_map(|chain| chain.member_ids().collect::<Vec<_>>()))
         .collect();
     if let Some((first, rest)) = unpushed.split_first() {
-        record(id, *first, Ended::Skipped, rest.to_vec(), context.clone()).await?;
+        record(id, *first, Ended::Skipped, rest.to_vec(), Vec::new(), context.clone()).await?;
     }
 
     Err(error)
@@ -339,18 +348,21 @@ pub(crate) struct Reached {
     pub(crate) options: Options,
 }
 
-/// What a run asked of its batch: jobs to add, and whether to cancel it.
+/// What a run asked of its batch: jobs to add, whether to cancel it, and the jobs it added to its
+/// chain, which the chain dispatches.
 #[derive(Debug, Default)]
 pub(crate) struct BatchChanges {
     pub(crate) added: Vec<Chain>,
     pub(crate) cancel: bool,
+    pub(crate) chained: Vec<uuid::Uuid>,
 }
 
 /// Apply what a run of one of the batch's jobs asked of the batch, then record how the run ended. A job that
-/// didn't succeed stops its chain, so the rest of the chain counts as skipped.
+/// didn't succeed stops its chain, so the rest of the chain counts as skipped, until a retry of the
+/// job succeeds.
 ///
-/// Jobs the run added join the batch before the run is recorded, so the batch can't finish
-/// first. They join only when the run succeeded.
+/// Jobs the run added, to the batch or to its chain, join the batch before or as the run is
+/// recorded, so the batch can't finish first. They join only when the run succeeded.
 pub(crate) fn settle(
     id: BatchId,
     job: JobId,
@@ -372,12 +384,8 @@ pub(crate) fn settle(
         if ended == Ended::Succeeded && !changes.added.is_empty() {
             add(id, changes.added, &context).await?;
         }
-        let rest = match ended {
-            Ended::Succeeded => Vec::new(),
-            Ended::Failed | Ended::Skipped => rest,
-        };
 
-        record(id, job.into_uuid(), ended, rest, context).await
+        record(id, job.into_uuid(), ended, rest, changes.chained, context).await
     })
 }
 
@@ -391,18 +399,19 @@ async fn add(id: BatchId, jobs: Vec<Chain>, context: &Context) -> Result<()> {
     push(&manager, &store, id, &options, jobs, context).await
 }
 
-/// Record how one of the batch's jobs ended, with jobs of its chain that won't run, then dispatch
-/// what the thresholds it crossed call for.
+/// Record how one of the batch's jobs ended, with the rest of its chain and the jobs it added to
+/// the chain, then dispatch what the thresholds it crossed call for.
 fn record(
     id: BatchId,
     member: uuid::Uuid,
     ended: Ended,
     rest: Vec<uuid::Uuid>,
+    joined: Vec<uuid::Uuid>,
     context: Context,
 ) -> BoxFuture<'static, Result<()>> {
     Box::pin(async move {
         let store = Store::open(&QueueManager::of(context.services()))?;
-        if let Some(reached) = store.record(id, member, ended, &rest).await? {
+        if let Some(reached) = store.record(id, member, ended, &rest, &joined).await? {
             fire(id, reached, &context).await;
         }
 
@@ -482,6 +491,7 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
             id.into_uuid(),
             Ended::Failed,
             chain.member_ids().collect(),
+            Vec::new(),
             context.clone(),
         )
         .await;
@@ -489,7 +499,17 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
 
     chain.dispatch_next(context, member_of).await?;
     match member_of {
-        Some(outer) => record(outer, id.into_uuid(), Ended::Succeeded, Vec::new(), context.clone()).await,
+        Some(outer) => {
+            record(
+                outer,
+                id.into_uuid(),
+                Ended::Succeeded,
+                Vec::new(),
+                Vec::new(),
+                context.clone(),
+            )
+            .await
+        }
         None => Ok(()),
     }
 }
@@ -521,8 +541,8 @@ pub(crate) fn is_cancelled(id: BatchId) -> BoxFuture<'static, Result<bool>> {
 /// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
 pub async fn find_batch(id: BatchId) -> Result<Option<Batch>> {
     let manager = crate::container::built::<QueueManager>("laravel::queue::find_batch()");
-    if let Some(spec) = manager.fakes.find_batch(id) {
-        return Ok(Some(Batch::pending(&spec)));
+    if let Some((spec, cancelled)) = manager.fakes.find_batch(id) {
+        return Ok(Some(Batch::pending(&spec, cancelled)));
     }
 
     Store::open(&manager)?.find(id).await
@@ -530,6 +550,8 @@ pub async fn find_batch(id: BatchId) -> Result<Option<Batch>> {
 
 /// Cancel a batch: its jobs that haven't run yet are skipped, and its `then` jobs never run. Its
 /// `finally` jobs run once the jobs already running finish.
+///
+/// Under a [queue fake](super::fake), this marks a batch the fake recorded as cancelled.
 ///
 /// # Errors
 ///
@@ -540,6 +562,9 @@ pub async fn find_batch(id: BatchId) -> Result<Option<Batch>> {
 /// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
 pub async fn cancel_batch(id: BatchId) -> Result<()> {
     let manager = crate::container::built::<QueueManager>("laravel::queue::cancel_batch()");
+    if manager.fakes.cancel_batch(id) {
+        return Ok(());
+    }
 
     Store::open(&manager)?.cancel(id).await
 }
@@ -592,15 +617,16 @@ impl Batch {
     }
 
     /// A batch a fake recorded, as it would be stored: with every job pending.
-    fn pending(spec: &BatchSpec) -> Self {
+    fn pending(spec: &BatchSpec, cancelled: bool) -> Self {
         let total = u64::try_from(spec.member_ids().len()).unwrap_or(u64::MAX);
+        let now = Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH);
 
         Self::new(
             spec.id,
             spec.name.clone(),
             (total, total, 0),
-            Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH),
-            None,
+            now,
+            cancelled.then_some(now),
             None,
         )
     }
@@ -984,6 +1010,7 @@ mod unsupported {
             _member: uuid::Uuid,
             _ended: Ended,
             _rest: &[uuid::Uuid],
+            _joined: &[uuid::Uuid],
         ) -> Result<Option<Reached>> {
             match self.0 {}
         }

@@ -64,6 +64,9 @@ impl Item {
                 if let Some(names) = then.strip_prefix("add:") {
                     attempt.add_to_batch(names.split(',').map(item).collect::<Vec<_>>());
                 }
+                if let Some(names) = then.strip_prefix("append:") {
+                    attempt.append_to_chain(names.split(',').map(item).collect::<Vec<_>>());
+                }
             }
         }
 
@@ -270,7 +273,6 @@ async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
         "callbacks know their batch"
     );
 
-    // The first failure cancels the batch, so the jobs after it are skipped...
     clear(&app).await;
     let id = dispatch(
         &app,
@@ -288,7 +290,6 @@ async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
     );
     assert!(batch.is_cancelled() && batch.is_finished() && batch.has_failures());
 
-    // ...unless the batch allows failures. Then `then` waits for every job to succeed...
     clear(&app).await;
     let id = dispatch(
         &app,
@@ -384,6 +385,44 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
 }
 
 #[tokio::test]
+async fn a_batch_that_cant_dispatch_a_job_is_cancelled_and_stops_its_chain_once() {
+    let directory = crate::support::TempDir::new("queue-batches-undispatchable");
+    let app = sqlite(&directory, "database").await;
+
+    let error = app
+        .scope(
+            queue::batch((item("a"), queue::chain(item("b")).on_connection("missing")))
+                .finally(Note("finally".into()))
+                .into_future(),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("[missing]"), "{error}");
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["finally"],
+        "the batch is cancelled, and its jobs are skipped"
+    );
+
+    clear(&app).await;
+    app.scope(
+        queue::chain(item("x"))
+            .then(queue::batch([item("a")]).on_connection("missing"))
+            .catch(Note("catch".into()))
+            .into_future(),
+    )
+    .await
+    .unwrap();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["x", "catch"],
+        "the cancelled batch stops the chain, and x succeeded"
+    );
+}
+
+#[tokio::test]
 async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     let directory = crate::support::TempDir::new("queue-batches-running");
     let app = sqlite(&directory, "database").await;
@@ -442,12 +481,52 @@ async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
 }
 
 #[tokio::test]
+async fn jobs_a_batch_job_adds_to_its_chain_and_a_retried_chain_count_as_the_batchs_jobs() {
+    let directory = crate::support::TempDir::new("queue-batches-chain-grows");
+    let app = sqlite(&directory, "database").await;
+
+    let id = dispatch(
+        &app,
+        queue::batch([item_then("a", "append:b,c")]).then(Note("then".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["a", "b", "c", "then"]);
+    assert_eq!(counts(&app, id).await, (3, 0, 0));
+
+    clear(&app).await;
+    let id = dispatch(
+        &app,
+        queue::batch([queue::chain(item_then("x", "fail")).then(item("y"))])
+            .allow_failures()
+            .then(Note("then".into()))
+            .finally(Note("finally".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["x", "failed x", "finally"]);
+    assert_eq!(counts(&app, id).await, (2, 1, 1));
+
+    clear(&app).await;
+    app.resolve::<Repaired>().await.0.store(true, Ordering::SeqCst);
+    app.command(&format!("queue:retry-batch {id}"))
+        .await
+        .assert_successful();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["x", "y", "then"],
+        "the retried job's chain runs before `then`, and `finally` ran already"
+    );
+    assert_eq!(counts(&app, id).await, (2, 0, 0));
+}
+
+#[tokio::test]
 async fn a_job_that_runs_twice_is_counted_once() {
     let directory = crate::support::TempDir::new("queue-batches-twice");
     let app = sqlite(&directory, "database").await;
     let id = dispatch(&app, queue::batch([Hold("twice".into())]).then(Note("then".into()))).await;
 
-    // While the first worker holds the job, its reservation lapses and a second worker runs it...
     let second = async {
         while !records(&app).await.contains(&"twice".to_owned()) {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -588,6 +667,12 @@ async fn the_fake_records_batches_without_running_them() {
             serde_json::to_value(&batch).unwrap()["total_jobs"],
             serde_json::json!(3),
             "a batch serializes for a route to return"
+        );
+
+        queue::cancel_batch(id).await.unwrap();
+        assert!(
+            queue::find_batch(id).await.unwrap().unwrap().is_cancelled(),
+            "the fake cancels a batch it recorded"
         );
     })
     .await;

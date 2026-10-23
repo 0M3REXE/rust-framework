@@ -13,8 +13,8 @@ use super::payload::{Payload, unix_now};
 use crate::Error;
 use crate::cache::Repository;
 
-/// How long the cache keeps a key at least. The keys only tell jobs apart, so they outlast the
-/// job's `debounce_for` ten times over.
+/// How long the cache keeps a debounce ID at least. It outlasts the job's `debounce_for` ten times
+/// over, and the start of a wait outlasts `max_wait`.
 const MIN_TTL: Duration = Duration::from_secs(5 * 60);
 
 /// The cache keys of one debounce ID: the latest dispatch's job ID, and when the first dispatch
@@ -37,29 +37,63 @@ impl Keys {
     }
 }
 
+/// A dispatch's claim on its debounce ID, as the latest dispatch.
+pub(super) struct Claim {
+    latest: String,
+    id: JobId,
+}
+
+impl Claim {
+    /// Give the claim up when the job wasn't pushed, so the job it replaced runs after all.
+    pub(super) async fn release(self) {
+        let released = async {
+            let store = store()?;
+            if store.get::<JobId>(&self.latest).await? == Some(self.id) {
+                store.forget(&self.latest).await?;
+            }
+            Ok::<_, Error>(())
+        };
+
+        if let Err(error) = released.await {
+            cache_failed(&error);
+        }
+    }
+}
+
 /// Make the dispatch the latest of its debounce ID, and return the delay to push it with: the one
 /// the dispatch chose, or else the job's `debounce_for`, or none once its `max_wait` has passed.
+/// A dispatch that ends a `max_wait` leaves the debounce, so a later dispatch can't replace it.
 ///
 /// # Errors
 ///
 /// Fails when the cache can't be written.
-pub(super) async fn claim(payload: &Payload, delay: Option<Duration>) -> crate::Result<Duration> {
+pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> crate::Result<(Duration, Option<Claim>)> {
     let options = Registered::find(&payload.job)
         .map(|registered| registered.options())
         .unwrap_or_default();
     let (Some(keys), Some(debounce_for)) = (Keys::of(payload), options.debounce_for) else {
-        return Ok(delay.unwrap_or_default());
+        return Ok((delay.unwrap_or_default(), None));
     };
     let ttl = debounce_for.saturating_mul(10).max(MIN_TTL);
     let store = store()?;
 
     store.put(&keys.latest, payload.id, ttl).await?;
     let waited = match options.max_wait {
-        Some(max_wait) => waited(&store, &keys, max_wait, ttl).await?,
+        Some(max_wait) => waited(&store, &keys, max_wait, ttl.max(max_wait.saturating_add(debounce_for))).await?,
         None => false,
     };
+    if waited {
+        payload.debounce_id = None;
+    }
+    let claim = Claim {
+        latest: keys.latest,
+        id: payload.id,
+    };
 
-    Ok(delay.unwrap_or(if waited { Duration::ZERO } else { debounce_for }))
+    Ok((
+        delay.unwrap_or(if waited { Duration::ZERO } else { debounce_for }),
+        Some(claim),
+    ))
 }
 
 /// Whether the first dispatch still waiting has waited `max_wait`. The first dispatch of a wait
@@ -78,24 +112,6 @@ async fn waited(store: &Repository, keys: &Keys, max_wait: Duration, ttl: Durati
 
     store.forget(&keys.waiting_since).await?;
     Ok(true)
-}
-
-/// Give up a dispatch's claim when its job wasn't pushed, so the job it replaced runs after all.
-pub(super) async fn release(payload: &Payload) {
-    let Some(keys) = Keys::of(payload) else {
-        return;
-    };
-    let released = async {
-        let store = store()?;
-        if store.get::<JobId>(&keys.latest).await? == Some(payload.id) {
-            store.forget(&keys.latest).await?;
-        }
-        Ok::<_, Error>(())
-    };
-
-    if let Err(error) = released.await {
-        cache_failed(&error);
-    }
 }
 
 /// Whether a later dispatch with the same debounce ID replaced this job. A job whose key the cache

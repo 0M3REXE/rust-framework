@@ -96,7 +96,6 @@ impl MiddlewareGroup {
 
     pub(crate) async fn run(self, attempt: Arc<Attempt>, handle: BoxFuture<'static, Result<()>>) -> Result<()> {
         let mut next = Next(handle);
-        // Each middleware wraps the ones after it, so the last goes on first...
         for entry in self.entries.into_iter().rev() {
             next = Next(entry.middleware.handle(Arc::clone(&attempt), next));
         }

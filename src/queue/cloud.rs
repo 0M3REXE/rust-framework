@@ -2,8 +2,8 @@
 //!
 //! Managed queues are SQS queues. When Laravel Cloud runs its agent beside a worker, the agent
 //! receives the worker's messages and owns their reservations: the worker asks it for the next
-//! job over a Unix socket, and reports each job's outcome back. A release sends the job's next
-//! message to SQS, as the `sqs` driver does, and reports the old message as processed.
+//! job over a Unix socket, and reports each job's outcome back. A release reports the message
+//! as released with its delay, and the agent hides it until then.
 //!
 //! The connection reports to Laravel Cloud's event socket as it goes: each job queued, started
 //! and finished, and each job that fails for good, which Laravel Cloud keeps instead of the
@@ -139,10 +139,15 @@ impl CloudDriver {
                     }));
                 }
                 Opened::Early { envelope, wait } => {
-                    sqs.send(&message.url, envelope, wait, None).await?;
-                    agent
-                        .report(&message.id, message.receipt.as_deref(), "processed", None)
-                        .await?;
+                    // A spawned hop finishes when the worker stops, so it can't send a copy and keep the message...
+                    let (sqs, agent) = (Arc::clone(sqs), Arc::clone(agent));
+                    crate::task::spawn(async move {
+                        sqs.send(&message.url, envelope, wait, None).await?;
+                        agent
+                            .report(&message.id, message.receipt.as_deref(), "processed", None)
+                            .await
+                    })
+                    .await??;
                 }
             }
         }
@@ -222,7 +227,9 @@ impl ReservedJob for CloudJob {
 
     async fn delete(&self) -> Result<bool> {
         let deleted = self.delete_message().await?;
-        self.finished("processed", timestamp()).await;
+        if deleted {
+            self.finished("processed", timestamp()).await;
+        }
 
         Ok(deleted)
     }

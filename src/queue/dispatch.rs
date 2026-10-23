@@ -132,14 +132,17 @@ pub(super) fn send(
     delay: Option<Duration>,
 ) -> BoxFuture<'static, Result<()>> {
     let push = move || async move {
-        let delay = debounce::claim(&payload, delay).await?;
+        let mut payload = payload;
+        let (delay, claim) = debounce::claim(&mut payload, delay).await?;
         if manager.fakes.record(&payload, &connection, &queue, delay) {
             return Ok(());
         }
 
         let pushed = manager.push(&connection, &queue, &payload, delay).await;
-        if pushed.is_err() {
-            debounce::release(&payload).await;
+        if pushed.is_err()
+            && let Some(claim) = claim
+        {
+            claim.release().await;
         }
         pushed
     };

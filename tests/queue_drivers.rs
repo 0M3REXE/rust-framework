@@ -558,7 +558,6 @@ mod sqs {
             "every message was deleted"
         );
 
-        // A retried job goes back onto its SQS queue with all its tries, starting from its first run...
         app.command("queue:retry all").await.assert_successful();
         let result = work(&app, "").await;
         result.assert_successful().assert_output_contains("RETRYING");
@@ -576,7 +575,6 @@ mod sqs {
             .await
             .unwrap();
 
-        // A worker that crashed received the message, and its reservation lapsed...
         let received = client
             .receive_message()
             .queue_url(&url)
@@ -590,7 +588,6 @@ mod sqs {
         result.assert_successful().assert_output_contains("DONE");
         assert_eq!(records(&app).await, ["flaky 3 ran as attempt 2"]);
 
-        // With no tries left, a lapsed reservation fails the job without running it...
         app.scope(async { Flaky { id: 4, failures: 0 }.dispatch().await })
             .await
             .unwrap();
@@ -628,7 +625,6 @@ mod sqs {
         let directory = crate::support::TempDir::new("queue-sqs-delays");
         let app = application(&directory, connection().queue(&name).into()).await;
 
-        // Messages that hopped past SQS's 15 minute limit, one due now and one due in an hour...
         let now = laravel::time::Timestamp::now().as_second();
         let job = |id: u32| {
             serde_json::json!({
@@ -696,7 +692,6 @@ mod sqs {
         .await
         .unwrap();
 
-        // A delayed job would hold up its group, so it isn't sent...
         let error = app
             .scope(
                 Flaky { id: 14, failures: 0 }
@@ -739,7 +734,6 @@ mod sqs {
             "the job behind a retried one waits for it: {ran:?}"
         );
 
-        // ...and a retried job waits out its backoff at the front of its group...
         tokio::time::sleep(Duration::from_millis(1500)).await;
         work(&app, "").await.assert_successful();
         let ran = records(&app).await;

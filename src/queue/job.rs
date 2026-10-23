@@ -271,18 +271,21 @@ inventory::collect!(__Registration);
 
 fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
     let job = decode::<J>(data)?;
-    let middleware = job.middleware();
-    let handle = {
-        let attempt = Arc::clone(&attempt);
-        Box::pin(async move {
-            if let Some(id) = attempt.debounce_id() {
-                super::debounce::running(J::NAME, id).await;
-            }
-            job.handle(&attempt).await
-        })
-    };
 
-    Ok(Box::pin(middleware.run(attempt, handle)))
+    Ok(Box::pin(async move {
+        let middleware = job.middleware();
+        let handle = {
+            let attempt = Arc::clone(&attempt);
+            Box::pin(async move {
+                if let Some(id) = attempt.debounce_id() {
+                    super::debounce::running(J::NAME, id).await;
+                }
+                job.handle(&attempt).await
+            })
+        };
+
+        middleware.run(attempt, handle).await
+    }))
 }
 
 fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Result<BoxFuture<'a, Result<()>>> {

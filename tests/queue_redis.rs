@@ -324,7 +324,6 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
         "the release waits its delay, keeping its attempt"
     );
 
-    // Once due, the released job joins the back of the queue, behind a job pushed while it waited...
     dispatch(&app, Note("second".into())).await;
     app.travel(30.seconds());
     assert_eq!(work(&app, "--max-jobs=1").await.output().matches(" DONE").count(), 1);
@@ -339,7 +338,6 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
         ["second as attempt 1", "release ran as attempt 2"]
     );
 
-    // ...and a delayed job waits for its time.
     app.travel(5.minutes());
     work(&app, "").await.assert_successful();
     assert_eq!(records(&app).await[4..], ["delayed as attempt 1"]);
@@ -372,7 +370,6 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
         result
     };
     let others = async {
-        // The running job's reservation is renewed...
         let reserved = wait_for(&app, &queue, |state| !state.reserved.is_empty()).await;
         assert_eq!(reserved.reserved, scored([("hold", NOW_MS + 60_000)]));
         app.travel(45.seconds());
@@ -388,14 +385,12 @@ async fn a_lapsed_reservation_goes_to_another_worker_and_the_first_leaves_the_jo
             "no other worker took it"
         );
 
-        // ...until it lapses, and another worker takes the job over as its next attempt...
         app.travel(1.minutes());
         let second = work(&app, "");
         let settle = async {
             let taken = wait_for(&app, &queue, |state| state.attempts.get("hold") == Some(&2)).await;
             assert_eq!(taken.reserved, scored([("hold", NOW_MS + 195_000)]));
 
-            // ...so the first worker, finishing late, leaves the job to the second...
             gate.0.send_replace(1);
             first_finished.await.unwrap();
             assert_eq!(
@@ -451,11 +446,9 @@ async fn workers_racing_for_jobs_each_take_different_ones() {
 async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_nothing() {
     let (app, queue) = application(Some(Duration::from_secs(10)));
 
-    // A worker waiting on an empty queue is dropped mid-wait...
     let waiting = tokio::time::timeout(Duration::from_millis(500), app.command("queue:work")).await;
     assert!(waiting.is_err(), "the worker was still waiting");
 
-    // ...which closes its connection, so its wait doesn't take the next job's token...
     tokio::time::sleep(Duration::from_millis(200)).await;
     dispatch(&app, Note("kept".into())).await;
     assert_eq!(
@@ -470,7 +463,6 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
     work(&app, "--max-jobs=1").await.assert_successful();
     assert_eq!(records(&app).await, ["kept as attempt 1"]);
 
-    // A waiting worker takes a job as soon as it's pushed, rather than after its sleep...
     let started = Instant::now();
     let worker = app.command("queue:work --sleep=30 --max-jobs=1");
     let push = async {
@@ -482,6 +474,19 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
     assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
     assert_eq!(records(&app).await[1..], ["woken as attempt 1"]);
     assert_eq!(state(&app, &queue).await, empty());
+
+    let worker = app.command("queue:work --sleep=30 --max-jobs=1");
+    let push = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::join!(
+            dispatch(&app, Note("first".into())),
+            dispatch(&app, Note("second".into()))
+        );
+    };
+    let (result, _) = tokio::join!(worker, push);
+    result.assert_successful();
+    let after = state(&app, &queue).await;
+    assert_eq!((after.available.len(), after.notify), (1, 1), "{after:?}");
 }
 
 async fn sizes(app: &Application, queue: &str) -> QueueSizes {

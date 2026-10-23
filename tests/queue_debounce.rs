@@ -146,6 +146,45 @@ async fn fakes_record_the_debounced_delay() {
     );
 }
 
+#[derive(Serialize, Deserialize)]
+struct Resync(u32);
+
+#[job(debounce_for = 10.seconds(), max_wait = 10.minutes())]
+impl Resync {
+    async fn handle(self) {}
+}
+
+#[tokio::test]
+async fn max_wait_holds_when_it_outlasts_the_debounce_id() {
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    let delays = app
+        .scope(async {
+            let queue = queue::fake();
+            for minute in 0..12 {
+                Resync(minute).dispatch().await?;
+                app.travel(1.minutes());
+            }
+
+            Ok::<_, laravel::Error>(
+                queue
+                    .pushed::<Resync>()
+                    .iter()
+                    .map(|job| job.delay())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .await
+        .unwrap();
+
+    let mut expected = vec![Duration::from_secs(10); 12];
+    expected[10] = Duration::ZERO;
+    assert_eq!(
+        delays, expected,
+        "the dispatch ten minutes after the first doesn't wait"
+    );
+}
+
 #[cfg(feature = "database-sqlite")]
 mod database {
     use laravel::cache;
@@ -294,13 +333,17 @@ mod database {
         dispatch(2, false).await.unwrap();
         app.travel(11.seconds());
         dispatch(3, false).await.unwrap();
-        assert_eq!(available_at(&app).await, [30, 80, 61]);
+        dispatch(33, false).await.unwrap();
+        assert_eq!(available_at(&app).await, [30, 80, 61, 91]);
         work(&app).await.assert_successful();
         app.travel(20.seconds());
         work(&app).await.assert_successful();
-        assert_eq!(records(&app).await, ["recount 3"]);
+        assert_eq!(
+            records(&app).await,
+            ["recount 3"],
+            "the dispatch that ended the wait runs, though a later dispatch started a new one"
+        );
 
-        // A run starts a new wait, so a dispatch over a minute after the last wait began waits again...
         app.travel(10.minutes());
         dispatch(4, false).await.unwrap();
         app.travel(30.seconds());
@@ -309,7 +352,6 @@ mod database {
         dispatch(5, true).await.unwrap();
         assert_eq!(available_at(&app).await, [742 + 30]);
 
-        // A middleware that releases the job before `handle` doesn't...
         app.travel(30.seconds());
         work(&app).await.assert_successful();
         app.travel(31.seconds());
@@ -323,7 +365,6 @@ mod database {
         let directory = crate::support::TempDir::new("queue-debounce-edges");
         let app = application(&directory).await;
 
-        // A replaced job doesn't continue its chain, and a debounced job joining a chain waits...
         app.scope(async {
             queue::chain(Reindex::new(1, "chained"))
                 .then(Note("after the chained job".into()))
@@ -342,7 +383,6 @@ mod database {
         assert_eq!(records(&app).await, ["first link", "reindexed 1 at latest"]);
         app.resolve::<Records>().await.clear();
 
-        // A rolled back dispatch, or one its connection refuses, doesn't replace the pending job...
         app.scope(async {
             Reindex::new(2, "committed").dispatch().await?;
             let rolled_back = db::connection()?
@@ -363,7 +403,6 @@ mod database {
         assert_eq!(records(&app).await, ["reindexed 2 at committed"]);
         app.resolve::<Records>().await.clear();
 
-        // When the cache loses the key, every pending job runs rather than none...
         app.scope(async {
             Reindex::new(3, "first").dispatch().await?;
             Reindex::new(3, "second").dispatch().await?;

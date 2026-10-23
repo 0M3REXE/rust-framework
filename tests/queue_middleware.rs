@@ -295,3 +295,37 @@ async fn a_middlewares_missing_service_fails_the_job_naming_it() {
     );
     assert!(take(&app).await.is_empty());
 }
+
+#[tokio::test]
+async fn a_panic_choosing_middleware_fails_the_job() {
+    #[derive(Serialize, Deserialize)]
+    struct Unchosen;
+
+    #[job]
+    impl Unchosen {
+        fn middleware(&self) -> impl IntoMiddleware {
+            panic!("no middleware for you");
+            #[expect(unreachable_code, reason = "the type of the panicking branch")]
+            record("never")
+        }
+
+        async fn handle(self, records: Inject<Records>) {
+            records.push("handled");
+        }
+
+        async fn failed(self, error: &laravel::Error, records: Inject<Records>) {
+            records.push(format!("failed hook: {error}"));
+        }
+    }
+
+    let app = application("sync");
+    let error = app.scope(async { Unchosen.dispatch().await }).await.unwrap_err();
+    assert!(error.to_string().contains("no middleware for you"), "{error}");
+    let records = take(&app).await;
+    assert!(
+        records.len() == 1 && records[0].starts_with("failed hook: ") && records[0].ends_with("no middleware for you"),
+        "{records:?}"
+    );
+
+    app.job(Unchosen).await.assert_failed();
+}

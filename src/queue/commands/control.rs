@@ -41,8 +41,7 @@ struct Restart;
 #[crate::console::command]
 impl Restart {
     async fn handle(self, console: &mut Console) -> Result<()> {
-        warn_unless_shared(console);
-        store()?
+        shared_store(console)?
             .put(RESTART, time_ordered_uuid()?.to_string(), KEPT_FOR)
             .await?;
 
@@ -67,8 +66,7 @@ struct Pause {
 impl Pause {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
         let paused = Paused::parse(self.queue, self.all, &manager)?;
-        warn_unless_shared(console);
-        store()?.put(&paused.key(), true, KEPT_FOR).await?;
+        shared_store(console)?.put(&paused.key(), true, KEPT_FOR).await?;
 
         console.success(format!("{paused} paused."));
         Ok(())
@@ -91,8 +89,7 @@ struct Continue {
 impl Continue {
     async fn handle(self, manager: Inject<QueueManager>, console: &mut Console) -> Result<()> {
         let paused = Paused::parse(self.queue, self.all, &manager)?;
-        warn_unless_shared(console);
-        let store = store()?;
+        let store = shared_store(console)?;
         let resumed = store.forget(&paused.key()).await?;
         if matches!(paused, Paused::All) {
             console.success("All queues resumed.");
@@ -152,16 +149,31 @@ impl fmt::Display for Paused {
     }
 }
 
-/// Workers in other processes can't read a store kept in this process's memory.
-fn warn_unless_shared(console: &mut Console) {
+/// The default cache store, where the commands leave signals for the workers. A store that keeps
+/// nothing can't carry them, and workers in other processes can't read one kept in this process's
+/// memory.
+fn shared_store(console: &mut Console) -> Result<Repository> {
     let cache = &crate::config().cache;
-    if matches!(cache.stores.get(&cache.default), Some(StoreConfig::Memory)) {
-        console.warn(format!(
+    match cache.stores.get(&cache.default) {
+        Some(StoreConfig::Null) => {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "The default cache store [{}] keeps nothing, so no worker would see this. Set [CACHE_STORE] \
+                     to a shared store, such as [database] or [redis].",
+                    cache.default
+                ),
+            ));
+        }
+        Some(StoreConfig::Memory) => console.warn(format!(
             "The default cache store [{}] is kept in this process's memory, so workers in other processes won't \
              see this. Set [CACHE_STORE] to a shared store, such as [database] or [redis].",
             cache.default
-        ));
+        )),
+        _ => {}
     }
+
+    store()
 }
 
 /// What the commands told a worker, read from the cache before each reservation.

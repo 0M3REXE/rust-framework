@@ -642,12 +642,29 @@ impl Fakes {
         true
     }
 
-    pub(super) fn find_batch(&self, id: BatchId) -> Option<BatchSpec> {
+    /// A batch a fake recorded, and whether it was cancelled since.
+    pub(super) fn find_batch(&self, id: BatchId) -> Option<(BatchSpec, bool)> {
         let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
 
-        recordings
-            .iter()
-            .find_map(|recording| recording.state().batches.iter().find(|batch| batch.id == id).cloned())
+        recordings.iter().find_map(|recording| {
+            let state = recording.state();
+            let batch = state.batches.iter().find(|batch| batch.id == id)?;
+            Some((batch.clone(), state.cancelled.contains(&id)))
+        })
+    }
+
+    /// Cancel a batch a fake recorded, returning whether one did.
+    pub(super) fn cancel_batch(&self, id: BatchId) -> bool {
+        let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
+
+        recordings.iter().any(|recording| {
+            let mut state = recording.state();
+            let recorded = state.batches.iter().any(|batch| batch.id == id);
+            if recorded {
+                state.cancelled.insert(id);
+            }
+            recorded
+        })
     }
 }
 
@@ -666,6 +683,7 @@ struct State {
     except: HashSet<&'static str>,
     records: Vec<Record>,
     batches: Vec<BatchSpec>,
+    cancelled: HashSet<BatchId>,
 }
 
 impl State {

@@ -162,9 +162,10 @@ impl Store {
         Ok(())
     }
 
-    /// Record how one of the batch's jobs ended, and skip `rest`, the jobs of its chain that won't
-    /// run. Returns the thresholds the batch crossed, or `None` when nothing changed, such as
-    /// for a job that was recorded before.
+    /// Record how one of the batch's jobs ended, with `rest`, the later jobs of its chain: they
+    /// won't run when it fails or is skipped, and run again when a retry of it succeeds. `joined`,
+    /// the jobs a success added to its chain, join the batch. Returns the thresholds the batch
+    /// crossed, or `None` when nothing changed, such as for a job that was recorded before.
     ///
     /// A job that succeeds after failing, on a retry, no longer counts as failed.
     pub(crate) async fn record(
@@ -173,6 +174,7 @@ impl Store {
         member: Uuid,
         ended: Ended,
         rest: &[Uuid],
+        joined: &[Uuid],
     ) -> Result<Option<Reached>> {
         self.connection
             .transaction(async |tx| {
@@ -182,28 +184,20 @@ impl Store {
                 let retried = ended == Ended::Succeeded
                     && changed == 0
                     && self.set_status(tx, &batch, &member, "failed", ended).await? > 0;
-                let mut skipped = 0;
-                for chunk in rest.chunks(CHUNK) {
-                    let placeholders = vec!["?"; chunk.len()].join(", ");
-                    let mut query = tx
-                        .query(self.sql(&format!(
-                            "UPDATE {{jobs}} SET status = 'skipped' \
-                             WHERE batch_id = ? AND status = 'pending' AND job_id IN ({placeholders})"
-                        )))
-                        .bind(batch.as_str());
-                    for job in chunk {
-                        query = query.bind(job.to_string());
-                    }
-                    skipped += query.update().await?;
-                }
+                let (skipped, revived) = match ended {
+                    Ended::Failed | Ended::Skipped => (self.move_all(tx, &batch, rest, "pending", "skipped").await?, 0),
+                    Ended::Succeeded if retried => (0, self.move_all(tx, &batch, rest, "skipped", "pending").await?),
+                    Ended::Succeeded => (0, 0),
+                };
                 if retried {
                     changed = 1;
                 }
                 if changed == 0 && skipped == 0 {
                     return Ok(None);
                 }
+                let joined = if ended == Ended::Succeeded { joined } else { &[] };
+                self.insert_members(tx, id, joined).await?;
 
-                // A failed job stays pending, until a retry succeeds...
                 let failed_by = match (ended, retried) {
                     (Ended::Failed, _) => count_u64(changed),
                     (Ended::Succeeded, true) => -1,
@@ -212,10 +206,14 @@ impl Store {
                 let pending_by = match ended {
                     Ended::Failed => 0,
                     Ended::Succeeded | Ended::Skipped => count_u64(changed),
-                } + count_u64(skipped);
+                } + count_u64(skipped)
+                    - count_u64(revived)
+                    - count(joined.len());
                 tx.query(self.sql(
-                    "UPDATE {batches} SET pending_jobs = pending_jobs - ?, failed_jobs = failed_jobs + ? WHERE id = ?",
+                    "UPDATE {batches} SET total_jobs = total_jobs + ?, pending_jobs = pending_jobs - ?, \
+                     failed_jobs = failed_jobs + ? WHERE id = ?",
                 ))
+                .bind(count(joined.len()))
                 .bind(pending_by)
                 .bind(failed_by)
                 .bind(batch.as_str())
@@ -260,12 +258,40 @@ impl Store {
                 Ok(Some(Reached {
                     then: !cancelled && was_pending > 0 && pending == 0,
                     catch: failed_now && was_failed == 0,
-                    finally,
+                    finally: finally && !finished,
                     cancelled,
                     options,
                 }))
             })
             .await
+    }
+
+    /// Move the jobs of `members` that have the status `from` to `to`, returning how many moved.
+    async fn move_all(
+        &self,
+        tx: &mut AnyTransaction<'_>,
+        batch: &str,
+        members: &[Uuid],
+        from: &str,
+        to: &str,
+    ) -> Result<u64> {
+        let mut moved = 0;
+        for chunk in members.chunks(CHUNK) {
+            let placeholders = vec!["?"; chunk.len()].join(", ");
+            let mut query = tx
+                .query(self.sql(&format!(
+                    "UPDATE {{jobs}} SET status = ? WHERE batch_id = ? AND status = ? AND job_id IN ({placeholders})"
+                )))
+                .bind(to)
+                .bind(batch)
+                .bind(from);
+            for job in chunk {
+                query = query.bind(job.to_string());
+            }
+            moved += query.update().await?;
+        }
+
+        Ok(moved)
     }
 
     async fn set_status(

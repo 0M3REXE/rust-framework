@@ -112,7 +112,6 @@ impl Work {
                 }
                 Next::Reserve(unpaused) => unpaused,
             };
-            // Stopping drops a pending reserve, so a long poll, such as Laravel Cloud's, doesn't hold up shutdown...
             let reserved = if unpaused.is_empty() {
                 Ok(None)
             } else {
@@ -142,7 +141,6 @@ impl Work {
                     return Err(error);
                 }
                 Err(error) => {
-                    // Back off while the backend is unavailable, rather than reporting every poll...
                     let wait = error_wait.map_or(sleep.max(Duration::from_secs(1)), |wait: Duration| {
                         (wait * 2).min(MAX_ERROR_WAIT)
                     });

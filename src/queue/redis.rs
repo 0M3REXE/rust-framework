@@ -236,8 +236,9 @@ impl RedisDriver {
         Ok(None)
     }
 
-    /// Wait up to `block_for` for a job to be pushed to any of `queues`, and say whether one was.
-    async fn wait(&self, queues: &[String], block_for: Duration) -> Result<bool> {
+    /// Wait up to `block_for` for a job to be pushed to any of `queues`, and return the notify
+    /// key whose token the wait took, if one was.
+    async fn wait(&self, queues: &[String], block_for: Duration) -> Result<Option<String>> {
         let taken = self.blocking.lock().unwrap_or_else(PoisonError::into_inner).take();
         let mut blocking = match taken {
             Some(blocking) => blocking,
@@ -245,17 +246,18 @@ impl RedisDriver {
         };
         let notify: Vec<String> = queues.iter().map(|queue| key(queue, ":notify")).collect();
 
-        let notified = tokio::time::timeout(block_for + BLOCK_SLACK, blocking.blpop(notify, block_for.as_secs_f64()))
-            .await
-            .map_err(|_| {
-                Error::msg(
-                    500,
-                    format!("Redis connection `{}` didn't answer BLPOP in time", self.connection),
-                )
-            })??;
+        let notified: Option<[String; 2]> =
+            tokio::time::timeout(block_for + BLOCK_SLACK, blocking.blpop(notify, block_for.as_secs_f64()))
+                .await
+                .map_err(|_| {
+                    Error::msg(
+                        500,
+                        format!("Redis connection `{}` didn't answer BLPOP in time", self.connection),
+                    )
+                })??;
         *self.blocking.lock().unwrap_or_else(PoisonError::into_inner) = Some(blocking);
 
-        Ok(notified.is_some())
+        Ok(notified.map(|[notify, _]| notify))
     }
 }
 
@@ -284,10 +286,20 @@ impl Driver for RedisDriver {
             return Ok(Some(job));
         }
 
-        match self.block_for {
-            Some(block_for) if self.wait(queues, block_for).await? => self.take(&connection, queues).await,
-            _ => Ok(None),
-        }
+        let Some(block_for) = self.block_for else {
+            return Ok(None);
+        };
+        let Some(notify) = self.wait(queues, block_for).await? else {
+            return Ok(None);
+        };
+
+        // Reserving takes a token for the job it takes, so the wait's token goes back...
+        let () = crate::redis::client::cmd("RPUSH")
+            .arg(notify)
+            .arg(1)
+            .query_async(&mut connection.clone())
+            .await?;
+        self.take(&connection, queues).await
     }
 
     async fn clear(&self, queue: &str) -> Result<u64> {

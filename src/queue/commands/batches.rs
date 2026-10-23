@@ -42,7 +42,6 @@ impl RetryBatch {
                 failing = true;
                 continue;
             };
-            // The worker skips every job of a cancelled batch, so a retried job would be lost...
             if batch.is_cancelled() {
                 console.error(format!(
                     "Batch [{id}] was cancelled, so its failed jobs can't be retried."
