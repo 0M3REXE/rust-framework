@@ -110,11 +110,13 @@ pub(crate) struct Shared {
     pub(crate) clock: Clock,
     pub(crate) process_fakes: Arc<crate::process::Fakes>,
     pub(crate) http_client_fakes: Arc<crate::http::client::Fakes>,
+    pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
 }
 
 pub(crate) struct RequestState {
     root: String,
     referer: Option<String>,
+    broadcast_socket: Option<String>,
     session: Mutex<Option<Session>>,
     #[cfg(feature = "inertia")]
     inertia: Mutex<Option<crate::inertia::Inertia>>,
@@ -127,6 +129,7 @@ impl RequestState {
         Self {
             root,
             referer,
+            broadcast_socket: None,
             session: Mutex::default(),
             #[cfg(feature = "inertia")]
             inertia: Mutex::default(),
@@ -138,6 +141,11 @@ impl RequestState {
     pub(crate) fn recording_reports(mut self, reports: Option<RecordReports>) -> Self {
         self.reports = reports;
 
+        self
+    }
+
+    pub(crate) fn with_broadcast_socket(mut self, socket: Option<String>) -> Self {
+        self.broadcast_socket = socket;
         self
     }
 }
@@ -334,6 +342,14 @@ impl Context {
         &self.state.app.http_client_fakes
     }
 
+    pub(crate) fn broadcast_fakes(&self) -> &Arc<crate::broadcast::Fakes> {
+        &self.state.app.broadcast_fakes
+    }
+
+    pub(crate) fn broadcast_socket(&self) -> Option<&str> {
+        self.state.request.as_ref()?.broadcast_socket.as_deref()
+    }
+
     pub(crate) fn config(&self) -> &Arc<Config> {
         &self.state.app.config
     }
@@ -469,6 +485,7 @@ impl Shared {
             clock: Clock::default(),
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
+            broadcast_fakes: Arc::default(),
             config,
         })
     }

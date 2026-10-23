@@ -806,6 +806,7 @@ impl ApplicationBuilder {
             .register(&registrar)
             .map_err(StartupError::Queue)?;
         crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
+        crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -900,6 +901,7 @@ impl ApplicationBuilder {
             clock: Clock::default(),
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
+            broadcast_fakes: Arc::default(),
         });
         if let Some(factories) = drivers.cache {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
@@ -956,6 +958,9 @@ pub enum StartupError {
     /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
     #[error("The application's queue is invalid: {0}")]
     Queue(String),
+    /// Broadcasting selects an undefined connection or invalid Reverb settings.
+    #[error("The application's broadcasting is invalid: {0}")]
+    Broadcast(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
@@ -991,6 +996,18 @@ pub struct Routing {
 }
 
 impl Routing {
+    /// Register channel authorization routes and `POST /broadcasting/auth` in the `web` group.
+    /// The channel handlers own identity and access checks. An empty registry denies all channels.
+    /// For a custom path, middleware, or connection, register [`crate::broadcast::Channels`]
+    /// directly as an ordinary POST handler instead.
+    pub fn channels(&mut self, register: impl FnOnce(&mut crate::broadcast::Channels) + 'static) -> &mut Self {
+        self.web(move |routes| {
+            let mut channels = crate::broadcast::Channels::default();
+            register(&mut channels);
+            routes.post("/broadcasting/auth", channels);
+        })
+    }
+
     /// Register web routes: pages and forms, with the `web` middleware group.
     pub fn web(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
         self.files.push((Some(Group::Web), Box::new(routes)));

@@ -36,6 +36,7 @@
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
+    - [Broadcasting](#differs-broadcasting)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
 - [What isn't here yet](#what-isnt-here-yet)
@@ -946,6 +947,29 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `Str::is`, `Str::mask`, and `Str::padLeft` accept lists of patterns, negative positions, and multi-character padding | `resembles` takes one pattern, `mask` takes a range of positions, and padding is one character |
 | `Str::ucfirst`, `lcfirst`, `ucsplit`, `padLeft`, `padRight`, `is`, and `numbers` | `upper_first`, `lower_first`, `split_upper`, `pad_start`, `pad_end`, `resembles`, and `digits`, following Rust's naming. `$request->is('admin/*')` is `request.resembles("admin/*")` |
 | Methods such as `Str::take(-5)` count from the end with negative numbers | Counts are never negative. Take the end with `value.chars().rev()` or a range |
+
+<a name="differs-broadcasting"></a>
+### Broadcasting
+
+[Broadcasting](broadcasting.md) publishes events to Reverb over HTTP. Declare channels with `#[event(broadcast(private = "orders.{order_id}"))]`, or use `#[event(broadcast)]` and implement `Broadcast` for custom behavior. Both forms run ordinary event listeners.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `ShouldBroadcast` queues an event for broadcasting | The event derive registers broadcasting. The dispatcher prepares one delivery job before local listeners |
+| The default payload contains public properties | The default payload contains unrestricted `pub` fields, excluding private and restricted-public fields. `#[event(skip)]` excludes a field, and `#[event(rename = "...")]` changes its payload key |
+| The worker evaluates channels and payload, and may restore models | The dispatcher stores channels and payload when the event executes. Retries reuse those values without deserializing the application event or reloading models |
+| The default event name is the class's qualified name | The default is the struct name without its Rust module path. Echo uses a leading dot to listen to an exact name |
+| Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
+| `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
+| Anonymous broadcasts use `Broadcast::on(...)->as(...)->with(...)->send()` | Use `broadcast::public`, `broadcast::private`, or `broadcast::presence`, then `send(name, payload).await?`. One-offs do not dispatch local events. `send_now` bypasses the queue |
+| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels, plus log and discard connections |
+| The `null` broadcaster discards events, and it's the default connection | The connection is named `discard`, so `BROADCAST_CONNECTION=discard` selects it. It's still the default, including when `BROADCAST_CONNECTION` is empty or `null`, which counts as unset |
+| Log and null broadcasters return no authorization response | Log and discard connections return 403 without issuing subscription grants |
+| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access. Registration alone does not authenticate the request |
+| Channel callbacks return an access decision or member information | Private handlers return `bool` or `Result<bool>`. Presence handlers return `Option<Member>` or `Result<Option<Member>>`, with a trusted member ID and public information |
+| Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
+| One channel registry. Null callback results may fall through | Private and presence channels have separate registrations. The first matching handler decides access. `false` and `None` deny without trying later registrations |
+| Channel patterns support parameter captures within literal text | Captures occupy whole dot-separated segments, with exact case-sensitive matching and no regex or wildcard syntax |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet

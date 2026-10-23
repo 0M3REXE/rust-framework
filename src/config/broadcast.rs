@@ -1,0 +1,273 @@
+//! Named broadcasting connections and the queue used to deliver events.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::time::Duration;
+
+use super::Env;
+
+/// Broadcasting connections, using the discard connection by default.
+#[derive(Clone, Debug)]
+pub struct Broadcasting {
+    /// The connection used for broadcasts. Select `discard` to disable delivery.
+    pub default: String,
+    /// Connection definitions, keyed by application-defined names.
+    pub connections: BTreeMap<String, ConnectionConfig>,
+    /// The queue connection for broadcast jobs. `None` uses the queue's default.
+    pub queue_connection: Option<String>,
+    /// The queue for broadcast jobs. `None` uses the connection's default queue.
+    pub queue: Option<String>,
+}
+
+impl Default for Broadcasting {
+    fn default() -> Self {
+        Self {
+            default: "discard".into(),
+            connections: BTreeMap::from([
+                ("reverb".into(), Reverb::default().into()),
+                ("log".into(), ConnectionConfig::Log),
+                ("discard".into(), ConnectionConfig::Discard),
+            ]),
+            queue_connection: None,
+            queue: None,
+        }
+    }
+}
+
+impl Broadcasting {
+    /// Read `BROADCAST_CONNECTION`, `BROADCAST_QUEUE_CONNECTION`, `BROADCAST_QUEUE`,
+    /// and the default Reverb connection's environment variables.
+    /// A missing or empty connection value selects the discard connection.
+    pub fn from_env(env: &Env) -> Self {
+        let mut config = Self {
+            default: env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "discard".into()),
+            queue_connection: env.get("BROADCAST_QUEUE_CONNECTION"),
+            queue: env.get("BROADCAST_QUEUE"),
+            ..Self::default()
+        };
+        config.add_connection("reverb", Reverb::from_env(env));
+
+        config
+    }
+
+    /// Add a named connection, replacing an existing connection with that name.
+    ///
+    /// ```
+    /// use laravel::config::broadcast::{Broadcasting, Reverb};
+    ///
+    /// let mut broadcasting = Broadcasting::default();
+    /// broadcasting.add_connection("reverb", Reverb::new("app", "key", "secret"));
+    /// broadcasting.default = "reverb".into();
+    /// ```
+    pub fn add_connection(&mut self, name: impl Into<String>, connection: impl Into<ConnectionConfig>) -> &mut Self {
+        self.connections.insert(name.into(), connection.into());
+
+        self
+    }
+}
+
+/// The transport settings for a named broadcasting connection.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum ConnectionConfig {
+    /// Publish events to a Reverb server.
+    Reverb(Reverb),
+    /// Log the event name, channels, payload, and excluded socket at info level.
+    Log,
+    /// Discard delivery without logging or publishing.
+    Discard,
+}
+
+impl From<Reverb> for ConnectionConfig {
+    fn from(settings: Reverb) -> Self {
+        Self::Reverb(settings)
+    }
+}
+
+/// Credentials and HTTP endpoint for a Reverb server.
+///
+/// Defaults do not read the environment. Credentials default to empty strings;
+/// an enabled connection requires nonempty credentials at application startup.
+#[derive(Clone)]
+pub struct Reverb {
+    /// The application ID: ASCII letters, digits, underscores, and hyphens.
+    pub app_id: String,
+    /// The application key used to authenticate requests.
+    pub key: String,
+    /// The secret used to sign requests. Debug output never includes credentials.
+    pub secret: String,
+    /// The server's HTTP or HTTPS origin, without a path, query, or credentials.
+    pub endpoint: String,
+    /// The nonzero deadline for each outgoing request, ten seconds by default.
+    pub timeout: Duration,
+}
+
+impl Default for Reverb {
+    fn default() -> Self {
+        Self::new("", "", "")
+    }
+}
+
+impl fmt::Debug for Reverb {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reverb")
+            .field("app_id", &"[redacted]")
+            .field("key", &"[redacted]")
+            .field("secret", &"[redacted]")
+            .field("endpoint", &"[redacted]")
+            .field("timeout", &self.timeout)
+            .finish()
+    }
+}
+
+impl Reverb {
+    /// Create a connection using `http://localhost:8080` and a ten-second timeout.
+    pub fn new(app_id: impl Into<String>, key: impl Into<String>, secret: impl Into<String>) -> Self {
+        Self {
+            app_id: app_id.into(),
+            key: key.into(),
+            secret: secret.into(),
+            endpoint: "http://localhost:8080".into(),
+            timeout: Duration::from_secs(10),
+        }
+    }
+
+    /// Read `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`,
+    /// `REVERB_PORT`, and `REVERB_SCHEME`. The host, port, and scheme default to
+    /// `localhost`, `8080`, and `http` respectively.
+    pub fn from_env(env: &Env) -> Self {
+        let host = env.get::<String>("REVERB_HOST").unwrap_or_else(|| "localhost".into());
+        let host = if host.parse::<std::net::Ipv6Addr>().is_ok() {
+            format!("[{host}]")
+        } else {
+            host
+        };
+        let port = env.get::<u16>("REVERB_PORT").unwrap_or(8080);
+        let scheme = env.get::<String>("REVERB_SCHEME").unwrap_or_else(|| "http".into());
+
+        Self::new(
+            env.get::<String>("REVERB_APP_ID").unwrap_or_default(),
+            env.get::<String>("REVERB_APP_KEY").unwrap_or_default(),
+            env.get::<String>("REVERB_APP_SECRET").unwrap_or_default(),
+        )
+        .endpoint(format!("{scheme}://{host}:{port}"))
+    }
+
+    /// Set the HTTP or HTTPS origin used to publish events.
+    #[must_use]
+    pub fn endpoint(mut self, endpoint: impl Into<String>) -> Self {
+        self.endpoint = endpoint.into();
+
+        self
+    }
+}
+
+pub(crate) fn validate(settings: &Reverb) -> Result<(), String> {
+    if settings.app_id.is_empty()
+        || !settings
+            .app_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        return Err(
+            "Reverb requires an application ID containing only ASCII letters, digits, underscores, or hyphens".into(),
+        );
+    }
+
+    if settings.key.is_empty() || settings.secret.is_empty() {
+        return Err("Reverb requires an application key and secret".into());
+    }
+
+    let endpoint = url::Url::parse(&settings.endpoint).map_err(|_| "Reverb requires a valid HTTP or HTTPS origin")?;
+    if !matches!(endpoint.scheme(), "http" | "https")
+        || endpoint.host_str().is_none()
+        || !endpoint.username().is_empty()
+        || endpoint.password().is_some()
+        || endpoint.query().is_some()
+        || endpoint.fragment().is_some()
+        || endpoint.path() != "/"
+    {
+        return Err(
+            "Reverb endpoint must be an HTTP or HTTPS origin without credentials, path, query, or fragment".into(),
+        );
+    }
+
+    if settings.timeout.is_zero() || std::time::Instant::now().checked_add(settings.timeout).is_none() {
+        return Err("Reverb requires a finite, nonzero request timeout".into());
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_broadcast_and_reverb_environment_settings() {
+        let env = Env::from_iter([
+            ("BROADCAST_CONNECTION", "reverb"),
+            ("BROADCAST_QUEUE_CONNECTION", "redis"),
+            ("BROADCAST_QUEUE", "broadcasts"),
+            ("REVERB_APP_ID", "app-1"),
+            ("REVERB_APP_KEY", "key"),
+            ("REVERB_APP_SECRET", "secret"),
+            ("REVERB_HOST", "::1"),
+            ("REVERB_PORT", "8443"),
+            ("REVERB_SCHEME", "https"),
+        ]);
+        let broadcasting = Broadcasting::from_env(&env);
+        let ConnectionConfig::Reverb(settings) = &broadcasting.connections["reverb"] else {
+            panic!("expected Reverb settings");
+        };
+
+        assert_eq!(broadcasting.default, "reverb");
+        assert_eq!(broadcasting.queue_connection.as_deref(), Some("redis"));
+        assert_eq!(broadcasting.queue.as_deref(), Some("broadcasts"));
+        assert_eq!(settings.app_id, "app-1");
+        assert_eq!(settings.key, "key");
+        assert_eq!(settings.secret, "secret");
+        assert_eq!(settings.endpoint, "https://[::1]:8443");
+        assert!(validate(settings).is_ok());
+    }
+
+    #[test]
+    fn rejects_unsafe_endpoints_and_app_ids_without_exposing_them() {
+        for endpoint in [
+            "ftp://localhost",
+            "https://key:secret@localhost",
+            "https://localhost/path",
+            "https://localhost?secret=value",
+            "https://localhost#secret",
+        ] {
+            let settings = Reverb::new("app", "key", "secret").endpoint(endpoint);
+            let error = validate(&settings).unwrap_err();
+            assert!(!error.contains(endpoint));
+        }
+
+        for app_id in ["", "../app", "app/id", "app?query", "äpp"] {
+            assert!(validate(&Reverb::new(app_id, "key", "secret")).is_err());
+        }
+
+        let mut settings = Reverb::new("app", "key", "secret");
+        settings.timeout = Duration::ZERO;
+        assert!(validate(&settings).is_err());
+    }
+
+    #[test]
+    fn debug_redacts_credentials_including_an_invalid_endpoint() {
+        let settings = Reverb::new("unique-app", "unique-key", "unique-secret")
+            .endpoint("https://unique-user:unique-password@localhost");
+        let debug = format!("{settings:?}");
+
+        for credential in [
+            "unique-app",
+            "unique-key",
+            "unique-secret",
+            "unique-user",
+            "unique-password",
+        ] {
+            assert!(!debug.contains(credential));
+        }
+    }
+}

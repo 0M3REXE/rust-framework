@@ -99,6 +99,7 @@ ipnet = "2"
 jiff = { version = "0.2.37", features = ["serde", "tzdb-bundle-always"] }
 # The version Axum's router uses, so route conflicts are detected exactly as Axum would.
 matchit = "=0.8.4"
+md-5 = "0.11"
 mime_guess = "2"
 multer = "3"
 minijinja = { version = "2", optional = true, features = ["loader", "json", "urlencode", "loop_controls", "preserve_order"] }

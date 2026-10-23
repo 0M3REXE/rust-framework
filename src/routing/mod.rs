@@ -17,6 +17,7 @@ pub(crate) mod url;
 
 pub(crate) use self::handler::HandlerId;
 pub use self::handler::RouteHandler;
+pub(crate) use self::params::CapturedParams;
 pub use self::params::Params;
 #[doc(hidden)]
 pub use self::resource::{__AddAction, __Missing, __Probe, __SkipAction};

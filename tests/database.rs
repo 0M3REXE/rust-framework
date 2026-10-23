@@ -838,14 +838,17 @@ async fn configured_reader_failures_do_not_fall_back_to_the_writer_and_unused_si
 fn environment_defines_only_the_named_default_and_debug_redacts_credentials() {
     let mut config = Config::from_env(&Env::from_iter([
         ("DB_CONNECTION", "primary"),
-        ("DATABASE_URL", "postgres://user:secret@localhost/app"),
+        ("DATABASE_URL", "postgres://user:database-password-marker@localhost/app"),
     ]));
     assert_eq!(config.database.default, "primary");
     assert_eq!(config.database.connections.len(), 1);
     let primary = config.database.connections.get_mut("primary").unwrap();
     primary.read = Some(Endpoint::new("postgres://reader:reader-secret@localhost/app"));
     primary.write = Some(Endpoint::new("postgres://writer:writer-secret@localhost/app"));
-    assert!(!format!("{config:?}").contains("secret"));
+    let debug = format!("{config:?}");
+    for credential in ["database-password-marker", "reader-secret", "writer-secret"] {
+        assert!(!debug.contains(credential));
+    }
     assert!(Config::default().database.connections.is_empty());
 }
 

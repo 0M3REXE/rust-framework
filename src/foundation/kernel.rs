@@ -91,8 +91,13 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
         .get(header::REFERER)
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let state =
-        RequestState::new(root, referer).recording_reports(request.extensions().get::<RecordReports>().cloned());
+    let socket = request
+        .headers()
+        .get("x-socket-id")
+        .map(|value| value.to_str().unwrap_or_default().to_owned());
+    let state = RequestState::new(root, referer)
+        .recording_reports(request.extensions().get::<RecordReports>().cloned())
+        .with_broadcast_socket(socket);
     let context = Context::new(Arc::clone(&kernel.app), Some(state));
 
     let is_health_check =

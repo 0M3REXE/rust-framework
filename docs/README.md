@@ -57,6 +57,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 
 ## Digging deeper
 
+- [Broadcasting](broadcasting.md)
 - [Cache](cache.md)
 - [Concurrency and tasks](tasks.md)
 - [Events](events.md)
