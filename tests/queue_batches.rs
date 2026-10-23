@@ -60,6 +60,7 @@ impl Item {
                 return Err(laravel::Error::msg(500, format!("{} broke", self.name)));
             }
             "cancel" => attempt.cancel_batch(),
+            "tenant" => records.push(format!("tenant {:?}", laravel::context::get::<String>("tenant"))),
             then => {
                 if let Some(names) = then.strip_prefix("add:") {
                     attempt.add_to_batch(names.split(',').map(item));
@@ -690,7 +691,9 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
             let mut id = None;
             let during = connection
                 .transaction(async |tx| {
-                    id = Some(queue::batch([item("a")]).await?);
+                    laravel::context::add("tenant", "acme");
+                    id = Some(queue::batch([item_then("a", "tenant")]).await?);
+                    laravel::context::add("tenant", "added after the dispatch");
                     tx.query("SELECT COUNT(*) FROM job_batches").scalar::<i64>().await
                 })
                 .await
@@ -701,7 +704,7 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
 
     assert_eq!(during, Some(0));
     work(&app, "").await.assert_successful();
-    assert_eq!(records(&app).await, ["a"]);
+    assert_eq!(records(&app).await, ["a", "tenant Some(\"acme\")"]);
     assert!(find(&app, committed).await.is_finished());
 }
 

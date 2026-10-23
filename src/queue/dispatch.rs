@@ -109,7 +109,7 @@ impl<J: Job> PendingDispatch<J> {
             None => manager.default_queue(J::options().queue, &connection)?,
         };
         let delay = self.delay.map(|delay| delay.remaining());
-        let mut payload = Payload::new(EncodedJob::new(self.job)?, &context);
+        let mut payload = Payload::new(EncodedJob::new(self.job)?, &context.values());
         payload.group = self.group;
         payload.deduplication_id = self.deduplication_id;
         let id = payload.id;
@@ -227,11 +227,12 @@ impl PendingBulk {
             queue: self.queue,
             ..Chain::default()
         };
+        let values = context.values();
         let mut ids = Vec::with_capacity(jobs.len());
         let mut payloads = Vec::with_capacity(jobs.len());
         for job in jobs {
             let (connection, queue) = route.route(&manager, &job.job)?;
-            let payload = Payload::new(job, &context);
+            let payload = Payload::new(job, &values);
             ids.push(payload.id);
             payloads.push((payload, connection, queue));
         }
@@ -299,7 +300,7 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
     let queue = J::options().queue.unwrap_or("default");
-    let mut payload = Payload::new(EncodedJob::new(job)?, &context);
+    let mut payload = Payload::new(EncodedJob::new(job)?, &context.values());
     payload.debounce_id = None;
     if manager.fakes.record(&payload, "sync", queue, Duration::ZERO) {
         return Ok(());

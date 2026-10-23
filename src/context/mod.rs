@@ -29,7 +29,7 @@ use serde::Serialize;
 pub(crate) use self::body::InContext;
 use self::once::Memos;
 pub use self::once::{once, once_for};
-use self::values::Values;
+pub(crate) use self::values::Values;
 pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hidden, has};
 use crate::clock::Clock;
 use crate::config::Config;

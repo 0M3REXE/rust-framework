@@ -12,7 +12,7 @@ use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
 use super::job::Registered;
 use super::{Attempt, JobId};
-use crate::context::Context;
+use crate::context::{Context, Values};
 use crate::{Error, Result};
 
 /// The payload format this version of Laravel Omega writes and reads.
@@ -94,10 +94,9 @@ pub(crate) struct Place<'a> {
 }
 
 impl Payload {
-    /// The payload for dispatching an encoded job from `context`, with its ID, and no chain or batch.
-    pub(crate) fn new(job: EncodedJob, context: &Context) -> Self {
-        let values = context.values();
-
+    /// The payload for dispatching an encoded job with a context's `values`, with its ID, and no
+    /// chain or batch.
+    pub(crate) fn new(job: EncodedJob, values: &Values) -> Self {
         Self {
             version: VERSION,
             id: job.id,
@@ -227,7 +226,7 @@ impl Payload {
 
         self.in_context_with(place, context, async {
             let context = Context::expect("a chained job");
-            chain.dispatch_next(&context, self.batch).await
+            chain.dispatch_next(&context, context.values(), self.batch).await
         })
         .await
     }

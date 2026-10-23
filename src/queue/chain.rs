@@ -2,6 +2,7 @@
 
 use std::future::IntoFuture;
 use std::panic::Location;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -15,7 +16,7 @@ use super::job::Registered;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
-use crate::context::Context;
+use crate::context::{Context, Values};
 use crate::{Error, Result};
 
 /// A job encoded for its payload: its ID, name and data. The ID is chosen when the job is
@@ -169,17 +170,18 @@ impl Chain {
         *self == Self::default()
     }
 
-    /// Dispatch `job` from `context`, carrying this chain as the rest of it. The job, like the
-    /// rest of the chain, belongs to the batch `member_of` names.
+    /// Dispatch `job` from `context` with the context `values`, carrying this chain as the rest
+    /// of it. The job, like the rest of the chain, belongs to the batch `member_of` names.
     pub(crate) async fn dispatch(
         self,
         job: EncodedJob,
         context: &Context,
+        values: &Values,
         delay: Option<Duration>,
         member_of: Option<BatchId>,
     ) -> Result<JobId> {
         let manager = QueueManager::of(context.services());
-        let (payload, connection, queue) = self.into_payload(&manager, job, context, member_of)?;
+        let (payload, connection, queue) = self.into_payload(&manager, job, values, member_of)?;
         let id = payload.id;
 
         send(manager, payload, connection, queue, delay).await?;
@@ -192,11 +194,11 @@ impl Chain {
         self,
         manager: &QueueManager,
         job: EncodedJob,
-        context: &Context,
+        values: &Values,
         member_of: Option<BatchId>,
     ) -> Result<(Payload, String, String)> {
         let (connection, queue) = self.route(manager, &job.job)?;
-        let mut payload = Payload::new(job, context);
+        let mut payload = Payload::new(job, values);
         payload.batch = member_of;
         payload.chain = self;
 
@@ -209,7 +211,7 @@ impl Chain {
     pub(crate) fn into_bulk_payload(
         mut self,
         manager: &QueueManager,
-        context: &Context,
+        values: &Values,
         member_of: Option<BatchId>,
     ) -> Result<Result<(Payload, String, String), Self>> {
         if self.jobs.is_empty() {
@@ -228,15 +230,16 @@ impl Chain {
             return Ok(Err(self));
         }
 
-        self.into_payload(manager, job, context, member_of).map(Ok)
+        self.into_payload(manager, job, values, member_of).map(Ok)
     }
 
-    /// Dispatch the chain's next step from `context`, carrying the rest of the chain: its next
-    /// job, or its next batch, which dispatches the rest once it finishes. Does nothing when no
-    /// step is left.
+    /// Dispatch the chain's next step from `context` with the context `values`, carrying the rest
+    /// of the chain: its next job, or its next batch, which dispatches the rest once it finishes.
+    /// Does nothing when no step is left.
     pub(crate) fn dispatch_next(
         mut self,
         context: &Context,
+        values: Arc<Values>,
         member_of: Option<BatchId>,
     ) -> BoxFuture<'static, Result<()>> {
         let context = context.clone();
@@ -247,8 +250,8 @@ impl Chain {
             }
 
             match self.jobs.remove(0) {
-                Link::Job(job) => self.dispatch(job, &context, None, member_of).await.map(drop),
-                Link::Batch { batch } => batch.dispatch(context, Some((self, member_of))).await.map(drop),
+                Link::Job(job) => self.dispatch(job, &context, &values, None, member_of).await.map(drop),
+                Link::Batch { batch } => batch.dispatch(context, values, Some((self, member_of))).await.map(drop),
             }
         })
     }
@@ -443,7 +446,7 @@ impl PendingChain {
 
         match first {
             Link::Job(first) => rest
-                .dispatch(first, &context, delay, None)
+                .dispatch(first, &context, &context.values(), delay, None)
                 .await
                 .map(ChainDispatched::Job),
             Link::Batch { batch } => {

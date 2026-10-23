@@ -112,7 +112,7 @@ impl<J: Job> TestJob<J> {
                 let context = Context::expect("laravel::testing::RunsJobs::job()");
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
-                let ran = match EncodedJob::new(job).map(|job| Payload::new(job, &context)) {
+                let ran = match EncodedJob::new(job).map(|job| Payload::new(job, &context.values())) {
                     Ok(mut payload) => {
                         payload.debounce_id = None;
                         payload.batch = batch;

@@ -12,6 +12,7 @@ use std::fmt;
 use std::future::IntoFuture;
 use std::panic::Location;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -23,7 +24,7 @@ use super::chain::{Chain, IntoJobs, Iterable, Link};
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
-use crate::context::Context;
+use crate::context::{Context, Values};
 use crate::{Error, Result};
 
 #[cfg(feature = "database")]
@@ -114,7 +115,8 @@ impl BatchSpec {
         continuation: Option<(Chain, Option<BatchId>)>,
     ) -> Result<BatchId> {
         let id = self.id;
-        let dispatch = move || self.dispatch(context, continuation);
+        let values = context.values();
+        let dispatch = move || self.dispatch(context, values, continuation);
 
         #[cfg(feature = "database")]
         crate::db::after_commit(move || async move { dispatch().await.map(drop) }).await?;
@@ -123,8 +125,9 @@ impl BatchSpec {
         Ok(id)
     }
 
-    /// Store the batch, then dispatch its jobs from `context`. A batch that's a step of a chain
-    /// carries the rest of that chain, and the batch that chain belongs to.
+    /// Store the batch, then dispatch its jobs from `context` with `values`, the context values
+    /// from when the batch was dispatched, even if it waited for a transaction to commit. A batch
+    /// that's a step of a chain carries the rest of that chain, and the batch that chain belongs to.
     ///
     /// Dispatching a batch that's already stored does nothing, so a chain dispatching it twice
     /// doesn't run its jobs twice. If a job can't be dispatched, the batch is cancelled, and the
@@ -134,6 +137,7 @@ impl BatchSpec {
     pub(crate) fn dispatch(
         mut self,
         context: Context,
+        values: Arc<Values>,
         continuation: Option<(Chain, Option<BatchId>)>,
     ) -> BoxFuture<'static, Result<BatchId>> {
         Box::pin(async move {
@@ -156,7 +160,7 @@ impl BatchSpec {
             }
 
             let options = self.options.clone();
-            match push(&manager, &store, id, &options, self.jobs, &context).await {
+            match push(&manager, &store, id, &options, self.jobs, &context, &values).await {
                 Err(error) if continues => {
                     if let Some(continuation) = &options.continuation {
                         continuation.chain.call_catch(&error, &context).await;
@@ -184,6 +188,7 @@ async fn push(
     options: &Options,
     jobs: Vec<Chain>,
     context: &Context,
+    values: &Arc<Values>,
 ) -> Result<()> {
     let mut jobs = jobs.into_iter();
     let mut bulk = Bulk::default();
@@ -196,7 +201,7 @@ async fn push(
         }
         let members: Vec<_> = chain.member_ids().collect();
 
-        let chain = match chain.into_bulk_payload(manager, context, Some(id)) {
+        let chain = match chain.into_bulk_payload(manager, values, Some(id)) {
             Ok(Ok((payload, connection, queue))) => {
                 if manager.fakes.record(&payload, &connection, &queue, Duration::ZERO) {
                     continue;
@@ -224,7 +229,7 @@ async fn push(
             .connection
             .clone()
             .unwrap_or_else(|| manager.default_connection().to_owned());
-        let Err(error) = chain.dispatch_next(context, Some(id)).await else {
+        let Err(error) = chain.dispatch_next(context, Arc::clone(values), Some(id)).await else {
             continue;
         };
         if matches!(manager.connection(&connection), Ok(ConnectionConfig::Sync)) {
@@ -404,7 +409,7 @@ async fn add(id: BatchId, jobs: Vec<Chain>, context: &Context) -> Result<()> {
     let members: Vec<_> = jobs.iter().flat_map(Chain::member_ids).collect();
     let options = store.add(id, &members).await?;
 
-    push(&manager, &store, id, &options, jobs, context).await
+    push(&manager, &store, id, &options, jobs, context, &context.values()).await
 }
 
 /// Record how one of the batch's jobs ended, with the rest of its chain and the jobs it added to
@@ -506,7 +511,7 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
         .await;
     }
 
-    chain.dispatch_next(context, member_of).await?;
+    chain.dispatch_next(context, context.values(), member_of).await?;
     match member_of {
         Some(outer) => {
             record(
