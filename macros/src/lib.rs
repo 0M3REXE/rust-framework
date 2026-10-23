@@ -89,11 +89,12 @@ pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// Register an async event listener for opt-in discovery: `#[listener]` or `#[listener(after_commit)]`.
+/// Register an async event listener for opt-in discovery: `#[listener]`, `#[listener(after_commit)]`,
+/// or `#[listener(queued, ..)]` on an async function or a listener struct's impl.
 #[proc_macro_attribute]
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as listener::Args);
-    listener::expand(args, parse_macro_input!(input as syn::ItemFn))
+    listener::expand(args, parse_macro_input!(input as syn::Item))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

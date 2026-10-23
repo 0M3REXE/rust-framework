@@ -1677,4 +1677,6 @@ The worker reads the application's clock, so after a failure you can [travel](te
 
 Unique jobs and built-in job middleware, such as rate limiting and overlap prevention, aren't available yet.
 
+To run an event's listener on the queue, see [queued listeners](events.md#queued-listeners).
+
 For in-process work that doesn't need to survive a restart, [`task::background`](tasks.md#managed-background-work) and [background events](events.md#background-dispatch) run without a queue.

@@ -7,11 +7,11 @@ use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Retur
 
 #[derive(Default)]
 pub(crate) struct Options {
-    name: Option<syn::LitStr>,
-    setters: Vec<TokenStream>,
+    pub(crate) name: Option<syn::LitStr>,
+    pub(crate) setters: Vec<TokenStream>,
     /// The `debounce_for` option, which `max_wait` and a `debounce_id` method need.
-    debounce_for: bool,
-    max_wait: Option<proc_macro2::Span>,
+    pub(crate) debounce_for: bool,
+    pub(crate) max_wait: Option<proc_macro2::Span>,
 }
 
 const OPTIONS: &str =
