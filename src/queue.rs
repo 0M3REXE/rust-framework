@@ -78,7 +78,7 @@ pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 #[doc(hidden)]
 pub use self::chain::{Chain, EncodedJob, Iterable, Link};
-pub use self::chain::{ChainStart, IntoJobs, PendingChain};
+pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
@@ -652,7 +652,7 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
 /// later job once the one before it succeeds. `jobs` is a job, a tuple of jobs of any types, an
 /// iterable of jobs of one type, or a batch, and [`then`](PendingChain::then) adds more.
 ///
-/// Awaiting returns a [`ChainStart`] identifying the first step. The rest of the chain travels
+/// Awaiting returns a [`ChainDispatched`] identifying the first step. The rest of the chain travels
 /// in each job's payload, so a worker that runs the job dispatches the next one. A job may add
 /// to its chain as it runs, with [`Attempt::prepend_to_chain`] and [`Attempt::append_to_chain`].
 ///

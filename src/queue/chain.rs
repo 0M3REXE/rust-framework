@@ -292,7 +292,7 @@ impl Chain {
 
 /// The first step dispatched by a chain.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChainStart {
+pub enum ChainDispatched {
     /// The chain started with this job.
     Job(JobId),
     /// The chain started with this batch.
@@ -424,7 +424,7 @@ impl PendingChain {
         })
     }
 
-    async fn send(self) -> Result<ChainStart> {
+    async fn send(self) -> Result<ChainDispatched> {
         if let Some(error) = self.error {
             return Err(error);
         }
@@ -442,7 +442,10 @@ impl PendingChain {
         };
 
         match first {
-            Link::Job(first) => rest.dispatch(first, &context, delay, None).await.map(ChainStart::Job),
+            Link::Job(first) => rest
+                .dispatch(first, &context, delay, None)
+                .await
+                .map(ChainDispatched::Job),
             Link::Batch { batch } => {
                 if delay.is_some() {
                     return Err(Error::msg(500, "A chain starting with a batch can't have a delay"));
@@ -451,15 +454,15 @@ impl PendingChain {
                 batch
                     .dispatch_after_commit(context, Some((rest, None)))
                     .await
-                    .map(ChainStart::Batch)
+                    .map(ChainDispatched::Batch)
             }
         }
     }
 }
 
 impl IntoFuture for PendingChain {
-    type Output = Result<ChainStart>;
-    type IntoFuture = BoxFuture<'static, Result<ChainStart>>;
+    type Output = Result<ChainDispatched>;
+    type IntoFuture = BoxFuture<'static, Result<ChainDispatched>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

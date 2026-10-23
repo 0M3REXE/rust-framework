@@ -699,7 +699,7 @@ chain
 
 The builder consumes and encodes each iterable when you pass it. Awaiting a chain with no steps, such as one built from an empty iterator, returns an error.
 
-Awaiting dispatches the first step and returns `ChainStart::Job(JobId)` or `ChainStart::Batch(BatchId)`, identifying that step. A job's payload holds the rest of the chain. When the job succeeds, the worker dispatches the next step with the rest of the chain, and so on. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
+Awaiting dispatches the first step and returns `ChainDispatched::Job(JobId)` or `ChainDispatched::Batch(BatchId)`, identifying that step. A job's payload holds the rest of the chain. When the job succeeds, the worker dispatches the next step with the rest of the chain, and so on. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
 
 How an attempt ends decides what happens to the chain:
 
