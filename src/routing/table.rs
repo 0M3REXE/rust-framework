@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::panic::Location;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -49,6 +50,7 @@ struct RouteIdentity {
     uri: String,
     domain: Option<String>,
     group: Option<Group>,
+    location: &'static Location<'static>,
 }
 
 impl CurrentRoute {
@@ -103,6 +105,10 @@ impl CurrentRoute {
 
     pub(crate) fn group(&self) -> Option<Group> {
         self.route.group
+    }
+
+    pub(crate) fn location(&self) -> &'static Location<'static> {
+        self.route.location
     }
 }
 
@@ -651,6 +657,7 @@ fn compile_route(
         uri: route.uri,
         domain: route.domain,
         group,
+        location: route.location,
     });
 
     // Publish the route's limit before middleware can read the body...

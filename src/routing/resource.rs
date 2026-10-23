@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fmt;
+use std::panic::Location;
 
 use axum::handler::Handler;
 use http::Method;
@@ -108,6 +109,7 @@ macro_rules! actions {
     ($($name:ident => $action:ident: $description:literal),* $(,)?) => {
         $(
             #[doc = $description]
+            #[track_caller]
             pub fn $name<H, T>(self, handler: H) -> Self
             where
                 H: Handler<T, ()>,
@@ -125,15 +127,21 @@ impl Resource {
         Self::default()
     }
 
+    #[track_caller]
     fn action<H, T>(mut self, action: Action, handler: H) -> Self
     where
         H: Handler<T, ()>,
         T: 'static,
     {
         self.handlers.retain(|(existing, _)| *existing != action);
+        let location = Location::caller();
         self.handlers.push((
             action,
-            Box::new(move |router: &mut Router, methods: &[Method], uri: &str| router.on_index(methods, uri, handler)),
+            Box::new(move |router: &mut Router, methods: &[Method], uri: &str| {
+                let index = router.on_index(methods, uri, handler);
+                router.route_at(index).location = location;
+                index
+            }),
         ));
         self
     }
@@ -176,6 +184,7 @@ impl __SkipAction for __Probe<__Missing> {
 
 #[doc(hidden)]
 pub trait __AddAction<T> {
+    #[track_caller]
     fn __action(&self, resource: Resource, action: Action) -> Resource;
 }
 
@@ -184,6 +193,7 @@ where
     H: Handler<T, ()>,
     T: 'static,
 {
+    #[track_caller]
     fn __action(&self, resource: Resource, action: Action) -> Resource {
         resource.action(action, self.0.clone())
     }

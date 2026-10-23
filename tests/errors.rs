@@ -531,6 +531,125 @@ async fn debug_pages_show_where_a_handler_panicked() {
     );
 }
 
+struct MissingGateway;
+struct FactoryGateway;
+
+async fn injected_handler(_gateway: laravel::container::Inject<MissingGateway>) {}
+
+#[laravel::http::middleware]
+async fn pass_through(request: Request, next: laravel::http::Next) -> laravel::http::Response {
+    next.run(request).await
+}
+
+const INJECTION_ROUTE_LINE: u32 = line!() + 2;
+fn injection_routes(route: &mut Router) {
+    route.get("/injected", injected_handler);
+    route.get("/factory", |_: laravel::container::Inject<FactoryGateway>| async {});
+    resource_injection_routes(route);
+    fallback_injection_routes(route);
+}
+
+const RESOURCE_INJECTION_LINE: u32 = line!() + 2;
+fn resource_injection_routes(route: &mut Router) {
+    let resource = laravel::routing::Resource::new().index(injected_handler);
+    route.resource("injected-resource", resource);
+}
+
+const FALLBACK_INJECTION_LINE: u32 = line!() + 2;
+fn fallback_injection_routes(route: &mut Router) {
+    route.fallback(injected_handler);
+}
+
+#[tokio::test]
+async fn missing_handler_dependencies_point_to_the_route_registration() {
+    let factory_line = line!() + 1;
+    let factory_error = laravel::Error::msg(500, "gateway credentials are invalid");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_middleware(|middleware, _| {
+            middleware.append(pass_through);
+        })
+        .with_services(move |services| {
+            services.singleton(move |_| {
+                let error = factory_error.clone();
+                async move { Err::<FactoryGateway, _>(error) }
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(injection_routes);
+        })
+        .create();
+
+    for (path, line) in [
+        ("/injected", INJECTION_ROUTE_LINE),
+        ("/injected-resource", RESOURCE_INJECTION_LINE),
+        ("/fallback", FALLBACK_INJECTION_LINE),
+    ] {
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see("MissingGateway")
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
+
+    let json = app.get("/factory").header("accept", "application/json").await.json();
+    assert_eq!(json["file"], "tests/errors.rs");
+    assert_eq!(json["line"], factory_line);
+}
+
+const MISSING_VIEW_LINE: u32 = line!() + 2;
+async fn missing_view() -> laravel::view::View {
+    laravel::view("missing-diagnostic-page", ())
+}
+
+const MISSING_VIEW_ROUTE_LINE: u32 = line!() + 2;
+fn missing_view_routes(route: &mut Router) {
+    route.view("/view-shortcut", "missing-diagnostic-page");
+    route.get("/missing-view", missing_view);
+}
+
+#[tokio::test]
+async fn missing_views_point_to_where_the_view_was_created() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_middleware(|middleware, _| {
+            middleware.append(pass_through);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(missing_view_routes);
+        })
+        .create();
+
+    for (path, line) in [
+        ("/missing-view", MISSING_VIEW_LINE),
+        ("/view-shortcut", MISSING_VIEW_ROUTE_LINE),
+    ] {
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see("missing-diagnostic-page")
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
+}
+
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 async fn debug_pages_select_the_application_frame_for_async_database_errors() {

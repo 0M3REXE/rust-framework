@@ -42,6 +42,7 @@ mod jinja;
 
 use std::borrow::Cow;
 use std::fmt;
+use std::panic::Location;
 use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
@@ -82,6 +83,7 @@ use crate::http::response_headers::PendingHeaders;
 /// extension. Templates refer to each other the same way, as in
 /// `{% extends "layouts.app" %}`. A package's views are named with their
 /// namespace, as in `billing::invoice`.
+#[track_caller]
 pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
     View {
         name: name.into(),
@@ -89,6 +91,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         markup: Vec::new(),
         block: None,
         headers: PendingHeaders::default(),
+        location: Location::caller(),
     }
 }
 
@@ -117,6 +120,7 @@ pub struct View {
     markup: Vec<(String, Html)>,
     block: Option<String>,
     headers: PendingHeaders,
+    location: &'static Location<'static>,
 }
 
 impl View {
@@ -241,12 +245,15 @@ impl View {
         }
 
         if views.finder.extensions().next().is_none() {
-            return Err(ViewError::NoEngines {
+            return Err(Error::from(ViewError::NoEngines {
                 name: self.name.clone(),
-            }
-            .into());
+            })
+            .at(self.location));
         }
-        let file = views.finder.find(&self.name)?;
+        let file = views
+            .finder
+            .find(&self.name)
+            .map_err(|error| Error::from(error).at(self.location))?;
         let engine = views
             .engine(&file.extension)
             .expect("every extension the finder knows has an engine");

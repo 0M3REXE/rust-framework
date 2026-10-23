@@ -1365,7 +1365,12 @@ where
             return Err(unregistered(type_name::<T>(), ""));
         };
 
-        services.resolve().await.map(Inject)
+        services.resolve().await.map(Inject).map_err(|error| {
+            match parts.extensions.get::<crate::routing::CurrentRoute>() {
+                Some(route) if !services.is_registered(TypeId::of::<T>()) => error.at(route.location()),
+                _ => error,
+            }
+        })
     }
 }
 

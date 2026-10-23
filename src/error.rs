@@ -205,13 +205,22 @@ impl Error {
         self
     }
 
-    /// Where the error was made: the `?` that converted it, or the call to
-    /// [`abort`] or [`Error::new`]. Unlike a [backtrace](Self::backtrace),
-    /// it costs nothing to keep. An error from a handler's panic has no
-    /// location, since the panic message says where it happened.
+    /// Where the error originated: the `?` that converted it, or the call
+    /// to [`abort`] or [`Error::new`]. Missing views point to their creation,
+    /// and missing handler dependencies point to the route registration.
+    /// Unlike a [backtrace](Self::backtrace), it costs nothing to keep.
+    /// An error from a handler's panic has no location, since the panic
+    /// message says where it happened.
     #[must_use]
     pub const fn location(&self) -> Option<&'static Location<'static>> {
         self.location
+    }
+
+    pub(crate) fn at(mut self, location: &'static Location<'static>) -> Self {
+        self.location = Some(location);
+        self.trace = None;
+
+        self
     }
 
     pub(crate) fn without_location(mut self) -> Self {

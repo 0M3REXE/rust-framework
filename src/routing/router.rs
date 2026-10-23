@@ -1,4 +1,5 @@
 use std::any::{TypeId, type_name};
+use std::panic::Location;
 
 use axum::Extension;
 use axum::handler::Handler;
@@ -52,6 +53,7 @@ struct Attributes {
 
 impl Router {
     /// Register a route for `GET` and `HEAD` requests.
+    #[track_caller]
     pub fn get<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -61,6 +63,7 @@ impl Router {
     }
 
     /// Register a route for `POST` requests.
+    #[track_caller]
     pub fn post<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -70,6 +73,7 @@ impl Router {
     }
 
     /// Register a route for `PUT` requests.
+    #[track_caller]
     pub fn put<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -79,6 +83,7 @@ impl Router {
     }
 
     /// Register a route for `PATCH` requests.
+    #[track_caller]
     pub fn patch<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -88,6 +93,7 @@ impl Router {
     }
 
     /// Register a route for `DELETE` requests.
+    #[track_caller]
     pub fn delete<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -97,6 +103,7 @@ impl Router {
     }
 
     /// Register a route for `OPTIONS` requests.
+    #[track_caller]
     pub fn options<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -106,6 +113,7 @@ impl Router {
     }
 
     /// Register a route for `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` and `OPTIONS` requests.
+    #[track_caller]
     pub fn any<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -119,6 +127,7 @@ impl Router {
     /// The methods must be ones the router supports: `GET`, `HEAD`, `POST`,
     /// `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE` and `CONNECT`. Other
     /// methods, or none, are reported when the application is created.
+    #[track_caller]
     pub fn on<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -157,6 +166,7 @@ impl Router {
         ResourceRoutes::register(self, name, resource)
     }
 
+    #[track_caller]
     pub(super) fn on_index<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> usize
     where
         H: Handler<T, ()>,
@@ -191,15 +201,18 @@ impl Router {
     ///     route.redirect("/tags/{tag}", "/search?tag={tag}");
     /// }
     /// ```
+    #[track_caller]
     pub fn redirect(&mut self, from: &str, to: &str) -> &mut Route {
         self.redirect_with(from, to, StatusCode::FOUND)
     }
 
     /// Redirect one URI to another with a `301 Moved Permanently`.
+    #[track_caller]
     pub fn permanent_redirect(&mut self, from: &str, to: &str) -> &mut Route {
         self.redirect_with(from, to, StatusCode::MOVED_PERMANENTLY)
     }
 
+    #[track_caller]
     fn redirect_with(&mut self, from: &str, to: &str, status: StatusCode) -> &mut Route {
         let target = to.to_owned();
         let handler = move |Extension(route): Extension<CurrentRoute>| {
@@ -226,11 +239,12 @@ impl Router {
     /// ```
     ///
     /// Like a redirect route, it has no handler, so [`url::route`](crate::url::route) can't link to it.
+    #[track_caller]
     pub fn view(&mut self, uri: &str, name: &str) -> &mut Route {
-        let view = name.to_owned();
+        let view = crate::view::view(name, ());
         let route = self.get(uri, move || {
             let view = view.clone();
-            async move { crate::view::view(view, ()) }
+            async move { view }
         });
 
         route.handler_name = format!("view {name}");
@@ -251,6 +265,7 @@ impl Router {
     ///
     /// Like a redirect route, it has no handler, so [`url::route`](crate::url::route) can't link to it.
     #[cfg(feature = "inertia")]
+    #[track_caller]
     pub fn inertia(&mut self, uri: &str, component: &str) -> &mut Route {
         let page = component.to_owned();
         let route = self.get(uri, move || {
@@ -282,6 +297,7 @@ impl Router {
     ///         .without_middleware::<PreventRequestForgery>();
     /// }
     /// ```
+    #[track_caller]
     pub fn fallback<H, T>(&mut self, handler: H) -> &mut Route
     where
         H: Handler<T, ()>,
@@ -328,6 +344,7 @@ impl Router {
         RouteGroup::new(self).group(routes);
     }
 
+    #[track_caller]
     fn route(&self, methods: &[Method], uri: &str, handler: MethodRouter, handler_name: &str) -> Route {
         Route {
             methods: methods.to_vec(),
@@ -340,6 +357,7 @@ impl Router {
             redirect_to: None,
             problem: None,
             handler,
+            location: Location::caller(),
         }
     }
 
@@ -431,6 +449,7 @@ pub struct Route {
     pub(crate) redirect_to: Option<String>,
     pub(crate) problem: Option<String>,
     pub(crate) handler: MethodRouter,
+    pub(crate) location: &'static Location<'static>,
 }
 
 impl Route {

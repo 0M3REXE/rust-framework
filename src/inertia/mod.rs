@@ -445,6 +445,7 @@ impl RootPage<'_> {
     ///   {{ inertia }}
     /// </body>
     /// ```
+    #[track_caller]
     pub fn view(&self, name: &str) -> View {
         let mut data = ViewData::new();
         for (key, value) in self.view.data {
