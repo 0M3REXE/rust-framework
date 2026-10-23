@@ -567,12 +567,12 @@ To dispatch many jobs at once, pass them to `queue::bulk` and await it. The queu
 ```rust
 use laravel::queue;
 
-let jobs: Vec<_> = subscriber_ids.into_iter().map(|subscriber_id| NotifySubscriber { podcast_id, subscriber_id }).collect();
+let jobs = subscriber_ids.into_iter().map(|subscriber_id| NotifySubscriber { podcast_id, subscriber_id });
 
 queue::bulk(jobs).on_queue("notifications").await?;
 ```
 
-`queue::bulk` takes a job, a `Vec` or array of jobs of one type, or a tuple of jobs of different types. Awaiting returns the jobs' IDs, in the order you passed the jobs. `on_connection` and `on_queue` choose where every job goes. Otherwise, each job goes where a dispatch would send it, and the queue pushes each run of jobs for the same queue together. On the `database` connection, that's one statement per 500 jobs. On `redis`, it's one request per 1,000 jobs, and on `sqs` and Laravel Cloud, one request per 10 jobs.
+`queue::bulk` takes a job, an iterable of jobs of one type, or a tuple of jobs of different types. Iterables include arrays, vectors, and iterator adapters such as `map` and `filter`. The builder consumes and encodes the iterable when you pass it, so it must be finite. Awaiting returns the jobs' IDs, in the order you passed the jobs. `on_connection` and `on_queue` choose where every job goes. Otherwise, each job goes where a dispatch would send it, and the queue pushes each run of jobs for the same queue together. On the `database` connection, that's one statement per 500 jobs. On `redis`, it's one request per 1,000 jobs, and on `sqs` and Laravel Cloud, one request per 10 jobs.
 
 Inside a [database transaction](#database-transactions), the jobs wait for the commit, as a single job does. On the `sync` connection, each job runs in turn, and awaiting returns the first error. A [debounced job](#debounced-jobs) is pushed on its own. If the queue can't push a job, awaiting returns the error, and the jobs before it may already be on the queue. To track the jobs together, or to run jobs once they've all finished, use a [batch](#job-batches).
 
@@ -653,6 +653,21 @@ The worker calls the method straight away, in the context of the job that reache
 
 A chain or batch stores a callback under its type's path, as a job is stored. To keep a callback's name when you move the type, give it a name: `#[callback(name = "imports.finished")]`.
 
+For a callback with one action, put `#[callback]` on an async function instead:
+
+```rust
+#[callback]
+async fn finish_import(import_id: i64, batch: &Batch, imports: Inject<Imports>) -> laravel::Result<()> {
+    imports.complete(import_id, batch.total_jobs()).await
+}
+
+queue::batch(jobs).then(finish_import(import_id)).await?;
+```
+
+The attribute turns the function into a serializable callback constructor. Owned arguments such as `import_id` become its stored data. `&Batch`, `&laravel::Error`, `Inject<T>`, and `Section<T>` come from the worker, so you leave them out when constructing the callback. These arguments can appear in any order. A function with no stored arguments is constructed with `finished()`.
+
+A function without an `&laravel::Error` can be attached with `then` or `finally`. A function with an `&laravel::Error` can be attached with `catch`. A chain's `catch` also requires that the function doesn't take a `&Batch`. Function callbacks support the same `name` option as struct callbacks.
+
 <a name="job-chains"></a>
 ## Job chains
 
@@ -669,7 +684,7 @@ queue::chain((
 .await?;
 ```
 
-`queue::chain` also takes a single job, or a `Vec` or array of jobs of one type. To add more jobs, call `then` with any of the same forms. A `Vec` builds a chain whose length you only know at runtime:
+`queue::chain` also takes a single job, an iterable of jobs of one type, or a [batch](#chains-and-batches). To add more jobs, call `then` with any of the same forms. An iterator builds a chain whose length you only know at runtime:
 
 ```rust
 let mut chain = queue::chain(ProcessPodcast { podcast_id });
@@ -678,13 +693,13 @@ if needs_transcript {
 }
 
 chain
-    .then(platforms.iter().map(|platform| PublishTo { podcast_id, platform: platform.clone() }).collect::<Vec<_>>())
+    .then(platforms.iter().map(|platform| PublishTo { podcast_id, platform: platform.clone() }))
     .await?;
 ```
 
-Awaiting a chain with no jobs, such as one built from an empty `Vec`, returns an error.
+The builder consumes and encodes each iterable when you pass it. Awaiting a chain with no steps, such as one built from an empty iterator, returns an error.
 
-Awaiting dispatches the first job and returns its `JobId`. The first job's payload holds the rest of the chain. When the first job succeeds, the worker dispatches the second job with the rest of the chain in its payload, and so on. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
+Awaiting dispatches the first step and returns `ChainDispatched::Job(JobId)` or `ChainDispatched::Batch(BatchId)`, identifying that step. A job's payload holds the rest of the chain. When the job succeeds, the worker dispatches the next step with the rest of the chain, and so on. Each job keeps its own [options](#job-options) and [middleware](#job-middleware), and gets a new `JobId`.
 
 How an attempt ends decides what happens to the chain:
 
@@ -713,12 +728,12 @@ queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
     .await?;
 ```
 
-As on a single dispatch, `on_queue` overrides each job's `queue` option. `delay` delays only the first job. The worker dispatches each later job as soon as the job before it finishes.
+As on a single dispatch, `on_queue` overrides each job's `queue` option. A batch step uses its own connection and queue settings for its jobs. `delay` delays only the first job and isn't supported when the chain starts with a batch. The worker dispatches each later job as soon as the job before it finishes.
 
 <a name="adding-jobs-to-the-chain"></a>
 ### Adding jobs to the chain
 
-A running job can add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, before the rest of the chain. `append_to_chain` runs a job after every job already in the chain. Both methods take the same forms as `then`, so a tuple or a `Vec` adds several jobs in order:
+A running job can add jobs to its chain through its [`&Attempt`](#inside-a-job). `prepend_to_chain` runs a job next, before the rest of the chain. `append_to_chain` runs a job after every job already in the chain. Both methods take the same forms as `then`, so a tuple or an iterable adds several jobs in order:
 
 ```rust
 async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
@@ -787,7 +802,7 @@ let batch_id = queue::batch([
 .await?;
 ```
 
-`queue::batch` takes an array or a `Vec` of jobs of one type, or a tuple of jobs of different types. Awaiting stores the batch in the [batches tables](#the-batches-tables), dispatches every job, and returns the batch's `BatchId`. The jobs can finish in any order. To run jobs one after another, use a [chain](#chains-and-batches) in the batch.
+`queue::batch` takes an iterable of jobs of one type, such as an array, a `Vec`, or a mapped iterator, or a tuple of jobs of different types. Awaiting stores the batch in the [batches tables](#the-batches-tables), dispatches every job, and returns the batch's `BatchId`. The jobs can finish in any order. To run jobs one after another, use a [chain](#chains-and-batches) in the batch.
 
 Each job of the batch keeps its own [options](#job-options) and [middleware](#job-middleware). By default, each job goes to the default connection and to the queue its options choose. To send every job to one connection and queue, call `on_connection` and `on_queue`.
 
@@ -880,7 +895,21 @@ queue::chain(FlushPodcastCache)
     .await?;
 ```
 
-A chain starts with a job, so put a batch after the first job. The chain continues after a batch that wasn't cancelled, including a batch that [allows failures](#batch-failures) and has failed jobs. If the batch is cancelled, the chain stops. When a job of a batch that doesn't allow failures fails for good, the worker calls the chain's [`catch` callbacks](#chain-failures) with the job's error, after the batch's own. When the queue can't dispatch the batch's jobs, it cancels the batch, calls the chain's `catch` callbacks with that error, and sends the error to your [exception reporting](errors.md#reporting-errors). The job before the batch still succeeds. A batch cancelled with `cancel_batch` stops the chain without calling them. The batch's own `then` callbacks run only if every job succeeded, so the chain can continue after a batch whose `then` callbacks never run.
+A batch can also start the chain:
+
+```rust
+queue::chain(queue::batch([
+    ImportCsv { import_id, rows: 1..=100 },
+    ImportCsv { import_id, rows: 101..=200 },
+]))
+.then(BuildSearchIndex { import_id })
+.then(NotifyImportFinished { import_id })
+.await?;
+```
+
+A chain starting with a batch can't have a `delay`. Its batch waits for a database transaction to commit, as a batch dispatched on its own does.
+
+The chain continues after a batch that wasn't cancelled, including a batch that [allows failures](#batch-failures) and has failed jobs. If the batch is cancelled, the chain stops. When a job of a batch that doesn't allow failures fails for good, the worker calls the chain's [`catch` callbacks](#chain-failures) with the job's error, after the batch's own. When the queue can't dispatch the batch's jobs, it cancels the batch, calls the chain's `catch` callbacks with that error, and sends the error to your [exception reporting](errors.md#reporting-errors). A job before the batch still succeeds. A batch cancelled with `cancel_batch` stops the chain without calling them. The batch's own `then` callbacks run only if every job succeeded, so the chain can continue after a batch whose `then` callbacks never run.
 
 Chains and batches can be nested to any depth. When a batch is a step of a chain that's inside another batch, the inner batch counts as one job of the outer batch.
 
@@ -892,7 +921,7 @@ A job of a batch can add jobs to its batch through its [`&Attempt`](#inside-a-jo
 ```rust
 async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
     let contacts = self.load_contacts().await?;
-    attempt.add_to_batch(contacts.into_iter().map(|contact| ImportContact { contact }).collect::<Vec<_>>());
+    attempt.add_to_batch(contacts.into_iter().map(|contact| ImportContact { contact }));
 
     Ok(())
 }

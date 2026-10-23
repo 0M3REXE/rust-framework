@@ -52,7 +52,7 @@ impl Step {
     ) -> laravel::Result<()> {
         records.push(format!("{} on {}/{}", self.name, attempt.connection(), attempt.queue()));
         match self.then.as_deref().unwrap_or_default().split_once(':') {
-            Some(("prepend", names)) => attempt.prepend_to_chain(names.split(',').map(step).collect::<Vec<_>>()),
+            Some(("prepend", names)) => attempt.prepend_to_chain(names.split(',').map(step)),
             Some(("append", name)) => attempt.append_to_chain(step(name)),
             _ => {}
         }
@@ -181,14 +181,16 @@ async fn clear(app: &Application) {
 async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_failure() {
     let app = configure("sync").create();
 
-    app.scope(
-        queue::chain(step("a"))
-            .then(step("b"))
-            .then(Publish("c".into()))
-            .into_future(),
-    )
-    .await
-    .unwrap();
+    let start = app
+        .scope(
+            queue::chain(["a"].into_iter().map(step))
+                .then(["skip", "b"].into_iter().filter(|name| *name != "skip").map(step))
+                .then(Publish("c".into()))
+                .into_future(),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(start, queue::ChainDispatched::Job(_)));
     assert_eq!(
         records(&app).await,
         ["a on sync/default", "b on sync/default", "publish c on sync/podcasts"]
@@ -406,7 +408,7 @@ async fn the_fake_records_the_first_job_with_the_rest_of_its_chain() {
 
     app.scope(async {
         let fake = queue::fake();
-        queue::chain(step("a"))
+        let start = queue::chain(step("a"))
             .then(step("b"))
             .then(Publish("c".into()))
             .on_queue("shows")
@@ -414,6 +416,7 @@ async fn the_fake_records_the_first_job_with_the_rest_of_its_chain() {
             .catch(Alert("x".into()))
             .await
             .unwrap();
+        assert_eq!(start, queue::ChainDispatched::Job(fake.pushed::<Step>()[0].id()));
         step("lonely").dispatch().await.unwrap();
 
         fake.assert_pushed_times::<Step>(2)
@@ -457,7 +460,10 @@ async fn the_fake_records_the_first_job_with_the_rest_of_its_chain() {
     let error = app
         .scope(async {
             let fake = queue::fake();
-            let error = queue::chain(step("a")).then(unencodable()).await.unwrap_err();
+            let error = queue::chain(step("a"))
+                .then(std::iter::once(unencodable()))
+                .await
+                .unwrap_err();
             fake.assert_nothing_pushed();
             error
         })

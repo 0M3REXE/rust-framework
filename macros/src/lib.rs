@@ -125,13 +125,13 @@ pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Make a serializable struct a batch or chain callback, from the impl holding its async `then`,
-/// `catch` or `finally` methods: `#[callback]` or `#[callback(name = "..")]`. Use through
-/// `laravel::queue::callback`.
+/// Make an async function or a serializable struct's impl a batch or chain callback:
+/// `#[callback]` or `#[callback(name = "..")]`. Function arguments other than `&Batch`,
+/// `&Error`, `Inject<T>` and `Section<T>` become captured fields. Use through `laravel::queue::callback`.
 #[proc_macro_attribute]
 pub fn queue_callback(args: TokenStream, input: TokenStream) -> TokenStream {
     let options = parse_macro_input!(args as queue_callback::Options);
-    queue_callback::expand(options, parse_macro_input!(input as syn::ItemImpl))
+    queue_callback::expand_item(options, parse_macro_input!(input as syn::Item))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

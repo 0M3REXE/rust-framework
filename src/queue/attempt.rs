@@ -127,12 +127,12 @@ impl Attempt {
         self.request(Requested::Fail(error.into()));
     }
 
-    /// Run `jobs` next, in order, before the rest of the chain: a job, a tuple of jobs, or a `Vec`
-    /// or array of jobs of one type. A job that isn't in a chain starts one. The jobs join the
+    /// Run `jobs` next, in order, before the rest of the chain: a job, a tuple of jobs, or an
+    /// iterable of jobs of one type. A job that isn't in a chain starts one. The jobs join the
     /// chain only if this attempt succeeds or deletes the job.
     ///
     /// If a job can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
-    pub fn prepend_to_chain(&self, jobs: impl IntoJobs) {
+    pub fn prepend_to_chain<Kind>(&self, jobs: impl IntoJobs<Kind>) {
         match jobs.into_links() {
             Ok(links) => {
                 self.chain().splice(0..0, links);
@@ -142,11 +142,11 @@ impl Attempt {
     }
 
     /// Run `jobs` at the end of the chain, in order, after every job already in it: a job, a tuple
-    /// of jobs, or a `Vec` or array of jobs of one type. A job that isn't in a chain starts one.
+    /// of jobs, or an iterable of jobs of one type. A job that isn't in a chain starts one.
     /// The jobs join the chain only if this attempt succeeds or deletes the job.
     ///
     /// If a job can't be encoded, this calls [`fail`](Self::fail) with the encoding error.
-    pub fn append_to_chain(&self, jobs: impl IntoJobs) {
+    pub fn append_to_chain<Kind>(&self, jobs: impl IntoJobs<Kind>) {
         match jobs.into_links() {
             Ok(links) => self.chain().extend(links),
             Err(error) => self.fail(error),
@@ -159,13 +159,13 @@ impl Attempt {
         self.batch
     }
 
-    /// Add `jobs` to the job's batch: a job or chain, a tuple of jobs and chains, or a `Vec` or
-    /// array of them. They join the batch, and are dispatched where its jobs go, only if this
+    /// Add `jobs` to the job's batch: a job or chain, a tuple of jobs and chains, or an iterable
+    /// of them. They join the batch, and are dispatched where its jobs go, only if this
     /// attempt succeeds or deletes the job. The batch doesn't finish before they've run.
     ///
     /// If the job isn't one of a batch's jobs, or a job can't be encoded, this calls
     /// [`fail`](Self::fail) with the error.
-    pub fn add_to_batch(&self, jobs: impl IntoBatchJobs) {
+    pub fn add_to_batch<Kind>(&self, jobs: impl IntoBatchJobs<Kind>) {
         if self.batch.is_none() {
             self.fail(Error::msg(
                 500,
