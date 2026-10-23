@@ -176,7 +176,7 @@ Every console command runs inside a `command` span with the command's name, so t
 INFO command{command=reports:generate}: app::reports: Generating the monthly report
 ```
 
-`serve`, `schedule:work`, and `queue:work` run until they're stopped, so they have no command span. Their requests, scheduled tasks, and jobs have spans of their own. Each [scheduled task](scheduling.md) runs inside a `scheduled_task` span with the task's description, and each attempt of a [queued job](queues.md) inside a `job` span with its ID, name, connection, queue, and attempt number.
+`serve`, `schedule:work`, and `queue:work` run until they're stopped, so they have no command span. Their requests, scheduled tasks, and jobs have spans of their own. Each [scheduled task](scheduling.md) runs inside a `scheduled_task` span with the task's description. Each attempt of a [queued job](queues.md) runs inside a `job` span with the job's ID, name, connection, queue, and attempt number.
 
 <a name="adding-context"></a>
 ### Adding context
