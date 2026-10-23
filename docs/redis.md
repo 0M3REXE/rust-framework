@@ -78,7 +78,7 @@ Each connection has two timeouts:
 
 Debug output redacts each connection's URL, which may contain a password.
 
-TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider. The first Redis connection installs `ring` as the default provider for the whole process, unless your application installed one first. To use another provider, such as `aws-lc-rs`, install it in `main` before the application starts.
+TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider. Building the application installs `ring` as the default provider for the whole process, unless your application installed one first. To use another provider, such as `aws-lc-rs`, install it in `main` before the application starts.
 
 <a name="clusters"></a>
 ### Clusters

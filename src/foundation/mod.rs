@@ -731,6 +731,7 @@ impl ApplicationBuilder {
     /// channels, the session driver, and cache stores. See [`StartupError`].
     pub fn try_create(mut self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
+        crate::tls::install_crypto_provider();
 
         let mut providers = std::mem::take(&mut self.framework_providers);
         providers.extend(self.providers.clone());

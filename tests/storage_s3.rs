@@ -6,6 +6,7 @@ use aws_sdk_s3::{
     Client,
     config::{BehaviorVersion, Credentials, Region},
 };
+use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use laravel::config::filesystems::{Filesystems, S3Credentials, S3Disk};
@@ -14,10 +15,17 @@ use laravel::storage::StorageManager;
 #[tokio::test]
 #[ignore = "requires a disposable S3 server with storage-test / storage-test-secret credentials"]
 async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
+    // The upload below builds its own reqwest client, outside an application...
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let endpoint = std::env::var("OMEGA_TEST_S3_ENDPOINT").expect("set OMEGA_TEST_S3_ENDPOINT to a disposable server");
     let client = Client::from_conf(
         aws_sdk_s3::Config::builder()
             .behavior_version(BehaviorVersion::latest())
+            .http_client(
+                aws_smithy_http_client::Builder::new()
+                    .tls_provider(Provider::Rustls(CryptoMode::Ring))
+                    .build_https(),
+            )
             .region(Region::new("us-east-1"))
             .credentials_provider(Credentials::new(
                 "storage-test",

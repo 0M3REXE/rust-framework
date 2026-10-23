@@ -500,7 +500,9 @@ Client::new().configure_transport(|transport| {
 })
 ```
 
-To name reqwest types in your configuration, add `reqwest = { version = "0.13", default-features = false, features = ["rustls"] }` to your application's dependencies. Enable any other reqwest features your options need.
+To name reqwest types in your configuration, add `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }` to your application's dependencies. Enable any other reqwest features your options need.
+
+TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider, which Laravel Omega installs for the whole process when it builds the application, or before the first client outside an application, unless your application installed one first. Avoid reqwest's `rustls` feature: it adds the `aws-lc-rs` provider, whose C library slows down every clean build.
 
 The client still builds the transport on the first network request. Configuration callbacks run in order after Laravel Omega sets the connect timeout. Concurrent first requests can run the callbacks concurrently, so keep them free of side effects. Hooks, fakes, retries, and request timeouts still apply. Use Laravel Omega's `timeout` methods for response deadlines. A timeout set directly on the transport also limits streamed responses, even when Laravel Omega's timeout is zero.
 

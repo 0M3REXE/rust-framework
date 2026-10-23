@@ -27,6 +27,12 @@ name = "opentelemetry"
 path = "tests/opentelemetry.rs"
 required-features = ["opentelemetry"]
 
+# Installs the process's logger, which exports over OTLP.
+[[test]]
+name = "opentelemetry_exporter"
+path = "tests/opentelemetry_exporter.rs"
+required-features = ["opentelemetry"]
+
 # Needs the crate root to itself, as an application's `app::testing`.
 [[test]]
 name = "testing_attribute"
@@ -35,7 +41,7 @@ path = "tests/testing_attribute.rs"
 [features]
 default = ["inertia", "minijinja"]
 ## S3-compatible object storage, with the AWS default credential chain.
-s3 = ["dep:aws-sdk-s3", "dep:aws-config"]
+s3 = ["dep:aws-sdk-s3", "dep:aws-config", "dep:aws-smithy-http-client"]
 ## First-party Inertia support: `laravel::inertia`.
 inertia = ["dep:inertia-omega"]
 ## The built-in view engine: MiniJinja, for `.html` views in Jinja's syntax.
@@ -49,9 +55,9 @@ database-postgres = ["database", "sqlx/postgres"]
 ## MySQL and MariaDB database connections.
 database-mysql = ["database", "sqlx/mysql"]
 ## Named, lazy Redis connections: `laravel::redis`, and the `redis` cache store, session driver and queue driver.
-redis = ["dep:redis", "dep:rustls"]
+redis = ["dep:redis"]
 ## Queue connections on Amazon SQS and Laravel Cloud's managed queues: the `sqs` and `cloud` queue drivers.
-sqs = ["dep:aws-config", "dep:aws-sdk-sqs"]
+sqs = ["dep:aws-config", "dep:aws-sdk-sqs", "dep:aws-smithy-http-client"]
 ## Export traces to OpenTelemetry over OTLP, configured by the standard `OTEL_*` variables.
 opentelemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
 
@@ -60,9 +66,11 @@ aes = "0.9"
 aes-gcm = "0.11"
 anyhow = "1"
 async-stream = { version = "0.3" }
-aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "default-https-client", "credentials-process", "sso"] }
-aws-sdk-s3 = { version = "1", optional = true, default-features = false, features = ["sigv4a", "http-1x", "rt-tokio", "default-https-client"] }
-aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio", "default-https-client"] }
+aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
+aws-sdk-s3 = { version = "1", optional = true, default-features = false, features = ["sigv4a", "http-1x", "rt-tokio"] }
+aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio"] }
+# The AWS SDK's HTTPS client with ring, instead of its default client's aws-lc: see `tls.rs`.
+aws-smithy-http-client = { version = "1.5", optional = true, default-features = false, features = ["rustls-ring"] }
 cap-std = "4"
 axum = { version = "0.8", features = ["original-uri", "matched-path"] }
 backtrace = "0.3"
@@ -109,9 +117,11 @@ percent-encoding = "2"
 pluralizer = "0.6"
 redis = { version = "1.7", optional = true, default-features = false, features = ["acl", "cluster-async", "connection-manager", "geospatial", "script", "streams", "tokio-comp", "tokio-rustls-comp"] }
 regex = "1"
-# Redis's TLS needs a process-wide crypto provider, since dependencies enable both of rustls's.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std"] }
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart", "stream"] }
+# TLS everywhere uses ring, installed as the process-wide crypto provider: see `tls.rs`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# The same version as Inertia's SSR gateway, with rustls but not its aws-lc provider, whose C build is slow.
+# `multipart` and `stream` send files from disk.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }
 serde_urlencoded = "0.7"

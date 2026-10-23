@@ -84,6 +84,7 @@ pub mod stream;
 pub mod task;
 pub mod testing;
 pub mod time;
+mod tls;
 mod type_map;
 pub mod url;
 pub mod validation;
