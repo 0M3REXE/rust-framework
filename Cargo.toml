@@ -27,6 +27,12 @@ name = "opentelemetry"
 path = "tests/opentelemetry.rs"
 required-features = ["opentelemetry"]
 
+# Installs the process's logger, which exports over OTLP.
+[[test]]
+name = "opentelemetry_exporter"
+path = "tests/opentelemetry_exporter.rs"
+required-features = ["opentelemetry"]
+
 # Needs the crate root to itself, as an application's `app::testing`.
 [[test]]
 name = "testing_attribute"
