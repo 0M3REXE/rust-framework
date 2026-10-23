@@ -99,6 +99,50 @@ impl Alert {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Trail(String);
+
+fn trail() -> String {
+    laravel::context::get::<Vec<String>>("trail")
+        .unwrap_or_default()
+        .join(">")
+}
+
+#[job]
+impl Trail {
+    async fn handle(self, records: Inject<Records>) -> laravel::Result<()> {
+        let mut trail = laravel::context::get::<Vec<String>>("trail").unwrap_or_default();
+        trail.push(self.0.clone());
+        laravel::context::add("trail", &trail);
+        records.push(trail.join(">"));
+        if self.0.ends_with('!') {
+            return Err(Broke(self.0).into());
+        }
+
+        Ok(())
+    }
+
+    async fn failed(self, records: Inject<Records>) {
+        records.push(format!("failed hook sees {}", trail()));
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct SeeTrail;
+
+#[callback]
+impl SeeTrail {
+    async fn catch(self, records: Inject<Records>) {
+        records.push(format!("catch sees {}", trail()));
+    }
+}
+
+fn trail_chain(last: &str) -> queue::PendingChain {
+    queue::chain((Trail("a".into()), Trail("b".into()), Trail(last.into()))).catch(SeeTrail)
+}
+
+const TRAIL_RECORDS: [&str; 5] = ["a", "a>b", "a>b>c!", "catch sees a>b>c!", "failed hook sees a>b>c!"];
+
 /// Can't be encoded, since JSON object keys must be strings.
 #[derive(Serialize, Deserialize)]
 struct Unencodable(BTreeMap<(u8, u8), u8>);
@@ -194,6 +238,15 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
         ],
         "the failed job runs its hook once and the rest of the chain doesn't run"
     );
+}
+
+#[tokio::test]
+async fn each_job_in_a_chain_sees_the_context_values_the_jobs_before_it_added() {
+    let app = configure("sync").create();
+
+    let error = app.scope(trail_chain("c!").into_future()).await.unwrap_err();
+    assert!(error.is::<Broke>(), "{error}");
+    assert_eq!(records(&app).await, TRAIL_RECORDS);
 }
 
 #[tokio::test]
@@ -569,6 +622,16 @@ mod database {
         );
         assert_eq!(count(&app, "jobs").await, 0);
         assert_eq!(count(&app, "failed_jobs").await, 0);
+    }
+
+    #[tokio::test]
+    async fn the_worker_passes_context_values_down_the_chain() {
+        let directory = crate::support::TempDir::new("queue-chains-context");
+        let app = application(&directory, "database").await;
+
+        app.scope(trail_chain("c!").into_future()).await.unwrap();
+        work(&app, "database").await.assert_successful();
+        assert_eq!(records(&app).await, TRAIL_RECORDS);
     }
 
     #[tokio::test]

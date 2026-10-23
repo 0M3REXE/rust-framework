@@ -455,7 +455,7 @@ impl ProcessPodcast {
 
 `handle` consumes the job and returns `()` or `laravel::Result<()>`. Besides `self`, it can take [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and an [`&Attempt`](#inside-a-job), in any order. The job's data belongs in its fields, so other arguments are a compile error. If a service isn't registered, the job fails with an error that names it.
 
-Each job runs in its own fresh [application context](context.md), as a scheduled task does, so `config`, `resolve`, URLs, and `once` all work, with no HTTP request or session. The context starts with the [context values](context.md) of the code that dispatched the job, and the job's log lines carry a `job` span with its ID, name, connection, queue, and attempt number.
+Each job runs in its own fresh [application context](context.md), as a scheduled task does, so `config`, `resolve`, URLs, and `once` all work, with no HTTP request or session. The context starts with the [context values](context.md) of the code that dispatched the job. Values the job adds carry on to its `failed` hook, the [callbacks](#callbacks) it causes, and the next job in its [chain](#job-chains). The job's log lines carry a `job` span with its ID, name, connection, queue, and attempt number.
 
 Put jobs in any module, such as `src/jobs/`, as long as the module is compiled. There's nothing to register. Jobs can't be generic, and the struct's `impl` can't be a trait impl.
 

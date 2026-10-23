@@ -62,7 +62,12 @@ pub(crate) struct Ran {
     pub(crate) outcome: Outcome,
     pub(crate) chain: Chain,
     pub(crate) batch: BatchChanges,
+    /// The context values the job's code left, which its chain and batch carry on with.
+    pub(crate) context: Option<ContextValues>,
 }
+
+/// A context's logged and hidden values.
+pub(crate) type ContextValues = (Map<String, Value>, Map<String, Value>);
 
 impl Ran {
     /// A run that ended before the job's own code ran.
@@ -71,6 +76,7 @@ impl Ran {
             outcome,
             chain: Chain::default(),
             batch: BatchChanges::default(),
+            context: None,
         }
     }
 
@@ -170,10 +176,12 @@ impl Payload {
                 (Some(Requested::Delete), Ok(())) => Outcome::Deleted,
                 (None, Ok(())) => Outcome::Succeeded,
             };
+            let values = Context::expect("a queued job").values();
             Ran {
                 outcome,
                 chain,
                 batch: attempt.take_batch_changes(),
+                context: Some((values.logged.clone(), values.hidden().clone())),
             }
         })
         .await
@@ -185,13 +193,15 @@ impl Payload {
     ///
     /// A job is recorded before the next step of its chain is dispatched. The next step is
     /// already counted, so the batch can't finish early, and a job that runs again because the
-    /// dispatch failed isn't counted twice.
+    /// dispatch failed isn't counted twice. Both happen with the context values the job's code
+    /// left, so the next job sees the values this one added.
     pub(crate) async fn finish(
         &self,
         place: Place<'_>,
         outcome: &Outcome,
         chain: Chain,
         mut changes: BatchChanges,
+        context: Option<&ContextValues>,
     ) -> Result<()> {
         let ended = match outcome {
             Outcome::Succeeded | Outcome::Deleted => Some(Ended::Succeeded),
@@ -205,7 +215,7 @@ impl Payload {
                     .filter(|member| !self.chain.member_ids().any(|own| own == *member))
                     .collect();
             }
-            self.in_context(place, async {
+            self.in_context_with(place, context, async {
                 let context = Context::expect("a batched job");
                 batch::settle(id, self.id, ended, None, &self.chain, changes, &context).await
             })
@@ -215,7 +225,7 @@ impl Payload {
             return Ok(());
         }
 
-        self.in_context(place, async {
+        self.in_context_with(place, context, async {
             let context = Context::expect("a chained job");
             chain.dispatch_next(&context, self.batch).await
         })
@@ -232,15 +242,20 @@ impl Payload {
             queue,
             number: 1,
         };
-        let Ran { outcome, chain, batch } = self.attempt(place).await;
-        let finished = self.finish(place, &outcome, chain, batch).await;
+        let Ran {
+            outcome,
+            chain,
+            batch,
+            context,
+        } = self.attempt(place).await;
+        let finished = self.finish(place, &outcome, chain, batch, context.as_ref()).await;
 
         match outcome {
             Outcome::Failed { error, .. } => {
                 if let Err(error) = finished {
                     self.report(place, error).await;
                 }
-                self.run_failed_hook(place, &error).await;
+                self.run_failed_hook(place, &error, context.as_ref()).await;
                 Err(error)
             }
             _ => finished,
@@ -248,10 +263,11 @@ impl Payload {
     }
 
     /// Once the job has failed for good, record the failure in its batch, call its chain's
-    /// `catch` callbacks, then run its `failed` hook on a fresh copy decoded from the payload. Their
-    /// failures are reported. A job that can't be found or decoded doesn't run its hook.
-    pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error) {
-        self.in_context(place, async {
+    /// `catch` callbacks, then run its `failed` hook on a fresh copy decoded from the payload,
+    /// each with `values`, the context values the job's code left, when it ran. Their failures
+    /// are reported. A job that can't be found or decoded doesn't run its hook.
+    pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error, values: Option<&ContextValues>) {
+        self.in_context_with(place, values, async {
             let context = Context::expect("a failed job's chain");
             if let Some(id) = self.batch {
                 let recorded = batch::settle(
@@ -274,7 +290,7 @@ impl Payload {
             return;
         };
 
-        self.in_context(place, async {
+        self.in_context_with(place, values, async {
             let attempt = Attempt::new(self, registered.name(), place);
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
                 Ok(failed) => super::catch(failed).await,
@@ -295,8 +311,23 @@ impl Payload {
 
     /// Run `future` in a fresh context with the dispatching context's values, inside the job's span.
     pub(crate) async fn in_context<F: Future>(&self, place: Place<'_>, future: F) -> F::Output {
+        self.in_context_with(place, None, future).await
+    }
+
+    /// Run `future` in a fresh context with `values`, or else the dispatching context's, inside
+    /// the job's span.
+    async fn in_context_with<F: Future>(
+        &self,
+        place: Place<'_>,
+        values: Option<&ContextValues>,
+        future: F,
+    ) -> F::Output {
         let context = Context::expect("a queued job").fresh();
-        context.restore_values(self.context.clone(), self.hidden_context.clone());
+        let (logged, hidden) = values.map_or_else(
+            || (self.context.clone(), self.hidden_context.clone()),
+            |(logged, hidden)| (logged.clone(), hidden.clone()),
+        );
+        context.restore_values(logged, hidden);
         let span = tracing::info_span!(
             target: "laravel::queue",
             "job",

@@ -11,7 +11,7 @@ use tokio::time::Instant;
 use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
 use super::job::Registered;
-use super::payload::{Outcome, Payload, Place, Ran, unix_now};
+use super::payload::{ContextValues, Outcome, Payload, Place, Ran, unix_now};
 use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
 use crate::context::Context;
 use crate::{Error, Result};
@@ -82,37 +82,49 @@ impl Worker {
         let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
         let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
 
-        let outcome = match exhausted(&job, &payload, &options, errors.as_ref()).await {
-            Some(error) => Outcome::Failed { error, retry: false },
+        let (outcome, context) = match exhausted(&job, &payload, &options, errors.as_ref()).await {
+            Some(error) => (Outcome::Failed { error, retry: false }, None),
             None => {
-                let outcome = self
+                let ran = self
                     .with_heartbeat(&job, async {
                         match tokio::time::timeout(timeout, payload.attempt(place)).await {
-                            Ok(Ran { outcome, chain, batch }) => {
+                            Ok(Ran {
+                                outcome,
+                                chain,
+                                batch,
+                                context,
+                            }) => {
                                 // The job stays queued until its batch and chain have it, so neither is lost...
-                                match payload.finish(place, &outcome, chain, batch).await {
-                                    Ok(()) => outcome,
-                                    Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
-                                        payload.report(place, error).await;
-                                        outcome
-                                    }
-                                    Err(error) => Outcome::Failed { error, retry: true },
-                                }
+                                let outcome =
+                                    match payload.finish(place, &outcome, chain, batch, context.as_ref()).await {
+                                        Ok(()) => outcome,
+                                        Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
+                                            payload.report(place, error).await;
+                                            outcome
+                                        }
+                                        Err(error) => Outcome::Failed { error, retry: true },
+                                    };
+                                (outcome, context)
                             }
-                            Err(_) => Outcome::Failed {
-                                error: JobTimedOut::new(timeout).into(),
-                                retry: true,
-                            },
+                            Err(_) => (
+                                Outcome::Failed {
+                                    error: JobTimedOut::new(timeout).into(),
+                                    retry: true,
+                                },
+                                None,
+                            ),
                         }
                     })
                     .await;
                 if let Some(errors) = &errors {
                     errors.finished().await;
                 }
-                outcome
+                ran
             }
         };
-        let outcome = self.settle(&job, &payload, place, &options, timeout, outcome).await?;
+        let outcome = self
+            .settle(&job, &payload, place, &options, outcome, context.as_ref())
+            .await?;
         let duration = started.elapsed();
 
         payload
@@ -150,8 +162,8 @@ impl Worker {
         payload: &Payload,
         place: Place<'_>,
         options: &JobOptions,
-        timeout: Duration,
         outcome: Outcome,
+        context: Option<&ContextValues>,
     ) -> Result<JobOutcome> {
         let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
         let outcome = match outcome {
@@ -187,7 +199,8 @@ impl Worker {
                         None => false,
                     };
                 if done {
-                    self.fail(job, payload, place, timeout, error).await?
+                    let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+                    self.fail(job, payload, place, timeout, error, context).await?
                 } else {
                     payload.report(place, error).await;
                     self.finish(job.release(backoff(&options.backoff, job.attempts())).await?);
@@ -211,6 +224,7 @@ impl Worker {
         place: Place<'_>,
         timeout: Duration,
         error: Error,
+        context: Option<&ContextValues>,
     ) -> Result<JobOutcome> {
         match job.fail(&error).await? {
             Failed::Lost => {
@@ -220,7 +234,7 @@ impl Worker {
             Failed::Removed => self.record(job, payload.id, &error).await,
             Failed::Kept => {}
         }
-        if tokio::time::timeout(timeout, payload.run_failed_hook(place, &error))
+        if tokio::time::timeout(timeout, payload.run_failed_hook(place, &error, context))
             .await
             .is_err()
         {

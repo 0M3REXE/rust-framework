@@ -127,6 +127,7 @@ impl<J: Job> TestJob<J> {
                         outcome: Outcome::Failed { error, retry: false },
                         chain: Default::default(),
                         batch: Default::default(),
+                        context: None,
                     },
                 };
 
