@@ -951,20 +951,20 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-broadcasting"></a>
 ### Broadcasting
 
-[Broadcasting](broadcasting.md) publishes events to Reverb using the same HTTP publishing protocol. `#[event(broadcast(private = "orders.{order_id}"))]` supplies channels on the event struct. Use bare `#[event(broadcast)]` and an `impl Broadcast` for custom behavior. Both forms keep ordinary event listeners.
+[Broadcasting](broadcasting.md) publishes events to Reverb over HTTP. Declare channels with `#[event(broadcast(private = "orders.{order_id}"))]`, or use `#[event(broadcast)]` and implement `Broadcast` for custom behavior. Both forms run ordinary event listeners.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `ShouldBroadcast` queues an event for broadcasting | The event derive registers broadcasting. The dispatcher prepares one delivery job before local listeners |
-| The default payload contains public properties | The default payload contains unrestricted `pub` fields. Private and restricted-public fields stay out. `#[event(skip)]` and `#[event(rename = "...")]` control fields |
-| The worker evaluates channels and payload, and may restore models | Channels and payload are frozen when the event executes. Retries reuse that result, without deserializing the application event or reloading models |
+| The default payload contains public properties | The default payload contains unrestricted `pub` fields, excluding private and restricted-public fields. `#[event(skip)]` excludes a field, and `#[event(rename = "...")]` changes its payload key |
+| The worker evaluates channels and payload, and may restore models | The dispatcher stores channels and payload when the event executes. Retries reuse those values without deserializing the application event or reloading models |
 | The default event name is the class's qualified name | The default is the struct name without its Rust module path. Echo uses a leading dot to listen to an exact name |
 | Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
 | `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
-| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and private/presence subscription authorization |
-| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access; registration alone does not require an authenticated user |
+| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels |
+| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access. Registration alone does not authenticate the request |
 | Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
-| One channel registry; null callback results may fall through | Separate private/presence registrations. The first matching handler decides access; false and absent members deny immediately |
+| One channel registry. Null callback results may fall through | Private and presence channels have separate registrations. The first matching handler decides access. `false` and `None` deny without trying later registrations |
 | Channel patterns support parameter captures within literal text | Captures occupy whole dot-separated segments, with exact case-sensitive matching and no regex or wildcard syntax |
 
 <a name="what-isnt-here-yet"></a>
