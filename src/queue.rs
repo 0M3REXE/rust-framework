@@ -353,6 +353,15 @@ impl QueueManager {
         Ok(own.unwrap_or_else(|| connection.queue()).to_owned())
     }
 
+    /// The `messaging.system` a connection's job spans name: `aws_sqs` for SQS and Laravel Cloud,
+    /// or else its driver.
+    fn messaging_system(&self, connection: &str) -> Option<&str> {
+        match self.connection(connection).ok()? {
+            ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Some("aws_sqs"),
+            config => Some(config.driver()),
+        }
+    }
+
     async fn push(&self, connection: &str, queue: &str, payload: &Payload, delay: Duration) -> Result<()> {
         match self.connection(connection)? {
             ConnectionConfig::Null => Ok(()),

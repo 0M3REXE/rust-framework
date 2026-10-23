@@ -16,7 +16,7 @@
 
 A trace shows where a request spent its time. The queries it ran, the cache keys it read, and the services it called each appear as a timed span inside the request's span. When those services trace their requests too, one trace follows the work through all of them.
 
-Laravel Omega exports traces with [OpenTelemetry](https://opentelemetry.io), so you can send them to any tracing tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger. You don't need to instrument your application. Every request, console command, outgoing request, query, cache operation, and Redis command is already a span.
+Laravel Omega exports traces with [OpenTelemetry](https://opentelemetry.io), so you can send them to any tracing tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger. You don't need to instrument your application. Every request, console command, queued job, outgoing request, query, cache operation, and Redis command is already a span.
 
 <a name="exporting-traces"></a>
 ## Exporting traces
@@ -83,11 +83,14 @@ Each span follows OpenTelemetry's semantic conventions, so your tracing tool can
 | --- | --- | --- |
 | Each request | The method and route, such as `GET /users/{user}`. The method alone when no route matches | `http.request.method`, `http.route`, `url.path`, `url.scheme`, and `http.response.status_code`. A `5xx` response marks the span as failed |
 | Each [outgoing request](http-client.md), including its retries | The method | `http.request.method`, `url.full` without its query or credentials, `server.address`, `server.port`, and `http.response.status_code`. A `4xx` or `5xx` response, or no response, marks the span as failed |
-| Each [console command](console.md), except `serve` and `schedule:work` | The command's name, such as `reports:generate` | `process.exit.code`. A nonzero exit code marks the span as failed |
+| Each [console command](console.md), except `serve`, `schedule:work`, and `queue:work` | The command's name, such as `reports:generate` | `process.exit.code`. A nonzero exit code marks the span as failed |
+| Each attempt of a [queued job](queues.md) | The job's name | `messaging.system`, `messaging.operation.type`, `messaging.destination.name` for the queue, and `messaging.message.id` for the job's ID. `messaging.system` is `aws_sqs` on SQS and Laravel Cloud, and the connection's driver on other connections. A failed attempt marks the span as failed |
 | Each [scheduled task](scheduling.md) | The task's description | |
 | Each [database](database.md) query | The statement, such as `SELECT` | `db.system.name`, `db.operation.name`, and `db.query.text`. The query text has its placeholders, not the bound values |
 | Each [cache](cache.md) operation | `cache.get`, `cache.put`, `cache.remove`, `cache.increment`, or `cache.flush` | `cache.store`, `cache.key`, and `cache.hit` for a read |
 | Each [Redis](redis.md) command or pipeline | The command, such as `GET`, or `PIPELINE` | `db.system.name` and `db.operation.name`. The exporter doesn't send the arguments |
+
+A queue worker sends no spans for its upkeep: reserving the next job, checking for `queue:restart`, and renewing the reservation of the job it runs. So an idle worker sends nothing, and a long job's trace shows only the job's own work.
 
 Spans also keep the fields your log lines show, such as the request's `id` and `route`. A request's span ends when the server has sent the whole response, including a streamed body.
 
@@ -99,6 +102,8 @@ Messages you log inside a span become that span's events, filtered by your [log 
 A request can arrive with the W3C Trace Context headers, `traceparent` and `tracestate`. That request continues the trace the headers name, so its span appears inside the calling service's trace. A request without the headers, or with headers that aren't valid, starts a new trace.
 
 Each [outgoing request](http-client.md) sends the same headers, naming its own span. The services you call can then continue your trace.
+
+A [queued job](queues.md) continues the trace of the code that dispatched it. The job stores the `traceparent` and `tracestate` values of the dispatching span. Each attempt's span then appears in the dispatching request's or command's trace, even when a worker on another server runs the job. A retry continues the same trace, so every attempt appears there as its own span. The next job in a [chain](queues.md#job-chains) continues the trace of the job before it. A job dispatched outside any span has no trace to continue, so each of its attempts starts a new trace.
 
 Any client can send these headers, so a request to a public endpoint can join a trace that someone else started. The headers change only how your tracing tool groups the request's spans.
 

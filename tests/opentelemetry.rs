@@ -1,14 +1,16 @@
 //! Installing the logger sets the process's subscriber, so this file is its own test binary, with
 //! one test.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
+use laravel::config::queue::{ConnectionConfig, FailedJobs};
 use laravel::console::Console;
 use laravel::http::client;
+use laravel::queue::{Driver, Job, ReservedJob};
 use laravel::routing::Router;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use opentelemetry::trace::{SpanId, SpanKind, TraceId};
@@ -39,7 +41,77 @@ impl Report {
     }
 }
 
+/// Keeps jobs in memory, so a worker in the same process runs them.
+#[derive(Clone, Default)]
+struct MemoryQueue(Arc<Mutex<VecDeque<String>>>);
+
+struct MemoryJob(String);
+
+impl Driver for MemoryQueue {
+    type Job = MemoryJob;
+
+    async fn push(&self, _queue: &str, payload: String, _delay: Duration) -> laravel::Result<()> {
+        self.0.lock().unwrap().push_back(payload);
+        Ok(())
+    }
+
+    async fn reserve(&self, _queues: &[String]) -> laravel::Result<Option<MemoryJob>> {
+        Ok(self.0.lock().unwrap().pop_front().map(MemoryJob))
+    }
+
+    async fn clear(&self, _queue: &str) -> laravel::Result<u64> {
+        Ok(0)
+    }
+}
+
+impl ReservedJob for MemoryJob {
+    fn queue(&self) -> &str {
+        "receipts"
+    }
+
+    fn payload(&self) -> &str {
+        &self.0
+    }
+
+    fn attempts(&self) -> u32 {
+        1
+    }
+
+    async fn renew(&self) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn delete(&self) -> laravel::Result<bool> {
+        Ok(true)
+    }
+
+    async fn release(&self, _delay: Duration) -> laravel::Result<bool> {
+        Ok(true)
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SendReceipt;
+
+#[laravel::queue::job(queue = "receipts")]
+impl SendReceipt {
+    async fn handle(self) -> laravel::Result<()> {
+        laravel::cache::put("receipt:7", "sending", Duration::from_secs(60)).await?;
+        Err(laravel::Error::msg(500, "The mail server is down"))
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RecordCharge;
+
+#[laravel::queue::job]
+impl RecordCharge {
+    async fn handle(self) {}
+}
+
 async fn charge() -> laravel::Result<String> {
+    laravel::queue::dispatch(SendReceipt).await?;
+    laravel::queue::dispatch(RecordCharge).on_connection("sync").await?;
     laravel::cache::put("order:7", "charging", Duration::from_secs(60)).await?;
     #[cfg(feature = "database-sqlite")]
     {
@@ -80,6 +152,20 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
 
     let app = Application::configure()
         .replace_env(Env::from_iter([("LOG_LEVEL", "warn")]))
+        .with_config(|config, _| {
+            config
+                .queue
+                .add_connection("memory", ConnectionConfig::custom("memory").queue("receipts"));
+            config.queue.default = "memory".to_owned();
+            config.queue.failed = FailedJobs::Null;
+        })
+        .with_queue(|queue, _| {
+            let jobs = MemoryQueue::default();
+            queue.extend("memory", move |_, _| {
+                let jobs = jobs.clone();
+                async move { Ok(jobs) }
+            });
+        })
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.post("/orders/{order}/charge", charge);
@@ -101,6 +187,7 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
         .await;
     response.assert_ok();
     app.command("report").await.assert_successful();
+    app.command("queue:work --stop-when-empty").await.assert_successful();
 
     assert!(exported.0.lock().unwrap().is_empty(), "the batch isn't due yet");
     drop(logs);
@@ -122,6 +209,14 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
     let cache = find(&spans, "cache.put");
     assert_eq!(cache.parent_span_id, request.span_context.span_id());
     assert_eq!(attributes_of(cache)["cache.key"], Value::from("order:7"));
+
+    let in_process = find(&spans, <RecordCharge as Job>::NAME);
+    assert_eq!(in_process.parent_span_id, request.span_context.span_id());
+    assert!(
+        !in_process.parent_span_is_remote,
+        "a sync job runs inside the request that dispatched it"
+    );
+    assert_eq!(attributes_of(in_process)["messaging.system"], Value::from("sync"));
 
     #[cfg(feature = "database-sqlite")]
     {
@@ -145,6 +240,38 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
         response.text(),
         format!("00-{TRACE}-{}-01 vendor=value", outgoing.span_context.span_id()),
         "the payment service continues the trace from the outgoing request's span",
+    );
+
+    let job = find(&spans, <SendReceipt as Job>::NAME);
+    assert_eq!(job.span_kind, SpanKind::Consumer);
+    assert_eq!(job.span_context.trace_id(), TraceId::from_hex(TRACE).unwrap());
+    assert_eq!(job.parent_span_id, request.span_context.span_id());
+    assert!(
+        job.parent_span_is_remote,
+        "the job continues the trace from its payload"
+    );
+    assert!(
+        matches!(job.status, Status::Error { .. }),
+        "the failed job's span failed: {:?}",
+        job.status
+    );
+    let attributes = attributes_of(job);
+    assert_eq!(attributes["messaging.system"], Value::from("memory"));
+    assert_eq!(attributes["messaging.operation.type"], Value::from("process"));
+    assert_eq!(attributes["messaging.destination.name"], Value::from("receipts"));
+    let receipt = spans
+        .iter()
+        .find(|span| span.name == "cache.put" && span.parent_span_id == job.span_context.span_id())
+        .expect("the job's cache write is its child");
+    assert_eq!(attributes_of(receipt)["cache.key"], Value::from("receipt:7"));
+    let outside: Vec<_> = spans
+        .iter()
+        .filter(|span| span.span_context.trace_id() != request.span_context.trace_id() && span.name != "report")
+        .map(|span| &span.name)
+        .collect();
+    assert!(
+        outside.is_empty(),
+        "the worker has no span of its own, and its polling isn't traced: {outside:?}",
     );
 
     let command = find(&spans, "report");

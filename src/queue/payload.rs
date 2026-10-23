@@ -53,6 +53,10 @@ pub(crate) struct Payload {
     /// The batch the job belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) batch: Option<BatchId>,
+    /// The W3C Trace Context fields of the span that pushed the job, which its runs continue.
+    #[cfg(feature = "opentelemetry")]
+    #[serde(default, skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub(crate) trace: std::collections::HashMap<String, String>,
 }
 
 /// How one run of a job ended, with the rest of its chain, including the jobs it added, and what
@@ -95,7 +99,7 @@ pub(crate) struct Place<'a> {
 
 impl Payload {
     /// The payload for dispatching an encoded job with a context's `values`, with its ID, and no
-    /// chain or batch.
+    /// chain or batch. Its runs continue the current span's trace.
     pub(crate) fn new(job: EncodedJob, values: &Values) -> Self {
         Self {
             version: VERSION,
@@ -110,6 +114,8 @@ impl Payload {
             debounce_id: job.debounce_id,
             chain: Chain::default(),
             batch: None,
+            #[cfg(feature = "opentelemetry")]
+            trace: crate::foundation::opentelemetry::job_trace(&tracing::Span::current()),
         }
     }
 
@@ -125,7 +131,7 @@ impl Payload {
     /// Run one attempt of the job, unless its batch has been cancelled, which skips it.
     pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
         let cancelled = match self.batch {
-            Some(id) => self.in_context(place, batch::is_cancelled(id)).await,
+            Some(id) => self.in_context(batch::is_cancelled(id)).await,
             None => Ok(false),
         };
 
@@ -150,7 +156,7 @@ impl Payload {
             ));
         }
 
-        self.in_context(place, async {
+        self.in_context(async {
             let registered = match Registered::find(&self.job) {
                 Ok(registered) => registered,
                 Err(error) => return Ran::failed(error),
@@ -196,7 +202,6 @@ impl Payload {
     /// left, so the next job sees the values this one added.
     pub(crate) async fn finish(
         &self,
-        place: Place<'_>,
         outcome: &Outcome,
         chain: Chain,
         mut changes: BatchChanges,
@@ -214,7 +219,7 @@ impl Payload {
                     .filter(|member| !self.chain.member_ids().any(|own| own == *member))
                     .collect();
             }
-            self.in_context_with(place, context, async {
+            self.in_context_with(context, async {
                 let context = Context::expect("a batched job");
                 batch::settle(id, self.id, ended, None, &self.chain, changes, &context).await
             })
@@ -224,7 +229,7 @@ impl Payload {
             return Ok(());
         }
 
-        self.in_context_with(place, context, async {
+        self.in_context_with(context, async {
             let context = Context::expect("a chained job");
             chain.dispatch_next(&context, context.values(), self.batch).await
         })
@@ -241,24 +246,53 @@ impl Payload {
             queue,
             number: 1,
         };
-        let Ran {
-            outcome,
-            chain,
-            batch,
-            context,
-        } = self.attempt(place).await;
-        let finished = self.finish(place, &outcome, chain, batch, context.as_ref()).await;
+        let span = self.span(place);
 
-        match outcome {
-            Outcome::Failed { error, .. } => {
-                if let Err(error) = finished {
-                    self.report(place, error).await;
+        async {
+            let Ran {
+                outcome,
+                chain,
+                batch,
+                context,
+            } = self.attempt(place).await;
+            let finished = self.finish(&outcome, chain, batch, context.as_ref()).await;
+
+            match outcome {
+                Outcome::Failed { error, .. } => {
+                    tracing::Span::current().record("otel.status_code", "error");
+                    if let Err(error) = finished {
+                        self.report(error).await;
+                    }
+                    self.run_failed_hook(place, &error, context.as_ref()).await;
+                    Err(error)
                 }
-                self.run_failed_hook(place, &error, context.as_ref()).await;
-                Err(error)
+                _ => finished,
             }
-            _ => finished,
         }
+        .instrument(span)
+        .await
+    }
+
+    /// The span one attempt of the job runs in, from the batch check to its `failed` hook, as a
+    /// child of the current span.
+    pub(crate) fn span(&self, place: Place<'_>) -> tracing::Span {
+        let manager = Context::current().map(|context| super::QueueManager::of(context.services()));
+        tracing::info_span!(
+            target: "laravel::queue",
+            "job",
+            id = %self.id,
+            job = %self.job,
+            connection = place.connection,
+            queue = place.queue,
+            attempt = place.number,
+            otel.name = %self.job,
+            otel.kind = "consumer",
+            otel.status_code = tracing::field::Empty,
+            messaging.system = manager.as_ref().and_then(|manager| manager.messaging_system(place.connection)),
+            messaging.operation.type = "process",
+            messaging.destination.name = place.queue,
+            messaging.message.id = %self.id,
+        )
     }
 
     /// Once the job has failed for good, record the failure in its batch, call its chain's
@@ -266,7 +300,7 @@ impl Payload {
     /// each with `values`, the context values the job's code left, when it ran. Their failures
     /// are reported. A job that can't be found or decoded doesn't run its hook.
     pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error, values: Option<&ContextValues>) {
-        self.in_context_with(place, values, async {
+        self.in_context_with(values, async {
             let context = Context::expect("a failed job's chain");
             if let Some(id) = self.batch {
                 let recorded = batch::settle(
@@ -289,7 +323,7 @@ impl Payload {
             return;
         };
 
-        self.in_context_with(place, values, async {
+        self.in_context_with(values, async {
             let attempt = Attempt::new(self, registered.name(), place);
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
                 Ok(failed) => super::catch(failed).await,
@@ -303,41 +337,26 @@ impl Payload {
     }
 
     /// Report an attempt's error through the exception handler, from the job's context.
-    pub(crate) async fn report(&self, place: Place<'_>, error: Error) {
-        self.in_context(place, async { Context::expect("a failed job").report(error) })
+    pub(crate) async fn report(&self, error: Error) {
+        self.in_context(async { Context::expect("a failed job").report(error) })
             .await;
     }
 
-    /// Run `future` in a fresh context with the dispatching context's values, inside the job's span.
-    pub(crate) async fn in_context<F: Future>(&self, place: Place<'_>, future: F) -> F::Output {
-        self.in_context_with(place, None, future).await
+    /// Run `future` in a fresh context with the dispatching context's values.
+    pub(crate) async fn in_context<F: Future>(&self, future: F) -> F::Output {
+        self.in_context_with(None, future).await
     }
 
-    /// Run `future` in a fresh context with `values`, or else the dispatching context's, inside
-    /// the job's span.
-    async fn in_context_with<F: Future>(
-        &self,
-        place: Place<'_>,
-        values: Option<&ContextValues>,
-        future: F,
-    ) -> F::Output {
+    /// Run `future` in a fresh context with `values`, or else the dispatching context's.
+    async fn in_context_with<F: Future>(&self, values: Option<&ContextValues>, future: F) -> F::Output {
         let context = Context::expect("a queued job").fresh();
         let (logged, hidden) = values.map_or_else(
             || (self.context.clone(), self.hidden_context.clone()),
             |(logged, hidden)| (logged.clone(), hidden.clone()),
         );
         context.restore_values(logged, hidden);
-        let span = tracing::info_span!(
-            target: "laravel::queue",
-            "job",
-            id = %self.id,
-            job = %self.job,
-            connection = place.connection,
-            queue = place.queue,
-            attempt = place.number,
-        );
 
-        context.scope(future.instrument(span)).await
+        context.scope(future).await
     }
 }
 
