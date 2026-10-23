@@ -91,7 +91,6 @@ pub trait HeaderTarget {
     fn fail(&mut self, failure: String);
 }
 
-/// [`HeaderTarget`] for a type whose `headers` field is [`PendingHeaders`].
 macro_rules! pending_headers {
     ($type:ty) => {
         impl $crate::http::response_headers::HeaderTarget for $type {
@@ -108,10 +107,6 @@ macro_rules! pending_headers {
 
 pub(crate) use pending_headers;
 
-/// Cookie and header methods for a response type that is a
-/// [`HeaderTarget`], so every Laravel Omega response type has the same
-/// methods. They return the type itself, so they chain with the type's own
-/// methods in any order.
 macro_rules! header_methods {
     () => {
         /// Send a cookie with this response. A `(name, value)` pair uses

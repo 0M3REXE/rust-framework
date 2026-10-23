@@ -66,7 +66,6 @@ where
     }
 }
 
-// Each attempt calls a fresh clone, since stable Rust can't prove an `AsyncFnMut` future is `Send`...
 pub(super) async fn run<T, Tx, F, BeginFuture>(
     attempts: u32,
     mut begin: impl FnMut() -> BeginFuture,

@@ -239,7 +239,6 @@ impl Invocation {
         }
         let overlap = task.overlap_lock(store)?;
 
-        // Check the overlap lock before the election, so a busy definition doesn't claim the minute...
         if let Some(lock) = &overlap
             && lock.is_locked().await?
         {

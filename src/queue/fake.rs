@@ -249,7 +249,6 @@ impl QueueFake {
         self
     }
 
-    /// The names of the chained jobs following each recorded job named `name`.
     fn chains(&self, name: &str) -> Vec<Vec<String>> {
         self.recording
             .state()
@@ -655,7 +654,6 @@ impl<J> Deref for Pushed<J> {
 pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
 
 impl Fakes {
-    /// Record the job with the active fake, returning whether it did.
     pub(super) fn record(&self, payload: &Payload, connection: &str, queue: &str, delay: Duration) -> bool {
         let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
             return false;
@@ -674,7 +672,6 @@ impl Fakes {
         true
     }
 
-    /// Record the batch with the active fake, returning whether there was one.
     pub(super) fn record_batch(&self, batch: &BatchSpec) -> bool {
         let Some(recording) = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned() else {
             return false;
@@ -684,7 +681,6 @@ impl Fakes {
         true
     }
 
-    /// A batch a fake recorded, and whether it was cancelled since.
     pub(super) fn find_batch(&self, id: BatchId) -> Option<(BatchSpec, bool)> {
         let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
 
@@ -695,7 +691,6 @@ impl Fakes {
         })
     }
 
-    /// Cancel a batch a fake recorded, returning whether one did.
     pub(super) fn cancel_batch(&self, id: BatchId) -> bool {
         let recordings = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
 
@@ -729,8 +724,6 @@ struct State {
 }
 
 impl State {
-    /// Whether this fake records the job: every job, or only the selected ones, but never the
-    /// excepted ones.
     fn selects(&self, job: &str) -> bool {
         !self.except.contains(job) && self.only.as_ref().is_none_or(|jobs| jobs.contains(job))
     }

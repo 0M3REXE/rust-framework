@@ -15,7 +15,6 @@ fn the_logger_exports_to_the_configured_otlp_endpoint() {
         ]))
         .create();
 
-    // Nothing has opened a connection yet, so the exporter's client is the first one built...
     let logs = app.init_logging();
 
     assert!(logs.is_ok(), "{:?}", logs.err());

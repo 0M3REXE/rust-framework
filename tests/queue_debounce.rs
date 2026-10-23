@@ -35,7 +35,6 @@ impl Reindex {
     }
 }
 
-/// Has no `debounce_id`, so every dispatch shares one.
 #[derive(Serialize, Deserialize)]
 struct RebuildSitemap(u32);
 

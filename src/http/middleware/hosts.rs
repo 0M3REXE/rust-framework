@@ -30,10 +30,8 @@ pub struct TrustHosts {
 
 #[derive(Debug, Clone, Default)]
 enum Hosts {
-    /// The host in `APP_URL`, and its subdomains.
     #[default]
     AppUrl,
-    /// Hosts such as `example.com`, or `*.example.com` for its subdomains.
     Only(Vec<String>),
     Any,
 }

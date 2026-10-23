@@ -1,5 +1,3 @@
-//! The `queue:*` commands: working a connection's queues, and managing failed jobs and batches.
-
 #[cfg(feature = "database")]
 mod batches;
 mod control;
@@ -90,7 +88,6 @@ impl Work {
         let mut running = FuturesUnordered::new();
         let mut taken = 0_u64;
         let mut error_wait = None;
-        // Polling isn't traced, so an idle worker doesn't send a trace on every check...
         let mut signals = Signals::new(&connection, &queues).instrument(untraced()).await;
         let mut lost = None;
         loop {
@@ -177,8 +174,6 @@ impl Work {
     }
 }
 
-/// Whether an error means the worker can't go on, so it stops rather than trying again: Laravel
-/// Cloud's agent is unreachable, and Laravel Cloud restarts the worker.
 fn stops_worker(error: &Error) -> bool {
     #[cfg(feature = "sqs")]
     return error.is::<super::cloud::AgentUnreachable>();
@@ -189,8 +184,6 @@ fn stops_worker(error: &Error) -> bool {
     }
 }
 
-/// Print how a job's attempt ended, or report why it couldn't be settled. Returns the error when
-/// the worker can't go on, as [`stops_worker`] decides, so it stops instead of reporting it.
 #[must_use]
 fn write(
     finished: std::result::Result<Result<Processed>, tokio::task::JoinError>,
@@ -216,8 +209,6 @@ fn write(
     None
 }
 
-/// A worker's line for one attempt, up to its outcome's label: when it finished, the job and how
-/// long it took, padded so the label ends the line at [`LINE_WIDTH`].
 fn line(time: &str, processed: &Processed) -> String {
     let left = format!("  {time} {}", processed.name);
     let right = duration(processed.duration);

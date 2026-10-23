@@ -70,7 +70,6 @@ impl TestRequest {
         let uri = parse_uri(uri);
         let mut headers = HeaderMap::new();
         headers.insert(header::HOST, host(&uri, &application.config().app.url));
-        // Simulate a browser on the application's own pages for forgery protection...
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
 
         Self {
@@ -410,7 +409,6 @@ impl TestRequest {
             }
 
             let mut next = self.dispatch().await;
-            // Errors reported on the way, including one rendered as this redirect, still happened...
             let mut reported = std::mem::take(&mut response.reports);
             if let Some(handled) = response.handled.take().filter(|handled| handled.reported) {
                 reported.insert(0, handled.error);
@@ -499,7 +497,6 @@ impl TestRequest {
 
         match (app_url, host) {
             (Some(app_url), Some(host)) if self.uri.scheme().is_none() => {
-                // A `Host` that can't form a URL leaves the path for the application to reject...
                 format!("{}://{host}{}", app_url.scheme(), self.uri)
                     .parse()
                     .unwrap_or_else(|_| self.uri.clone())
@@ -553,7 +550,6 @@ impl TestRequest {
             self.headers.remove(header::CONTENT_TYPE);
             self.headers.remove(header::CONTENT_LENGTH);
         }
-        // The whole URL, so the next request keeps its scheme, as signed URLs and `url::to` need...
         self.uri = location[..::url::Position::AfterQuery]
             .parse()
             .expect("a redirect within the application is a valid URI");

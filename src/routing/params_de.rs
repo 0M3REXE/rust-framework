@@ -123,7 +123,6 @@ impl<'de> de::Deserializer<'de> for Parameters<'de> {
             return Err(Failure::arity(length, self.0.len()));
         }
 
-        // Absent optional parameters are always trailing, so they fill the tuple's last elements...
         let present = self
             .0
             .iter()

@@ -237,7 +237,6 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
     assert_eq!(sizes, None, "a driver that doesn't count its jobs says so");
 }
 
-/// Never returns from `reserve`, like a long poll on an empty queue.
 struct PollingDriver;
 
 impl Driver for PollingDriver {
@@ -396,7 +395,6 @@ mod sqs {
         app
     }
 
-    /// Dispatch a batch of `count` jobs, which pushes them to the connection in bulk.
     async fn dispatch_batch(app: &Application, count: u32) {
         app.scope(async {
             laravel::queue::batch((0..count).map(|id| Flaky { id, failures: 0 }).collect::<Vec<_>>()).await
@@ -815,9 +813,6 @@ mod sqs {
 
     type Results = Arc<Mutex<Vec<serde_json::Value>>>;
 
-    /// A fake Laravel Cloud agent: it receives the worker's messages from SQS, and deletes each
-    /// one the worker reports.
-    /// A fake Laravel Cloud agent. A `broken` one answers `POST /result` with a server error.
     async fn agent(socket: std::path::PathBuf, url: String, broken: bool) -> Results {
         use axum::Json;
         use axum::extract::State;

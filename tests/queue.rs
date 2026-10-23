@@ -106,7 +106,6 @@ impl Renamed {
     async fn handle(self) {}
 }
 
-/// Sets the connection in config, since `QUEUE_CONNECTION=null` reads as unset.
 fn configure(connection: &'static str) -> laravel::foundation::ApplicationBuilder {
     Application::configure()
         .replace_env(Env::default())
@@ -492,7 +491,6 @@ pub(crate) mod database {
 
     use super::*;
 
-    /// Matches the jobs tables in the queue docs.
     pub(crate) fn create_table(driver: Driver) -> &'static str {
         match driver {
             Driver::Postgres => {
@@ -572,7 +570,6 @@ pub(crate) mod database {
             .unwrap()
     }
 
-    /// Matches the failed jobs tables in the queue docs.
     pub(crate) fn create_failed_table(driver: Driver) -> &'static str {
         match driver {
             Driver::Postgres => {

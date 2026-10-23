@@ -51,7 +51,6 @@ fn instant(value: Option<&Value>) -> Option<Timestamp> {
         while bytes.get(end).is_some_and(u8::is_ascii_digit) {
             end += 1;
         }
-        // Keep the submitted precision representable by Timestamp...
         if !(1..=9).contains(&(end - start)) {
             return None;
         }

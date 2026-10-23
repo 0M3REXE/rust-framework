@@ -63,7 +63,6 @@ async fn spoofed(request: &mut Request) -> Result<Option<Method>> {
             .and_then(spoofable));
     }
 
-    // Only read form bodies for _method, leaving one over the limit for the route, which may allow more...
     if media_type == "application/x-www-form-urlencoded" && is_within_limit(request) {
         request.load_input().await?;
     }

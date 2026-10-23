@@ -1,5 +1,3 @@
-//! Callbacks: types a worker calls once a batch reaches a point, or when a chain's job fails.
-
 use std::any::type_name;
 use std::collections::HashMap;
 use std::future::Future;
@@ -46,7 +44,6 @@ pub trait Finally: Callback {
     fn finally(self, batch: &Batch) -> impl Future<Output = Result<()>> + Send;
 }
 
-/// A callback encoded for a batch or chain: its name and data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct EncodedCallback {
     pub(crate) callback: String,
@@ -64,7 +61,6 @@ impl EncodedCallback {
         })
     }
 
-    /// Call the callback for `point` in the current context. Its error, or panic, is reported.
     pub(crate) async fn call(&self, point: Point<'_>, context: &Context) {
         let called = match registry().get(self.callback.as_str()) {
             Some(registration) => registration.call(self.data.clone(), point),
@@ -87,7 +83,6 @@ impl EncodedCallback {
     }
 }
 
-/// What a callback is called for, with what it receives.
 #[derive(Clone, Copy)]
 pub(crate) enum Point<'a> {
     Then(&'a Batch),
@@ -179,7 +174,6 @@ fn decode<C: Callback>(data: Value) -> Result<C> {
         .map_err(|error| Error::msg(500, format!("The callback [{}] couldn't be decoded: {error}", C::NAME)))
 }
 
-/// Duplicates are found by [`check_names`] before the application starts.
 fn registry() -> &'static HashMap<&'static str, &'static __CallbackRegistration> {
     static REGISTRY: LazyLock<HashMap<&'static str, &'static __CallbackRegistration>> = LazyLock::new(|| {
         inventory::iter::<__CallbackRegistration>
@@ -191,7 +185,6 @@ fn registry() -> &'static HashMap<&'static str, &'static __CallbackRegistration>
     &REGISTRY
 }
 
-/// Check that no two callback types share a name, since a batch names the type to decode.
 pub(crate) fn check_names() -> Result<(), String> {
     super::job::duplicate_names(
         "callbacks",

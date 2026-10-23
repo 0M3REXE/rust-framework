@@ -282,7 +282,6 @@ fn signing_key(app: &App) -> Option<&[u8]> {
     app.key.as_deref().map(str::as_bytes).filter(|key| !key.is_empty())
 }
 
-/// The keys signatures are checked with: the current one, then previous ones.
 fn keys(app: &App) -> impl Iterator<Item = &[u8]> {
     app.key
         .iter()

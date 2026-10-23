@@ -394,7 +394,6 @@ fn interact<T>(
         })?;
         let answer = input.normalize(answer);
 
-        // Text and password validation runs before Cliclack accepts the submission...
         if matches!(input.kind(), ExpectedKind::Text | ExpectedKind::Password) {
             return Ok(answer);
         }

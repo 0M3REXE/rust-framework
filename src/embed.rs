@@ -55,9 +55,6 @@ impl Embedded {
         debug && self.directory().is_dir()
     }
 
-    /// A file's contents, from the directory in debug mode while it exists,
-    /// and otherwise from the binary. Paths that could leave the directory,
-    /// or name a hidden file, have no contents.
     pub(crate) fn read(&self, path: &str, debug: bool) -> Option<Cow<'static, [u8]>> {
         if !is_plain_path(path) {
             return None;
@@ -84,8 +81,6 @@ impl fmt::Debug for Embedded {
     }
 }
 
-/// Whether a path stays in its directory and names no hidden file: plain
-/// names separated by `/`, as `embed!` keeps them.
 pub(crate) fn is_plain_path(path: &str) -> bool {
     !path.is_empty()
         && path

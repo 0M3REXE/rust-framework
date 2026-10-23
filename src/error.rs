@@ -93,7 +93,6 @@ impl Error {
             status: None,
             headers: None,
             location: Some(Location::caller()),
-            // Capture before the caller unwinds; resolve symbols only when rendering a debug page...
             trace: crate::context::Context::current()
                 .filter(|context| context.config().app.debug)
                 .map(|_| Arc::new(backtrace::Backtrace::new_unresolved())),
@@ -266,7 +265,6 @@ impl Error {
     pub(crate) fn from_boxed(error: Box<dyn StdError + Send + Sync>) -> Self {
         match error.downcast::<Boxed>() {
             Ok(boxed) => boxed.0,
-            // A library's error location says nothing about the application...
             Err(error) => Self::from_error(anyhow::Error::from_boxed(error)).without_location(),
         }
     }

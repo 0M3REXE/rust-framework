@@ -1,11 +1,3 @@
-//! Batches in the database: a row for each batch with its counts, and a row for each of its jobs
-//! with how that job ended.
-//!
-//! Recording a job's outcome is one transaction, which changes the job's row from `pending`
-//! first, and the batch's row second, so concurrent recordings lock rows in the same order. A
-//! job's row that's no longer `pending` was recorded before, by another run of the job, so the
-//! counts don't change twice.
-
 use jiff::Timestamp;
 use uuid::Uuid;
 
@@ -20,18 +12,13 @@ use crate::{Error, Result};
 /// placeholders.
 const CHUNK: usize = 200;
 
-/// Which batches `queue:prune-batches` deletes, by when they were finished or created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Prune {
-    /// Finished batches, by when they finished.
     Finished,
-    /// Batches that haven't finished, by when they were created.
     Unfinished,
-    /// Cancelled batches, finished or not, by when they were created.
     Cancelled,
 }
 
-/// The batches tables on one database connection.
 pub(crate) struct Store {
     connection: AnyConnection,
     table: String,
@@ -39,7 +26,6 @@ pub(crate) struct Store {
 }
 
 impl Store {
-    /// The batches tables `config.queue.batches` names, on the connection it names.
     pub(crate) fn open(manager: &QueueManager) -> Result<Self> {
         let database = manager.database()?;
         let config = &manager.batches;
@@ -54,7 +40,6 @@ impl Store {
         })
     }
 
-    /// SQL written with `{batches}`, `{jobs}` and `?` placeholders, for this connection.
     fn sql(&self, template: &str) -> AssertSqlSafe<String> {
         AssertSqlSafe(crate::db::template::render(
             self.connection.driver(),
@@ -67,8 +52,6 @@ impl Store {
         self.connection.query(self.sql(template))
     }
 
-    /// Store a batch with a pending row for each of its jobs. A batch without jobs is finished as
-    /// it's stored.
     pub(crate) async fn create(&self, batch: &BatchSpec) -> Result<Created> {
         let exists = self
             .query("SELECT 1 FROM {batches} WHERE id = ?")
@@ -118,7 +101,6 @@ impl Store {
         })))
     }
 
-    /// Count more jobs into a running batch, returning its options, which say where its jobs go.
     pub(crate) async fn add(&self, id: BatchId, members: &[Uuid]) -> Result<Options> {
         self.connection
             .transaction(async |tx| {
@@ -162,12 +144,6 @@ impl Store {
         Ok(())
     }
 
-    /// Record how one of the batch's jobs ended, with `rest`, the later jobs of its chain: they
-    /// won't run when it fails or is skipped, and run again when a retry of it succeeds. `joined`,
-    /// the jobs a success added to its chain, join the batch. Returns the thresholds the batch
-    /// crossed, or `None` when nothing changed, such as for a job that was recorded before.
-    ///
-    /// A job that succeeds after failing, on a retry, no longer counts as failed.
     pub(crate) async fn record(
         &self,
         id: BatchId,
@@ -266,7 +242,6 @@ impl Store {
             .await
     }
 
-    /// Move the jobs of `members` that have the status `from` to `to`, returning how many moved.
     async fn move_all(
         &self,
         tx: &mut AnyTransaction<'_>,
@@ -315,7 +290,6 @@ impl Store {
             .await
     }
 
-    /// Cancel a batch that isn't cancelled yet.
     pub(crate) async fn cancel(&self, id: BatchId) -> Result<()> {
         self.query("UPDATE {batches} SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL")
             .bind(unix_now())
@@ -326,7 +300,6 @@ impl Store {
         Ok(())
     }
 
-    /// The IDs of the batch's jobs that failed, and haven't succeeded since on a retry.
     pub(crate) async fn failed_jobs(&self, id: BatchId) -> Result<Vec<JobId>> {
         let rows = self
             .query("SELECT job_id FROM {jobs} WHERE batch_id = ? AND status = 'failed' ORDER BY job_id")
@@ -345,8 +318,6 @@ impl Store {
             .collect()
     }
 
-    /// Delete the batches that `prune` selects from before `before`, a Unix timestamp, with their
-    /// jobs' rows. Returns how many batches were deleted.
     pub(crate) async fn prune(&self, prune: Prune, before: i64) -> Result<u64> {
         let selected = match prune {
             Prune::Finished => "finished_at IS NOT NULL AND finished_at < ?",

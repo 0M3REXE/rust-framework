@@ -49,7 +49,6 @@ where
 {
     const { assert_captures_nothing::<F>() };
 
-    // Resolve on first poll so `app.scope(laravel::once(..))` works...
     let caller = Location::caller();
     async move {
         let context = Context::expect_for("laravel::once()", caller);

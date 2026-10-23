@@ -1,5 +1,3 @@
-//! Running reserved jobs from a connection, and applying the retry rules to how they end.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,7 +19,6 @@ const DEFAULT_TRIES: u32 = 1;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// How long the cache keeps a job's error count and its running marker.
 const ERRORS_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug)]
@@ -31,7 +28,6 @@ pub(crate) struct Processed {
     pub(crate) duration: Duration,
 }
 
-/// Shared with the job's heartbeat task.
 pub(crate) type Reserved = Arc<dyn ErasedJob>;
 
 pub(crate) struct Worker {
@@ -42,7 +38,6 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    /// A worker for a connection, with the queue it works when none is named.
     pub(crate) async fn new(manager: &QueueManager, connection: &str) -> Result<(Self, String)> {
         let (driver, queue) = manager.worked(connection).await?;
         #[cfg_attr(
@@ -60,12 +55,10 @@ impl Worker {
         Ok((worker, queue))
     }
 
-    /// Reserve the next available job, trying the queues in order.
     pub(crate) async fn reserve(&self, queues: &[String]) -> Result<Option<Reserved>> {
         self.driver.reserve(queues).await
     }
 
-    /// Run a reserved job, then delete, release or fail it according to how it ended.
     pub(crate) async fn process(&self, job: Reserved) -> Result<Processed> {
         let started = Instant::now();
         let payload = match Payload::decode(job.payload()) {
@@ -80,7 +73,6 @@ impl Worker {
             queue: job.queue(),
             number: job.attempts(),
         };
-        // Continue the trace of the span that pushed the job, which may be in another process...
         let span = payload.span(place);
         #[cfg(feature = "opentelemetry")]
         crate::foundation::opentelemetry::continue_from(&span, &payload.trace);
@@ -90,7 +82,6 @@ impl Worker {
             .await
     }
 
-    /// Run a job's attempt inside its span, then settle it.
     async fn run(
         &self,
         job: &Reserved,
@@ -171,10 +162,6 @@ impl Worker {
         })
     }
 
-    /// Run `future` while renewing the job's reservation, so no other worker takes it over.
-    ///
-    /// The renewals run on their own task, so a job that blocks its thread keeps its reservation.
-    /// They aren't traced, so a long job's trace holds its own work.
     async fn with_heartbeat<F: Future>(&self, job: &Reserved, future: F) -> F::Output {
         let renewals = heartbeat(Arc::clone(job)).instrument(crate::foundation::logging::untraced());
         let _heartbeat = AbortOnDrop(crate::task::spawn(renewals));
@@ -182,7 +169,6 @@ impl Worker {
         future.await
     }
 
-    /// Apply the retry rules to how an attempt ended.
     async fn settle(
         &self,
         job: &Reserved,
@@ -242,8 +228,6 @@ impl Worker {
         Ok(outcome)
     }
 
-    /// Fail a job for good: remove it, keep it with the failed jobs unless its driver kept it, run
-    /// its `failed` hook and report its error.
     async fn fail(
         &self,
         job: &Reserved,
@@ -281,7 +265,6 @@ impl Worker {
         Ok(JobOutcome::Failed)
     }
 
-    /// Fail a job whose payload can't be read, keeping it with the failed jobs as it was stored.
     async fn unreadable(&self, job: &Reserved, error: Error, started: Instant) -> Result<Processed> {
         let stored: Option<Value> = serde_json::from_str(job.payload()).ok();
         let field = |name: &str| {
@@ -310,7 +293,6 @@ impl Worker {
         })
     }
 
-    /// Keep a failed job so it can be retried, reporting a failure to keep it.
     #[cfg(feature = "database")]
     async fn record(&self, job: &Reserved, id: JobId, error: &Error) {
         let Some(failed) = &self.failed else {
@@ -330,12 +312,10 @@ impl Worker {
         }
     }
 
-    /// Failed jobs need a database, so without one [`Worker::new`] only runs when they're discarded.
     #[cfg(not(feature = "database"))]
     #[expect(clippy::unused_async, reason = "the same signature as with a database")]
     async fn record(&self, _job: &Reserved, _id: JobId, _error: &Error) {}
 
-    /// Warn when another worker took the job over, passing `owned` through.
     fn finish(&self, owned: bool) -> bool {
         if !owned {
             tracing::warn!(
@@ -349,7 +329,6 @@ impl Worker {
     }
 }
 
-/// Renew a reservation until another worker takes the job over.
 async fn heartbeat(job: Reserved) {
     let mut interval = tokio::time::interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
     loop {
@@ -378,9 +357,6 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// Why a job may not run again before it starts: its `retry_for` has passed, it has run as
-/// many times as its `tries` allow, or its previous run stopped its worker and that was its
-/// last allowed error.
 async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, errors: Option<&Errors>) -> Option<Error> {
     let tries = options.tries.unwrap_or(DEFAULT_TRIES);
     if expired(payload, options) {
@@ -419,7 +395,6 @@ async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, erro
     })
 }
 
-/// Whether a job's `retry_for` has passed since it was dispatched.
 fn expired(payload: &Payload, options: &JobOptions) -> bool {
     options.retry_for.is_some_and(|window| {
         let window = i64::try_from(window.as_secs()).unwrap_or(i64::MAX);
@@ -427,10 +402,6 @@ fn expired(payload: &Payload, options: &JobOptions) -> bool {
     })
 }
 
-/// A job's errors toward its `max_errors`, counted in the default cache store across its runs,
-/// and a marker its running attempt holds, so a run that stops its worker counts too.
-///
-/// A count the cache can't keep is reported and skipped, so the job gets more runs, not fewer.
 struct Errors {
     max: u32,
     count: String,
@@ -446,7 +417,6 @@ impl Errors {
         }
     }
 
-    /// Mark the job as running, and say whether its previous run finished.
     async fn started(&self) -> bool {
         let added = async {
             crate::cache::manager()
@@ -461,7 +431,6 @@ impl Errors {
         })
     }
 
-    /// The run finished, whatever its outcome.
     async fn finished(&self) {
         let forgotten = async { crate::cache::manager().default_store()?.forget(&self.running).await };
         if let Err(error) = forgotten.await {
@@ -469,7 +438,6 @@ impl Errors {
         }
     }
 
-    /// Count an error, and say whether it was the last the job may have.
     async fn exceeded(&self) -> bool {
         let counted = async {
             crate::cache::manager()
@@ -487,7 +455,6 @@ impl Errors {
         }
     }
 
-    /// The job is done with, so its count and marker start over if it's retried.
     async fn forget(&self) {
         for key in [&self.count, &self.running] {
             let forgotten = async { crate::cache::manager().default_store()?.forget(key).await };
@@ -502,8 +469,6 @@ fn cache_failed(error: &Error) {
     tracing::warn!(target: "laravel::queue", %error, "A job's errors couldn't be counted in the cache");
 }
 
-/// The wait before a retry after the run numbered `attempt` failed: the delays in order, the
-/// last one repeating, and none when there are none.
 fn backoff(delays: &[Duration], attempt: u32) -> Duration {
     let index = usize::try_from(attempt.saturating_sub(1)).unwrap_or(usize::MAX);
 
@@ -524,7 +489,6 @@ fn info(payload: &Payload, place: Place<'_>) -> JobInfo {
     }
 }
 
-/// Dispatch a worker event, reporting a listener's failure.
 async fn emit<E: Send + Sync + 'static>(event: E) {
     if let Err(error) = super::catch(crate::event::dispatch(event)).await {
         Context::expect("a queue event").report(error);

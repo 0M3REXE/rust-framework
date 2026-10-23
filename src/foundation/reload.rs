@@ -10,11 +10,9 @@ use crate::context::Context;
 
 pub(crate) const PATH: &str = "/_laravel/reload";
 
-/// This server process's ID, which changes after every restart.
 static BOOT: LazyLock<String> = LazyLock::new(|| {
     let mut bytes = [0_u8; 8];
 
-    // The process ID still tells restarts apart if the operating system can't provide random bytes...
     if getrandom::fill(&mut bytes).is_err() {
         bytes = u64::from(std::process::id()).to_be_bytes();
     }

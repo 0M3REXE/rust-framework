@@ -652,7 +652,6 @@ mod database {
         assert!(error.to_string().contains("missing_jobs"), "{error}");
         assert!(records(&app).await.is_empty());
 
-        // The job runs on `database`, but the job it appends goes to the broken default...
         app.scope(
             step_then("a", "append:b")
                 .dispatch()

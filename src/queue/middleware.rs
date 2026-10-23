@@ -1,5 +1,3 @@
-//! Job middleware: code that runs around a job's `handle`.
-
 use std::any::type_name;
 use std::fmt;
 use std::future::Future;
@@ -112,7 +110,6 @@ impl fmt::Debug for MiddlewareGroup {
     }
 }
 
-/// A middleware, erased so a group can hold different types.
 trait Erased: Send {
     fn handle(self: Box<Self>, attempt: Arc<Attempt>, next: Next) -> BoxFuture<'static, Result<()>>;
 }

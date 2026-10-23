@@ -727,7 +727,6 @@ impl Repository {
             );
 
             lock.get(|| async {
-                // Another process may have refreshed the value since it was read...
                 let current = repository
                     .store
                     .get(&repository.key(&flexible_created_key(&key)))

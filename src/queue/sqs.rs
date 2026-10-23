@@ -42,27 +42,21 @@ const MAX_MESSAGE: usize = 1024 * 1024;
 /// The most messages SQS takes in one batch.
 const MAX_BATCH: usize = 10;
 
-/// Where overflowing payloads are kept in the cache, before a unique ID.
 const OVERFLOW_PREFIX: &str = "laravel:sqs-payloads:";
 
-/// How long the cache keeps an overflowing payload, so payloads whose jobs are never done with,
-/// such as those on a purged queue, don't stay forever.
 const OVERFLOW_TTL: Duration = Duration::from_secs(14 * 24 * 60 * 60);
 
 const VISIBILITY: i32 = LEASE.as_secs() as i32;
 
-/// A connection to SQS, and how it names its queues.
 pub(crate) struct Sqs {
     client: Client,
     prefix: String,
     suffix: String,
     overflow: Option<SqsOverflow>,
-    /// Queue URLs looked up by name, for connections without a prefix.
     urls: Mutex<HashMap<String, String>>,
 }
 
 impl Sqs {
-    /// A client for the connection's region, endpoint and credentials. No request is sent.
     pub(crate) async fn connect(config: &SqsQueue) -> Self {
         let mut loader = aws_config::defaults(BehaviorVersion::latest()).http_client(
             aws_smithy_http_client::Builder::new()
@@ -94,8 +88,6 @@ impl Sqs {
         }
     }
 
-    /// A queue's URL: the name itself when it's a URL, the prefix and the suffixed name, or the
-    /// URL SQS has for the suffixed name. A FIFO queue's suffix goes before `.fifo`.
     pub(crate) async fn url(&self, queue: &str) -> Result<String> {
         if queue.starts_with("https://") || queue.starts_with("http://") {
             return Ok(queue.to_owned());
@@ -202,8 +194,6 @@ impl Sqs {
         Ok(())
     }
 
-    /// The message for a job's envelope, available after `delay`, in hops of at most 15 minutes.
-    /// A FIFO queue's message gets `deduplication_id` or a unique one, and can't be delayed.
     async fn message(
         &self,
         url: &str,
@@ -248,7 +238,6 @@ impl Sqs {
         })
     }
 
-    /// Count a queue's messages by state, as SQS estimates them.
     async fn sizes(&self, queue: &str) -> Result<QueueSizes> {
         let url = self.url(queue).await?;
         let attributes = self
@@ -279,7 +268,6 @@ impl Sqs {
         })
     }
 
-    /// Put an envelope's payload in the cache, returning the body of a message carrying its key.
     async fn overflow(&self, mut envelope: Envelope, size: usize) -> Result<String> {
         if envelope.cached {
             return encode(&envelope);
@@ -309,7 +297,6 @@ impl Sqs {
         }
     }
 
-    /// Read a received message: a job that's due, with its payload, or one that isn't due yet.
     pub(crate) async fn open(&self, body: String, received: u32) -> Result<Opened> {
         let envelope = Envelope::read(body);
         let now = unix_now();
@@ -329,7 +316,6 @@ impl Sqs {
         Ok(Opened::Due(reserved))
     }
 
-    /// Forget a job's payload once the job is done with, if it was in the cache.
     pub(crate) async fn forget(&self, reserved: &Reserved) {
         let Some(key) = &reserved.cached else {
             return;
@@ -340,7 +326,6 @@ impl Sqs {
         }
     }
 
-    /// Reserve the next message on a queue that's due, putting off the ones that aren't.
     async fn receive(self: &Arc<Self>, queue: &str) -> Result<Option<SqsJob>> {
         let url = self.url(queue).await?;
         loop {
@@ -388,8 +373,6 @@ impl Sqs {
         }
     }
 
-    /// Hide a reserved message for `seconds` from now, to renew its reservation or release it.
-    /// Returns whether the receipt is still valid.
     async fn hide(&self, url: &str, receipt: &str, seconds: i32) -> Result<bool> {
         match self
             .client
@@ -406,7 +389,6 @@ impl Sqs {
         }
     }
 
-    /// Delete a reserved message, returning whether the receipt was still valid.
     async fn delete(&self, url: &str, receipt: &str) -> Result<bool> {
         match self
             .client
@@ -464,7 +446,6 @@ impl Driver for SqsDriver {
         Ok(None)
     }
 
-    /// Purge the queue, returning how many messages SQS counted in it beforehand.
     async fn clear(&self, queue: &str) -> Result<u64> {
         let count = self.0.sizes(queue).await?.total();
         let url = self.0.url(queue).await?;
@@ -480,7 +461,6 @@ impl Driver for SqsDriver {
     }
 }
 
-/// The message group and deduplication ID a dispatch gave its job, from the job's payload.
 #[derive(Deserialize, Default)]
 struct Grouping {
     #[serde(default)]
@@ -489,17 +469,13 @@ struct Grouping {
     deduplication_id: Option<String>,
 }
 
-/// A message's job, with its message group, and when it becomes available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Envelope {
-    /// The job's payload, or its key in the cache when `cached`.
     pub(crate) payload: String,
-    /// Whether the payload was too large for SQS, so went into the cache.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) cached: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) group: Option<String>,
-    /// When the job becomes available, as a Unix timestamp, for a delay longer than SQS's.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub(crate) available_at: i64,
 }
@@ -514,8 +490,6 @@ impl Envelope {
         }
     }
 
-    /// The envelope for a payload, in the message group its dispatch chose, with the
-    /// deduplication ID its dispatch gave it.
     fn grouped(payload: String) -> (Self, Option<String>) {
         let grouping = serde_json::from_str::<Grouping>(&payload).unwrap_or_default();
         let envelope = Self {
@@ -526,7 +500,6 @@ impl Envelope {
         (envelope, grouping.deduplication_id)
     }
 
-    /// Read a message's body: an envelope, or a payload some other sender put on the queue.
     pub(crate) fn read(body: String) -> Self {
         serde_json::from_str(&body).unwrap_or_else(|_| Self::new(body))
     }
@@ -536,7 +509,6 @@ fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 
-/// A message ready to send: its body, and the attributes SQS sends it with.
 struct Message {
     body: String,
     delay_seconds: Option<i32>,
@@ -544,7 +516,6 @@ struct Message {
     deduplication_id: Option<String>,
 }
 
-/// What a received message holds: a job that's due, or one to put off until it is.
 pub(crate) enum Opened {
     Due(Reserved),
     Early { envelope: Envelope, wait: Duration },
@@ -553,7 +524,6 @@ pub(crate) enum Opened {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reserved {
     pub(crate) payload: String,
-    /// The payload's key in the cache, when it was too large for SQS.
     pub(crate) cached: Option<String>,
     pub(crate) attempts: u32,
 }
@@ -673,7 +643,6 @@ where
     )
 }
 
-/// Whole seconds, with a partial second rounding up so a job is never available early.
 fn seconds(delay: Duration) -> i64 {
     let seconds = delay.as_secs().saturating_add(u64::from(delay.subsec_nanos() > 0));
 

@@ -157,7 +157,6 @@ impl DatabaseAssertion {
             Expectation::Has(columns) => {
                 let mut found = self.rows(&connection, columns).await;
                 if !found.iter().any(|row| matching(row, columns) == columns.len()) {
-                    // Show the rows that match the most columns first, keeping the table's order among equals...
                     found.sort_by_key(|row| std::cmp::Reverse(matching(row, columns)));
                     self.fail(format_args!(
                         "expected {} to have a row matching {}, but {}",
@@ -197,7 +196,6 @@ impl DatabaseAssertion {
         count.and_then(|count| u64::try_from(count).ok()).unwrap_or_default()
     }
 
-    /// Read each row's values of the columns as text, or one empty row per row without columns.
     async fn rows(&self, connection: &AnyConnection, columns: &Map<String, Value>) -> Vec<Row> {
         let driver = connection.driver();
         let text = match driver {
@@ -243,7 +241,6 @@ impl DatabaseAssertion {
         self.fail(format_args!("{} couldn't be read: {error}", self.describe()))
     }
 
-    /// Fail the test, naming the line that made the assertion, since the awaited check's panic can't.
     fn fail(&self, message: std::fmt::Arguments<'_>) -> ! {
         panic!("{message}\n\nat {}", self.location)
     }
@@ -275,7 +272,6 @@ fn column_values(columns: impl Serialize) -> Map<String, Value> {
     columns
 }
 
-/// How many of the row's columns have their expected values.
 fn matching(row: &[Option<String>], columns: &Map<String, Value>) -> usize {
     columns
         .values()
@@ -312,7 +308,6 @@ fn boolean(text: &str) -> Option<bool> {
     }
 }
 
-/// Describe the closest rows, with each value shown as JSON of the kind it was compared as.
 fn closest(found: &[Row], columns: &Map<String, Value>) -> String {
     if found.is_empty() {
         return "the table is empty.".to_owned();

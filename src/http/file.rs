@@ -93,7 +93,6 @@ impl File {
 
     pub(crate) async fn serve(&self, mut request: http::Request<Body>) -> Option<Response> {
         let is_head = request.method() == Method::HEAD;
-        // The route already accepted the method, so methods other than GET and HEAD get the whole file...
         if request.method() != Method::GET && request.method() != Method::HEAD {
             *request.method_mut() = Method::GET;
             for name in [

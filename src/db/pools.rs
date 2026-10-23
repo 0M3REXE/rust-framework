@@ -161,7 +161,6 @@ impl Group {
             })
             .await?;
 
-        // A concurrent disconnect must also retire a generation that was still initializing...
         if self.retired.load(Ordering::Acquire) || entry.lifecycle.is_closed() {
             pools.retire();
             return Err(sqlx::Error::PoolClosed.into());

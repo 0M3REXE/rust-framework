@@ -177,7 +177,6 @@ impl Context {
         self.building.as_ref().filter(|scope| scope.active())
     }
 
-    /// A fresh context in this context's application, with no request, such as a queued job's.
     pub(crate) fn fresh(&self) -> Self {
         Self::new(Arc::clone(&self.state.app), None)
     }

@@ -209,7 +209,6 @@ fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
         format!("{line}\n{contents}")
     };
 
-    // Reparse to ensure an assignment inside a multiline value did not hide the new key...
     match dotenv::parse(&contents) {
         Ok(vars) if dotenv::value(&vars, "APP_KEY") == Some(key) => Ok(contents),
         _ => Err("Failed to set the key: write [APP_KEY=] on a line of its own in .env, and try again.".to_owned()),

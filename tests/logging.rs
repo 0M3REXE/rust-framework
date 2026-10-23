@@ -19,7 +19,6 @@ use support::TempDir;
 pub(crate) struct Lines(Arc<Mutex<Vec<u8>>>);
 
 impl Lines {
-    /// Capture this thread's log lines, as JSON, until the guard drops.
     pub(crate) fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
         // With one live thread-local subscriber, tracing decides whether a log line is enabled on whichever thread...
         // reaches it first, so a test thread without one caches the kernel's request line as disabled...
@@ -479,7 +478,6 @@ fn piped_logs_respect_color_overrides() {
     use laravel::config::logging::LogFormat;
     use std::process::Command;
 
-    // Separate processes isolate both the global logger and environment overrides...
     if let Some(root) = std::env::var_os("OMEGA_TEST_LOG_COLORS") {
         let app = Application::configure()
             .replace_env(Env::default())

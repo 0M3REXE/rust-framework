@@ -12,7 +12,6 @@ use crate::Result;
 
 #[cfg(unix)]
 pub(super) use crate::console::Signal;
-/// Signals exist only on Unix, so elsewhere `Signal` has no values.
 #[cfg(not(unix))]
 pub(super) type Signal = std::convert::Infallible;
 

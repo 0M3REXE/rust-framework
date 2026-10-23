@@ -875,7 +875,6 @@ impl ApplicationBuilder {
         } = registrar;
         let views = views.build(&config);
 
-        // Defer key errors until encryption is used so key:generate can repair invalid or missing keys...
         let encrypter = Encrypter::from_config(&config.app);
         let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
         let boundary = ResponseBoundary::new(Arc::clone(&handler));
@@ -930,9 +929,7 @@ impl ApplicationBuilder {
     }
 }
 
-/// The cache and queue drivers registered for an application, for its managers.
 struct RegisteredDrivers {
-    /// `None` when a provider or the application bound its own cache manager.
     cache: Option<crate::cache::Factories>,
     queue: crate::queue::Factories,
 }

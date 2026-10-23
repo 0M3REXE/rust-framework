@@ -113,12 +113,10 @@ impl MiniJinja {
         let mut environment = Environment::new();
         environment.set_debug(template.debug());
 
-        // A weak reference prevents the cached environment from keeping its application's finder alive...
         let finder = Arc::downgrade(template.finder());
         let extension = template.extension().to_owned();
         environment.set_loader(move |name| load(&finder, &extension, name));
 
-        // Treat every template as HTML and preserve slashes so URLs remain readable in the page source...
         environment.set_auto_escape_callback(|_| AutoEscape::Html);
         environment.set_formatter(format);
 
@@ -257,7 +255,6 @@ fn json_value(value: &serde_json::Value) -> Value {
         serde_json::Value::String(value) => Value::from(value.clone()),
         serde_json::Value::Array(values) => values.iter().map(json_value).collect(),
         serde_json::Value::Object(map) => json_map(map),
-        // Convert numbers directly instead of exposing their private serialization representation...
         serde_json::Value::Number(number) => {
             if let Some(value) = number.as_i64() {
                 Value::from(value)
@@ -316,8 +313,6 @@ fn error(state: &State<'_, '_>, field: &str, options: Kwargs) -> Result<Value, m
         .unwrap_or_else(|| Value::from(())))
 }
 
-/// Display a value: `none` as nothing, booleans as `true` and `false`,
-/// attributes as their markup, and strings escaped for HTML.
 fn format(output: &mut Output<'_>, state: &State<'_, '_>, value: &Value) -> Result<(), minijinja::Error> {
     if value.is_none() {
         return Ok(());
@@ -378,7 +373,6 @@ fn template_error(error: minijinja::Error, template: &Template<'_>) -> crate::Er
         }
     };
 
-    // The error may belong to another template, such as the layout...
     let (path, contents) = match error
         .name()
         .filter(|name| *name != template.name())

@@ -1,10 +1,3 @@
-//! Debounced jobs: of the dispatches of a job with the same debounce ID, only the latest runs.
-//!
-//! Each dispatch writes its job's ID to the default cache store, under a key made of the job's
-//! name and debounce ID, and is delayed by the job's `debounce_for`. When a job comes to run and
-//! the key names another job, a later dispatch replaced it, so it ends without running. A key the
-//! cache lost lets every job run, so a debounced job runs too often rather than not at all.
-
 use std::time::Duration;
 
 use super::JobId;
@@ -13,12 +6,8 @@ use super::payload::{Payload, unix_now};
 use crate::Error;
 use crate::cache::Repository;
 
-/// How long the cache keeps a debounce ID at least. It outlasts the job's `debounce_for` ten times
-/// over, and the start of a wait outlasts `max_wait`.
 const MIN_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// The cache keys of one debounce ID: the latest dispatch's job ID, and when the first dispatch
-/// still waiting under `max_wait` was made.
 struct Keys {
     latest: String,
     waiting_since: String,
@@ -37,14 +26,12 @@ impl Keys {
     }
 }
 
-/// A dispatch's claim on its debounce ID, as the latest dispatch.
 pub(super) struct Claim {
     latest: String,
     id: JobId,
 }
 
 impl Claim {
-    /// Give the claim up when the job wasn't pushed, so the job it replaced runs after all.
     pub(super) async fn release(self) {
         let released = async {
             let store = store()?;
@@ -60,13 +47,6 @@ impl Claim {
     }
 }
 
-/// Make the dispatch the latest of its debounce ID, and return the delay to push it with: the one
-/// the dispatch chose, or else the job's `debounce_for`, or none once its `max_wait` has passed.
-/// A dispatch that ends a `max_wait` leaves the debounce, so a later dispatch can't replace it.
-///
-/// # Errors
-///
-/// Fails when the cache can't be written.
 pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> crate::Result<(Duration, Option<Claim>)> {
     let options = Registered::find(&payload.job)
         .map(|registered| registered.options())
@@ -96,8 +76,6 @@ pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> cra
     ))
 }
 
-/// Whether the first dispatch still waiting has waited `max_wait`. The first dispatch of a wait
-/// starts it, and one that ends it lets the next dispatch start another.
 async fn waited(store: &Repository, keys: &Keys, max_wait: Duration, ttl: Duration) -> crate::Result<bool> {
     let now = unix_now();
     if store.add(&keys.waiting_since, now, ttl).await? {
@@ -114,8 +92,6 @@ async fn waited(store: &Repository, keys: &Keys, max_wait: Duration, ttl: Durati
     Ok(true)
 }
 
-/// Whether a later dispatch with the same debounce ID replaced this job. A job whose key the cache
-/// lost, or can't read, isn't replaced.
 pub(super) async fn superseded(payload: &Payload) -> bool {
     let Some(keys) = Keys::of(payload) else {
         return false;
@@ -131,8 +107,6 @@ pub(super) async fn superseded(payload: &Payload) -> bool {
     }
 }
 
-/// The job is about to run `handle`, past its middleware, so the next dispatch starts a new
-/// `max_wait`.
 pub(super) async fn running(job: &str, id: &str) {
     let forgotten = async { store()?.forget(&Keys::new(job, id).waiting_since).await };
     if let Err(error) = forgotten.await {

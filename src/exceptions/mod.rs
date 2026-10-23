@@ -588,7 +588,6 @@ where
             let (parts, body) = request.into_parts();
             let snapshot = parts.clone();
 
-            // Render panics here so outer middleware see the finished response...
             let request = axum::extract::Request::from_parts(parts, body);
             let handled = AssertUnwindSafe(async move { inner.call(request).await })
                 .catch_unwind()
@@ -600,7 +599,6 @@ where
             let mut response = serve_pending_file(response, &snapshot).await;
 
             let Some(PendingError(error)) = response.extensions_mut().remove::<PendingError>() else {
-                // Preserve the handler's request for prop failures rendered later by Inertia middleware...
                 #[cfg(feature = "inertia")]
                 if ::inertia::axum::is_render(&response) && response.extensions().get::<RenderRequest>().is_none() {
                     response.extensions_mut().insert(RenderRequest(Arc::new(snapshot)));

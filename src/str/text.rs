@@ -186,7 +186,6 @@ pub(crate) fn resembles(pattern: &str, value: &str) -> bool {
     let pattern: Vec<char> = pattern.chars().collect();
     let value: Vec<char> = value.chars().collect();
 
-    // Backtrack to the last `*` on a mismatch, letting it match one more character...
     let (mut p, mut v) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while v < value.len() {

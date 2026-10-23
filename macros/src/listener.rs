@@ -13,7 +13,6 @@ use crate::job::{self, is_dependency, is_reference_to, string};
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
 
-/// The options a queued listener's job shares with `#[job(..)]`.
 const JOB_OPTIONS: [&str; 9] = [
     "name",
     "queue",
@@ -32,7 +31,6 @@ pub(crate) struct Args {
     queued: Option<Queued>,
 }
 
-/// The options of `#[listener(queued, ..)]`.
 struct Queued {
     job: job::Options,
     connection: Option<syn::LitStr>,
@@ -148,8 +146,6 @@ fn expand_function(after_commit: bool, function: ItemFn) -> syn::Result<TokenStr
     })
 }
 
-/// Expand a queued listener function into a unit struct named after it, whose `QueuedListener`
-/// impl resolves the function's services on the worker and calls it.
 fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<TokenStream> {
     check_function(&function.sig)?;
     let event = event_type(&function.sig)?;
@@ -208,8 +204,6 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
     })
 }
 
-/// Expand `#[listener(queued)]` on the impl of a unit struct with an associated `handle`
-/// function, and optional `failed`, `should_queue`, `middleware` and `debounce_id` functions.
 fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some()
         || !implementation.generics.params.is_empty()
@@ -331,7 +325,6 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
     })
 }
 
-/// The `QueuedListener` impl, with the job's options and the given methods.
 fn listener_impl(queued: &Queued, ty: &Type, event: &Type, methods: &TokenStream) -> TokenStream {
     let Type::Path(path) = ty else {
         unreachable!("callers pass a listener's type path")
@@ -383,7 +376,6 @@ fn listener_impl(queued: &Queued, ty: &Type, event: &Type, methods: &TokenStream
     }
 }
 
-/// Register the listener's job, so a worker finds it by name, and the listener for discovery.
 fn registration(ty: &Type) -> TokenStream {
     quote! {
         ::laravel::queue::__inventory::submit! {
@@ -417,8 +409,6 @@ fn check_function(signature: &Signature) -> syn::Result<()> {
     Ok(())
 }
 
-/// An associated function of a listener impl: async for `handle` and `failed`, synchronous for
-/// the others, and never taking `self`.
 fn function<'a>(implementation: &'a ItemImpl, name: &str, asynchronous: bool) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(function) = implementation.items.iter().find_map(|item| match item {
         ImplItem::Fn(function) if function.sig.ident == name => Some(function),
@@ -457,7 +447,6 @@ fn function<'a>(implementation: &'a ItemImpl, name: &str, asynchronous: bool) ->
     Ok(Some(function))
 }
 
-/// The `T` of the function's first argument, `Event<T>`.
 fn event_type(signature: &Signature) -> syn::Result<&Type> {
     let error = || {
         syn::Error::new_spanned(
@@ -483,8 +472,6 @@ fn event_type(signature: &Signature) -> syn::Result<&Type> {
     }
 }
 
-/// Resolve the arguments after the event: services, config sections, the `&Attempt`, and for
-/// `failed`, the `&laravel::Error`.
 fn resolve_arguments(signature: &Signature, failed: bool) -> syn::Result<(Vec<TokenStream>, Vec<TokenStream>)> {
     let name = &signature.ident;
     let mut attempt = false;
@@ -535,8 +522,6 @@ fn resolve_arguments(signature: &Signature, failed: bool) -> syn::Result<(Vec<To
     Ok((resolve, arguments))
 }
 
-/// Normalize a call's `__laravel_output` into a `laravel::Result<()>`, reporting an unsupported
-/// return type at the function's output.
 fn into_result(signature: &Signature) -> TokenStream {
     quote_spanned! {output_span(signature)=> ::laravel::queue::JobResult::into_result(__laravel_output)}
 }

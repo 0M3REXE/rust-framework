@@ -100,7 +100,6 @@ struct Meet(u32);
 #[derive(Default)]
 struct Meeting(tokio::sync::watch::Sender<(usize, bool)>);
 
-/// Stops counting a `Meet` job in `Drop`, so a run cut off by its timeout stops counting too.
 struct Present<'a>(&'a Meeting);
 
 impl Drop for Present<'_> {
@@ -446,7 +445,6 @@ async fn sizes(app: &Application) -> QueueSizes {
     .expect("the database driver counts its jobs")
 }
 
-/// A running job counts as reserved until its reservation lapses, then as pending again.
 async fn sizes_contract(app: &Application) {
     dispatch(app, Note("now".into())).await;
     app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
@@ -514,7 +512,6 @@ async fn mysql_queues_push_and_work_jobs() {
     database_contracts(url).await;
 }
 
-/// Runs every contract in one test, since they share the database's tables.
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn database_contracts(url: String) {
     let app = crate::queue::database::application(url.clone()).await;
@@ -1038,7 +1035,6 @@ mod sqlite {
     }
 }
 
-/// Run a worker that doesn't stop when the queue is empty.
 async fn serve(app: &Application, options: &str) -> TestCommandResult {
     tokio::time::timeout(Duration::from_secs(30), app.command(&format!("queue:work {options}")))
         .await

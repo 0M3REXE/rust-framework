@@ -63,7 +63,6 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     let root = root(request.headers(), request.uri());
 
-    // Name the span by its method until routing adds the route, such as `GET /users/{user}`...
     let span = tracing::info_span!(
         target: "laravel::request",
         "request",
@@ -96,11 +95,9 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
         RequestState::new(root, referer).recording_reports(request.extensions().get::<RecordReports>().cloned());
     let context = Context::new(Arc::clone(&kernel.app), Some(state));
 
-    // Answer GET and HEAD probes before middleware so TrustHosts cannot reject probes by IP address...
     let is_health_check =
         (method == Method::GET || method == Method::HEAD) && kernel.health.as_deref() == Some(path.as_str());
 
-    // The page's reload stream skips middleware too, since it holds no session and sends no cookies...
     let is_reload_stream = kernel.app.config.app.debug && method == Method::GET && path == super::reload::PATH;
 
     let mut response = if is_health_check {
@@ -108,7 +105,6 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
     } else if is_reload_stream {
         super::reload::stream(&context)
     } else {
-        // Cancel request work at the deadline even though connection tasks can outlive the server...
         let cut_off = context.cutting_off();
         let handled = context.clone().scope(next.run(request)).instrument(span.clone());
 

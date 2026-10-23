@@ -129,11 +129,9 @@ async fn records(app: &Application) -> Vec<String> {
 struct State {
     available: Vec<String>,
     delayed: Vec<(String, i64)>,
-    /// Each reserved job and when its reservation lapses.
     reserved: Vec<(String, i64)>,
     attempts: BTreeMap<String, u32>,
     payloads: usize,
-    /// How many tokens are waiting for blocked workers.
     notify: usize,
 }
 
