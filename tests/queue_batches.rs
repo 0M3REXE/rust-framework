@@ -62,10 +62,10 @@ impl Item {
             "cancel" => attempt.cancel_batch(),
             then => {
                 if let Some(names) = then.strip_prefix("add:") {
-                    attempt.add_to_batch(names.split(',').map(item).collect::<Vec<_>>());
+                    attempt.add_to_batch(names.split(',').map(item));
                 }
                 if let Some(names) = then.strip_prefix("append:") {
-                    attempt.append_to_chain(names.split(',').map(item).collect::<Vec<_>>());
+                    attempt.append_to_chain(names.split(',').map(item));
                 }
             }
         }
@@ -367,6 +367,58 @@ async fn chains_in_batches_and_batches_in_chains_run_in_order_and_count_as_their
 }
 
 #[tokio::test]
+async fn a_chain_can_start_with_a_batch_and_waits_for_it_to_finish() {
+    let directory = crate::support::TempDir::new("queue-batches-chain-start");
+    let app = sqlite(&directory, "database").await;
+
+    let start = app
+        .scope(
+            queue::chain(queue::batch(["first", "second"].into_iter().map(item)))
+                .then(item("after"))
+                .into_future(),
+        )
+        .await
+        .unwrap();
+    let queue::ChainStart::Batch(id) = start else {
+        panic!("the chain should return its first batch's ID");
+    };
+
+    assert!(records(&app).await.is_empty());
+    assert_eq!(find(&app, id).await.total_jobs(), 2);
+    work(&app, "--max-jobs=1").await.assert_successful();
+    assert_eq!(records(&app).await, ["first"]);
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["first", "second", "after"]);
+    assert!(find(&app, id).await.is_finished());
+}
+
+#[tokio::test]
+async fn an_empty_leading_batch_continues_but_a_delayed_leading_batch_is_rejected() {
+    let directory = crate::support::TempDir::new("queue-batches-chain-empty");
+    let app = sqlite(&directory, "sync").await;
+
+    app.scope(
+        queue::chain(queue::batch(std::iter::empty::<Item>()))
+            .then(item("after empty"))
+            .into_future(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(records(&app).await, ["after empty"]);
+
+    app.scope(async {
+        let fake = queue::fake();
+        let error = queue::chain(queue::batch([item("never")]))
+            .delay(0.seconds())
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "A chain starting with a batch can't have a delay");
+        fake.assert_nothing_pushed().assert_nothing_batched();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() {
     let directory = crate::support::TempDir::new("queue-batches-chain-failure");
     let app = sqlite(&directory, "database").await;
@@ -396,6 +448,32 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
         records(&app).await,
         ["c1", "b1", "b2", "batch catch", "failed b2", "b3", "c2"],
     );
+
+    clear(&app).await;
+    app.scope(
+        queue::chain(failing().catch(Note("batch catch".into())))
+            .then(item("never"))
+            .catch(Note("chain catch".into()))
+            .into_future(),
+    )
+    .await
+    .unwrap();
+    work(&app, "").await.assert_successful();
+    assert_eq!(
+        records(&app).await,
+        ["b1", "b2", "batch catch", "chain catch", "failed b2"]
+    );
+
+    clear(&app).await;
+    app.scope(
+        queue::chain(failing().allow_failures())
+            .then(item("after"))
+            .into_future(),
+    )
+    .await
+    .unwrap();
+    work(&app, "").await.assert_successful();
+    assert_eq!(records(&app).await, ["b1", "b2", "failed b2", "b3", "after"]);
 }
 
 #[tokio::test]
@@ -625,6 +703,57 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
     work(&app, "").await.assert_successful();
     assert_eq!(records(&app).await, ["a"]);
     assert!(find(&app, committed).await.is_finished());
+}
+
+#[tokio::test]
+async fn a_leading_batch_and_its_continuation_wait_for_commit_and_are_discarded_on_rollback() {
+    let directory = crate::support::TempDir::new("queue-batches-leading-transaction");
+    let app = sqlite(&directory, "sync").await;
+
+    app.scope(async {
+        let connection = db::default_connection().unwrap();
+        let rollback = connection
+            .transaction(async |_| {
+                queue::chain(queue::batch([item("never")]))
+                    .then(item("also never"))
+                    .await?;
+                Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+            })
+            .await;
+        assert!(rollback.is_err());
+
+        connection
+            .transaction(async |tx| {
+                queue::chain(queue::batch(std::iter::empty::<Item>()).then(Note("then".into())))
+                    .then(item("after"))
+                    .await?;
+                assert_eq!(
+                    tx.query("SELECT COUNT(*) FROM job_batches").scalar::<i64>().await?,
+                    Some(0)
+                );
+                assert!(laravel::resolve::<Records>().await?.all().is_empty());
+                Ok(())
+            })
+            .await
+            .unwrap();
+
+        let fake = queue::fake();
+        connection
+            .transaction(async |_| {
+                let start = queue::chain(queue::batch([item("faked")]))
+                    .then(item("not run"))
+                    .await?;
+                assert!(matches!(start, queue::ChainStart::Batch(_)));
+                fake.assert_nothing_batched();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        fake.assert_batch_count(1).assert_nothing_pushed();
+    })
+    .await;
+
+    assert_eq!(records(&app).await, ["then", "after"]);
 }
 
 fn fake_application() -> Application {

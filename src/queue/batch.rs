@@ -19,7 +19,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use super::callback::{Catch, EncodedCallback, Finally, Point, Then};
-use super::chain::{Chain, IntoJobs, Link};
+use super::chain::{Chain, IntoJobs, Iterable, Link};
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
@@ -108,6 +108,21 @@ impl BatchSpec {
         self.jobs.iter().flat_map(Chain::member_ids).collect()
     }
 
+    pub(crate) async fn dispatch_after_commit(
+        self,
+        context: Context,
+        continuation: Option<(Chain, Option<BatchId>)>,
+    ) -> Result<BatchId> {
+        let id = self.id;
+        let dispatch = move || self.dispatch(context, continuation);
+
+        #[cfg(feature = "database")]
+        crate::db::after_commit(move || async move { dispatch().await.map(drop) }).await?;
+        #[cfg(not(feature = "database"))]
+        dispatch().await?;
+        Ok(id)
+    }
+
     /// Store the batch, then dispatch its jobs from `context`. A batch that's a step of a chain
     /// carries the rest of that chain, and the batch that chain belongs to.
     ///
@@ -124,13 +139,13 @@ impl BatchSpec {
         Box::pin(async move {
             let manager = QueueManager::of(context.services());
             let id = self.id;
+            let continues = continuation.is_some();
+            self.options.continuation = continuation.map(|(chain, member_of)| Continuation { chain, member_of });
             if manager.fakes.record_batch(&self) {
                 return Ok(id);
             }
 
             let store = Store::open(&manager)?;
-            let continues = continuation.is_some();
-            self.options.continuation = continuation.map(|(chain, member_of)| Continuation { chain, member_of });
             match store.create(&self).await? {
                 Created::Already => return Ok(id),
                 Created::Empty(reached) => {
@@ -706,11 +721,12 @@ impl Batch {
     }
 }
 
-/// The jobs of a batch: a job or chain, a tuple of jobs and chains of any types, or a `Vec` or
-/// array of jobs or chains of one type.
+/// The jobs of a batch: a job or chain, a tuple of jobs and chains of any types, or an iterable
+/// of jobs or chains of one type. Iterables are consumed and encoded immediately.
 ///
 /// [`queue::batch`](super::batch) and [`Attempt::add_to_batch`](super::Attempt::add_to_batch) take it.
-pub trait IntoBatchJobs: Sealed {
+/// Generic helpers forward the inferred `Kind` with a bound such as `impl IntoBatchJobs<Kind>`.
+pub trait IntoBatchJobs<Kind = ()>: Sealed<Kind> {
     /// The jobs, each as a chain.
     #[doc(hidden)]
     fn into_chains(self) -> Result<Vec<Chain>>;
@@ -724,7 +740,7 @@ pub trait IntoBatchJob: Sealed {
 }
 
 mod private {
-    pub trait Sealed {}
+    pub trait Sealed<Kind = ()> {}
 }
 
 use private::Sealed;
@@ -760,17 +776,9 @@ impl IntoBatchJobs for super::PendingChain {
     }
 }
 
-impl<J: IntoBatchJob> Sealed for Vec<J> {}
+impl<I: IntoIterator<Item: IntoBatchJob>> Sealed<Iterable> for I {}
 
-impl<J: IntoBatchJob> IntoBatchJobs for Vec<J> {
-    fn into_chains(self) -> Result<Vec<Chain>> {
-        self.into_iter().map(IntoBatchJob::into_chain).collect()
-    }
-}
-
-impl<J: IntoBatchJob, const N: usize> Sealed for [J; N] {}
-
-impl<J: IntoBatchJob, const N: usize> IntoBatchJobs for [J; N] {
+impl<I: IntoIterator<Item: IntoBatchJob>> IntoBatchJobs<Iterable> for I {
     fn into_chains(self) -> Result<Vec<Chain>> {
         self.into_iter().map(IntoBatchJob::into_chain).collect()
     }
@@ -845,7 +853,7 @@ pub struct PendingBatch {
 
 impl PendingBatch {
     #[track_caller]
-    pub(super) fn new(jobs: impl IntoBatchJobs) -> Self {
+    pub(super) fn new<Kind>(jobs: impl IntoBatchJobs<Kind>) -> Self {
         let caller = Location::caller();
         let (id, jobs) = match BatchId::generate().and_then(|id| Ok((id, jobs.into_chains()?))) {
             Ok(created) => created,
@@ -942,15 +950,7 @@ impl PendingBatch {
 
     async fn send(self) -> Result<BatchId> {
         let context = Context::expect_for("laravel::queue::batch()", self.caller);
-        let spec = self.into_spec()?;
-        let id = spec.id;
-        let dispatch = move || spec.dispatch(context, None);
-
-        #[cfg(feature = "database")]
-        crate::db::after_commit(move || async move { dispatch().await.map(drop) }).await?;
-        #[cfg(not(feature = "database"))]
-        dispatch().await?;
-        Ok(id)
+        self.into_spec()?.dispatch_after_commit(context, None).await
     }
 }
 

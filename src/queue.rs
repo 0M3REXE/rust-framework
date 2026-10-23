@@ -77,8 +77,8 @@ pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch,
 pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 #[doc(hidden)]
-pub use self::chain::{Chain, EncodedJob, Link};
-pub use self::chain::{IntoJobs, PendingChain};
+pub use self::chain::{Chain, EncodedJob, Iterable, Link};
+pub use self::chain::{ChainStart, IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
@@ -88,6 +88,8 @@ pub use self::job::__Registration;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
+#[doc(hidden)]
+pub use serde as __serde;
 
 /// Make a serializable struct a queued job, from the `impl` holding its async `handle` method.
 ///
@@ -258,6 +260,28 @@ pub use laravel_omega_macros::job_middleware as middleware;
 /// }
 ///
 /// let chain = laravel::queue::chain(Ship).catch(BatchOnly);
+/// ```
+///
+/// For one action, annotate an async function. Owned parameters become stored constructor
+/// arguments; services, config, `&Batch` and `&Error` are supplied when the worker calls it.
+/// A function taking `&Error` supports `catch`; other functions support `then` and `finally`.
+///
+/// ```no_run
+/// use laravel::container::Inject;
+/// use laravel::queue::{self, Batch, callback};
+/// # pub struct Imports;
+/// # impl Imports { async fn finish(&self, id: i64, jobs: u64) -> laravel::Result<()> { Ok(()) } }
+/// # #[derive(serde::Serialize, serde::Deserialize)] struct ImportRow;
+/// # #[queue::job] impl ImportRow { async fn handle(self) {} }
+///
+/// #[callback]
+/// async fn finish_import(import_id: i64, batch: &Batch, imports: Inject<Imports>) -> laravel::Result<()> {
+///     imports.finish(import_id, batch.total_jobs()).await
+/// }
+///
+/// # async fn example(import_id: i64) -> laravel::Result<()> {
+/// queue::batch([ImportRow]).then(finish_import(import_id)).await?;
+/// # Ok(()) }
 /// ```
 pub use laravel_omega_macros::queue_callback as callback;
 
@@ -625,31 +649,32 @@ pub fn dispatch<J: Job>(job: J) -> PendingDispatch<J> {
 }
 
 /// Chain jobs: await the returned [`PendingChain`] to dispatch the first of `jobs`, then each
-/// later job once the one before it succeeds. `jobs` is a job, a tuple of jobs of any types, or a
-/// `Vec` or array of jobs of one type, and [`then`](PendingChain::then) adds more.
+/// later job once the one before it succeeds. `jobs` is a job, a tuple of jobs of any types, an
+/// iterable of jobs of one type, or a batch, and [`then`](PendingChain::then) adds more.
 ///
-/// Awaiting returns the first job's [`JobId`]. The rest of the chain travels in each job's
-/// payload, so a worker that runs the job dispatches the next one. A job may add to its chain as
-/// it runs, with [`Attempt::prepend_to_chain`] and [`Attempt::append_to_chain`].
+/// Awaiting returns a [`ChainStart`] identifying the first step. The rest of the chain travels
+/// in each job's payload, so a worker that runs the job dispatches the next one. A job may add
+/// to its chain as it runs, with [`Attempt::prepend_to_chain`] and [`Attempt::append_to_chain`].
 ///
 /// # Errors
 ///
 /// Awaiting fails as [`dispatch`] does: when the connection isn't defined, a job can't be encoded,
-/// or the connection can't take the first job. It also fails when the chain has no jobs, such as
-/// from an empty `Vec`. On the `sync` connection, the chain runs as it's
-/// dispatched, and the first error returns.
+/// or the connection can't take the first job. It also fails when the chain has no steps, or
+/// when a chain starting with a batch has a delay. A leading batch needs the batches tables.
+/// On the `sync` connection, jobs run as they're dispatched. A job's error returns, while a
+/// batch reports its jobs' errors and cancels unless it allows failures.
 ///
 /// # Panics
 ///
 /// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
 #[track_caller]
-pub fn chain(jobs: impl IntoJobs) -> PendingChain {
+pub fn chain<Kind>(jobs: impl IntoJobs<Kind>) -> PendingChain {
     PendingChain::new(jobs)
 }
 
 /// Push several jobs at once: await the returned [`PendingBulk`] to push `jobs`, in order, in as
 /// few round trips as the connection's driver allows. `jobs` is a job, a tuple of jobs of any
-/// types, or a `Vec` or array of jobs of one type.
+/// types, or an iterable of jobs of one type. Iterables are consumed and encoded immediately.
 ///
 /// Awaiting returns the jobs' [`JobId`]s, in order. Unlike a [`batch`], the jobs aren't tracked
 /// together, so they need no batches tables. Inside a database transaction, the jobs wait for the
@@ -666,7 +691,7 @@ pub fn chain(jobs: impl IntoJobs) -> PendingChain {
 ///
 /// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
 #[track_caller]
-pub fn bulk(jobs: impl IntoJobs) -> PendingBulk {
+pub fn bulk<Kind>(jobs: impl IntoJobs<Kind>) -> PendingBulk {
     PendingBulk::new(jobs)
 }
 
@@ -674,7 +699,8 @@ pub fn bulk(jobs: impl IntoJobs) -> PendingBulk {
 /// once they've all run, call the batch's [`then`](PendingBatch::then),
 /// [`catch`](PendingBatch::catch) and [`finally`](PendingBatch::finally)
 /// [callbacks](macro@callback). `jobs` is a job or [`chain`], a tuple of jobs and chains of any
-/// types, or a `Vec` or array of jobs or chains of one type.
+/// types, or an iterable of jobs or chains of one type. Iterables are consumed and encoded
+/// immediately.
 ///
 /// Awaiting returns the batch's [`BatchId`], which [`find_batch`] reads the batch by. Each job of
 /// the batch can read the ID with [`Attempt::batch_id`], add jobs to the batch with
@@ -691,7 +717,7 @@ pub fn bulk(jobs: impl IntoJobs) -> PendingBulk {
 ///
 /// Awaiting panics outside a request, command or [`Application::scope`](crate::Application::scope).
 #[track_caller]
-pub fn batch(jobs: impl IntoBatchJobs) -> PendingBatch {
+pub fn batch<Kind>(jobs: impl IntoBatchJobs<Kind>) -> PendingBatch {
     PendingBatch::new(jobs)
 }
 

@@ -285,11 +285,21 @@ async fn bulk_dispatches_push_each_job_where_it_goes_in_order() {
             .unwrap();
         queue::bulk([Ping]).on_queue("urgent").await.unwrap();
         assert!(queue::bulk(Vec::<Ping>::new()).await.unwrap().is_empty());
+        let iterator_ids = queue::bulk((3..=6).filter(|id| id % 2 == 1).map(ProcessPodcast::new))
+            .on_queue("imports")
+            .await
+            .unwrap();
 
         let podcasts = queue.pushed::<ProcessPodcast>();
         assert_eq!([podcasts[0].id(), podcasts[1].id()], [ids[0], ids[2]]);
+        assert_eq!(
+            podcasts.iter().map(|job| job.podcast_id).collect::<Vec<_>>(),
+            [1, 2, 3, 5]
+        );
+        assert_eq!([podcasts[2].id(), podcasts[3].id()], iterator_ids.as_slice());
+        assert!(podcasts[2..].iter().all(|job| job.queue() == "imports"));
         assert!(
-            podcasts
+            podcasts[..2]
                 .iter()
                 .all(|job| job.connection() == "database" && job.queue() == "podcasts")
         );

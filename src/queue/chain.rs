@@ -69,12 +69,13 @@ impl Link {
     }
 }
 
-/// One or more jobs to add to a chain, in order: a job, a tuple of jobs of any types, or a `Vec`
-/// or array of jobs of one type.
+/// One or more jobs to add to a chain, in order: a job, a tuple of jobs of any types, an iterable
+/// of jobs of one type, or a batch. Iterables are consumed and encoded immediately.
 ///
 /// [`queue::chain`](super::chain), [`PendingChain::then`],
 /// [`Attempt::prepend_to_chain`](super::Attempt::prepend_to_chain) and
 /// [`Attempt::append_to_chain`](super::Attempt::append_to_chain) take it.
+/// Generic helpers forward the inferred `Kind` with a bound such as `impl IntoJobs<Kind>`.
 ///
 /// ```no_run
 /// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ShipOrder { pub id: i64 }
@@ -87,11 +88,11 @@ impl Link {
 ///
 /// # async fn example(id: i64, buyers: Vec<i64>) -> laravel::Result<()> {
 /// queue::chain((ShipOrder { id }, RecordShipment { id }))
-///     .then(buyers.into_iter().map(|id| NotifyBuyer { id }).collect::<Vec<_>>())
+///     .then(buyers.into_iter().map(|id| NotifyBuyer { id }))
 ///     .await?;
 /// # Ok(()) }
 /// ```
-pub trait IntoJobs: sealed::Sealed {
+pub trait IntoJobs<Kind = ()>: sealed::Sealed<Kind> {
     /// Encode the jobs, in order.
     #[doc(hidden)]
     fn into_links(self) -> Result<Vec<Link>>;
@@ -105,17 +106,13 @@ impl<J: Job> IntoJobs for J {
     }
 }
 
-impl<J: Job> sealed::Sealed for Vec<J> {}
+/// Distinguishes iterable inputs from single jobs during type inference.
+#[doc(hidden)]
+pub enum Iterable {}
 
-impl<J: Job> IntoJobs for Vec<J> {
-    fn into_links(self) -> Result<Vec<Link>> {
-        self.into_iter().map(Link::new).collect()
-    }
-}
+impl<I: IntoIterator<Item: Job>> sealed::Sealed<Iterable> for I {}
 
-impl<J: Job, const N: usize> sealed::Sealed for [J; N] {}
-
-impl<J: Job, const N: usize> IntoJobs for [J; N] {
+impl<I: IntoIterator<Item: Job>> IntoJobs<Iterable> for I {
     fn into_links(self) -> Result<Vec<Link>> {
         self.into_iter().map(Link::new).collect()
     }
@@ -149,7 +146,7 @@ tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L);
 tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 
 pub(super) mod sealed {
-    pub trait Sealed {}
+    pub trait Sealed<Kind = ()> {}
 }
 
 /// The rest of a job's chain, kept in its payload: the jobs still to run, the connection and
@@ -293,7 +290,16 @@ impl Chain {
     }
 }
 
-/// A chain of jobs on its way to the queue. Await it to dispatch its first job.
+/// The first step dispatched by a chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainStart {
+    /// The chain started with this job.
+    Job(JobId),
+    /// The chain started with this batch.
+    Batch(BatchId),
+}
+
+/// A chain of jobs on its way to the queue. Await it to dispatch its first step.
 ///
 /// The queue dispatches each job once the job before it succeeds or deletes itself. A job that
 /// releases itself runs again before the chain continues. A job that fails for good stops the
@@ -334,7 +340,7 @@ pub struct PendingChain {
 
 impl PendingChain {
     #[track_caller]
-    pub(super) fn new(jobs: impl IntoJobs) -> Self {
+    pub(super) fn new<Kind>(jobs: impl IntoJobs<Kind>) -> Self {
         let chain = Self {
             jobs: Vec::new(),
             connection: None,
@@ -348,9 +354,9 @@ impl PendingChain {
         chain.then(jobs)
     }
 
-    /// Run `jobs`, in order, once the jobs before them have succeeded: a job, a tuple of jobs, or
-    /// a `Vec` or array of jobs of one type.
-    pub fn then(mut self, jobs: impl IntoJobs) -> Self {
+    /// Run `jobs`, in order, once the steps before them have succeeded: a job, a tuple of jobs,
+    /// an iterable of jobs of one type, or a batch.
+    pub fn then<Kind>(mut self, jobs: impl IntoJobs<Kind>) -> Self {
         match jobs.into_links() {
             Ok(links) => self.jobs.extend(links),
             Err(error) => {
@@ -374,6 +380,7 @@ impl PendingChain {
     }
 
     /// Keep the chain's first job from running for a while, as `10.minutes()`, or until a time.
+    /// A chain starting with a batch can't have a delay.
     /// The jobs after it run as soon as the job before them finishes.
     pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
         self.delay = Some(delay.into());
@@ -417,23 +424,16 @@ impl PendingChain {
         })
     }
 
-    async fn send(self) -> Result<JobId> {
+    async fn send(self) -> Result<ChainStart> {
         if let Some(error) = self.error {
             return Err(error);
         }
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
         let delay = self.delay.map(|delay| delay.remaining());
         let mut jobs = self.jobs.into_iter();
-        let first = match jobs.next() {
-            Some(Link::Job(first)) => first,
-            Some(Link::Batch { .. }) => {
-                return Err(Error::msg(
-                    500,
-                    "A chain must start with a job, not a batch: dispatch the batch on its own, or start the chain with a job",
-                ));
-            }
-            None => return Err(Error::msg(500, "The chain has no jobs to dispatch")),
-        };
+        let first = jobs
+            .next()
+            .ok_or_else(|| Error::msg(500, "The chain has no jobs to dispatch"))?;
         let rest = Chain {
             jobs: jobs.collect(),
             connection: self.connection,
@@ -441,13 +441,25 @@ impl PendingChain {
             catch: self.catch,
         };
 
-        rest.dispatch(first, &context, delay, None).await
+        match first {
+            Link::Job(first) => rest.dispatch(first, &context, delay, None).await.map(ChainStart::Job),
+            Link::Batch { batch } => {
+                if delay.is_some() {
+                    return Err(Error::msg(500, "A chain starting with a batch can't have a delay"));
+                }
+
+                batch
+                    .dispatch_after_commit(context, Some((rest, None)))
+                    .await
+                    .map(ChainStart::Batch)
+            }
+        }
     }
 }
 
 impl IntoFuture for PendingChain {
-    type Output = Result<JobId>;
-    type IntoFuture = BoxFuture<'static, Result<JobId>>;
+    type Output = Result<ChainStart>;
+    type IntoFuture = BoxFuture<'static, Result<ChainStart>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

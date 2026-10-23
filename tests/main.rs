@@ -62,6 +62,7 @@ mod processes;
 mod queue;
 #[cfg(feature = "database-sqlite")]
 mod queue_batches;
+mod queue_callbacks;
 mod queue_chains;
 mod queue_debounce;
 mod queue_drivers;

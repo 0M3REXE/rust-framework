@@ -176,7 +176,7 @@ impl<J: Job> IntoFuture for PendingDispatch<J> {
 /// use laravel::queue;
 ///
 /// # async fn example(subscribers: Vec<i64>) -> laravel::Result<()> {
-/// let jobs: Vec<_> = subscribers.into_iter().map(|subscriber_id| NotifySubscriber { subscriber_id }).collect();
+/// let jobs = subscribers.into_iter().map(|subscriber_id| NotifySubscriber { subscriber_id });
 /// queue::bulk(jobs).on_queue("notifications").await?;
 /// # Ok(()) }
 /// ```
@@ -190,7 +190,7 @@ pub struct PendingBulk {
 
 impl PendingBulk {
     #[track_caller]
-    pub(super) fn new(jobs: impl IntoJobs) -> Self {
+    pub(super) fn new<Kind>(jobs: impl IntoJobs<Kind>) -> Self {
         Self {
             jobs: jobs.into_links(),
             connection: None,
