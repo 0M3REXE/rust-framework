@@ -25,7 +25,7 @@ use crate::context::Context;
 use crate::queue::{Attempt, Job, JobOptions};
 use crate::{Error, Result};
 
-pub use anonymous::{PendingChannel, presence, private, public};
+pub use anonymous::{PendingChannel, PendingSend, presence, private, public};
 pub use channels::{ChannelHandler, Channels, Member};
 pub(crate) use fake::Fakes;
 pub use fake::{BroadcastFake, Broadcasted, fake};

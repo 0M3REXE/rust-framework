@@ -1,3 +1,4 @@
+use std::future::IntoFuture;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -218,6 +219,17 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
         drop(broadcast::public("updates").to_others().via("secondary"));
         drop(broadcast::public("updates").send("changed", payload()));
         drop(broadcast::public("updates").send_now("changed", payload()));
+        drop(
+            broadcast::public("updates")
+                .send("changed", payload())
+                .to_others()
+                .into_future(),
+        );
+        drop(
+            broadcast::public("updates")
+                .send_now("changed", payload())
+                .into_future(),
+        );
         assert_eq!(serializations.load(Ordering::SeqCst), 0);
         broadcasts.assert_nothing_broadcasted();
 
@@ -242,6 +254,12 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
         assert_eq!(serializations.load(Ordering::SeqCst), 0);
         for socket in ["", "1", "1.2.3", "one.2", "1.2\n"] {
             assert!(broadcast::public("updates").except_socket(socket).is_err());
+            assert!(
+                broadcast::public("updates")
+                    .send("changed", payload())
+                    .except_socket(socket)
+                    .is_err()
+            );
         }
         for value in [json!(null), json!(true), json!(42), json!("text"), json!([1])] {
             assert!(broadcast::public("updates").send("changed", value).await.is_err());
@@ -262,8 +280,19 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
         broadcasts.assert_nothing_broadcasted();
         http.assert_nothing_sent();
 
-        broadcast::public("updates").send("changed", payload()).await.unwrap();
+        broadcast::public("updates")
+            .via("before")
+            .except_socket("1.2")
+            .unwrap()
+            .send("changed", payload())
+            .via("secondary")
+            .to_others()
+            .await
+            .unwrap();
         assert_eq!(serializations.load(Ordering::SeqCst), 2);
+        let record = &broadcasts.broadcasted_named("changed")[0];
+        assert_eq!(record.connection.as_deref(), Some("secondary"));
+        assert_eq!(record.socket, None);
         assert_eq!(
             broadcasts.broadcasted_named("changed")[0].payload,
             json!({"label": "borrowed"})
@@ -274,9 +303,9 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
 
 async fn publish_one_off_from_request() -> laravel::Result<&'static str> {
     broadcast::private("orders.42")
+        .send("order.progress", json!({"percent": 75}))
         .to_others()
         .via("secondary")
-        .send("order.progress", json!({"percent": 75}))
         .await?;
     Ok("published")
 }
@@ -301,12 +330,12 @@ async fn one_off_http_delivery_uses_connection_and_socket_metadata_and_rejects_m
         http.assert_sent_count(2);
         broadcast::presence("rooms.9")
             .to_others()
+            .send_now(".room.changed", json!({"members": 2}))
             .except_socket("8.9")
             .unwrap()
             .via("secondary")
             .on_connection("nonexistent")
             .on_queue("unused")
-            .send_now(".room.changed", json!({"members": 2}))
             .await
             .unwrap();
         http.assert_sent_count(3);
@@ -1184,9 +1213,9 @@ mod transactions {
             broadcast::private("exports.42")
                 .via("secondary")
                 .except_socket("9.10")?
+                .send("export.progress", json!({"percent": 75}))
                 .on_connection("deliveries")
                 .on_queue("one-offs")
-                .send("export.progress", json!({"percent": 75}))
                 .await?;
             http.assert_sent_count(2);
             let queue: Option<String> = connection.query("SELECT queue FROM jobs").scalar().await?;

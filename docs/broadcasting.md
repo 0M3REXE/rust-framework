@@ -182,8 +182,8 @@ use laravel::broadcast;
 use serde_json::json;
 
 broadcast::private(format!("exports.{export_id}"))
-	.to_others()
 	.send("export.progress", json!({"percent": 75}))
+	.to_others()
 	.await?;
 ```
 
@@ -191,7 +191,7 @@ Use `broadcast::public`, `broadcast::private`, or `broadcast::presence` with the
 
 `send` queues a delivery job using the same connection, retry, and transaction rules as event broadcasts. `send_now` publishes immediately, without a queue or commit deferral. Both methods accept a serializable payload that produces a JSON object, including a borrowed struct. They serialize the payload when awaited, before any delivery deferral. Invalid channel names, event names, sockets, or payloads return errors without sending a message.
 
-One-off builders support `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue`. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
+One-off builders support `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue`, before or after `send` or `send_now`. Repeated options use the last value; `except_socket` overrides an earlier `to_others`, and vice versa. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
 
 One-offs do not dispatch an application event, so local listeners and `event::fake()` do not see them. `broadcast::fake()` records them alongside typed event broadcasts.
 

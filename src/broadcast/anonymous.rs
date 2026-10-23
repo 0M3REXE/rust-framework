@@ -1,8 +1,10 @@
 //! One-off messages that use broadcast delivery without dispatching an application event.
 
-use std::future::Future;
+use std::future::IntoFuture;
+use std::marker::PhantomData;
 use std::panic::Location;
 
+use futures_util::future::BoxFuture;
 use serde::Serialize;
 
 use super::{Channel, Message, Options, deliver, encode_payload, validate_name, validate_socket};
@@ -25,8 +27,8 @@ pub fn public(name: impl Into<String>) -> PendingChannel {
 ///
 /// # async fn example() -> laravel::Result<()> {
 /// broadcast::private("exports.42")
-///     .to_others()
 ///     .send("export.progress", json!({"percent": 75}))
+///     .to_others()
 ///     .await?;
 /// # Ok(()) }
 /// ```
@@ -104,6 +106,7 @@ impl PendingChannel {
 
     /// Queue a message with an exact event name and an object-shaped serializable payload.
     /// The payload is serialized when polled, before transaction commit deferral.
+    /// Delivery options may be set on the returned builder before awaiting it.
     ///
     /// # Errors
     ///
@@ -112,16 +115,19 @@ impl PendingChannel {
     /// # Panics
     ///
     /// Panics when polled outside an application context.
-    pub fn send(
-        self,
-        name: impl Into<String>,
-        payload: impl Serialize + Send,
-    ) -> impl Future<Output = Result<()>> + Send {
-        self.transmit(name.into(), payload, false)
+    pub fn send<'a, P: Serialize + Send + 'a>(self, name: impl Into<String>, payload: P) -> PendingSend<'a, P> {
+        PendingSend {
+            channel: self,
+            name: name.into(),
+            payload,
+            now: false,
+            lifetime: PhantomData,
+        }
     }
 
     /// Publish immediately, without queueing or waiting for a transaction to commit.
     /// Queue connection and queue overrides have no effect.
+    /// Delivery options may be set on the returned builder before awaiting it.
     ///
     /// # Errors
     ///
@@ -130,12 +136,11 @@ impl PendingChannel {
     /// # Panics
     ///
     /// Panics when polled outside an application context.
-    pub fn send_now(
-        self,
-        name: impl Into<String>,
-        payload: impl Serialize + Send,
-    ) -> impl Future<Output = Result<()>> + Send {
-        self.transmit(name.into(), payload, true)
+    pub fn send_now<'a, P: Serialize + Send + 'a>(self, name: impl Into<String>, payload: P) -> PendingSend<'a, P> {
+        PendingSend {
+            now: true,
+            ..self.send(name, payload)
+        }
     }
 
     async fn transmit(mut self, name: String, payload: impl Serialize + Send, now: bool) -> Result<()> {
@@ -150,5 +155,62 @@ impl PendingChannel {
             socket: None,
         };
         deliver(message, self.options, now, None).await
+    }
+}
+
+/// An awaitable one-off message. Delivery options may be set before or after `send`.
+/// Dropping the builder or its unpolled future does nothing.
+#[must_use = "a broadcast is sent only when awaited"]
+pub struct PendingSend<'a, P> {
+    channel: PendingChannel,
+    name: String,
+    payload: P,
+    now: bool,
+    lifetime: PhantomData<&'a ()>,
+}
+
+impl<P> PendingSend<'_, P> {
+    /// Exclude the request's `X-Socket-ID` connection when awaited.
+    /// Without a header, nobody is excluded. A malformed header fails the send.
+    pub fn to_others(mut self) -> Self {
+        self.channel = self.channel.to_others();
+        self
+    }
+
+    /// Exclude one explicit socket. Overrides a previous call to `to_others`.
+    ///
+    /// # Errors
+    ///
+    /// Fails unless the ID has the form `digits.digits`.
+    pub fn except_socket(mut self, socket: impl Into<String>) -> Result<Self> {
+        self.channel = self.channel.except_socket(socket)?;
+        Ok(self)
+    }
+
+    /// Select a broadcast connection, not a queue connection.
+    pub fn via(mut self, connection: impl Into<String>) -> Self {
+        self.channel = self.channel.via(connection);
+        self
+    }
+
+    /// Select the queue connection for queued delivery. Has no effect on `send_now`.
+    pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
+        self.channel = self.channel.on_connection(connection);
+        self
+    }
+
+    /// Select the queue for queued delivery. Has no effect on `send_now`.
+    pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
+        self.channel = self.channel.on_queue(queue);
+        self
+    }
+}
+
+impl<'a, P: Serialize + Send + 'a> IntoFuture for PendingSend<'a, P> {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'a, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.channel.transmit(self.name, self.payload, self.now))
     }
 }
