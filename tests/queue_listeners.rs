@@ -1,0 +1,320 @@
+use std::time::Duration;
+
+use laravel::Application;
+use laravel::config::Env;
+use laravel::container::Inject;
+use laravel::event::{Event, Queued, listener};
+use laravel::queue::{self, Attempt, IntoMiddleware, Job, Next, middleware};
+use laravel::testing::RunsJobs;
+use serde::{Deserialize, Serialize};
+
+use crate::queue::Records;
+
+#[derive(Debug, Event, Serialize, Deserialize)]
+struct OrderPlaced {
+    order_id: i64,
+    total: i64,
+}
+
+#[listener(queued, queue = "emails", delay = 10.minutes(), tries = 3)]
+async fn send_receipt(event: Event<OrderPlaced>, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
+    if event.order_id == 0 {
+        return Err(laravel::Error::msg(500, "the order has no ID"));
+    }
+    records.push(format!(
+        "receipt for {} on {}/{} as attempt {}",
+        event.order_id,
+        attempt.connection(),
+        attempt.queue(),
+        attempt.number(),
+    ));
+
+    Ok(())
+}
+
+struct RewardGiftCard;
+
+#[listener(queued, connection = "database", name = "orders.gift-card")]
+impl RewardGiftCard {
+    fn should_queue(event: &OrderPlaced) -> bool {
+        event.total >= 5000
+    }
+
+    fn middleware(event: &OrderPlaced) -> impl IntoMiddleware {
+        note(event.order_id)
+    }
+
+    async fn handle(event: Event<OrderPlaced>, records: Inject<Records>) -> laravel::Result<()> {
+        records.push(format!("gift card for {}", event.order_id));
+        Err(laravel::Error::msg(500, "the gift card service is down"))
+    }
+
+    async fn failed(event: Event<OrderPlaced>, error: &laravel::Error, records: Inject<Records>) {
+        records.push(format!("gift card for {} failed: {error}", event.order_id));
+    }
+}
+
+#[middleware]
+async fn note(records: Inject<Records>, next: Next, order_id: i64) -> laravel::Result<()> {
+    records.push(format!("middleware for {order_id}"));
+    next.run().await
+}
+
+fn configure() -> laravel::foundation::ApplicationBuilder {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.queue.default = "sync".into();
+        })
+        .with_services(|services| {
+            services.instance(Records::default());
+        })
+        .with_events(|events, _| {
+            events.discover(env!("CARGO_CRATE_NAME"));
+        })
+}
+
+#[tokio::test]
+async fn queued_listeners_push_their_event_with_their_options() {
+    assert_eq!(
+        Queued::<send_receipt>::NAME,
+        "integration::queue_listeners::send_receipt"
+    );
+    assert_eq!(Queued::<RewardGiftCard>::NAME, "orders.gift-card");
+    assert_eq!(Queued::<send_receipt>::options().tries, Some(3));
+
+    let app = configure().create();
+    app.scope(async {
+        let queue = queue::fake();
+        OrderPlaced {
+            order_id: 1,
+            total: 100,
+        }
+        .dispatch()
+        .await?;
+        OrderPlaced {
+            order_id: 2,
+            total: 6000,
+        }
+        .dispatch()
+        .await?;
+
+        queue.assert_pushed_times::<Queued<send_receipt>>(2);
+        queue.assert_pushed_where::<Queued<send_receipt>>(|job| {
+            job.order_id == 2
+                && job.connection() == "sync"
+                && job.queue() == "emails"
+                && job.delay() == Duration::from_secs(600)
+        });
+        queue.assert_pushed_times::<Queued<RewardGiftCard>>(1);
+        queue.assert_pushed_where::<Queued<RewardGiftCard>>(|job| {
+            job.order_id == 2 && job.connection() == "database" && job.queue() == "default"
+        });
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+    assert!(app.resolve::<Records>().await.all().is_empty());
+}
+
+#[tokio::test]
+async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
+    let app = configure().create();
+    app.scope(
+        OrderPlaced {
+            order_id: 42,
+            total: 100,
+        }
+        .dispatch(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        app.resolve::<Records>().await.all(),
+        ["receipt for 42 on sync/emails as attempt 1"]
+    );
+
+    let error = app
+        .scope(
+            OrderPlaced {
+                order_id: 0,
+                total: 100,
+            }
+            .dispatch(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the order has no ID");
+
+    app.job(Queued::<send_receipt>::new(OrderPlaced {
+        order_id: 0,
+        total: 100,
+    }))
+    .await
+    .assert_failed();
+}
+
+#[tokio::test]
+async fn faked_events_queue_no_listeners() {
+    let app = configure().create();
+    app.scope(async {
+        let queue = queue::fake();
+        let events = laravel::event::fake();
+        OrderPlaced {
+            order_id: 7,
+            total: 6000,
+        }
+        .dispatch()
+        .await?;
+
+        events.assert_dispatched::<OrderPlaced>();
+        queue.assert_nothing_pushed();
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn workers_run_queued_listeners_with_their_hooks() {
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db;
+    use laravel::testing::MakesConsoleRequests;
+    use laravel::time::ToSpan;
+
+    use crate::queue::database::{create_failed_table, create_table};
+
+    let directory = crate::support::TempDir::new("queued-listeners");
+    let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
+    let app = configure()
+        .with_config(move |config, _| {
+            config.queue.default = "database".into();
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), ConnectionConfig::new(url));
+        })
+        .create();
+    app.scope(async {
+        let connection = db::default_connection()?;
+        connection.query(create_table(connection.driver())).statement().await?;
+        connection
+            .query(create_failed_table(connection.driver()))
+            .statement()
+            .await?;
+        OrderPlaced {
+            order_id: 9,
+            total: 6000,
+        }
+        .dispatch()
+        .await
+    })
+    .await
+    .unwrap();
+    let records = app.resolve::<Records>().await;
+    assert!(records.all().is_empty());
+
+    app.command("queue:work --stop-when-empty")
+        .await
+        .assert_successful()
+        .assert_output_contains("orders.gift-card")
+        .assert_output_contains("FAILED");
+    assert_eq!(
+        records.all(),
+        [
+            "middleware for 9",
+            "gift card for 9",
+            "gift card for 9 failed: the gift card service is down"
+        ]
+    );
+
+    records.clear();
+    app.travel(10.minutes());
+    app.command("queue:work --queue=emails --stop-when-empty")
+        .await
+        .assert_successful()
+        .assert_output_contains("integration::queue_listeners::send_receipt")
+        .assert_output_contains("DONE");
+    assert_eq!(records.all(), ["receipt for 9 on database/emails as attempt 1"]);
+}
+
+#[derive(Debug, Event, Serialize, Deserialize)]
+struct ProductUpdated {
+    product_id: i64,
+    version: i64,
+}
+
+struct ReindexProduct;
+
+#[listener(queued, debounce_for = 30.seconds())]
+impl ReindexProduct {
+    fn debounce_id(event: &ProductUpdated) -> i64 {
+        event.product_id
+    }
+
+    async fn handle(event: Event<ProductUpdated>, records: Inject<Records>) {
+        records.push(format!("reindexed {} at version {}", event.product_id, event.version));
+    }
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn debounced_listeners_run_only_the_latest_event_per_id() {
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db;
+    use laravel::testing::MakesConsoleRequests;
+    use laravel::time::ToSpan;
+
+    use crate::queue::database::{create_failed_table, create_table};
+
+    let directory = crate::support::TempDir::new("debounced-listeners");
+    let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
+    let app = configure()
+        .with_config(move |config, _| {
+            config.queue.default = "database".into();
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), ConnectionConfig::new(url));
+        })
+        .create();
+    app.scope(async {
+        let connection = db::default_connection()?;
+        connection.query(create_table(connection.driver())).statement().await?;
+        connection
+            .query(create_failed_table(connection.driver()))
+            .statement()
+            .await?;
+        for (product_id, version) in [(1, 1), (1, 2), (2, 1), (1, 3)] {
+            ProductUpdated { product_id, version }.dispatch().await?;
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await
+    .unwrap();
+
+    app.command("queue:work --stop-when-empty").await.assert_successful();
+    assert!(
+        !app.resolve::<Records>()
+            .await
+            .all()
+            .iter()
+            .any(|r| r.starts_with("reindexed"))
+    );
+
+    app.travel(31.seconds());
+    let result = app.command("queue:work --stop-when-empty").await;
+    result.assert_successful().assert_output_contains("DEBOUNCED");
+    let mut reindexed: Vec<_> = app
+        .resolve::<Records>()
+        .await
+        .all()
+        .into_iter()
+        .filter(|r| r.starts_with("reindexed"))
+        .collect();
+    reindexed.sort();
+    assert_eq!(reindexed, ["reindexed 1 at version 3", "reindexed 2 at version 1"]);
+}
