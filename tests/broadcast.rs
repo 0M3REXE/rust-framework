@@ -106,7 +106,7 @@ fn configure() -> laravel::foundation::ApplicationBuilder {
 
 fn publishing() -> laravel::foundation::ApplicationBuilder {
     configure().with_config(|config, _| {
-        config.broadcast.default = Some("reverb".into());
+        config.broadcast.default = "reverb".into();
         config.broadcast.queue_connection = Some("sync".into());
         config.broadcast.add_connection(
             "reverb",
@@ -158,7 +158,7 @@ async fn one_off_channels_preserve_payloads_and_wire_names_without_a_local_event
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload, payload);
         assert_eq!(records[0].channels, ["updates"]);
-        assert_eq!(records[0].connection.as_deref(), Some("null"));
+        assert_eq!(records[0].connection, "null");
         assert_eq!(records[0].socket, None);
         assert!(records[0].queued);
         let records = broadcasts.broadcasted_named("order.shipped");
@@ -216,7 +216,6 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
             serializations: &serializations,
             fail: false,
         };
-        drop(broadcast::public("updates").to_others().via("secondary"));
         drop(broadcast::public("updates").send("changed", payload()));
         drop(broadcast::public("updates").send_now("changed", payload()));
         drop(
@@ -253,11 +252,11 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
         }
         assert_eq!(serializations.load(Ordering::SeqCst), 0);
         for socket in ["", "1", "1.2.3", "one.2", "1.2\n"] {
-            assert!(broadcast::public("updates").except_socket(socket).is_err());
             assert!(
                 broadcast::public("updates")
                     .send("changed", payload())
                     .except_socket(socket)
+                    .await
                     .is_err()
             );
         }
@@ -281,17 +280,16 @@ async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
         http.assert_nothing_sent();
 
         broadcast::public("updates")
+            .send("changed", payload())
             .via("before")
             .except_socket("1.2")
-            .unwrap()
-            .send("changed", payload())
             .via("secondary")
             .to_others()
             .await
             .unwrap();
         assert_eq!(serializations.load(Ordering::SeqCst), 2);
         let record = &broadcasts.broadcasted_named("changed")[0];
-        assert_eq!(record.connection.as_deref(), Some("secondary"));
+        assert_eq!(record.connection, "secondary");
         assert_eq!(record.socket, None);
         assert_eq!(
             broadcasts.broadcasted_named("changed")[0].payload,
@@ -329,10 +327,9 @@ async fn one_off_http_delivery_uses_connection_and_socket_metadata_and_rejects_m
             .assert_status(400);
         http.assert_sent_count(2);
         broadcast::presence("rooms.9")
-            .to_others()
             .send_now(".room.changed", json!({"members": 2}))
+            .to_others()
             .except_socket("8.9")
-            .unwrap()
             .via("secondary")
             .on_connection("nonexistent")
             .on_queue("unused")
@@ -391,13 +388,9 @@ async fn log_and_null_deliver_without_reverb_and_preserve_local_listeners() {
             })
             .create();
         app.scope(async {
-            assert_eq!(laravel::config().broadcast.default.as_deref(), Some(driver));
+            assert_eq!(laravel::config().broadcast.default, driver);
             let http = client::fake();
-            broadcast::event(shipped())
-                .except_socket("17.93")
-                .unwrap()
-                .await
-                .unwrap();
+            broadcast::event(shipped()).except_socket("17.93").await.unwrap();
             broadcast::event(Updated { id: 81 }).via(driver).await.unwrap();
             http.assert_nothing_sent();
         })
@@ -455,7 +448,7 @@ async fn shorthand_only_exposes_unrestricted_public_fields_and_interpolates_all_
             ]
         );
         assert!(records[0].queued);
-        assert_eq!(records[0].connection.as_deref(), Some("null"));
+        assert_eq!(records[0].connection, "null");
         assert_eq!(records[0].socket, None);
         let records = broadcasts.broadcasted::<Updated>();
         assert_eq!(records.len(), 1);
@@ -656,7 +649,7 @@ async fn request_socket_and_connection_override_are_metadata_not_payload_and_bui
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload, json!({"id": 73}));
         assert_eq!(records[0].socket.as_deref(), Some("123.456"));
-        assert_eq!(records[0].connection.as_deref(), Some("secondary"));
+        assert_eq!(records[0].connection, "secondary");
         app.post("/broadcast").await.assert_ok();
         assert_eq!(broadcasts.broadcasted::<Updated>()[1].socket, None);
         app.post("/broadcast")
@@ -664,14 +657,15 @@ async fn request_socket_and_connection_override_are_metadata_not_payload_and_bui
             .await
             .assert_status(400);
         broadcasts.assert_broadcasted_times::<Updated>(2);
-        broadcast::event(Updated { id: 74 })
-            .except_socket("1.2")
-            .unwrap()
-            .await
-            .unwrap();
+        broadcast::event(Updated { id: 74 }).except_socket("1.2").await.unwrap();
         assert_eq!(broadcasts.broadcasted::<Updated>()[2].socket.as_deref(), Some("1.2"));
         for invalid in ["", "1", ".2", "1.", "1.2.3", "one.2", "1.2\n"] {
-            assert!(broadcast::event(Updated { id: 0 }).except_socket(invalid).is_err());
+            assert!(
+                broadcast::event(Updated { id: 0 })
+                    .except_socket(invalid)
+                    .await
+                    .is_err()
+            );
         }
     })
     .await;
@@ -688,7 +682,6 @@ async fn publishes_signed_reverb_http_with_string_data_and_socket_outside_the_pa
         let http = client::fake().with("*", 200).prevent_stray_requests();
         broadcast::event(shipped())
             .except_socket("1.2")
-            .unwrap()
             .via("secondary")
             .await
             .unwrap();
@@ -1162,7 +1155,7 @@ mod transactions {
                 },
             })
             .via("secondary")
-            .except_socket("8.9")?
+            .except_socket("8.9")
             .on_connection("deliveries")
             .on_queue("wire")
             .await?;
@@ -1211,9 +1204,9 @@ mod transactions {
             assert_eq!(remaining, Some(0));
 
             broadcast::private("exports.42")
-                .via("secondary")
-                .except_socket("9.10")?
                 .send("export.progress", json!({"percent": 75}))
+                .via("secondary")
+                .except_socket("9.10")
                 .on_connection("deliveries")
                 .on_queue("one-offs")
                 .await?;

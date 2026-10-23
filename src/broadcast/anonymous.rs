@@ -7,7 +7,7 @@ use std::panic::Location;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 
-use super::{Channel, Message, Options, deliver, encode_payload, validate_name, validate_socket};
+use super::{Channel, Message, Options, deliver, encode_payload, validate_name};
 use crate::Result;
 use crate::context::Context;
 
@@ -44,13 +44,11 @@ pub fn presence(name: impl Into<String>) -> PendingChannel {
     PendingChannel::new(Channel::presence(name))
 }
 
-/// A one-off channel message. Local event listeners and event fakes do not see it.
-/// Dropping the builder or its unpolled send future does nothing.
+/// A channel for a one-off message. Call [`send`](Self::send) or [`send_now`](Self::send_now),
+/// then set delivery options on the returned [`PendingSend`].
 #[must_use = "a channel broadcast is sent only when send or send_now is awaited"]
 pub struct PendingChannel {
     channel: Result<Channel>,
-    options: Options,
-    others: bool,
     caller: &'static Location<'static>,
 }
 
@@ -59,54 +57,12 @@ impl PendingChannel {
     fn new(channel: Result<Channel>) -> Self {
         Self {
             channel,
-            options: Options::default(),
-            others: false,
             caller: Location::caller(),
         }
     }
 
-    /// Exclude the request's `X-Socket-ID` connection when the send future is polled.
-    /// Without a header, nobody is excluded. A malformed header fails the send.
-    pub fn to_others(mut self) -> Self {
-        self.others = true;
-        self
-    }
-
-    /// Exclude one explicit socket, including outside HTTP requests.
-    /// Overrides a previous call to `to_others`.
-    ///
-    /// # Errors
-    ///
-    /// Fails unless the ID has the form `digits.digits`.
-    pub fn except_socket(mut self, socket: impl Into<String>) -> Result<Self> {
-        let socket = socket.into();
-        validate_socket(&socket)?;
-        self.options.socket = Some(socket);
-        self.others = false;
-        Ok(self)
-    }
-
-    /// Select a broadcast connection, not a queue connection.
-    pub fn via(mut self, connection: impl Into<String>) -> Self {
-        self.options.connection = Some(connection.into());
-        self
-    }
-
-    /// Select the queue connection for the delivery job.
-    pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.options.queue_connection = Some(connection.into());
-        self
-    }
-
-    /// Select the queue for the delivery job.
-    pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.options.queue = Some(queue.into());
-        self
-    }
-
     /// Queue a message with an exact event name and an object-shaped serializable payload.
     /// The payload is serialized when polled, before transaction commit deferral.
-    /// Delivery options may be set on the returned builder before awaiting it.
     ///
     /// # Errors
     ///
@@ -117,17 +73,18 @@ impl PendingChannel {
     /// Panics when polled outside an application context.
     pub fn send<'a, P: Serialize + Send + 'a>(self, name: impl Into<String>, payload: P) -> PendingSend<'a, P> {
         PendingSend {
-            channel: self,
+            channel: self.channel,
+            caller: self.caller,
             name: name.into(),
             payload,
             now: false,
+            options: Options::default(),
+            others: false,
             lifetime: PhantomData,
         }
     }
 
     /// Publish immediately, without queueing or waiting for a transaction to commit.
-    /// Queue connection and queue overrides have no effect.
-    /// Delivery options may be set on the returned builder before awaiting it.
     ///
     /// # Errors
     ///
@@ -142,66 +99,56 @@ impl PendingChannel {
             ..self.send(name, payload)
         }
     }
-
-    async fn transmit(mut self, name: String, payload: impl Serialize + Send, now: bool) -> Result<()> {
-        let context = Context::expect_for("laravel::broadcast::send()", self.caller);
-        let channel = self.channel?;
-        self.options.resolve_socket(&context, self.others)?;
-        validate_name(&name)?;
-        let message = Message {
-            name,
-            channels: vec![channel.0],
-            data: encode_payload(payload)?,
-            socket: None,
-        };
-        deliver(message, self.options, now, None).await
-    }
 }
 
-/// An awaitable one-off message. Delivery options may be set before or after `send`.
+/// An awaitable one-off message with optional delivery options.
+/// Local event listeners and event fakes do not see it.
 /// Dropping the builder or its unpolled future does nothing.
 #[must_use = "a broadcast is sent only when awaited"]
 pub struct PendingSend<'a, P> {
-    channel: PendingChannel,
+    channel: Result<Channel>,
+    caller: &'static Location<'static>,
     name: String,
     payload: P,
     now: bool,
+    options: Options,
+    others: bool,
     lifetime: PhantomData<&'a ()>,
 }
 
 impl<P> PendingSend<'_, P> {
     /// Exclude the request's `X-Socket-ID` connection when awaited.
     /// Without a header, nobody is excluded. A malformed header fails the send.
+    /// Overrides a previous call to `except_socket`.
     pub fn to_others(mut self) -> Self {
-        self.channel = self.channel.to_others();
+        self.others = true;
         self
     }
 
-    /// Exclude one explicit socket. Overrides a previous call to `to_others`.
-    ///
-    /// # Errors
-    ///
-    /// Fails unless the ID has the form `digits.digits`.
-    pub fn except_socket(mut self, socket: impl Into<String>) -> Result<Self> {
-        self.channel = self.channel.except_socket(socket)?;
-        Ok(self)
+    /// Exclude one explicit socket, including outside HTTP requests.
+    /// Overrides a previous call to `to_others`. An ID without the form
+    /// `digits.digits` fails the send when awaited.
+    pub fn except_socket(mut self, socket: impl Into<String>) -> Self {
+        self.options.socket = Some(socket.into());
+        self.others = false;
+        self
     }
 
     /// Select a broadcast connection, not a queue connection.
     pub fn via(mut self, connection: impl Into<String>) -> Self {
-        self.channel = self.channel.via(connection);
+        self.options.connection = Some(connection.into());
         self
     }
 
     /// Select the queue connection for queued delivery. Has no effect on `send_now`.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.channel = self.channel.on_connection(connection);
+        self.options.queue_connection = Some(connection.into());
         self
     }
 
     /// Select the queue for queued delivery. Has no effect on `send_now`.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.channel = self.channel.on_queue(queue);
+        self.options.queue = Some(queue.into());
         self
     }
 }
@@ -210,7 +157,19 @@ impl<'a, P: Serialize + Send + 'a> IntoFuture for PendingSend<'a, P> {
     type Output = Result<()>;
     type IntoFuture = BoxFuture<'a, Self::Output>;
 
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.channel.transmit(self.name, self.payload, self.now))
+    fn into_future(mut self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let context = Context::expect_for("laravel::broadcast::send()", self.caller);
+            let channel = self.channel?;
+            self.options.resolve_socket(&context, self.others)?;
+            validate_name(&self.name)?;
+            let message = Message {
+                name: self.name,
+                channels: vec![channel.0],
+                data: encode_payload(self.payload)?,
+                socket: None,
+            };
+            deliver(message, self.options, self.now, None).await
+        })
     }
 }

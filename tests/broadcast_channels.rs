@@ -19,7 +19,7 @@ fn configure() -> ApplicationBuilder {
         .with_config(|config, _| {
             config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
             config.session.driver = laravel::config::session::Driver::Memory;
-            config.broadcast.default = Some("reverb".into());
+            config.broadcast.default = "reverb".into();
             config
                 .broadcast
                 .add_connection("reverb", Reverb::new("app", "key", "secret"));
@@ -443,8 +443,8 @@ async fn malformed_authorization_inputs_are_bad_requests() {
 
 #[tokio::test]
 async fn explicit_connection_credentials_cannot_be_overridden_by_submitted_input() {
-    let mut channels = Channels::default().via("secondary");
-    channels.private("orders.{id}", || async { Ok(true) });
+    let mut channels = Channels::default();
+    channels.via("secondary").private("orders.{id}", || async { Ok(true) });
     let app = application(channels);
     for connection in ["reverb", "secondary", "unconfigured"] {
         app.post("/broadcasting/auth")

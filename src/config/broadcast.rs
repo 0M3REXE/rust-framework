@@ -9,8 +9,8 @@ use super::Env;
 /// Broadcasting connections, using the null connection by default.
 #[derive(Clone, Debug)]
 pub struct Broadcasting {
-    /// The connection used for broadcasts. `None` disables broadcasting.
-    pub default: Option<String>,
+    /// The connection used for broadcasts. Select `null` to disable delivery.
+    pub default: String,
     /// Connection definitions, keyed by application-defined names.
     pub connections: BTreeMap<String, ConnectionConfig>,
     /// The queue connection for broadcast jobs. `None` uses the queue's default.
@@ -22,7 +22,7 @@ pub struct Broadcasting {
 impl Default for Broadcasting {
     fn default() -> Self {
         Self {
-            default: Some("null".into()),
+            default: "null".into(),
             connections: BTreeMap::from([
                 ("reverb".into(), Reverb::default().into()),
                 ("log".into(), ConnectionConfig::Log),
@@ -40,7 +40,7 @@ impl Broadcasting {
     /// A missing, empty, or null connection value selects the null connection.
     pub fn from_env(env: &Env) -> Self {
         let mut config = Self {
-            default: Some(env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "null".into())),
+            default: env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "null".into()),
             queue_connection: env.get("BROADCAST_QUEUE_CONNECTION"),
             queue: env.get("BROADCAST_QUEUE"),
             ..Self::default()
@@ -57,7 +57,7 @@ impl Broadcasting {
     ///
     /// let mut broadcasting = Broadcasting::default();
     /// broadcasting.add_connection("reverb", Reverb::new("app", "key", "secret"));
-    /// broadcasting.default = Some("reverb".into());
+    /// broadcasting.default = "reverb".into();
     /// ```
     pub fn add_connection(&mut self, name: impl Into<String>, connection: impl Into<ConnectionConfig>) -> &mut Self {
         self.connections.insert(name.into(), connection.into());
@@ -221,7 +221,7 @@ mod tests {
             panic!("expected Reverb settings");
         };
 
-        assert_eq!(broadcasting.default.as_deref(), Some("reverb"));
+        assert_eq!(broadcasting.default, "reverb");
         assert_eq!(broadcasting.queue_connection.as_deref(), Some("redis"));
         assert_eq!(broadcasting.queue.as_deref(), Some("broadcasts"));
         assert_eq!(settings.app_id, "app-1");

@@ -74,7 +74,7 @@ impl Channel {
         {
             return Err(Error::msg(
                 500,
-                "A broadcast channel must contain 1–200 ASCII letters, digits, or _ - = @ , . ;",
+                "A broadcast channel must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes including its prefix",
             ));
         }
         Ok(Self(format!("{prefix}{name}")))
@@ -188,16 +188,11 @@ impl<E: Broadcast> PendingBroadcast<E> {
     }
 
     /// Exclude one explicit socket, including when dispatching outside HTTP.
-    ///
-    /// # Errors
-    ///
-    /// Fails unless the ID has the form `digits.digits`.
-    pub fn except_socket(mut self, socket: impl Into<String>) -> Result<Self> {
-        let socket = socket.into();
-        validate_socket(&socket)?;
-        self.options.socket = Some(socket);
+    /// An ID without the form `digits.digits` fails dispatch when awaited.
+    pub fn except_socket(mut self, socket: impl Into<String>) -> Self {
+        self.options.socket = Some(socket.into());
         self.others = false;
-        Ok(self)
+        self
     }
 
     /// Select a named broadcast connection, not a queue connection.
@@ -261,11 +256,8 @@ impl Options {
     fn resolve_socket(&mut self, context: &Context, others: bool) -> Result<()> {
         if others {
             self.socket = context.broadcast_socket().map(str::to_owned);
-            if let Some(socket) = &self.socket {
-                validate_socket(socket)?;
-            }
         }
-        Ok(())
+        self.socket.as_deref().map_or(Ok(()), validate_socket)
     }
 }
 
@@ -325,12 +317,11 @@ async fn publish(connection: &str, message: &Message) -> Result<()> {
 }
 
 pub(crate) fn validate(config: &crate::config::Config) -> std::result::Result<(), String> {
-    if let Some(connection) = &config.broadcast.default {
-        match config.broadcast.connections.get(connection) {
-            Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
-            Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
-            None => return Err(format!("Broadcast connection [{connection}] is not configured")),
-        }
+    let connection = &config.broadcast.default;
+    match config.broadcast.connections.get(connection) {
+        Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
+        Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
+        None => return Err(format!("Broadcast connection [{connection}] is not configured")),
     }
     if let Some(connection) = &config.broadcast.queue_connection
         && !config.queue.connections.contains_key(connection)
@@ -385,7 +376,7 @@ fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 200 || name.starts_with("pusher:") || name.chars().any(char::is_control) {
         return Err(Error::msg(
             500,
-            "A broadcast event name must contain 1–200 bytes and cannot start with pusher:",
+            "A broadcast event name must contain 1–200 bytes, no control characters, and cannot start with pusher:",
         ));
     }
     Ok(())
@@ -428,7 +419,7 @@ async fn deliver(mut message: Message, options: Options, now: bool, event_type: 
     message.socket = options.socket;
     let context = Context::expect("broadcast dispatch");
     let config = &context.config().broadcast;
-    let connection = options.connection.or_else(|| config.default.clone());
+    let connection = options.connection.unwrap_or_else(|| config.default.clone());
     if let Some(recording) = context.broadcast_fakes().active() {
         let record = Broadcasted {
             name: message.name,
@@ -450,9 +441,9 @@ async fn deliver(mut message: Message, options: Options, now: bool, event_type: 
         #[cfg(not(feature = "database"))]
         return record().await;
     }
-    let Some(connection) = connection else {
-        return Ok(());
-    };
+    if now {
+        return publish(&connection, &message).await;
+    }
     match config.connections.get(&connection) {
         Some(ConnectionConfig::Reverb(settings)) => {
             crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
@@ -464,9 +455,6 @@ async fn deliver(mut message: Message, options: Options, now: bool, event_type: 
                 format!("Broadcast connection [{connection}] is not configured"),
             ));
         }
-    }
-    if now {
-        return publish(&connection, &message).await;
     }
     let mut dispatch = crate::queue::dispatch(Delivery { connection, message });
     if let Some(connection) = options.queue_connection.or_else(|| config.queue_connection.clone()) {

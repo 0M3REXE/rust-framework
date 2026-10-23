@@ -152,8 +152,7 @@ impl Channels {
 
     /// Select the broadcast connection whose credentials sign subscription grants.
     /// Otherwise the configured default is used. The client cannot select this connection.
-    #[must_use]
-    pub fn via(mut self, connection: impl Into<String>) -> Self {
+    pub fn via(&mut self, connection: impl Into<String>) -> &mut Self {
         self.connection = Some(connection.into());
         self
     }
@@ -229,11 +228,7 @@ impl Channels {
             .find_map(|route| route.captures(logical).map(|captures| (route, captures)))
             .ok_or_else(|| crate::abort(403))?;
         let config = crate::config();
-        let connection = self
-            .connection
-            .as_ref()
-            .or(config.broadcast.default.as_ref())
-            .ok_or_else(|| Error::msg(500, "Broadcast authorization requires a broadcast connection"))?;
+        let connection = self.connection.as_ref().unwrap_or(&config.broadcast.default);
         let settings = match config.broadcast.connections.get(connection) {
             Some(ConnectionConfig::Reverb(settings)) => settings,
             Some(ConnectionConfig::Log | ConnectionConfig::Null) => return Err(crate::abort(403)),

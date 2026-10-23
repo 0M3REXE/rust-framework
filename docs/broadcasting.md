@@ -50,13 +50,13 @@ pub fn configure(config: &mut Config, env: &Env) {
 		"reverb",
 		Reverb::from_env(env).endpoint("https://reverb.example.com"),
 	);
-	config.broadcast.default = Some("reverb".into());
+	config.broadcast.default = "reverb".into();
 	config.broadcast.queue_connection = Some("redis".into());
 	config.broadcast.queue = Some("broadcasts".into());
 }
 ```
 
-`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the same queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue. Set `config.broadcast.default = None` to disable delivery.
+`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the same queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue. Select the `null` connection to disable delivery.
 
 The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials.
 
@@ -191,7 +191,7 @@ Use `broadcast::public`, `broadcast::private`, or `broadcast::presence` with the
 
 `send` queues a delivery job using the same connection, retry, and transaction rules as event broadcasts. `send_now` publishes immediately, without a queue or commit deferral. Both methods accept a serializable payload that produces a JSON object, including a borrowed struct. They serialize the payload when awaited, before any delivery deferral. Invalid channel names, event names, sockets, or payloads return errors without sending a message.
 
-One-off builders support `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue`, before or after `send` or `send_now`. Repeated options use the last value; `except_socket` overrides an earlier `to_others`, and vice versa. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
+Set `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue` after `send` or `send_now`. Repeated options use the last value; `except_socket` overrides an earlier `to_others`, and vice versa. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
 
 One-offs do not dispatch an application event, so local listeners and `event::fake()` do not see them. `broadcast::fake()` records them alongside typed event broadcasts.
 
@@ -215,7 +215,7 @@ broadcast::event(order_shipped)
 
 `to_others` reads the request's `X-Socket-ID` when you await dispatch, before any transaction deferral. The delivery job stores the ID separately from the public payload. Reverb excludes that socket, not the user's other connections. Without the header, Reverb excludes no sockets. A supplied ID must have the form `digits.digits`.
 
-Outside HTTP, set the excluded socket explicitly with `.except_socket("123.456")?` before awaiting the builder.
+Outside HTTP, set the excluded socket explicitly with `.except_socket("123.456")` before awaiting the builder. A malformed ID fails when awaited.
 
 <a name="delivery-and-transactions"></a>
 ## Delivery and transactions
@@ -338,7 +338,8 @@ Echo uses `/broadcasting/auth` by default. Same-origin browser requests pass the
 For a custom path, middleware, or broadcast connection, use `Channels` as an ordinary POST handler instead of calling `routing.channels`:
 
 ```rust
-let mut channels = Channels::default().via("secondary");
+let mut channels = Channels::default();
+channels.via("secondary");
 routes::channels::routes(&mut channels);
 route.post("/realtime/auth", channels).middleware(AuthenticateAccount);
 ```

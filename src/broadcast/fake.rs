@@ -8,6 +8,7 @@ use crate::context::Context;
 
 /// A recorded broadcast's public payload and delivery metadata.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Broadcasted {
     /// The exact event name sent to subscribers.
     pub name: String,
@@ -17,8 +18,8 @@ pub struct Broadcasted {
     pub payload: Value,
     /// The excluded socket, if any.
     pub socket: Option<String>,
-    /// The selected broadcast connection, or `None` when broadcasting is disabled.
-    pub connection: Option<String>,
+    /// The selected broadcast connection.
+    pub connection: String,
     /// Whether delivery uses the queue rather than immediate broadcasting.
     pub queued: bool,
 }
