@@ -90,7 +90,7 @@ Each span follows OpenTelemetry's semantic conventions, so your tracing tool can
 | Each [cache](cache.md) operation | `cache.get`, `cache.put`, `cache.remove`, `cache.increment`, or `cache.flush` | `cache.store`, `cache.key`, and `cache.hit` for a read |
 | Each [Redis](redis.md) command or pipeline | The command, such as `GET`, or `PIPELINE` | `db.system.name` and `db.operation.name`. The exporter doesn't send the arguments |
 
-A queue worker's polling, such as reserving the next job and checking for `queue:restart`, isn't traced, so an idle worker sends no spans. Work inside a job, including renewing its reservation, appears in the job's span.
+A queue worker's upkeep isn't traced: reserving the next job, checking for `queue:restart`, and renewing a running job's reservation. An idle worker sends no spans, and a long job's trace shows only its own work.
 
 Spans also keep the fields your log lines show, such as the request's `id` and `route`. A request's span ends when the server has sent the whole response, including a streamed body.
 

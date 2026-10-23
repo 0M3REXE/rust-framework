@@ -80,8 +80,13 @@ impl Worker {
             queue: job.queue(),
             number: job.attempts(),
         };
+        // Continue the trace of the span that pushed the job, which may be in another process...
+        let span = payload.span(place);
+        #[cfg(feature = "opentelemetry")]
+        crate::foundation::opentelemetry::continue_from(&span, &payload.trace);
+
         self.run(&job, &payload, place, &options, started)
-            .instrument(payload.span(place))
+            .instrument(span)
             .await
     }
 
@@ -138,7 +143,10 @@ impl Worker {
         };
         let outcome = self
             .settle(job, payload, place, options, outcome, context.as_ref())
-            .await?;
+            .await
+            .inspect_err(|_| {
+                tracing::Span::current().record("otel.status_code", "error");
+            })?;
         let duration = started.elapsed();
         if matches!(outcome, JobOutcome::Failed | JobOutcome::Retrying) {
             tracing::Span::current().record("otel.status_code", "error");
@@ -166,8 +174,10 @@ impl Worker {
     /// Run `future` while renewing the job's reservation, so no other worker takes it over.
     ///
     /// The renewals run on their own task, so a job that blocks its thread keeps its reservation.
+    /// They aren't traced, so a long job's trace holds its own work.
     async fn with_heartbeat<F: Future>(&self, job: &Reserved, future: F) -> F::Output {
-        let _heartbeat = AbortOnDrop(crate::task::spawn(heartbeat(Arc::clone(job))));
+        let renewals = heartbeat(Arc::clone(job)).instrument(crate::foundation::logging::untraced());
+        let _heartbeat = AbortOnDrop(crate::task::spawn(renewals));
 
         future.await
     }

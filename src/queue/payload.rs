@@ -273,11 +273,11 @@ impl Payload {
         .await
     }
 
-    /// The span one attempt of the job runs in, from the batch check to its `failed` hook. It
-    /// continues the trace of the span that pushed the job, if the payload names one.
+    /// The span one attempt of the job runs in, from the batch check to its `failed` hook, as a
+    /// child of the current span.
     pub(crate) fn span(&self, place: Place<'_>) -> tracing::Span {
         let manager = Context::current().map(|context| super::QueueManager::of(context.services()));
-        let span = tracing::info_span!(
+        tracing::info_span!(
             target: "laravel::queue",
             "job",
             id = %self.id,
@@ -292,11 +292,7 @@ impl Payload {
             messaging.operation.type = "process",
             messaging.destination.name = place.queue,
             messaging.message.id = %self.id,
-        );
-        #[cfg(feature = "opentelemetry")]
-        crate::foundation::opentelemetry::continue_from(&span, &self.trace);
-
-        span
+        )
     }
 
     /// Once the job has failed for good, record the failure in its batch, call its chain's

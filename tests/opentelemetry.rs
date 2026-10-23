@@ -101,8 +101,17 @@ impl SendReceipt {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RecordCharge;
+
+#[laravel::queue::job]
+impl RecordCharge {
+    async fn handle(self) {}
+}
+
 async fn charge() -> laravel::Result<String> {
     laravel::queue::dispatch(SendReceipt).await?;
+    laravel::queue::dispatch(RecordCharge).on_connection("sync").await?;
     laravel::cache::put("order:7", "charging", Duration::from_secs(60)).await?;
     #[cfg(feature = "database-sqlite")]
     {
@@ -200,6 +209,14 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
     let cache = find(&spans, "cache.put");
     assert_eq!(cache.parent_span_id, request.span_context.span_id());
     assert_eq!(attributes_of(cache)["cache.key"], Value::from("order:7"));
+
+    let in_process = find(&spans, <RecordCharge as Job>::NAME);
+    assert_eq!(in_process.parent_span_id, request.span_context.span_id());
+    assert!(
+        !in_process.parent_span_is_remote,
+        "a sync job runs inside the request that dispatched it"
+    );
+    assert_eq!(attributes_of(in_process)["messaging.system"], Value::from("sync"));
 
     #[cfg(feature = "database-sqlite")]
     {
