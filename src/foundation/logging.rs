@@ -566,11 +566,29 @@ fn is_telemetry_field(name: &str) -> bool {
             | "server.address"
             | "server.port"
             | "process.exit.code"
+            | "messaging.system"
+            | "messaging.operation.type"
+            | "messaging.destination.name"
+            | "messaging.message.id"
     )
 }
 
 fn is_operation_span(metadata: &Metadata<'_>) -> bool {
-    metadata.is_span() && matches!(metadata.target(), DB_TARGET | CACHE_TARGET | REDIS_TARGET)
+    metadata.is_span()
+        && matches!(
+            metadata.target(),
+            DB_TARGET | CACHE_TARGET | REDIS_TARGET | UNTRACED_TARGET
+        )
+}
+
+/// A span for framework housekeeping, such as a worker's polling, whose queries, cache reads and
+/// Redis commands tracing tools don't receive. Channels leave it out of log lines.
+pub(crate) fn untraced() -> tracing::Span {
+    let span = tracing::debug_span!(target: UNTRACED_TARGET, "untraced");
+    #[cfg(feature = "opentelemetry")]
+    super::opentelemetry::suppress(&span);
+
+    span
 }
 
 pub(crate) fn duration_ms(elapsed: std::time::Duration) -> f64 {
@@ -590,6 +608,8 @@ pub(crate) const DB_TARGET: &str = "laravel::db";
 pub(crate) const CACHE_TARGET: &str = "laravel::cache";
 
 pub(crate) const REDIS_TARGET: &str = "laravel::redis";
+
+const UNTRACED_TARGET: &str = "laravel::untraced";
 
 #[cfg(test)]
 mod tests {

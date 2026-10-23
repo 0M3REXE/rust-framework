@@ -604,7 +604,7 @@ impl Commands {
     }
 }
 
-const LONG_RUNNING: [&str; 2] = ["serve", "schedule:work"];
+const LONG_RUNNING: [&str; 3] = ["serve", "schedule:work", "queue:work"];
 
 fn render_parse_error(
     error: &clap::Error,

@@ -3,6 +3,7 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 
 use jiff::ZonedArithmetic;
+use tracing::Instrument;
 
 use crate::context::Context;
 use crate::queue::{
@@ -121,7 +122,7 @@ impl<J: Job> TestJob<J> {
                             queue,
                             number: attempt,
                         };
-                        payload.run(place).await
+                        payload.run(place).instrument(payload.span(place)).await
                     }
                     Err(error) => Ran {
                         outcome: Outcome::Failed { error, retry: false },

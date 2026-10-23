@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use tokio::time::Instant;
+use tracing::Instrument;
 
 use self::control::{Next, Signals};
 use super::QueueManager;
@@ -19,6 +20,7 @@ use super::worker::{Processed, Worker};
 use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::Context;
+use crate::foundation::logging::untraced;
 use crate::{Error, Result};
 
 pub(crate) fn register(commands: &mut Commands) {
@@ -88,7 +90,8 @@ impl Work {
         let mut running = FuturesUnordered::new();
         let mut taken = 0_u64;
         let mut error_wait = None;
-        let mut signals = Signals::new(&connection, &queues).await;
+        // Polling isn't traced, so an idle worker doesn't send a trace on every check...
+        let mut signals = Signals::new(&connection, &queues).instrument(untraced()).await;
         let mut lost = None;
         loop {
             if *stop.borrow()
@@ -107,7 +110,7 @@ impl Work {
                 continue;
             }
 
-            let unpaused = match signals.check(console).await {
+            let unpaused = match signals.check(console).instrument(untraced()).await {
                 Next::Restart => {
                     console.info("Restarting, as [queue:restart] asked.");
                     break;
@@ -120,7 +123,7 @@ impl Work {
                 tokio::select! {
                     biased;
                     Ok(()) = stop.changed() => continue,
-                    reserved = worker.reserve(&unpaused) => reserved,
+                    reserved = worker.reserve(&unpaused).instrument(untraced()) => reserved,
                 }
             };
             let wait = match reserved {
