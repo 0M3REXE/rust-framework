@@ -231,7 +231,7 @@ impl Channels {
         let connection = self.connection.as_ref().unwrap_or(&config.broadcast.default);
         let settings = match config.broadcast.connections.get(connection) {
             Some(ConnectionConfig::Reverb(settings)) => settings,
-            Some(ConnectionConfig::Log | ConnectionConfig::Null) => return Err(crate::abort(403)),
+            Some(ConnectionConfig::Log | ConnectionConfig::Discard) => return Err(crate::abort(403)),
             None => {
                 return Err(Error::msg(
                     500,

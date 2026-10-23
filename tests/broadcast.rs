@@ -158,7 +158,7 @@ async fn one_off_channels_preserve_payloads_and_wire_names_without_a_local_event
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].payload, payload);
         assert_eq!(records[0].channels, ["updates"]);
-        assert_eq!(records[0].connection, "null");
+        assert_eq!(records[0].connection, "discard");
         assert_eq!(records[0].socket, None);
         assert!(records[0].queued);
         let records = broadcasts.broadcasted_named("order.shipped");
@@ -368,8 +368,8 @@ async fn one_off_http_delivery_uses_connection_and_socket_metadata_and_rejects_m
 }
 
 #[tokio::test]
-async fn log_and_null_deliver_without_reverb_and_preserve_local_listeners() {
-    for driver in ["log", "null"] {
+async fn log_and_discard_deliver_without_reverb_and_preserve_local_listeners() {
+    for driver in ["log", "discard"] {
         let (lines, _guard) = crate::logging::Lines::capture();
         let calls = Arc::new(AtomicUsize::new(0));
         let listener_calls = Arc::clone(&calls);
@@ -401,7 +401,7 @@ async fn log_and_null_deliver_without_reverb_and_preserve_local_listeners() {
             .into_iter()
             .filter(|line| line["target"] == "laravel::broadcast")
             .collect();
-        if driver == "null" {
+        if driver == "discard" {
             assert!(records.is_empty());
             continue;
         }
@@ -448,7 +448,7 @@ async fn shorthand_only_exposes_unrestricted_public_fields_and_interpolates_all_
             ]
         );
         assert!(records[0].queued);
-        assert_eq!(records[0].connection, "null");
+        assert_eq!(records[0].connection, "discard");
         assert_eq!(records[0].socket, None);
         let records = broadcasts.broadcasted::<Updated>();
         assert_eq!(records.len(), 1);

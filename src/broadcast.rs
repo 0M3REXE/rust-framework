@@ -308,7 +308,7 @@ async fn publish(connection: &str, message: &Message) -> Result<()> {
             );
             Ok(())
         }
-        Some(ConnectionConfig::Null) => Ok(()),
+        Some(ConnectionConfig::Discard) => Ok(()),
         None => Err(Error::msg(
             500,
             format!("Broadcast connection [{connection}] is not configured"),
@@ -320,7 +320,7 @@ pub(crate) fn validate(config: &crate::config::Config) -> std::result::Result<()
     let connection = &config.broadcast.default;
     match config.broadcast.connections.get(connection) {
         Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
-        Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
+        Some(ConnectionConfig::Log | ConnectionConfig::Discard) => {}
         None => return Err(format!("Broadcast connection [{connection}] is not configured")),
     }
     if let Some(connection) = &config.broadcast.queue_connection
@@ -448,7 +448,7 @@ async fn deliver(mut message: Message, options: Options, now: bool, event_type: 
         Some(ConnectionConfig::Reverb(settings)) => {
             crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         }
-        Some(ConnectionConfig::Log | ConnectionConfig::Null) => {}
+        Some(ConnectionConfig::Log | ConnectionConfig::Discard) => {}
         None => {
             return Err(Error::msg(
                 500,

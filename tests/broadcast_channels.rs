@@ -322,8 +322,8 @@ async fn the_last_body_extractor_receives_the_original_json() {
 }
 
 #[tokio::test]
-async fn log_and_null_connections_do_not_issue_subscription_grants() {
-    for driver in ["log", "null"] {
+async fn log_and_discard_connections_do_not_issue_subscription_grants() {
+    for driver in ["log", "discard"] {
         let app = Application::configure()
             .replace_env(Env::from_iter([("BROADCAST_CONNECTION", driver)]))
             .with_routing(|routing, _| {

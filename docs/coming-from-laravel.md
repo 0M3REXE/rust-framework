@@ -962,8 +962,9 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
 | `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
 | Anonymous broadcasts use `Broadcast::on(...)->as(...)->with(...)->send()` | Use `broadcast::public`, `broadcast::private`, or `broadcast::presence`, then `send(name, payload).await?`. One-offs do not dispatch local events. `send_now` bypasses the queue |
-| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels, plus log and null connections |
-| Log and null broadcasters return no authorization response | Log and null connections return 403 without issuing subscription grants |
+| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels, plus log and discard connections |
+| The `null` broadcaster discards events, and it's the default connection | The connection is named `discard`, so `BROADCAST_CONNECTION=discard` selects it. It's still the default, including when `BROADCAST_CONNECTION` is empty or `null`, which counts as unset |
+| Log and null broadcasters return no authorization response | Log and discard connections return 403 without issuing subscription grants |
 | Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access. Registration alone does not authenticate the request |
 | Channel callbacks return an access decision or member information | Private handlers return `bool` or `Result<bool>`. Presence handlers return `Option<Member>` or `Result<Option<Member>>`, with a trusted member ID and public information |
 | Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |

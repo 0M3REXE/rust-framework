@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use super::Env;
 
-/// Broadcasting connections, using the null connection by default.
+/// Broadcasting connections, using the discard connection by default.
 #[derive(Clone, Debug)]
 pub struct Broadcasting {
-    /// The connection used for broadcasts. Select `null` to disable delivery.
+    /// The connection used for broadcasts. Select `discard` to disable delivery.
     pub default: String,
     /// Connection definitions, keyed by application-defined names.
     pub connections: BTreeMap<String, ConnectionConfig>,
@@ -22,11 +22,11 @@ pub struct Broadcasting {
 impl Default for Broadcasting {
     fn default() -> Self {
         Self {
-            default: "null".into(),
+            default: "discard".into(),
             connections: BTreeMap::from([
                 ("reverb".into(), Reverb::default().into()),
                 ("log".into(), ConnectionConfig::Log),
-                ("null".into(), ConnectionConfig::Null),
+                ("discard".into(), ConnectionConfig::Discard),
             ]),
             queue_connection: None,
             queue: None,
@@ -37,10 +37,10 @@ impl Default for Broadcasting {
 impl Broadcasting {
     /// Read `BROADCAST_CONNECTION`, `BROADCAST_QUEUE_CONNECTION`, `BROADCAST_QUEUE`,
     /// and the default Reverb connection's environment variables.
-    /// A missing, empty, or null connection value selects the null connection.
+    /// A missing or empty connection value selects the discard connection.
     pub fn from_env(env: &Env) -> Self {
         let mut config = Self {
-            default: env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "null".into()),
+            default: env.get("BROADCAST_CONNECTION").unwrap_or_else(|| "discard".into()),
             queue_connection: env.get("BROADCAST_QUEUE_CONNECTION"),
             queue: env.get("BROADCAST_QUEUE"),
             ..Self::default()
@@ -75,7 +75,7 @@ pub enum ConnectionConfig {
     /// Log the event name, channels, payload, and excluded socket at info level.
     Log,
     /// Discard delivery without logging or publishing.
-    Null,
+    Discard,
 }
 
 impl From<Reverb> for ConnectionConfig {

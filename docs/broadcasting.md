@@ -18,10 +18,10 @@ Broadcasting sends [events](events.md) to browsers connected to a Reverb server.
 Select a connection with `BROADCAST_CONNECTION`:
 
 - `log` writes the event name, channels, public payload, and excluded socket to the application log at info level. The skeleton uses this default for local development.
-- `null` discards delivery without logging or contacting a server. Missing or empty environment values also select this connection.
+- `discard` discards delivery without logging or contacting a server. Missing or empty environment values also select this connection.
 - `reverb` publishes to a Reverb server.
 
-Log and null broadcasts use the same queue and transaction rules as Reverb broadcasts. Local listeners still run. Neither connection issues subscription grants. Authorization requests return 403.
+Log and discard broadcasts use the same queue and transaction rules as Reverb broadcasts. Local listeners still run. Neither connection issues subscription grants. Authorization requests return 403.
 
 The log connection records public payloads, which may contain application data. Restrict access to those logs as you would to queue storage.
 
@@ -56,7 +56,7 @@ pub fn configure(config: &mut Config, env: &Env) {
 }
 ```
 
-`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the same queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue. Select the `null` connection to disable delivery.
+`BROADCAST_QUEUE_CONNECTION` and `BROADCAST_QUEUE` set the same queue defaults from the environment. Without them, delivery jobs use the default queue connection and its default queue. Select the `discard` connection to disable delivery.
 
 The default Reverb endpoint is `http://localhost:8080`, with a ten-second request timeout. An endpoint must be an HTTP or HTTPS origin without a path, query, fragment, or credentials.
 
@@ -391,6 +391,6 @@ An [event fake](events.md#testing-events) suppresses a typed event's broadcastin
 
 Laravel Omega supports Reverb publishing to public, private, and presence channels, with subscription authorization for private and presence channels. Your application supplies identity and access checks.
 
-The log and null connections support local development and applications that do not need browser delivery.
+The log and discard connections support local development and applications that do not need browser delivery.
 
 Laravel Omega does not provide a WebSocket server, native Pusher or Ably configuration, a Redis broadcasting bridge, encrypted channels, or model rehydration.
