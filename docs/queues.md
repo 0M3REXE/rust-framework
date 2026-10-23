@@ -377,6 +377,7 @@ Jobs on SQS follow the same [retry rules](#how-jobs-are-retried) as jobs in a ta
 - A job's attempt number is how many times SQS has delivered its message. SQS keeps this count only approximately, so a job can occasionally run once more or once less than its `tries`.
 - A release or a retry hides the message until its delay passes, so the job keeps its place and its attempt count. SQS hides a message for at most 12 hours, so a longer release delay or backoff ends after 12 hours.
 - SQS can delay a new message for at most 15 minutes. For a longer dispatch delay, the message carries the time the job is due. A worker that receives the message earlier sends a new copy, delayed up to another 15 minutes, and deletes the one it received. The job runs once it's due, and the early copies don't count toward its `tries`.
+- A worker receives with the queue's receive message wait time. Set it to up to 20 seconds to have an idle worker wait for a job on a long poll, instead of asking again after each `--sleep`.
 - `queue:clear` purges the SQS queue. SQS allows one purge per queue each minute, and the count it prints is SQS's estimate.
 
 Failed jobs from an SQS connection go to the [failed jobs table](#the-failed-jobs-table), like any other connection's, so the `sqs` driver needs a database driver feature too unless you set `queue.failed` to `FailedJobs::Null`.
