@@ -4,6 +4,7 @@
 //! broadcasts public fields automatically. Use `#[event(broadcast)]` and implement
 //! [`Broadcast`] when channels or the public payload need application logic.
 
+mod anonymous;
 mod channels;
 mod fake;
 mod reverb;
@@ -24,6 +25,7 @@ use crate::context::Context;
 use crate::queue::{Attempt, Job, JobOptions};
 use crate::{Error, Result};
 
+pub use anonymous::{PendingChannel, presence, private, public};
 pub use channels::{ChannelHandler, Channels, Member};
 pub(crate) use fake::Fakes;
 pub use fake::{BroadcastFake, Broadcasted, fake};
@@ -224,12 +226,7 @@ impl<E: Broadcast> IntoFuture for PendingBroadcast<E> {
     fn into_future(mut self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::broadcast::event()", self.caller);
-            if self.others {
-                self.options.socket = context.broadcast_socket().map(str::to_owned);
-                if let Some(socket) = &self.options.socket {
-                    validate_socket(socket)?;
-                }
-            }
+            self.options.resolve_socket(&context, self.others)?;
             crate::event::dispatch_with(self.event, self.options).await
         })
     }
@@ -258,6 +255,18 @@ pub(crate) struct Options {
     socket: Option<String>,
     queue_connection: Option<String>,
     queue: Option<String>,
+}
+
+impl Options {
+    fn resolve_socket(&mut self, context: &Context, others: bool) -> Result<()> {
+        if others {
+            self.socket = context.broadcast_socket().map(str::to_owned);
+            if let Some(socket) = &self.socket {
+                validate_socket(socket)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -363,22 +372,31 @@ fn prepare<E: Broadcast>(event: &(dyn Any + Send + Sync)) -> Result<Option<Messa
         return Ok(None);
     }
     let name = event.broadcast_as();
+    validate_name(name)?;
+    Ok(Some(Message {
+        name: name.to_owned(),
+        channels: channels.into_iter().map(|channel| channel.0).collect(),
+        data: encode_payload(event.broadcast_with()?)?,
+        socket: None,
+    }))
+}
+
+fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 200 || name.starts_with("pusher:") || name.chars().any(char::is_control) {
         return Err(Error::msg(
             500,
             "A broadcast event name must contain 1–200 bytes and cannot start with pusher:",
         ));
     }
-    let payload = event.broadcast_with()?;
+    Ok(())
+}
+
+fn encode_payload(payload: impl Serialize) -> Result<String> {
+    let payload = serde_json::to_value(payload)?;
     if !payload.is_object() {
         return Err(Error::msg(500, "A broadcast payload must be a JSON object"));
     }
-    Ok(Some(Message {
-        name: name.to_owned(),
-        channels: channels.into_iter().map(|channel| channel.0).collect(),
-        data: serde_json::to_string(&payload)?,
-        socket: None,
-    }))
+    Ok(serde_json::to_string(&payload)?)
 }
 
 fn registration<E: 'static>() -> Option<&'static __Registration> {
@@ -400,9 +418,13 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
     let Some(registration) = registration::<E>() else {
         return Ok(());
     };
-    let Some(mut message) = (registration.prepare)(event)? else {
+    let Some(message) = (registration.prepare)(event)? else {
         return Ok(());
     };
+    deliver(message, options, registration.now, Some(TypeId::of::<E>())).await
+}
+
+async fn deliver(mut message: Message, options: Options, now: bool, event_type: Option<TypeId>) -> Result<()> {
     message.socket = options.socket;
     let context = Context::expect("broadcast dispatch");
     let config = &context.config().broadcast;
@@ -414,13 +436,13 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
             payload: serde_json::from_str(&message.data)?,
             socket: message.socket,
             connection,
-            queued: !registration.now,
+            queued: !now,
         };
         let record = move || async move {
-            recording.record::<E>(record);
+            recording.record(event_type, record);
             Ok(())
         };
-        if registration.now {
+        if now {
             return record().await;
         }
         #[cfg(feature = "database")]
@@ -443,7 +465,7 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
             ));
         }
     }
-    if registration.now {
+    if now {
         return publish(&connection, &message).await;
     }
     let mut dispatch = crate::queue::dispatch(Delivery { connection, message });

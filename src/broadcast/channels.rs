@@ -90,7 +90,7 @@ pub struct Channels {
 }
 
 impl Channels {
-    /// Register a private-channel handler returning `laravel::Result<bool>`.
+    /// Register a private-channel handler returning `bool` or `laravel::Result<bool>`.
     ///
     /// Handlers accept ordinary extractors, including `Params`, `Inject`, config sections,
     /// and `Request`. The body-reading extractor, if any, must be last.
@@ -121,7 +121,7 @@ impl Channels {
         )
     }
 
-    /// Register a presence-channel handler returning `laravel::Result<Option<Member>>`.
+    /// Register a presence-channel handler returning `Option<Member>` or `laravel::Result<Option<Member>>`.
     /// `None` denies access. The member ID and public information must come from trusted
     /// application state. Presence membership itself is maintained by Reverb.
     ///
@@ -315,13 +315,42 @@ pub trait ChannelHandler<T, D>: Clone + Send + Sync + 'static {
     fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>>;
 }
 
+trait IntoDecision<D> {
+    fn into_decision(self) -> Result<D>;
+}
+
+impl IntoDecision<bool> for bool {
+    fn into_decision(self) -> Result<bool> {
+        Ok(self)
+    }
+}
+
+impl IntoDecision<bool> for Result<bool> {
+    fn into_decision(self) -> Result<bool> {
+        self
+    }
+}
+
+impl IntoDecision<Option<Member>> for Option<Member> {
+    fn into_decision(self) -> Result<Option<Member>> {
+        Ok(self)
+    }
+}
+
+impl IntoDecision<Option<Member>> for Result<Option<Member>> {
+    fn into_decision(self) -> Result<Option<Member>> {
+        self
+    }
+}
+
 impl<F, Fut, D> ChannelHandler<(), D> for F
 where
     F: FnOnce() -> Fut + Clone + Send + Sync + 'static,
-    Fut: Future<Output = Result<D>> + Send + 'static,
+    Fut: Future + Send + 'static,
+    Fut::Output: IntoDecision<D>,
 {
     fn call(self, _: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>> {
-        Box::pin(async move { self().await.map_err(IntoResponse::into_response) })
+        Box::pin(async move { self().await.into_decision().map_err(IntoResponse::into_response) })
     }
 }
 
@@ -330,7 +359,8 @@ macro_rules! channel_handler {
         impl<F, Fut, D, M, $($part,)* $last> ChannelHandler<(M, $($part,)* $last), D> for F
         where
             F: FnOnce($($part,)* $last) -> Fut + Clone + Send + Sync + 'static,
-            Fut: Future<Output = Result<D>> + Send + 'static,
+            Fut: Future + Send + 'static,
+            Fut::Output: IntoDecision<D>,
             $($part: FromRequestParts<()> + Send,)*
             $last: FromRequest<(), M> + Send,
             M: 'static,
@@ -341,7 +371,7 @@ macro_rules! channel_handler {
                     $(let $value = $part::from_request_parts(&mut parts, &()).await.map_err(IntoResponse::into_response)?;)*
                     let request = axum::extract::Request::from_parts(parts, body);
                     let $last_value = $last::from_request(request, &()).await.map_err(IntoResponse::into_response)?;
-                    self($($value,)* $last_value).await.map_err(IntoResponse::into_response)
+                    self($($value,)* $last_value).await.into_decision().map_err(IntoResponse::into_response)
                 })
             }
         }
@@ -351,7 +381,8 @@ macro_rules! channel_handler {
 impl<F, Fut, D, M, A> ChannelHandler<(M, A), D> for F
 where
     F: FnOnce(A) -> Fut + Clone + Send + Sync + 'static,
-    Fut: Future<Output = Result<D>> + Send + 'static,
+    Fut: Future + Send + 'static,
+    Fut::Output: IntoDecision<D>,
     A: FromRequest<(), M> + Send,
     M: 'static,
 {
@@ -360,7 +391,10 @@ where
             let argument = A::from_request(request, &())
                 .await
                 .map_err(IntoResponse::into_response)?;
-            self(argument).await.map_err(IntoResponse::into_response)
+            self(argument)
+                .await
+                .into_decision()
+                .map_err(IntoResponse::into_response)
         })
     }
 }

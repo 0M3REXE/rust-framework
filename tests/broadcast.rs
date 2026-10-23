@@ -119,6 +119,229 @@ fn publishing() -> laravel::foundation::ApplicationBuilder {
 }
 
 #[tokio::test]
+async fn one_off_channels_preserve_payloads_and_wire_names_without_a_local_event_identity() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let app = configure()
+        .with_events({
+            let calls = Arc::clone(&calls);
+            move |events, _| {
+                events.listen(move |_: Event<Updated>| {
+                    let calls = Arc::clone(&calls);
+                    async move {
+                        calls.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        })
+        .create();
+    app.scope(async {
+        let broadcasts = broadcast::fake();
+        let payload = json!({"id": 73, "nested": {"ready": true}, "items": [1, null, "two"]});
+        {
+            let events = event::fake();
+            broadcast::public("updates").send("Updated", &payload).await.unwrap();
+            broadcast::private("orders.42")
+                .send("order.shipped", json!({"status": "sent"}))
+                .await
+                .unwrap();
+            broadcast::presence("rooms.9")
+                .send_now(".room.changed", json!({"members": 2}))
+                .await
+                .unwrap();
+            events.assert_dispatched_times::<Updated>(0);
+            broadcasts.assert_not_broadcasted::<Updated>();
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
+
+        let records = broadcasts.broadcasted_named("Updated");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].payload, payload);
+        assert_eq!(records[0].channels, ["updates"]);
+        assert_eq!(records[0].connection.as_deref(), Some("null"));
+        assert_eq!(records[0].socket, None);
+        assert!(records[0].queued);
+        let records = broadcasts.broadcasted_named("order.shipped");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].channels, ["private-orders.42"]);
+        assert_eq!(records[0].payload, json!({"status": "sent"}));
+        let records = broadcasts.broadcasted_named(".room.changed");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].channels, ["presence-rooms.9"]);
+        assert_eq!(records[0].payload, json!({"members": 2}));
+        assert!(!records[0].queued);
+        assert!(broadcasts.broadcasted_named("room.changed").is_empty());
+        assert!(broadcasts.broadcasted_named("updated").is_empty());
+        assert!(broadcasts.broadcasted_named("order").is_empty());
+
+        Updated { id: 8 }.dispatch().await.unwrap();
+        broadcasts.assert_broadcasted_times::<Updated>(1);
+        assert_eq!(broadcasts.broadcasted::<Updated>()[0].payload, json!({"id": 8}));
+        let records = broadcasts.broadcasted_named("Updated");
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0].payload, payload);
+        assert_eq!(records[1].payload, json!({"id": 8}));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    })
+    .await;
+}
+
+struct OneOffPayload<'a> {
+    label: &'a str,
+    serializations: &'a AtomicUsize,
+    fail: bool,
+}
+
+impl serde::Serialize for OneOffPayload<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serializations.fetch_add(1, Ordering::SeqCst);
+        if self.fail {
+            return Err(serde::ser::Error::custom("cannot serialize one-off payload"));
+        }
+
+        serde::Serialize::serialize(&json!({"label": self.label}), serializer)
+    }
+}
+
+#[tokio::test]
+async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
+    let app = publishing().create();
+    app.scope(async {
+        let broadcasts = broadcast::fake();
+        let http = client::fake().prevent_stray_requests();
+        let serializations = AtomicUsize::new(0);
+        let label = String::from("borrowed");
+        let payload = || OneOffPayload {
+            label: &label,
+            serializations: &serializations,
+            fail: false,
+        };
+        drop(broadcast::public("updates").to_others().via("secondary"));
+        drop(broadcast::public("updates").send("changed", payload()));
+        drop(broadcast::public("updates").send_now("changed", payload()));
+        assert_eq!(serializations.load(Ordering::SeqCst), 0);
+        broadcasts.assert_nothing_broadcasted();
+
+        for channel in ["", "bad channel", "line\nbreak", &"x".repeat(201)] {
+            assert!(broadcast::public(channel).send("changed", payload()).await.is_err());
+        }
+        assert!(
+            broadcast::private("x".repeat(193))
+                .send("changed", payload())
+                .await
+                .is_err()
+        );
+        assert!(
+            broadcast::presence("x".repeat(192))
+                .send_now("changed", payload())
+                .await
+                .is_err()
+        );
+        for name in ["", "pusher:reserved", "line\nbreak", &"x".repeat(201)] {
+            assert!(broadcast::public("updates").send(name, payload()).await.is_err());
+        }
+        assert_eq!(serializations.load(Ordering::SeqCst), 0);
+        for socket in ["", "1", "1.2.3", "one.2", "1.2\n"] {
+            assert!(broadcast::public("updates").except_socket(socket).is_err());
+        }
+        for value in [json!(null), json!(true), json!(42), json!("text"), json!([1])] {
+            assert!(broadcast::public("updates").send("changed", value).await.is_err());
+        }
+        assert!(
+            broadcast::public("updates")
+                .send_now(
+                    "changed",
+                    OneOffPayload {
+                        fail: true,
+                        ..payload()
+                    }
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(serializations.load(Ordering::SeqCst), 1);
+        broadcasts.assert_nothing_broadcasted();
+        http.assert_nothing_sent();
+
+        broadcast::public("updates").send("changed", payload()).await.unwrap();
+        assert_eq!(serializations.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            broadcasts.broadcasted_named("changed")[0].payload,
+            json!({"label": "borrowed"})
+        );
+    })
+    .await;
+}
+
+async fn publish_one_off_from_request() -> laravel::Result<&'static str> {
+    broadcast::private("orders.42")
+        .to_others()
+        .via("secondary")
+        .send("order.progress", json!({"percent": 75}))
+        .await?;
+    Ok("published")
+}
+
+#[tokio::test]
+async fn one_off_http_delivery_uses_connection_and_socket_metadata_and_rejects_malformed_request_sockets() {
+    let app = publishing()
+        .with_routing(|routing, _| {
+            routing.routes(|routes| {
+                routes.post("/one-off", publish_one_off_from_request);
+            });
+        })
+        .create();
+    app.scope(async {
+        let http = client::fake().with("*", 200).prevent_stray_requests();
+        app.post("/one-off").header("X-Socket-ID", "123.456").await.assert_ok();
+        app.post("/one-off").await.assert_ok();
+        app.post("/one-off")
+            .header("X-Socket-ID", "invalid")
+            .await
+            .assert_status(400);
+        http.assert_sent_count(2);
+        broadcast::presence("rooms.9")
+            .to_others()
+            .except_socket("8.9")
+            .unwrap()
+            .via("secondary")
+            .on_connection("nonexistent")
+            .on_queue("unused")
+            .send_now(".room.changed", json!({"members": 2}))
+            .await
+            .unwrap();
+        http.assert_sent_count(3);
+        let requests = http.sent();
+        for request in &requests {
+            assert_eq!(request.method().as_str(), "POST");
+            assert!(
+                request
+                    .url()
+                    .starts_with("http://localhost:8081/apps/other-app/events?")
+            );
+        }
+        let body: Value = serde_json::from_slice(requests[0].body()).unwrap();
+        assert_eq!(body["name"], "order.progress");
+        assert_eq!(body["channels"], json!(["private-orders.42"]));
+        assert_eq!(body["socket_id"], "123.456");
+        assert_eq!(
+            serde_json::from_str::<Value>(body["data"].as_str().unwrap()).unwrap(),
+            json!({"percent": 75})
+        );
+        let body: Value = serde_json::from_slice(requests[1].body()).unwrap();
+        assert!(body.get("socket_id").is_none());
+        let body: Value = serde_json::from_slice(requests[2].body()).unwrap();
+        assert_eq!(body["name"], ".room.changed");
+        assert_eq!(body["channels"], json!(["presence-rooms.9"]));
+        assert_eq!(body["socket_id"], "8.9");
+        assert_eq!(
+            serde_json::from_str::<Value>(body["data"].as_str().unwrap()).unwrap(),
+            json!({"members": 2})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn log_and_null_deliver_without_reverb_and_preserve_local_listeners() {
     for driver in ["log", "null"] {
         let (lines, _guard) = crate::logging::Lines::capture();
@@ -594,6 +817,81 @@ mod transactions {
     }
 
     #[tokio::test]
+    async fn one_off_queued_messages_follow_commit_and_savepoints_but_immediate_messages_survive_rollback()
+    -> laravel::Result<()> {
+        let app = database(configure()).create();
+        app.scope(async {
+            let broadcasts = broadcast::fake();
+            let connection = db::default_connection_for::<Sqlite>()?;
+            let serializations = AtomicUsize::new(0);
+            let mut label = String::from("at send");
+            connection
+                .transaction(async |tx| {
+                    broadcast::private("orders.42")
+                        .send(
+                            "progress",
+                            OneOffPayload {
+                                label: &label,
+                                serializations: &serializations,
+                                fail: false,
+                            },
+                        )
+                        .await?;
+                    assert_eq!(serializations.load(Ordering::SeqCst), 1);
+                    label.clear();
+                    label.push_str("after send");
+                    broadcasts.assert_nothing_broadcasted();
+
+                    let mut committed = tx.begin().await?;
+                    committed
+                        .scope(async |_| broadcast::public("updates").send("progress", json!({"id": 2})).await)
+                        .await?;
+                    committed.commit().await?;
+                    broadcasts.assert_nothing_broadcasted();
+                    let mut rolled_back = tx.begin().await?;
+                    rolled_back
+                        .scope(async |_| broadcast::public("updates").send("progress", json!({"id": 3})).await)
+                        .await?;
+                    rolled_back.rollback().await?;
+                    broadcasts.assert_nothing_broadcasted();
+                    Ok(())
+                })
+                .await?;
+            let records = broadcasts.broadcasted_named("progress");
+            assert_eq!(records.len(), 2);
+            let private = records
+                .iter()
+                .find(|record| record.channels == ["private-orders.42"])
+                .unwrap();
+            assert_eq!(private.payload, json!({"label": "at send"}));
+            let public = records.iter().find(|record| record.channels == ["updates"]).unwrap();
+            assert_eq!(public.payload, json!({"id": 2}));
+            assert!(records.iter().all(|record| record.queued));
+            assert_eq!(serializations.load(Ordering::SeqCst), 1);
+
+            let rollback: laravel::Result<()> = connection
+                .transaction(async |_| {
+                    broadcast::public("updates").send("progress", json!({"id": 4})).await?;
+                    broadcast::public("updates")
+                        .send_now("progress", json!({"id": 5}))
+                        .await?;
+                    let records = broadcasts.broadcasted_named("progress");
+                    assert_eq!(records.len(), 3);
+                    assert_eq!(records[2].payload, json!({"id": 5}));
+                    assert!(!records[2].queued);
+                    Err(laravel::Error::msg(409, "discard queued one-off"))
+                })
+                .await;
+            assert!(rollback.is_err());
+            let records = broadcasts.broadcasted_named("progress");
+            assert_eq!(records.len(), 3);
+            assert_eq!(records[2].payload, json!({"id": 5}));
+            Ok(())
+        })
+        .await
+    }
+
+    #[tokio::test]
     async fn background_queued_broadcasts_wait_for_commit_and_are_discarded_on_rollback() -> laravel::Result<()> {
         let local = Arc::new(Notify::new());
         let committed = Arc::new(Notify::new());
@@ -826,7 +1124,7 @@ mod transactions {
                 .statement()
                 .await?;
             let http = client::fake()
-                .with("*", client::sequence().push(503).push(200))
+                .with("*", client::sequence().push(503).push(200).push(200))
                 .prevent_stray_requests();
             broadcast::event(Snapshot {
                 observed: Observed {
@@ -880,6 +1178,41 @@ mod transactions {
                     .url()
                     .starts_with("http://localhost:8081/apps/other-app/events?")
             }));
+            let remaining: Option<i64> = connection.query("SELECT COUNT(*) FROM jobs").scalar().await?;
+            assert_eq!(remaining, Some(0));
+
+            broadcast::private("exports.42")
+                .via("secondary")
+                .except_socket("9.10")?
+                .on_connection("deliveries")
+                .on_queue("one-offs")
+                .send("export.progress", json!({"percent": 75}))
+                .await?;
+            http.assert_sent_count(2);
+            let queue: Option<String> = connection.query("SELECT queue FROM jobs").scalar().await?;
+            assert_eq!(queue.as_deref(), Some("one-offs"));
+            tokio::time::timeout(
+                Duration::from_secs(15),
+                app.command("queue:work deliveries --queue=one-offs --stop-when-empty"),
+            )
+            .await
+            .unwrap()
+            .assert_successful();
+            http.assert_sent_count(3);
+            let requests = http.sent();
+            assert!(
+                requests[2]
+                    .url()
+                    .starts_with("http://localhost:8081/apps/other-app/events?")
+            );
+            let body: Value = serde_json::from_slice(requests[2].body()).unwrap();
+            assert_eq!(body["name"], "export.progress");
+            assert_eq!(body["channels"], json!(["private-exports.42"]));
+            assert_eq!(body["socket_id"], "9.10");
+            assert_eq!(
+                serde_json::from_str::<Value>(body["data"].as_str().unwrap()).unwrap(),
+                json!({"percent": 75})
+            );
             let remaining: Option<i64> = connection.query("SELECT COUNT(*) FROM jobs").scalar().await?;
             assert_eq!(remaining, Some(0));
             Ok(())

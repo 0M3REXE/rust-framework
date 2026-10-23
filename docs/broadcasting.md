@@ -3,6 +3,7 @@
 - [Configuration](#configuration)
 - [Broadcasting events](#broadcasting-events)
 - [Custom broadcasts](#custom-broadcasts)
+- [One-off broadcasts](#one-off-broadcasts)
 - [Dispatch options](#dispatch-options)
 - [Delivery and transactions](#delivery-and-transactions)
 - [Authorizing subscriptions](#authorizing-subscriptions)
@@ -171,6 +172,29 @@ The derive supplies the defaults for `broadcast_as` and `broadcast_with`: the st
 
 A custom payload does not remove the default payload's serialization requirements. Mark a nonserializable public field with `#[event(skip)]` or make it private.
 
+<a name="one-off-broadcasts"></a>
+## One-off broadcasts
+
+For a message that does not need an application event, choose a channel and send a name and payload:
+
+```rust
+use laravel::broadcast;
+use serde_json::json;
+
+broadcast::private(format!("exports.{export_id}"))
+	.to_others()
+	.send("export.progress", json!({"percent": 75}))
+	.await?;
+```
+
+Use `broadcast::public`, `broadcast::private`, or `broadcast::presence` with the channel name, without a `private-` or `presence-` prefix. The event name is exact. Echo listens to this example with `.listen('.export.progress', ...)`.
+
+`send` queues a delivery job using the same connection, retry, and transaction rules as event broadcasts. `send_now` publishes immediately, without a queue or commit deferral. Both methods accept a serializable payload that produces a JSON object, including a borrowed struct. They serialize the payload when awaited, before any delivery deferral. Invalid channel names, event names, sockets, or payloads return errors without sending a message.
+
+One-off builders support `to_others`, `except_socket`, `via`, `on_connection`, and `on_queue`. Queue options have no effect on `send_now`. Dropping a builder or an unpolled send future does nothing.
+
+One-offs do not dispatch an application event, so local listeners and `event::fake()` do not see them. `broadcast::fake()` records them alongside typed event broadcasts.
+
 <a name="dispatch-options"></a>
 ## Dispatch options
 
@@ -268,7 +292,7 @@ async fn authorize_order(
 }
 ```
 
-`Orders`, `Rooms`, and `CurrentAccount` are application types. Application middleware must establish the account from a trusted session or credential. Registering a channel does not authenticate anyone. `Ok(true)` grants access even without a signed-in account. Never use a submitted user ID as proof of identity.
+`Orders`, `Rooms`, and `CurrentAccount` are application types. Application middleware must establish the account from a trusted session or credential. Registering a channel does not authenticate anyone. `true` or `Ok(true)` grants access even without a signed-in account. Never use a submitted user ID as proof of identity.
 
 Presence member information is visible to other subscribers. Return only information those subscribers may read.
 
@@ -282,7 +306,7 @@ Wire the file into application routing:
 
 This installs `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection. Authorization requests preserve session flash data intended for the next navigation.
 
-The skeleton already registers this file with an `example-channel` callback that returns `Ok(true)`. Replace that example with your application's access checks. Unregistered channels are denied.
+The skeleton already registers this file with an `example-channel` callback that returns `true`. Replace that example with your application's access checks. Unregistered channels are denied.
 
 ### Callback parameters and matching
 
@@ -290,7 +314,16 @@ Channel callbacks accept the same extractors as HTTP handlers, including `Inject
 
 Patterns use names without the `private-` or `presence-` prefix. Matching is case-sensitive and covers the whole name. A `{parameter}` occupies one nonempty dot-separated segment. Literal text has no wildcard or regular-expression behavior.
 
-The first matching registration decides access. Private handlers return `laravel::Result<bool>`, and presence handlers return `laravel::Result<Option<Member>>`. `false` and `None` deny with 403, without trying later registrations. Unknown channels, unsupported channel kinds, and encrypted channels also return 403. Callback and extractor errors follow normal HTTP error handling.
+The first matching registration decides access. Private handlers return `bool` or `laravel::Result<bool>`. Presence handlers return `Option<Member>` or `laravel::Result<Option<Member>>`. Use a plain return when the decision cannot fail:
+
+```rust
+channel.private("example-channel", || async { true });
+channel.private("orders.{order}", |Params(order): Params<u64>| async move {
+	order == 42
+});
+```
+
+`false` and `None` deny with 403, without trying later registrations. Unknown channels, unsupported channel kinds, and encrypted channels also return 403. Callback and extractor errors follow normal HTTP error handling. Fallible callbacks can continue to use `?`, including for `Member::new`.
 
 ### Authorization requests
 
@@ -333,9 +366,24 @@ broadcasts.assert_broadcasted_where::<OrderShipped>(|event| {
 
 The fake also provides `assert_broadcasted`, `assert_broadcasted_times`, `assert_not_broadcasted`, and `assert_nothing_broadcasted`. `broadcasted::<T>()` returns the public payload and metadata for each broadcast of that event type.
 
+Use `broadcasted_named` to inspect an exact wire event name, including one-offs:
+
+```rust
+broadcast::private("exports.42")
+	.send("export.progress", json!({"percent": 75}))
+	.await?;
+
+let records = broadcasts.broadcasted_named("export.progress");
+assert_eq!(records.len(), 1);
+assert_eq!(records[0].channels, ["private-exports.42"]);
+assert_eq!(records[0].payload, json!({"percent": 75}));
+```
+
+Named queries include both typed events and one-offs. Type-based assertions match only typed events, even when a one-off uses the same wire name. `assert_nothing_broadcasted` checks both kinds.
+
 Keep the fake handle alive while exercising the application. Dropping a nested fake restores the enclosing fake. Requests and scopes within one application share the recording. Separate applications do not. The fake records queued broadcasts at transaction commit and immediate broadcasts during dispatch.
 
-An [event fake](events.md#testing-events) suppresses both broadcasting and local listeners. A [queue fake](queues.md#faking-the-queue) prevents queued delivery, but does not intercept `broadcast_now`. Use the [HTTP fake](http-client.md#testing) to inspect signed Reverb requests while exercising the real broadcast and queue paths.
+An [event fake](events.md#testing-events) suppresses a typed event's broadcasting and local listeners, but does not intercept one-offs. A [queue fake](queues.md#faking-the-queue) prevents queued delivery, but does not intercept `broadcast_now` or `send_now`. Use the [HTTP fake](http-client.md#testing) to inspect signed Reverb requests while exercising the real broadcast and queue paths.
 
 <a name="current-scope"></a>
 ## Current scope

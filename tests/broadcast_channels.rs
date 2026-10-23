@@ -62,6 +62,119 @@ async fn authorize_room(
 }
 
 #[tokio::test]
+async fn plain_private_decisions_support_named_functions_and_extractors() {
+    async fn authorize(Params(id): Params<u64>, account: Inject<Account>) -> bool {
+        id == account.id
+    }
+
+    let mut channels = Channels::default();
+    channels.private("allowed", || async { true });
+    channels.private("denied.{id}", || async { false });
+    channels.private("denied.19", || async { true });
+    channels.private("single.{id}", |Params(id): Params<u64>| async move { id == 19 });
+    channels.private("named.{id}", authorize);
+    channels.private(
+        "multiple.{id}",
+        |account: Inject<Account>, Params(id): Params<u64>, Json(body): Json<Value>| async move {
+            id == account.id && body["proof"] == "trusted"
+        },
+    );
+    channels.private("named.invalid", || async { true });
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Account { id: 19 });
+        })
+        .with_routing(move |routing, _| {
+            routing.routes(move |routes| {
+                routes.post("/broadcasting/auth", channels);
+            });
+        })
+        .create();
+
+    for channel in ["allowed", "single.19", "named.19", "multiple.19"] {
+        let wire = format!("private-{channel}");
+        app.post("/broadcasting/auth")
+            .json(json!({"socket_id": "3.97", "channel_name": wire, "proof": "trusted"}))
+            .await
+            .assert_ok()
+            .assert_exact_json(json!({"auth": signature("key", "secret", &format!("3.97:{wire}"))}));
+    }
+    for (channel, status) in [
+        ("denied.19", 403),
+        ("single.20", 403),
+        ("named.20", 403),
+        ("multiple.20", 403),
+        ("single.invalid", 404),
+        ("named.invalid", 404),
+        ("multiple.invalid", 404),
+    ] {
+        app.post("/broadcasting/auth")
+            .json(json!({"socket_id": "3.97", "channel_name": format!("private-{channel}"), "proof": "trusted"}))
+            .await
+            .assert_status(status);
+    }
+}
+
+#[tokio::test]
+async fn plain_presence_decisions_sign_members_and_deny_without_falling_through() {
+    async fn authorize(Params(id): Params<u64>, account: Inject<Account>) -> Option<Member> {
+        (id == account.id).then(|| Member::new("trusted", json!({"name": "Taylor"})).unwrap())
+    }
+
+    let mut channels = Channels::default();
+    channels.presence("allowed", || async {
+        Some(Member::new("trusted", json!({"name": "Taylor"})).unwrap())
+    });
+    channels.presence("denied.{id}", || async { None });
+    channels.presence("denied.19", || async { Some(Member::new("admin", json!({})).unwrap()) });
+    channels.presence("single.{id}", |Params(id): Params<u64>| async move {
+        (id == 19).then(|| Member::new("trusted", json!({"name": "Taylor"})).unwrap())
+    });
+    channels.presence("named.{id}", authorize);
+    let app = configure()
+        .with_services(|services| {
+            services.instance(Account { id: 19 });
+        })
+        .with_routing(move |routing, _| {
+            routing.routes(move |routes| {
+                routes.post("/broadcasting/auth", channels);
+            });
+        })
+        .create();
+
+    for channel in ["allowed", "single.19", "named.19"] {
+        let wire = format!("presence-{channel}");
+        let response = app
+            .post("/broadcasting/auth")
+            .json(json!({"socket_id": "3.97", "channel_name": wire, "user_id": "forged"}))
+            .await;
+        response.assert_ok();
+        let body = response.json();
+        let data = body["channel_data"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(data).unwrap(),
+            json!({"user_id": "trusted", "user_info": {"name": "Taylor"}})
+        );
+        response.assert_exact_json(json!({
+            "channel_data": data,
+            "auth": signature("key", "secret", &format!("3.97:{wire}:{data}"))
+        }));
+    }
+    for (channel, status) in [
+        ("denied.19", 403),
+        ("single.20", 403),
+        ("named.20", 403),
+        ("single.invalid", 404),
+        ("named.invalid", 404),
+    ] {
+        app.post("/broadcasting/auth")
+            .json(json!({"socket_id": "3.97", "channel_name": format!("presence-{channel}")}))
+            .await
+            .assert_status(status);
+    }
+}
+
+#[tokio::test]
 async fn private_callbacks_extract_scalar_tuple_and_injected_config_and_sign_the_full_wire_name() {
     let mut channels = Channels::default();
     channels.private(

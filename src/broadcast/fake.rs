@@ -44,7 +44,7 @@ pub fn fake() -> BroadcastFake {
     BroadcastFake { fakes, recording }
 }
 
-/// An active broadcast recording and assertions on the dispatched event types.
+/// An active broadcast recording with assertions by event type or exact wire name.
 #[must_use = "keep the fake alive while exercising the application"]
 pub struct BroadcastFake {
     fakes: Arc<Fakes>,
@@ -57,7 +57,17 @@ impl BroadcastFake {
         self.recording
             .records()
             .iter()
-            .filter(|(id, _)| *id == TypeId::of::<E>())
+            .filter(|(id, _)| *id == Some(TypeId::of::<E>()))
+            .map(|(_, record)| record.clone())
+            .collect()
+    }
+
+    /// Broadcasts with this exact wire name, including typed events and one-off messages.
+    pub fn broadcasted_named(&self, name: &str) -> Vec<Broadcasted> {
+        self.recording
+            .records()
+            .iter()
+            .filter(|(_, record)| record.name == name)
             .map(|(_, record)| record.clone())
             .collect()
     }
@@ -148,14 +158,14 @@ impl Fakes {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Recording(Mutex<Vec<(TypeId, Broadcasted)>>);
+pub(super) struct Recording(Mutex<Vec<(Option<TypeId>, Broadcasted)>>);
 
 impl Recording {
-    pub(super) fn record<E: 'static>(&self, record: Broadcasted) {
-        self.records().push((TypeId::of::<E>(), record));
+    pub(super) fn record(&self, event_type: Option<TypeId>, record: Broadcasted) {
+        self.records().push((event_type, record));
     }
 
-    fn records(&self) -> MutexGuard<'_, Vec<(TypeId, Broadcasted)>> {
+    fn records(&self) -> MutexGuard<'_, Vec<(Option<TypeId>, Broadcasted)>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
