@@ -5,7 +5,9 @@ use std::pin::Pin;
 use jiff::ZonedArithmetic;
 
 use crate::context::Context;
-use crate::queue::{BatchId, EncodedJob, Job, JobList, Link, Outcome, Payload, Place, Ran};
+use crate::queue::{
+    Batch, BatchId, Callback, Catch, EncodedJob, Finally, Job, JobList, Link, Outcome, Payload, Place, Ran, Then,
+};
 use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
@@ -44,6 +46,10 @@ use crate::{Application, Error};
 pub trait RunsJobs {
     /// Run one attempt of `job`, its first unless [`TestJob::attempt`] says otherwise.
     fn job<J: Job>(&self, job: J) -> TestJob<J>;
+
+    /// Call one of `callback`'s methods, as a worker would when a batch or chain reaches its
+    /// point, against a batch that only exists for the test. See [`TestCallback`].
+    fn callback<C: Callback>(&self, callback: C) -> TestCallback<C>;
 }
 
 impl RunsJobs for Application {
@@ -53,6 +59,14 @@ impl RunsJobs for Application {
             job,
             attempt: 1,
             batch: None,
+        }
+    }
+
+    fn callback<C: Callback>(&self, callback: C) -> TestCallback<C> {
+        TestCallback {
+            application: self.clone(),
+            callback,
+            batch: FakeBatch::default(),
         }
     }
 }
@@ -305,5 +319,200 @@ impl TestJobResult {
             Outcome::Skipped => "was skipped".to_owned(),
             Outcome::Failed { error, .. } => format!("failed: {error}"),
         }
+    }
+}
+
+/// A [callback](macro@crate::queue::callback) waiting to be called in a test. Await
+/// [`then`](Self::then), [`catch`](Self::catch) or [`finally`](Self::finally) to call that method
+/// in a fresh context of the application, as a worker would.
+///
+/// The method receives a `&Batch` that isn't stored. By default it looks like a batch of one job
+/// at that point: succeeded and finished for `then` and `finally`, and failed for `catch`. The
+/// setters change its counts.
+///
+/// ```
+/// use laravel::queue::{Batch, callback};
+/// use laravel::testing::RunsJobs;
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// struct ImportFinished { import_id: i64 }
+///
+/// #[callback]
+/// impl ImportFinished {
+///     async fn finally(self, batch: &Batch) -> laravel::Result<()> {
+///         if batch.has_failures() {
+///             return Err(laravel::Error::msg(500, "the import has failures"));
+///         }
+///         Ok(())
+///     }
+/// }
+///
+/// let app = laravel::Application::configure()
+///     .replace_env(laravel::config::Env::default())
+///     .create();
+/// laravel::testing::__run(async {
+///     app.callback(ImportFinished { import_id: 7 }).finally().await.assert_succeeded();
+///     app.callback(ImportFinished { import_id: 7 })
+///         .total_jobs(3)
+///         .failed_jobs(1)
+///         .finally()
+///         .await
+///         .assert_failed();
+/// });
+/// ```
+#[derive(Debug)]
+#[must_use = "a test callback does nothing until one of its methods is awaited"]
+pub struct TestCallback<C> {
+    application: Application,
+    callback: C,
+    batch: FakeBatch,
+}
+
+#[derive(Debug, Default)]
+struct FakeBatch {
+    name: Option<String>,
+    total: Option<u64>,
+    pending: Option<u64>,
+    failed: Option<u64>,
+    cancelled: bool,
+}
+
+impl<C: Callback> TestCallback<C> {
+    /// Name the batch, as [`Batch::name`] reports it.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.batch.name = Some(name.into());
+        self
+    }
+
+    /// Give the batch this many jobs. Defaults to 1.
+    pub const fn total_jobs(mut self, jobs: u64) -> Self {
+        self.batch.total = Some(jobs);
+        self
+    }
+
+    /// Leave this many of the batch's jobs pending. Defaults to the failed jobs for `catch`, and
+    /// to none otherwise, which finishes the batch.
+    pub const fn pending_jobs(mut self, jobs: u64) -> Self {
+        self.batch.pending = Some(jobs);
+        self
+    }
+
+    /// Count this many of the batch's jobs as failed. Defaults to 1 for `catch`, and to none
+    /// otherwise.
+    pub const fn failed_jobs(mut self, jobs: u64) -> Self {
+        self.batch.failed = Some(jobs);
+        self
+    }
+
+    /// Mark the batch as cancelled.
+    pub const fn cancelled(mut self) -> Self {
+        self.batch.cancelled = true;
+        self
+    }
+
+    async fn call<F, Fut>(self, failing: bool, call: F) -> TestCallbackResult
+    where
+        F: FnOnce(C, Batch) -> Fut + Send + 'static,
+        Fut: Future<Output = crate::Result<()>> + Send,
+    {
+        let Self {
+            application,
+            callback,
+            batch,
+        } = self;
+        let failed = batch.failed.unwrap_or(u64::from(failing));
+        let pending = batch.pending.unwrap_or(failed);
+        let total = batch.total.unwrap_or(1).max(pending).max(failed);
+
+        let result = application
+            .scope(async move {
+                let now = jiff::Timestamp::try_from(crate::clock::system_now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+                let batch = Batch::new(
+                    BatchId::generate()?,
+                    batch.name,
+                    (total, pending, failed),
+                    now,
+                    batch.cancelled.then_some(now),
+                    (pending == 0).then_some(now),
+                );
+                crate::queue::catch(call(callback, batch)).await
+            })
+            .await;
+
+        TestCallbackResult {
+            callback: C::NAME,
+            result,
+        }
+    }
+}
+
+impl<C: Then> TestCallback<C> {
+    /// Call the callback's `then`, as a batch whose jobs all succeeded does.
+    pub fn then(self) -> impl Future<Output = TestCallbackResult> + Send {
+        self.call(false, |callback, batch| async move { callback.then(&batch).await })
+    }
+}
+
+impl<C: Catch> TestCallback<C> {
+    /// Call the callback's `catch` with `error`, as the worker does when a job fails for good.
+    pub fn catch(self, error: impl Into<Error>) -> impl Future<Output = TestCallbackResult> + Send {
+        let error = error.into();
+
+        self.call(true, |callback, batch| async move {
+            callback.catch(Some(&batch), &error).await
+        })
+    }
+}
+
+impl<C: Finally> TestCallback<C> {
+    /// Call the callback's `finally`, as a batch whose jobs have all run does.
+    pub fn finally(self) -> impl Future<Output = TestCallbackResult> + Send {
+        self.call(false, |callback, batch| async move { callback.finally(&batch).await })
+    }
+}
+
+/// How a callback the test called ended.
+#[derive(Debug)]
+pub struct TestCallbackResult {
+    callback: &'static str,
+    result: crate::Result<()>,
+}
+
+impl TestCallbackResult {
+    /// The error the callback returned, or panicked with, if it failed.
+    #[must_use]
+    pub fn error(&self) -> Option<&Error> {
+        self.result.as_ref().err()
+    }
+
+    /// Assert that the callback returned without an error.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it failed.
+    #[track_caller]
+    pub fn assert_succeeded(&self) -> &Self {
+        if let Err(error) = &self.result {
+            panic!(
+                "Expected callback `{}` to succeed, but it failed: {error}",
+                self.callback
+            );
+        }
+        self
+    }
+
+    /// Assert that the callback returned an error or panicked.
+    ///
+    /// # Panics
+    ///
+    /// Panics when it succeeded.
+    #[track_caller]
+    pub fn assert_failed(&self) -> &Self {
+        assert!(
+            self.result.is_err(),
+            "Expected callback `{}` to fail, but it succeeded.",
+            self.callback
+        );
+        self
     }
 }

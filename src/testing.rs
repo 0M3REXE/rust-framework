@@ -26,7 +26,7 @@ mod request;
 mod response;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
-pub use self::queue::{RunsJobs, TestJob, TestJobResult};
+pub use self::queue::{RunsJobs, TestCallback, TestCallbackResult, TestJob, TestJobResult};
 pub use self::request::TestRequest;
 pub use self::response::TestResponse;
 

@@ -714,7 +714,7 @@ pub fn dispatch_sync<J: Job>(job: J) -> impl Future<Output = Result<()>> + Send 
 }
 
 /// Run a job's future, turning a panic into an error.
-async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
+pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
     AssertUnwindSafe(future)
         .catch_unwind()
         .await

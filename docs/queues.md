@@ -54,6 +54,7 @@
     - [Testing a job](#testing-a-job)
     - [Testing chains](#testing-chains)
     - [Testing batches](#testing-batches)
+    - [Testing callbacks](#testing-callbacks)
     - [Testing the worker](#testing-the-worker)
 - [Current scope](#current-scope)
 
@@ -1587,9 +1588,27 @@ queue.assert_batched(|batch| {
 queue.assert_batch_count(1);
 ```
 
-The predicate receives a `PushedBatch`. Its `jobs()` method returns the batch's jobs as a `JobList`, with the first job of each chain. `chain(index)` returns the rest of the chain at that index. `then()`, `catch()`, and `finally()` return the batch's callbacks as a `CallbackList`. The fake doesn't call them. To test what a callback does, run the batch on the `sync` connection, or on the `database` connection with [the worker](#testing-the-worker). A `PushedBatch` also has `id()`, `name()`, `allows_failures()`, `connection()`, and `queue()`. `queue.batches()` returns every recorded batch, and `assert_nothing_batched()` checks that no batch was dispatched. The fake records every batch, whatever `only` and `except` select. Under the fake, `queue::find_batch` returns a recorded batch with every job pending, and `queue::cancel_batch` marks a recorded batch as cancelled.
+The predicate receives a `PushedBatch`. Its `jobs()` method returns the batch's jobs as a `JobList`, with the first job of each chain. `chain(index)` returns the rest of the chain at that index. `then()`, `catch()`, and `finally()` return the batch's callbacks as a `CallbackList`. The fake doesn't call them, so [test a callback](#testing-callbacks) on its own. A `PushedBatch` also has `id()`, `name()`, `allows_failures()`, `connection()`, and `queue()`. `queue.batches()` returns every recorded batch, and `assert_nothing_batched()` checks that no batch was dispatched. The fake records every batch, whatever `only` and `except` select. Under the fake, `queue::find_batch` returns a recorded batch with every job pending, and `queue::cancel_batch` marks a recorded batch as cancelled.
 
 When a chain has a batch, `job.chain().batch(index)` on the `Pushed` job returns that batch as a `PushedBatch`. In `job.chain().names()`, a batch is named `batch`.
+
+<a name="testing-callbacks"></a>
+### Testing callbacks
+
+To test what a [callback](#callbacks) does, pass it to `app.callback` from the `RunsJobs` trait, and await the method to call. The callback runs in a fresh context of the application, as a worker would run it, so you can check the database afterwards:
+
+```rust
+use laravel::testing::RunsJobs;
+
+app.callback(ImportFinished { import_id: 7 })
+    .catch(InvalidRow { row: 812 })
+    .await
+    .assert_succeeded();
+
+app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await.assert_succeeded();
+```
+
+`then()`, `catch(error)`, and `finally()` call the method of that name. The method receives a `&Batch` that the test doesn't store. By default, the batch has one job, and it looks as it would at that point: finished for `then` and `finally`, and with a failed job for `catch`. `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, and `cancelled` change it. The result has `assert_succeeded()`, `assert_failed()`, and `error()`. A panic in the callback counts as a failure.
 
 To test a job that adds jobs to its batch or cancels it, run the job [`in_batch`](#testing-a-job). The job gets a batch ID, but no batch is stored, and the jobs it adds don't run:
 
