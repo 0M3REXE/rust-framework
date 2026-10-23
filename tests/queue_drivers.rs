@@ -811,7 +811,8 @@ mod sqs {
 
     /// A fake Laravel Cloud agent: it receives the worker's messages from SQS, and deletes each
     /// one the worker reports.
-    async fn agent(socket: std::path::PathBuf, url: String) -> Results {
+    /// A fake Laravel Cloud agent. A `broken` one answers `POST /result` with a server error.
+    async fn agent(socket: std::path::PathBuf, url: String, broken: bool) -> Results {
         use axum::Json;
         use axum::extract::State;
         use axum::http::StatusCode;
@@ -855,8 +856,11 @@ mod sqs {
             .route(
                 "/result",
                 post(
-                    |State((client, url, results)): State<(Client, String, Results)>,
-                     Json(result): Json<serde_json::Value>| async move {
+                    move |State((client, url, results)): State<(Client, String, Results)>,
+                          Json(result): Json<serde_json::Value>| async move {
+                        if broken {
+                            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                        }
                         let receipt = result["receiptHandle"].as_str().unwrap();
                         if result["status"] == "released" {
                             let delay = result["delay"].as_i64().unwrap();
@@ -878,7 +882,7 @@ mod sqs {
                                 .unwrap();
                         }
                         results.lock().unwrap().push(result);
-                        Response::new(axum::body::Body::empty())
+                        Response::new(axum::body::Body::empty()).into_response()
                     },
                 ),
             )
@@ -932,7 +936,7 @@ mod sqs {
         let (name, url) = create_queue(&client, "managed").await;
         let directory = crate::support::TempDir::new("queue-cloud");
         let socket = directory.join("agent.sock");
-        let results = agent(socket.clone(), url.clone()).await;
+        let results = agent(socket.clone(), url.clone(), false).await;
         let events_socket = directory.join("events.sock");
         let events = events(&events_socket);
 
@@ -1029,6 +1033,42 @@ mod sqs {
         assert!(
             failed(&app).await.is_empty(),
             "Laravel Cloud keeps the failed job, not the table"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires OMEGA_TEST_SQS_ENDPOINT pointing to an SQS emulator"]
+    async fn cloud_workers_stop_once_the_agent_cant_take_a_result() {
+        let client = client().await;
+        let (name, url) = create_queue(&client, "managed-broken").await;
+        let directory = crate::support::TempDir::new("queue-cloud-broken");
+        let socket = directory.join("agent.sock");
+        agent(socket.clone(), url, true).await;
+
+        let config = serde_json::json!({
+            "driver": "cloud",
+            "connection": { "driver": "sqs", "region": "us-east-1", "key": "test", "secret": "test", "queue": name },
+            "queues": [name],
+            "agent": { "enabled": true, "socket": socket },
+        });
+        let mut cloud: CloudQueue = config.to_string().parse().unwrap();
+        cloud.connection.endpoint = Some(endpoint());
+        let app = application(&directory, cloud.into()).await;
+        app.scope(async {
+            Flaky { id: 1, failures: 0 }.dispatch().await?;
+            Flaky { id: 2, failures: 0 }.dispatch().await
+        })
+        .await
+        .unwrap();
+
+        work(&app, "")
+            .await
+            .assert_exit_code(1)
+            .assert_error_output_contains("returned HTTP 500 from POST /result");
+        assert_eq!(
+            records(&app).await.len(),
+            1,
+            "the worker took no job after the agent failed"
         );
     }
 }

@@ -89,8 +89,10 @@ impl Work {
         let mut taken = 0_u64;
         let mut error_wait = None;
         let mut signals = Signals::new(&connection, &queues).await;
+        let mut lost = None;
         loop {
             if *stop.borrow()
+                || lost.is_some()
                 || self.max_jobs.is_some_and(|max| taken >= max)
                 || deadline.is_some_and(|deadline| Instant::now() >= deadline)
             {
@@ -100,7 +102,7 @@ impl Work {
                 tokio::select! {
                     biased;
                     Ok(()) = stop.changed() => {}
-                    Some(finished) = running.next() => write(finished, console),
+                    Some(finished) = running.next() => lost = lost.or(write(finished, console)),
                 }
                 continue;
             }
@@ -136,7 +138,7 @@ impl Work {
                 }
                 Err(error) if self.stop_when_empty || stops_worker(&error) => {
                     while let Some(finished) = running.next().await {
-                        write(finished, console);
+                        let _ = write(finished, console);
                     }
                     return Err(error);
                 }
@@ -154,7 +156,7 @@ impl Work {
             tokio::select! {
                 biased;
                 Ok(()) = stop.changed() => {}
-                Some(finished) = running.next(), if !running.is_empty() => write(finished, console),
+                Some(finished) = running.next(), if !running.is_empty() => lost = lost.or(write(finished, console)),
                 () = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
             }
         }
@@ -165,10 +167,10 @@ impl Work {
             running => console.info(format!("Waiting for {running} running jobs to finish.")),
         }
         while let Some(finished) = running.next().await {
-            write(finished, console);
+            lost = lost.or(write(finished, console));
         }
 
-        Ok(())
+        lost.map_or(Ok(()), Err)
     }
 }
 
@@ -184,8 +186,13 @@ fn stops_worker(error: &Error) -> bool {
     }
 }
 
-/// Print how a job's attempt ended, or report why it couldn't be settled.
-fn write(finished: std::result::Result<Result<Processed>, tokio::task::JoinError>, console: &mut Console) {
+/// Print how a job's attempt ended, or report why it couldn't be settled. Returns the error when
+/// the worker can't go on, as [`stops_worker`] decides, so it stops instead of reporting it.
+#[must_use]
+fn write(
+    finished: std::result::Result<Result<Processed>, tokio::task::JoinError>,
+    console: &mut Console,
+) -> Option<Error> {
     match finished.map_err(Error::from).and_then(|processed| processed) {
         Ok(processed) => {
             let time = crate::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
@@ -196,11 +203,14 @@ fn write(finished: std::result::Result<Result<Processed>, tokio::task::JoinError
             };
             console.line(format!("{} {label}", line(&time, &processed)));
         }
+        Err(error) if stops_worker(&error) => return Some(error),
         Err(error) => {
             console.error(format!("A job couldn't be settled: {error}"));
             Context::expect("queue:work").report(error);
         }
     }
+
+    None
 }
 
 /// A worker's line for one attempt, up to its outcome's label: when it finished, the job and how
