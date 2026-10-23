@@ -1,5 +1,3 @@
-//! Framework commands registered before package and application commands.
-
 use std::path::Path;
 
 use comfy_table::{Cell, Color};
@@ -182,9 +180,6 @@ fn read_env_file(path: &Path, example: &Path) -> std::io::Result<String> {
     }
 }
 
-/// A `.env` file's contents with `APP_KEY` set to the key, read as the
-/// application reads it at startup, so a key written as `export APP_KEY=`
-/// or with spaces is found and replaced like any other.
 fn with_key(contents: &str, key: &str, force: bool) -> Result<String, String> {
     let vars = dotenv::parse(contents).map_err(|error| format!("Failed to read .env: {error}"))?;
 

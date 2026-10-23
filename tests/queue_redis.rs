@@ -138,7 +138,7 @@ struct State {
 }
 
 async fn state(app: &Application, queue: &str) -> State {
-    let mut redis = app.resolve::<RedisManager>().await.connection().unwrap();
+    let mut redis = app.resolve::<RedisManager>().await.default_connection().unwrap();
     let key = |suffix: &str| format!("queues:{{{queue}}}{suffix}");
     let stored: BTreeMap<String, String> = client::cmd("HGETALL")
         .arg(key(":payloads"))
@@ -507,7 +507,7 @@ async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
     app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
         .await
         .unwrap();
-    let mut redis = app.resolve::<RedisManager>().await.connection().unwrap();
+    let mut redis = app.resolve::<RedisManager>().await.default_connection().unwrap();
     let () = client::cmd("ZADD")
         .arg(format!("queues:{{{queue}}}:reserved"))
         .arg(NOW_MS + 60_000)
@@ -553,7 +553,7 @@ async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
         })
         .create();
     app.scope(async {
-        let connection = db::connection()?;
+        let connection = db::default_connection()?;
         for sql in crate::queue_batches::create_batch_tables(connection.driver()) {
             connection.query(sql).statement().await?;
         }

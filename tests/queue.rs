@@ -535,7 +535,7 @@ pub(crate) mod database {
             })
             .create();
         app.scope(async {
-            let connection = db::connection()?;
+            let connection = db::default_connection()?;
             connection.query("DROP TABLE IF EXISTS jobs").statement().await?;
             connection.query(create_table(connection.driver())).statement().await
         })
@@ -635,7 +635,7 @@ pub(crate) mod database {
                     .delay(laravel::time::Timestamp::from_second(now + 3600).unwrap())
                     .await
                     .unwrap();
-                (first, rows(&db::connection().unwrap()).await)
+                (first, rows(&db::default_connection().unwrap()).await)
             })
             .await;
 
@@ -668,8 +668,8 @@ pub(crate) mod database {
     pub(crate) async fn transaction_contract(app: &Application) {
         let (during, after) = app
             .scope(async {
-                db::connection()?.query("DELETE FROM jobs").statement().await?;
-                let connection = db::connection().unwrap();
+                db::default_connection()?.query("DELETE FROM jobs").statement().await?;
+                let connection = db::default_connection().unwrap();
                 let during = connection
                     .transaction(async |tx| {
                         ProcessPodcast::new(1).dispatch().await?;
@@ -701,8 +701,8 @@ pub(crate) mod database {
     pub(crate) async fn bulk_contract(app: &Application) {
         let (ids, during, after) = app
             .scope(async {
-                db::connection()?.query("DELETE FROM jobs").statement().await?;
-                let connection = db::connection().unwrap();
+                db::default_connection()?.query("DELETE FROM jobs").statement().await?;
+                let connection = db::default_connection().unwrap();
                 let (ids, during) = connection
                     .transaction(async |tx| {
                         let ids = queue::bulk((ProcessPodcast::new(1), Ping, ProcessPodcast::new(2), Ping)).await?;
@@ -766,7 +766,7 @@ pub(crate) mod database {
             .create();
         let during = app
             .scope(async {
-                db::connection()
+                db::default_connection()
                     .unwrap()
                     .transaction(async |_| {
                         Ping.dispatch().await?;

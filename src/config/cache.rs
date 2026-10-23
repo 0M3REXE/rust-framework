@@ -385,7 +385,6 @@ impl From<RedisStore> for StoreConfig {
     }
 }
 
-/// The key prefix named after the application: `My App` uses `my_app_cache_`.
 fn prefix(app_name: &str) -> String {
     format!("{}_cache_", super::app::slug(app_name))
 }

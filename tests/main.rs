@@ -1,6 +1,3 @@
-//! The integration tests, as one binary. Each test binary links the whole
-//! framework, so one binary links once, rather than once per file.
-//!
 //! Files that need a process or crate root to themselves, such as one that
 //! sets the panic hook, are test binaries of their own, listed in `Cargo.toml`.
 
@@ -87,10 +84,16 @@ mod session_database;
 mod session_redis;
 mod signed;
 mod sse;
+mod storage;
+mod storage_http;
+#[cfg(feature = "s3")]
+mod storage_s3;
 mod streamed;
 mod streaming;
 mod tasks;
 mod testing;
+#[cfg(feature = "database-sqlite")]
+mod testing_database;
 mod time;
 mod uploads;
 mod validation;

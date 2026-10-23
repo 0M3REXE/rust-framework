@@ -1,5 +1,3 @@
-//! Context values attached to log lines.
-
 use std::sync::{Arc, PoisonError};
 
 use serde::Serialize;
@@ -20,8 +18,7 @@ pub struct Values {
 /// carries it, including the error reported if the request fails:
 ///
 /// ```no_run
-/// use laravel::http::{Middleware, Next, Response};
-/// use laravel::Request;
+/// use laravel::http::{Middleware, Next, Request, Response};
 ///
 /// # fn tenant_of(request: &Request) -> &'static str { "acme" }
 /// struct IdentifyTenant;
@@ -138,7 +135,6 @@ impl Context {
         self.change_values(|values| *values = Values { logged, hidden });
     }
 
-    /// The context's values, as they are now.
     pub(crate) fn values(&self) -> Arc<Values> {
         Arc::clone(&self.state.values.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -168,8 +164,6 @@ impl Context {
         T::deserialize(values.get(key)?).ok()
     }
 
-    /// Change the values, copying them only while a log line still holds
-    /// the last version.
     fn change_values<R>(&self, change: impl FnOnce(&mut Values) -> R) -> R {
         let mut values = self.state.values.lock().unwrap_or_else(PoisonError::into_inner);
 

@@ -523,7 +523,7 @@ mod database {
             })
             .create();
         app.scope(async {
-            let connection = db::connection()?;
+            let connection = db::default_connection()?;
             connection.query(create_table(connection.driver())).statement().await?;
             connection
                 .query(create_failed_table(connection.driver()))
@@ -549,7 +549,7 @@ mod database {
 
     async fn count(app: &Application, table: &str) -> i64 {
         app.scope(async {
-            db::connection()?
+            db::default_connection()?
                 .query(db::sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
                 .scalar::<i64>()
                 .await
@@ -674,7 +674,7 @@ mod database {
 
         let during = app
             .scope(async {
-                let connection = db::connection().unwrap();
+                let connection = db::default_connection().unwrap();
                 let rolled_back = connection
                     .transaction(async |_| {
                         queue::chain(step("never")).then(step("ever")).await?;

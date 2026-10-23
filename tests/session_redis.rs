@@ -1,12 +1,13 @@
 //! The Redis session driver, against the server in `OMEGA_TEST_REDIS_URL`.
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::redis::ConnectionConfig;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
+use laravel::http::Request;
 use laravel::redis::{Commands, RedisManager, client};
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, Request};
 use serde_json::json;
 
 use crate::redis::{key, server};
@@ -43,6 +44,11 @@ fn application(prefix: &str) -> Application {
                         "name": request.session()?.get::<String>("name"),
                     })))
                 });
+                route.post("/login", |request: Request| async move {
+                    let session = request.session()?;
+                    session.regenerate()?;
+                    Ok::<_, laravel::Error>(session.id())
+                });
                 route.post("/logout", |request: Request| async move {
                     let session = request.session()?;
                     session.invalidate()?;
@@ -59,7 +65,7 @@ async fn sessions_are_kept_on_the_session_connection_for_their_lifetime() -> lar
     let prefix = key("sessions");
     let app = application(&prefix);
     let redis = app.resolve::<RedisManager>().await;
-    let (mut sessions, mut default) = (redis.named("sessions")?, redis.named("default")?);
+    let (mut sessions, mut default) = (redis.connection("sessions")?, redis.connection("default")?);
 
     let first = app.post("/remember").json(json!({ "name": "Taylor" })).await;
     let id = first.text();
@@ -80,10 +86,22 @@ async fn sessions_are_kept_on_the_session_connection_for_their_lifetime() -> lar
         "{expires_in}"
     );
 
-    let new_id = app.post("/logout").with_cookies_from(&first).await.text();
-    assert_ne!(new_id, id);
+    let login = app.post("/login").with_cookies_from(&first).await;
+    let login_id = login.text();
+    assert_ne!(login_id, id);
     assert!(
         !sessions.exists(stored.as_str()).await?,
+        "regenerating destroys the old ID's session"
+    );
+    app.get("/show")
+        .with_cookies_from(&login)
+        .await
+        .assert_json(json!({ "id": login_id, "name": "Taylor" }));
+
+    let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+    assert_ne!(new_id, login_id);
+    assert!(
+        !sessions.exists(format!("{prefix}{login_id}").as_str()).await?,
         "invalidating destroys the session"
     );
     app.get("/show")

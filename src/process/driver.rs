@@ -1,6 +1,3 @@
-//! Drive a running process: write its input, read its output, enforce its
-//! timeouts and deliver its signals, until it exits.
-
 use std::future::pending;
 use std::time::Duration;
 
@@ -19,21 +16,16 @@ pub(super) use crate::console::Signal;
 #[cfg(not(unix))]
 pub(super) type Signal = std::convert::Infallible;
 
-/// What a [`RunningProcess`](super::RunningProcess) asks of its driver.
 pub(super) enum Control {
-    /// Send the process a signal.
     #[cfg_attr(not(unix), allow(dead_code, reason = "signals are Unix-only"))]
     Signal(Signal),
-    /// Kill the process, and finish reading what it wrote.
     Kill,
 }
 
-/// How long to keep reading after a process exits, for output still in its pipes.
 const DRAIN: Duration = Duration::from_millis(100);
 
-/// Run the process until it exits, or until it times out.
 pub(super) async fn drive(
-    mut child: Child,
+    child: Child,
     invocation: Invocation,
     mut sink: Sink,
     mut controls: Option<mpsc::UnboundedReceiver<Control>>,
@@ -46,15 +38,16 @@ pub(super) async fn drive(
         input,
         ..
     } = invocation;
+    let mut child = ProcessGroup(child);
     let started = Instant::now();
     let deadline = timeout.and_then(|timeout| started.checked_add(timeout));
     let mut idle_deadline = idle_timeout.and_then(|timeout| started.checked_add(timeout));
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
+    let mut stdout = child.0.stdout.take();
+    let mut stderr = child.0.stderr.take();
     let mut stdout_buffer = vec![0; 8192];
     let mut stderr_buffer = vec![0; 8192];
 
-    let stdin = child.stdin.take();
+    let stdin = child.0.stdin.take();
     let write_input = async move {
         if let (Some(mut stdin), Some(input)) = (stdin, input) {
             // A process may exit without reading all its input, which isn't an error...
@@ -80,13 +73,12 @@ pub(super) async fn drive(
                 }
             }
             () = &mut write_input, if writing => writing = false,
-            exited = child.wait() => {
+            exited = child.0.wait() => {
                 status = Some(exited.with_context(|| format!("Failed to wait for `{command}`"))?);
             }
             control = receive(&mut controls), if controls.is_some() => match control {
                 Some(Control::Signal(signal)) => send(&child, signal),
-                // Killing fails only when the process has already exited...
-                Some(Control::Kill) => drop(child.start_kill()),
+                Some(Control::Kill) => child.kill(),
                 None => controls = None,
             },
             () = sleep_until(deadline.unwrap_or(started)), if deadline.is_some() => {
@@ -100,11 +92,9 @@ pub(super) async fn drive(
         }
     }
 
-    // Read what's left in the pipes, without waiting for background programs that may hold them open...
     let drained = Instant::now() + DRAIN;
     while (stdout.is_some() || stderr.is_some()) && Instant::now() < drained {
         tokio::select! {
-            // Read first, so the loop reads output already waiting before the drain deadline...
             biased;
             read = read(&mut stdout, &mut stdout_buffer), if stdout.is_some() => {
                 let read = read.with_context(|| format!("Failed to read the output of `{command}`"))?;
@@ -128,7 +118,6 @@ pub(super) async fn drive(
     Ok(sink.into_result(command, exit_code))
 }
 
-/// Pass on what a read returned, closing the pipe at its end. Returns whether there was output.
 fn received<T>(sink: &mut Sink, kind: OutputKind, pipe: &mut Option<T>, bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         *pipe = None;
@@ -140,11 +129,15 @@ fn received<T>(sink: &mut Sink, kind: OutputKind, pipe: &mut Option<T>, bytes: &
     true
 }
 
-/// Kill a process that ran too long, keeping what it wrote.
-async fn kill(mut child: Child, mut sink: Sink, command: String, timeout: Duration, idle: bool) -> ProcessTimedOut {
-    // Killing fails only when the process has already exited, which is fine...
-    let _ = child.start_kill();
-    let _ = child.wait().await;
+async fn kill(
+    mut child: ProcessGroup,
+    mut sink: Sink,
+    command: String,
+    timeout: Duration,
+    idle: bool,
+) -> ProcessTimedOut {
+    child.kill();
+    let _ = child.0.wait().await;
     sink.finish(OutputKind::Stdout);
     sink.finish(OutputKind::Stderr);
 
@@ -169,30 +162,55 @@ async fn receive(controls: &mut Option<mpsc::UnboundedReceiver<Control>>) -> Opt
     }
 }
 
-/// Send a signal unless the process has been reaped. A reaped process's ID may belong to another process.
-#[cfg(unix)]
-fn send(child: &Child, signal: Signal) {
-    if let Some(id) = child.id().and_then(|id| i32::try_from(id).ok()) {
-        // SAFETY: `kill` takes plain integers, and the ID is our unreaped child's...
-        unsafe {
-            libc::kill(id, signal.number());
+/// A process leading its own process group, so signals reach everything it started.
+///
+/// Dropping it while the process runs kills the whole group. Once the process has exited and
+/// been reaped, programs it left running in the background are left alone.
+struct ProcessGroup(Child);
+
+impl ProcessGroup {
+    fn kill(&mut self) {
+        #[cfg(unix)]
+        self.signal(libc::SIGKILL);
+        // Killing fails only when the process has already exited, which is fine...
+        let _ = self.0.start_kill();
+    }
+
+    /// Signal the group unless the process has been reaped. A reaped process's ID may name another group.
+    #[cfg(unix)]
+    fn signal(&self, signal: i32) {
+        if let Some(id) = self.0.id().and_then(|id| i32::try_from(id).ok()) {
+            // SAFETY: `killpg` takes plain integers, and the ID is our unreaped child's, which leads its group...
+            unsafe {
+                libc::killpg(id, signal);
+            }
         }
     }
 }
 
+#[cfg(unix)]
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        self.signal(libc::SIGKILL);
+    }
+}
+
+#[cfg(unix)]
+fn send(child: &ProcessGroup, signal: Signal) {
+    child.signal(signal.number());
+}
+
 #[cfg(not(unix))]
-fn send(_: &Child, signal: Signal) {
+fn send(_: &ProcessGroup, signal: Signal) {
     match signal {}
 }
 
-/// Where a process's output goes: its result, a callback and a stream of chunks.
 pub(super) struct Sink {
     quietly: bool,
     on_output: Option<OnOutput>,
     chunks: Option<mpsc::UnboundedSender<Output>>,
     output: Vec<u8>,
     error_output: Vec<u8>,
-    /// The start of a UTF-8 character that a read split, for each stream.
     pending: [Vec<u8>; 2],
 }
 
@@ -212,7 +230,6 @@ impl Sink {
         }
     }
 
-    /// Keep bytes the process wrote, and pass them on as a chunk.
     fn push(&mut self, kind: OutputKind, bytes: &[u8]) {
         if !self.quietly {
             match kind {
@@ -233,7 +250,6 @@ impl Sink {
         }
     }
 
-    /// Pass on what's left of a stream that has ended.
     fn finish(&mut self, kind: OutputKind) {
         let rest = std::mem::take(&mut self.pending[kind as usize]);
         if !rest.is_empty() {
@@ -252,7 +268,6 @@ impl Sink {
         }
     }
 
-    /// The result of a faked process, with its output passed on as one line per chunk.
     pub(super) fn replay(mut self, process: &Invocation, faked: &FakeResult) -> Result<ProcessResult> {
         for (kind, output) in [
             (OutputKind::Stdout, &faked.output),
@@ -287,7 +302,6 @@ impl Sink {
     }
 }
 
-/// How many bytes at the end start a UTF-8 character that the next read completes.
 fn incomplete_character(bytes: &[u8]) -> usize {
     for back in 1..=bytes.len().min(3) {
         let byte = bytes[bytes.len() - back];

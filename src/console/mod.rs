@@ -131,7 +131,7 @@ pub use clap;
 /// struct Invalid;
 /// #[laravel::console::command]
 /// impl Invalid {
-///     async fn handle(self, request: laravel::Request) {}
+///     async fn handle(self, request: laravel::http::Request) {}
 /// }
 /// ```
 pub use laravel_omega_macros::command;
@@ -583,7 +583,6 @@ impl Commands {
         let context = Context::expect("console command execution");
         context.set_console_definition(definition);
 
-        // Long-running commands have no span of their own, but their requests and scheduled tasks do...
         if !LONG_RUNNING.contains(&name.as_str()) {
             context.set_command_span(tracing::info_span!(
                 target: crate::foundation::logging::COMMAND_TARGET,
@@ -605,7 +604,6 @@ impl Commands {
     }
 }
 
-/// Commands that run until they're stopped, whose spans would last as long as the process.
 const LONG_RUNNING: [&str; 2] = ["serve", "schedule:work"];
 
 fn render_parse_error(
@@ -622,7 +620,6 @@ fn render_parse_error(
         return code;
     }
 
-    // Reparse without display actions so help and version output honor verbosity flags...
     let mut parser = without_display_actions(with_local_verbosity(definition.clone())).ignore_errors(true);
     if let Ok(matches) = parser.try_get_matches_from_mut(arguments) {
         console.set_verbosity(Verbosity::from_matches(&matches));

@@ -4,7 +4,7 @@
 //! [`StartSession`]. Take it as a handler argument:
 //!
 //! ```no_run
-//! use laravel::Redirect;
+//! use laravel::http::Redirect;
 //! use laravel::session::Session;
 //!
 //! async fn store(session: Session) -> Redirect {
@@ -44,27 +44,18 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
 
-/// Data that a response asks to flash to the session, such as with
-/// [`Redirect::with`](crate::Redirect::with). `StartSession` flashes it as
-/// the response leaves.
 #[derive(Debug, Clone)]
 pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
 
-/// Values that a test request starts its session with, from the test
-/// client's `with_session`.
 #[derive(Debug, Clone)]
 pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
 
-/// Marks a test request, so that `StartSession` keeps the saved session on
-/// the response for the test client's session assertions.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RecordSession;
 
-/// The session as a test request saved it.
 #[derive(Debug, Clone)]
 pub(crate) struct SavedSession(pub(crate) Map<String, Value>);
 
-/// The length of session IDs and CSRF tokens.
 const ID_LENGTH: usize = 40;
 
 /// The current request's session. Clones share it.
@@ -88,7 +79,6 @@ impl<S: Send + Sync> FromRequestParts<S> for Session {
     }
 }
 
-/// The error for a request without a session.
 pub(crate) fn missing() -> Error {
     crate::abort_with(
         http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -100,26 +90,20 @@ pub(crate) fn missing() -> Error {
 struct Store {
     id: String,
     attributes: Map<String, Value>,
-    /// The ID the session started with. Invalidating the session destroys
-    /// this ID's stored data, however many new IDs the session has had since,
-    /// because the new IDs were never stored.
+    /// The ID the session started with. Regenerating or invalidating the
+    /// session destroys this ID's stored data, however many new IDs the
+    /// session has had since, because the new IDs were never stored.
     started_as: String,
-    invalidated: bool,
+    migrated: bool,
 }
 
 impl Session {
-    /// Start a session with stored attributes, making sure it has a CSRF token.
-    ///
-    /// # Errors
-    ///
-    /// Fails when a CSRF token is needed and the operating system can't
-    /// provide random bytes.
     pub(crate) fn start(id: String, attributes: Map<String, Value>) -> Result<Self> {
         let mut store = Store {
             started_as: id.clone(),
             id,
             attributes,
-            invalidated: false,
+            migrated: false,
         };
 
         if store.get("_token").is_none_or(Value::is_null) {
@@ -269,7 +253,9 @@ impl Session {
     }
 
     /// Give the session a new ID and CSRF token, keeping its data. Do this
-    /// when a user logs in, to prevent session fixation.
+    /// when a user logs in, to prevent session fixation. `StartSession`
+    /// destroys the old ID's stored data, so a cookie holding the old ID
+    /// starts an empty session.
     ///
     /// # Errors
     ///
@@ -277,9 +263,7 @@ impl Session {
     pub fn regenerate(&self) -> Result<()> {
         let (id, token) = (try_random(ID_LENGTH)?, try_random(ID_LENGTH)?);
 
-        let mut store = self.store();
-        store.id = id;
-        store.put("_token", Value::String(token));
+        self.store().migrate(id, token);
         Ok(())
     }
 
@@ -294,9 +278,7 @@ impl Session {
 
         let mut store = self.store();
         store.attributes.clear();
-        store.id = id;
-        store.invalidated = true;
-        store.put("_token", Value::String(token));
+        store.migrate(id, token);
         Ok(())
     }
 
@@ -310,7 +292,6 @@ impl Session {
         self.store().put("_previous.url", Value::String(url.to_owned()));
     }
 
-    /// Age the flash data, and take what to store.
     pub(crate) fn save(&self) -> Saved {
         let mut store = self.store();
 
@@ -324,22 +305,26 @@ impl Session {
         Saved {
             id: store.id.clone(),
             attributes: store.attributes.clone(),
-            destroy: std::mem::take(&mut store.invalidated).then(|| store.started_as.clone()),
+            destroy: std::mem::take(&mut store.migrated).then(|| store.started_as.clone()),
         }
     }
 }
 
-/// A session as a request leaves it, to be stored.
 pub(crate) struct Saved {
     pub(crate) id: String,
     pub(crate) attributes: Map<String, Value>,
-    /// The ID whose stored data to destroy, when the session was invalidated.
     pub(crate) destroy: Option<String>,
 }
 
 impl Store {
     fn get(&self, key: &str) -> Option<&Value> {
         lookup(&self.attributes, key)
+    }
+
+    fn migrate(&mut self, id: String, token: String) {
+        self.id = id;
+        self.migrated = true;
+        self.put("_token", Value::String(token));
     }
 
     fn put(&mut self, key: &str, value: Value) {
@@ -363,7 +348,6 @@ impl Store {
     }
 }
 
-/// A value as JSON, or `None` after logging an error when it can't be serialized.
 fn to_json(key: &str, value: impl Serialize) -> Option<Value> {
     serde_json::to_value(value)
         .inspect_err(
@@ -379,7 +363,6 @@ impl fmt::Debug for Session {
     }
 }
 
-/// A cookie with the session's attributes: path, `HttpOnly`, `Secure`, `SameSite`, lifetime, and domain.
 pub(crate) fn session_cookie(app: &Config, name: &str, value: String) -> CookieBuilder<'static> {
     let config = &app.session;
     let mut cookie = Cookie::build((name.to_owned(), value))
@@ -417,8 +400,8 @@ fn lookup<'a>(attributes: &'a Map<String, Value>, key: &str) -> Option<&'a Value
 }
 
 fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
-    let mut segments: Vec<&str> = key.split('.').collect();
-    let last = segments.pop().unwrap_or_default();
+    let mut segments = key.split('.');
+    let last = segments.next_back().unwrap_or_default();
     let mut map = attributes;
 
     for segment in segments {
@@ -436,8 +419,8 @@ fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
 }
 
 fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
-    let mut segments: Vec<&str> = key.split('.').collect();
-    let last = segments.pop()?;
+    let mut segments = key.split('.');
+    let last = segments.next_back()?;
     let mut map = attributes;
 
     for segment in segments {
@@ -499,7 +482,6 @@ mod tests {
         Session::start("a".repeat(ID_LENGTH), Map::new()).unwrap()
     }
 
-    /// The session of the next request, after this one is saved.
     fn next_request(session: &Session) -> Session {
         let saved = session.save();
         Session::start(saved.id, saved.attributes).unwrap()
@@ -716,7 +698,6 @@ mod tests {
             static SESSION: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) };
         }
 
-        /// Reads the CSRF token as it's deserialized.
         struct WithToken(String);
 
         impl<'de> Deserialize<'de> for WithToken {
@@ -744,7 +725,6 @@ mod tests {
             static SESSION: std::cell::RefCell<Option<Session>> = const { std::cell::RefCell::new(None) };
         }
 
-        /// Reads the CSRF token as it's serialized.
         struct WithToken;
 
         impl Serialize for WithToken {
@@ -805,11 +785,12 @@ mod tests {
     }
 
     #[test]
-    fn regenerating_destroys_nothing() {
+    fn regenerating_destroys_the_old_session() {
         let session = session();
+        let old = session.id();
         session.regenerate().unwrap();
 
-        assert_eq!(session.save().destroy, None);
+        assert_eq!(session.save().destroy, Some(old));
     }
 
     #[test]

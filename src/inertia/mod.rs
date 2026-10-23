@@ -4,8 +4,7 @@
 //! Add a `HandleInertiaRequests` middleware to the `web` group:
 //!
 //! ```
-//! use laravel::Request;
-//! use laravel::http::MiddlewareConfig;
+//! use laravel::http::{MiddlewareConfig, Request};
 //! use laravel::inertia::{self, Props, props};
 //!
 //! pub struct HandleInertiaRequests;
@@ -121,7 +120,7 @@ pub trait Middleware: Send + Sync + 'static {
     /// Lazy values are computed when a page renders.
     ///
     /// ```
-    /// use laravel::Request;
+    /// use laravel::http::Request;
     /// use laravel::inertia::{self, Props, props};
     ///
     /// struct HandleInertiaRequests;
@@ -218,7 +217,7 @@ pub fn render(component: impl Into<String>, props: impl IntoProps) -> Result<Res
 /// so the browser's history doesn't keep it. Use it for notifications:
 ///
 /// ```no_run
-/// use laravel::Redirect;
+/// use laravel::http::Redirect;
 /// use laravel::inertia;
 ///
 /// pub async fn store() -> laravel::Result<Redirect> {
@@ -265,7 +264,6 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
     Ok(current("laravel::inertia::location()")?.location(url))
 }
 
-/// The current request's Inertia.
 #[track_caller]
 fn current(helper: &str) -> Result<Inertia> {
     Context::expect(helper).inertia().ok_or_else(|| {
@@ -278,7 +276,6 @@ fn current(helper: &str) -> Result<Inertia> {
 
 /// An Inertia [`Middleware`], adapted into middleware. Create one with
 /// [`middleware()`].
-// A wrapper avoids a blanket implementation that would prevent adapting closures or other middleware traits...
 #[derive(Debug, Clone)]
 pub struct Adapter<M>(M);
 
@@ -292,7 +289,6 @@ impl<M: Middleware> IntoMiddleware for Adapter<M> {
     }
 }
 
-/// Handles requests with an Inertia middleware's settings.
 struct Handle<M>(Arc<M>);
 
 impl<M: Middleware> crate::http::Middleware for Handle<M> {
@@ -359,11 +355,6 @@ impl<M: Middleware> crate::http::Middleware for Handle<M> {
     }
 }
 
-/// Render a prop's failure the way the boundary around the page's handler
-/// would have rendered the handler's failure. It uses the request the
-/// handler got and the application's error pages, which may be Inertia
-/// pages themselves. A prop's error may be a `laravel::Error` with a status
-/// of its own, such as an `abort(404)`.
 fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>) -> axum::response::Response {
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
@@ -374,8 +365,6 @@ fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>
     }
 }
 
-/// Renders the root view with the application's middleware, keeping a
-/// failure for [`Handle`] to return.
 struct AppRootView<M> {
     middleware: Arc<M>,
     title: String,
@@ -478,7 +467,6 @@ impl fmt::Debug for RootPage<'_> {
     }
 }
 
-/// Errors rendered as the page component, through the request's Inertia.
 fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
     ErrorPages(Arc::new(move |status, message| {
         let props = props! { status => status.as_u16(), message };
@@ -487,16 +475,6 @@ fn error_pages(inertia: Inertia, component: String) -> ErrorPages {
     }))
 }
 
-/// The conventional configuration: the application's root view, Vite's
-/// manifest as the asset version, and SSR when enabled.
-///
-/// The configuration checks the manifest, Vite's hot file and the SSR bundle
-/// for changes only in debug mode. In production they change only with a
-/// deploy, which restarts the application. Each is therefore read once
-/// instead of checked on every render.
-///
-/// The configuration is built per request, so middleware overrides can use
-/// request-local state.
 fn config<T: Middleware>(middleware: &T, root_view: AppRootView<T>, request: &Request) -> Config {
     let settings = request.shared_config();
     let vite = crate::view::assets(&settings);
@@ -536,15 +514,22 @@ impl ::inertia::Session for crate::session::Session {
             return stored;
         }
 
-        let Some(errors) = Self::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors") else {
+        let Some(flashed) = Self::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors") else {
             return stored;
         };
 
         let mut bags = stored.and_then(|value| value.as_object().cloned()).unwrap_or_default();
-        let default = bags.entry("default").or_insert_with(|| serde_json::json!({}));
-        if let Some(default) = default.as_object_mut() {
+        for (form, errors) in flashed {
+            let (Some(stored), Some(errors)) = (
+                bags.entry(form)
+                    .or_insert_with(|| serde_json::json!({}))
+                    .as_object_mut(),
+                errors.as_object(),
+            ) else {
+                continue;
+            };
             for (field, messages) in errors {
-                let stored = default.entry(field).or_insert_with(|| serde_json::json!([]));
+                let stored = stored.entry(field).or_insert_with(|| serde_json::json!([]));
                 if let (Some(stored), Some(messages)) = (stored.as_array_mut(), messages.as_array()) {
                     stored.extend(messages.iter().cloned());
                 }

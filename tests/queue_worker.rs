@@ -174,7 +174,7 @@ async fn application_with(url: impl Into<String>, configure: impl FnOnce(&mut Co
         })
         .create();
     app.scope(async {
-        let connection = db::connection()?;
+        let connection = db::default_connection()?;
         for table in ["jobs", "failed_jobs"] {
             connection
                 .query(db::sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
@@ -217,7 +217,7 @@ async fn dispatch<J: laravel::queue::Job>(app: &Application, job: J) -> JobId {
 
 async fn statement(app: &Application, sql: &str) {
     app.scope(async {
-        db::connection()?
+        db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
             .statement()
             .await
@@ -236,7 +236,7 @@ struct Row {
 
 async fn rows(app: &Application) -> Vec<Row> {
     app.scope(async {
-        db::connection()?
+        db::default_connection()?
             .query("SELECT queue, attempts, reserved_at, available_at FROM jobs ORDER BY id")
             .select_as()
             .await
@@ -255,7 +255,7 @@ struct FailedRow {
 
 async fn failed(app: &Application) -> Vec<FailedRow> {
     app.scope(async {
-        db::connection()?
+        db::default_connection()?
             .query("SELECT job_id, connection, queue, error FROM failed_jobs ORDER BY id")
             .select_as()
             .await

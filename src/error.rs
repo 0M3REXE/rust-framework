@@ -55,13 +55,10 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Clone)]
 pub struct Error {
     inner: Arc<anyhow::Error>,
-    /// Boot context is separate so shared failures retain the original cause.
     boot_context: Vec<Message>,
     type_name: &'static str,
-    /// `None` for errors converted with `?`, whose status comes from their type.
     status: Option<StatusCode>,
     headers: Option<Box<HeaderMap>>,
-    /// `None` for panics, whose message says where they happened.
     location: Option<&'static Location<'static>>,
     pub(crate) trace: Option<Arc<backtrace::Backtrace>>,
 }
@@ -155,21 +152,12 @@ impl Error {
         self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
-    /// The status the error was given, if any.
     pub(crate) const fn given_status(&self) -> Option<StatusCode> {
         self.status
     }
 
-    /// The headers to send with the error's response.
     pub(crate) fn headers(&self) -> Option<&HeaderMap> {
         self.headers.as_deref()
-    }
-
-    /// Whether this contains an [`HttpError`] from an abort helper.
-    /// Reporting depends on the status, so `abort(500)` is still a failure.
-    #[must_use]
-    pub fn is_http(&self) -> bool {
-        self.is::<HttpError>()
     }
 
     /// The error's diagnostic type name as it was converted. An error from
@@ -209,7 +197,6 @@ impl Error {
             .chain(self.inner.chain())
     }
 
-    /// Add startup context without replacing the cause or its location.
     pub(crate) fn for_boot(mut self, context: String) -> Self {
         self.boot_context.push(Message(context));
         self.status = Some(StatusCode::INTERNAL_SERVER_ERROR);
@@ -227,7 +214,6 @@ impl Error {
         self.location
     }
 
-    /// An error with no location of its own.
     pub(crate) fn without_location(mut self) -> Self {
         self.location = None;
         self.trace = None;
@@ -268,7 +254,6 @@ impl From<Error> for Box<dyn StdError + Send + Sync> {
 
 #[cfg(feature = "inertia")]
 impl Error {
-    /// The error a boxed error was boxed from, or a new one.
     pub(crate) fn from_boxed(error: Box<dyn StdError + Send + Sync>) -> Self {
         match error.downcast::<Boxed>() {
             Ok(boxed) => boxed.0,
@@ -348,7 +333,6 @@ impl fmt::Display for HttpError {
 
 impl StdError for HttpError {}
 
-/// A plain message error.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
 struct Message(String);
@@ -548,7 +532,7 @@ mod tests {
 
     #[test]
     fn converted_errors_are_not_http_errors() {
-        assert!(!io_error().is_http());
+        assert!(!io_error().is::<HttpError>());
     }
 
     #[test]
@@ -558,7 +542,7 @@ mod tests {
 
     #[test]
     fn abort_is_an_http_error() {
-        assert!(abort(404).is_http());
+        assert!(abort(404).is::<HttpError>());
     }
 
     #[test]

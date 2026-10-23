@@ -1,15 +1,12 @@
-//! Logging: request IDs, the request's fields on every line, panic
-//! locations, and the daily channel.
-
 use std::io;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::logging::LogChannel;
-use laravel::http::RequestId;
+use laravel::http::{Request, RequestId};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, Request};
 use serde_json::Value;
 use tracing::Dispatch;
 use tracing_subscriber::fmt::MakeWriter;
@@ -18,7 +15,6 @@ use crate::support;
 
 use support::TempDir;
 
-/// Log lines, written to memory.
 #[derive(Clone, Default)]
 pub(crate) struct Lines(Arc<Mutex<Vec<u8>>>);
 
@@ -54,7 +50,6 @@ impl Lines {
             .collect()
     }
 
-    /// The line whose message starts with the given text.
     pub(crate) fn find(&self, message: &str) -> Value {
         self.json()
             .into_iter()

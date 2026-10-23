@@ -448,7 +448,7 @@ fn failed_job(row: &AnyRow) -> Result<FailedJob> {
 }
 
 fn connection(database: &DatabaseManager, name: Option<&str>) -> Result<AnyConnection> {
-    name.map_or_else(|| database.connection(), |name| database.named(name))
+    name.map_or_else(|| database.default_connection(), |name| database.connection(name))
 }
 
 /// Whether a table name is safe to write into SQL.
@@ -500,7 +500,7 @@ mod tests {
         config.add_connection("sqlite", ConnectionConfig::new(url));
         let database = Arc::new(DatabaseManager::new(&config, &directory));
         database
-            .connection()
+            .default_connection()
             .unwrap()
             .query(
                 "CREATE TABLE jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, queue VARCHAR(255) NOT NULL, \

@@ -208,7 +208,7 @@ impl RedisDriver {
 
     /// The Redis connection, looked up for each operation so a replaced definition applies.
     fn connection(&self) -> Result<Connection> {
-        self.redis.named(&self.connection)
+        self.redis.connection(&self.connection)
     }
 
     /// Reserve a job from the first of `queues` that has one available.

@@ -14,9 +14,7 @@ struct Names {
 }
 
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    if let Some(attr) = input.attrs.iter().find(|attr| attr.path().is_ident("validate")) {
-        return Err(syn::Error::new_spanned(attr, "validation rules belong on input fields"));
-    }
+    let form = form(&input.attrs)?;
     let container = names(&input.attrs)?;
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -132,8 +130,40 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             fn rules() -> ::laravel::validation::Rules {
                 ::laravel::validation::Rules::new() #(#declarations)*
             }
+            #form
         }
     })
+}
+
+fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
+    let mut form = None;
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
+        let rules_error = || syn::Error::new_spanned(attr, "validation rules belong on input fields");
+        let syn::Meta::List(list) = &attr.meta else {
+            return Err(rules_error());
+        };
+        list.parse_nested_meta(|meta| {
+            if !meta.path.is_ident("form") {
+                return Err(rules_error());
+            }
+            if form.is_some() {
+                return Err(meta.error("the form is already named"));
+            }
+            let name = meta.value()?.parse::<LitStr>()?;
+            if name.value().is_empty() {
+                return Err(syn::Error::new_spanned(name, "the form needs a name"));
+            }
+            form = Some(name);
+            Ok(())
+        })?;
+    }
+    Ok(form.map(|form| {
+        quote! {
+            fn form() -> &'static str {
+                #form
+            }
+        }
+    }))
 }
 
 enum Entry {
@@ -277,7 +307,6 @@ fn closest<'a>(name: &str, candidates: impl Iterator<Item = &'a str>) -> Option<
         .map(|(_, candidate)| candidate)
 }
 
-// Optimal string alignment distance, so a transposed pair counts as one typo...
 fn distance(left: &str, right: &str) -> usize {
     let (left, right): (Vec<char>, Vec<char>) = (left.chars().collect(), right.chars().collect());
     let mut rows = vec![(0..=right.len()).collect::<Vec<_>>()];
@@ -525,7 +554,6 @@ fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
         .map(|&(_, variant, arguments, implicit)| (variant, arguments, implicit))
 }
 
-// Attribute name, rule variant, argument syntax, and whether the rule is implicit...
 const BUILTINS: &[(&str, &str, Arguments, bool)] = {
     use Arguments::*;
     &[
@@ -755,7 +783,6 @@ impl ParsedRules {
     }
 }
 
-// Mirror the framework's runtime format check, so `Rule::date_format` and the derive accept the same formats...
 fn check_date_format(format: &LitStr) -> syn::Result<()> {
     let value = format.value();
     let check = || -> Result<(), jiff::Error> {

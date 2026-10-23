@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::future::{Future, IntoFuture};
+use std::panic::Location;
 use std::pin::Pin;
 
 use crate::Application;
@@ -37,10 +38,12 @@ use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt
 pub trait MakesConsoleRequests {
     /// Run a command line. The method parses quotes and escapes without shell execution,
     /// environment expansion or command substitution.
+    #[track_caller]
     fn command(&self, command: &str) -> TestCommand;
 
     /// Run a command using exact arguments, starting with its command name.
     /// This accepts OS strings, including non-UTF-8 file paths.
+    #[track_caller]
     fn command_args<I, S>(&self, arguments: I) -> TestCommand
     where
         I: IntoIterator<Item = S>,
@@ -48,6 +51,7 @@ pub trait MakesConsoleRequests {
 }
 
 impl MakesConsoleRequests for Application {
+    #[track_caller]
     fn command(&self, command: &str) -> TestCommand {
         let arguments = shlex::split(command)
             .map(|arguments| arguments.into_iter().map(OsString::from).collect())
@@ -56,6 +60,7 @@ impl MakesConsoleRequests for Application {
         TestCommand::new(self, arguments)
     }
 
+    #[track_caller]
     fn command_args<I, S>(&self, arguments: I) -> TestCommand
     where
         I: IntoIterator<Item = S>,
@@ -73,15 +78,18 @@ pub struct TestCommand {
     arguments: Result<Vec<OsString>, String>,
     prompts: Vec<ExpectedPrompt>,
     signals: Vec<Signal>,
+    location: &'static Location<'static>,
 }
 
 impl TestCommand {
+    #[track_caller]
     fn new(application: &Application, arguments: Result<Vec<OsString>, String>) -> Self {
         Self {
             application: application.clone(),
             arguments,
             prompts: Vec::new(),
             signals: Vec::new(),
+            location: Location::caller(),
         }
     }
 
@@ -224,7 +232,13 @@ impl IntoFuture for TestCommand {
                 questions,
             };
 
-            assert!(unmet.is_empty(), "{}\n\n{}", unmet.join("\n"), result.diagnostics());
+            assert!(
+                unmet.is_empty(),
+                "{}\n\n{}\n\nat {}",
+                unmet.join("\n"),
+                result.diagnostics(),
+                self.location
+            );
 
             result
         })
@@ -307,13 +321,13 @@ impl TestCommandResult {
     ///
     /// # Panics
     ///
-    /// Panics when the text is absent.
+    /// Panics when stdout doesn't contain the text. The panic message includes the exit code and both output streams.
     #[track_caller]
     pub fn assert_output_contains(&self, expected: &str) -> &Self {
         assert!(
             self.output.contains(expected),
-            "expected stdout to contain {expected:?}:\n{}",
-            self.output
+            "expected stdout to contain {expected:?}\n{}",
+            self.diagnostics()
         );
         self
     }
@@ -322,13 +336,13 @@ impl TestCommandResult {
     ///
     /// # Panics
     ///
-    /// Panics when the text is absent.
+    /// Panics when stderr doesn't contain the text. The panic message includes the exit code and both output streams.
     #[track_caller]
     pub fn assert_error_output_contains(&self, expected: &str) -> &Self {
         assert!(
             self.error_output.contains(expected),
-            "expected stderr to contain {expected:?}:\n{}",
-            self.error_output
+            "expected stderr to contain {expected:?}\n{}",
+            self.diagnostics()
         );
         self
     }
@@ -341,8 +355,9 @@ impl TestCommandResult {
     pub fn assert_asked(&self, question: &str) -> &Self {
         assert!(
             self.questions.iter().any(|asked| asked == question),
-            "expected question {question:?}; asked: {:?}",
-            self.questions
+            "expected question {question:?}; asked: {:?}\n{}",
+            self.questions,
+            self.diagnostics()
         );
         self
     }

@@ -377,7 +377,7 @@ mod sqs {
             })
             .create();
         app.scope(async {
-            let connection = db::connection()?;
+            let connection = db::default_connection()?;
             let driver = connection.driver();
             for sql in std::iter::once(create_failed_table(driver)).chain(create_batch_tables(driver)) {
                 connection.query(sql).statement().await?;
@@ -478,7 +478,7 @@ mod sqs {
     async fn failed(app: &Application) -> Vec<(String, String)> {
         let rows: Vec<Failed> = app
             .scope(async {
-                db::connection()?
+                db::default_connection()?
                     .query("SELECT queue, error FROM failed_jobs ORDER BY id")
                     .select_as()
                     .await

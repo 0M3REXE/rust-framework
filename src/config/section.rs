@@ -1,6 +1,4 @@
-//! The application's own config sections, stored by type.
-
-use std::any::type_name;
+use std::any::{TypeId, type_name};
 use std::fmt;
 use std::num::ParseIntError;
 use std::ops::Deref;
@@ -17,7 +15,6 @@ use crate::http::request::config_of;
 use super::{Config, Env};
 use crate::type_map::TypeMap;
 
-/// Config sections, keyed by their type.
 pub(super) type Sections = TypeMap;
 
 /// A config section of the application's own, as a handler argument.
@@ -66,16 +63,11 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        config_of(&parts.extensions)
-            .sections
-            .shared()
-            .map(Section)
-            .ok_or_else(|| abort_with(500, missing::<T>()))
+        Self::of(config_of(&parts.extensions))
     }
 }
 
 impl<T: Send + Sync + 'static> Section<T> {
-    /// The section in `config`, or a server error naming it when it was never set.
     pub(crate) fn of(config: &Config) -> Result<Self, Error> {
         config
             .sections
@@ -91,7 +83,6 @@ impl<T: Send + Sync + 'static> crate::container::__Dependency for Section<T> {
     }
 }
 
-/// Why a section can't be found, and how to add it.
 pub(super) fn missing<T>() -> String {
     format!(
         "The config section `{}` isn't set: add it in your config files with `config.set(..)`",
@@ -108,7 +99,15 @@ pub struct __Registration {
 }
 inventory::collect!(__Registration);
 
-/// Set this crate's derived sections from the environment, in Rust-path order.
+/// Set a derived section from the environment, keeping the problems that reading it records with
+/// it, so replacing the section with [`Config::set`] drops them.
+#[doc(hidden)]
+pub fn __configure<T: Send + Sync + 'static>(config: &mut Config, env: &Env, from_env: fn(&Env) -> T) {
+    let (section, problems) = env.read_apart(from_env);
+    config.set(section);
+    config.section_problems.insert(TypeId::of::<T>(), problems);
+}
+
 pub(super) fn discover(config: &mut Config, env: &Env, crate_name: &str) {
     let mut sections: Vec<_> = inventory::iter::<__Registration>
         .into_iter()

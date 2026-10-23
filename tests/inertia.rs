@@ -2,14 +2,14 @@
 
 use crate::support::received_cookie;
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::{IntoResponse, ResponseExt};
+use laravel::http::{IntoResponse, Request, ResponseExt};
 use laravel::inertia::{self, HttpResponse, Inertia, Props, Response, ValidationErrors, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, Request};
 
 struct HandleInertiaRequests;
 
@@ -86,15 +86,15 @@ fn app() -> Application {
                 });
                 route.post("/helpers/flash", || async {
                     inertia::flash("toast", "Saved with a helper!")?;
-                    Ok::<_, laravel::Error>(laravel::Redirect::back())
+                    Ok::<_, laravel::Error>(laravel::http::Redirect::back())
                 });
                 route.post("/helpers/flash/unserializable", || async {
                     let positions = std::collections::HashMap::from([((1, 2), "a")]);
                     inertia::flash("positions", positions)?;
-                    Ok::<_, laravel::Error>(laravel::Redirect::back())
+                    Ok::<_, laravel::Error>(laravel::http::Redirect::back())
                 });
                 route.post("/profile", || async {
-                    laravel::Redirect::to("/status").with("status", "Profile saved!")
+                    laravel::http::Redirect::to("/status").with("status", "Profile saved!")
                 });
                 route.get("/status", |inertia: Inertia, request: Request| async move {
                     let status = request.session()?.get::<String>("status");
@@ -295,8 +295,6 @@ async fn charge() -> laravel::Result<&'static str> {
     })?
 }
 
-/// Renders a declined card as JSON where it's expected, and as an Inertia
-/// page otherwise.
 fn billing_app() -> Application {
     app_with(|routing| {
         routing.web(|route: &mut Router| {
@@ -419,7 +417,6 @@ async fn inertia_pages_keep_response_cookies_when_the_placeholder_is_finished() 
     }));
 }
 
-/// Shares asynchronously, fails on some paths, and shares a session value both eagerly and lazily.
 struct FallibleSharing;
 
 impl inertia::Middleware for FallibleSharing {

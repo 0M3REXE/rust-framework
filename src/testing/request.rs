@@ -1,5 +1,6 @@
 use std::future::{Future, IntoFuture};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::panic::Location;
 use std::pin::Pin;
 use std::sync::atomic::AtomicBool;
 
@@ -21,11 +22,18 @@ use crate::http::client::attachment::Source;
 use crate::session::{RecordSession, SavedSession, SessionSeed};
 use crate::view::RenderedView;
 
-/// The `Host` a browser would send for a request to the URI. A URL keeps its
-/// own host, and a path gets the application's host.
-fn host(uri: &str, app_url: &str) -> HeaderValue {
-    let absolute = uri.parse::<http::Uri>().ok().filter(|uri| uri.scheme().is_some());
-    let host = match absolute.as_ref().and_then(http::Uri::authority) {
+#[track_caller]
+fn parse_uri(uri: &str) -> http::Uri {
+    let parsed = match uri.parse::<http::Uri>() {
+        Ok(parsed) if parsed.scheme().is_some() || uri.starts_with('/') => Ok(parsed),
+        _ => format!("/{uri}").parse::<http::Uri>(),
+    };
+
+    parsed.unwrap_or_else(|error| panic!("The test request URI `{uri}` is invalid: {error}"))
+}
+
+fn host(uri: &http::Uri, app_url: &str) -> HeaderValue {
+    let host = match uri.authority() {
         Some(authority) => authority.as_str(),
         None => app_url
             .split_once("://")
@@ -45,32 +53,30 @@ fn host(uri: &str, app_url: &str) -> HeaderValue {
 pub struct TestRequest {
     application: Application,
     method: Method,
-    uri: String,
+    uri: http::Uri,
     headers: HeaderMap,
-    /// The cookies to send, by name.
     cookies: Vec<RequestCookie>,
     body: Bytes,
-    /// Files to upload, by the field they're sent under.
     attachments: Vec<(String, Attachment)>,
-    /// Values the request's session starts with.
     session: Option<Map<String, Value>>,
-    /// The address the request comes from.
     ip: IpAddr,
     follow_redirects: bool,
+    location: &'static Location<'static>,
 }
 
 impl TestRequest {
-    /// A request from `127.0.0.1` to the application, from one of its own pages.
+    #[track_caller]
     pub(super) fn new(application: Application, method: Method, uri: &str) -> Self {
+        let uri = parse_uri(uri);
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, host(uri, &application.config().app.url));
+        headers.insert(header::HOST, host(&uri, &application.config().app.url));
         // Simulate a browser on the application's own pages for forgery protection...
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
 
         Self {
             application,
             method,
-            uri: uri.to_owned(),
+            uri,
             headers,
             cookies: Vec::new(),
             body: Bytes::new(),
@@ -78,6 +84,7 @@ impl TestRequest {
             session: None,
             ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
             follow_redirects: false,
+            location: Location::caller(),
         }
     }
 
@@ -126,7 +133,7 @@ impl TestRequest {
 
     /// Send the cookies a previous response set, as a browser would receive
     /// them. The request doesn't send cookies the response removed, such as with
-    /// [`Response::without_cookie`](crate::Response::without_cookie). After
+    /// [`Response::without_cookie`](crate::http::Response::without_cookie). After
     /// [`follow_redirects`](Self::follow_redirects), the request sends the
     /// cookies that every response along the redirects set, and later responses
     /// win. A [`cookie`](Self::cookie) of the same name takes precedence.
@@ -144,7 +151,6 @@ impl TestRequest {
         self
     }
 
-    /// Keep a cookie a response set, as the browser received it.
     fn receive_cookie(&mut self, response: &TestResponse, cookie: &cookie::Cookie<'_>) {
         if response.removes(cookie) {
             self.cookies.retain(|existing| existing.name != cookie.name());
@@ -184,6 +190,27 @@ impl TestRequest {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-www-form-urlencoded"),
         );
+        self
+    }
+
+    /// Send a body exactly as given, such as a webhook's payload or input that
+    /// isn't valid JSON. Set its `content-type` with [`header`](Self::header).
+    /// If you call more than one of `body`, [`json`](Self::json), and
+    /// [`form`](Self::form), the last call sets the body. Files can't be
+    /// [attached](Self::attach) to a raw body.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.post("/webhooks/stripe")
+    ///     .header("content-type", "application/json")
+    ///     .body(r#"{"type": "invoice.paid"}"#)
+    ///     .await
+    ///     .assert_ok();
+    /// # }
+    /// ```
+    pub fn body(mut self, content: impl Into<Bytes>) -> Self {
+        self.body = content.into();
         self
     }
 
@@ -235,7 +262,7 @@ impl TestRequest {
     /// Upload a file, as a form with a file input named `name` does. The
     /// request is sent as `multipart/form-data`, along with any
     /// [`form`](TestRequest::form) fields. It can't have a [`json`](TestRequest::json)
-    /// body. Unless the [`Attachment`] sets a content type, the request guesses it
+    /// or raw [`body`](TestRequest::body). Unless the [`Attachment`] sets a content type, the request guesses it
     /// from the file name, as browsers do. A relative path resolves against the
     /// application's base path.
     ///
@@ -289,7 +316,6 @@ impl TestRequest {
         self
     }
 
-    /// The body as a multipart form, with the form's fields and the files.
     async fn multipart(&mut self) {
         const BOUNDARY: &str = "laravel-omega-test-boundary";
 
@@ -302,7 +328,8 @@ impl TestRequest {
         } else {
             assert!(
                 self.body.is_empty(),
-                "Files can't be attached to a JSON body: give the other fields to `form` instead"
+                "Files can't be attached to a JSON or raw body: give the other fields to `form` instead\n\nat {}",
+                self.location
             );
             Vec::new()
         };
@@ -322,7 +349,11 @@ impl TestRequest {
                     let path = self.application.config().app.base_path.join(path);
                     match tokio::fs::read(&path).await {
                         Ok(contents) => Bytes::from(contents),
-                        Err(error) => panic!("The attachment `{}` can't be read: {error}", path.display()),
+                        Err(error) => panic!(
+                            "The attachment `{}` can't be read: {error}\n\nat {}",
+                            path.display(),
+                            self.location
+                        ),
                     }
                 }
             };
@@ -352,13 +383,13 @@ impl TestRequest {
     ///
     /// # Panics
     ///
-    /// Panics when the URI is invalid, the application fails to boot, an
+    /// Panics when the application fails to boot, an
     /// [attached](Self::attach) file can't be read or goes with a
-    /// [`json`](Self::json) body, or [`follow_redirects`](Self::follow_redirects)
+    /// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
     /// follows more than ten redirects.
     pub async fn send(mut self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
-            panic!("The application failed to boot: {error}");
+            panic!("The application failed to boot: {error}\n\nat {}", self.location);
         }
 
         if !self.attachments.is_empty() {
@@ -372,8 +403,9 @@ impl TestRequest {
             redirects += 1;
             if redirects > MAX_REDIRECTS {
                 panic!(
-                    "Followed {MAX_REDIRECTS} redirects without arriving at a page, which is likely a redirect loop.\n\n{}",
-                    response.summary()
+                    "Followed {MAX_REDIRECTS} redirects without arriving at a page, which is likely a redirect loop.\n\n{}\n\nat {}",
+                    response.summary(),
+                    self.location
                 );
             }
 
@@ -391,7 +423,6 @@ impl TestRequest {
         response
     }
 
-    /// Send the request as it stands, once.
     async fn dispatch(&mut self) -> TestResponse {
         let mut headers = self.headers.clone();
         if !self.cookies.is_empty() {
@@ -405,7 +436,7 @@ impl TestRequest {
             .method(self.method.clone())
             .uri(self.url(&headers))
             .body(Body::from(self.body.clone()))
-            .expect("a valid request URI");
+            .expect("the request URI was parsed when the request was made");
         *request.headers_mut() = headers;
         let path = request
             .uri()
@@ -455,33 +486,28 @@ impl TestRequest {
             failed_body,
             asserted_failed_body: AtomicBool::new(false),
             earlier_cookies: Vec::new(),
+            requested_at: self.location,
             application: self.application.clone(),
         }
     }
 
-    /// The URL the request goes to. A path uses the request's `Host` and the
-    /// scheme of the application's URL. A full URL stays as given.
-    fn url(&self, headers: &HeaderMap) -> String {
+    fn url(&self, headers: &HeaderMap) -> http::Uri {
         let app_url = Url::parse(&self.application.config().app.url)
             .ok()
             .filter(|url| matches!(url.scheme(), "http" | "https"));
         let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
 
         match (app_url, host) {
-            (Some(app_url), Some(host)) if self.uri.starts_with('/') => {
-                let url = format!("{}://{host}{}", app_url.scheme(), self.uri);
+            (Some(app_url), Some(host)) if self.uri.scheme().is_none() => {
                 // A `Host` that can't form a URL leaves the path for the application to reject...
-                if url.parse::<http::Uri>().is_ok() {
-                    url
-                } else {
-                    self.uri.clone()
-                }
+                format!("{}://{host}{}", app_url.scheme(), self.uri)
+                    .parse()
+                    .unwrap_or_else(|_| self.uri.clone())
             }
             _ => self.uri.clone(),
         }
     }
 
-    /// The `Cookie` header, combining the request's own header, if any, with its cookies.
     fn cookie_header(&self) -> HeaderValue {
         let own = self.headers.get(header::COOKIE).and_then(|value| value.to_str().ok());
         let cookies = self.cookies.iter().map(|cookie| {
@@ -494,7 +520,6 @@ impl TestRequest {
         HeaderValue::try_from(header.join("; ")).expect("encoded cookies are a valid header")
     }
 
-    /// The cookies the test gave as plain text, for `EncryptCookies` to pass on as they are.
     fn plaintext_cookies(&self) -> PlaintextCookies {
         PlaintextCookies(
             self.cookies
@@ -505,8 +530,6 @@ impl TestRequest {
         )
     }
 
-    /// Make this the request a browser sends next, when the response
-    /// redirects within the application.
     fn follow(&mut self, response: &TestResponse) -> bool {
         let status = response.status.as_u16();
         let Some(location) = response
@@ -531,7 +554,9 @@ impl TestRequest {
             self.headers.remove(header::CONTENT_LENGTH);
         }
         // The whole URL, so the next request keeps its scheme, as signed URLs and `url::to` need...
-        self.uri = location[..::url::Position::AfterQuery].to_owned();
+        self.uri = location[..::url::Position::AfterQuery]
+            .parse()
+            .expect("a redirect within the application is a valid URI");
         for cookie in response.set_cookies() {
             self.receive_cookie(response, &cookie);
         }
@@ -540,7 +565,6 @@ impl TestRequest {
     }
 }
 
-/// The body as the client receives it, with the error if it failed part way.
 async fn read_body(mut body: Body) -> (Bytes, Option<String>) {
     let mut bytes = Vec::new();
     let failed = loop {
@@ -558,16 +582,13 @@ async fn read_body(mut body: Body) -> (Bytes, Option<String>) {
     (bytes.into(), failed)
 }
 
-/// A cookie a test request sends.
 #[derive(Debug)]
 struct RequestCookie {
     name: String,
     value: String,
-    /// Whether the test gave the value as plain text, rather than taking it from a response.
     plaintext: bool,
 }
 
-/// How many redirects [`TestRequest::follow_redirects`] follows.
 const MAX_REDIRECTS: usize = 10;
 
 impl IntoFuture for TestRequest {

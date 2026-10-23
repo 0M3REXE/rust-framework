@@ -46,8 +46,8 @@ impl Store {
 
         Ok(Self {
             connection: match &config.connection {
-                Some(name) => database.named(name)?,
-                None => database.connection()?,
+                Some(name) => database.connection(name)?,
+                None => database.default_connection()?,
             },
             table: config.table.clone(),
             jobs_table: config.jobs_table.clone(),

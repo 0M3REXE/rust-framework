@@ -240,7 +240,7 @@ mod database {
             })
             .create();
         app.scope(async {
-            let connection = db::connection()?;
+            let connection = db::default_connection()?;
             connection.query(create_table(connection.driver())).statement().await
         })
         .await
@@ -264,7 +264,7 @@ mod database {
     async fn available_at(app: &Application) -> Vec<i64> {
         let rows: Vec<Row> = app
             .scope(async {
-                db::connection()?
+                db::default_connection()?
                     .query("SELECT available_at FROM jobs ORDER BY id")
                     .select_as()
                     .await
@@ -385,7 +385,7 @@ mod database {
 
         app.scope(async {
             Reindex::new(2, "committed").dispatch().await?;
-            let rolled_back = db::connection()?
+            let rolled_back = db::default_connection()?
                 .transaction(async |_| {
                     Reindex::new(2, "rolled back").dispatch().await?;
                     Err::<(), _>(laravel::Error::msg(500, "rolled back"))

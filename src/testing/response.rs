@@ -1,4 +1,5 @@
 use std::fmt::{self, Write};
+use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -18,7 +19,6 @@ use crate::routing::{HandlerId, RouteHandler};
 use crate::url::RouteParams;
 use crate::view::RenderedView;
 
-/// How much of the body a failed assertion shows, in bytes.
 const SUMMARY_LENGTH: usize = 2000;
 
 /// The application's response to a [`TestRequest`](super::TestRequest), with assertions that
@@ -26,27 +26,19 @@ const SUMMARY_LENGTH: usize = 2000;
 #[derive(Debug)]
 pub struct TestResponse {
     pub(super) application: Application,
-    /// The scheme and host the application saw for the request, behind any
-    /// trusted proxies. A redirect's path resolves against this root.
     pub(super) root: String,
-    /// The request's path and query, which a redirect's relative path resolves against.
     pub(super) path: String,
     pub(super) status: StatusCode,
     pub(super) headers: HeaderMap,
-    /// The body, or the part the application sent before the body failed.
     pub(super) body: Bytes,
-    /// Why the body failed part way, if it did.
     pub(super) failed_body: Option<String>,
     pub(super) asserted_failed_body: AtomicBool,
     pub(super) handled: Option<Handled>,
-    /// The errors reported with `laravel::report`, or by a failing stream.
     pub(super) reports: Vec<Arc<Error>>,
     pub(super) view: Option<RenderedView>,
-    /// The session, as the request saved it.
     pub(super) session: Option<Map<String, Value>>,
-    /// The cookies that earlier responses set, when the request reached this
-    /// response by following redirects.
     pub(super) earlier_cookies: Vec<cookie::Cookie<'static>>,
+    pub(super) requested_at: &'static Location<'static>,
 }
 
 impl TestResponse {
@@ -100,13 +92,10 @@ impl TestResponse {
             .filter_map(crate::cookie::parse_set_cookie)
     }
 
-    /// The cookies the responses up to this one set, in order. The list starts
-    /// with cookies from followed redirects and ends with this response's own.
     pub(super) fn cookies_on_the_way(&self) -> impl Iterator<Item = cookie::Cookie<'static>> {
         self.earlier_cookies.iter().cloned().chain(self.set_cookies())
     }
 
-    /// Whether a cookie the response sets removes that cookie from the browser, at the application's time.
     pub(super) fn removes(&self, cookie: &cookie::Cookie<'_>) -> bool {
         match cookie.max_age() {
             Some(age) => !age.is_positive(),
@@ -152,7 +141,7 @@ impl TestResponse {
     }
 
     /// Assert that the response removes a cookie, as
-    /// [`Response::without_cookie`](crate::Response::without_cookie) does.
+    /// [`Response::without_cookie`](crate::http::Response::without_cookie) does.
     ///
     /// # Panics
     ///
@@ -173,8 +162,6 @@ impl TestResponse {
         self
     }
 
-    /// A cookie's value as the application gave it. A value that doesn't
-    /// decrypt, such as one excluded from encryption, stays as sent.
     fn plaintext(&self, cookie: &cookie::Cookie<'_>) -> String {
         let decrypted = self.application.encrypter().ok().and_then(|encrypter| {
             let decrypted = encrypter.decrypt_string(cookie.value()).ok()?;
@@ -372,12 +359,10 @@ impl TestResponse {
         self.assert_redirect_to(&expected)
     }
 
-    /// The scheme and host of the request, as a URL.
     pub(super) fn root_url(&self) -> Option<Url> {
         Url::parse(&self.root).ok()
     }
 
-    /// Where the response redirects, as a browser follows it from the request's page.
     pub(super) fn location(&self) -> Option<Url> {
         let page = self.root_url()?.join(&self.path).ok()?;
 
@@ -560,17 +545,15 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_similar_json(&self, expected: impl Serialize) -> &Self {
-        let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
-
-        self.assert_json_matches(sorted(&expected), Match::Similar, "be, with lists in any order,")
+        self.assert_json_matches(expected, Match::Similar, "be, with lists in any order,")
     }
 
     #[track_caller]
     fn assert_json_matches(&self, expected: impl Serialize, matching: Match, wanted: &str) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
-        let actual = match matching {
-            Match::Similar => sorted(&self.json()),
-            Match::Contains | Match::Exact => self.json(),
+        let (actual, expected) = match matching {
+            Match::Similar => (sorted(&self.json()), sorted(&expected)),
+            Match::Contains | Match::Exact => (self.json(), expected),
         };
 
         if let Some(difference) = difference(&actual, &expected, "", matching) {
@@ -703,8 +686,9 @@ impl TestResponse {
         self
     }
 
-    /// Assert validation errors in JSON or the session. An empty list
-    /// asserts that at least one field failed. Names are literal dotted paths.
+    /// Assert validation errors in JSON or the session's `default` form.
+    /// An empty list asserts that at least one field failed. Names are literal
+    /// dotted paths.
     ///
     /// # Panics
     ///
@@ -784,24 +768,46 @@ impl TestResponse {
         self
     }
 
-    /// Assert the session contains errors for the given fields.
+    /// Assert the session contains errors for the given fields, for the
+    /// `default` form.
     ///
     /// # Panics
     ///
     /// Panics when there is no session or a checked field has no errors.
     #[track_caller]
     pub fn assert_session_has_errors(&self, fields: &[&str]) -> &Self {
+        self.assert_session_has_errors_in("default", fields)
+    }
+
+    /// Assert the session contains errors for the given fields, for the named
+    /// [form](crate::validation::InvalidInput::for_form).
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.post("/login").await.assert_session_has_errors_in("login", &["email"]);
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when there is no session or a checked field has no errors.
+    #[track_caller]
+    pub fn assert_session_has_errors_in(&self, form: &str, fields: &[&str]) -> &Self {
         self.expect_session();
-        let errors = self.session("errors").and_then(Value::as_object);
+        let errors = self
+            .session("errors")
+            .and_then(|forms| forms.get(form))
+            .and_then(Value::as_object);
         assert!(
             errors.is_some_and(|errors| !errors.is_empty()),
-            "expected session validation errors.\n\n{}",
+            "expected session validation errors for the `{form}` form.\n\n{}",
             self.summary()
         );
         for field in fields {
             assert!(
                 errors.is_some_and(|errors| errors.contains_key(*field)),
-                "expected session errors for `{field}`, but the errors are:\n{}\n\n{}",
+                "expected session errors for `{field}` for the `{form}` form, but the errors are:\n{}\n\n{}",
                 errors.map(pretty).unwrap_or_default(),
                 self.summary()
             );
@@ -812,6 +818,7 @@ impl TestResponse {
     fn validation_errors(&self) -> Map<String, Value> {
         let mut errors = self
             .session("errors")
+            .and_then(|forms| forms.get("default"))
             .and_then(Value::as_object)
             .cloned()
             .unwrap_or_default();
@@ -973,9 +980,6 @@ impl TestResponse {
         self
     }
 
-    /// Every error reported while responding. The list includes the error the
-    /// response was rendered for, if it was a failure, and the errors passed to
-    /// [`report`](crate::report).
     fn reported(&self) -> impl Iterator<Item = &Error> {
         let handled = self.handled.iter().filter(|handled| handled.reported);
         handled
@@ -1048,8 +1052,6 @@ impl TestResponse {
         self
     }
 
-    /// The response summary for a failed assertion. It shows the status, the
-    /// start of the body, and what went wrong while responding.
     pub(super) fn summary(&self) -> String {
         let mut summary = self.status_line();
 
@@ -1063,7 +1065,6 @@ impl TestResponse {
         summary
     }
 
-    /// The response's summary without its body, for an assertion that shows the body itself.
     fn outline(&self) -> String {
         let mut outline = self.status_line();
         self.diagnose(&mut outline);
@@ -1077,8 +1078,6 @@ impl TestResponse {
         }
     }
 
-    /// The start of the body. An HTML page starts from its `<body>`, past the
-    /// styles and scripts of its head.
     fn excerpt(&self) -> String {
         let body = String::from_utf8_lossy(&self.body);
         let is_html = self
@@ -1096,8 +1095,6 @@ impl TestResponse {
         format!("{}…", &body[..body.floor_char_boundary(SUMMARY_LENGTH)])
     }
 
-    /// Add what went wrong while responding, which explains a failure
-    /// better than the page rendered for it.
     fn diagnose(&self, summary: &mut String) {
         if let Some(error) = &self.failed_body {
             let _ = write!(summary, "\n\nThe body failed part way: {error}");
@@ -1123,14 +1120,14 @@ impl Drop for TestResponse {
             && !std::thread::panicking()
         {
             panic!(
-                "The response's body failed: {error}. Use `assert_body_failed()` to test a body that fails part way.\n\n{}",
-                self.summary()
+                "The response's body failed: {error}. Use `assert_body_failed()` to test a body that fails part way.\n\n{}\n\nat {}",
+                self.summary(),
+                self.requested_at
             );
         }
     }
 }
 
-/// Where text first appears in a body, escaped for HTML or as written, and the length of that match.
 fn find(body: &str, text: &str) -> Option<(usize, usize)> {
     let escaped = escape(text);
     let found = [
@@ -1161,6 +1158,7 @@ mod tests {
             view: None,
             session: None,
             earlier_cookies: Vec::new(),
+            requested_at: Location::caller(),
         }
     }
 

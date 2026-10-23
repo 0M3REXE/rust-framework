@@ -1,8 +1,6 @@
-//! The route table: validated at startup, compiled into an Axum router,
-//! and used for introspection and URL generation.
-
 use std::any::TypeId;
 use std::collections::HashMap;
+use std::fmt::Write;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -14,6 +12,7 @@ use axum::routing::{MethodFilter, MethodRouter};
 use http::{Method, StatusCode};
 use indexmap::IndexMap;
 use serde::Serialize;
+use tower::ServiceExt;
 use tower_http::services::ServeDir;
 
 use super::assets::{Assets, ServeAssets};
@@ -36,14 +35,13 @@ pub enum Group {
 }
 
 /// The route that matched the current request, available to middleware
-/// and handlers through [`Request::current_route`](crate::Request::current_route).
+/// and handlers through [`Request::current_route`](crate::http::Request::current_route).
 #[derive(Debug, Clone)]
 pub struct CurrentRoute {
     route: Arc<RouteIdentity>,
     params: Vec<(String, String)>,
 }
 
-/// What identifies a route, shared by every request it handles.
 #[derive(Debug)]
 struct RouteIdentity {
     handler_type: Option<TypeId>,
@@ -77,7 +75,7 @@ impl CurrentRoute {
     /// The domain pattern, if this route is restricted to a host.
     ///
     /// ```
-    /// use laravel::Request;
+    /// use laravel::http::Request;
     ///
     /// async fn show(request: Request) -> String {
     ///     request.current_route().and_then(|route| route.domain()).unwrap_or("any host").to_owned()
@@ -103,7 +101,6 @@ impl CurrentRoute {
         &self.params
     }
 
-    /// The middleware group of the route's file, if any.
     pub(crate) fn group(&self) -> Option<Group> {
         self.route.group
     }
@@ -128,7 +125,6 @@ pub struct RouteInfo {
 #[derive(Debug, Default)]
 pub struct RouteTable {
     routes: Vec<RouteInfo>,
-    /// The routes of each handler, by its type.
     handlers: HashMap<TypeId, Vec<usize>>,
 }
 
@@ -163,7 +159,6 @@ impl RouteTable {
         self.handlers.get(&handler).into_iter().flatten().copied()
     }
 
-    /// List a route, with the middleware it runs, outermost first.
     fn record(&mut self, group: Option<Group>, route: &Route, middleware: &MiddlewareConfig) {
         let group_middleware = middleware_for_group(middleware, group).without(&route.excluded);
         let info = RouteInfo {
@@ -184,14 +179,10 @@ impl RouteTable {
         self.routes.push(info);
     }
 
-    /// The destination of the route a handler handles, with its parameters filled in.
     pub(crate) fn destination(&self, handler: HandlerId, params: Params, root: &str) -> Result<Destination> {
         self.handler_destination(handler.type_id, handler.name, params, root)
     }
 
-    /// The destination of the route whose handler's path ends with `name`, such as
-    /// `posts::show` for `app::http::handlers::posts::show`. Templates can't
-    /// name a handler, so they link to its route this way.
     #[cfg(feature = "minijinja")]
     pub(crate) fn destination_named(&self, name: &str, params: Params, root: &str) -> Result<Destination> {
         let ends_with = |handler: &str, name: &str| {
@@ -306,8 +297,6 @@ pub struct Destination {
 }
 
 impl Destination {
-    /// The absolute URL, without the root path's slash: `http://localhost`, or
-    /// `http://localhost?page=2`.
     pub(crate) fn url(self) -> String {
         let path = self
             .path
@@ -331,7 +320,7 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
         let Segment { text, parameter } = Segment::parse(segment);
         let Some(parameter) = parameter else {
             path.push('/');
-            path.push_str(&text);
+            path.push_str(&encode_text(&text));
             continue;
         };
         let (parameter, optional) = parameter
@@ -352,7 +341,7 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
         }
         let value = value.ok_or(name)?;
         path.push('/');
-        path.push_str(&text);
+        path.push_str(&encode_text(&text));
         if wildcard {
             path.push_str(&value.split('/').map(encode_segment).collect::<Vec<_>>().join("/"));
         } else {
@@ -373,9 +362,6 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
     Ok(path)
 }
 
-/// A segment of a route's URI, in the router's syntax. It's static text, with
-/// `{{` and `}}` for braces, then perhaps a parameter, which runs to the
-/// segment's end, such as `{user}`, `user-{id}`, or the wildcard `{*path}`.
 pub(super) struct Segment<'a> {
     text: String,
     pub(super) parameter: Option<&'a str>,
@@ -400,22 +386,43 @@ impl<'a> Segment<'a> {
         Self { text, parameter: None }
     }
 
-    /// The parameter's name, without a wildcard's `*` or an optional `?`.
     pub(super) fn name(&self) -> Option<&'a str> {
         self.parameter
             .map(|parameter| parameter.trim_start_matches('*').trim_end_matches('?'))
     }
+
+    pub(super) fn encoded(&self) -> String {
+        let mut encoded = encode_text(&self.text);
+        if let Some(parameter) = self.parameter {
+            let _ = write!(encoded, "{{{parameter}}}");
+        }
+        encoded
+    }
 }
 
-/// The routes of the application's route files.
+/// Percent-encode a route's static text as browsers do in a path, with
+/// uppercase hex. Other characters, including `%`, stay as written.
+fn encode_text(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+
+    for byte in text.bytes() {
+        if byte <= b' ' || byte >= 0x7F || matches!(byte, b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}')
+        {
+            let _ = write!(encoded, "%{byte:02X}");
+        } else {
+            encoded.push(byte as char);
+        }
+    }
+
+    encoded
+}
+
 #[derive(Default)]
 pub struct RouteFiles {
     pub(crate) routes: Vec<(Option<Group>, Route)>,
-    /// Fallback routes, at `{prefix}/{fallback}`, in the order they were added.
     pub(crate) fallbacks: Vec<(Option<Group>, Route)>,
 }
 
-/// One host's routes, with each route's place in registration order.
 #[derive(Default)]
 struct DomainRoutes {
     files: RouteFiles,
@@ -455,8 +462,6 @@ pub fn compile(
     Ok((super::dispatch::router(hosts), table))
 }
 
-/// List every route in the table, and group them by domain. A later
-/// fallback for the same domain and prefix replaces an earlier one.
 fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, IndexMap<Option<String>, DomainRoutes>) {
     let mut table = RouteTable::default();
     let mut domains: IndexMap<Option<String>, DomainRoutes> = IndexMap::new();
@@ -482,8 +487,6 @@ fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, I
     (table, domains)
 }
 
-/// Validate a host's routes, then compile its router, along with the
-/// paths and fallbacks that dispatch selects it by.
 fn compile_host(
     pattern: Option<&str>,
     routes: DomainRoutes,
@@ -604,12 +607,24 @@ fn compile_paths(
     let fallback =
         fallback.fallback_service(root_fallback.unwrap_or_else(|| axum::routing::get(not_found).fallback(not_found)));
 
+    let static_files = ServeDir::new(public_path)
+        .call_fallback_on_method_not_allowed(true)
+        .fallback(ServeAssets { assets, fallback });
+
     router
-        .fallback_service(
-            ServeDir::new(public_path)
-                .call_fallback_on_method_not_allowed(true)
-                .fallback(ServeAssets { assets, fallback }),
-        )
+        .fallback_service(axum::routing::any(move |request: axum::extract::Request| {
+            let static_files = static_files.clone();
+            async move {
+                match crate::storage::web::serve(request).await {
+                    Ok(response) => response,
+                    Err(request) => static_files
+                        .oneshot(request)
+                        .await
+                        .expect("file serving is infallible")
+                        .into_response(),
+                }
+            }
+        }))
         // Axum adds Allow, and OPTIONS returns it with a successful response instead of a 405...
         .method_not_allowed_fallback(|method: Method| async move {
             if method == Method::OPTIONS {
@@ -624,9 +639,6 @@ async fn not_found() -> Error {
     abort(404)
 }
 
-/// Wrap a route's handler, from the inside out, in an error boundary, the
-/// route's middleware, another error boundary, its group's middleware, and
-/// the route context.
 fn compile_route(
     route: Route,
     group: Option<Group>,
@@ -662,8 +674,6 @@ fn compile_route(
         ))
 }
 
-/// Give a request the route it matched, with its domain parameters before
-/// its path parameters, and the route's body limits.
 async fn with_current_route(
     request: axum::extract::Request,
     next: Next,
@@ -698,8 +708,6 @@ async fn with_current_route(
     next.run(axum::extract::Request::from_parts(parts, body)).await
 }
 
-/// Check every route up front, collecting all problems with clear messages,
-/// instead of failing on the first one deep inside the router.
 fn validate(routes: &[(Option<Group>, Route)], domain: Option<&Domain>, problems: &mut Vec<String>) {
     let mut matcher = matchit::Router::new();
     let mut methods_by_uri: IndexMap<String, Vec<(&Method, &str)>> = IndexMap::new();
@@ -772,7 +780,6 @@ fn validate(routes: &[(Option<Group>, Route)], domain: Option<&Domain>, problems
     }
 }
 
-/// Why a route's methods can't be routed.
 fn unroutable_methods(route: &Route) -> String {
     let unsupported: Vec<String> = route
         .methods
@@ -835,8 +842,10 @@ mod tests {
     #[case::wildcard_keeps_slashes("/files/{*path}", params(&["docs/a b.pdf"], &[]), "/files/docs/a%20b.pdf")]
     #[case::after_static_text("/user-{id}", params(&["42"], &[]), "/user-42")]
     #[case::named_after_static_text("/user-{id}", params(&[], &[("id", "42")]), "/user-42")]
-    #[case::escaped_braces("/{{hello}}/{id}", params(&["1"], &[]), "/{hello}/1")]
-    #[case::escaped_braces_before_a_parameter("/{{x}}-{id}", params(&["1"], &[]), "/{x}-1")]
+    #[case::escaped_braces("/{{hello}}/{id}", params(&["1"], &[]), "/%7Bhello%7D/1")]
+    #[case::escaped_braces_before_a_parameter("/{{x}}-{id}", params(&["1"], &[]), "/%7Bx%7D-1")]
+    #[case::non_ascii_text("/café/{id}", params(&["1"], &[]), "/caf%C3%A9/1")]
+    #[case::sub_delimiters_and_percent_escapes("/@a:b+c/caf%C3%A9", params(&[], &[]), "/@a:b+c/caf%C3%A9")]
     fn fills_route_parameters(#[case] uri: &str, #[case] mut params: Params, #[case] expected: &str) {
         assert_eq!(fill(uri, &mut params).unwrap(), expected);
     }

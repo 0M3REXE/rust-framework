@@ -1,5 +1,3 @@
-//! Config sections derived with `#[derive(Section)]`, and their discovery.
-
 use std::time::Duration;
 
 use laravel::Application;
@@ -30,7 +28,6 @@ pub struct Services {
     pub retries: u8,
 }
 
-/// `SERVICES_REGION`, lowercased.
 fn region_from_env(env: &Env) -> Option<String> {
     env.get::<String>("SERVICES_REGION").map(|region| region.to_lowercase())
 }
@@ -102,7 +99,6 @@ fn configure(env: Env) -> ApplicationBuilder {
     })
 }
 
-/// Discovers this crate's sections, as a package's provider would.
 struct DiscoveringProvider;
 
 impl ServiceProvider for DiscoveringProvider {
@@ -131,6 +127,39 @@ fn invalid_and_missing_required_values_stop_the_application_listing_every_one() 
     ] {
         assert!(message.contains(problem), "{problem}\n{message}");
     }
+}
+
+#[test]
+fn replacing_a_section_drops_the_variables_it_required() {
+    let app = configure(Env::default())
+        .with_config(|config, _| {
+            config.set(Services {
+                stripe_key: "sk_config_file".to_owned(),
+                ..Services::default()
+            });
+        })
+        .try_create()
+        .unwrap();
+
+    assert_eq!(app.config().section::<Services>().stripe_key, "sk_config_file");
+}
+
+#[test]
+fn changing_one_setting_keeps_the_section_s_missing_variables() {
+    let error = configure(Env::default())
+        .with_config(|config, _| {
+            config.section_mut::<Services>().retries = 5;
+        })
+        .try_create()
+        .unwrap_err();
+
+    let StartupError::Env(error) = error else {
+        panic!("expected invalid environment variables, got {error:?}");
+    };
+    assert!(
+        error.to_string().contains("`STRIPE_KEY` is required, but isn't set"),
+        "{error}"
+    );
 }
 
 pub struct Stripe {

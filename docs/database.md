@@ -278,7 +278,7 @@ The macro accepts only plain variables and field paths. Method calls, indexing, 
 
 - Place captures outside SQL quotes and comments, and escape literal braces as `{{` and `}}`.
 - Don't mix captures with manual `?` or `$1` parameters.
-- For dialect-specific syntax the macro can't safely scan, such as PostgreSQL's `?` and `#` operators, use [explicit bindings](#explicit-bindings) instead.
+- The macro reads `#` as the start of a comment, except in PostgreSQL's `#>`, `#>>`, and `#-` JSON operators. For dialect-specific syntax the macro can't safely scan, such as PostgreSQL's `?` operators and its `#` XOR operator, use [explicit bindings](#explicit-bindings) instead.
 
 <a name="bulk-row-expansion"></a>
 #### Bulk row expansion
@@ -305,24 +305,24 @@ The macro doesn't chunk anything for you, so split large collections yourself to
 <a name="driver-neutral-connections"></a>
 ### Choosing a connection
 
-Without a connection, `db::query!` runs on your default connection. To use another, pass it first. `db::connection()` returns the default connection, and `db::named` returns one by name. A transaction works here too:
+Without a connection, `db::query!` runs on your default connection. To use another, pass it first. `db::default_connection()` returns the default connection, and `db::connection` returns one by name. A transaction works here too:
 
 ```rust
 use laravel::db;
 
-let reporting = db::named("reporting")?;
+let reporting = db::connection("reporting")?;
 let email = "taylor@example.com";
 
 let user = db::query!(reporting, "SELECT id, email FROM users WHERE email = {email}")
     .select_one()
     .await?;
 
-let mut transaction = db::connection()?.begin().await?;
+let mut transaction = db::default_connection()?.begin().await?;
 db::query!(transaction, "UPDATE users SET active = true WHERE email = {email}").update().await?;
 transaction.commit().await?;
 ```
 
-Looking up a connection never opens one. Resolve connections when you run a query rather than at startup, so that [scoped defaults](#scoped-default-connections) apply. The connection-free form uses `?` on lookup errors, so it needs a function that returns a `Result`. Handlers and services can also inject `Inject<laravel::db::DatabaseManager>` and call `database.connection()`, `database.named("reporting")`, or `database.connect(config)`. Code that holds the application, such as a `booted` hook, uses `app.resolve::<DatabaseManager>().await`.
+Looking up a connection never opens one. Resolve connections when you run a query rather than at startup, so that [scoped defaults](#scoped-default-connections) apply. The connection-free form uses `?` on lookup errors, so it needs a function that returns a `Result`. Handlers and services can also inject `Inject<laravel::db::DatabaseManager>` and call `database.default_connection()`, `database.connection("reporting")`, or `database.connect(config)`. Code that holds the application, such as a `booted` hook, uses `app.resolve::<DatabaseManager>().await`.
 
 Connections are driver-neutral. They return Laravel Omega's `AnyConnection`, `AnyQuery`, `AnyRow`, and `AnyQueryResult` types, which dispatch to the concrete driver. Laravel Omega doesn't translate SQL between databases, so use `connection.driver()` when you need dialect-specific SQL.
 
@@ -571,10 +571,10 @@ struct NewPayment {
 <a name="typed-access"></a>
 ### Typed access
 
-When you need SQLx's native types, ask for a typed connection with `db::connection_for::<Postgres>()` or `db::named_for::<Postgres>("reporting")`. The manager has matching `connection_for`, `named_for`, and `connect_for` methods. You can also convert a neutral handle without creating new pools:
+When you need SQLx's native types, ask for a typed connection with `db::default_connection_for::<Postgres>()` or `db::connection_for::<Postgres>("reporting")`. The manager has matching `default_connection_for`, `connection_for`, and `connect_for` methods. You can also convert a neutral handle without creating new pools:
 
 ```rust
-let connection = db::connection()?;
+let connection = db::default_connection()?;
 let postgres = connection.typed::<Postgres>()?; // Errors on a driver mismatch.
 let pool = postgres.pool().await?; // Native SQLx escape hatch.
 ```
@@ -590,7 +590,7 @@ Typed connections bind values with `bind`, keeping SQLx's native value and row t
 use laravel::db::{self, sqlx::{Row, Sqlite}};
 
 async fn active_users() -> laravel::Result<Vec<String>> {
-    let connection = db::connection_for::<Sqlite>()?;
+    let connection = db::default_connection_for::<Sqlite>()?;
     let rows = connection.query("SELECT name FROM users WHERE active = ?")
         .bind(true)
         .select()
@@ -634,7 +634,7 @@ connection.query("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
 let count = connection.query("SELECT COUNT(*) FROM users").scalar::<i64>().await?;
 let nullable = connection.query("SELECT NULL").scalar::<Option<String>>().await?;
 
-use futures_util::TryStreamExt;
+use laravel::stream::TryStreamExt;
 let mut cursor = connection.query("SELECT * FROM users ORDER BY id").cursor();
 while let Some(row) = cursor.try_next().await? {
     // Process a native row without collecting the complete result.
@@ -664,7 +664,7 @@ A cursor streams rows without collecting them and holds its connection until it 
 <a name="metadata-errors-and-escaping"></a>
 ### Metadata, errors, and escaping
 
-`connection.driver_name()` and `configuration()` inspect a handle without connecting, while `server_version().await` asks the writer. Query errors carry the connection name, SQL, and binding metadata, and you can still match them with `error.is::<sqlx::Error>()`. `db::is_unique_violation(&error)` and `db::is_lost_connection(&error)` check native error codes.
+`connection.driver_name()` and `configuration()` inspect a handle without connecting, while `server_version().await` asks the writer. Query errors carry the connection name, SQL, and binding metadata. Errors from acquiring a connection carry the connection name too. You can still match both with `error.is::<sqlx::Error>()`. `db::is_unique_violation(&error)` and `db::is_lost_connection(&error)` check native error codes.
 
 Always prefer bindings. When SQL can't accept a parameter, `connection.escape(value)` returns a driver-specific quoted literal for nulls, booleans, numbers, text, and bytes.
 
@@ -674,10 +674,10 @@ Always prefer bindings. When SQL can't accept a parameter, `connection.escape(va
 <a name="query-diagnostics"></a>
 ## Query diagnostics
 
-You can listen for executed queries, or inspect them before they run, on the manager or on a single connection:
+`db::listen` observes executed queries on every connection. Register listeners in a `booted` hook or a service provider. To inspect queries before they run, call `before_executing` on the manager or on a single connection:
 
 ```rust
-manager.listen(|query| {
+db::listen(|query| {
     tracing::debug!(connection = %query.connection, sql = %query.sql, elapsed = ?query.elapsed);
 });
 manager.before_executing(|query| {
@@ -705,27 +705,28 @@ This replays the query once after reconnecting. Use it only for idempotent queri
 <a name="transactions"></a>
 ## Transactions
 
-A transaction pins one writer connection. The `transaction` method commits when your closure succeeds and rolls back when it returns an error:
+A transaction pins one writer connection. `db::transaction` runs your closure in a transaction on the default connection. It commits when the closure succeeds and rolls back when the closure returns an error:
 
 ```rust
-connection.transaction(async |tx| {
-    tx.query("UPDATE accounts SET balance = balance - ? WHERE id = ?")
-        .bind(25_i64).bind(1_i64).update().await?;
-    tx.query("UPDATE accounts SET balance = balance + ? WHERE id = ?")
-        .bind(25_i64).bind(2_i64).update().await?;
+use laravel::db;
+
+let amount = 25_i64;
+db::transaction(async |tx| {
+    db::query!(tx, "UPDATE accounts SET balance = balance - {amount} WHERE id = 1").update().await?;
+    db::query!(tx, "UPDATE accounts SET balance = balance + {amount} WHERE id = 2").update().await?;
     Ok(())
 }).await?;
 ```
 
-The closure is an async closure, so it can borrow the transaction and your local variables across awaits. It can also return a value.
+The closure is an async closure, so it can borrow the transaction and your local variables across awaits. It can also return a value. To run a transaction on another connection, call `transaction` on that connection, such as `db::connection("reporting")?.transaction(..)`.
 
 > [!WARNING]
 > Queries join the transaction only when they run through it, using `tx.query(...)` or `db::query!(tx, ...)`. A query through the connection, or a connection-free `db::query!`, runs on a separate pooled connection. With a pool size of one, that query waits for the transaction's connection and may time out. Likewise, calling `transaction` or `begin` on another connection inside the closure starts a separate transaction. On the same connection it returns an error straight away, because a second writer would wait for the transaction around it. Use `tx.begin()` to nest.
 
-You can also manage transactions yourself. Calling `begin` on a transaction creates a savepoint:
+To manage a transaction yourself, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
 ```rust
-let mut transaction = connection.begin().await?;
+let mut transaction = db::begin().await?;
 transaction.query("INSERT INTO notes (body) VALUES (?)")
     .bind("Keep this note").insert().await?;
 
@@ -747,9 +748,8 @@ Once a transaction fails in a way that leaves its state uncertain, such as a tim
 `transaction_with_attempts` retries the closure when the database reports a deadlock or similar conflict:
 
 ```rust
-connection.transaction_with_attempts(3, async |tx| {
-    tx.query("UPDATE accounts SET balance = balance + 1 WHERE id = ?")
-        .bind(42_i64).update().await?;
+db::transaction_with_attempts(3, async |tx| {
+    db::query!(tx, "UPDATE accounts SET balance = balance + 1 WHERE id = 42").update().await?;
     Ok(())
 }).await?;
 ```
@@ -779,8 +779,8 @@ async fn announce_order(order_id: i64) -> laravel::Result<()> {
     }).await
 }
 
-connection.transaction(async |tx| {
-    tx.query("INSERT INTO orders (id) VALUES (?)").bind(42_i64).insert().await?;
+db::transaction(async |tx| {
+    db::query!(tx, "INSERT INTO orders (id) VALUES (42)").insert().await?;
     announce_order(42).await?;
     Ok(())
 }).await?;
@@ -806,7 +806,7 @@ Savepoints work the same way. Work registered in a savepoint waits for the outer
 ```rust
 connection.transaction(async |tx| {
     tx.query("INSERT INTO orders (id) VALUES (?)").bind(44_i64).insert().await?;
-    db::named("audit")?.transaction(async |audit| {
+    db::connection("audit")?.transaction(async |audit| {
         audit.query("INSERT INTO entries (order_id) VALUES (?)").bind(44_i64).insert().await?;
         // Runs when the audit transaction commits.
         announce_order(44).await
@@ -893,7 +893,7 @@ The server closes database pools during [graceful shutdown](console.md#stopping-
 
 ```rust
 db::using_connection("tenant_42", async {
-    let tenant = db::connection_for::<Sqlite>()?;
+    let tenant = db::default_connection_for::<Sqlite>()?;
     tenant.query("SELECT 1").select().await?;
     Ok::<_, laravel::Error>(())
 }).await?;

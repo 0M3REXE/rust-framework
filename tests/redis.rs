@@ -28,7 +28,6 @@ fn manager(connections: impl IntoIterator<Item = (&'static str, ConnectionConfig
     RedisManager::new(&config)
 }
 
-/// A key no other test or run uses...
 pub(crate) fn key(name: &str) -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let nanos = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
@@ -49,10 +48,10 @@ fn lookups_fail_for_undefined_and_invalid_connections_without_revealing_credenti
         ),
     ]);
 
-    let undefined = manager.named("missing").unwrap_err().to_string();
-    let invalid = manager.named("invalid").unwrap_err().to_string();
-    let sharded = manager.named("sharded").unwrap_err().to_string();
-    let default = manager.connection().unwrap_err().to_string();
+    let undefined = manager.connection("missing").unwrap_err().to_string();
+    let invalid = manager.connection("invalid").unwrap_err().to_string();
+    let sharded = manager.connection("sharded").unwrap_err().to_string();
+    let default = manager.default_connection().unwrap_err().to_string();
 
     assert_eq!(undefined, "Redis connection `missing` is not defined");
     assert!(
@@ -71,7 +70,7 @@ fn lookups_fail_for_undefined_and_invalid_connections_without_revealing_credenti
 async fn lookups_never_connect_and_the_first_command_reports_the_failure() {
     let manager = manager([("default", ConnectionConfig::new("redis://127.0.0.1:1"))]);
 
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let error = connection.get("name").await.unwrap_err();
 
     assert_eq!(connection.name(), "default");
@@ -89,13 +88,11 @@ async fn tls_connections_reach_the_handshake() {
     });
     let manager = manager([("default", ConnectionConfig::new(format!("rediss://127.0.0.1:{port}")))]);
 
-    let error = manager.connection().unwrap().ping().await.unwrap_err();
+    let error = manager.default_connection().unwrap().ping().await.unwrap_err();
 
     assert!(error.is_io_error(), "{error:?}");
 }
 
-/// A primary that a failover demoted: its first connection answers writes with `READONLY`, and later
-/// connections, to the new primary, accept them. Returns its URL and how many connections it accepted...
 async fn demoted_primary() -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("redis://{}", listener.local_addr().unwrap());
@@ -126,7 +123,6 @@ async fn answer(socket: tokio::net::TcpStream, replica: bool) {
     }
 }
 
-/// Read one command, an array of bulk strings, and return its name...
 async fn read_command(reader: &mut (impl AsyncBufRead + Unpin)) -> Option<String> {
     let mut line = String::new();
     reader.read_line(&mut line).await.ok().filter(|&read| read > 0)?;
@@ -148,14 +144,18 @@ async fn read_command(reader: &mut (impl AsyncBufRead + Unpin)) -> Option<String
 #[tokio::test]
 async fn a_demoted_primary_reconnects_and_repeats_safe_commands() {
     let (url, connections) = demoted_primary().await;
-    let mut connection = manager([("default", ConnectionConfig::new(url))]).connection().unwrap();
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
 
     connection.set("name", "Taylor").await.unwrap();
 
     assert_eq!(connections.load(Ordering::SeqCst), 2);
 
     let (url, connections) = demoted_primary().await;
-    let mut connection = manager([("default", ConnectionConfig::new(url))]).connection().unwrap();
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
 
     let error = connection.incr("visits", 1).await.unwrap_err();
     assert_eq!(
@@ -170,7 +170,9 @@ async fn a_demoted_primary_reconnects_and_repeats_safe_commands() {
 async fn commands_are_logged_once_without_their_arguments() {
     let (lines, _guard) = crate::logging::Lines::capture();
     let (url, _connections) = demoted_primary().await;
-    let mut connection = manager([("default", ConnectionConfig::new(url))]).connection().unwrap();
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
 
     connection.set("name", "Taylor").await.unwrap();
     connection.incr("visits", 1).await.unwrap();
@@ -189,7 +191,9 @@ async fn commands_are_logged_once_without_their_arguments() {
     assert!(!format!("{logged:?}").contains("Taylor"), "arguments aren't logged");
 
     let (url, _connections) = demoted_primary().await;
-    let mut connection = manager([("default", ConnectionConfig::new(url))]).connection().unwrap();
+    let mut connection = manager([("default", ConnectionConfig::new(url))])
+        .default_connection()
+        .unwrap();
     connection.incr("visits", 1).await.unwrap_err();
 
     let failed = lines.find("Redis command failed");
@@ -203,18 +207,18 @@ async fn commands_are_logged_once_without_their_arguments() {
 #[tokio::test]
 async fn replacing_a_connection_applies_to_future_lookups_only() {
     let manager = manager([("reports", ConnectionConfig::new("redis://127.0.0.1:6379/1"))]);
-    let before = manager.named("reports").unwrap();
+    let before = manager.connection("reports").unwrap();
 
     manager.add_connection("reports", ConnectionConfig::new("redis://127.0.0.1:6379/1").database(2));
 
     assert_eq!(before.get_db(), 1);
-    assert_eq!(manager.named("reports").unwrap().get_db(), 2);
+    assert_eq!(manager.connection("reports").unwrap().get_db(), 2);
 }
 
 #[tokio::test]
 async fn dedicated_connections_and_subscriptions_need_a_single_server() {
     let manager = manager([("sharded", ConnectionConfig::cluster(["redis://127.0.0.1:1"]))]);
-    let connection = manager.named("sharded").unwrap();
+    let connection = manager.connection("sharded").unwrap();
 
     let dedicated = connection.dedicated().await.unwrap_err().to_string();
     let Err(subscription) = connection.subscribe("orders").await else {
@@ -248,12 +252,12 @@ async fn handlers_run_commands_on_the_default_and_named_connections() {
         .with_routing(|routing, _| {
             routing.routes(|route| {
                 route.post("/names/{key}", |key: laravel::routing::Params<String>| async move {
-                    redis::connection()?.set(key.0.as_str(), "Taylor").await?;
+                    redis::default_connection()?.set(key.0.as_str(), "Taylor").await?;
                     Ok::<_, laravel::Error>("stored")
                 });
                 route.get("/names/{key}", |key: laravel::routing::Params<String>| async move {
-                    let default = redis::connection()?.get(key.0.as_str()).await?;
-                    let cache = redis::named("cache")?.get(key.0.as_str()).await?;
+                    let default = redis::default_connection()?.get(key.0.as_str()).await?;
+                    let cache = redis::connection("cache")?.get(key.0.as_str()).await?;
                     Ok::<_, laravel::Error>(format!("{default:?} {cache:?}"))
                 });
             });
@@ -270,7 +274,7 @@ async fn handlers_run_commands_on_the_default_and_named_connections() {
         .assert_ok()
         .assert_see(r#"Some("Taylor") None"#);
 
-    let mut connection = app.resolve::<RedisManager>().await.connection().unwrap();
+    let mut connection = app.resolve::<RedisManager>().await.default_connection().unwrap();
     connection.del(key.as_str()).await.unwrap();
 }
 
@@ -278,7 +282,7 @@ async fn handlers_run_commands_on_the_default_and_named_connections() {
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn a_lost_connection_repeats_safe_commands_but_not_others() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let (name, visits) = (key("name"), key("visits"));
     connection.set(name.as_str(), "Taylor").await.unwrap();
     let mut admin = connection.dedicated().await.unwrap();
@@ -310,7 +314,7 @@ async fn a_lost_connection_repeats_safe_commands_but_not_others() {
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn dedicated_connections_block_without_holding_up_the_shared_connection() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let mut worker = connection.dedicated().await.unwrap();
     let queue = key("queue");
 
@@ -344,7 +348,7 @@ async fn subscriptions_receive_published_messages() {
     }
 
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let channel = key("orders");
     let mut messages = connection.subscribe(channel.as_str()).await.unwrap();
     let mut matching = connection.psubscribe(format!("{channel}*")).await.unwrap();
@@ -365,7 +369,6 @@ async fn subscriptions_receive_published_messages() {
     assert_eq!(matched.pattern(), Some(format!("{channel}*").as_str()));
 }
 
-/// A proxy in front of the test server, so a test can drop its own connections without touching other tests'...
 struct Proxy {
     url: String,
     connections: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
@@ -403,7 +406,6 @@ impl Proxy {
         }
     }
 
-    /// Close every connection open now, and with `refuse`, every later one too...
     fn drop_connections(&self, refuse: bool) {
         self.refusing.store(refuse, Ordering::SeqCst);
         for connection in self.connections.lock().unwrap().drain(..) {
@@ -425,14 +427,18 @@ async fn subscriptions_resubscribe_after_a_lost_connection() {
     let proxy = Proxy::start().await;
     let manager = manager([("default", ConnectionConfig::new(proxy.url.clone()))]);
     let (channel, pattern) = (key("orders"), key("users"));
-    let messages = manager.connection().unwrap().subscribe(channel.as_str()).await.unwrap();
+    let messages = manager
+        .default_connection()
+        .unwrap()
+        .subscribe(channel.as_str())
+        .await
+        .unwrap();
     let matching = manager
-        .connection()
+        .default_connection()
         .unwrap()
         .psubscribe(format!("{pattern}*"))
         .await
         .unwrap();
-    // Read the way a listener does, so each subscription reconnects while it waits for its next message...
     let read_until = |mut messages: Subscription, last: &'static str| {
         tokio::spawn(async move {
             loop {
@@ -448,7 +454,7 @@ async fn subscriptions_resubscribe_after_a_lost_connection() {
     proxy.drop_connections(false);
 
     // Publish until both subscriptions are back, since a message sent while they reconnect is lost...
-    let mut publisher = manager.connection().unwrap();
+    let mut publisher = manager.default_connection().unwrap();
     let started = Instant::now();
     while publisher.publish(&channel, "probe").await.unwrap_or(0) == 0
         || publisher.publish(&format!("{pattern}.42"), "probe").await.unwrap_or(0) == 0
@@ -476,13 +482,12 @@ async fn subscriptions_end_when_they_cant_reconnect_within_30_seconds() {
     let proxy = Proxy::start().await;
     let manager = manager([("default", ConnectionConfig::new(proxy.url.clone()))]);
     let mut messages = manager
-        .connection()
+        .default_connection()
         .unwrap()
         .subscribe(key("orders").as_str())
         .await
         .unwrap();
 
-    // Skip through the retries' sleeps, so the test takes milliseconds rather than 30 seconds...
     // A paused clock jumps to its next timer whenever the runtime waits, so the time limit is a thread's sleep...
     tokio::time::pause();
     proxy.drop_connections(true);
@@ -509,7 +514,7 @@ async fn subscriptions_end_when_they_cant_reconnect_within_30_seconds() {
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn transactions_run_in_multi_and_pipelines_do_not() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let (first, second) = (key("first"), key("second"));
 
     let (first_count, second_count, client): (i64, i64, String) = connection
@@ -545,7 +550,7 @@ async fn transactions_run_in_multi_and_pipelines_do_not() {
 #[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
 async fn commands_and_scripts_without_methods_run_on_a_connection() {
     let manager = manager([("default", ConnectionConfig::new(server()).database(14))]);
-    let mut connection = manager.connection().unwrap();
+    let mut connection = manager.default_connection().unwrap();
     let (first, second, third) = (key("first"), key("second"), key("third"));
 
     let () = connection.command("SET").arg(second.as_str()).arg(2).await.unwrap();
@@ -557,7 +562,6 @@ async fn commands_and_scripts_without_methods_run_on_a_connection() {
         .unwrap();
     assert_eq!(encoding, "int");
 
-    // The server forgets cached scripts, so the first call sends the whole script...
     let () = connection.command("SCRIPT").arg("FLUSH").await.unwrap();
     let script = "return {redis.call('INCRBY', KEYS[1], ARGV[1]) + redis.call('GET', KEYS[2]), #KEYS, #ARGV}";
     for expected in [12, 22] {
@@ -586,7 +590,7 @@ async fn cluster_connections_route_concurrent_commands_across_nodes() {
     let node =
         std::env::var("OMEGA_TEST_REDIS_CLUSTER_URL").expect("OMEGA_TEST_REDIS_CLUSTER_URL points to a cluster node");
     let manager = manager([("default", ConnectionConfig::cluster([node]))]);
-    let connection = manager.connection().unwrap();
+    let connection = manager.default_connection().unwrap();
     let keys: Vec<String> = (0..20).map(|_| key("cluster")).collect();
 
     let writes = keys.iter().map(|key| {

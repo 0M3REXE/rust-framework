@@ -1,5 +1,3 @@
-//! Booting: the context boot hooks run in, whatever starts the boot, and their panics.
-
 use std::sync::{Arc, Mutex};
 
 use laravel::Application;
@@ -11,7 +9,6 @@ use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesHttpRequests;
 use tower::ServiceExt;
 
-/// Whether each `booted` callback ran in a request's context, or `None` outside the application.
 type Contexts = Arc<Mutex<Vec<Option<bool>>>>;
 
 fn app(contexts: &Contexts) -> Application {
@@ -34,7 +31,6 @@ fn app(contexts: &Contexts) -> Application {
         .create()
 }
 
-/// Send a request straight to the router, which boots lazily, unlike the test client.
 async fn first_request(app: Application, uri: &str) -> http::StatusCode {
     let request = http::Request::get(uri)
         .header("host", "localhost")
@@ -65,7 +61,6 @@ async fn boot_hooks_run_in_an_application_context_of_their_own_whatever_boots_fi
 
 pub struct Mailer;
 
-/// A provider whose boot uses a service nobody registered.
 struct NeedsMailer;
 
 impl ServiceProvider for NeedsMailer {
@@ -112,4 +107,27 @@ async fn boot_hooks_that_panic_are_named_with_where_they_panicked() {
         "{error}"
     );
     assert!(error.contains("the mailer is missing"), "{error}");
+}
+
+#[tokio::test]
+async fn a_boot_that_stops_being_awaited_is_resumed() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let runs = Arc::new(Mutex::new(0));
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .booted({
+            let (release, runs) = (Arc::clone(&release), Arc::clone(&runs));
+            move |_| async move {
+                *runs.lock().unwrap() += 1;
+                release.notified().await;
+            }
+        })
+        .create();
+
+    let abandoned = tokio::time::timeout(std::time::Duration::from_millis(10), app.boot()).await;
+    assert!(abandoned.is_err(), "the hook is still waiting");
+    release.notify_one();
+
+    app.boot().await.unwrap();
+    assert_eq!(*runs.lock().unwrap(), 1);
 }

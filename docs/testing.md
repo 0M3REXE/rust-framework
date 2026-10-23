@@ -13,6 +13,7 @@
 - [Testing views](#testing-views)
 - [Available assertions](#available-assertions)
 - [Testing errors](#testing-errors)
+- [Testing the database](#testing-the-database)
 - [Testing events](#testing-events)
 - [Testing processes](#testing-processes)
 - [Faking HTTP requests](#faking-http-requests)
@@ -113,7 +114,7 @@ app.get("/users")
     .assert_ok();
 ```
 
-Requests go to the scheme, host, and port in your `APP_URL`. With `APP_URL=https://example.com`, the application sees `https://example.com/dashboard` for `app.get("/dashboard")`. A full URL goes where it says, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing). A path sent with a `Host` header goes to that host over `APP_URL`'s scheme. The test client sends requests with `Sec-Fetch-Site: same-origin`, like a browser on your own pages, so [CSRF protection](csrf.md) lets them through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+Requests go to the scheme, host, and port in your `APP_URL`. With `APP_URL=https://example.com`, the application sees `https://example.com/dashboard` for `app.get("/dashboard")`. A path may omit its leading `/`, so `app.get("dashboard")` requests `/dashboard` too. A full URL, which has a scheme, goes where it says, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing). A path sent with a `Host` header goes to that host over `APP_URL`'s scheme. The test client sends requests with `Sec-Fetch-Site: same-origin`, like a browser on your own pages, so [CSRF protection](csrf.md) lets them through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
 
 Requests come from `127.0.0.1`. To send one from another address, such as a load balancer's address when you test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
 
@@ -155,6 +156,16 @@ app.post("/avatar")
 ```
 
 `Attachment::from_path` reads a file relative to your application's base path. For contents built in the test, use `Attachment::from_data(bytes, "taylor.png")`. Send the other fields with `form`, because files can't go with a `json` body.
+
+To send a body exactly as given, such as a webhook's payload or input that isn't valid JSON, use `body`. Set its content type with `header`. If you call more than one of `body`, `json`, and `form`, the last call sets the request's body:
+
+```rust
+app.post("/webhooks/stripe")
+    .header("content-type", "application/json")
+    .body(r#"{"type": "invoice.paid"}"#)
+    .await
+    .assert_ok();
+```
 
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
@@ -355,7 +366,8 @@ let html = response.text();
 | `assert_valid(&[..])` | No validation errors for the fields. Pass `&[]` to assert no errors at all. |
 | `assert_session_has(key, value)` | That the session has the value, as the request left it. |
 | `assert_session_missing(key)` | That the session has no value for the key. |
-| `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session. |
+| `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session, for the default form. |
+| `assert_session_has_errors_in(form, &[..])` | Validation errors for the fields, in the session, for the named [form](validation.md#pages-with-several-forms). |
 | `assert_error::<E>()` | That the response was rendered for an error of the type, including one wrapped in context. |
 | `assert_error_where(\|error: &E\| ..)` | That the response's error is of the type and passes the check. |
 | `assert_reported::<E>()` | That an error of the type was [reported](#testing-errors). |
@@ -389,6 +401,61 @@ let response = app.get("/export").await;
 response.assert_ok().assert_body_failed();
 assert_eq!(response.text(), "id,name\n");
 ```
+
+<a name="testing-the-database"></a>
+## Testing the database
+
+To check what your application wrote to the [database](database.md), use the assertions from the `InteractsWithDatabase` trait. The prelude brings it in when you enable a database driver feature:
+
+```rust
+use serde_json::json;
+
+#[laravel::test]
+async fn cancelling_an_import_fails_it(app: Application) {
+    app.post("/imports/7/cancel").await.assert_redirect();
+
+    app.assert_database_has("imports", json!({ "id": 7, "status": "failed" })).await;
+    app.assert_database_missing("imports", json!({ "id": 7, "failed_at": null })).await;
+    app.assert_database_empty("import_chunks").await;
+}
+```
+
+Each assertion reads the table when you await it:
+
+| Assertion | Asserts |
+| --- | --- |
+| `assert_database_has(table, columns)` | That a row has all the given column values. |
+| `assert_database_missing(table, columns)` | That no row has all the given column values. |
+| `assert_database_count(table, count)` | That the table has exactly `count` rows. |
+| `assert_database_empty(table)` | That the table has no rows. |
+
+The columns are a JSON object, or any value that serializes as one, such as a struct. The assertion reads each column as the database writes it as text and compares it with the value you give:
+
+- `null` matches SQL NULL.
+- A string matches the text exactly, including its case.
+- A number matches the same number, so `19.99` matches a `DECIMAL(10, 3)` column's `19.990`.
+- A boolean matches `true`, `t`, or `1`, or `false`, `f`, or `0`, which covers each driver's booleans.
+- An array or an object matches the same JSON, with its keys in any order.
+
+Write dates and times in the database's own text format. PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that match the most columns, in that format:
+
+```text
+expected the `imports` table to have a row matching {"id":7,"status":"failed"}, but it has 2 rows, closest first:
+{"id":7,"status":"pending"}
+{"id":8,"status":"failed"}
+
+at tests/imports.rs:12:5
+```
+
+The last line names the line of your test that made the assertion.
+
+The assertions read the default connection's writer, so they see what your application just wrote. To read another connection, name it with `connection`. A table name can include its schema:
+
+```rust
+app.assert_database_count("reporting.audits", 1).connection("reporting").await;
+```
+
+The assertions read the given columns of every row in the table, which suits the small tables that tests create.
 
 <a name="testing-events"></a>
 ## Testing events

@@ -59,7 +59,7 @@ For untyped input, files, or headers, take a `Request` instead, as described bel
 To get the current request in a handler, take a `Request` argument:
 
 ```rust
-use laravel::Request;
+use laravel::http::Request;
 
 pub async fn store(request: Request) -> laravel::Result<Redirect> {
     let name = request.string("name").or_abort(422)?;
@@ -165,7 +165,7 @@ let first_tag = request.input("tags.0");
 
 Laravel Omega ignores form fields nested more than 64 levels deep.
 
-To read only the query string, use `query`:
+To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStringsToNull` apply to it as they do to `input`:
 
 ```rust
 let page = request.query("page");          // Option<String>
@@ -301,7 +301,7 @@ Laravel Omega reads bodies other than multipart forms into memory. A body can be
 Files arrive in a `multipart/form-data` body alongside the form's other fields, which you read as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`, or check for one with `has_file`:
 
 ```rust
-use laravel::Request;
+use laravel::http::Request;
 
 pub async fn update(request: Request) -> laravel::Result<Redirect> {
     if let Some(avatar) = request.file("avatar") {
@@ -349,22 +349,17 @@ Laravel Omega detects `content_type` and `extension` from the file's bytes rathe
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel Omega streams uploads to temporary files in the system's temporary directory and deletes them once the request is done with them. To keep an upload, read it with `bytes`, or copy it from its `path`:
+Laravel Omega saves uploads in the system's temporary directory. Once no request or other owner needs an upload, Omega deletes its temporary file. To keep an upload, copy it to a [filesystem disk](filesystem.md):
 
 ```rust
-let directory = laravel::config().app.storage_path("app/avatars");
-tokio::fs::create_dir_all(&directory).await?;
-let path = directory.join(format!("{}.png", user.id));
-tokio::fs::copy(avatar.path(), &path).await?;
+let path = avatar.store("avatars").disk("public").await?;
+let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-Name the copy yourself, as above, rather than with `client_name`.
+`store` generates a filename and adds an extension when Omega recognizes the file's contents. `store_as` uses your filename, not `client_name`. Both copy the upload to the disk and return a path relative to its root. Omit `.disk(...)` to use the default disk.
 
 > [!NOTE]
 > `TMPDIR` changes the temporary directory. Some containers keep it in memory, so make sure it has room for your largest uploads.
-
-> [!NOTE]
-> Laravel Omega can't save uploads to a filesystem disk yet.
 
 <a name="input-in-middleware"></a>
 ## Input in middleware

@@ -182,7 +182,7 @@ pub(crate) async fn application(url: String, default: &'static str) -> Applicati
         })
         .create();
     app.scope(async {
-        let connection = db::connection()?;
+        let connection = db::default_connection()?;
         for table in ["job_batch_jobs", "job_batches", "failed_jobs", "jobs"] {
             connection
                 .query(db::sqlx::AssertSqlSafe(format!("DROP TABLE IF EXISTS {table}")))
@@ -240,7 +240,7 @@ async fn find(app: &Application, id: BatchId) -> queue::Batch {
 
 async fn counts(app: &Application, id: BatchId) -> (i64, i64, i64) {
     app.scope(async {
-        let row = db::connection()?
+        let row = db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(format!(
                 "SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches WHERE id = '{id}'"
             )))
@@ -349,7 +349,7 @@ async fn chains_in_batches_and_batches_in_chains_run_in_order_and_count_as_their
     );
     let totals: Vec<(i64, i64, i64)> = app
         .scope(async {
-            db::connection()?
+            db::default_connection()?
                 .query("SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches ORDER BY total_jobs DESC")
                 .select()
                 .await?
@@ -601,7 +601,7 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
 
     let (during, committed) = app
         .scope(async {
-            let connection = db::connection().unwrap();
+            let connection = db::default_connection().unwrap();
             let rolled_back = connection
                 .transaction(async |_| {
                     queue::batch([item("never")]).await?;
@@ -809,7 +809,7 @@ async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancel
         .assert_error_output_contains(&format!("Batch [{id}] has no failed jobs."));
     let failed: Option<i64> = app
         .scope(async {
-            db::connection()?
+            db::default_connection()?
                 .query("SELECT COUNT(*) FROM failed_jobs")
                 .scalar()
                 .await
@@ -862,7 +862,7 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
 
 async fn statement(app: &Application, sql: &str) {
     app.scope(async {
-        db::connection()?
+        db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
             .statement()
             .await
@@ -873,14 +873,14 @@ async fn statement(app: &Application, sql: &str) {
 
 async fn stored_batches(app: &Application) -> Vec<(String, i64)> {
     app.scope(async {
-        let rows = db::connection()?
+        let rows = db::default_connection()?
             .query(
                 "SELECT job_batches.id, (SELECT COUNT(*) FROM job_batch_jobs WHERE batch_id = job_batches.id) \
                  FROM job_batches ORDER BY job_batches.id",
             )
             .select()
             .await?;
-        let orphans: Option<i64> = db::connection()?
+        let orphans: Option<i64> = db::default_connection()?
             .query("SELECT COUNT(*) FROM job_batch_jobs WHERE batch_id NOT IN (SELECT id FROM job_batches)")
             .scalar()
             .await?;
