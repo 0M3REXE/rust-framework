@@ -3,6 +3,7 @@
 mod page;
 pub(crate) mod panic;
 
+use std::borrow::Cow;
 use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::fmt;
@@ -70,7 +71,6 @@ pub struct __Status {
 }
 inventory::collect!(__Status);
 
-/// The status that a `#[derive(Status)]` type gives the error, if it's one of those types.
 fn derived_status(error: &Error) -> Option<StatusCode> {
     inventory::iter::<__Status>
         .into_iter()
@@ -117,9 +117,7 @@ type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Syn
 /// ```
 #[derive(Clone)]
 pub struct Exceptions {
-    /// Checked from last to first, so a later mapping for a type replaces an earlier one.
     statuses: Vec<(Matches, StatusCode)>,
-    /// Checked from last to first, like `statuses`.
     renderers: Vec<Renderer>,
     reporters: Vec<Reporter>,
     ignored: Vec<Matches>,
@@ -268,7 +266,6 @@ impl fmt::Debug for Exceptions {
     }
 }
 
-/// Reports and renders errors with the application's [`Exceptions`].
 #[derive(Debug)]
 pub(crate) struct ExceptionHandler {
     exceptions: Exceptions,
@@ -280,8 +277,6 @@ impl ExceptionHandler {
         Self { exceptions, debug }
     }
 
-    /// Report the error, then render it as a response. The response keeps
-    /// the error as [`Handled`] for tests.
     pub(crate) fn respond(&self, error: Arc<Error>, request: &Request) -> Response {
         let status = self.status_of(&error);
         let reported = self.report_with(&error, status, false);
@@ -294,12 +289,7 @@ impl ExceptionHandler {
             .find_map(|render| render(&error, request, status));
         let mut response = match rendered {
             Some(mut rendered) => match rendered.extensions_mut().remove::<PendingError>() {
-                // A renderer that fails, such as with a broken view, gets the built-in page instead...
-                Some(PendingError(failed)) => {
-                    let status = self.status_of(&failed);
-                    self.report_with(&failed, status, false);
-                    self.render(&failed, status, request)
-                }
+                Some(PendingError(failed)) => self.render_failed_renderer(&failed, request),
                 None => rendered,
             },
             None => self.render(&error, status, request),
@@ -319,8 +309,31 @@ impl ExceptionHandler {
         response
     }
 
-    /// The status the error was given, or else the one configured for its type, or else the one
-    /// its type derives, or else a `500`.
+    pub(crate) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
+        let status = self.status_of(failed);
+        self.report_with(failed, status, false);
+
+        self.render(failed, status, request)
+    }
+
+    pub(crate) fn render_panic(&self, panic: Error, request: &Request) -> Response {
+        let status = StatusCode::INTERNAL_SERVER_ERROR;
+        let reported = self.report_with(&panic, status, false);
+
+        let mut response = if self.debug {
+            (status, axum::Json(json!({ "message": panic.to_string() }))).into_response()
+        } else if request.expects_json() {
+            (status, axum::Json(json!({ "message": "Server Error" }))).into_response()
+        } else {
+            (status, Html(page::simple(status, "Server Error"))).into_response()
+        };
+        response.extensions_mut().insert(Handled {
+            error: Arc::new(panic),
+            reported,
+        });
+        response
+    }
+
     fn status_of(&self, error: &Error) -> StatusCode {
         error
             .given_status()
@@ -335,9 +348,6 @@ impl ExceptionHandler {
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
-    /// Report a failure by passing it to the reporters and logging it. Only
-    /// errors with a server status are failures. Others, such as a `404` or
-    /// invalid input, are expected outcomes, so they aren't reported.
     fn report_with(&self, error: &Error, status: StatusCode, console_rendered: bool) -> bool {
         if !status.is_server_error() || self.exceptions.ignored.iter().any(|ignored| ignored(error)) {
             return false;
@@ -351,8 +361,6 @@ impl ExceptionHandler {
         true
     }
 
-    /// Report the error, if it's a failure, without rendering it. Returns
-    /// whether it was reported.
     pub(crate) fn report(&self, error: &Error) -> bool {
         self.report_with(error, self.status_of(error), false)
     }
@@ -375,10 +383,15 @@ impl ExceptionHandler {
             && request.session().is_ok()
         {
             let input = crate::context::Context::current().and_then(|context| context.form_input());
+            let input = input.as_deref().unwrap_or_else(|| request.all());
+            let errors = match input.get("_form").and_then(Value::as_str) {
+                Some(form) if !form.is_empty() => Cow::Owned(invalid.clone().for_form(form)),
+                _ => Cow::Borrowed(invalid),
+            };
 
-            return crate::Redirect::back()
-                .with_errors(invalid)
-                .with_input(input.as_deref().unwrap_or_else(|| request.all()))
+            return crate::http::Redirect::back()
+                .with_errors(errors)
+                .with_input(input)
                 .into_response();
         }
 
@@ -451,8 +464,6 @@ pub fn report(error: impl Into<Error>) {
     }
 }
 
-/// Where the error was made, or else where it panicked: its file, as the
-/// compiler recorded it, and line.
 fn origin(error: &Error) -> Option<(&str, u32)> {
     if let Some(location) = error.location() {
         return Some((location.file(), location.line()));
@@ -463,7 +474,6 @@ fn origin(error: &Error) -> Option<(&str, u32)> {
     Some((&location.file, location.line))
 }
 
-/// Log a failure.
 fn log(error: &Error, console_rendered: bool) {
     let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
     tracing::error!(
@@ -476,11 +486,6 @@ fn log(error: &Error, console_rendered: bool) {
     );
 }
 
-/// The application's own page for an error: the view
-/// `errors.{status}`, such as `resources/views/errors/404.html`, or else
-/// `errors.4xx` or `errors.5xx`, given `status` and `message`. When a page
-/// fails to render, `error_view` logs the failure and returns `None`, so the
-/// built-in page is used and one error doesn't hide another.
 fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {
     crate::context::Context::current()?;
 
@@ -499,30 +504,20 @@ fn error_view(status: StatusCode, message: &str) -> Option<crate::view::Html> {
     }
 }
 
-/// Renders the error pages, such as Inertia pages, of the requests it's added
-/// to, from a status and the message for the user.
 #[derive(Clone)]
 pub(crate) struct ErrorPages(pub(crate) Arc<RenderPage>);
 
-/// Renders an error page from its status and the message for the user.
 pub(crate) type RenderPage = dyn Fn(StatusCode, &str) -> Response + Send + Sync;
 
-/// An error the exception handler handled, kept on its response, so tests
-/// can see what went wrong, and whether it was reported.
 #[derive(Debug, Clone)]
 pub(crate) struct Handled {
     pub(crate) error: Arc<Error>,
     pub(crate) reported: bool,
 }
 
-/// Marks a test request, so that its context keeps the errors reported with
-/// [`report`] for the test client's report assertions.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
-/// The request that an Inertia page's handler got. The nearest
-/// [`ResponseBoundary`] keeps it on the page, so a prop that fails is
-/// rendered with that request.
 #[cfg(feature = "inertia")]
 #[derive(Clone)]
 pub(crate) struct RenderRequest(pub(crate) Arc<http::request::Parts>);
@@ -543,17 +538,6 @@ impl IntoResponse for Error {
     }
 }
 
-/// Finishes the responses that the wrapped service leaves for it. It renders
-/// errors and serves files, which both need the request.
-///
-/// Boundaries render errors where they happen, so every middleware outside
-/// sees the finished response. A route with middleware of its own has a
-/// boundary right around its handler, so the handler's errors and files are
-/// finished with the request as the handler got it. Every route has a
-/// boundary just inside its group's middleware, for what the route's own
-/// middleware return. That boundary renders with everything the group's
-/// middleware added to the request, such as the session. The kernel has a
-/// boundary too, for everything else.
 #[derive(Clone)]
 pub(crate) struct ResponseBoundary {
     handler: Arc<ExceptionHandler>,
@@ -609,25 +593,11 @@ where
             let handled = AssertUnwindSafe(async move { inner.call(request).await })
                 .catch_unwind()
                 .await;
-            let mut response = match handled {
+            let response = match handled {
                 Ok(response) => response?,
                 Err(panic) => panic::into_error(&*panic).into_response(),
             };
-
-            if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
-                let request = axum::extract::Request::from_parts(snapshot.clone(), Body::empty());
-
-                match file.serve(request).await {
-                    Some(mut served) => {
-                        keep_headers(response.headers(), served.headers_mut());
-                        crate::http::response_headers::apply(served.headers_mut(), file.headers());
-                        return Ok(served);
-                    }
-                    None => {
-                        response.extensions_mut().insert(PendingError(Arc::new(abort(404))));
-                    }
-                }
-            }
+            let mut response = serve_pending_file(response, &snapshot).await;
 
             let Some(PendingError(error)) = response.extensions_mut().remove::<PendingError>() else {
                 // Preserve the handler's request for prop failures rendered later by Inertia middleware...
@@ -639,20 +609,67 @@ where
                 return Ok(response);
             };
 
-            let request = Request::from_http(axum::extract::Request::from_parts(snapshot, Body::empty()));
-            let mut rendered = handler.respond(error, &request);
+            let request = Request::from_http(axum::extract::Request::from_parts(snapshot.clone(), Body::empty()));
+            // Renderers and responders are application code, and nothing outside this boundary catches their panics...
+            let mut rendered = std::panic::catch_unwind(AssertUnwindSafe(|| handler.respond(error, &request)))
+                .unwrap_or_else(|panic| handler.render_panic(panic::into_error(&*panic), &request));
             keep_headers(response.headers(), rendered.headers_mut());
+
+            let mut rendered = serve_pending_file(rendered, &snapshot).await;
+            if let Some(PendingError(failed)) = rendered.extensions_mut().remove::<PendingError>() {
+                let mut built_in = handler.render_failed_renderer(&failed, &request);
+                keep_handled(&rendered, &mut built_in);
+                rendered = built_in;
+            }
 
             Ok(rendered)
         })
     }
 }
 
-/// Keep the headers a placeholder gained on its way to the boundary, such
-/// as from the handler's `([("retry-after", "60")], abort(429))`, in the
-/// response that replaces it. The response's own headers win. Headers that
-/// describe the placeholder's empty body aren't kept, because that body
-/// isn't sent.
+async fn serve_pending_file(mut response: Response, request: &http::request::Parts) -> Response {
+    if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
+        let request = axum::extract::Request::from_parts(request.clone(), Body::empty());
+
+        match file.serve(request).await {
+            Some(mut served) => {
+                crate::http::response_headers::apply(served.headers_mut(), file.headers());
+                return in_place_of(&response, served);
+            }
+            None => {
+                response.extensions_mut().insert(PendingError(Arc::new(abort(404))));
+            }
+        }
+    }
+
+    if let Some(crate::storage::web::PendingStorage(file)) = response.extensions_mut().remove() {
+        match file.serve(&request.method, &request.headers).await {
+            Ok(served) => return in_place_of(&response, served),
+            Err(error) => {
+                response.extensions_mut().insert(PendingError(Arc::new(error)));
+            }
+        }
+    }
+
+    response
+}
+
+fn in_place_of(placeholder: &Response, mut served: Response) -> Response {
+    if served.status() == StatusCode::OK {
+        *served.status_mut() = placeholder.status();
+    }
+    keep_headers(placeholder.headers(), served.headers_mut());
+    keep_handled(placeholder, &mut served);
+
+    served
+}
+
+fn keep_handled(rendered: &Response, response: &mut Response) {
+    if let Some(handled) = rendered.extensions().get::<Handled>() {
+        response.extensions_mut().insert(handled.clone());
+    }
+}
+
 fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
     const BODY_HEADERS: [HeaderName; 5] = [
         header::CONTENT_TYPE,
@@ -665,8 +682,6 @@ fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
     append_missing(placeholder, response, &BODY_HEADERS);
 }
 
-/// Append every value of each header the response doesn't have of its own,
-/// except the skipped ones.
 fn append_missing(headers: &HeaderMap, response: &mut HeaderMap, skipped: &[HeaderName]) {
     for name in headers.keys() {
         if !response.contains_key(name) && !skipped.contains(name) {

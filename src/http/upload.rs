@@ -1,5 +1,3 @@
-//! Uploaded files: `multipart/form-data` bodies, read into input and files.
-
 use std::convert::Infallible;
 use std::fmt;
 use std::path::Path;
@@ -20,10 +18,10 @@ use super::request::is_over_limit;
 use crate::error::{Error, Result};
 
 /// A file uploaded with a request, from a `multipart/form-data` form.
-/// Get one with [`Request::file`](crate::Request::file).
+/// Get one with [`Request::file`](crate::http::Request::file).
 ///
 /// ```no_run
-/// use laravel::Request;
+/// use laravel::http::Request;
 ///
 /// async fn update_avatar(request: Request) -> laravel::Result<String> {
 ///     let Some(avatar) = request.file("avatar") else {
@@ -37,7 +35,7 @@ use crate::error::{Error, Result};
 ///
 /// The upload is written to a temporary file as it arrives, rather than
 /// kept in memory, and the file is deleted when the request is done with
-/// it. To keep it, copy it from its [`path`](UploadedFile::path) first.
+/// it. To keep it, use [`store`](UploadedFile::store) to copy it to a storage disk.
 pub struct UploadedFile {
     path: TempPath,
     client_name: String,
@@ -47,6 +45,26 @@ pub struct UploadedFile {
 }
 
 impl UploadedFile {
+    /// Persist this upload under a generated filename on the default disk.
+    /// Use `.disk("s3")` before awaiting to select another disk.
+    pub fn store(&self, directory: impl Into<String>) -> PendingStore<'_> {
+        PendingStore {
+            file: self,
+            directory: directory.into(),
+            name: None,
+            disk: None,
+        }
+    }
+
+    /// Persist this upload under an explicit filename on the default disk.
+    /// Use `.disk("s3")` before awaiting to select another disk.
+    pub fn store_as(&self, directory: impl Into<String>, name: impl Into<String>) -> PendingStore<'_> {
+        PendingStore {
+            name: Some(name.into()),
+            ..self.store(directory)
+        }
+    }
+
     /// The file's name on the user's computer: the part of what the browser
     /// sent after its last `/` or `\`, so it's never a path to somewhere
     /// else. It's still the user's choice, such as `..`, so never use it as
@@ -108,6 +126,42 @@ impl UploadedFile {
     }
 }
 
+/// A borrowed upload waiting to be copied into durable storage. Awaiting returns its disk-relative key.
+#[must_use = "an upload is not persisted until awaited"]
+pub struct PendingStore<'a> {
+    file: &'a UploadedFile,
+    directory: String,
+    name: Option<String>,
+    disk: Option<String>,
+}
+
+impl PendingStore<'_> {
+    /// Select a configured disk instead of the default.
+    pub fn disk(mut self, name: impl Into<String>) -> Self {
+        self.disk = Some(name.into());
+        self
+    }
+}
+
+impl<'a> std::future::IntoFuture for PendingStore<'a> {
+    type Output = crate::storage::Result<String>;
+    type IntoFuture = Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'a>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(async move {
+            let manager = crate::storage::manager();
+            let disk = match self.disk {
+                Some(name) => manager.disk(&name)?,
+                None => manager.default_disk()?,
+            };
+            match self.name {
+                Some(name) => disk.put_file_as(&self.directory, self.file, &name).await,
+                None => disk.put_file(&self.directory, self.file).await,
+            }
+        })
+    }
+}
+
 impl fmt::Debug for UploadedFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UploadedFile")
@@ -131,12 +185,10 @@ fn base_name(name: &str) -> String {
 pub struct Files(Arc<Vec<(String, UploadedFile)>>);
 
 impl Files {
-    /// The file at a path.
     pub(crate) fn get(&self, path: &str) -> Option<&UploadedFile> {
         self.0.iter().find(|(name, _)| name == path).map(|(_, file)| file)
     }
 
-    /// The file at a path, or the files of the list at it, in order.
     pub(crate) fn list(&self, path: &str) -> Vec<&UploadedFile> {
         self.0
             .iter()
@@ -151,13 +203,11 @@ impl Files {
             .collect()
     }
 
-    /// Every file, with its path.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &UploadedFile)> {
         self.0.iter().map(|(name, file)| (name.as_str(), file))
     }
 }
 
-/// How many of a file's first bytes are kept to recognize its format.
 const SNIFFED: usize = 8192;
 
 /// Read a `multipart/form-data` body: its text fields as input, as a form's
@@ -230,8 +280,6 @@ pub async fn read(
     Ok((input::parse_pairs(fields), Files(Arc::new(files)), read))
 }
 
-/// Write a file part to a temporary file as it arrives, keeping its first
-/// bytes to recognize its format.
 async fn store(mut field: multer::Field<'_>, first_chunk: Option<Bytes>, client_name: String) -> Result<UploadedFile> {
     let client_content_type = field.content_type().map(ToString::to_string);
     let temporary = tempfile::Builder::new()
@@ -269,8 +317,6 @@ async fn store(mut field: multer::Field<'_>, first_chunk: Option<Bytes>, client_
     })
 }
 
-/// A file's next chunk of content, skipping empty ones, so a part without
-/// content has none.
 async fn next_chunk(field: &mut multer::Field<'_>) -> Result<Option<Bytes>> {
     loop {
         match field.chunk().await.map_err(|error| multipart_error(&error))? {
@@ -280,8 +326,6 @@ async fn next_chunk(field: &mut multer::Field<'_>) -> Result<Option<Bytes>> {
     }
 }
 
-/// A file's input path: `photos[]` is `photos.0`, then `photos.1`, as its
-/// place in the list.
 fn file_path(name: &str, files: &[(String, UploadedFile)]) -> String {
     let mut path = String::new();
 
@@ -318,7 +362,6 @@ fn multipart_error(error: &multer::Error) -> Error {
     }
 }
 
-/// How much of a multipart body is read, at most, looking for a field.
 const PEEKED: usize = 64 * 1024;
 
 /// A text field of a multipart body, such as `_method` or `_token`, if it
@@ -348,7 +391,6 @@ pub async fn peek_field(body: Body, content_type: &str, name: &str) -> (Option<S
         });
         let mut multipart = multer::Multipart::new(stream, boundary);
 
-        // Stop at the first file, the peek limit or invalid multipart data without consuming the remaining body...
         loop {
             match multipart.next_field().await {
                 Ok(Some(field)) if field.file_name().is_none() => {
@@ -376,19 +418,14 @@ pub async fn peek_field(body: Body, content_type: &str, name: &str) -> (Option<S
     (value, Body::from_stream(replayed))
 }
 
-/// A body being peeked at: what's left of it, and what's been read.
 struct Peeking {
     body: Body,
     read: Vec<Bytes>,
     length: usize,
-    /// An error reading the body, kept to replay in its place.
     failed: Option<axum::Error>,
 }
 
 impl Peeking {
-    /// The next chunk for the parser, recorded to replay. The parser sees
-    /// the end once enough has been read, or when reading fails, and the
-    /// failure is replayed for the route.
     fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes, Infallible>>> {
         loop {
             if self.length >= PEEKED || self.failed.is_some() {
@@ -433,8 +470,6 @@ mod tests {
         )
     }
 
-    /// A body that arrives in pieces of a given size: a byte at a time, as
-    /// a slow or hostile client can send one.
     fn in_pieces(body: &str, size: usize) -> Body {
         let pieces: Vec<Result<Bytes, Infallible>> = body
             .as_bytes()

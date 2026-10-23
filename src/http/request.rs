@@ -1,5 +1,3 @@
-//! The incoming request.
-
 use std::error::Error as StdError;
 use std::fmt;
 use std::net::SocketAddr;
@@ -44,7 +42,7 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// an extractor that reads the body, it must be the last argument.
 ///
 /// ```no_run
-/// async fn store(request: laravel::Request) -> laravel::Result<String> {
+/// async fn store(request: laravel::http::Request) -> laravel::Result<String> {
 ///     let name = request.string("name").unwrap_or("stranger");
 ///     let subscribe = request.boolean("subscribe");
 ///
@@ -62,7 +60,6 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 /// use [`Request::transform_input`], as `TrimStrings` does.
 pub struct Request {
     parts: Parts,
-    // Code reaches the body only by value or through `&mut self`, so wrapping it makes `&Request` sendable...
     body: SyncWrapper<Body>,
     loaded: Option<Loaded>,
     input: Map<String, Value>,
@@ -114,13 +111,9 @@ impl fmt::Debug for RedactedInput<'_> {
     }
 }
 
-/// The body, once it's read into input.
 #[derive(Debug, Clone)]
 enum Loaded {
-    /// The body's bytes, exactly as sent.
     Bytes(Bytes),
-    /// A multipart body, whose files went to disk rather than memory, and
-    /// how much of it there was.
     Multipart { length: usize },
 }
 
@@ -133,7 +126,6 @@ impl Loaded {
     }
 }
 
-/// Body input that was already read, stashed for handlers further down.
 #[derive(Clone)]
 struct LoadedInput {
     body: Loaded,
@@ -186,13 +178,10 @@ impl Request {
         http::Request::from_parts(self.parts, body)
     }
 
-    /// Whether the body has been read into input.
     pub(crate) const fn is_loaded(&self) -> bool {
         self.loaded.is_some()
     }
 
-    /// The body, for a reader that puts it back with [`Request::set_body`].
-    /// The request's head, for extractors that read it, such as a middleware function's arguments.
     pub(crate) const fn parts_mut(&mut self) -> &mut Parts {
         &mut self.parts
     }
@@ -205,10 +194,6 @@ impl Request {
         self.body = SyncWrapper::new(body);
     }
 
-    /// The most bytes the body may have: the closest
-    /// [`LimitBody`](crate::http::middleware::LimitBody), or
-    /// [`LimitUploads`](crate::http::middleware::LimitUploads) for a
-    /// multipart form, set so far, or the default.
     pub(crate) fn max_body(&self) -> Option<usize> {
         crate::http::middleware::limits::max_body(&self.parts.extensions, &self.parts.headers)
     }
@@ -273,7 +258,6 @@ impl Request {
 
         self.input.extend(body);
 
-        // The handler consumes the request, so keep a browser form's input for invalid input to flash back...
         if !self.expects_json()
             && self.session().is_ok()
             && let Some(context) = crate::context::Context::current()
@@ -329,7 +313,7 @@ impl Request {
     /// Add input, replacing matching top-level keys. Loads the body first.
     ///
     /// ```
-    /// # async fn handle(mut request: laravel::Request) -> laravel::Result<()> {
+    /// # async fn handle(mut request: laravel::http::Request) -> laravel::Result<()> {
     /// request.merge(serde_json::json!({ "source": "import" })).await?;
     /// # Ok(())
     /// # }
@@ -363,7 +347,6 @@ impl Request {
         &self.parts.method
     }
 
-    /// The request method, to change before routing, as method spoofing does.
     pub(crate) const fn method_mut(&mut self) -> &mut Method {
         &mut self.parts.method
     }
@@ -585,7 +568,6 @@ impl Request {
             })
             .collect();
 
-        // A stable sort keeps the header's order among equal qualities...
         types.sort_by(|a, b| b.1.total_cmp(&a.1));
         types.into_iter().map(|(kind, _)| kind).collect()
     }
@@ -609,8 +591,8 @@ impl Request {
     ///
     /// ```no_run
     /// # fn markdown() -> String { String::new() }
-    /// # async fn page(request: laravel::Request) -> laravel::Result<laravel::Response> {
-    /// use laravel::Response;
+    /// # async fn page(request: laravel::http::Request) -> laravel::Result<laravel::http::Response> {
+    /// use laravel::http::Response;
     ///
     /// match request.prefers(&["text/html", "text/markdown"]) {
     ///     Some("text/markdown") => Ok(Response::new(([("content-type", "text/markdown")], markdown()))),
@@ -671,7 +653,7 @@ impl Request {
     /// The request's session, available on routes in the `web` group:
     ///
     /// ```no_run
-    /// use laravel::{Redirect, Request};
+    /// use laravel::http::{Redirect, Request};
     ///
     /// async fn store(request: Request) -> laravel::Result<Redirect> {
     ///     request.session()?.flash("status", "Saved!");
@@ -690,7 +672,6 @@ impl Request {
         self.extension::<Session>().ok_or_else(crate::session::missing)
     }
 
-    /// The application's configuration, to keep beyond the request.
     pub(crate) fn shared_config(&self) -> Arc<Config> {
         Arc::clone(config_of(&self.parts.extensions))
     }
@@ -705,7 +686,7 @@ impl Request {
     /// Returns `None` before routing or when no route matched.
     ///
     /// ```
-    /// # fn inspect(request: laravel::Request) {
+    /// # fn inspect(request: laravel::http::Request) {
     /// if let Some(route) = request.current_route() {
     ///     let uri = route.uri();
     ///     let domain = route.domain();
@@ -731,7 +712,7 @@ impl Request {
     /// Returns `None` when the parameter is absent or no route has matched.
     ///
     /// ```
-    /// # fn inspect(request: laravel::Request) {
+    /// # fn inspect(request: laravel::http::Request) {
     /// let account = request.route("account");
     /// let user = request.route("user");
     /// # let _ = (account, user);
@@ -758,7 +739,7 @@ impl Request {
     /// # fn verify(payload: &[u8], signature: &str) -> laravel::Result<()> { Ok(()) }
     /// use laravel::OrAbort;
     ///
-    /// async fn stripe_webhook(request: laravel::Request) -> laravel::Result<&'static str> {
+    /// async fn stripe_webhook(request: laravel::http::Request) -> laravel::Result<&'static str> {
     ///     let signature = request.header("stripe-signature").or_abort(400)?;
     ///     verify(request.content().or_abort(400)?, signature)?;
     ///     Ok("received")
@@ -781,7 +762,7 @@ impl Request {
     ///
     /// ```no_run
     /// # #[derive(serde::Deserialize)] struct Item { sku: String }
-    /// async fn import(request: laravel::Request) -> laravel::Result<String> {
+    /// async fn import(request: laravel::http::Request) -> laravel::Result<String> {
     ///     let items: Vec<Item> = request.json()?;
     ///     Ok(format!("{} items", items.len()))
     /// }
@@ -853,7 +834,7 @@ impl Request {
     /// the field was absent or this request has no session.
     ///
     /// ```
-    /// # fn form(request: laravel::Request) {
+    /// # fn form(request: laravel::http::Request) {
     /// let name = request.old("name");
     /// let first_tag = request.old("tags.0");
     /// # }
@@ -922,12 +903,14 @@ impl Request {
             .collect()
     }
 
-    /// A query string parameter, ignoring body input.
+    /// A query string parameter, ignoring body input. Input middleware such as
+    /// `TrimStrings` apply here as they do to [`input`](Request::input).
     pub fn query(&self, key: &str) -> Option<String> {
-        let query = self.uri().query()?;
-        input::get(&input::parse_form(query), key)
-            .and_then(Value::as_str)
-            .map(str::to_owned)
+        let mut query = input::parse_form(self.uri().query()?);
+        if let Some(transforms) = Transforms::of(&self.parts.extensions) {
+            transforms.apply(&mut query);
+        }
+        input::get(&query, key).and_then(Value::as_str).map(str::to_owned)
     }
 
     /// An input value, deserialized into a type: a date, an enum, a float,
@@ -935,7 +918,7 @@ impl Request {
     /// naming the field when it doesn't fit the type, as with [`parse`](Request::parse).
     ///
     /// ```no_run
-    /// # async fn search(request: laravel::Request) -> laravel::Result<()> {
+    /// # async fn search(request: laravel::http::Request) -> laravel::Result<()> {
     /// #[derive(serde::Deserialize)]
     /// #[serde(rename_all = "snake_case")]
     /// enum Status { Active, Archived }
@@ -981,7 +964,7 @@ impl Request {
     /// to handle field errors, or use `?` to propagate either kind of failure.
     ///
     /// ```no_run
-    /// # async fn store(request: laravel::Request) -> laravel::Result<()> {
+    /// # async fn store(request: laravel::http::Request) -> laravel::Result<()> {
     /// #[derive(serde::Deserialize, laravel::validation::Validate)]
     /// struct Input { #[validate(bail, required)] name: String }
     /// let input: Input = request.validate().await?;
@@ -1011,7 +994,6 @@ impl Request {
                         .iter()
                         .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
 
-                    // Failed requirements and bail hide child decoding errors, but other rules still collect them...
                     if has_rule_errors || has_stopped_parent {
                         continue;
                     }
@@ -1021,11 +1003,12 @@ impl Request {
                 }
             }
 
-            if errors.is_empty() {
-                decoded.map_err(ValidationError::Invalid)
-            } else {
-                Err(ValidationError::Invalid(errors))
-            }
+            let errors = match decoded {
+                Ok(input) if errors.is_empty() => return Ok(input),
+                Err(invalid) if errors.is_empty() => invalid,
+                _ => errors,
+            };
+            Err(ValidationError::Invalid(errors.for_form(T::form())))
         }
     }
 
@@ -1054,8 +1037,6 @@ impl<S: Send + Sync> FromRequest<S> for Request {
     }
 }
 
-/// A body's input, by its media type: a JSON object's fields, or a form's.
-/// Other bodies, and JSON that isn't an object, have none.
 fn body_input(media_type: &str, bytes: &[u8], max_fields: usize) -> Result<Map<String, Value>> {
     let is_json = media_type == "application/json" || media_type.ends_with("+json");
 
@@ -1076,19 +1057,14 @@ fn body_input(media_type: &str, bytes: &[u8], max_fields: usize) -> Result<Map<S
     Ok(Map::new())
 }
 
-/// Whether reading a body failed because it's over its limit, perhaps
-/// beneath other errors.
 pub(crate) fn is_over_limit(error: &(dyn StdError + 'static)) -> bool {
     std::iter::successors(Some(error), |&error| error.source()).any(<dyn StdError>::is::<LengthLimitError>)
 }
 
-/// Whether a query parameter's name is the given one, or one of its
-/// nested or list values: `page`, or `filters[status]` for `filters`.
 fn is_param(key: &str, name: &str) -> bool {
     key == name || key.strip_prefix(name).is_some_and(|rest| rest.starts_with('['))
 }
 
-/// A content type, from a short name such as `json` too.
 fn full_type(kind: &str) -> String {
     if kind.contains('/') {
         kind.to_ascii_lowercase()
@@ -1097,8 +1073,6 @@ fn full_type(kind: &str) -> String {
     }
 }
 
-/// Whether an accepted type covers a content type: exactly, as `type/*`,
-/// or as a suffix, such as `application/json` for `application/vnd.api+json`.
 fn matches_type(accept: &str, kind: &str) -> bool {
     if accept == kind {
         return true;
@@ -1109,7 +1083,6 @@ fn matches_type(accept: &str, kind: &str) -> bool {
     accept_type == kind_type && (accept_subtype == "*" || kind_subtype.ends_with(&format!("+{accept_subtype}")))
 }
 
-/// A value as input: a JSON object, or nothing.
 fn object(value: impl Serialize) -> Result<Map<String, Value>> {
     match serde_json::to_value(value)? {
         Value::Object(object) => Ok(object),
@@ -1164,8 +1137,6 @@ pub fn root(headers: &HeaderMap, uri: &Uri) -> String {
     format!("{scheme}://{host}")
 }
 
-/// Whether a `Host` value is a name or IP address with an optional numeric
-/// port, and nothing else: no user info, path or stray punctuation.
 fn is_valid_host(value: &str) -> bool {
     let (host, port) = match value.strip_prefix('[') {
         Some(rest) => match rest.split_once(']') {
@@ -1323,7 +1294,6 @@ mod tests {
         assert_eq!(error.status(), StatusCode::BAD_REQUEST);
     }
 
-    /// `?name=Taylor` with the JSON body `{"bio": "Hi"}`.
     fn request_with_body() -> Request {
         Request::from_http(
             http::Request::post("/?name=Taylor")

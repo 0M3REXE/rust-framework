@@ -4,7 +4,7 @@
 //! # #[cfg(feature = "database-sqlite")]
 //! # async fn example() -> laravel::Result<()> {
 //! use laravel::db::{self, sqlx::{Row, Sqlite}};
-//! let connection = db::connection_for::<Sqlite>()?;
+//! let connection = db::default_connection_for::<Sqlite>()?;
 //! let users = connection.query("SELECT name FROM users WHERE active = ?")
 //!     .bind(true).select().await?;
 //! for user in users {
@@ -110,6 +110,7 @@ pub use laravel_omega_macros::Json;
 /// using those borrowed fields, with parentheses around each row.
 /// Empty expansions fail before the query acquires a connection. Use `{{` and `}}` for literal
 /// braces, including inside quoted SQL or comments. The macro rejects bindings inside quotes or comments.
+/// `--`, `/* */` and `#` start comments, except that `#>`, `#>>` and `#-` are JSON operators.
 /// The macro evaluates the connection expression once and does not consume it. A transaction
 /// stays mutably borrowed until the returned query is executed or dropped.
 /// Without a receiver, the macro resolves the effective default at construction using `?`.
@@ -122,7 +123,7 @@ pub use laravel_omega_macros::Json;
 /// # #[cfg(feature = "database-sqlite")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db::{self, sqlx::Sqlite};
-/// let connection = db::connection_for::<Sqlite>()?;
+/// let connection = db::default_connection_for::<Sqlite>()?;
 /// let email = String::from("taylor@example.com");
 /// let roles = vec!["admin", "editor"];
 /// let users = db::query!(connection,
@@ -300,10 +301,10 @@ impl DatabaseManager {
     ///
     /// ```no_run
     /// # async fn example() {
-    /// let name = laravel::db::manager().default_connection();
+    /// let name = laravel::db::manager().default_connection_name();
     /// # }
     /// ```
-    pub fn default_connection(&self) -> String {
+    pub fn default_connection_name(&self) -> String {
         defaults::name(self.id).unwrap_or_else(|| {
             self.registry
                 .lock()
@@ -383,7 +384,7 @@ impl DatabaseManager {
     /// # async fn example() -> laravel::Result<()> {
     /// let manager = laravel::db::manager();
     /// manager.using_connection("reporting", async {
-    ///     assert_eq!(laravel::db::manager().default_connection(), "reporting");
+    ///     assert_eq!(laravel::db::manager().default_connection_name(), "reporting");
     /// }).await;
     /// # Ok(()) }
     /// ```
@@ -395,7 +396,8 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails when the default name is undefined or its source uses another backend.
-    pub fn connection_for<DB: Backend>(&self) -> Result<Connection<DB>> {
+    #[track_caller]
+    pub fn default_connection_for<DB: Backend>(&self) -> Result<Connection<DB>> {
         Connection::new(self.default_entry()?)
     }
 
@@ -403,10 +405,12 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails when the name is undefined or its source uses another backend.
-    pub fn named_for<DB: Backend>(&self, name: &str) -> Result<Connection<DB>> {
+    #[track_caller]
+    pub fn connection_for<DB: Backend>(&self, name: &str) -> Result<Connection<DB>> {
         Connection::new(self.entry(name)?)
     }
 
+    #[track_caller]
     fn default_entry(&self) -> Result<Arc<Entry>> {
         let scoped = defaults::name(self.id);
         let (name, entry) = {
@@ -415,9 +419,13 @@ impl DatabaseManager {
             (name.to_owned(), registry.connections.get(name).cloned())
         };
 
-        entry.ok_or_else(|| Error::msg(500, format!("Database connection `{name}` is not defined")))
+        match entry {
+            Some(entry) => Ok(entry),
+            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+        }
     }
 
+    #[track_caller]
     fn entry(&self, name: &str) -> Result<Arc<Entry>> {
         let entry = self
             .registry
@@ -427,7 +435,10 @@ impl DatabaseManager {
             .get(name)
             .cloned();
 
-        entry.ok_or_else(|| Error::msg(500, format!("Database connection `{name}` is not defined")))
+        match entry {
+            Some(entry) => Ok(entry),
+            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+        }
     }
 
     /// Create an unregistered connection. Keep the handle to reuse its pools. Creation does no I/O.
@@ -547,8 +558,8 @@ pub fn manager() -> Inject<DatabaseManager> {
 /// Panics outside an application context.
 #[cfg(feature = "database")]
 #[track_caller]
-pub fn connection() -> Result<AnyConnection> {
-    manager().connection()
+pub fn default_connection() -> Result<AnyConnection> {
+    manager().default_connection()
 }
 
 /// Resolve a named driver-neutral connection, without opening it.
@@ -559,8 +570,8 @@ pub fn connection() -> Result<AnyConnection> {
 /// Panics outside an application context.
 #[cfg(feature = "database")]
 #[track_caller]
-pub fn named(name: &str) -> Result<AnyConnection> {
-    manager().named(name)
+pub fn connection(name: &str) -> Result<AnyConnection> {
+    manager().connection(name)
 }
 
 /// Get the default connection from the application context, without opening it.
@@ -570,8 +581,8 @@ pub fn named(name: &str) -> Result<AnyConnection> {
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]
-pub fn connection_for<DB: Backend>() -> Result<Connection<DB>> {
-    manager().connection_for()
+pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
+    manager().default_connection_for()
 }
 
 /// Get a named connection from the application context, without opening it.
@@ -581,8 +592,85 @@ pub fn connection_for<DB: Backend>() -> Result<Connection<DB>> {
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]
-pub fn named_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
-    manager().named_for(name)
+pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
+    manager().connection_for(name)
+}
+
+/// Begin a writer transaction on the default connection.
+///
+/// # Errors
+/// Fails on connection lookup, writer acquisition or transaction startup.
+/// # Panics
+/// Panics outside an application context.
+#[cfg(feature = "database")]
+#[track_caller]
+pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
+    let connection = default_connection();
+    async move { connection?.begin().await }
+}
+
+/// Run a callback in a writer transaction on the default connection.
+/// Commit when the callback succeeds, and roll back when it returns an error.
+///
+/// # Errors
+/// Returns connection lookup, startup, callback, commit, rollback or deferred callback failures.
+/// # Panics
+/// Panics outside an application context.
+///
+/// ```no_run
+/// # #[cfg(feature = "database")]
+/// # async fn example() -> laravel::Result<()> {
+/// use laravel::db;
+///
+/// let order_id = db::transaction(async |tx| {
+///     let order = db::query!(tx, "INSERT INTO orders (total) VALUES (100)").insert().await?;
+///     db::query!(tx, "INSERT INTO audits (subject) VALUES ('order')").insert().await?;
+///     Ok(order.last_insert_id()?)
+/// })
+/// .await?;
+/// # Ok(()) }
+/// ```
+#[cfg(feature = "database")]
+#[track_caller]
+pub fn transaction<T, F>(callback: F) -> impl Future<Output = Result<T>>
+where
+    F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
+{
+    let connection = default_connection();
+    async move { connection?.transaction(callback).await }
+}
+
+/// Retry a complete transaction on the default connection after a classified concurrency failure.
+/// See [`AnyConnection::transaction_with_attempts`] for the retry rules.
+///
+/// # Errors
+/// Returns connection lookup failures, invalid attempt counts, exhaustion or non-retryable errors.
+/// # Panics
+/// Panics outside an application context.
+#[cfg(feature = "database")]
+#[track_caller]
+pub fn transaction_with_attempts<T, F>(attempts: u32, callback: F) -> impl Future<Output = Result<T>>
+where
+    F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T> + Clone,
+{
+    let connection = default_connection();
+    async move { connection?.transaction_with_attempts(attempts, callback).await }
+}
+
+/// Call `callback` after each successful managed query on every connection.
+/// The callback receives redacted binding values by default.
+///
+/// # Panics
+/// Panics outside an application context, or when the manager isn't registered.
+///
+/// ```no_run
+/// laravel::db::listen(|query| {
+///     tracing::debug!(connection = %query.connection, sql = %query.sql, elapsed = ?query.elapsed);
+/// });
+/// ```
+#[track_caller]
+pub fn listen(callback: impl Fn(&QueryInfo) + Send + Sync + 'static) {
+    manager().listen(callback);
 }
 
 /// Run a future with a task-local default connection in the application context.
@@ -594,7 +682,7 @@ pub fn named_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
 /// ```no_run
 /// # async fn example() {
 /// laravel::db::using_connection("reporting", async {
-///     assert_eq!(laravel::db::manager().default_connection(), "reporting");
+///     assert_eq!(laravel::db::manager().default_connection_name(), "reporting");
 /// }).await;
 /// # }
 /// ```

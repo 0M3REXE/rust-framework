@@ -1,0 +1,601 @@
+//! The `cloud` driver: Laravel Cloud's managed queues.
+//!
+//! Managed queues are SQS queues. When Laravel Cloud runs its agent beside a worker, the agent
+//! receives the worker's messages and owns their reservations: the worker asks it for the next
+//! job over a Unix socket, and reports each job's outcome back. A release reports the message
+//! as released with its delay, and the agent hides it until then.
+//!
+//! The connection reports to Laravel Cloud's event socket as it goes: each job queued, started
+//! and finished, and each job that fails for good, which Laravel Cloud keeps instead of the
+//! failed jobs table. Laravel Cloud's dashboard retries a failed job by running `queue:retry` with
+//! a URL, which [`dashboard::jobs`] reads the jobs from.
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::time::Instant;
+
+use super::sqs::{Opened, Reserved, Sqs, SqsDriver, SqsJob, released_for};
+use super::{Driver, Failed, QueueSizes, ReservedJob};
+use crate::config::queue::CloudQueue;
+use crate::{Error, Result};
+
+#[cfg(feature = "database")]
+pub(crate) mod dashboard;
+
+/// The `cloud` driver: SQS, with the agent handing out jobs when it's enabled.
+pub(crate) struct CloudDriver {
+    sqs: SqsDriver,
+    agent: Option<Arc<Agent>>,
+    events: Arc<Events>,
+}
+
+impl CloudDriver {
+    pub(crate) async fn connect(config: &CloudQueue) -> Result<Self> {
+        Ok(Self {
+            sqs: SqsDriver(Arc::new(Sqs::connect(&config.connection).await)),
+            agent: config.agent.as_deref().map(Agent::new).transpose()?.map(Arc::new),
+            events: Arc::new(Events::new(&config.events)),
+        })
+    }
+}
+
+impl Driver for CloudDriver {
+    type Job = CloudJob;
+
+    async fn push(&self, queue: &str, payload: String, delay: Duration) -> Result<()> {
+        self.sqs.push(queue, payload, delay).await?;
+        self.queued(queue).await;
+
+        Ok(())
+    }
+
+    /// Send the jobs in SQS batches, then report each one queued.
+    async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
+        let count = payloads.len();
+        self.sqs.bulk(queue, payloads).await?;
+        for _ in 0..count {
+            self.queued(queue).await;
+        }
+
+        Ok(())
+    }
+
+    async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
+        self.sqs.sizes(queue).await
+    }
+
+    /// The agent serves one queue, so a worker for several queues receives from SQS itself.
+    async fn reserve(&self, queues: &[String]) -> Result<Option<CloudJob>> {
+        let source = match (&self.agent, queues) {
+            (Some(agent), [queue]) => self.next(agent, queue).await?.map(Source::Agent),
+            _ => self.sqs.reserve(queues).await?.map(Source::Sqs),
+        };
+        let Some(source) = source else {
+            return Ok(None);
+        };
+
+        let job = CloudJob {
+            queue: match &source {
+                Source::Sqs(job) => job.queue().to_owned(),
+                Source::Agent(job) => job.queue.clone(),
+            },
+            source,
+            events: Arc::clone(&self.events),
+            started: Instant::now(),
+            started_at: timestamp(),
+        };
+        self.events
+            .emit(json!({
+                "_cloud_event": "queue",
+                "timestamp": job.started_at,
+                "type": "started",
+                "queue": job.queue,
+            }))
+            .await;
+
+        Ok(Some(job))
+    }
+
+    async fn clear(&self, queue: &str) -> Result<u64> {
+        self.sqs.clear(queue).await
+    }
+}
+
+impl CloudDriver {
+    /// Report a job queued to Laravel Cloud.
+    async fn queued(&self, queue: &str) {
+        self.events
+            .emit(json!({
+                "_cloud_event": "queue",
+                "timestamp": timestamp(),
+                "type": "queued",
+                "queue": queue,
+            }))
+            .await;
+    }
+
+    /// The next due job from the agent, sending on the ones that aren't due, as the `sqs` driver
+    /// does.
+    async fn next(&self, agent: &Arc<Agent>, queue: &str) -> Result<Option<AgentJob>> {
+        let sqs = &self.sqs.0;
+        loop {
+            let Some(message) = agent.next(sqs, queue).await? else {
+                return Ok(None);
+            };
+            match sqs.open(message.body, message.received).await? {
+                Opened::Due(reserved) => {
+                    return Ok(Some(AgentJob {
+                        agent: Arc::clone(agent),
+                        sqs: Arc::clone(sqs),
+                        message_id: message.id,
+                        receipt: message.receipt,
+                        queue: queue.to_owned(),
+                        reserved,
+                    }));
+                }
+                Opened::Early { envelope, wait } => {
+                    // A spawned hop finishes when the worker stops, so it can't send a copy and keep the message...
+                    let (sqs, agent) = (Arc::clone(sqs), Arc::clone(agent));
+                    crate::task::spawn(async move {
+                        sqs.send(&message.url, envelope, wait, None).await?;
+                        agent
+                            .report(&message.id, message.receipt.as_deref(), "processed", None)
+                            .await
+                    })
+                    .await??;
+                }
+            }
+        }
+    }
+}
+
+/// A job from a managed queue, which reports how it ends to Laravel Cloud.
+pub(crate) struct CloudJob {
+    source: Source,
+    queue: String,
+    events: Arc<Events>,
+    started: Instant,
+    /// When the job was reserved, as Laravel Cloud's events give times.
+    started_at: String,
+}
+
+enum Source {
+    Sqs(SqsJob),
+    Agent(AgentJob),
+}
+
+impl CloudJob {
+    fn reserved(&self) -> &Reserved {
+        match &self.source {
+            Source::Sqs(job) => job.reserved(),
+            Source::Agent(job) => &job.reserved,
+        }
+    }
+
+    async fn delete_message(&self) -> Result<bool> {
+        match &self.source {
+            Source::Sqs(job) => job.delete().await,
+            Source::Agent(job) => {
+                job.agent.processed(job).await?;
+                job.sqs.forget(&job.reserved).await;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Tell Laravel Cloud the job finished, as `processed`, `released` or `failed`.
+    async fn finished(&self, kind: &str, timestamp: String) {
+        let duration = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
+
+        self.events
+            .emit(json!({
+                "_cloud_event": "queue",
+                "timestamp": timestamp,
+                "type": kind,
+                "queue": self.queue,
+                "duration_ms": duration,
+            }))
+            .await;
+    }
+}
+
+impl ReservedJob for CloudJob {
+    fn queue(&self) -> &str {
+        &self.queue
+    }
+
+    fn payload(&self) -> &str {
+        &self.reserved().payload
+    }
+
+    fn attempts(&self) -> u32 {
+        self.reserved().attempts
+    }
+
+    /// The agent keeps the reservations of the jobs it hands out.
+    async fn renew(&self) -> Result<bool> {
+        match &self.source {
+            Source::Sqs(job) => job.renew().await,
+            Source::Agent(_) => Ok(true),
+        }
+    }
+
+    async fn delete(&self) -> Result<bool> {
+        let deleted = self.delete_message().await?;
+        if deleted {
+            self.finished("processed", timestamp()).await;
+        }
+
+        Ok(deleted)
+    }
+
+    /// The agent hides a job it handed out for the delay, as the `sqs` driver does.
+    async fn release(&self, delay: Duration) -> Result<bool> {
+        let released = match &self.source {
+            Source::Sqs(job) => job.release(delay).await?,
+            Source::Agent(job) => {
+                job.agent
+                    .report(
+                        &job.message_id,
+                        job.receipt.as_deref(),
+                        "released",
+                        Some(released_for(delay)),
+                    )
+                    .await?;
+                true
+            }
+        };
+        self.finished("released", timestamp()).await;
+
+        Ok(released)
+    }
+
+    /// Laravel Cloud keeps the failed job, so it isn't kept in the failed jobs table too.
+    async fn fail(&self, error: &Error) -> Result<Failed> {
+        if !self.delete_message().await? {
+            return Ok(Failed::Lost);
+        }
+
+        let failed_at = timestamp();
+        let payload = self.payload();
+        let job_name = serde_json::from_str::<Value>(payload)
+            .ok()
+            .and_then(|payload| Some(payload.get("job")?.as_str()?.to_owned()))
+            .unwrap_or_default();
+        self.events
+            .emit(json!({
+                "_cloud_event": "failed_job",
+                "id": crate::str::uuid7().to_string(),
+                "queue": self.queue,
+                "started_at": self.started_at,
+                "attempts": self.attempts(),
+                "payload": payload,
+                "exception_preview": preview(error).chars().take(1001).collect::<String>(),
+                "job_name": job_name,
+                "exception": describe(error),
+            }))
+            .await;
+        self.finished("failed", failed_at).await;
+
+        Ok(Failed::Kept)
+    }
+}
+
+pub(crate) struct AgentJob {
+    agent: Arc<Agent>,
+    sqs: Arc<Sqs>,
+    message_id: String,
+    receipt: Option<String>,
+    queue: String,
+    reserved: Reserved,
+}
+
+struct AgentMessage {
+    id: String,
+    receipt: Option<String>,
+    url: String,
+    body: String,
+    received: u32,
+}
+
+/// The agent can't be reached, or can't serve jobs, so the worker stops for Laravel Cloud to
+/// restart it.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct AgentUnreachable(String);
+
+fn unreachable(message: impl Into<String>) -> Error {
+    Error::new(500, AgentUnreachable(message.into()))
+}
+
+/// Laravel Cloud's agent, over its Unix socket.
+struct Agent {
+    client: reqwest::Client,
+}
+
+impl Agent {
+    /// How long the agent may hold a request for the next job before saying there's none.
+    const NEXT_TIMEOUT: Duration = Duration::from_secs(65);
+
+    /// How long the agent may take to accept an outcome.
+    const RESULT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    #[cfg(unix)]
+    fn new(socket: &Path) -> Result<Self> {
+        let client = reqwest::Client::builder()
+            .unix_socket(socket)
+            .build()
+            .map_err(|error| {
+                Error::msg(
+                    500,
+                    format!("The Laravel Cloud agent's client couldn't be built: {error}"),
+                )
+            })?;
+
+        Ok(Self { client })
+    }
+
+    #[cfg(not(unix))]
+    fn new(_socket: &Path) -> Result<Self> {
+        Err(Error::msg(500, "The Laravel Cloud agent needs a Unix socket"))
+    }
+
+    /// Ask the agent for the next job, which it holds the request for until one arrives. A
+    /// failed request is tried twice more, after no wait and then half a second.
+    async fn next(&self, sqs: &Sqs, queue: &str) -> Result<Option<AgentMessage>> {
+        let mut waits = [Duration::ZERO, Duration::from_millis(500)].into_iter();
+        let response = loop {
+            let sent = self
+                .client
+                .get("http://localhost/next")
+                .timeout(Self::NEXT_TIMEOUT)
+                .send()
+                .await;
+            let retry = match &sent {
+                Ok(response) => !response.status().is_success(),
+                Err(_) => true,
+            };
+            match waits.next() {
+                Some(wait) if retry => tokio::time::sleep(wait).await,
+                _ => break sent,
+            }
+        };
+        let response = response.map_err(|error| {
+            unreachable(format!(
+                "The Laravel Cloud agent runtime socket is unreachable: {error}"
+            ))
+        })?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NO_CONTENT {
+            return Ok(None);
+        }
+        if status != reqwest::StatusCode::OK {
+            return Err(unreachable(format!(
+                "The Laravel Cloud agent returned HTTP {} from GET /next.",
+                status.as_u16()
+            )));
+        }
+
+        let body = response.bytes().await.map_err(|error| {
+            unreachable(format!(
+                "The Laravel Cloud agent runtime socket is unreachable: {error}"
+            ))
+        })?;
+        let message = match serde_json::from_slice::<Value>(&body) {
+            Ok(message @ Value::Object(_)) => message,
+            _ => {
+                return Err(unreachable(
+                    "The Laravel Cloud agent returned a non-array body from GET /next.",
+                ));
+            }
+        };
+        let Some(message_id) = message["messageId"].as_str().filter(|id| !id.is_empty()) else {
+            return Ok(None);
+        };
+        let received = match &message["attributes"]["ApproximateReceiveCount"] {
+            Value::Number(count) => count.as_u64(),
+            Value::String(count) => count.parse().ok(),
+            _ => None,
+        };
+        let url = match message["queueUrl"].as_str() {
+            Some(url) => url.to_owned(),
+            None => sqs.url(queue).await?,
+        };
+
+        Ok(Some(AgentMessage {
+            id: message_id.to_owned(),
+            receipt: message["receiptHandle"].as_str().map(str::to_owned),
+            url,
+            body: message["body"].as_str().unwrap_or_default().to_owned(),
+            received: received.and_then(|count| u32::try_from(count).ok()).unwrap_or(1),
+        }))
+    }
+
+    /// Tell the agent a job's message is done with, so it deletes the message.
+    async fn processed(&self, job: &AgentJob) -> Result<()> {
+        self.report(&job.message_id, job.receipt.as_deref(), "processed", None)
+            .await
+    }
+
+    /// Report what became of a message: `processed`, for the agent to delete it, or `released`,
+    /// for the agent to hide it for `delay` seconds. A request that can't connect is tried three
+    /// times, a tenth of a second apart.
+    async fn report(&self, id: &str, receipt: Option<&str>, status: &str, delay: Option<i32>) -> Result<()> {
+        let mut outcome = json!({ "messageId": id });
+        if let Some(receipt) = receipt {
+            outcome["receiptHandle"] = receipt.into();
+        }
+        outcome["status"] = status.into();
+        if let Some(delay) = delay {
+            outcome["delay"] = delay.into();
+        }
+        let body = outcome.to_string();
+
+        let mut attempt = 1;
+        let response = loop {
+            let sent = self
+                .client
+                .post("http://localhost/result")
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.clone())
+                .timeout(Self::RESULT_TIMEOUT)
+                .send()
+                .await;
+            match sent {
+                Err(_) if attempt < 3 => {
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                sent => {
+                    break sent.map_err(|error| {
+                        unreachable(format!(
+                            "The Laravel Cloud agent runtime socket is unreachable: {error}"
+                        ))
+                    })?;
+                }
+            }
+        };
+
+        let status = response.status();
+        if status.is_server_error() {
+            return Err(unreachable(format!(
+                "The Laravel Cloud agent returned HTTP {} from POST /result.",
+                status.as_u16()
+            )));
+        }
+        if !status.is_success() {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "The Laravel Cloud agent returned HTTP {} from POST /result.",
+                    status.as_u16()
+                ),
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+/// Laravel Cloud's event socket, which takes one JSON event per line.
+///
+/// An event that can't be written is dropped, so Laravel Cloud being unreachable never fails a job.
+pub(crate) struct Events {
+    address: String,
+    socket: tokio::sync::Mutex<Option<Box<dyn AsyncWrite + Send + Unpin>>>,
+}
+
+impl Events {
+    /// How long connecting to the socket, or writing an event, may take.
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
+    pub(crate) fn new(address: &str) -> Self {
+        Self {
+            address: address.to_owned(),
+            socket: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    /// Write an event, connecting first if the socket isn't connected.
+    async fn emit(&self, event: Value) {
+        let mut line = event.to_string();
+        line.push('\n');
+
+        let mut socket = self.socket.lock().await;
+        if socket.is_none() {
+            match tokio::time::timeout(Self::TIMEOUT, self.connect()).await {
+                Ok(Ok(connected)) => *socket = Some(connected),
+                Ok(Err(error)) => return self.dropped(&error),
+                Err(_) => return self.dropped(&"connecting timed out"),
+            }
+        }
+        let Some(stream) = socket.as_mut() else {
+            return;
+        };
+        match tokio::time::timeout(Self::TIMEOUT, stream.write_all(line.as_bytes())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                *socket = None;
+                self.dropped(&error);
+            }
+            Err(_) => {
+                *socket = None;
+                self.dropped(&"writing timed out");
+            }
+        }
+    }
+
+    async fn connect(&self) -> std::io::Result<Box<dyn AsyncWrite + Send + Unpin>> {
+        if let Some(address) = self.address.strip_prefix("tcp://") {
+            return Ok(Box::new(tokio::net::TcpStream::connect(address).await?));
+        }
+        let path = self.address.strip_prefix("unix://").unwrap_or(&self.address);
+
+        #[cfg(unix)]
+        return Ok(Box::new(tokio::net::UnixStream::connect(path).await?));
+        #[cfg(not(unix))]
+        Err(std::io::Error::other(format!("[{path}] is a Unix socket")))
+    }
+
+    fn dropped(&self, error: &dyn std::fmt::Display) {
+        tracing::debug!(
+            target: "laravel::queue",
+            socket = %self.address,
+            %error,
+            "A Laravel Cloud queue event couldn't be sent"
+        );
+    }
+}
+
+/// The current time on the application's clock, in UTC, as Laravel Cloud's events give times.
+fn timestamp() -> String {
+    jiff::Timestamp::try_from(crate::clock::system_now())
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y-%m-%d %H:%M:%S%.6f")
+        .to_string()
+}
+
+/// An error's type and message, and where it was made.
+fn preview(error: &Error) -> String {
+    match error.location() {
+        Some(location) => format!(
+            "{}: {error} in {}:{}",
+            error.type_name(),
+            location.file(),
+            location.line()
+        ),
+        None => format!("{}: {error}", error.type_name()),
+    }
+}
+
+/// An error in full: its preview, its causes, and its backtrace when one was captured.
+fn describe(error: &Error) -> String {
+    let mut described = preview(error);
+    for cause in error.chain().skip(1) {
+        let _ = write!(described, "\nCaused by: {cause}");
+    }
+    if let Some(backtrace) = error.backtrace() {
+        let _ = write!(described, "\nStack trace:\n{backtrace}");
+    }
+
+    described
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_times_are_utc_with_microseconds() {
+        let time = timestamp();
+
+        assert_eq!(time.len(), "2026-10-21 13:31:20.123456".len(), "{time}");
+        assert_eq!(&time[10..11], " ");
+        assert_eq!(&time[19..20], ".");
+    }
+}

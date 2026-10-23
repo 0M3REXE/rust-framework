@@ -1,17 +1,21 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`,
-//! `#[laravel::event::listener]`, `laravel::event::Event`,
+//! `#[laravel::event::listener]`, `laravel::event::Event`, `#[laravel::queue::job]`,
+//! `#[laravel::queue::middleware]`, `#[laravel::queue::callback]`,
 //! `laravel::validation::Validate`, and `laravel::db::{query!, FromRow, Json, Enum}`.
 
 mod command;
 mod database_enum;
 mod event;
 mod from_row;
+mod job;
+mod job_middleware;
 mod json;
 mod listener;
 mod middleware;
 mod once;
 mod query;
+mod queue_callback;
 mod resource;
 mod section;
 mod service;
@@ -85,11 +89,12 @@ pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
     .into()
 }
 
-/// Register an async event listener for opt-in discovery: `#[listener]` or `#[listener(after_commit)]`.
+/// Register an async event listener for opt-in discovery: `#[listener]`, `#[listener(after_commit)]`,
+/// or `#[listener(queued, ..)]` on an async function or a listener struct's impl.
 #[proc_macro_attribute]
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as listener::Args);
-    listener::expand(args, parse_macro_input!(input as syn::ItemFn))
+    listener::expand(args, parse_macro_input!(input as syn::Item))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
@@ -107,6 +112,41 @@ pub fn status(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn resource(input: TokenStream) -> TokenStream {
     resource::expand(parse_macro_input!(input as syn::UseTree))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make a serializable struct a queued job, from the impl holding its async `handle` method:
+/// `#[job]` or `#[job(queue = "podcasts", tries = 3)]`. Use through `laravel::queue::job`.
+#[proc_macro_attribute]
+pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
+    let options = parse_macro_input!(args as job::Options);
+    job::expand(options, parse_macro_input!(input as syn::ItemImpl))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make an async function or a serializable struct's impl a batch or chain callback:
+/// `#[callback]` or `#[callback(name = "..")]`. Function arguments other than `&Batch`,
+/// `&Error`, `Inject<T>` and `Section<T>` become captured fields. Use through `laravel::queue::callback`.
+#[proc_macro_attribute]
+pub fn queue_callback(args: TokenStream, input: TokenStream) -> TokenStream {
+    let options = parse_macro_input!(args as queue_callback::Options);
+    queue_callback::expand_item(options, parse_macro_input!(input as syn::Item))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Turn an async function into job middleware: a struct named after the function, with the
+/// arguments after `next` as its fields. Use through `laravel::queue::middleware`.
+#[proc_macro_attribute]
+pub fn job_middleware(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`middleware` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    job_middleware::expand(parse_macro_input!(input as syn::ItemFn))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
@@ -213,7 +253,6 @@ fn embed_directory(relative: &str) -> Result<proc_macro2::TokenStream, String> {
 
     let mut files = Vec::new();
     collect(&directory, "", &mut files).map_err(|error| format!("{} can't be read: {error}", directory.display()))?;
-    // Sort so the files can be found by binary search...
     files.sort();
 
     let directory = path_string(&directory)?;
@@ -230,8 +269,6 @@ fn embed_directory(relative: &str) -> Result<proc_macro2::TokenStream, String> {
     })
 }
 
-/// Every file under the directory, by its path relative to the directory,
-/// with `/` separators.
 fn collect(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(directory)? {
         let entry = entry?;

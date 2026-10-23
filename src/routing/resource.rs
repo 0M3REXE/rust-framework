@@ -1,8 +1,6 @@
-//! Resource routes: the conventional routes for creating, reading, updating and deleting a
-//! resource, registered from a module of handlers.
-
 use std::collections::HashMap;
 use std::fmt;
+use std::panic::Location;
 
 use axum::handler::Handler;
 use http::Method;
@@ -50,7 +48,6 @@ impl Action {
         }
     }
 
-    /// Whether the action is about one existing resource, so its URI names it.
     const fn is_member(self) -> bool {
         matches!(self, Self::Show | Self::Edit | Self::Update | Self::Destroy)
     }
@@ -112,6 +109,7 @@ macro_rules! actions {
     ($($name:ident => $action:ident: $description:literal),* $(,)?) => {
         $(
             #[doc = $description]
+            #[track_caller]
             pub fn $name<H, T>(self, handler: H) -> Self
             where
                 H: Handler<T, ()>,
@@ -129,15 +127,21 @@ impl Resource {
         Self::default()
     }
 
+    #[track_caller]
     fn action<H, T>(mut self, action: Action, handler: H) -> Self
     where
         H: Handler<T, ()>,
         T: 'static,
     {
         self.handlers.retain(|(existing, _)| *existing != action);
+        let location = Location::caller();
         self.handlers.push((
             action,
-            Box::new(move |router: &mut Router, methods: &[Method], uri: &str| router.on_index(methods, uri, handler)),
+            Box::new(move |router: &mut Router, methods: &[Method], uri: &str| {
+                let index = router.on_index(methods, uri, handler);
+                router.route_at(index).location = location;
+                index
+            }),
         ));
         self
     }
@@ -180,6 +184,7 @@ impl __SkipAction for __Probe<__Missing> {
 
 #[doc(hidden)]
 pub trait __AddAction<T> {
+    #[track_caller]
     fn __action(&self, resource: Resource, action: Action) -> Resource;
 }
 
@@ -188,6 +193,7 @@ where
     H: Handler<T, ()>,
     T: 'static,
 {
+    #[track_caller]
     fn __action(&self, resource: Resource, action: Action) -> Resource {
         resource.action(action, self.0.clone())
     }
@@ -363,7 +369,6 @@ impl<'a> ResourceRoutes<'a> {
             .collect()
     }
 
-    /// Recompute every route's URI after a change to how they're built.
     fn rebuild(&mut self) {
         for (action, index) in self.routes.clone() {
             let uri = join(&self.prefix, &self.uri(action));
@@ -371,7 +376,6 @@ impl<'a> ResourceRoutes<'a> {
         }
     }
 
-    /// Record definitions that can't work, for the application to report when it starts.
     fn check(&mut self) {
         let invalid_name = self.name.is_empty()
             || self
@@ -398,7 +402,6 @@ impl<'a> ResourceRoutes<'a> {
         }
     }
 
-    /// The action's URI, before the group's prefix.
     fn uri(&self, action: Action) -> String {
         let segments: Vec<&str> = self.name.split('.').collect();
         let Some((last, parents)) = segments.split_last() else {
@@ -426,8 +429,6 @@ impl<'a> ResourceRoutes<'a> {
         uri.concat()
     }
 
-    /// The parameter naming one of a segment's resources: one given with `parameters`, or the
-    /// segment's singular, with dashes as underscores.
     fn parameter(&self, segment: &str) -> String {
         self.parameters
             .get(segment)

@@ -300,6 +300,10 @@ The page is self-contained, so it works without your application's asset build o
 
 Its **Application frame** inspector shows the first line of your own code in the error's stack trace, highlighted in a source excerpt. The inspector skips framework code and your `vendor` and `target` directories. The page's heading and JSON responses still point to where the error was converted with `?`. Template failures also show the template's source.
 
+Missing views point to the `view(..)` call, or to `route.view(..)` for a view route. When a handler requests an unregistered service through `Inject<T>`, the error points to the route registration because the handler never ran. These locations appear in the page's source excerpt, JSON responses, and logs. A failure inside a registered service's factory keeps its original location.
+
+An unregistered service requested with `laravel::resolve::<T>()` points to that call. An undefined database connection points to the connection lookup call. These locations also appear in JSON responses and logs.
+
 > [!NOTE]
 > The stack trace is the current thread's, so an error in a spawned task can't point back to the code that spawned it. Release builds without debug symbols may have no frames to show. When the inspector finds no frame of your own, the page shows the **Caller location**, where the error was converted, or for a [panic](#panics), the **Panic location**. Files that aren't on disk show "Source unavailable".
 
@@ -338,6 +342,8 @@ The component receives the error's `status` and `message` as props, along with y
 ### Panics
 
 If a handler panics, Laravel Omega catches the panic and renders it as a `500`, the same as a returned failure, so your middleware and error pages, such as [Inertia's](inertia.md#error-pages), still apply. The panic is [logged](logging.md#errors-and-panics) with the file and line where it happened, and your application carries on serving other requests.
+
+A panic in one of your error renderers or pages is caught too, but it can't be rendered through them again. Laravel Omega reports it and answers with a built-in `500`: in debug mode, always JSON with the panic message, so you can see what went wrong whatever the request accepts; otherwise a plain "Server Error" page or JSON body.
 
 Laravel Omega reads a [streamed response](responses.md#streamed-responses) after sending its status, so a panic during that read can't become an error page. Laravel Omega reports the panic the same way and ends the response abruptly, so the client can tell it was cut short.
 
@@ -434,7 +440,6 @@ In renderers, reporters, and tests, you can look inside an `Error`:
 
 ```rust
 error.status();                         // its explicit status, or 500; type statuses are resolved when rendered
-error.is_http();                        // whether it came from `abort`
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type
 error.chain();                          // the error and the errors that caused it

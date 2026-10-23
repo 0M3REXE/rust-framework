@@ -9,7 +9,7 @@
 //!   work in any context.
 //! - [`once`](crate::once()) memoizes within one context, so its results last
 //!   as long as the request or the scope.
-//! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::Redirect::back)'s
+//! - [`laravel::cookie`](crate::cookie) and [`Redirect::back`](crate::http::Redirect::back)'s
 //!   referer belong to a request.
 //!
 //! The application adds values of its own with [`add`], such as the user a
@@ -29,12 +29,12 @@ use serde::Serialize;
 pub(crate) use self::body::InContext;
 use self::once::Memos;
 pub use self::once::{once, once_for};
-use self::values::Values;
+pub(crate) use self::values::Values;
 pub use self::values::{add, add_hidden, all, forget, forget_hidden, get, get_hidden, has};
 use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
-use crate::container::{BuildScope, Product, Services};
+use crate::container::{BuildScope, Services};
 use crate::crypt::{AppEncrypter, Encrypter};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
@@ -74,12 +74,9 @@ tokio::task_local! {
 #[derive(Clone)]
 pub struct Context {
     state: Arc<State>,
-    /// What the factory waiting for this work builds, if any.
     building: Option<BuildScope>,
-    /// The database transaction the task is in, if any.
     #[cfg(feature = "database")]
     transaction: Option<Arc<crate::db::callbacks::Frame>>,
-    /// The connections the task's queries use by default.
     #[cfg(feature = "database")]
     database_defaults: crate::db::defaults::Defaults,
 }
@@ -87,24 +84,17 @@ pub struct Context {
 struct State {
     app: Arc<Shared>,
     console_definition: OnceLock<clap::Command>,
-    /// The span of the console command this context runs, if it has one.
     command_span: OnceLock<tracing::Span>,
     command_signals: OnceLock<crate::console::signals::Callbacks>,
     memos: Memos,
     cache_memos: crate::cache::Memos,
     #[cfg(feature = "database")]
     database_routing: crate::db::routing::States,
-    /// Data shared with every view rendered in this context. It's behind an
-    /// `Arc`, so reading it for a render is free. `share` copies it only
-    /// while a render still holds the last version.
     view_data: Mutex<Arc<ViewData>>,
-    /// The values the application added. They're behind an `Arc`, so a log
-    /// line reads them without copying.
     values: Mutex<Arc<Values>>,
     request: Option<RequestState>,
 }
 
-/// What every context of an application shares.
 #[derive(Debug)]
 pub(crate) struct Shared {
     pub(crate) commands: Commands,
@@ -122,21 +112,13 @@ pub(crate) struct Shared {
     pub(crate) http_client_fakes: Arc<crate::http::client::Fakes>,
 }
 
-/// What only a request's context has.
 pub(crate) struct RequestState {
-    /// The scheme and host of the request, such as `https://example.com`.
     root: String,
     referer: Option<String>,
-    /// The session, once `StartSession` has started it. If two
-    /// `StartSession` middleware run, it's the innermost one's session, as
-    /// with the `Session` extractor.
     session: Mutex<Option<Session>>,
-    /// The request's Inertia, once Inertia's middleware has started it.
     #[cfg(feature = "inertia")]
     inertia: Mutex<Option<crate::inertia::Inertia>>,
-    /// The input a browser form sent, once its body is read, for invalid input to flash back.
     input: Mutex<Option<Arc<serde_json::Map<String, serde_json::Value>>>>,
-    /// Where a test request keeps the errors it reports.
     reports: Option<RecordReports>,
 }
 
@@ -153,7 +135,6 @@ impl RequestState {
         }
     }
 
-    /// Keep the errors the request reports, for a test's assertions.
     pub(crate) fn recording_reports(mut self, reports: Option<RecordReports>) -> Self {
         self.reports = reports;
 
@@ -162,7 +143,6 @@ impl RequestState {
 }
 
 impl Context {
-    /// A fresh context in the application, for a request or for work with no request.
     pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
         Self {
             state: Arc::new(State {
@@ -186,7 +166,6 @@ impl Context {
         }
     }
 
-    /// A fresh context for a factory, such as a service's.
     pub(crate) fn building(app: Arc<Shared>, scope: BuildScope) -> Self {
         Self {
             building: Some(scope),
@@ -194,17 +173,15 @@ impl Context {
         }
     }
 
-    /// What the factory waiting for this work builds, if any, until its build is done.
-    pub(crate) fn being_built(&self) -> Option<&Product> {
-        self.build_scope().map(BuildScope::product)
-    }
-
-    /// The active factory's dependency tracking, shared with its resolver.
     pub(crate) fn build_scope(&self) -> Option<&BuildScope> {
         self.building.as_ref().filter(|scope| scope.active())
     }
 
-    /// This context, for work no factory waits for, such as background work.
+    /// A fresh context in this context's application, with no request, such as a queued job's.
+    pub(crate) fn fresh(&self) -> Self {
+        Self::new(Arc::clone(&self.state.app), None)
+    }
+
     pub(crate) fn without_factory(mut self) -> Self {
         self.building = None;
         self
@@ -222,13 +199,6 @@ impl Context {
         context
     }
 
-    /// The current context, for helpers that can't work without one.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside of the application, naming the helper. Calling a
-    /// helper there is a mistake in the code, like using a service that was
-    /// never registered.
     #[track_caller]
     pub(crate) fn expect(helper: &str) -> Self {
         // Avoid `unwrap_or_else` so panics report the caller's location...
@@ -239,12 +209,6 @@ impl Context {
         context
     }
 
-    /// The current context, for a helper's future that looks for it when
-    /// first polled, naming where the helper was called.
-    ///
-    /// # Panics
-    ///
-    /// Panics outside of the application, like [`Context::expect`].
     pub(crate) fn expect_for(helper: &str, caller: &'static Location<'static>) -> Self {
         Self::current().unwrap_or_else(|| Self::missing(helper, Some(caller)))
     }
@@ -273,8 +237,6 @@ impl Context {
         CURRENT.scope(self, future)
     }
 
-    /// Run a function in this context. Use it to poll something, such as a
-    /// response's body, outside the future the context was scoped to.
     pub(crate) fn sync_scope<R>(self, function: impl FnOnce() -> R) -> R {
         #[cfg(feature = "database")]
         return crate::db::defaults::sync_scope(self.database_defaults.clone(), || {
@@ -284,9 +246,6 @@ impl Context {
         CURRENT.sync_scope(self, function)
     }
 
-    /// Report a failure that can't become a response, such as one while
-    /// streaming a response. The exception handler logs the failure and
-    /// passes it to the reporters.
     pub(crate) fn report(&self, error: crate::Error) {
         let reported = self.state.app.exceptions.report(&error);
 
@@ -301,24 +260,19 @@ impl Context {
         }
     }
 
-    /// The application's exception handler.
     #[cfg(feature = "inertia")]
     pub(crate) fn exceptions(&self) -> &ExceptionHandler {
         &self.state.app.exceptions
     }
 
-    /// Admit background work while the application is running.
     pub(crate) fn background(&self) -> Option<Background> {
         self.state.app.shutdown.background()
     }
 
-    /// Resolves once the server begins to stop.
     pub(crate) fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
         self.state.app.shutdown.begun()
     }
 
-    /// Resolves once the server cuts off the requests still running, at
-    /// the end of its grace period.
     pub(crate) fn cutting_off(&self) -> impl Future<Output = ()> + Send + 'static {
         self.state.app.shutdown.cutting_off()
     }
@@ -353,7 +307,6 @@ impl Context {
         let _ = self.state.command_span.set(span);
     }
 
-    /// The span of the console command this context runs, or a disabled span.
     pub(crate) fn command_span(&self) -> tracing::Span {
         self.state
             .command_span
@@ -386,17 +339,14 @@ impl Context {
         &self.state.app.config
     }
 
-    /// The application's views.
     pub(crate) fn views(&self) -> &Views {
         &self.state.app.views
     }
 
-    /// Packages' assets.
     pub(crate) fn assets(&self) -> &crate::routing::assets::Assets {
         &self.state.app.assets
     }
 
-    /// Share data with every view rendered in this context.
     pub(crate) fn share_with_views(&self, name: &str, value: impl Serialize) {
         // Serialize before locking because serialization may share data itself...
         let value = serde_json::to_value(value);
@@ -405,12 +355,10 @@ impl Context {
         Arc::make_mut(&mut data).insert_serialized(name.to_owned(), value);
     }
 
-    /// The data shared with every view rendered in this context.
     pub(crate) fn view_data(&self) -> Arc<ViewData> {
         Arc::clone(&self.state.view_data.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// The request's session, once it's started.
     pub(crate) fn session(&self) -> Option<Session> {
         self.state
             .request
@@ -421,14 +369,12 @@ impl Context {
             .clone()
     }
 
-    /// Remember the request's session, for helpers such as `csrf_token()`.
     pub(crate) fn set_session(&self, session: Session) {
         if let Some(request) = &self.state.request {
             *request.session.lock().unwrap_or_else(PoisonError::into_inner) = Some(session);
         }
     }
 
-    /// The input the request's browser form sent, once its body is read.
     pub(crate) fn form_input(&self) -> Option<Arc<serde_json::Map<String, serde_json::Value>>> {
         self.state
             .request
@@ -439,14 +385,12 @@ impl Context {
             .clone()
     }
 
-    /// Remember the input the request's browser form sent, to flash back when it's invalid.
     pub(crate) fn set_form_input(&self, input: serde_json::Map<String, serde_json::Value>) {
         if let Some(request) = &self.state.request {
             *request.input.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(input));
         }
     }
 
-    /// The request's Inertia, for helpers such as `inertia::render()`.
     #[cfg(feature = "inertia")]
     pub(crate) fn inertia(&self) -> Option<crate::inertia::Inertia> {
         self.state
@@ -458,7 +402,6 @@ impl Context {
             .clone()
     }
 
-    /// Remember the request's Inertia while its middleware runs, for helpers such as `inertia::render()`.
     #[cfg(feature = "inertia")]
     pub(crate) fn set_inertia(&self, inertia: Option<crate::inertia::Inertia>) {
         if let Some(request) = &self.state.request {
@@ -466,8 +409,6 @@ impl Context {
         }
     }
 
-    /// The scheme and host that URLs start with. That's the request's, or
-    /// else the application's URL from `APP_URL`.
     pub(crate) fn root(&self) -> &str {
         self.state
             .request
@@ -475,21 +416,14 @@ impl Context {
             .map_or(&self.state.app.config.app.url, |request| &request.root)
     }
 
-    /// The request's previous page, from its `Referer`.
     pub(crate) fn referer(&self) -> Option<&str> {
         self.state.request.as_ref()?.referer.as_deref()
     }
 
-    /// The application's encrypter.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the application has no valid key.
     pub(crate) fn encrypter(&self) -> Result<&Encrypter> {
         Ok(self.state.app.encrypter.get()?)
     }
 
-    /// The application's services.
     pub(crate) fn services(&self) -> &Services {
         &self.state.app.services
     }
@@ -516,7 +450,6 @@ impl Context {
 
 #[cfg(test)]
 impl Shared {
-    /// An application with no routes, services or key.
     pub(crate) fn empty() -> Arc<Self> {
         let config = Arc::new(Config::default());
 

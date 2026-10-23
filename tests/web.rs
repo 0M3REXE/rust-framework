@@ -1,24 +1,21 @@
-//! The `web` group's middleware: encrypted cookies, sessions, forgery
-//! protection, and the global input and proxy middleware.
-
 use crate::support::received_cookie;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use laravel::Application;
 use laravel::config::session::Driver;
 use laravel::config::{Config, Env};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
-use laravel::http::{HeaderValue, Json, Response, header};
+use laravel::http::{HeaderValue, Json, Redirect, Request, Response, header};
 use laravel::routing::Router;
 use laravel::session::{Identity, MemoryStore, Session, SessionStore};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::validation::{Valid, Validate};
-use laravel::{Application, Redirect, Request};
 use rstest::rstest;
 use serde::Deserialize;
 use serde_json::json;
@@ -121,6 +118,9 @@ fn routes(route: &mut Router) {
     });
     route.get("/forget", || async { Response::new("deleted").without_cookie("theme") });
     route.post("/echo", echo);
+    route.get("/query", |request: Request| async move {
+        Json(json!({ "name": request.query("name") }))
+    });
     route.get("/token", |request: Request| async move {
         Ok::<_, laravel::Error>(request.session()?.token())
     });
@@ -171,7 +171,6 @@ fn app(driver: Driver) -> Application {
         .create()
 }
 
-/// Store a name and flash a status, as the first request of a session.
 async fn remember_taylor(app: &Application) -> TestResponse {
     app.post("/remember").json(json!({ "name": "Taylor" })).await
 }
@@ -245,8 +244,6 @@ async fn cookie_sessions_refuse_a_session_cookie_left_unencrypted() {
 
 #[tokio::test]
 async fn a_semicolon_in_the_url_doesnt_end_a_cookie_session() {
-    // The session remembers the URL as the previous one...
-    // A link to such a URL from another site mustn't be able to log a user out...
     let app = app(Driver::Cookie);
     let first = remember_taylor(&app).await;
     let visit = app.get("/show?x;y").with_cookies_from(&first).await;
@@ -268,7 +265,6 @@ async fn response_cookies_keep_values_with_semicolons_and_non_ascii_text() {
         .assert_see("dark; café+");
 }
 
-/// A store of the application's own, in memory, that counts its writes.
 #[derive(Clone, Default)]
 struct CountingStore {
     sessions: MemoryStore,
@@ -722,7 +718,6 @@ async fn cookies_on_discarded_responses_arent_sent_after_a_panic() {
     assert!(response.cookie("theme").is_none());
 }
 
-/// Adds cookies after the inner middleware have returned.
 struct CookieAfterResponse;
 
 impl Middleware for CookieAfterResponse {
@@ -835,7 +830,6 @@ async fn forgotten_cookies_expire() {
     assert!(set_cookie.contains("Max-Age=0"), "{set_cookie}");
 }
 
-/// A cross-site request, which lacks the browser's same-origin header.
 fn cross_site(app: &Application) -> TestRequest {
     app.post("/echo").header("sec-fetch-site", "cross-site")
 }
@@ -928,7 +922,6 @@ async fn bodies_without_a_limit_are_left_for_the_route_to_read() {
         .iter()
         .filter_map(|value| value.to_str().ok()?.split(';').next())
         .collect();
-    // A JSON body that never ends, as a client streaming a large upload sends...
     let endless = futures_util::stream::once(async { Ok::<_, std::io::Error>(axum::body::Bytes::from("{")) })
         .chain(futures_util::stream::pending());
     let mut request = http::Request::post("/unlimited")
@@ -1097,6 +1090,16 @@ async fn input_is_trimmed_and_empty_strings_become_null() {
         .json(json!({ "name": "  Taylor ", "bio": "", "password": " secret " }))
         .await
         .assert_json(json!({ "name": "Taylor", "bio": null, "password": " secret " }));
+}
+
+#[tokio::test]
+async fn query_parameters_are_transformed_like_input() {
+    let app = app(Driver::Memory);
+
+    app.get("/query?name=%20Taylor%20")
+        .await
+        .assert_json(json!({ "name": "Taylor" }));
+    app.get("/query?name=").await.assert_json(json!({ "name": null }));
 }
 
 #[tokio::test]

@@ -30,7 +30,7 @@ use super::Env;
 /// ```
 #[derive(Debug, Clone)]
 pub struct Redis {
-    /// The name of the connection `laravel::redis::connection()` uses.
+    /// The name of the connection `laravel::redis::default_connection()` uses.
     pub default: String,
     /// Connection definitions, keyed by arbitrary application-defined names.
     pub connections: BTreeMap<String, ConnectionConfig>,
@@ -91,7 +91,6 @@ impl Redis {
     }
 }
 
-/// Whether a URL names its database, in the path such as `redis://host/2`, or in `?db=2` for a Unix socket.
 fn selects_database(url: &str) -> bool {
     let Ok(url) = url::Url::parse(url) else {
         return false;

@@ -91,7 +91,7 @@ During graceful shutdown, the server waits for accepted background work up to it
 `background` returns an error without a Tokio runtime or once shutdown has begun. Cancellation can't interrupt blocking code or code that never yields.
 
 > [!WARNING]
-> Background work isn't a durable queue. There are no retries, and nothing survives the process exiting. Nested and test command invocations, and custom runtimes, don't wait for it, so await any work that must complete.
+> Background work isn't a durable [queue](queues.md). There are no retries, and nothing survives the process exiting. Nested and test command invocations, and custom runtimes, don't wait for it, so await any work that must complete.
 
 <a name="ticks"></a>
 ## Ticks

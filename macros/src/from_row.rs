@@ -54,13 +54,12 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     Ok(quote! {
         impl #implementation ::laravel::db::FromRow for #name #types #constraints {
             fn from_row(row: &::laravel::db::AnyRow) -> ::laravel::Result<Self> {
-                Ok(Self { #(#assignments),* })
+                ::core::result::Result::Ok(Self { #(#assignments),* })
             }
         }
     })
 }
 
-/// A field's column, from its name and `#[db(...)]` attributes.
 struct Column {
     name: LitStr,
     json: bool,
@@ -119,7 +118,6 @@ impl Column {
     }
 }
 
-/// The `T` in an `Option<T>` field type.
 fn option_inner(ty: &Type) -> Option<&Type> {
     let Type::Path(path) = ty else {
         return None;

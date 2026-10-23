@@ -7,6 +7,10 @@
 - [Dispatching events](#dispatching-events)
     - [Failures and cancellation](#failures-and-cancellation)
     - [Background dispatch](#background-dispatch)
+- [Queued listeners](#queued-listeners)
+    - [Queue options](#queue-options)
+    - [Listener structs](#listener-structs)
+    - [Testing queued listeners](#testing-queued-listeners)
 - [Database transactions](#database-transactions)
     - [Dispatching events after commit](#dispatching-events-after-commit)
     - [Handling events after commit](#handling-events-after-commit)
@@ -167,6 +171,137 @@ During graceful shutdown, the server waits for background events up to its deadl
 
 > [!WARNING]
 > Background events run in the current process, with no durable storage or retries. Nested command invocations, test command invocations, and custom runtimes don't wait for them, so await `dispatch` when completion matters.
+
+<a name="queued-listeners"></a>
+## Queued listeners
+
+When a listener does slow work, such as sending an email or calling another service, you may run it on the [queue](queues.md) instead of in the dispatch. Mark the listener with `#[listener(queued)]`:
+
+```rust
+use laravel::container::Inject;
+use laravel::event::{Event, listener};
+
+#[listener(queued)]
+async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+    mailer.send_receipt(event.order_id, &event.email).await
+}
+```
+
+Dispatching the event now pushes a job holding the event, and a [worker](queues.md#running-the-worker) runs the listener with a copy decoded from the queue. The queue stores the event as JSON, so the event derives Serde's `Serialize` and `Deserialize`:
+
+```rust
+#[derive(Event, Serialize, Deserialize)]
+pub struct OrderPlaced {
+    pub order_id: i64,
+    pub email: String,
+}
+```
+
+A queued listener runs like a [job](queues.md#creating-jobs). After the event, it can take services as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and an [`&Attempt`](queues.md#inside-a-job), in any order. The `&Attempt` lets the listener release, delete, or fail its job.
+
+The event's other listeners run in the dispatch as usual. If the connection can't take the job, the dispatch returns the connection's error. On the `sync` connection, the listener runs in the dispatch, and its error fails the dispatch. Inside a [database transaction](#database-transactions), the job waits for the commit, as every [queued dispatch](queues.md#database-transactions) does.
+
+Laravel Omega discovers queued listeners in your `app` crate, as it does other tagged listeners. The attribute turns the function into a unit struct of the same name, so you may also register it yourself with `events.listen(send_receipt)`.
+
+<a name="queue-options"></a>
+### Queue options
+
+`#[listener(queued, ..)]` takes the [options of `#[job]`](queues.md#job-options), such as `queue`, `tries`, `backoff`, `timeout`, `debounce_for`, and `name`, plus `connection` and `delay`:
+
+```rust
+#[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]
+async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+    // ...
+}
+```
+
+The queue stores the job under the listener's path, such as `app::listeners::send_receipt`, unless you give it a `name`. As with jobs, give a stable name before you move or rename a listener whose jobs may already be queued.
+
+<a name="listener-structs"></a>
+### Listener structs
+
+When a queued listener needs more than `handle`, put `#[listener(queued)]` on the impl of a unit struct. The impl has an async `handle` function and may add these associated functions, none of which take `self`:
+
+| Function | Takes | Purpose |
+| --- | --- | --- |
+| `handle` | `Event<T>`, then services, config sections, and an `&Attempt` | Handles the event on the worker |
+| `failed` | `Event<T>`, then an `&laravel::Error`, services, config sections, and an `&Attempt` | Cleans up once the job [fails for good](queues.md#handling-failures) |
+| `should_queue` | `&T` | Returns `false` to skip the listener for this event |
+| `middleware` | `&T` | Returns the [job middleware](queues.md#job-middleware) the job runs inside |
+| `debounce_id` | `&T` | Tells [debounced](queues.md#debounced-jobs) jobs apart. Needs `debounce_for` |
+
+```rust
+use laravel::container::Inject;
+use laravel::event::{Event, listener};
+use laravel::queue::IntoMiddleware;
+
+pub struct RewardGiftCard;
+
+#[listener(queued, queue = "rewards", tries = 3)]
+impl RewardGiftCard {
+    fn should_queue(event: &OrderPlaced) -> bool {
+        event.total >= 5000
+    }
+
+    fn middleware(event: &OrderPlaced) -> impl IntoMiddleware {
+        skip_closed_accounts(event.customer_id)
+    }
+
+    async fn handle(event: Event<OrderPlaced>, gift_cards: Inject<GiftCards>) -> laravel::Result<()> {
+        gift_cards.reward(event.customer_id).await
+    }
+
+    async fn failed(event: Event<OrderPlaced>, error: &laravel::Error, slack: Inject<Slack>) -> laravel::Result<()> {
+        slack.post(format!("Gift card for order {} failed: {error}", event.order_id)).await
+    }
+}
+```
+
+`should_queue` runs in the dispatch, so a skipped listener never reaches the queue.
+
+To handle only the latest of many events, give the listener `debounce_for` and a `debounce_id` that returns the event's key, such as a product ID:
+
+```rust
+pub struct ReindexProduct;
+
+#[listener(queued, debounce_for = 30.seconds())]
+impl ReindexProduct {
+    fn debounce_id(event: &ProductUpdated) -> i64 {
+        event.product_id
+    }
+
+    async fn handle(event: Event<ProductUpdated>, search: Inject<Search>) -> laravel::Result<()> {
+        search.index(event.product_id).await
+    }
+}
+```
+
+Without `debounce_id`, every event of the type shares one debounce ID, and only the latest event runs. A listener function can't define `debounce_id`, so use a listener struct to debounce per key.
+
+<a name="testing-queued-listeners"></a>
+### Testing queued listeners
+
+A queued listener pushes a `Queued<L>` job, which dereferences to the event. Use the [queue fake](queues.md#faking-the-queue) to check that dispatching the event queued the listener:
+
+```rust
+use laravel::event::Queued;
+
+let queue = queue::fake();
+
+// ...
+
+queue.assert_pushed_where::<Queued<send_receipt>>(|job| job.order_id == 42 && job.queue() == "emails");
+```
+
+To test the listener itself, run its job with [`app.job(..)`](queues.md#testing-a-job):
+
+```rust
+app.job(Queued::<send_receipt>::new(OrderPlaced { order_id: 42, email: "taylor@example.com".into() }))
+    .await
+    .assert_succeeded();
+```
+
+An [event fake](#testing-events) records the event without running any listener, so nothing is queued.
 
 <a name="database-transactions"></a>
 ## Database transactions

@@ -1,9 +1,3 @@
-//! Signed URLs are links that prove the application made them, such as an
-//! unsubscribe link in an email. They work without a session.
-//!
-//! Signatures are an HMAC-SHA256 of the absolute URL, keyed with the raw
-//! `APP_KEY` string. Relative signatures aren't supported.
-
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
@@ -171,22 +165,30 @@ where
     let Destination { root, path } = context
         .routes()
         .destination(HandlerId::of(handler), params, context.root())?;
+    sign_path(&context.config().app, &root, &path)
+}
+
+pub(crate) fn sign_path(app: &App, root: &str, path: &str) -> Result<String> {
     let (path, query) = path
         .split_once('?')
-        .map_or((path.as_str(), None), |(path, query)| (path, Some(query)));
+        .map_or((path, None), |(path, query)| (path, Some(query)));
 
-    let key = signing_key(&context.config().app).ok_or_else(|| {
+    let key = signing_key(app).ok_or_else(|| {
         Error::msg(
             StatusCode::INTERNAL_SERVER_ERROR,
             "URLs can't be signed without an `APP_KEY`: run `cargo run -- key:generate`",
         )
     })?;
-    let signature = hex::encode(mac(key, &payload(&root, path, query)).finalize().into_bytes());
+    let signature = hex::encode(mac(key, &payload(root, path, query)).finalize().into_bytes());
 
     let query = query.map_or_else(String::new, |query| format!("{query}&"));
     let path = format!("{path}?{query}{SIGNATURE}={signature}");
 
-    Ok(Destination { root, path }.url())
+    Ok(Destination {
+        root: root.to_owned(),
+        path,
+    }
+    .url())
 }
 
 /// Check a request's signature by checking its URL, as it arrived, against
@@ -295,7 +297,6 @@ fn mac(key: &[u8], payload: &str) -> HmacSha256 {
     mac
 }
 
-/// A query string's parameter, decoded: `utm%5Fsource=a+b` is `utm_source`, `a b`.
 fn decode(part: &str) -> (String, String) {
     serde_urlencoded::from_str::<Vec<(String, String)>>(part)
         .ok()

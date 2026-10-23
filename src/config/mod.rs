@@ -24,19 +24,26 @@
 //! function, and read them with [`Config::section`] or as a [`struct@Section`]
 //! handler argument.
 
+use std::any::TypeId;
+
+use indexmap::IndexMap;
+
 pub mod app;
 pub mod cache;
 pub mod cors;
 #[cfg(feature = "database")]
 pub mod database;
 pub(crate) mod dotenv;
+mod driver_settings;
 mod env;
+pub mod filesystems;
 pub mod hashing;
 #[cfg(feature = "inertia")]
 pub mod inertia;
 pub mod logging;
 #[cfg(feature = "opentelemetry")]
 pub mod opentelemetry;
+pub mod queue;
 pub mod redis;
 pub(crate) mod section;
 pub mod server;
@@ -46,6 +53,8 @@ mod unknown_value;
 pub use self::app::App;
 pub use self::cache::Cache;
 pub use self::cors::Cors;
+pub use self::driver_settings::DriverSettings;
+use self::env::Problems;
 pub use self::env::{Env, InvalidEnv};
 pub use self::hashing::Hashing;
 #[cfg(feature = "inertia")]
@@ -53,10 +62,11 @@ pub use self::inertia::Inertia;
 pub use self::logging::Logging;
 #[cfg(feature = "opentelemetry")]
 pub use self::opentelemetry::OpenTelemetry;
+pub use self::queue::Queue;
 pub use self::section::Section;
 use self::section::Sections;
 #[doc(hidden)]
-pub use self::section::{__Minutes, __Registration, __Seconds, __split};
+pub use self::section::{__Minutes, __Registration, __Seconds, __configure, __split};
 #[doc(hidden)]
 pub use inventory as __inventory;
 
@@ -152,6 +162,8 @@ pub struct Config {
     pub session: Session,
     /// Named cache stores.
     pub cache: Cache,
+    /// Named local, S3, and read-through disks.
+    pub filesystems: filesystems::Filesystems,
     /// Named database connections.
     #[cfg(feature = "database")]
     pub database: database::Database,
@@ -167,12 +179,16 @@ pub struct Config {
     /// Exporting traces to OpenTelemetry.
     #[cfg(feature = "opentelemetry")]
     pub opentelemetry: OpenTelemetry,
+    /// Named queue connections.
+    pub queue: Queue,
     /// Named Redis connections.
     pub redis: redis::Redis,
     /// Serving the application: its address, and how it shuts down.
     pub server: Server,
     /// The application's own sections, by type.
     sections: Sections,
+    /// The environment problems of each derived section, until the section is replaced.
+    section_problems: IndexMap<TypeId, Problems>,
 }
 
 impl Config {
@@ -185,6 +201,7 @@ impl Config {
             app: App::from_env(env),
             session: Session::from_env(env),
             cache: Cache::from_env(env),
+            filesystems: filesystems::Filesystems::from_env(env),
             #[cfg(feature = "database")]
             database: database::Database::from_env(env),
             cors: Cors::default(),
@@ -194,14 +211,18 @@ impl Config {
             logging: Logging::from_env(env),
             #[cfg(feature = "opentelemetry")]
             opentelemetry: OpenTelemetry::from_env(env),
+            queue: Queue::from_env(env),
             redis: redis::Redis::from_env(env),
             server: Server::from_env(env),
             sections: Sections::default(),
+            section_problems: IndexMap::new(),
         }
     }
 
     /// Add a section of the application's own, replacing any section of
-    /// the same type.
+    /// the same type. Replacing a [derived](derive@Section) section drops the
+    /// invalid and missing variables recorded when it was read, so they no
+    /// longer stop the application from starting.
     ///
     /// ```
     /// use laravel::config::{Config, Env};
@@ -220,6 +241,7 @@ impl Config {
     /// ```
     pub fn set<T: Send + Sync + 'static>(&mut self, section: T) -> &mut Self {
         self.sections.insert(section);
+        self.section_problems.shift_remove(&TypeId::of::<T>());
 
         self
     }
@@ -247,6 +269,14 @@ impl Config {
         section::discover(self, env, crate_name);
 
         self
+    }
+
+    pub(crate) fn validate_env(&self, env: &Env) -> Result<(), InvalidEnv> {
+        for problems in self.section_problems.values() {
+            env.record_all(problems);
+        }
+
+        env.validate()
     }
 
     /// A section of the application's own, or `None` when it wasn't set.

@@ -27,11 +27,9 @@ pub struct Attachment {
     pub(crate) source: Source,
 }
 
-/// Where an attachment's contents come from.
 #[derive(Clone)]
 pub(crate) enum Source {
     Data(Bytes),
-    /// A file read as the request is sent. A relative path resolves against the base path.
     Path(PathBuf),
 }
 
@@ -73,7 +71,6 @@ impl Attachment {
         self
     }
 
-    /// The content type to send: the one given, or one guessed from the file name.
     pub(crate) fn content_type(&self) -> String {
         self.mime.clone().unwrap_or_else(|| {
             mime_guess::from_path(&self.file_name)
@@ -88,8 +85,8 @@ impl Attachment {
 /// original name, and with the content type its bytes show, when they're recognized.
 ///
 /// ```no_run
-/// use laravel::{OrAbort, Request};
-/// use laravel::http::client;
+/// use laravel::OrAbort;
+/// use laravel::http::{Request, client};
 ///
 /// async fn store(request: Request) -> laravel::Result<&'static str> {
 ///     let photo = request.file("photo").or_abort(422)?;

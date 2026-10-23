@@ -1,6 +1,3 @@
-//! Inertia's root view, which the application's middleware renders through
-//! the view system by default.
-
 #![cfg(all(feature = "inertia", feature = "minijinja"))]
 
 use std::path::Path;
@@ -18,12 +15,19 @@ use crate::support;
 
 use support::TempDir;
 
-/// The skeleton's middleware, which uses the default root view.
 struct HandleInertiaRequests;
 
 impl inertia::Middleware for HandleInertiaRequests {}
 
-/// Renders the root view without any engine.
+struct MissingRootView;
+
+const MISSING_ROOT_VIEW_LINE: u32 = line!() + 3;
+impl inertia::Middleware for MissingRootView {
+    fn root_view(&self, page: &RootPage<'_>) -> laravel::Result<Html> {
+        page.view("missing-root").render()
+    }
+}
+
 struct PlainRootView;
 
 impl inertia::Middleware for PlainRootView {
@@ -37,7 +41,6 @@ impl inertia::Middleware for PlainRootView {
     }
 }
 
-/// A temporary application root, with the given root view.
 fn root(name: &str, root_view: &str) -> TempDir {
     TempDir::with_files(
         &format!("root-views-{name}"),
@@ -130,6 +133,22 @@ async fn a_root_view_that_fails_is_an_error_like_any_view() {
             .error()
             .is_some_and(|error| error.is::<laravel::view::TemplateError>())
     );
+}
+
+#[tokio::test]
+async fn missing_root_views_point_to_the_application_call() {
+    let root = root("missing-root", "unused");
+    let app = app(&root, true, MissingRootView);
+
+    app.get("/")
+        .await
+        .assert_server_error()
+        .assert_see("missing-root")
+        .assert_see(&format!("tests/root_views.rs:{MISSING_ROOT_VIEW_LINE}"));
+
+    let json = app.get("/").header("accept", "application/json").await.json();
+    assert_eq!(json["file"], "tests/root_views.rs");
+    assert_eq!(json["line"], MISSING_ROOT_VIEW_LINE);
 }
 
 #[tokio::test]

@@ -77,8 +77,6 @@ pub struct Application {
     shared: Arc<Shared>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
-    /// The `.env` file's contents, for [`run`](Self::run) to load into the
-    /// process's environment.
     dotenv: Option<Arc<str>>,
 }
 
@@ -103,6 +101,7 @@ impl Application {
             events: Vec::new(),
             sessions: Vec::new(),
             cache: Vec::new(),
+            queue: Vec::new(),
             schedule: Vec::new(),
             ticks: Vec::new(),
         }
@@ -250,24 +249,19 @@ impl Application {
         &self.shared.config
     }
 
-    /// The application's services, which tests may swap.
     pub(crate) fn services(&self) -> &Services {
         &self.shared.services
     }
 
-    /// The application's clock, which tests may stop.
     pub(crate) fn clock(&self) -> &Clock {
         &self.shared.clock
     }
 
-    /// Begin to stop, as the server does on a signal.
     #[cfg(test)]
     pub(crate) fn begin_shutdown(&self) {
         self.shared.shutdown.begin();
     }
 
-    /// Cut off the requests still running, as the server does at the end
-    /// of its grace period.
     #[cfg(test)]
     pub(crate) fn cut_off_requests(&self) {
         self.shared.shutdown.cut_off();
@@ -302,6 +296,7 @@ type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
 type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
 type SessionsFile = Box<dyn FnOnce(&mut Drivers, &Config)>;
 type CacheFile = Box<dyn FnOnce(&mut crate::cache::Drivers, &Config)>;
+type QueueFile = Box<dyn FnOnce(&mut crate::queue::Drivers, &Config)>;
 type CommandsFile = Box<dyn FnOnce(&mut Commands, &Config)>;
 type ScheduleFile = Box<dyn FnOnce(&mut Schedule, &Config)>;
 type TicksFile = Box<dyn FnOnce(&mut Ticks, &Config)>;
@@ -325,6 +320,7 @@ pub struct ApplicationBuilder {
     events: Vec<EventsFile>,
     sessions: Vec<SessionsFile>,
     cache: Vec<CacheFile>,
+    queue: Vec<QueueFile>,
     schedule: Vec<ScheduleFile>,
     ticks: Vec<TicksFile>,
 }
@@ -366,6 +362,7 @@ impl ApplicationBuilder {
     /// | `SESSION_DRIVER` | `memory` |
     /// | `CACHE_STORE` | `memory` |
     /// | `BCRYPT_ROUNDS` | `4` |
+    /// | `QUEUE_CONNECTION` | `sync` |
     ///
     /// To set other variables, or replace these, use
     /// [`with_env`](Self::with_env) or [`with_envs`](Self::with_envs).
@@ -380,6 +377,7 @@ impl ApplicationBuilder {
             ("SESSION_DRIVER", "memory"),
             ("CACHE_STORE", "memory"),
             ("BCRYPT_ROUNDS", "4"),
+            ("QUEUE_CONNECTION", "sync"),
         ]))
     }
 
@@ -504,6 +502,42 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Register queue drivers after every provider's registrations.
+    /// Application registrations replace package defaults of the same name.
+    ///
+    /// ```
+    /// use laravel::{Application, config::queue::ConnectionConfig};
+    /// # use std::time::Duration;
+    /// # struct Beanstalkd;
+    /// # impl Beanstalkd { async fn connect() -> laravel::Result<Self> { Ok(Self) } }
+    /// # struct Reserved;
+    /// # impl laravel::queue::ReservedJob for Reserved {
+    /// #     fn queue(&self) -> &str { "default" }
+    /// #     fn payload(&self) -> &str { "{}" }
+    /// #     fn attempts(&self) -> u32 { 1 }
+    /// #     async fn renew(&self) -> laravel::Result<bool> { Ok(true) }
+    /// #     async fn delete(&self) -> laravel::Result<bool> { Ok(true) }
+    /// #     async fn release(&self, _: Duration) -> laravel::Result<bool> { Ok(true) }
+    /// # }
+    /// # impl laravel::queue::Driver for Beanstalkd {
+    /// #     type Job = Reserved;
+    /// #     async fn push(&self, _: &str, _: String, _: Duration) -> laravel::Result<()> { Ok(()) }
+    /// #     async fn reserve(&self, _: &[String]) -> laravel::Result<Option<Reserved>> { Ok(None) }
+    /// #     async fn clear(&self, _: &str) -> laravel::Result<u64> { Ok(0) }
+    /// # }
+    /// Application::configure().with_config(|config, _| {
+    ///     config.queue.add_connection("beanstalkd", ConnectionConfig::custom("beanstalkd"));
+    /// }).with_queue(|queue, _| {
+    ///     queue.extend("beanstalkd", |_app, _definition| Beanstalkd::connect());
+    /// });
+    /// ```
+    ///
+    /// See [`Drivers`](crate::queue::Drivers) for writing a driver.
+    pub fn with_queue(mut self, configure: impl FnOnce(&mut crate::queue::Drivers, &Config) + 'static) -> Self {
+        self.queue.push(Box::new(configure));
+        self
+    }
+
     /// Validate shared services and initialize integrations when the
     /// application boots, after every provider's `boot`. Resolving a service
     /// builds it, if it isn't built yet. Configure services in their factories.
@@ -553,7 +587,7 @@ impl ApplicationBuilder {
     /// # use laravel::http::{Middleware, Next, Response};
     /// # struct Debugbar;
     /// # impl Middleware for Debugbar {
-    /// #     async fn handle(&self, request: laravel::Request, next: Next) -> laravel::Result<Response> {
+    /// #     async fn handle(&self, request: laravel::http::Request, next: Next) -> laravel::Result<Response> {
     /// #         Ok(next.run(request).await)
     /// #     }
     /// # }
@@ -702,13 +736,11 @@ impl ApplicationBuilder {
         providers.extend(self.providers.clone());
 
         let (config, dotenv) = self.read_config(&providers)?;
-        let (registrar, cache_drivers) = self.register(&providers, &config)?;
+        let (registrar, drivers) = self.register(&providers, &config)?;
 
-        self.assemble(registrar, cache_drivers, providers, config, dotenv)
+        self.assemble(registrar, drivers, providers, config, dotenv)
     }
 
-    /// Read the configuration: the environment, then providers' defaults, the application's
-    /// sections and its config files, in that order. Returns the `.env` file's contents too.
     fn read_config(&mut self, providers: &Providers) -> Result<(Arc<Config>, Option<Arc<str>>), StartupError> {
         let mut env = self.env.take().unwrap_or_else(Env::from_process);
         env.set(std::mem::take(&mut self.env_vars));
@@ -721,7 +753,7 @@ impl ApplicationBuilder {
             configure(&mut config, &env);
         }
 
-        env.validate()?;
+        config.validate_env(&env)?;
         if let Some(destination) = config.logging.duplicate_destination() {
             return Err(StartupError::DuplicateLogChannel(destination.name()));
         }
@@ -729,13 +761,11 @@ impl ApplicationBuilder {
         Ok((Arc::new(config), env.take_dotenv().map(Arc::from)))
     }
 
-    /// Register providers' and the application's services, events, drivers, middleware,
-    /// routes, views, commands, schedule and ticks, checking each as it's registered.
     fn register(
         &mut self,
         providers: &Providers,
         config: &Arc<Config>,
-    ) -> Result<(Registrar, Option<crate::cache::Factories>), StartupError> {
+    ) -> Result<(Registrar, RegisteredDrivers), StartupError> {
         let mut registrar = Registrar::new(Arc::clone(config));
         for provider in providers.iter() {
             registrar.provider(Some(provider.name));
@@ -768,6 +798,13 @@ impl ApplicationBuilder {
         let cache_drivers = std::mem::take(&mut registrar.cache)
             .register(&registrar)
             .map_err(|error| StartupError::Cache(error.to_string()))?;
+        for configure in std::mem::take(&mut self.queue) {
+            configure(&mut registrar.queue, config);
+        }
+        let queue_drivers = std::mem::take(&mut registrar.queue)
+            .register(&registrar)
+            .map_err(StartupError::Queue)?;
+        crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -807,19 +844,24 @@ impl ApplicationBuilder {
         registrar.instance(ticks);
         registrar.register_events();
 
-        Ok((registrar, cache_drivers))
+        Ok((
+            registrar,
+            RegisteredDrivers {
+                cache: cache_drivers,
+                queue: queue_drivers,
+            },
+        ))
     }
 
-    /// Build the application from what was registered: compile its routes, share its
-    /// services, and wrap its router in the kernel.
     fn assemble(
         self,
         registrar: Registrar,
-        cache_drivers: Option<crate::cache::Factories>,
+        drivers: RegisteredDrivers,
         providers: Providers,
         config: Arc<Config>,
         dotenv: Option<Arc<str>>,
     ) -> Result<Application, StartupError> {
+        let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
         let Registrar {
             bindings,
             middleware,
@@ -839,6 +881,7 @@ impl ApplicationBuilder {
 
         let health_path = routing.health.clone();
         let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
+        crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
@@ -858,8 +901,13 @@ impl ApplicationBuilder {
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
         });
-        if let Some(drivers) = cache_drivers {
-            let manager = CacheManager::new(&shared.config.cache, drivers, shared.services.resolver());
+        if let Some(factories) = drivers.cache {
+            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
+            shared.services.insert(Arc::new(manager));
+        }
+        if !queue_bound {
+            let manager =
+                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.resolver());
             shared.services.insert(Arc::new(manager));
         }
         crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
@@ -881,6 +929,13 @@ impl ApplicationBuilder {
     }
 }
 
+/// The cache and queue drivers registered for an application, for its managers.
+struct RegisteredDrivers {
+    /// `None` when a provider or the application bound its own cache manager.
+    cache: Option<crate::cache::Factories>,
+    queue: crate::queue::Factories,
+}
+
 /// Why an application couldn't be created.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartupError {
@@ -900,6 +955,9 @@ pub enum StartupError {
     /// A cache store uses a driver that is not registered.
     #[error("The application's cache stores are invalid: {0}")]
     Cache(String),
+    /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
+    #[error("The application's queue is invalid: {0}")]
+    Queue(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),

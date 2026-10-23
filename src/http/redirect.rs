@@ -1,5 +1,3 @@
-//! Redirect responses.
-
 use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
@@ -17,7 +15,7 @@ use crate::validation::InvalidInput;
 /// A redirect, with a `302 Found` status by default.
 ///
 /// ```no_run
-/// use laravel::Redirect;
+/// use laravel::http::Redirect;
 ///
 /// # mod users { pub async fn show() {} }
 /// async fn store() -> Redirect {
@@ -28,7 +26,6 @@ use crate::validation::InvalidInput;
 #[derive(Debug)]
 #[must_use = "a redirect does nothing unless it is returned"]
 pub struct Redirect {
-    /// A failed route URL, kept for the response, so redirects chain without `?`.
     target: Result<String>,
     status: StatusCode,
     flash: Vec<(String, Value)>,
@@ -102,7 +99,7 @@ impl Redirect {
     /// message for the next page.
     ///
     /// ```no_run
-    /// use laravel::Redirect;
+    /// use laravel::http::Redirect;
     ///
     /// async fn update() -> Redirect {
     ///     // ...
@@ -126,8 +123,19 @@ impl Redirect {
 
     /// Flash validation messages for the next page, shared by views and Inertia.
     /// Requires a session, as [`with`](Self::with) does.
-    pub fn with_errors(self, errors: impl std::borrow::Borrow<InvalidInput>) -> Self {
-        self.with("errors", errors.borrow().errors())
+    ///
+    /// The messages are kept by their [form](InvalidInput::for_form). Errors for
+    /// different forms are flashed together, and errors for the same form replace
+    /// the ones before them.
+    pub fn with_errors(mut self, errors: impl std::borrow::Borrow<InvalidInput>) -> Self {
+        let errors = errors.borrow();
+        let messages = serde_json::json!(errors.errors());
+
+        if let Some((_, Value::Object(forms))) = self.flash.iter_mut().find(|(key, _)| key == "errors") {
+            forms.insert(errors.form().to_owned(), messages);
+            return self;
+        }
+        self.with("errors", serde_json::json!({ errors.form(): messages }))
     }
 
     /// Flash old form input, excluding password fields.

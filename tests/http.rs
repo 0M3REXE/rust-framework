@@ -7,15 +7,16 @@ use laravel::config::{Env, Section};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::exceptions::Exceptions;
 use laravel::foundation::StartupError;
-use laravel::http::{IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Response, StatusCode};
+use laravel::http::{
+    IntoResponse, Json, Method, Middleware, MiddlewareGroup, Next, Redirect, Request, Response, StatusCode,
+};
 use laravel::routing::Params;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, OrAbort, Redirect, Request};
+use laravel::{Application, OrAbort};
 use rstest::rstest;
 use serde_json::json;
 
-/// Records the order middleware run in.
 #[derive(Clone, Default)]
 struct Trace(Arc<Mutex<Vec<String>>>);
 
@@ -46,7 +47,6 @@ impl Middleware for Traced {
     }
 }
 
-/// Short-circuits unless the `x-allowed` header is present.
 struct Guard;
 
 impl Middleware for Guard {
@@ -81,7 +81,6 @@ async fn show_user(Params(user): Params<u64>) -> laravel::Result<String> {
     Ok(format!("User {}", name.or_abort(404)?))
 }
 
-/// Lowercases the `name` input whenever it's read.
 struct LowercaseNames;
 
 impl Middleware for LowercaseNames {
@@ -96,7 +95,6 @@ impl Middleware for LowercaseNames {
     }
 }
 
-/// Tags every request's input, changing it right away.
 struct TagImported;
 
 impl Middleware for TagImported {
@@ -139,7 +137,6 @@ async fn dashboard() -> &'static str {
     "Dashboard"
 }
 
-/// A handler no route uses.
 async fn unrouted() {}
 
 async fn broken() -> laravel::Result<()> {

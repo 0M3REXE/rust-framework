@@ -17,7 +17,8 @@ use crate::Result;
 /// A process [started](super::Process::start) in the background.
 ///
 /// A background task reads the output as the process runs, so the process
-/// never waits on a full pipe. Dropping the handle kills the process.
+/// never waits on a full pipe. Dropping the handle kills the process and
+/// everything it started.
 /// [`wait`](Self::wait) for it to finish, or [`stop`](Self::stop) it gracefully.
 ///
 /// ```no_run
@@ -43,13 +44,11 @@ pub struct RunningProcess {
     outcome: Outcome,
 }
 
-/// How a started process ends: through its driver, or with its faked result.
 enum Outcome {
     Running(Driver),
     Faked(Result<ProcessResult>),
 }
 
-/// The task driving a process, and the channel that reaches it.
 struct Driver {
     task: JoinHandle<Result<ProcessResult>>,
     controls: mpsc::UnboundedSender<Control>,
@@ -57,7 +56,6 @@ struct Driver {
 
 impl Drop for Driver {
     fn drop(&mut self) {
-        // Cancelling the task drops the child, which kills it, even when a `wait` or `stop` is abandoned...
         self.task.abort();
     }
 }
@@ -167,7 +165,8 @@ impl RunningProcess {
 
     /// Send a signal to the process, such as [`Signal::Terminate`] or [`Signal::User2`].
     ///
-    /// A faked process ignores signals.
+    /// The process runs in its own process group, so the signal also reaches the programs it
+    /// started. A faked process ignores signals.
     ///
     /// ```no_run
     /// use laravel::console::Signal;
@@ -196,11 +195,11 @@ impl RunningProcess {
 
     /// Stop the process gracefully, and return its result.
     ///
-    /// On Unix, this sends the process [`Signal::Terminate`], then kills it if it's
-    /// still running after the grace period, such as `10.seconds()` or a
-    /// `std::time::Duration`. On Windows, this kills the process immediately. A process
-    /// that finishes on its own first returns its result as usual. Dropping the
-    /// future kills the process.
+    /// On Unix, this sends [`Signal::Terminate`] to the process and the programs
+    /// it started. If the process is still running after the grace period, such
+    /// as `10.seconds()` or a `std::time::Duration`, this kills them. On Windows,
+    /// this kills the process immediately. A process that finishes on its own
+    /// first returns its result as usual. Dropping the future kills the process.
     ///
     /// ```no_run
     /// use laravel::process::Process;
@@ -231,7 +230,6 @@ impl RunningProcess {
             Outcome::Faked(result) => return result,
         };
 
-        // Sending fails only when the driver has finished, and then the task holds the result...
         #[cfg(unix)]
         {
             let _ = driver.controls.send(Control::Signal(Signal::Terminate));
@@ -265,7 +263,6 @@ impl RunningProcess {
     }
 }
 
-/// The driver's result, or its panic resumed here.
 fn result(joined: std::result::Result<Result<ProcessResult>, JoinError>) -> Result<ProcessResult> {
     match joined {
         Ok(result) => result,

@@ -423,6 +423,55 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         })
         .create();
 
+    let mut expected = vec![
+        "alpha",
+        "help",
+        "list",
+        "serve",
+        "zebra",
+        "cache",
+        "cache:clear",
+        "cache:prune",
+        "key",
+        "key:generate",
+        "mail",
+        "mail:send",
+        "queue",
+        "queue:clear",
+        "queue:continue",
+        "queue:failed",
+        "queue:flush",
+        "queue:forget",
+        "queue:pause",
+        "queue:prune-batches",
+        "queue:restart",
+        "queue:retry",
+        "queue:retry-batch",
+        "queue:work",
+        "reports",
+        "reports:build",
+        "reports:cache:refresh",
+        "route",
+        "route:list",
+        "schedule",
+        "schedule:clear-cache",
+        "schedule:list",
+        "schedule:run",
+        "schedule:work",
+    ];
+    expected.retain(|name| {
+        cfg!(feature = "database")
+            || ![
+                "queue:failed",
+                "queue:flush",
+                "queue:forget",
+                "queue:prune-batches",
+                "queue:retry",
+                "queue:retry-batch",
+            ]
+            .contains(name)
+    });
+
     for invocation in ["list", "help", "--help", "-h"] {
         let result = app.command(invocation).await;
         result.assert_successful();
@@ -431,34 +480,7 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
             .lines()
             .filter_map(|line| line.split_whitespace().next())
             .collect();
-        assert_eq!(
-            names,
-            [
-                "alpha",
-                "help",
-                "list",
-                "serve",
-                "zebra",
-                "cache",
-                "cache:clear",
-                "cache:prune",
-                "key",
-                "key:generate",
-                "mail",
-                "mail:send",
-                "reports",
-                "reports:build",
-                "reports:cache:refresh",
-                "route",
-                "route:list",
-                "schedule",
-                "schedule:clear-cache",
-                "schedule:list",
-                "schedule:run",
-                "schedule:work",
-            ],
-            "{invocation}"
-        );
+        assert_eq!(names, expected, "{invocation}");
         assert!(listing.contains("Refresh cached reports [aliases: refresh-reports]"));
         assert!(!listing.contains("reports:private"));
         assert!(!result.output().contains('\x1b'));
@@ -1220,6 +1242,21 @@ async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() 
 }
 
 #[tokio::test]
+#[should_panic(expected = "exit code: 1")]
+async fn failed_stdout_assertions_show_the_exit_code_and_stderr() {
+    prompting_app().command("setup").await.assert_output_contains("Sent.");
+}
+
+#[tokio::test]
+#[should_panic(expected = "exit code: 0")]
+async fn failed_stderr_assertions_show_the_exit_code_and_stdout() {
+    prompting_app()
+        .command("list")
+        .await
+        .assert_error_output_contains("Cannot ask");
+}
+
+#[tokio::test]
 #[should_panic(expected = "Unexpected prompt")]
 async fn incorrect_prompt_expectations_fail_even_when_command_errors_are_expected() {
     prompting_app()
@@ -1326,4 +1363,27 @@ async fn cancelled_prompts_exit_without_reporting_an_application_failure() {
     assert!(result.output().is_empty());
     assert!(result.error_output().is_empty());
     assert_eq!(reports.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn running_inside_an_async_runtime_fails_without_side_effects() {
+    let app = Application::configure().replace_env(Env::default()).create();
+
+    assert_eq!(app.run(), std::process::ExitCode::FAILURE);
+}
+
+#[tokio::test]
+async fn awaited_command_failures_name_the_line_that_ran_the_command() {
+    use futures_util::FutureExt;
+
+    let app = prompting_app();
+    let line = line!() + 1;
+    let command = app.command("list").expects_question("Name?", "Taylor");
+    let panic = std::panic::AssertUnwindSafe(command.into_future())
+        .catch_unwind()
+        .await
+        .expect_err("the unasked question should fail the test");
+    let message = panic.downcast_ref::<String>().cloned().unwrap_or_default();
+
+    assert!(message.contains(&format!("\n\nat {}:{line}:", file!())), "{message}");
 }

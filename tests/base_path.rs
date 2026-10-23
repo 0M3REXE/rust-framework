@@ -1,23 +1,20 @@
-//! The base path: where the application's files are, wherever it's started.
-
 #![cfg(feature = "inertia")]
 
 use std::path::Path;
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::File;
+use laravel::http::{File, Request};
 use laravel::inertia::{self, Inertia, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, Request};
 
 use crate::support;
 
 use support::TempDir;
 
-/// A temporary application root, with a file in each of its directories.
 fn root(name: &str) -> TempDir {
     TempDir::with_files(
         &format!("base-{name}"),

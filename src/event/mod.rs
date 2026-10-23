@@ -23,8 +23,12 @@
 //! ```
 
 mod fake;
+mod queued;
 
 pub use fake::{EventFake, fake};
+#[doc(hidden)]
+pub use queued::__Queued;
+pub use queued::{Queued, QueuedListener};
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::{HashMap, HashSet};
@@ -61,9 +65,67 @@ use crate::context::Context;
 /// laravel::Application::configure();
 /// ```
 ///
+/// `#[listener(queued)]` makes a [`QueuedListener`]. Dispatching the event pushes a [`Queued`]
+/// job holding the event, and a queue worker runs the listener. The event must be `Serialize` and
+/// `Deserialize`. After the event, a queued listener may take `Inject<T>` services,
+/// [`Section<T>`](crate::config::Section) config sections and an
+/// [`&Attempt`](crate::queue::Attempt). The attribute turns the function into a unit struct of
+/// the same name, which [`Dispatcher::listen`] also accepts. It takes these options, besides
+/// `#[job(..)]`'s `name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`,
+/// `debounce_for` and `max_wait`:
+///
+/// | Option | Meaning |
+/// | --- | --- |
+/// | `connection = "redis"` | The connection to push to, instead of the default |
+/// | `delay = 10.minutes()` | How long the job waits before a worker may run it |
+///
+/// ```no_run
+/// use laravel::event::{Event, listener};
+/// use laravel::queue::Attempt;
+///
+/// #[derive(serde::Serialize, serde::Deserialize, laravel::event::Event)]
+/// pub struct OrderPlaced { pub order_id: i64 }
+///
+/// #[listener(queued, queue = "emails", tries = 3, backoff = 1.minutes())]
+/// async fn send_receipt(event: Event<OrderPlaced>, attempt: &Attempt) -> laravel::Result<()> {
+///     Ok(())
+/// }
+/// ```
+///
+/// On the impl of a unit struct, `#[listener(queued)]` takes an async `handle` function, and
+/// optional `failed`, `should_queue`, `middleware` and `debounce_id` functions. None of them take
+/// `self`: `handle` and `failed` take the `Event<T>` first, and the others take `&T`.
+///
+/// ```no_run
+/// use laravel::event::{Event, listener};
+/// # #[derive(serde::Serialize, serde::Deserialize, laravel::event::Event)]
+/// # pub struct OrderPlaced { pub order_id: i64, pub total: i64 }
+///
+/// pub struct RewardGiftCard;
+///
+/// #[listener(queued)]
+/// impl RewardGiftCard {
+///     fn should_queue(event: &OrderPlaced) -> bool {
+///         event.total >= 5000
+///     }
+///
+///     async fn handle(event: Event<OrderPlaced>) -> laravel::Result<()> {
+///         Ok(())
+///     }
+///
+///     async fn failed(event: Event<OrderPlaced>, error: &laravel::Error) {}
+/// }
+/// ```
+///
 /// ```compile_fail
 /// #[laravel::event::listener]
 /// fn invalid() {}
+/// ```
+///
+/// ```compile_fail
+/// struct NotSerializable;
+/// #[laravel::event::listener(queued)]
+/// async fn invalid(_: laravel::event::Event<NotSerializable>) {}
 /// ```
 ///
 /// ```compile_fail
@@ -251,7 +313,6 @@ impl Dispatcher {
         self
     }
 
-    /// The application's dispatcher, which every application registers.
     fn of(services: &Services) -> Inject<Self> {
         Inject::new(
             services
@@ -260,7 +321,6 @@ impl Dispatcher {
         )
     }
 
-    /// Whether any listener for `E` waits for the active database transaction.
     #[cfg(feature = "database")]
     fn holds_listeners<E: 'static>(&self) -> bool {
         self.listeners
@@ -275,7 +335,6 @@ impl Dispatcher {
         }
     }
 
-    /// Run the selected listeners in order, holding after-commit listeners for the active transaction.
     async fn run_listeners<E: 'static>(&self, event: Payload, selected: fn(&Registered) -> bool) -> Result<()> {
         let Some(listeners) = self.listeners.get(&TypeId::of::<E>()) else {
             return Ok(());
@@ -387,7 +446,6 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
     spawn(context, dispatcher, event)
 }
 
-/// Admit and spawn a background dispatch, or record it with the active fake.
 fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatcher>, event: E) -> Result<()> {
     let (runtime, work) = admit(&context)?;
     let event: Payload = match dispatcher.fakes.intercept(event) {
@@ -429,7 +487,6 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
     Ok(())
 }
 
-/// Check that background work can start now: a Tokio runtime exists and shutdown hasn't begun.
 fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| {
         crate::Error::msg(
@@ -525,7 +582,6 @@ pub struct __AfterCommit {
 }
 inventory::collect!(__AfterCommit);
 
-/// Whether `E` is marked with `#[event(after_commit)]`.
 #[cfg(feature = "database")]
 fn waits_for_commit<E: 'static>() -> bool {
     static EVENTS: std::sync::LazyLock<HashSet<TypeId>> = std::sync::LazyLock::new(|| {

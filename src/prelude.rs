@@ -29,7 +29,7 @@
 
 pub use crate::OrAbort;
 pub use crate::config::{Config, Env};
-// Export the section type alone, since deriving a section names `laravel::config::Section` where it's declared...
+
 pub use crate::config::section::Section;
 pub use crate::container::{Container, Inject, Registrar};
 pub use crate::foundation::{Application, LogLayers, Providers, Routing, ServiceProvider};
@@ -42,6 +42,8 @@ pub use crate::inertia::{Inertia, props};
 pub use crate::routing::{Params, Router};
 pub use crate::session::Session;
 pub use crate::str::Str;
-pub use crate::testing::{MakesConsoleRequests, MakesHttpRequests};
+#[cfg(feature = "database")]
+pub use crate::testing::InteractsWithDatabase;
+pub use crate::testing::{MakesConsoleRequests, MakesHttpRequests, RunsJobs};
 pub use crate::time::{Dates, ToSpan};
 pub use crate::view::{Html, View, data, view};

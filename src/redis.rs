@@ -7,9 +7,9 @@
 //! # async fn example() -> laravel::Result<()> {
 //! use laravel::redis::{self, Commands};
 //!
-//! redis::connection()?.set_ex("user:1:name", "Taylor", 60).await?;
-//! let name = redis::connection()?.get("user:1:name").await?;
-//! let visits = redis::named("cache")?.incr("visits", 1).await?;
+//! redis::default_connection()?.set_ex("user:1:name", "Taylor", 60).await?;
+//! let name = redis::default_connection()?.get("user:1:name").await?;
+//! let visits = redis::connection("cache")?.incr("visits", 1).await?;
 //! # Ok(()) }
 //! ```
 
@@ -66,17 +66,17 @@ impl RedisManager {
     ///
     /// # Errors
     /// Fails when the default connection isn't defined, or its configuration is invalid.
-    pub fn connection(&self) -> Result<Connection> {
+    pub fn default_connection(&self) -> Result<Connection> {
         let default = self.lock().default.clone();
 
-        self.named(&default)
+        self.connection(&default)
     }
 
     /// Get a connection by name, without opening it. Every lookup of a name shares one connection.
     ///
     /// # Errors
     /// Fails when the name isn't defined, or its configuration is invalid, such as a URL that doesn't parse.
-    pub fn named(&self, name: &str) -> Result<Connection> {
+    pub fn connection(&self, name: &str) -> Result<Connection> {
         let mut registry = self.lock();
         if let Some(connection) = registry.connections.get(name) {
             return Ok(connection.clone());
@@ -153,8 +153,8 @@ pub fn manager() -> Inject<RedisManager> {
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]
-pub fn connection() -> Result<Connection> {
-    manager().connection()
+pub fn default_connection() -> Result<Connection> {
+    manager().default_connection()
 }
 
 /// Get a connection by name, without opening it.
@@ -164,13 +164,18 @@ pub fn connection() -> Result<Connection> {
 /// # Panics
 /// Panics outside an application context.
 #[track_caller]
-pub fn named(name: &str) -> Result<Connection> {
-    manager().named(name)
+pub fn connection(name: &str) -> Result<Connection> {
+    manager().connection(name)
 }
 
 /// A lifetime in whole milliseconds, as `PX` and `PEXPIRE` take it. It's at least one, since Redis rejects zero.
 pub(crate) fn milliseconds(lifetime: std::time::Duration) -> u64 {
-    u64::try_from(lifetime.as_millis()).unwrap_or(u64::MAX).max(1)
+    // Redis rejects lifetimes that overflow a signed 64-bit time once added to now, so cap them at millions of years...
+    const LONGEST: u64 = i64::MAX as u64 / 2;
+
+    u64::try_from(lifetime.as_millis())
+        .unwrap_or(u64::MAX)
+        .clamp(1, LONGEST)
 }
 
 pub(crate) struct RedisServiceProvider;
@@ -178,5 +183,20 @@ pub(crate) struct RedisServiceProvider;
 impl ServiceProvider for RedisServiceProvider {
     fn register(&self, app: &mut Registrar) {
         app.instance(RedisManager::new(&app.config().redis));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::milliseconds;
+
+    #[test]
+    fn lifetimes_are_whole_milliseconds_redis_accepts() {
+        assert_eq!(milliseconds(Duration::ZERO), 1);
+        assert_eq!(milliseconds(Duration::from_micros(1_500)), 1);
+        assert_eq!(milliseconds(Duration::from_secs(60)), 60_000);
+        assert_eq!(milliseconds(Duration::MAX), i64::MAX as u64 / 2);
     }
 }

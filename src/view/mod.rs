@@ -42,6 +42,7 @@ mod jinja;
 
 use std::borrow::Cow;
 use std::fmt;
+use std::panic::Location;
 use std::sync::Arc;
 
 use axum::response::{IntoResponse, Response};
@@ -82,6 +83,7 @@ use crate::http::response_headers::PendingHeaders;
 /// extension. Templates refer to each other the same way, as in
 /// `{% extends "layouts.app" %}`. A package's views are named with their
 /// namespace, as in `billing::invoice`.
+#[track_caller]
 pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
     View {
         name: name.into(),
@@ -89,6 +91,7 @@ pub fn view(name: impl Into<String>, data: impl IntoViewData) -> View {
         markup: Vec::new(),
         block: None,
         headers: PendingHeaders::default(),
+        location: Location::caller(),
     }
 }
 
@@ -114,12 +117,10 @@ pub fn exists(name: &str) -> bool {
 pub struct View {
     name: String,
     data: ViewData,
-    /// Markup to display as it is, by name. Markup replaces data with the
-    /// same names.
     markup: Vec<(String, Html)>,
     block: Option<String>,
-    /// Headers to send with the view, from `with_header`.
     headers: PendingHeaders,
+    location: &'static Location<'static>,
 }
 
 impl View {
@@ -171,6 +172,10 @@ impl View {
     /// empty `errors` map unless you supply one, so templates can always check a
     /// field's messages.
     ///
+    /// Messages for a named [form](crate::validation::InvalidInput::for_form)
+    /// go in `form_errors` instead, under the form's name, which templates read
+    /// with `error("email", form="login")`.
+    ///
     /// ```no_run
     /// # use laravel::http::StatusCode;
     /// # use laravel::validation::InvalidInput;
@@ -187,7 +192,12 @@ impl View {
     /// }
     /// ```
     pub fn with_errors(mut self, errors: impl std::borrow::Borrow<crate::validation::InvalidInput>) -> Self {
-        self.data.insert("errors", errors.borrow().errors());
+        let errors = errors.borrow();
+        if errors.form() == "default" {
+            self.data.insert("errors", errors.errors());
+        }
+        self.data
+            .insert("form_errors", serde_json::json!({ errors.form(): errors.errors() }));
         self
     }
 
@@ -222,19 +232,28 @@ impl View {
         let data = self.data.values()?;
         let shared_with_request = context.view_data();
         let mut request = Cow::Borrowed(shared_with_request.values()?);
-        if !request.contains_key("errors")
-            && let Some(errors) = session.as_ref().and_then(|session| session.get::<Value>("errors"))
+        if !request.contains_key("form_errors")
+            && let Some(forms) = session.as_ref().and_then(|session| session.get::<Value>("errors"))
         {
-            request.to_mut().insert("errors".to_owned(), errors);
+            let request = request.to_mut();
+            if !request.contains_key("errors")
+                && let Some(errors) = forms.get("default")
+            {
+                request.insert("errors".to_owned(), errors.clone());
+            }
+            request.insert("form_errors".to_owned(), forms);
         }
 
         if views.finder.extensions().next().is_none() {
-            return Err(ViewError::NoEngines {
+            return Err(Error::from(ViewError::NoEngines {
                 name: self.name.clone(),
-            }
-            .into());
+            })
+            .at(self.location));
         }
-        let file = views.finder.find(&self.name)?;
+        let file = views
+            .finder
+            .find(&self.name)
+            .map_err(|error| Error::from(error).at(self.location))?;
         let engine = views
             .engine(&file.extension)
             .expect("every extension the finder knows has an engine");
@@ -283,7 +302,6 @@ impl IntoResponse for View {
     }
 }
 
-/// The view a response rendered, for tests.
 #[derive(Debug, Clone)]
 pub(crate) struct RenderedView {
     pub(crate) name: String,
@@ -299,8 +317,6 @@ pub(crate) struct RenderedView {
 #[derive(Debug, Clone, Default)]
 pub struct ViewData {
     values: Map<String, Value>,
-    /// The first value that couldn't be serialized, or data that wasn't a
-    /// map.
     error: Option<Arc<str>>,
 }
 
@@ -316,7 +332,6 @@ impl ViewData {
         self.insert_serialized(name.into(), serde_json::to_value(value));
     }
 
-    /// Add a value serialized already, or record why it couldn't be serialized.
     pub(crate) fn insert_serialized(&mut self, name: String, value: serde_json::Result<Value>) {
         match value {
             Ok(value) => {
@@ -346,7 +361,6 @@ impl ViewData {
         self.values.is_empty()
     }
 
-    /// The values, or why they can't be rendered.
     pub(crate) fn values(&self) -> Result<&Map<String, Value>> {
         self.error
             .as_ref()
@@ -547,8 +561,6 @@ pub fn js(value: impl Serialize) -> Result<Html> {
     Ok(Html::raw(script))
 }
 
-/// The application's Vite assets in `public`. The framework checks them for
-/// changes only in debug mode, because production assets change only with a deploy.
 pub(crate) fn assets(config: &Config) -> ::vite::Vite {
     ::vite::Vite::with_public_dir(config.app.public_path("")).watch(config.app.debug)
 }

@@ -109,11 +109,22 @@ pub use laravel_omega_macros::Validate;
 pub trait Validate {
     /// The input's rules, in declaration order.
     fn rules() -> Rules;
+
+    /// The form the input's errors belong to, `default` unless the derive names
+    /// another with `#[validate(form = "login")]`.
+    #[must_use]
+    fn form() -> &'static str {
+        "default"
+    }
 }
 
 impl<T: Validate> Validate for Box<T> {
     fn rules() -> Rules {
         T::rules()
+    }
+
+    fn form() -> &'static str {
+        T::form()
     }
 }
 
@@ -136,19 +147,20 @@ pub struct Field<'a> {
 }
 
 impl<'a> Field<'a> {
-    /// The friendly label, or the submitted path with underscores replaced by spaces.
+    /// The friendly label, or the submitted path in words: `lastName` and `last_name` are both
+    /// `last name`.
     #[must_use]
     pub fn label(&self) -> String {
         self.presentation
             .label
             .clone()
-            .unwrap_or_else(|| self.name.replace('_', " "))
+            .unwrap_or_else(|| messages::display_name(self.name))
     }
 
     fn other_label(&self, name: &str) -> String {
         self.rules
             .label_for(name)
-            .unwrap_or_else(|| self.qualify(name).replace('_', " "))
+            .unwrap_or_else(|| messages::display_name(&self.qualify(name)))
     }
 
     fn message(&self, message: &Message) -> String {
@@ -469,7 +481,6 @@ impl Rules {
         }
     }
 
-    // Failed requirements and bail tell the decoder merge which child errors to suppress...
     pub(crate) async fn validate_input(&self, input: &Map<String, Value>) -> crate::Result<Validation> {
         let mut validation = Validation::default();
         self.validate_object(input, "", input, &mut validation).await?;
@@ -528,7 +539,6 @@ impl Rules {
             };
             match each {
                 Each::Typed(rules) => {
-                    // Build once per submitted list, not while declaring a recursive schema...
                     let rules = rules();
                     for (key, value) in entries {
                         let path = format!("{path}.{key}");
@@ -599,7 +609,6 @@ impl Rules {
     }
 }
 
-// Retain selected presentations so decoding failures and replays do not rebuild child rules...
 #[derive(Default)]
 pub(crate) struct Validation {
     pub errors: InvalidInput,

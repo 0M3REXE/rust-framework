@@ -30,6 +30,7 @@
     - [Requiring a sequential list](#requiring-a-sequential-list)
 - [Collection keys](#collection-keys)
 - [Errors and old input](#errors-and-old-input)
+    - [Pages with several forms](#pages-with-several-forms)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -347,7 +348,7 @@ An HTML `<input type="date">` submits text like `2024-02-29`. The rules check th
 
 The comparison rules compare two calendar dates or two [timestamps](#date-times). Comparing a date with a timestamp fails, because a date alone isn't an instant. The parameter always names a field, never a literal date or an expression like `"tomorrow"`. References resolve [like other field comparisons](#conditional-rules), and a missing, null, or malformed reference fails.
 
-Messages read like "The departure date field must be a date after or equal to arrival date." `:date` and `:other` hold the referenced field's label, or its path with underscores replaced by spaces. An invalid date uses the `date` message key, even on comparison rules. When several rules on one field produce the same date error, Laravel Omega reports it once.
+Messages read like "The departure date field must be a date after or equal to arrival date." `:date` and `:other` hold the referenced field's label, or its path in words, so `arrival_date` and `arrivalDate` both read "arrival date". An invalid date uses the `date` message key, even on comparison rules. When several rules on one field produce the same date error, Laravel Omega reports it once.
 
 <a name="date-times"></a>
 ### Date-times
@@ -654,7 +655,7 @@ Messages may use these placeholders:
 
 | Placeholder | Value |
 | --- | --- |
-| `:attribute` | Friendly label, or the submitted path with underscores replaced by spaces |
+| `:attribute` | Friendly label, or the submitted path in words: `last_name` and `lastName` both read "last name" |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
 | `:other`, `:value` | Referenced field's label and conditional comparison value. `same` and `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, or its label for an invalid or absent reference |
@@ -957,6 +958,32 @@ In Rust, `request.old("name")` returns `Option<serde_json::Value>` and understan
 
 Laravel Omega never flashes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of old input.
 
+<a name="pages-with-several-forms"></a>
+### Pages with several forms
+
+When a page has several forms, such as a login form and a registration form that both have an `email` field, each form's errors would otherwise show up in the other. Name the form on its input type to keep its errors apart:
+
+```rust
+#[derive(Deserialize, Validate)]
+#[validate(form = "login")]
+struct Login {
+    #[validate(required, email)]
+    email: String,
+    #[validate(required)]
+    password: String,
+}
+```
+
+For errors you build yourself, name the form with `for_form`: `Redirect::back().with_errors(errors.for_form("login"))`. A form can also name itself by submitting a `_form` field, as in `<input type="hidden" name="_form" value="login">`. The submitted name takes precedence when validation redirects back, so `invalid!` works on these pages too.
+
+Templates read a form's messages by passing its name to `error(..)`, and `errors` holds only the default form's errors:
+
+```html
+{% if error("email", form="login") %}<p>{{ error("email", form="login") }}</p>{% endif %}
+```
+
+Every named form's errors are also in `form_errors`, by name, as in `{% for message in form_errors.login.email %}`. Flashing errors for one form keeps other forms' errors in the same redirect, and flashing the same form twice keeps the later errors. JSON responses don't name the form. Inertia pages receive a named form's errors under its name, as in `errors.login.email`.
+
 <a name="testing"></a>
 ## Testing
 
@@ -972,7 +999,7 @@ app.post("/users")
     .assert_valid(&["nickname"]);
 ```
 
-`assert_invalid(&[])` checks that at least one field failed, and `assert_valid(&[])` checks that there were no errors at all. `assert_invalid_messages` checks what the errors say. Each field needs an error that contains the given text. These assertions read JSON and session errors, while `assert_session_has_errors(&["name"])` checks only the session. Field names are literal dotted paths.
+`assert_invalid(&[])` checks that at least one field failed, and `assert_valid(&[])` checks that there were no errors at all. Session errors are read from the default form. To check a named form, use `assert_session_has_errors_in("login", &["email"])`. `assert_invalid_messages` checks what the errors say. Each field needs an error that contains the given text. These assertions read JSON and session errors, while `assert_session_has_errors(&["name"])` checks only the session. Field names are literal dotted paths.
 
 > [!NOTE]
-> Database rules, wildcard paths, per-entry rules for maps, conditional exclusion, named error bags, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.
+> Database rules, wildcard paths, per-entry rules for maps, conditional exclusion, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.

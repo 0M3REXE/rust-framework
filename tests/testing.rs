@@ -1,20 +1,18 @@
-//! The test client: requests sent as a browser sends them, and assertions
-//! that fail when they should, saying why.
-
 use crate::support::received_cookie;
 
 use std::panic::AssertUnwindSafe;
 
 use bytes::Bytes;
+use laravel::Application;
 use laravel::axum::body::Body;
 use laravel::config::Env;
 use laravel::cookie::{Cookie, EncryptCookies};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
-use laravel::http::{Json, MiddlewareConfig, Response};
+use laravel::http::{Json, MiddlewareConfig, Redirect, Request, Response};
 use laravel::testing::MakesHttpRequests;
 use laravel::time::{Timestamp, ToSpan};
-use laravel::{Application, Redirect, Request};
+use laravel::validation::InvalidInput;
 use rstest::rstest;
 use serde_json::{Value, json};
 
@@ -75,7 +73,7 @@ fn app() -> Application {
                         Redirect::to("/")
                     });
                     route.post("/invalid", || async {
-                        Redirect::to("/").with("errors", json!({ "title": ["The title field is required."] }))
+                        Redirect::to("/").with_errors(InvalidInput::new().with("title", "The title field is required."))
                     });
                     route.get("/cookies/set", || async {
                         Response::new("set").with_cookie(("theme", "dark"))
@@ -132,7 +130,6 @@ fn app() -> Application {
         .create()
 }
 
-/// The message an assertion fails with.
 #[track_caller]
 fn failure(assertion: impl FnOnce()) -> String {
     let panic = std::panic::catch_unwind(AssertUnwindSafe(assertion)).expect_err("the assertion should fail");
@@ -424,6 +421,28 @@ async fn errors_rendered_as_the_redirect_are_reported() {
 }
 
 #[tokio::test]
+async fn uris_without_a_leading_slash_are_paths() {
+    let app = app();
+
+    app.get("cookies/theme").await.assert_ok().assert_see("none");
+    app.get("api/list?page=2")
+        .await
+        .assert_ok()
+        .assert_json(json!({ "tags": ["rust"] }));
+    app.get("").await.assert_ok().assert_see("home");
+    app.get("http://localhost/cookies/theme")
+        .await
+        .assert_ok()
+        .assert_see("none");
+}
+
+#[test]
+#[should_panic(expected = "The test request URI `/search?q=two words` is invalid")]
+fn invalid_uris_fail_when_the_request_is_made() {
+    let _ = app().get("/search?q=two words");
+}
+
+#[tokio::test]
 #[should_panic(expected = "Followed 10 redirects without arriving at a page")]
 async fn redirect_loops_fail() {
     app().get("/redirect/loop").follow_redirects().await;
@@ -591,7 +610,7 @@ async fn cookies_expire_at_the_applications_time() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "Files can't be attached to a JSON body")]
+#[should_panic(expected = "Files can't be attached to a JSON or raw body")]
 async fn files_cant_be_attached_to_json_bodies() {
     app()
         .post("/echo")
@@ -747,4 +766,55 @@ async fn seen_text_matches_escaped_values_and_a_templates_own_text() {
         .assert_dont_see("O'Reilly & Daughters")
         .assert_see_html("<p>O&#039;Reilly")
         .assert_dont_see_html("O'Reilly");
+}
+
+async fn awaited_failure(future: impl std::future::IntoFuture) -> String {
+    use futures_util::FutureExt;
+
+    let panic = AssertUnwindSafe(async { drop(future.await) })
+        .catch_unwind()
+        .await
+        .expect_err("awaiting should fail");
+
+    panic.downcast_ref::<String>().cloned().unwrap_or_default()
+}
+
+/// The line of this file, as an awaited failure names it.
+fn at(line: u32) -> String {
+    format!("\n\nat {}:{line}:", file!())
+}
+
+#[tokio::test]
+async fn awaited_request_failures_name_the_line_that_made_the_request() {
+    let app = app();
+
+    let line = line!() + 1;
+    let message = awaited_failure(app.get("/redirect/loop").follow_redirects()).await;
+    assert!(message.contains(&at(line)), "{message}");
+
+    let line = line!() + 2;
+    let message = awaited_failure(
+        app.post("/echo")
+            .json(json!({ "title": "Hello" }))
+            .attach("avatar", Attachment::from_data("GIF89a", "taylor.gif")),
+    )
+    .await;
+    assert!(message.contains(&at(line)), "{message}");
+
+    let line = line!() + 1;
+    let message = awaited_failure(app.post("/echo").attach("avatar", Attachment::from_path("missing.gif"))).await;
+    assert!(message.contains(&at(line)), "{message}");
+
+    // The response is dropped, unasserted, once it's awaited...
+    let line = line!() + 1;
+    let message = awaited_failure(app.get("/api/broken")).await;
+    assert!(message.contains(&at(line)), "{message}");
+
+    let failing = Application::configure()
+        .replace_env(Env::default())
+        .booted(|_| async { Err(laravel::Error::from(std::io::Error::other("no database"))) })
+        .create();
+    let line = line!() + 1;
+    let message = awaited_failure(failing.get("/")).await;
+    assert!(message.contains(&at(line)), "{message}");
 }

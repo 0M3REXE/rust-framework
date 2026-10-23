@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `database`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
+All of Laravel Omega's configuration lives in one typed value, `laravel::config::Config`. It has a section for each part of the framework (`app`, `server`, `session`, `cache`, `filesystems`, `database`, `queue`, `redis`, `cors`, `hashing`, `logging`, `opentelemetry`, and `inertia`), and it has room for sections of your own, such as your third-party credentials.
 
 Every setting is a typed field rather than a string key, so the compiler catches a misspelled setting. Config files are plain Rust functions, so they can use the same types and functions as the rest of your application.
 
@@ -187,7 +187,7 @@ pub struct Services {
 
 Laravel Omega finds the sections in your application's library, as it does [service functions](container.md#service-functions), and reads them from the environment before your config files run. Declare the module with `mod` so the compiler includes it.
 
-`STRIPE_KEY` is [required](#required-variables), so the application won't start without it. The startup error [lists](#invalid-values) an invalid `SERVICES_TIMEOUT` with the other invalid variables. A field without a variable, or whose variable has no value, takes its `default` if it has one and its type's default otherwise.
+`STRIPE_KEY` is [required](#required-variables), so the application won't start without it. A config file that replaces the whole section with `config.set(Services { .. })` removes that requirement. The startup error [lists](#invalid-values) an invalid `SERVICES_TIMEOUT` with the other invalid variables. A field without a variable, or whose variable has no value, takes its `default` if it has one and its type's default otherwise.
 
 Each field's `#[env(..)]` takes the variable's name, followed by any of these options:
 
@@ -307,6 +307,16 @@ These tables list the variables Laravel Omega's own sections read, along with th
 | `rounds` | `BCRYPT_ROUNDS`, between 4 and 31 | `12` |
 
 [Hashing](hashing.md#configuration) explains the rounds.
+
+`config.queue` reads these variables:
+
+| Field | Variable | Default |
+| --- | --- | --- |
+| `default` | `QUEUE_CONNECTION` | `database` |
+| `connections` | `DB_QUEUE_CONNECTION`, `DB_QUEUE_TABLE` and `DB_QUEUE`, for the `database` connection. `REDIS_QUEUE_CONNECTION` and `REDIS_QUEUE`, for the `redis` connection. `AWS_DEFAULT_REGION`, `SQS_PREFIX`, `SQS_SUFFIX`, `SQS_QUEUE`, `AWS_ENDPOINT_URL_SQS`, `SQS_OVERFLOW_ENABLED`, `SQS_OVERFLOW_STORE`, and the AWS credentials, for the `sqs` connection. `LARAVEL_CLOUD_MANAGED_QUEUES_CONFIG`, `LARAVEL_CLOUD_LOG_SOCKET`, and the `CLOUD_QUEUE_OVERFLOW_*` variables, for the `cloud` connection | `database`, `redis`, `sqs`, `sync`, and `null`, and `cloud` on Laravel Cloud |
+| `failed` | `DB_QUEUE_FAILED_CONNECTION` and `DB_QUEUE_FAILED_TABLE` | The `failed_jobs` table on the default connection |
+
+[Queues](queues.md#configuration) describes the connections and failed jobs.
 
 [Database](database.md#configuration) covers `config.database`, [Redis](redis.md#configuration) covers `config.redis`, [Logging](logging.md#configuration) covers `config.logging`, [Tracing](tracing.md#exporting-traces) covers `config.opentelemetry`, and [CORS](routing.md#cors) covers `config.cors`.
 

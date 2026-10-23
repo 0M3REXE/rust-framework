@@ -1,6 +1,7 @@
 use indexmap::IndexMap;
 
-/// Presentation is independent of which rules a field runs.
+use crate::str::Str;
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Presentation {
     pub label: Option<String>,
@@ -36,7 +37,7 @@ impl Message {
             .messages
             .get(self.rule)
             .map_or_else(|| default(self.rule), String::as_str);
-        let attribute = presentation.label.clone().unwrap_or_else(|| path.replace('_', " "));
+        let attribute = presentation.label.clone().unwrap_or_else(|| display_name(path));
         let index = path.split('.').find_map(|part| part.parse::<usize>().ok());
         let mut parameters = self.parameters.clone();
         parameters.push(("attribute", attribute.clone()));
@@ -51,7 +52,10 @@ impl Message {
     }
 }
 
-// Scan once so labels and submitted values remain literal, even when they resemble placeholders...
+pub(super) fn display_name(path: &str) -> String {
+    path.snake().replace('_', " ")
+}
+
 fn replace_placeholders(template: &str, parameters: &[(&str, String)]) -> String {
     let mut output = String::with_capacity(template.len());
     let mut rest = template;

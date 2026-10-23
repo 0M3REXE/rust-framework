@@ -1,5 +1,3 @@
-//! Named cache drivers supplied by applications and packages.
-
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::sync::Arc;
@@ -15,7 +13,6 @@ use crate::error::{Error, Result};
 pub(super) type Factory =
     Arc<dyn Fn(Resolver, StoreDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedStore>>> + Send + Sync>;
 
-/// The registered drivers' factories, by lowercase name.
 pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 
 /// Cache driver factories, configured before the application boots.
@@ -63,19 +60,16 @@ impl Drivers {
         F: Fn(Resolver, StoreDefinition) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<S>> + Send + 'static,
     {
-        let factory = Arc::new(factory);
         self.factories.insert(
             name.to_ascii_lowercase(),
             Arc::new(move |app, definition| {
-                let factory = Arc::clone(&factory);
-                Box::pin(async move { Ok(Arc::new(factory(app, definition).await?) as Arc<dyn ErasedStore>) })
+                let store = factory(app, definition);
+                Box::pin(async move { Ok(Arc::new(store.await?) as Arc<dyn ErasedStore>) })
             }),
         );
         self
     }
 
-    /// Check every configured store's driver, then hand over the factories for the cache
-    /// manager, unless a provider or the application bound its own `CacheManager`.
     pub(crate) fn register(self, app: &Registrar) -> Result<Option<Factories>> {
         for (name, store) in &app.config().cache.stores {
             if let StoreConfig::Custom(store) = store
@@ -101,7 +95,6 @@ impl Drivers {
     }
 }
 
-/// Check that every failover store's stores are configured, and none leads back to itself.
 fn check_failovers(stores: &BTreeMap<String, StoreConfig>) -> Result<()> {
     fn visit<'a>(name: &'a str, stores: &'a BTreeMap<String, StoreConfig>, path: &mut Vec<&'a str>) -> Result<()> {
         let Some(StoreConfig::Failover(failover)) = stores.get(name) else {

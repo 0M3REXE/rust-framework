@@ -1,5 +1,3 @@
-//! The `failover` driver: other stores, in order, using the first that works.
-
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -9,15 +7,9 @@ use futures_util::future::BoxFuture;
 use super::store::{ErasedStore, Store};
 use crate::error::{Error, Result};
 
-/// Runs each operation on its stores in order, returning the result of the first store that
-/// doesn't fail.
-///
-/// Keys arrive already prefixed, so the failover store passes them to its stores unchanged. It
-/// logs a store that starts failing once, as a warning, until that store works again.
 pub(super) struct FailoverStore {
     name: String,
     stores: Vec<(String, Arc<dyn ErasedStore>)>,
-    /// The stores that failed during the latest operation, or in one under way.
     failing: Mutex<HashSet<String>>,
 }
 
@@ -30,7 +22,6 @@ impl FailoverStore {
         }
     }
 
-    /// Run an operation on each store in turn until one succeeds, or return the last failure.
     async fn attempt<'a, T>(
         &'a self,
         operation: impl Fn(&'a dyn ErasedStore) -> BoxFuture<'a, Result<T>>,
@@ -57,42 +48,14 @@ impl FailoverStore {
         Err(last_error.expect("failover stores are nonempty after configuration validation"))
     }
 
-    /// Run an operation on each store in turn until one finds what it looks for, returning the
-    /// last answer when none does, or the last failure when every store fails.
+    /// The first store, which holds every lock.
     ///
-    /// A lock is in whichever store took it, which may not be the first store that works now.
-    /// Only the lock's owner can release or refresh the lock, so `find` asks every store.
-    async fn find<'a, T>(
-        &'a self,
-        operation: impl Fn(&'a dyn ErasedStore) -> BoxFuture<'a, Result<T>>,
-        is_found: impl Fn(&T) -> bool,
-    ) -> Result<T> {
-        let mut failed = HashSet::new();
-        let mut last = None;
-
-        for (name, store) in &self.stores {
-            match operation(store.as_ref()).await {
-                Ok(value) if is_found(&value) => {
-                    self.record_failures(failed);
-                    return Ok(value);
-                }
-                Ok(value) => last = Some(Ok(value)),
-                Err(error) => {
-                    self.started_failing(name, &error);
-                    failed.insert(name.clone());
-                    if !matches!(last, Some(Ok(_))) {
-                        last = Some(Err(error));
-                    }
-                }
-            }
-        }
-
-        self.record_failures(failed);
-
-        last.expect("failover stores are nonempty after configuration validation")
+    /// Locks don't fail over. A lock taken in a later store during an outage would let a second
+    /// owner take the same lock in the first store once it recovers.
+    fn lock_store(&self) -> &dyn ErasedStore {
+        self.stores[0].1.as_ref()
     }
 
-    /// Log a store that wasn't already failing.
     fn started_failing(&self, failed_store: &str, error: &Error) {
         let started_failing = self
             .failing
@@ -163,24 +126,22 @@ impl Store for FailoverStore {
     }
 
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
-        self.attempt(|store| store.acquire_lock(name, owner, ttl)).await
+        self.lock_store().acquire_lock(name, owner, ttl).await
     }
 
     async fn release_lock(&self, name: &str, owner: &str) -> Result<bool> {
-        self.find(|store| store.release_lock(name, owner), |released| *released)
-            .await
+        self.lock_store().release_lock(name, owner).await
     }
 
     async fn force_release_lock(&self, name: &str) -> Result<()> {
-        self.find(|store| store.force_release_lock(name), |()| false).await
+        self.lock_store().force_release_lock(name).await
     }
 
     async fn refresh_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
-        self.find(|store| store.refresh_lock(name, owner, ttl), |refreshed| *refreshed)
-            .await
+        self.lock_store().refresh_lock(name, owner, ttl).await
     }
 
     async fn lock_owner(&self, name: &str) -> Result<Option<String>> {
-        self.find(|store| store.lock_owner(name), Option::is_some).await
+        self.lock_store().lock_owner(name).await
     }
 }

@@ -20,11 +20,17 @@
 //! ```
 
 mod console;
+#[cfg(feature = "database")]
+mod database;
 mod json;
+mod queue;
 mod request;
 mod response;
 
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
+#[cfg(feature = "database")]
+pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
+pub use self::queue::{RunsJobs, TestCallback, TestCallbackResult, TestJob, TestJobResult};
 pub use self::request::TestRequest;
 pub use self::response::TestResponse;
 
@@ -48,37 +54,48 @@ pub fn __run<F: Future>(future: F) -> F::Output {
 /// Sending requests to an application in tests.
 /// The test client is a trait, so it isn't part of
 /// [`Application`]'s own API. Tests import it.
+///
+/// A URI with a scheme, such as `https://example.com/users`, is a full URL.
+/// Anything else is a path, with or without its leading `/`: `users` requests `/users`.
+/// Each method panics when the URI is invalid.
 pub trait MakesHttpRequests {
     /// Send a request with any method to the application.
+    #[track_caller]
     fn request(&self, method: Method, uri: &str) -> TestRequest;
 
     /// Send a `GET` request to the application.
+    #[track_caller]
     fn get(&self, uri: &str) -> TestRequest {
         self.request(Method::GET, uri)
     }
 
     /// Send a `POST` request to the application.
+    #[track_caller]
     fn post(&self, uri: &str) -> TestRequest {
         self.request(Method::POST, uri)
     }
 
     /// Send a `PUT` request to the application.
+    #[track_caller]
     fn put(&self, uri: &str) -> TestRequest {
         self.request(Method::PUT, uri)
     }
 
     /// Send a `PATCH` request to the application.
+    #[track_caller]
     fn patch(&self, uri: &str) -> TestRequest {
         self.request(Method::PATCH, uri)
     }
 
     /// Send a `DELETE` request to the application.
+    #[track_caller]
     fn delete(&self, uri: &str) -> TestRequest {
         self.request(Method::DELETE, uri)
     }
 }
 
 impl MakesHttpRequests for Application {
+    #[track_caller]
     fn request(&self, method: Method, uri: &str) -> TestRequest {
         TestRequest::new(self.clone(), method, uri)
     }
@@ -146,7 +163,6 @@ impl Application {
         self
     }
 
-    /// The application's time in UTC.
     fn now(&self) -> jiff::Zoned {
         let now = jiff::Timestamp::try_from(self.clock().now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
         now.to_zoned(jiff::tz::TimeZone::UTC)

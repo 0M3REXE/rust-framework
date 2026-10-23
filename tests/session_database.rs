@@ -1,14 +1,13 @@
-//! The database session driver, on SQLite, and on PostgreSQL and MySQL when they're available.
-
 use std::time::Duration;
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
 use laravel::config::session::{Driver, Lottery};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{self, AnyConnection, DatabaseManager};
+use laravel::http::Request;
 use laravel::testing::MakesHttpRequests;
-use laravel::{Application, Request};
 use serde_json::json;
 
 use crate::support::TempDir;
@@ -28,8 +27,6 @@ fn create_table(connection: &AnyConnection) -> String {
     )
 }
 
-/// An application keeping sessions in the `sessions` connection's `omega_sessions` table, with a fresh
-/// table. Its default connection is an empty in-memory database, so only the configured connection works.
 async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel::Result<Application> {
     let app = Application::configure()
         .replace_env(Env::default())
@@ -61,6 +58,11 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                         "name": request.session()?.get::<String>("name"),
                     })))
                 });
+                route.post("/login", |request: Request| async move {
+                    let session = request.session()?;
+                    session.regenerate()?;
+                    Ok::<_, laravel::Error>(session.id())
+                });
                 route.post("/logout", |request: Request| async move {
                     let session = request.session()?;
                     session.invalidate()?;
@@ -84,7 +86,7 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
 }
 
 async fn sessions(app: &Application) -> laravel::Result<AnyConnection> {
-    app.resolve::<DatabaseManager>().await.named("sessions")
+    app.resolve::<DatabaseManager>().await.connection("sessions")
 }
 
 fn sqlite(directory: &TempDir) -> ConnectionConfig {
@@ -97,7 +99,6 @@ fn sqlite(directory: &TempDir) -> ConnectionConfig {
 const NEVER: Lottery = Lottery { wins: 0, out_of: 1 };
 const ALWAYS: Lottery = Lottery { wins: 1, out_of: 1 };
 
-/// The stored rows' IDs and last activity, by ID.
 async fn rows(app: &Application) -> laravel::Result<Vec<(String, i64)>> {
     let rows = sessions(app)
         .await?
@@ -112,7 +113,6 @@ async fn rows(app: &Application) -> laravel::Result<Vec<(String, i64)>> {
         .collect()
 }
 
-/// The stored session's user ID, IP address and user agent.
 async fn identity(app: &Application, id: &str) -> laravel::Result<(Option<i64>, Option<String>, Option<String>)> {
     let connection = sessions(app).await?;
     let placeholder = match connection.driver() {
@@ -131,7 +131,6 @@ async fn identity(app: &Application, id: &str) -> laravel::Result<(Option<i64>, 
     Ok((row.try_get(0_usize)?, row.try_get(1_usize)?, row.try_get(2_usize)?))
 }
 
-/// Each write keeps the latest request's client, as a trusted proxy reports it, and leaves the user alone.
 async fn identity_contract(app: &Application) -> laravel::Result<()> {
     let first = app
         .post("/remember")
@@ -160,7 +159,6 @@ async fn identity_contract(app: &Application) -> laravel::Result<()> {
     Ok(())
 }
 
-/// The behavior every database the driver supports shares.
 async fn session_contract(app: &Application) -> laravel::Result<()> {
     app.freeze_time();
     let first = app.post("/remember").json(json!({ "name": "Taylor" })).await;
@@ -197,12 +195,29 @@ async fn session_contract(app: &Application) -> laravel::Result<()> {
         .with_cookies_from(&second)
         .json(json!({ "name": "Jess" }))
         .await;
-    let new_id = app.post("/logout").with_cookies_from(&third).await.text();
-    assert_ne!(new_id, id);
+    let login = app.post("/login").with_cookies_from(&third).await;
+    let login_id = login.text();
+    assert_ne!(login_id, id);
+    assert_eq!(
+        rows(app).await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
+        std::slice::from_ref(&login_id),
+        "regenerating destroys the old ID's session"
+    );
+    app.get("/show")
+        .with_cookies_from(&login)
+        .await
+        .assert_json(json!({ "id": login_id, "name": "Jess" }));
+
+    let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+    assert_ne!(new_id, login_id);
     assert_eq!(
         rows(app).await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
         [new_id]
     );
+    app.get("/show")
+        .with_cookies_from(&third)
+        .await
+        .assert_json(json!({ "id": id, "name": null }));
 
     identity_contract(app).await
 }

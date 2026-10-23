@@ -1,0 +1,473 @@
+//! Chains: jobs that run one after another, each dispatched once the one before it succeeds.
+
+use std::future::IntoFuture;
+use std::panic::Location;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::batch::{BatchId, BatchSpec};
+use super::callback::{ChainCatch, EncodedCallback, Point};
+use super::dispatch::{Delay, send};
+use super::job::Registered;
+use super::payload::Payload;
+use super::{Job, JobId, QueueManager};
+use crate::config::queue::ConnectionConfig;
+use crate::context::{Context, Values};
+use crate::{Error, Result};
+
+/// A job encoded for its payload: its ID, name and data. The ID is chosen when the job is
+/// encoded, so a job waiting in a chain or a batch is known by it before it's dispatched.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EncodedJob {
+    pub(crate) id: JobId,
+    pub(crate) job: String,
+    pub(crate) data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) debounce_id: Option<String>,
+}
+
+impl EncodedJob {
+    pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
+        let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
+        let data = serde_json::to_value(job)
+            .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
+
+        Ok(Self {
+            id: JobId::generate()?,
+            job: J::NAME.to_owned(),
+            data,
+            debounce_id,
+        })
+    }
+}
+
+/// A step waiting in a chain for its turn: a job, or a batch whose jobs all run before the chain
+/// goes on.
+#[doc(hidden)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Link {
+    Job(EncodedJob),
+    Batch { batch: Box<BatchSpec> },
+}
+
+impl Link {
+    pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
+        EncodedJob::new(job).map(Self::Job)
+    }
+
+    /// The job's name, or `batch` for a batch.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Job(job) => &job.job,
+            Self::Batch { .. } => "batch",
+        }
+    }
+}
+
+/// One or more jobs to add to a chain, in order: a job, a tuple of jobs of any types, an iterable
+/// of jobs of one type, or a batch. Iterables are consumed and encoded immediately.
+///
+/// [`queue::chain`](super::chain), [`PendingChain::then`],
+/// [`Attempt::prepend_to_chain`](super::Attempt::prepend_to_chain) and
+/// [`Attempt::append_to_chain`](super::Attempt::append_to_chain) take it.
+/// Generic helpers forward the inferred `Kind` with a bound such as `impl IntoJobs<Kind>`.
+///
+/// ```no_run
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ShipOrder { pub id: i64 }
+/// # #[laravel::queue::job] impl ShipOrder { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct RecordShipment { pub id: i64 }
+/// # #[laravel::queue::job] impl RecordShipment { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct NotifyBuyer { pub id: i64 }
+/// # #[laravel::queue::job] impl NotifyBuyer { async fn handle(self) {} }
+/// use laravel::queue;
+///
+/// # async fn example(id: i64, buyers: Vec<i64>) -> laravel::Result<()> {
+/// queue::chain((ShipOrder { id }, RecordShipment { id }))
+///     .then(buyers.into_iter().map(|id| NotifyBuyer { id }))
+///     .await?;
+/// # Ok(()) }
+/// ```
+pub trait IntoJobs<Kind = ()>: sealed::Sealed<Kind> {
+    /// Encode the jobs, in order.
+    #[doc(hidden)]
+    fn into_links(self) -> Result<Vec<Link>>;
+}
+
+impl<J: Job> sealed::Sealed for J {}
+
+impl<J: Job> IntoJobs for J {
+    fn into_links(self) -> Result<Vec<Link>> {
+        Ok(vec![Link::new(self)?])
+    }
+}
+
+/// Distinguishes iterable inputs from single jobs during type inference.
+#[doc(hidden)]
+pub enum Iterable {}
+
+impl<I: IntoIterator<Item: Job>> sealed::Sealed<Iterable> for I {}
+
+impl<I: IntoIterator<Item: Job>> IntoJobs<Iterable> for I {
+    fn into_links(self) -> Result<Vec<Link>> {
+        self.into_iter().map(Link::new).collect()
+    }
+}
+
+macro_rules! tuple_jobs {
+    ($($name:ident),+) => {
+        impl<$($name: Job),+> sealed::Sealed for ($($name,)+) {}
+
+        impl<$($name: Job),+> IntoJobs for ($($name,)+) {
+            #[expect(non_snake_case, reason = "the bindings reuse the type parameters' names")]
+            fn into_links(self) -> Result<Vec<Link>> {
+                let ($($name,)+) = self;
+                Ok(vec![$(Link::new($name)?),+])
+            }
+        }
+    };
+}
+
+tuple_jobs!(A);
+tuple_jobs!(A, B);
+tuple_jobs!(A, B, C);
+tuple_jobs!(A, B, C, D);
+tuple_jobs!(A, B, C, D, E);
+tuple_jobs!(A, B, C, D, E, F);
+tuple_jobs!(A, B, C, D, E, F, G);
+tuple_jobs!(A, B, C, D, E, F, G, H);
+tuple_jobs!(A, B, C, D, E, F, G, H, I);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L);
+tuple_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
+
+pub(super) mod sealed {
+    pub trait Sealed<Kind = ()> {}
+}
+
+/// The rest of a job's chain, kept in its payload: the jobs still to run, the connection and
+/// queue they go to, and the callbacks to call if one of them fails for good.
+#[doc(hidden)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chain {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) jobs: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) connection: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) queue: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) catch: Vec<EncodedCallback>,
+}
+
+impl Chain {
+    pub(crate) fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Dispatch `job` from `context` with the context `values`, carrying this chain as the rest
+    /// of it. The job, like the rest of the chain, belongs to the batch `member_of` names.
+    pub(crate) async fn dispatch(
+        self,
+        job: EncodedJob,
+        context: &Context,
+        values: &Values,
+        delay: Option<Duration>,
+        member_of: Option<BatchId>,
+    ) -> Result<JobId> {
+        let manager = QueueManager::of(context.services());
+        let (payload, connection, queue) = self.into_payload(&manager, job, values, member_of)?;
+        let id = payload.id;
+
+        send(manager, payload, connection, queue, delay).await?;
+        Ok(id)
+    }
+
+    /// The payload of `job` carrying this chain as the rest of it, with the connection and queue
+    /// it goes to.
+    fn into_payload(
+        self,
+        manager: &QueueManager,
+        job: EncodedJob,
+        values: &Values,
+        member_of: Option<BatchId>,
+    ) -> Result<(Payload, String, String)> {
+        let (connection, queue) = self.route(manager, &job.job)?;
+        let mut payload = Payload::new(job, values);
+        payload.batch = member_of;
+        payload.chain = self;
+
+        Ok((payload, connection, queue))
+    }
+
+    /// The payload of the chain's next step, with the connection and queue it goes to, when that
+    /// step can be pushed together with others: a job that isn't debounced, for a connection
+    /// other than `sync`. Otherwise, the chain is given back, to dispatch on its own.
+    pub(crate) fn into_bulk_payload(
+        mut self,
+        manager: &QueueManager,
+        values: &Values,
+        member_of: Option<BatchId>,
+    ) -> Result<Result<(Payload, String, String), Self>> {
+        if self.jobs.is_empty() {
+            return Ok(Err(self));
+        }
+        let job = match self.jobs.remove(0) {
+            Link::Job(job) if job.debounce_id.is_none() => job,
+            link => {
+                self.jobs.insert(0, link);
+                return Ok(Err(self));
+            }
+        };
+        let (connection, _) = self.route(manager, &job.job)?;
+        if matches!(manager.connection(&connection)?, ConnectionConfig::Sync) {
+            self.jobs.insert(0, Link::Job(job));
+            return Ok(Err(self));
+        }
+
+        self.into_payload(manager, job, values, member_of).map(Ok)
+    }
+
+    /// Dispatch the chain's next step from `context` with the context `values`, carrying the rest
+    /// of the chain: its next job, or its next batch, which dispatches the rest once it finishes.
+    /// Does nothing when no step is left.
+    pub(crate) fn dispatch_next(
+        mut self,
+        context: &Context,
+        values: Arc<Values>,
+        member_of: Option<BatchId>,
+    ) -> BoxFuture<'static, Result<()>> {
+        let context = context.clone();
+
+        Box::pin(async move {
+            if self.jobs.is_empty() {
+                return Ok(());
+            }
+
+            match self.jobs.remove(0) {
+                Link::Job(job) => self.dispatch(job, &context, &values, None, member_of).await.map(drop),
+                Link::Batch { batch } => batch.dispatch(context, values, Some((self, member_of))).await.map(drop),
+            }
+        })
+    }
+
+    /// Call the chain's `catch` callbacks with the error that stopped it. Their errors are reported.
+    pub(crate) async fn call_catch(&self, error: &Error, context: &Context) {
+        for callback in &self.catch {
+            callback.call(Point::Catch(None, error), context).await;
+        }
+    }
+
+    /// The IDs its steps are counted by in the batch the chain belongs to: each job's, and each
+    /// batch's, which counts as one job of that batch.
+    pub(crate) fn member_ids(&self) -> impl Iterator<Item = uuid::Uuid> + '_ {
+        self.jobs.iter().map(|link| match link {
+            Link::Job(job) => job.id.into_uuid(),
+            Link::Batch { batch } => batch.id.into_uuid(),
+        })
+    }
+
+    /// The connection and queue a job of this chain goes to: the chain's, or else the job's own
+    /// and the default connection's.
+    pub(crate) fn route(&self, manager: &QueueManager, job: &str) -> Result<(String, String)> {
+        let connection = self
+            .connection
+            .clone()
+            .unwrap_or_else(|| manager.default_connection().to_owned());
+        let queue = match &self.queue {
+            Some(queue) => queue.clone(),
+            None => {
+                let own = Registered::find(job)
+                    .ok()
+                    .and_then(|registered| registered.options().queue);
+                manager.default_queue(own, &connection)?
+            }
+        };
+
+        Ok((connection, queue))
+    }
+}
+
+/// The first step dispatched by a chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainDispatched {
+    /// The chain started with this job.
+    Job(JobId),
+    /// The chain started with this batch.
+    Batch(BatchId),
+}
+
+/// A chain of jobs on its way to the queue. Await it to dispatch its first step.
+///
+/// The queue dispatches each job once the job before it succeeds or deletes itself. A job that
+/// releases itself runs again before the chain continues. A job that fails for good stops the
+/// chain, and its worker calls the chain's [`catch`](Self::catch) callbacks with the error. Inside a database
+/// transaction, the chain waits for the transaction to commit, as a [`dispatch`](super::dispatch)
+/// does.
+///
+/// ```no_run
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ProcessPodcast { pub podcast_id: i64 }
+/// # #[laravel::queue::job] impl ProcessPodcast { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct OptimizePodcast { pub podcast_id: i64 }
+/// # #[laravel::queue::job] impl OptimizePodcast { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ReleasePodcast { pub podcast_id: i64 }
+/// # #[laravel::queue::job] impl ReleasePodcast { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct PodcastFailed { pub podcast_id: i64 }
+/// # #[laravel::queue::callback] impl PodcastFailed { async fn catch(self, error: &laravel::Error) {} }
+/// use laravel::queue;
+///
+/// # async fn example(podcast_id: i64) -> laravel::Result<()> {
+/// queue::chain((ProcessPodcast { podcast_id }, OptimizePodcast { podcast_id }))
+///     .then(ReleasePodcast { podcast_id })
+///     .on_queue("podcasts")
+///     .catch(PodcastFailed { podcast_id })
+///     .await?;
+/// # Ok(()) }
+/// ```
+#[must_use = "a chain is dispatched only when it's awaited"]
+pub struct PendingChain {
+    jobs: Vec<Link>,
+    connection: Option<String>,
+    queue: Option<String>,
+    delay: Option<Delay>,
+    catch: Vec<EncodedCallback>,
+    /// The first job that couldn't be encoded, returned when the chain is awaited.
+    error: Option<Error>,
+    caller: &'static Location<'static>,
+}
+
+impl PendingChain {
+    #[track_caller]
+    pub(super) fn new<Kind>(jobs: impl IntoJobs<Kind>) -> Self {
+        let chain = Self {
+            jobs: Vec::new(),
+            connection: None,
+            queue: None,
+            delay: None,
+            catch: Vec::new(),
+            error: None,
+            caller: Location::caller(),
+        };
+
+        chain.then(jobs)
+    }
+
+    /// Run `jobs`, in order, once the steps before them have succeeded: a job, a tuple of jobs,
+    /// an iterable of jobs of one type, or a batch.
+    pub fn then<Kind>(mut self, jobs: impl IntoJobs<Kind>) -> Self {
+        match jobs.into_links() {
+            Ok(links) => self.jobs.extend(links),
+            Err(error) => {
+                self.error.get_or_insert(error);
+            }
+        }
+        self
+    }
+
+    /// Push every job in the chain to this connection rather than the default one.
+    pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
+        self.connection = Some(connection.into());
+        self
+    }
+
+    /// Push every job in the chain to this queue, rather than the one each job's options or
+    /// connection choose.
+    pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
+        self.queue = Some(queue.into());
+        self
+    }
+
+    /// Keep the chain's first job from running for a while, as `10.minutes()`, or until a time.
+    /// A chain starting with a batch can't have a delay.
+    /// The jobs after it run as soon as the job before them finishes.
+    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+        self.delay = Some(delay.into());
+        self
+    }
+
+    /// Call `callback`'s `catch` with the error if a job in the chain fails for good, after which
+    /// the chain stops. The worker that ran the job calls it. Further calls add more callbacks.
+    pub fn catch(mut self, callback: impl ChainCatch) -> Self {
+        match EncodedCallback::new(callback) {
+            Ok(callback) => self.catch.push(callback),
+            Err(error) => {
+                self.error.get_or_insert(error);
+            }
+        }
+        self
+    }
+
+    /// The chain as it waits in a batch, with every job, the first included, in `jobs`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a job couldn't be encoded, the chain has no jobs, or it has a delay, which
+    /// only a dispatched chain can have.
+    pub(super) fn into_chain(self) -> Result<Chain> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        if self.jobs.is_empty() {
+            return Err(Error::msg(500, "The chain has no jobs to dispatch"));
+        }
+        if self.delay.is_some() {
+            return Err(Error::msg(500, "A chain in a batch can't have a delay"));
+        }
+
+        Ok(Chain {
+            jobs: self.jobs,
+            connection: self.connection,
+            queue: self.queue,
+            catch: self.catch,
+        })
+    }
+
+    async fn send(self) -> Result<ChainDispatched> {
+        if let Some(error) = self.error {
+            return Err(error);
+        }
+        let context = Context::expect_for("laravel::queue::chain()", self.caller);
+        let delay = self.delay.map(|delay| delay.remaining());
+        let mut jobs = self.jobs.into_iter();
+        let first = jobs
+            .next()
+            .ok_or_else(|| Error::msg(500, "The chain has no jobs to dispatch"))?;
+        let rest = Chain {
+            jobs: jobs.collect(),
+            connection: self.connection,
+            queue: self.queue,
+            catch: self.catch,
+        };
+
+        match first {
+            Link::Job(first) => rest
+                .dispatch(first, &context, &context.values(), delay, None)
+                .await
+                .map(ChainDispatched::Job),
+            Link::Batch { batch } => {
+                if delay.is_some() {
+                    return Err(Error::msg(500, "A chain starting with a batch can't have a delay"));
+                }
+
+                batch
+                    .dispatch_after_commit(context, Some((rest, None)))
+                    .await
+                    .map(ChainDispatched::Batch)
+            }
+        }
+    }
+}
+
+impl IntoFuture for PendingChain {
+    type Output = Result<ChainDispatched>;
+    type IntoFuture = BoxFuture<'static, Result<ChainDispatched>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.send())
+    }
+}

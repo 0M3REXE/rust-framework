@@ -1,5 +1,3 @@
-//! Laravel Omega's response.
-
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
@@ -17,8 +15,7 @@ use crate::session::Flash;
 /// get one from `next.run(request)`.
 ///
 /// ```
-/// use laravel::Response;
-/// use laravel::http::StatusCode;
+/// use laravel::http::{Response, StatusCode};
 ///
 /// fn gone() -> Response {
 ///     Response::new("This page is gone.").with_status(StatusCode::GONE)

@@ -373,6 +373,6 @@ Time travel picks the minute `schedule:run` starts in, but doesn't advance sub-m
 <a name="current-scope"></a>
 ## Current scope
 
-The scheduler doesn't support `run_in_background`, URL pinging, or emailing output yet. It also has no pause command, no interrupt command, and no maintenance mode integration. For long-running work, dispatch a queued job from a scheduled callback once a queue integration is available.
+The scheduler doesn't support `run_in_background`, URL pinging, or emailing output yet. It also has no pause command, no interrupt command, and no maintenance mode integration. For long-running work, [dispatch a queued job](queues.md#dispatching-jobs) from a scheduled callback.
 
 `task::background` and `event::dispatch_background` are best-effort, in-process work rather than durable queues. `schedule:run` [waits for them](console.md#background-work) after its tasks finish, for up to `SERVER_SHUTDOWN_TIMEOUT`, then cuts them off.

@@ -1,15 +1,14 @@
-//! Signed URLs: generating them, and validating them with `ValidateSignature`.
-
 use std::time::{Duration, SystemTime};
 
+use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
+use laravel::http::Request;
 use laravel::http::middleware::ValidateSignature;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::url::InvalidSignature;
-use laravel::{Application, Request};
 
 async fn unsubscribe(request: Request) -> String {
     format!("Unsubscribed {}", request.route("user").unwrap_or_default())
@@ -56,7 +55,6 @@ fn app_with_key(key: Option<String>) -> Application {
         .create()
 }
 
-/// The path and query of a URL, for the test client.
 fn path(url: &str) -> &str {
     url.strip_prefix("http://localhost").unwrap()
 }

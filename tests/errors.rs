@@ -1,21 +1,20 @@
-//! Errors: statuses by type, headers, invalid input, and what tests can
-//! see of them.
-
 use std::any::type_name;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 
+use laravel::Application;
 use laravel::config::{Config, Env};
 use laravel::exceptions::Exceptions;
 use laravel::foundation::ServiceProvider;
-use laravel::http::{StatusCode, header};
+use laravel::http::{File, Request, StatusCode, header};
 use laravel::routing::{Params, Router};
 use laravel::testing::MakesHttpRequests;
 use laravel::validation::InvalidInput;
-use laravel::{Application, Request};
 use serde::Deserialize;
 use serde_json::json;
+
+use crate::support::{TempDir, WithDir};
 
 #[derive(Debug, thiserror::Error)]
 #[error("The card was declined")]
@@ -54,7 +53,6 @@ async fn upload() -> laravel::Result<&'static str> {
     Err(std::io::Error::other("the disk is full")).context("The upload can't be saved")?
 }
 
-/// Code that returns anyhow's errors, such as a library's.
 fn queue() -> anyhow::Result<()> {
     anyhow::bail!("the queue is down")
 }
@@ -136,7 +134,6 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
         .create()
 }
 
-/// Tags every response it sees with the content type it saw.
 struct TagResponses;
 
 impl laravel::http::Middleware for TagResponses {
@@ -152,11 +149,9 @@ impl laravel::http::Middleware for TagResponses {
     }
 }
 
-/// The tenant a request is for.
 #[derive(Clone)]
 struct Tenant(&'static str);
 
-/// Identifies the request's tenant, as route middleware.
 struct IdentifyTenant;
 
 impl laravel::http::Middleware for IdentifyTenant {
@@ -495,7 +490,6 @@ async fn debug_pages_highlight_the_callers_source_from_the_app_base_path() {
         .assert_see("Source unavailable.");
 }
 
-/// A report the handler below expects to find, and doesn't.
 fn find_report() -> Option<&'static str> {
     None
 }
@@ -535,6 +529,197 @@ async fn debug_pages_show_where_a_handler_panicked() {
         (&json!("tests/errors.rs"), &json!(PANIC_LINE)),
         "{json}"
     );
+}
+
+struct MissingGateway;
+struct FactoryGateway;
+
+async fn injected_handler(_gateway: laravel::container::Inject<MissingGateway>) {}
+
+#[laravel::http::middleware]
+async fn pass_through(request: Request, next: laravel::http::Next) -> laravel::http::Response {
+    next.run(request).await
+}
+
+const EXPLICIT_RESOLUTION_LINE: u32 = line!() + 2;
+async fn explicit_resolution() -> laravel::Result<()> {
+    laravel::resolve::<MissingGateway>().await?;
+    Ok(())
+}
+
+const INJECTION_ROUTE_LINE: u32 = line!() + 2;
+fn injection_routes(route: &mut Router) {
+    route.get("/injected", injected_handler);
+    route.get("/explicit", explicit_resolution);
+    route.get("/factory", |_: laravel::container::Inject<FactoryGateway>| async {});
+    route.get("/factory-explicit", || async {
+        laravel::resolve::<FactoryGateway>().await?;
+        Ok::<_, laravel::Error>(())
+    });
+    resource_injection_routes(route);
+    fallback_injection_routes(route);
+}
+
+const RESOURCE_INJECTION_LINE: u32 = line!() + 2;
+fn resource_injection_routes(route: &mut Router) {
+    let resource = laravel::routing::Resource::new().index(injected_handler);
+    route.resource("injected-resource", resource);
+}
+
+const FALLBACK_INJECTION_LINE: u32 = line!() + 2;
+fn fallback_injection_routes(route: &mut Router) {
+    route.fallback(injected_handler);
+}
+
+#[tokio::test]
+async fn missing_services_point_to_the_application_call() {
+    let factory_line = line!() + 1;
+    let factory_error = laravel::Error::msg(500, "gateway credentials are invalid");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_middleware(|middleware, _| {
+            middleware.append(pass_through);
+        })
+        .with_services(move |services| {
+            services.singleton(move |_| {
+                let error = factory_error.clone();
+                async move { Err::<FactoryGateway, _>(error) }
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.routes(injection_routes);
+        })
+        .create();
+
+    for (path, line) in [
+        ("/injected", INJECTION_ROUTE_LINE),
+        ("/explicit", EXPLICIT_RESOLUTION_LINE),
+        ("/injected-resource", RESOURCE_INJECTION_LINE),
+        ("/fallback", FALLBACK_INJECTION_LINE),
+    ] {
+        let (logs, _guard) = crate::logging::Lines::capture();
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see("MissingGateway")
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let log = logs.find("error reported");
+        let location = log["fields"]["location"].as_str().unwrap();
+        assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
+
+    for path in ["/factory", "/factory-explicit"] {
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], factory_line);
+    }
+}
+
+const MISSING_VIEW_LINE: u32 = line!() + 2;
+async fn missing_view() -> laravel::view::View {
+    laravel::view("missing-diagnostic-page", ())
+}
+
+const MISSING_VIEW_ROUTE_LINE: u32 = line!() + 2;
+fn missing_view_routes(route: &mut Router) {
+    route.view("/view-shortcut", "missing-diagnostic-page");
+    route.get("/missing-view", missing_view);
+}
+
+#[tokio::test]
+async fn missing_views_point_to_where_the_view_was_created() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_middleware(|middleware, _| {
+            middleware.append(pass_through);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(missing_view_routes);
+        })
+        .create();
+
+    for (path, line) in [
+        ("/missing-view", MISSING_VIEW_LINE),
+        ("/view-shortcut", MISSING_VIEW_ROUTE_LINE),
+    ] {
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see("missing-diagnostic-page")
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn undefined_database_connections_point_to_the_application_call() {
+    let named_line = line!() + 2;
+    async fn named() -> laravel::Result<()> {
+        laravel::db::connection("missing-analytics")?;
+        Ok(())
+    }
+    let default_line = line!() + 2;
+    async fn default() -> laravel::Result<()> {
+        laravel::db::default_connection()?;
+        Ok(())
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_config(|config, _| {
+            config.database.default = "missing-default".into();
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/named", named);
+                route.get("/default", default);
+            });
+        })
+        .create();
+
+    for (path, line, name) in [
+        ("/named", named_line, "missing-analytics"),
+        ("/default", default_line, "missing-default"),
+    ] {
+        let (logs, _guard) = crate::logging::Lines::capture();
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see(&format!("Database connection `{name}` is not defined"))
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let log = logs.find("error reported");
+        let location = log["fields"]["location"].as_str().unwrap();
+        assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
 }
 
 #[cfg(feature = "database-sqlite")]
@@ -639,7 +824,6 @@ async fn errors_on_api_routes_render_as_json_whatever_the_client_accepts() {
         .assert_header("content-type", "text/html; charset=utf-8");
 }
 
-/// A package that gives its error a status and a renderer.
 struct BillingProvider;
 
 impl ServiceProvider for BillingProvider {
@@ -651,7 +835,6 @@ impl ServiceProvider for BillingProvider {
 }
 
 fn billing_app(configure: impl FnOnce(&mut Exceptions, &Config) + 'static) -> Application {
-    // The application's exceptions are configured before the provider is added, and still run last...
     Application::configure()
         .replace_env(Env::default())
         .with_routing(checkout_routes)
@@ -904,7 +1087,6 @@ async fn a_renderer_that_fails_is_rendered_and_reported_in_its_place() {
     );
 }
 
-/// A global middleware that panics, outside every route's error boundary.
 struct PanicsBeforeRouting;
 
 impl laravel::http::middleware::Middleware for PanicsBeforeRouting {
@@ -912,7 +1094,7 @@ impl laravel::http::middleware::Middleware for PanicsBeforeRouting {
         &self,
         _request: Request,
         _next: laravel::http::middleware::Next,
-    ) -> laravel::Result<laravel::Response> {
+    ) -> laravel::Result<laravel::http::Response> {
         panic!("the middleware failed");
     }
 }
@@ -929,4 +1111,86 @@ async fn panics_in_global_middleware_are_rendered() {
         .await
         .assert_server_error()
         .assert_see("the middleware failed");
+}
+
+#[tokio::test]
+async fn renderers_can_render_errors_with_a_file() {
+    let pages = TempDir::with_files("error-pages", &[("404.html", "<h1>No such page</h1>")]);
+    let page = pages.join("404.html");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
+            });
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.render(move |_: &laravel::HttpError, _request, status| {
+                (status == 404).then(|| (status, File::new(page.clone())))
+            });
+        })
+        .create();
+    let app = WithDir::new(app, pages);
+
+    for uri in ["/missing", "/no-such-route"] {
+        app.get(uri)
+            .await
+            .assert_not_found()
+            .assert_header("content-type", "text/html")
+            .assert_see("<h1>No such page</h1>");
+    }
+}
+
+#[tokio::test]
+async fn a_renderer_that_panics_gets_the_built_in_page() {
+    let reported = Arc::new(Mutex::new(Vec::new()));
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
+        .with_exceptions({
+            let reported = Arc::clone(&reported);
+            move |exceptions, _| {
+                exceptions
+                    .render(|_: &laravel::HttpError, request, status| {
+                        request.current_route().expect("a route");
+                        Some((status, "unreachable"))
+                    })
+                    .report_all(move |error| reported.lock().unwrap().push(error.to_string()));
+            }
+        })
+        .create();
+
+    app.get("/no-such-route")
+        .await
+        .assert_server_error()
+        .assert_see("Server Error");
+    app.get("/no-such-route")
+        .header("accept", "application/json")
+        .await
+        .assert_server_error()
+        .assert_exact_json(json!({ "message": "Server Error" }));
+    let reported = reported.lock().unwrap();
+    assert_eq!(reported.len(), 2, "{reported:?}");
+    assert!(reported.iter().all(|error| error.contains("a route")), "{reported:?}");
+}
+
+#[tokio::test]
+async fn a_renderer_that_panics_in_debug_mode_answers_json_with_the_panic() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_DEBUG", "true")]))
+        .with_exceptions(|exceptions, _| {
+            exceptions.render(|_: &laravel::HttpError, request, status| {
+                request.current_route().expect("a route");
+                Some((status, "unreachable"))
+            });
+        })
+        .create();
+
+    let response = app.get("/no-such-route").header("accept", "text/html").await;
+    response
+        .assert_server_error()
+        .assert_header("content-type", "application/json");
+    let message = response.json()["message"].as_str().unwrap().to_owned();
+    assert!(message.starts_with("Panic at tests/errors.rs:"), "{message}");
+    assert!(message.ends_with(": a route"), "{message}");
+    assert_eq!(response.json().as_object().unwrap().len(), 1, "{}", response.text());
 }
