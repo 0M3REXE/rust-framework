@@ -98,7 +98,7 @@ fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
     }
 }
 
-fn string(value: &Expr, option: &str) -> syn::Result<syn::LitStr> {
+pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<syn::LitStr> {
     match value {
         Expr::Lit(ExprLit {
             lit: Lit::Str(value), ..
@@ -373,7 +373,7 @@ fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result
 }
 
 /// A method of the impl, which must be a safe, non-generic async method consuming `self`.
-fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
+pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(method) = implementation.items.iter().find_map(|item| match item {
         ImplItem::Fn(method) if method.sig.ident == name => Some(method),
         _ => None,

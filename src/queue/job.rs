@@ -356,25 +356,31 @@ fn registry() -> &'static HashMap<&'static str, &'static __Registration> {
 /// Check that no two job types share a name, since a payload names the type to decode.
 pub(crate) fn check_names() -> Result<(), String> {
     duplicate_names(
+        "jobs",
+        "#[job(name = \"..\")]",
         inventory::iter::<__Registration>
             .into_iter()
             .map(|registration| (registration.name, (registration.type_name)())),
     )
 }
 
-/// Fail on the first name, alphabetically, that several job types share.
-fn duplicate_names<'a>(jobs: impl Iterator<Item = (&'a str, &'a str)>) -> Result<(), String> {
-    let mut types: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (name, ty) in jobs {
-        types.entry(name).or_default().push(ty);
+/// Fail on the first name, alphabetically, that several types of `kind` share.
+pub(super) fn duplicate_names<'a>(
+    kind: &str,
+    rename: &str,
+    types: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Result<(), String> {
+    let mut named: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (name, ty) in types {
+        named.entry(name).or_default().push(ty);
     }
 
-    let mut duplicates: Vec<_> = types.into_iter().filter(|(_, types)| types.len() > 1).collect();
+    let mut duplicates: Vec<_> = named.into_iter().filter(|(_, types)| types.len() > 1).collect();
     duplicates.sort_unstable();
     match duplicates.first() {
         None => Ok(()),
         Some((name, types)) => Err(format!(
-            "the jobs {} are all named `{name}`: give each its own `#[job(name = \"..\")]`",
+            "the {kind} {} are all named `{name}`: give each its own `{rename}`",
             types
                 .iter()
                 .map(|ty| format!("`{ty}`"))
@@ -390,11 +396,18 @@ mod tests {
 
     #[test]
     fn names_shared_by_several_jobs_are_rejected() {
-        assert_eq!(duplicate_names([("a", "app::A"), ("b", "app::B")].into_iter()), Ok(()));
+        let rename = "#[job(name = \"..\")]";
+        assert_eq!(
+            duplicate_names("jobs", rename, [("a", "app::A"), ("b", "app::B")].into_iter()),
+            Ok(())
+        );
 
-        let error =
-            duplicate_names([("send", "app::Send"), ("ship", "app::Ship"), ("send", "billing::Send")].into_iter())
-                .unwrap_err();
+        let error = duplicate_names(
+            "jobs",
+            rename,
+            [("send", "app::Send"), ("ship", "app::Ship"), ("send", "billing::Send")].into_iter(),
+        )
+        .unwrap_err();
         assert_eq!(
             error,
             "the jobs `app::Send` and `billing::Send` are all named `send`: give each its own `#[job(name = \"..\")]`"

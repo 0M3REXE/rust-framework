@@ -1,8 +1,8 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`,
 //! `#[laravel::event::listener]`, `laravel::event::Event`, `#[laravel::queue::job]`,
-//! `#[laravel::queue::middleware]`, `laravel::validation::Validate`, and
-//! `laravel::db::{query!, FromRow, Json, Enum}`.
+//! `#[laravel::queue::middleware]`, `#[laravel::queue::callback]`,
+//! `laravel::validation::Validate`, and `laravel::db::{query!, FromRow, Json, Enum}`.
 
 mod command;
 mod database_enum;
@@ -15,6 +15,7 @@ mod listener;
 mod middleware;
 mod once;
 mod query;
+mod queue_callback;
 mod resource;
 mod section;
 mod service;
@@ -120,6 +121,17 @@ pub fn resource(input: TokenStream) -> TokenStream {
 pub fn job(args: TokenStream, input: TokenStream) -> TokenStream {
     let options = parse_macro_input!(args as job::Options);
     job::expand(options, parse_macro_input!(input as syn::ItemImpl))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make a serializable struct a batch or chain callback, from the impl holding its async `then`,
+/// `catch` or `finally` methods: `#[callback]` or `#[callback(name = "..")]`. Use through
+/// `laravel::queue::callback`.
+#[proc_macro_attribute]
+pub fn queue_callback(args: TokenStream, input: TokenStream) -> TokenStream {
+    let options = parse_macro_input!(args as queue_callback::Options);
+    queue_callback::expand(options, parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

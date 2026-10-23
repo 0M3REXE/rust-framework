@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use tracing::Instrument;
 
 use super::attempt::Requested;
-use super::batch::{self, BatchChanges, Batched, Ended};
+use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
 use super::job::Registered;
 use super::{Attempt, JobId};
@@ -50,9 +50,9 @@ pub(crate) struct Payload {
     /// The jobs to dispatch once this one succeeds, and where they go.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub(crate) chain: Chain,
-    /// The batch the job belongs to, or dispatched it once the batch's jobs had run.
+    /// The batch the job belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) batch: Option<Batched>,
+    pub(crate) batch: Option<BatchId>,
 }
 
 /// How one run of a job ended, with the rest of its chain, including the jobs it added, and what
@@ -119,7 +119,7 @@ impl Payload {
 
     /// Run one attempt of the job, unless its batch has been cancelled, which skips it.
     pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
-        let cancelled = match self.batch.and_then(Batched::member) {
+        let cancelled = match self.batch {
             Some(id) => self.in_context(place, batch::is_cancelled(id)).await,
             None => Ok(false),
         };
@@ -198,7 +198,7 @@ impl Payload {
             Outcome::Skipped | Outcome::Debounced => Some(Ended::Skipped),
             Outcome::Released(_) | Outcome::Failed { .. } => None,
         };
-        if let Some(id) = self.batch.and_then(Batched::member) {
+        if let Some(id) = self.batch {
             if ended == Some(Ended::Succeeded) {
                 changes.chained = chain
                     .member_ids()
@@ -207,7 +207,7 @@ impl Payload {
             }
             self.in_context(place, async {
                 let context = Context::expect("a batched job");
-                batch::settle(id, self.id, ended, &self.chain, changes, &context).await
+                batch::settle(id, self.id, ended, None, &self.chain, changes, &context).await
             })
             .await?;
         }
@@ -217,9 +217,7 @@ impl Payload {
 
         self.in_context(place, async {
             let context = Context::expect("a chained job");
-            chain
-                .dispatch_next(&context, self.batch.and_then(Batched::member))
-                .await
+            chain.dispatch_next(&context, self.batch).await
         })
         .await
     }
@@ -249,17 +247,18 @@ impl Payload {
         }
     }
 
-    /// Once the job has failed for good, record the failure in its batch, dispatch its chain's
-    /// catch jobs, then run its `failed` hook on a fresh copy decoded from the payload. Their
+    /// Once the job has failed for good, record the failure in its batch, call its chain's
+    /// `catch` callbacks, then run its `failed` hook on a fresh copy decoded from the payload. Their
     /// failures are reported. A job that can't be found or decoded doesn't run its hook.
     pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error) {
         self.in_context(place, async {
             let context = Context::expect("a failed job's chain");
-            if let Some(id) = self.batch.and_then(Batched::member) {
+            if let Some(id) = self.batch {
                 let recorded = batch::settle(
                     id,
                     self.id,
                     Some(Ended::Failed),
+                    Some(error),
                     &self.chain,
                     BatchChanges::default(),
                     &context,
@@ -268,11 +267,7 @@ impl Payload {
                     context.report(error);
                 }
             }
-            for job in self.chain.catch.iter().cloned() {
-                if let Err(error) = self.chain.dispatch_catch(job, &context).await {
-                    context.report(error);
-                }
-            }
+            self.chain.call_catch(error, &context).await;
         })
         .await;
         let Ok(registered) = Registered::find(&self.job) else {

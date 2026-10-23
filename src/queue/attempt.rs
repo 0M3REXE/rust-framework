@@ -6,7 +6,7 @@ use std::time::Duration;
 use jiff::ZonedArithmetic;
 
 use super::JobId;
-use super::batch::{BatchChanges, BatchId, Batched, IntoBatchJobs};
+use super::batch::{BatchChanges, BatchId, IntoBatchJobs};
 use super::chain::{IntoJobs, Link};
 use super::payload::{Payload, Place};
 use crate::Error;
@@ -49,7 +49,7 @@ pub struct Attempt {
     /// The jobs still to run in the job's chain, with any it added.
     chain: Mutex<Vec<Link>>,
     debounce_id: Option<String>,
-    batch: Option<Batched>,
+    batch: Option<BatchId>,
     batch_changes: Mutex<BatchChanges>,
 }
 
@@ -153,13 +153,10 @@ impl Attempt {
         }
     }
 
-    /// The ID of the batch the job belongs to, or that dispatched it once the batch's jobs had run.
+    /// The ID of the batch the job belongs to.
     #[must_use]
     pub const fn batch_id(&self) -> Option<BatchId> {
-        match self.batch {
-            Some(batched) => Some(batched.id()),
-            None => None,
-        }
+        self.batch
     }
 
     /// Add `jobs` to the job's batch: a job or chain, a tuple of jobs and chains, or a `Vec` or
@@ -169,7 +166,7 @@ impl Attempt {
     /// If the job isn't one of a batch's jobs, or a job can't be encoded, this calls
     /// [`fail`](Self::fail) with the error.
     pub fn add_to_batch(&self, jobs: impl IntoBatchJobs) {
-        if self.batch.and_then(Batched::member).is_none() {
+        if self.batch.is_none() {
             self.fail(Error::msg(
                 500,
                 format!(
@@ -187,8 +184,8 @@ impl Attempt {
     }
 
     /// Cancel the job's batch once this attempt ends, however it ends. The batch's jobs that
-    /// haven't run yet are skipped, and its `then` jobs never run. A job that isn't one of a
-    /// batch's jobs, such as a batch's `then` job, ignores this.
+    /// haven't run yet are skipped, and its `then` callbacks never run. A job that isn't one of a
+    /// batch's jobs ignores this.
     pub fn cancel_batch(&self) {
         self.batch_changes().cancel = true;
     }

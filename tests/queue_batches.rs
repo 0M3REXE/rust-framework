@@ -7,7 +7,7 @@ use laravel::config::Env;
 use laravel::config::database::ConnectionConfig as DatabaseConnection;
 use laravel::container::Inject;
 use laravel::db::{self, Driver};
-use laravel::queue::{self, Attempt, BatchId, Job, job};
+use laravel::queue::{self, Attempt, Batch, BatchId, Callback, Job, callback, job};
 use laravel::testing::{MakesConsoleRequests, RunsJobs, TestCommandResult};
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
@@ -95,16 +95,29 @@ impl Hold {
 #[derive(Serialize, Deserialize)]
 struct Note(String);
 
-#[job]
+#[callback]
 impl Note {
-    async fn handle(self, records: Inject<Records>, notes: Inject<Notes>, attempt: &Attempt) {
+    async fn then(self, batch: &Batch, records: Inject<Records>, notes: Inject<Notes>) {
         records.push(self.0);
-        notes.0.lock().unwrap().extend(attempt.batch_id());
+        notes.batches.lock().unwrap().push(batch.id());
+    }
+
+    async fn catch(self, error: &laravel::Error, records: Inject<Records>, notes: Inject<Notes>) {
+        records.push(self.0);
+        notes.errors.lock().unwrap().push(error.to_string());
+    }
+
+    async fn finally(self, batch: &Batch, records: Inject<Records>, notes: Inject<Notes>) {
+        records.push(self.0);
+        notes.batches.lock().unwrap().push(batch.id());
     }
 }
 
 #[derive(Default)]
-struct Notes(std::sync::Mutex<Vec<BatchId>>);
+struct Notes {
+    batches: std::sync::Mutex<Vec<BatchId>>,
+    errors: std::sync::Mutex<Vec<String>>,
+}
 
 /// Matches the batches tables in the queue docs.
 pub(crate) fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
@@ -241,7 +254,7 @@ async fn counts(app: &Application, id: BatchId) -> (i64, i64, i64) {
 }
 
 #[tokio::test]
-async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
+async fn sync_batches_run_their_jobs_then_call_their_callbacks() {
     let directory = crate::support::TempDir::new("queue-batches-sync");
     let app = sqlite(&directory, "sync").await;
 
@@ -268,9 +281,9 @@ async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
     );
     assert!(batch.is_finished() && !batch.is_cancelled());
     assert_eq!(
-        *app.resolve::<Notes>().await.0.lock().unwrap(),
+        *app.resolve::<Notes>().await.batches.lock().unwrap(),
         [id, id],
-        "callbacks know their batch"
+        "callbacks receive their batch"
     );
 
     clear(&app).await;
@@ -283,6 +296,7 @@ async fn sync_batches_run_their_jobs_then_dispatch_their_callbacks() {
     )
     .await;
     assert_eq!(records(&app).await, ["a", "b", "catch", "failed b", "finally"]);
+    assert_eq!(*app.resolve::<Notes>().await.errors.lock().unwrap(), ["b broke"]);
     let batch = find(&app, id).await;
     assert_eq!(
         (batch.total_jobs(), batch.pending_jobs(), batch.failed_jobs()),
@@ -369,8 +383,8 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     work(&app, "").await.assert_successful();
     assert_eq!(
         records(&app).await,
-        ["c1", "b1", "b2", "failed b2", "batch catch", "chain catch"],
-        "the failure cancels the batch, which skips b3 and stops the chain",
+        ["c1", "b1", "b2", "batch catch", "chain catch", "failed b2"],
+        "the failing worker calls both catch callbacks, and the cancelled batch skips b3 and stops the chain",
     );
 
     clear(&app).await;
@@ -380,7 +394,7 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     work(&app, "").await.assert_successful();
     assert_eq!(
         records(&app).await,
-        ["c1", "b1", "b2", "failed b2", "b3", "batch catch", "c2"],
+        ["c1", "b1", "b2", "batch catch", "failed b2", "b3", "c2"],
     );
 }
 
@@ -465,7 +479,7 @@ async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     )
     .await;
     work(&app, "").await.assert_successful();
-    assert_eq!(records(&app).await, ["a", "b", "failed b", "finally"]);
+    assert_eq!(records(&app).await, ["a", "b", "finally", "failed b"]);
     assert_eq!(counts(&app, id).await, (2, 1, 1));
 
     clear(&app).await;
@@ -504,7 +518,7 @@ async fn jobs_a_batch_job_adds_to_its_chain_and_a_retried_chain_count_as_the_bat
     )
     .await;
     work(&app, "").await.assert_successful();
-    assert_eq!(records(&app).await, ["x", "failed x", "finally"]);
+    assert_eq!(records(&app).await, ["x", "finally", "failed x"]);
     assert_eq!(counts(&app, id).await, (2, 1, 1));
 
     clear(&app).await;

@@ -33,6 +33,7 @@
 
 mod attempt;
 mod batch;
+mod callback;
 mod chain;
 #[cfg(feature = "sqs")]
 pub(crate) mod cloud;
@@ -71,15 +72,17 @@ use crate::{Error, Result};
 pub use self::attempt::Attempt;
 #[doc(hidden)]
 pub use self::batch::BatchSpec;
-pub(crate) use self::batch::Batched;
 pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch, cancel_batch, find_batch};
+#[doc(hidden)]
+pub use self::callback::__CallbackRegistration;
+pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 #[doc(hidden)]
 pub use self::chain::{Chain, EncodedJob, Link};
 pub use self::chain::{IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
 pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
-pub use self::fake::{JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
+pub use self::fake::{CallbackList, JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
 pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
@@ -205,6 +208,58 @@ pub use laravel_omega_macros::job;
 /// }
 /// ```
 pub use laravel_omega_macros::job_middleware as middleware;
+
+/// Make a serializable struct a batch or chain [`Callback`], from the `impl` holding its async
+/// `then`, `catch` or `finally` methods. `#[callback(name = "..")]` stores it under another name.
+///
+/// A worker calls the methods the moment a batch or chain reaches their point, rather than
+/// queueing them: `then` once every job of a batch has succeeded, `catch` when a job fails for
+/// good, and `finally` once every job of a batch has run. `then` and `finally` may take the
+/// [`&Batch`](Batch), and `catch` may take the `&Batch` and the job's [`&laravel::Error`](crate::Error).
+/// Each may also take [`Inject<T>`](crate::container::Inject) services and
+/// [`Section<T>`](crate::config::Section) config sections, in any order. A chain calls only
+/// `catch` methods that don't take a `&Batch`.
+///
+/// ```no_run
+/// use laravel::container::Inject;
+/// use laravel::queue::{Batch, callback};
+/// # pub struct Imports;
+/// # impl Imports { async fn finish(&self, id: i64, jobs: u64) -> laravel::Result<()> { Ok(()) } }
+/// # impl Imports { async fn fail(&self, id: i64, error: String) -> laravel::Result<()> { Ok(()) } }
+///
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// pub struct ImportFinished {
+///     pub import_id: i64,
+/// }
+///
+/// #[callback]
+/// impl ImportFinished {
+///     async fn then(self, batch: &Batch, imports: Inject<Imports>) -> laravel::Result<()> {
+///         imports.finish(self.import_id, batch.total_jobs()).await
+///     }
+///
+///     async fn catch(self, error: &laravel::Error, imports: Inject<Imports>) -> laravel::Result<()> {
+///         imports.fail(self.import_id, error.to_string()).await
+///     }
+/// }
+/// ```
+///
+/// A chain can't call a `catch` that takes a `&Batch`:
+///
+/// ```compile_fail
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct Ship;
+/// # #[laravel::queue::job] impl Ship { async fn handle(self) {} }
+/// #[derive(serde::Serialize, serde::Deserialize)]
+/// pub struct BatchOnly;
+///
+/// #[laravel::queue::callback]
+/// impl BatchOnly {
+///     async fn catch(self, batch: &laravel::queue::Batch) {}
+/// }
+///
+/// let chain = laravel::queue::chain(Ship).catch(BatchOnly);
+/// ```
+pub use laravel_omega_macros::queue_callback as callback;
 
 /// The application's queue connections, by name.
 ///
@@ -534,7 +589,8 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
         ));
     }
 
-    job::check_names()
+    job::check_names()?;
+    callback::check_names()
 }
 
 /// Resolve the application's queue manager from its context.
@@ -615,10 +671,10 @@ pub fn bulk(jobs: impl IntoJobs) -> PendingBulk {
 }
 
 /// Batch jobs: await the returned [`PendingBatch`] to dispatch every one of `jobs` at once, and
-/// once they've all run, the batch's [`then`](PendingBatch::then),
-/// [`catch`](PendingBatch::catch) and [`finally`](PendingBatch::finally) jobs. `jobs` is a job or
-/// [`chain`], a tuple of jobs and chains of any types, or a `Vec` or array of jobs or chains of
-/// one type.
+/// once they've all run, call the batch's [`then`](PendingBatch::then),
+/// [`catch`](PendingBatch::catch) and [`finally`](PendingBatch::finally)
+/// [callbacks](macro@callback). `jobs` is a job or [`chain`], a tuple of jobs and chains of any
+/// types, or a `Vec` or array of jobs or chains of one type.
 ///
 /// Awaiting returns the batch's [`BatchId`], which [`find_batch`] reads the batch by. Each job of
 /// the batch can read the ID with [`Attempt::batch_id`], add jobs to the batch with

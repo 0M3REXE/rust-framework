@@ -5,7 +5,7 @@ use std::pin::Pin;
 use jiff::ZonedArithmetic;
 
 use crate::context::Context;
-use crate::queue::{BatchId, Batched, EncodedJob, Job, JobList, Link, Outcome, Payload, Place, Ran};
+use crate::queue::{BatchId, EncodedJob, Job, JobList, Link, Outcome, Payload, Place, Ran};
 use crate::{Application, Error};
 
 /// Run one attempt of a job in-process and assert how it ended, without a queue or worker.
@@ -101,7 +101,7 @@ impl<J: Job> TestJob<J> {
                 let ran = match EncodedJob::new(job).map(|job| Payload::new(job, &context)) {
                     Ok(mut payload) => {
                         payload.debounce_id = None;
-                        payload.batch = batch.map(Batched::Member);
+                        payload.batch = batch;
                         let place = Place {
                             connection: &connection,
                             queue,

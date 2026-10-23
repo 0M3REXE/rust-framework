@@ -2,8 +2,8 @@
 //!
 //! A batch keeps a row with its counts, and a row for each of its jobs with how that job ended.
 //! Recording a job's outcome changes its own row from `pending` first, so a job that runs twice
-//! is counted once. The update that takes the batch over a threshold, such as its last pending
-//! job, dispatches the batch's `then`, `catch` and `finally` jobs.
+//! is counted once. The worker whose update takes the batch over a threshold, such as its last
+//! pending job, calls the batch's `then`, `catch` and `finally` callbacks once the update commits.
 
 #[cfg(feature = "database")]
 pub(crate) mod store;
@@ -18,6 +18,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use super::callback::{Catch, EncodedCallback, Finally, Point, Then};
 use super::chain::{Chain, IntoJobs, Link};
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
@@ -60,31 +61,7 @@ impl FromStr for BatchId {
     }
 }
 
-/// How a job belongs to a batch: as one of its jobs, or as one of the jobs it dispatched once
-/// its jobs had run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Batched {
-    Member(BatchId),
-    Callback(BatchId),
-}
-
-impl Batched {
-    pub(crate) const fn id(self) -> BatchId {
-        match self {
-            Self::Member(id) | Self::Callback(id) => id,
-        }
-    }
-
-    pub(crate) const fn member(self) -> Option<BatchId> {
-        match self {
-            Self::Member(id) => Some(id),
-            Self::Callback(_) => None,
-        }
-    }
-}
-
-/// Where a batch's jobs go, and what it dispatches once they've run, as its row keeps them.
+/// Where a batch's jobs go, and the callbacks it calls, as its row keeps them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -94,11 +71,11 @@ pub(crate) struct Options {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) allow_failures: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) then: Vec<Link>,
+    pub(crate) then: Vec<EncodedCallback>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) catch: Vec<Link>,
+    pub(crate) catch: Vec<EncodedCallback>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) finally: Vec<Link>,
+    pub(crate) finally: Vec<EncodedCallback>,
     /// The rest of the chain the batch is a step of, which goes on once the batch finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) continuation: Option<Continuation>,
@@ -136,8 +113,9 @@ impl BatchSpec {
     ///
     /// Dispatching a batch that's already stored does nothing, so a chain dispatching it twice
     /// doesn't run its jobs twice. If a job can't be dispatched, the batch is cancelled, and the
-    /// jobs that weren't dispatched count as skipped. The error is returned, or reported for a
-    /// batch that's a step of a chain, since the cancelled batch stops the chain itself.
+    /// jobs that weren't dispatched count as skipped. The error is returned, or for a batch
+    /// that's a step of a chain, passed to the chain's `catch` callbacks and reported, since the
+    /// cancelled batch stops the chain itself.
     pub(crate) fn dispatch(
         mut self,
         context: Context,
@@ -156,7 +134,7 @@ impl BatchSpec {
             match store.create(&self).await? {
                 Created::Already => return Ok(id),
                 Created::Empty(reached) => {
-                    fire(id, *reached, &context).await;
+                    fire(id, *reached, None, &context).await;
                     return Ok(id);
                 }
                 Created::Pending => {}
@@ -164,7 +142,12 @@ impl BatchSpec {
 
             let options = self.options.clone();
             match push(&manager, &store, id, &options, self.jobs, &context).await {
-                Err(error) if continues => context.report(error),
+                Err(error) if continues => {
+                    if let Some(continuation) = &options.continuation {
+                        continuation.chain.call_catch(&error, &context).await;
+                    }
+                    context.report(error);
+                }
                 pushed => pushed?,
             }
             Ok(id)
@@ -260,7 +243,16 @@ async fn skip(
         .chain(rest.flat_map(|chain| chain.member_ids().collect::<Vec<_>>()))
         .collect();
     if let Some((first, rest)) = unpushed.split_first() {
-        record(id, *first, Ended::Skipped, rest.to_vec(), Vec::new(), context.clone()).await?;
+        record(
+            id,
+            *first,
+            Ended::Skipped,
+            None,
+            rest.to_vec(),
+            Vec::new(),
+            context.clone(),
+        )
+        .await?;
     }
 
     Err(error)
@@ -357,20 +349,21 @@ pub(crate) struct BatchChanges {
     pub(crate) chained: Vec<uuid::Uuid>,
 }
 
-/// Apply what a run of one of the batch's jobs asked of the batch, then record how the run ended. A job that
-/// didn't succeed stops its chain, so the rest of the chain counts as skipped, until a retry of the
-/// job succeeds.
+/// Apply what a run of one of the batch's jobs asked of the batch, then record how the run ended,
+/// with the error of a job that failed for good. A job that didn't succeed stops its chain, so
+/// the rest of the chain counts as skipped, until a retry of the job succeeds.
 ///
 /// Jobs the run added, to the batch or to its chain, join the batch before or as the run is
 /// recorded, so the batch can't finish first. They join only when the run succeeded.
-pub(crate) fn settle(
+pub(crate) fn settle<'a>(
     id: BatchId,
     job: JobId,
     ended: Option<Ended>,
+    error: Option<&'a Error>,
     rest: &Chain,
     changes: BatchChanges,
     context: &Context,
-) -> BoxFuture<'static, Result<()>> {
+) -> BoxFuture<'a, Result<()>> {
     let rest: Vec<_> = rest.member_ids().collect();
     let context = context.clone();
 
@@ -385,7 +378,7 @@ pub(crate) fn settle(
             add(id, changes.added, &context).await?;
         }
 
-        record(id, job.into_uuid(), ended, rest, changes.chained, context).await
+        record(id, job.into_uuid(), ended, error, rest, changes.chained, context).await
     })
 }
 
@@ -400,28 +393,31 @@ async fn add(id: BatchId, jobs: Vec<Chain>, context: &Context) -> Result<()> {
 }
 
 /// Record how one of the batch's jobs ended, with the rest of its chain and the jobs it added to
-/// the chain, then dispatch what the thresholds it crossed call for.
-fn record(
+/// the chain, then call what the thresholds it crossed call for.
+fn record<'a>(
     id: BatchId,
     member: uuid::Uuid,
     ended: Ended,
+    error: Option<&'a Error>,
     rest: Vec<uuid::Uuid>,
     joined: Vec<uuid::Uuid>,
     context: Context,
-) -> BoxFuture<'static, Result<()>> {
+) -> BoxFuture<'a, Result<()>> {
     Box::pin(async move {
         let store = Store::open(&QueueManager::of(context.services()))?;
         if let Some(reached) = store.record(id, member, ended, &rest, &joined).await? {
-            fire(id, reached, &context).await;
+            fire(id, reached, error, &context).await;
         }
 
         Ok(())
     })
 }
 
-/// Dispatch a batch's `catch`, `then` and `finally` jobs for the thresholds it crossed, then go on
-/// with the chain it's a step of. A job that can't be dispatched is reported.
-async fn fire(id: BatchId, reached: Reached, context: &Context) {
+/// Call a batch's `catch`, `then` and `finally` callbacks for the thresholds it crossed, with
+/// the batch as it is now, then go on with the chain it's a step of. A batch that doesn't allow
+/// failures also calls that chain's `catch` callbacks when it fails. A callback's error is
+/// reported.
+async fn fire(id: BatchId, reached: Reached, error: Option<&Error>, context: &Context) {
     let Reached {
         then,
         catch,
@@ -429,19 +425,40 @@ async fn fire(id: BatchId, reached: Reached, context: &Context) {
         cancelled,
         options,
     } = reached;
-    let callbacks = [
-        (catch, &options.catch),
-        (then, &options.then),
-        (finally, &options.finally),
-    ];
-    for job in callbacks
-        .into_iter()
-        .filter(|(crossed, _)| *crossed)
-        .flat_map(|(_, jobs)| jobs)
-    {
-        if let Err(error) = dispatch_callback(id, job.clone(), &options, context).await {
-            context.report(error);
+    let batch = match Store::open(&QueueManager::of(context.services())) {
+        Ok(store) => store.find(id).await,
+        Err(error) => Err(error),
+    };
+
+    match batch {
+        Ok(Some(batch)) => {
+            if catch {
+                let fallback;
+                let error = match error {
+                    Some(error) => error,
+                    None => {
+                        fallback = Error::msg(500, format!("A batch in a chain of the batch [{id}] was cancelled"));
+                        &fallback
+                    }
+                };
+                for callback in &options.catch {
+                    callback.call(Point::Catch(Some(&batch), error), context).await;
+                }
+                if !options.allow_failures
+                    && let Some(continuation) = &options.continuation
+                {
+                    continuation.chain.call_catch(error, context).await;
+                }
+            }
+            for callback in options.then.iter().filter(|_| then) {
+                callback.call(Point::Then(&batch), context).await;
+            }
+            for callback in options.finally.iter().filter(|_| finally) {
+                callback.call(Point::Finally(&batch), context).await;
+            }
         }
+        Ok(None) => {}
+        Err(error) => context.report(error),
     }
 
     if finally
@@ -452,36 +469,12 @@ async fn fire(id: BatchId, reached: Reached, context: &Context) {
     }
 }
 
-/// Dispatch one of a batch's `then`, `catch` or `finally` jobs, where the batch's jobs go.
-async fn dispatch_callback(id: BatchId, job: Link, options: &Options, context: &Context) -> Result<()> {
-    let route = Chain {
-        connection: options.connection.clone(),
-        queue: options.queue.clone(),
-        ..Chain::default()
-    };
-    let job = match job {
-        Link::Job(job) => job,
-        Link::Batch { batch } => return batch.dispatch(context.clone(), None).await.map(drop),
-    };
-    let manager = QueueManager::of(context.services());
-    let (connection, queue) = route.route(&manager, &job.job)?;
-    let mut payload = super::Payload::new(job, context);
-    payload.batch = Some(Batched::Callback(id));
-
-    super::dispatch::send(manager, payload, connection, queue, None).await
-}
-
 /// Once a batch that's a step of a chain finishes, go on with the chain: dispatch its next step,
-/// or its catch jobs if the batch was cancelled. If the chain belongs to a batch itself, this
-/// batch counts as one of that batch's jobs.
+/// unless the batch was cancelled, which stops the chain. If the chain belongs to a batch itself,
+/// this batch counts as one of that batch's jobs.
 async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context: &Context) -> Result<()> {
     let Continuation { chain, member_of } = continuation;
     if cancelled {
-        for job in chain.catch.iter().cloned() {
-            if let Err(error) = chain.dispatch_catch(job, context).await {
-                context.report(error);
-            }
-        }
         let Some(outer) = member_of else {
             return Ok(());
         };
@@ -490,6 +483,7 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
             outer,
             id.into_uuid(),
             Ended::Failed,
+            None,
             chain.member_ids().collect(),
             Vec::new(),
             context.clone(),
@@ -504,6 +498,7 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
                 outer,
                 id.into_uuid(),
                 Ended::Succeeded,
+                None,
                 Vec::new(),
                 Vec::new(),
                 context.clone(),
@@ -548,8 +543,8 @@ pub async fn find_batch(id: BatchId) -> Result<Option<Batch>> {
     Store::open(&manager)?.find(id).await
 }
 
-/// Cancel a batch: its jobs that haven't run yet are skipped, and its `then` jobs never run. Its
-/// `finally` jobs run once the jobs already running finish.
+/// Cancel a batch: its jobs that haven't run yet are skipped, and its `then` callbacks never run.
+/// Its `finally` callbacks run once the jobs already running finish.
 ///
 /// Under a [queue fake](super::fake), this marks a batch the fake recorded as cancelled.
 ///
@@ -810,20 +805,22 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 
 /// A batch of jobs on its way to the queue. Await it to dispatch every job at once.
 ///
-/// The jobs run side by side, on as many workers as take them. Once every job has run, the batch
-/// dispatches its [`then`](Self::then) jobs if they all succeeded, and its [`finally`](Self::finally)
-/// jobs whatever happened. The first job that fails for good dispatches its [`catch`](Self::catch)
-/// jobs and cancels the batch, unless the batch [allows failures](Self::allow_failures). Inside a
+/// The jobs run side by side, on as many workers as take them. Once every job has run, the worker
+/// that ran the last one calls the batch's [`then`](Self::then) callbacks if they all succeeded,
+/// and its [`finally`](Self::finally) callbacks whatever happened. The first job that fails for
+/// good calls the [`catch`](Self::catch) callbacks with its error and cancels the batch, unless
+/// the batch [allows failures](Self::allow_failures). Inside a
 /// database transaction, the batch waits for the transaction to commit, as a
 /// [`dispatch`](super::dispatch) does.
 ///
 /// ```no_run
 /// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportCsv { pub import_id: i64, pub chunk: u32 }
 /// # #[laravel::queue::job] impl ImportCsv { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportSucceeded { pub import_id: i64 }
-/// # #[laravel::queue::job] impl ImportSucceeded { async fn handle(self) {} }
-/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportFailed { pub import_id: i64 }
-/// # #[laravel::queue::job] impl ImportFailed { async fn handle(self) {} }
+/// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ImportFinished { pub import_id: i64 }
+/// # #[laravel::queue::callback] impl ImportFinished {
+/// #     async fn then(self) {}
+/// #     async fn catch(self, error: &laravel::Error) {}
+/// # }
 /// use laravel::queue;
 ///
 /// # async fn example(import_id: i64) -> laravel::Result<()> {
@@ -833,8 +830,8 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 ///     ImportCsv { import_id, chunk: 3 },
 /// ])
 /// .name("Import CSV")
-/// .then(ImportSucceeded { import_id })
-/// .catch(ImportFailed { import_id })
+/// .then(ImportFinished { import_id })
+/// .catch(ImportFinished { import_id })
 /// .await?;
 /// # Ok(()) }
 /// ```
@@ -884,26 +881,30 @@ impl PendingBatch {
         self
     }
 
-    /// Dispatch `jobs` once every job of the batch has succeeded. A cancelled batch never
-    /// dispatches them.
-    pub fn then(mut self, jobs: impl IntoJobs) -> Self {
-        let links = self.encode(jobs);
-        self.spec.options.then.extend(links);
+    /// Call `callback`'s `then` once every job of the batch has succeeded. A cancelled batch
+    /// never calls it. Further calls add more callbacks.
+    pub fn then(mut self, callback: impl Then) -> Self {
+        if let Some(callback) = self.encode(callback) {
+            self.spec.options.then.push(callback);
+        }
         self
     }
 
-    /// Dispatch `jobs` when the first of the batch's jobs fails for good.
-    pub fn catch(mut self, jobs: impl IntoJobs) -> Self {
-        let links = self.encode(jobs);
-        self.spec.options.catch.extend(links);
+    /// Call `callback`'s `catch` with the error when the first of the batch's jobs fails for
+    /// good. Further calls add more callbacks.
+    pub fn catch(mut self, callback: impl Catch) -> Self {
+        if let Some(callback) = self.encode(callback) {
+            self.spec.options.catch.push(callback);
+        }
         self
     }
 
-    /// Dispatch `jobs` once every job of the batch has run, whether it succeeded, failed or was
-    /// skipped because the batch was cancelled.
-    pub fn finally(mut self, jobs: impl IntoJobs) -> Self {
-        let links = self.encode(jobs);
-        self.spec.options.finally.extend(links);
+    /// Call `callback`'s `finally` once every job of the batch has run, whether it succeeded,
+    /// failed or was skipped because the batch was cancelled. Further calls add more callbacks.
+    pub fn finally(mut self, callback: impl Finally) -> Self {
+        if let Some(callback) = self.encode(callback) {
+            self.spec.options.finally.push(callback);
+        }
         self
     }
 
@@ -913,25 +914,23 @@ impl PendingBatch {
         self
     }
 
-    /// Push every job of the batch, and the jobs it dispatches, to this connection rather than
-    /// the default one.
+    /// Push every job of the batch to this connection rather than the default one.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
         self.spec.options.connection = Some(connection.into());
         self
     }
 
-    /// Push every job of the batch, and the jobs it dispatches, to this queue, rather than the
-    /// one each job's options or connection choose.
+    /// Push every job of the batch to this queue, rather than the one each job's options or
+    /// connection choose.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
         self.spec.options.queue = Some(queue.into());
         self
     }
 
-    fn encode(&mut self, jobs: impl IntoJobs) -> Vec<Link> {
-        jobs.into_links().unwrap_or_else(|error| {
-            self.error.get_or_insert(error);
-            Vec::new()
-        })
+    fn encode<C: super::Callback>(&mut self, callback: C) -> Option<EncodedCallback> {
+        EncodedCallback::new(callback)
+            .map_err(|error| self.error.get_or_insert(error))
+            .ok()
     }
 
     fn into_spec(self) -> Result<BatchSpec> {

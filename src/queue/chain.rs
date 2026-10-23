@@ -8,7 +8,8 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::batch::{BatchId, BatchSpec, Batched};
+use super::batch::{BatchId, BatchSpec};
+use super::callback::{ChainCatch, EncodedCallback, Point};
 use super::dispatch::{Delay, send};
 use super::job::Registered;
 use super::payload::Payload;
@@ -71,7 +72,7 @@ impl Link {
 /// One or more jobs to add to a chain, in order: a job, a tuple of jobs of any types, or a `Vec`
 /// or array of jobs of one type.
 ///
-/// [`queue::chain`](super::chain), [`PendingChain::then`], [`PendingChain::catch`],
+/// [`queue::chain`](super::chain), [`PendingChain::then`],
 /// [`Attempt::prepend_to_chain`](super::Attempt::prepend_to_chain) and
 /// [`Attempt::append_to_chain`](super::Attempt::append_to_chain) take it.
 ///
@@ -152,7 +153,7 @@ pub(super) mod sealed {
 }
 
 /// The rest of a job's chain, kept in its payload: the jobs still to run, the connection and
-/// queue they go to, and the jobs to dispatch if one of them fails for good.
+/// queue they go to, and the callbacks to call if one of them fails for good.
 #[doc(hidden)]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Chain {
@@ -163,7 +164,7 @@ pub struct Chain {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) queue: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) catch: Vec<Link>,
+    pub(crate) catch: Vec<EncodedCallback>,
 }
 
 impl Chain {
@@ -199,7 +200,7 @@ impl Chain {
     ) -> Result<(Payload, String, String)> {
         let (connection, queue) = self.route(manager, &job.job)?;
         let mut payload = Payload::new(job, context);
-        payload.batch = member_of.map(Batched::Member);
+        payload.batch = member_of;
         payload.chain = self;
 
         Ok((payload, connection, queue))
@@ -255,17 +256,11 @@ impl Chain {
         })
     }
 
-    /// Dispatch one of the chain's catch jobs from `context`, on its own.
-    pub(crate) async fn dispatch_catch(&self, job: Link, context: &Context) -> Result<()> {
-        let job = match job {
-            Link::Job(job) => job,
-            Link::Batch { batch } => return batch.dispatch(context.clone(), None).await.map(drop),
-        };
-        let manager = QueueManager::of(context.services());
-        let (connection, queue) = self.route(&manager, &job.job)?;
-        let payload = Payload::new(job, context);
-
-        send(manager, payload, connection, queue, None).await
+    /// Call the chain's `catch` callbacks with the error that stopped it. Their errors are reported.
+    pub(crate) async fn call_catch(&self, error: &Error, context: &Context) {
+        for callback in &self.catch {
+            callback.call(Point::Catch(None, error), context).await;
+        }
     }
 
     /// The IDs its steps are counted by in the batch the chain belongs to: each job's, and each
@@ -302,7 +297,7 @@ impl Chain {
 ///
 /// The queue dispatches each job once the job before it succeeds or deletes itself. A job that
 /// releases itself runs again before the chain continues. A job that fails for good stops the
-/// chain, and the queue dispatches the chain's [`catch`](Self::catch) jobs. Inside a database
+/// chain, and its worker calls the chain's [`catch`](Self::catch) callbacks with the error. Inside a database
 /// transaction, the chain waits for the transaction to commit, as a [`dispatch`](super::dispatch)
 /// does.
 ///
@@ -314,7 +309,7 @@ impl Chain {
 /// # #[derive(serde::Serialize, serde::Deserialize)] pub struct ReleasePodcast { pub podcast_id: i64 }
 /// # #[laravel::queue::job] impl ReleasePodcast { async fn handle(self) {} }
 /// # #[derive(serde::Serialize, serde::Deserialize)] pub struct PodcastFailed { pub podcast_id: i64 }
-/// # #[laravel::queue::job] impl PodcastFailed { async fn handle(self) {} }
+/// # #[laravel::queue::callback] impl PodcastFailed { async fn catch(self, error: &laravel::Error) {} }
 /// use laravel::queue;
 ///
 /// # async fn example(podcast_id: i64) -> laravel::Result<()> {
@@ -331,7 +326,7 @@ pub struct PendingChain {
     connection: Option<String>,
     queue: Option<String>,
     delay: Option<Delay>,
-    catch: Vec<Link>,
+    catch: Vec<EncodedCallback>,
     /// The first job that couldn't be encoded, returned when the chain is awaited.
     error: Option<Error>,
     caller: &'static Location<'static>,
@@ -385,12 +380,11 @@ impl PendingChain {
         self
     }
 
-    /// Dispatch `jobs` if a job in the chain fails for good, after which the chain stops. They go
-    /// where the chain's jobs go: to the chain's connection and queue, if it has them. Further
-    /// calls add more jobs.
-    pub fn catch(mut self, jobs: impl IntoJobs) -> Self {
-        match jobs.into_links() {
-            Ok(links) => self.catch.extend(links),
+    /// Call `callback`'s `catch` with the error if a job in the chain fails for good, after which
+    /// the chain stops. The worker that ran the job calls it. Further calls add more callbacks.
+    pub fn catch(mut self, callback: impl ChainCatch) -> Self {
+        match EncodedCallback::new(callback) {
+            Ok(callback) => self.catch.push(callback),
             Err(error) => {
                 self.error.get_or_insert(error);
             }

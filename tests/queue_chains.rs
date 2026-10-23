@@ -8,7 +8,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::queue::ConnectionConfig;
 use laravel::container::Inject;
-use laravel::queue::{self, Attempt, Job, job};
+use laravel::queue::{self, Attempt, Callback, Job, callback, job};
 use laravel::testing::RunsJobs;
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,10 @@ fn step_then(name: &str, then: &str) -> Step {
 #[derive(Default)]
 struct Repaired(AtomicBool);
 
+#[derive(Debug, thiserror::Error)]
+#[error("{0} broke")]
+struct Broke(String);
+
 #[job]
 impl Step {
     async fn handle(
@@ -54,7 +58,7 @@ impl Step {
         }
         match self.then.as_deref() {
             Some("fail") if !repaired.0.load(Ordering::SeqCst) => {
-                return Err(laravel::Error::msg(500, format!("{} broke", self.name)));
+                return Err(Broke(self.name).into());
             }
             Some("release") => attempt.release(30.seconds()),
             Some("delete") => attempt.delete(),
@@ -87,15 +91,11 @@ impl Publish {
 #[derive(Serialize, Deserialize)]
 struct Alert(String);
 
-#[job]
+#[callback]
 impl Alert {
-    async fn handle(self, records: Inject<Records>, attempt: &Attempt) {
-        records.push(format!(
-            "alert {} on {}/{}",
-            self.0,
-            attempt.connection(),
-            attempt.queue()
-        ));
+    async fn catch(self, error: &laravel::Error, records: Inject<Records>) {
+        let kind = if error.is::<Broke>() { "Broke" } else { "another error" };
+        records.push(format!("alert {}: {kind}: {error}", self.0));
     }
 }
 
@@ -188,8 +188,8 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
         [
             "a on sync/default",
             "b on sync/default",
-            "alert x on sync/default",
-            "alert y on sync/default",
+            "alert x: Broke: b broke",
+            "alert y: Broke: b broke",
             "failed hook for b: b broke",
         ],
         "the failed job runs its hook once and the rest of the chain doesn't run"
@@ -232,7 +232,8 @@ async fn chains_take_tuples_of_mixed_jobs_and_lists_of_one_type() {
     app.scope(async {
         let fake = queue::fake();
         queue::chain((step("a"), Publish("b".into()), step("c")))
-            .catch((Alert("x".into()), Alert("y".into())))
+            .catch(Alert("x".into()))
+            .catch(Alert("y".into()))
             .await
             .unwrap();
         fake.assert_chained::<(Step, Publish, Step)>()
@@ -264,7 +265,7 @@ async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() 
             "a on other/shows",
             "publish b on other/shows",
             "c on other/shows",
-            "alert x on other/shows",
+            "alert x: Broke: c broke",
             "failed hook for c: c broke",
         ]
     );
@@ -551,8 +552,8 @@ mod database {
             [
                 "a on database/default",
                 "b on database/default",
+                "alert x: Broke: b broke",
                 "failed hook for b: b broke",
-                "alert x on database/default",
             ]
         );
         assert_eq!(count(&app, "failed_jobs").await, 1);

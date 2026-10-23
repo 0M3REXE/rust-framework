@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::batch::{BatchId, BatchSpec};
+use super::callback::{Callback, EncodedCallback};
 use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
@@ -126,7 +127,7 @@ impl QueueFake {
                 queue: record.queue,
                 delay: record.delay,
                 chain: JobList(record.payload.chain.jobs),
-                catch: JobList(record.payload.chain.catch),
+                catch: CallbackList(record.payload.chain.catch),
             })
             .collect()
     }
@@ -393,7 +394,7 @@ pub struct Pushed<J> {
     queue: String,
     delay: Duration,
     chain: JobList,
-    catch: JobList,
+    catch: CallbackList,
 }
 
 impl<J> Pushed<J> {
@@ -427,8 +428,8 @@ impl<J> Pushed<J> {
         &self.chain
     }
 
-    /// The jobs its chain dispatches if a job in the chain fails for good.
-    pub const fn chain_catch(&self) -> &JobList {
+    /// The callbacks its chain calls if a job in the chain fails for good.
+    pub const fn chain_catch(&self) -> &CallbackList {
         &self.catch
     }
 }
@@ -494,6 +495,47 @@ impl JobList {
     }
 }
 
+/// A batch's or chain's callbacks, as a test sees them: each callback's name, and the callback
+/// decoded on request.
+#[derive(Debug, Clone, Default)]
+pub struct CallbackList(Vec<EncodedCallback>);
+
+impl CallbackList {
+    /// How many callbacks there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether there are none.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Each callback's name, in order, as `Callback::NAME` gives it.
+    #[must_use]
+    pub fn names(&self) -> Vec<&str> {
+        self.0.iter().map(|callback| callback.callback.as_str()).collect()
+    }
+
+    /// The callback at `index`, decoded, or `None` when there's no callback there or it's
+    /// another type.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the callback at `index` is of this type but can't be decoded.
+    #[must_use]
+    pub fn get<C: Callback>(&self, index: usize) -> Option<C> {
+        let callback = self.0.get(index).filter(|callback| callback.callback == C::NAME)?;
+
+        Some(
+            serde_json::from_value(callback.data.clone())
+                .unwrap_or_else(|error| panic!("The callback `{}` couldn't be decoded: {error}", type_name::<C>())),
+        )
+    }
+}
+
 /// A batch a [`QueueFake`] recorded, or a batch that's a step of a chain: its jobs, name and
 /// options.
 #[derive(Debug, Clone)]
@@ -537,22 +579,22 @@ impl PushedBatch {
         )
     }
 
-    /// The jobs the batch dispatches once every job has succeeded.
+    /// The callbacks the batch calls once every job has succeeded.
     #[must_use]
-    pub fn then(&self) -> JobList {
-        JobList(self.0.options.then.clone())
+    pub fn then(&self) -> CallbackList {
+        CallbackList(self.0.options.then.clone())
     }
 
-    /// The jobs the batch dispatches when its first job fails for good.
+    /// The callbacks the batch calls when its first job fails for good.
     #[must_use]
-    pub fn catch(&self) -> JobList {
-        JobList(self.0.options.catch.clone())
+    pub fn catch(&self) -> CallbackList {
+        CallbackList(self.0.options.catch.clone())
     }
 
-    /// The jobs the batch dispatches once every job has run.
+    /// The callbacks the batch calls once every job has run.
     #[must_use]
-    pub fn finally(&self) -> JobList {
-        JobList(self.0.options.finally.clone())
+    pub fn finally(&self) -> CallbackList {
+        CallbackList(self.0.options.finally.clone())
     }
 
     /// Whether the batch keeps running when a job fails for good.
