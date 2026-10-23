@@ -61,7 +61,7 @@ aes-gcm = "0.11"
 anyhow = "1"
 async-stream = { version = "0.3" }
 aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "default-https-client", "credentials-process", "sso"] }
-aws-sdk-s3 = { version = "1", optional = true }
+aws-sdk-s3 = { version = "1", optional = true, default-features = false, features = ["sigv4a", "http-1x", "rt-tokio", "default-https-client"] }
 aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio", "default-https-client"] }
 cap-std = "4"
 axum = { version = "0.8", features = ["original-uri", "matched-path"] }
