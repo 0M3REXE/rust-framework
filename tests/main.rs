@@ -6,6 +6,7 @@ mod support;
 mod base_path;
 mod boot;
 mod broadcast;
+mod broadcast_channels;
 mod cache;
 #[cfg(feature = "database-sqlite")]
 mod cache_database;

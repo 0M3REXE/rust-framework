@@ -4,6 +4,7 @@
 //! broadcasts public fields automatically. Use `#[event(broadcast)]` and implement
 //! [`Broadcast`] when channels or the public payload need application logic.
 
+mod channels;
 mod fake;
 mod reverb;
 
@@ -23,6 +24,7 @@ use crate::context::Context;
 use crate::queue::{Attempt, Job, JobOptions};
 use crate::{Error, Result};
 
+pub use channels::{ChannelHandler, Channels, Member};
 pub(crate) use fake::Fakes;
 pub use fake::{BroadcastFake, Broadcasted, fake};
 #[doc(hidden)]

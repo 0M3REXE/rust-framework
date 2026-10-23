@@ -38,6 +38,9 @@ use crate::error::{Error, abort};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Params<T>(pub T);
 
+#[derive(Clone)]
+pub(crate) struct CapturedParams(pub Vec<(String, String)>);
+
 impl<T, S> FromRequestParts<S> for Params<T>
 where
     T: DeserializeOwned + Send,
@@ -46,11 +49,15 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let Some(route) = parts.extensions.get::<CurrentRoute>() else {
+        let params = if let Some(captures) = parts.extensions.get::<CapturedParams>() {
+            captures.0.as_slice()
+        } else if let Some(route) = parts.extensions.get::<CurrentRoute>() {
+            route.params()
+        } else {
             return Err(Error::msg(500, "`Params` can only be extracted for a route's handler"));
         };
 
-        T::deserialize(Parameters(route.params())).map(Self).map_err(|error| {
+        T::deserialize(Parameters(params)).map(Self).map_err(|error| {
             if error.programmer_error {
                 Error::msg(
                     500,

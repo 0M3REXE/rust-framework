@@ -5,6 +5,7 @@
 - [Custom broadcasts](#custom-broadcasts)
 - [Dispatch options](#dispatch-options)
 - [Delivery and transactions](#delivery-and-transactions)
+- [Authorizing subscriptions](#authorizing-subscriptions)
 - [Testing](#testing)
 - [Current scope](#current-scope)
 
@@ -211,6 +212,74 @@ After-commit queueing is not an atomic database-to-queue handoff. A process fail
 
 Channel wire names allow up to 200 ASCII letters, digits, or `_ - = @ , . ;`. Event names allow up to 200 bytes and cannot start with the reserved `pusher:` prefix. Reverb enforces its configured message-size limit. Delivery jobs and failed jobs store the public payload, so protect queue storage appropriately.
 
+<a name="authorizing-subscriptions"></a>
+## Authorizing subscriptions
+
+Public channels need no authorization endpoint. Private and presence channels require a signed grant for each socket and channel. Register channel routes in `src/routes/channels.rs`:
+
+```rust
+use laravel::OrAbort;
+use laravel::broadcast::{Channels, Member};
+use laravel::container::Inject;
+use laravel::http::Request;
+use laravel::routing::Params;
+use serde_json::json;
+
+pub fn routes(channel: &mut Channels) {
+	channel.private("orders.{order}", authorize_order);
+	channel.presence("rooms.{room}",
+		|Params(room): Params<u64>, rooms: Inject<Rooms>, request: Request| async move {
+			let account = request.extension::<CurrentAccount>().or_abort(401)?;
+			if !rooms.can_join(account.id, room).await? {
+				return Ok(None);
+			}
+			Ok(Some(Member::new(account.id.to_string(), json!({
+				"name": account.display_name,
+			}))?))
+		},
+	);
+}
+
+async fn authorize_order(
+	Params(order): Params<u64>,
+	orders: Inject<Orders>,
+	request: Request,
+) -> laravel::Result<bool> {
+	let account = request.extension::<CurrentAccount>().or_abort(401)?;
+	orders.can_view(account.id, order).await
+}
+```
+
+`Orders`, `Rooms`, and `CurrentAccount` are application types. Application middleware must establish the account from a trusted session or credential. A channel registration does not authenticate anyone: `Ok(true)` grants access even without a signed-in account. Never use a submitted user ID as proof of identity. Presence member information is visible to other subscribers, so return only public fields.
+
+Wire the file into application routing:
+
+```rust
+.with_routing(|routing, _| {
+	routing.channels(routes::channels::routes);
+})
+```
+
+This installs `POST /broadcasting/auth` in the `web` group, with sessions and CSRF protection. The skeleton registers an empty channel file, denying every subscription until you add handlers. Authorization requests preserve session flash data intended for the next navigation.
+
+Channel callbacks accept the same extractors as HTTP handlers, including `Inject<T>`, `Section<T>`, and `Request`. `Params<T>` reads channel captures rather than the HTTP endpoint's parameters. Scalar, tuple, and deserializable struct parameters work as they do in [routing](routing.md#route-parameters). A body-reading extractor such as `Request` must be last. The request retains its original URI, middleware extensions, session, and input.
+
+Patterns use logical names without `private-` or `presence-`. Matching is case-sensitive and covers the whole name. A `{parameter}` occupies one nonempty dot-separated segment. Literals have no wildcard or regular-expression behavior. Registrations are tried in order; the first matching registration decides access. Private handlers return `laravel::Result<bool>`, and presence handlers return `laravel::Result<Option<Member>>`. `false` and `None` deny with 403, without trying later registrations. Unknown channels, unsupported channel kinds, and encrypted channels are denied too. Callback and extractor errors follow normal HTTP error handling.
+
+The endpoint accepts form or JSON `socket_id` and `channel_name` strings. Malformed supported channel names and socket IDs return 400 before invoking a callback. A private handler can authorize only private subscriptions, and a presence handler can authorize only presence subscriptions. The server constructs and signs the response; submitted member data and connection selectors cannot change it. Responses use `Cache-Control: no-store, private`.
+
+Echo uses `/broadcasting/auth` by default. Same-origin browser requests pass the existing origin check. Otherwise, configure Echo's `auth.headers` with the current `X-CSRF-TOKEN`, or use another [supported CSRF mechanism](csrf.md#sending-the-token). CSRF protection is not an access check.
+
+For a custom path, middleware, or broadcast connection, register the registry as an ordinary POST handler instead of using `routing.channels`:
+
+```rust
+let mut channels = Channels::default().via("secondary");
+routes::channels::routes(&mut channels);
+route.post("/realtime/auth", channels).middleware(AuthenticateAccount);
+```
+
+Place this route in the appropriate web or API route file. Cookie-based endpoints should retain the web group's CSRF protection. Bearer-token endpoints must verify credentials through application middleware or callbacks. The default signing connection is `config.broadcast.default`; `via` selects another connection server-side. It must match the Reverb application used by the browser.
+
 <a name="testing"></a>
 ## Testing
 
@@ -237,6 +306,6 @@ An [event fake](events.md#testing-events) suppresses both broadcasting and local
 <a name="current-scope"></a>
 ## Current scope
 
-Reverb is the supported transport. Publishing to public, private, and presence channel names is available, but subscription authorization routes and channel callbacks are not implemented yet. Private and presence subscribers need an authorization endpoint supplied separately. Public channels work without subscription authorization.
+Reverb is the supported transport. Public, private, and presence publishing and channel subscription authorization are available. Identity and access decisions remain application-owned.
 
 There is no WebSocket server, native Pusher or Ably configuration, Redis broadcasting bridge, encrypted-channel support, or model rehydration in this slice.

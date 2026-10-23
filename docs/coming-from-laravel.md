@@ -961,7 +961,11 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | The default event name is the class's qualified name | The default is the struct name without its Rust module path. Echo uses a leading dot to listen to an exact name |
 | Queue configuration and event options choose after-commit behavior | Queued delivery always waits for the transaction. `#[event(after_commit)]` holds the whole event. `broadcast_now` bypasses queue deferral |
 | `broadcast($event)->toOthers()` dispatches on destruction | `broadcast::event(event).to_others().await?` dispatches only when awaited. Both exclude the `X-Socket-ID` connection, not the user's other sockets |
-| Reverb, Pusher, Ably, Redis, and other transports, with channel authorization routes | Reverb publishing only in this slice. Authorization endpoints and channel callbacks are not available yet |
+| Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and private/presence subscription authorization |
+| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access; registration alone does not require an authenticated user |
+| Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
+| One channel registry; null callback results may fall through | Separate private/presence registrations. The first matching handler decides access; false and absent members deny immediately |
+| Channel patterns support parameter captures within literal text | Captures occupy whole dot-separated segments, with exact case-sensitive matching and no regex or wildcard syntax |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
