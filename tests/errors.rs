@@ -541,10 +541,21 @@ async fn pass_through(request: Request, next: laravel::http::Next) -> laravel::h
     next.run(request).await
 }
 
+const EXPLICIT_RESOLUTION_LINE: u32 = line!() + 2;
+async fn explicit_resolution() -> laravel::Result<()> {
+    laravel::resolve::<MissingGateway>().await?;
+    Ok(())
+}
+
 const INJECTION_ROUTE_LINE: u32 = line!() + 2;
 fn injection_routes(route: &mut Router) {
     route.get("/injected", injected_handler);
+    route.get("/explicit", explicit_resolution);
     route.get("/factory", |_: laravel::container::Inject<FactoryGateway>| async {});
+    route.get("/factory-explicit", || async {
+        laravel::resolve::<FactoryGateway>().await?;
+        Ok::<_, laravel::Error>(())
+    });
     resource_injection_routes(route);
     fallback_injection_routes(route);
 }
@@ -561,7 +572,7 @@ fn fallback_injection_routes(route: &mut Router) {
 }
 
 #[tokio::test]
-async fn missing_handler_dependencies_point_to_the_route_registration() {
+async fn missing_services_point_to_the_application_call() {
     let factory_line = line!() + 1;
     let factory_error = laravel::Error::msg(500, "gateway credentials are invalid");
     let app = Application::configure()
@@ -585,9 +596,11 @@ async fn missing_handler_dependencies_point_to_the_route_registration() {
 
     for (path, line) in [
         ("/injected", INJECTION_ROUTE_LINE),
+        ("/explicit", EXPLICIT_RESOLUTION_LINE),
         ("/injected-resource", RESOURCE_INJECTION_LINE),
         ("/fallback", FALLBACK_INJECTION_LINE),
     ] {
+        let (logs, _guard) = crate::logging::Lines::capture();
         app.get(path)
             .await
             .assert_server_error()
@@ -596,14 +609,20 @@ async fn missing_handler_dependencies_point_to_the_route_registration() {
                 r#"aria-current="true"><span class="line-number">{line}</span>"#
             ));
 
+        let log = logs.find("error reported");
+        let location = log["fields"]["location"].as_str().unwrap();
+        assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
+
         let json = app.get(path).header("accept", "application/json").await.json();
         assert_eq!(json["file"], "tests/errors.rs");
         assert_eq!(json["line"], line);
     }
 
-    let json = app.get("/factory").header("accept", "application/json").await.json();
-    assert_eq!(json["file"], "tests/errors.rs");
-    assert_eq!(json["line"], factory_line);
+    for path in ["/factory", "/factory-explicit"] {
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], factory_line);
+    }
 }
 
 const MISSING_VIEW_LINE: u32 = line!() + 2;
@@ -643,6 +662,59 @@ async fn missing_views_point_to_where_the_view_was_created() {
             .assert_see_html(&format!(
                 r#"aria-current="true"><span class="line-number">{line}</span>"#
             ));
+
+        let json = app.get(path).header("accept", "application/json").await.json();
+        assert_eq!(json["file"], "tests/errors.rs");
+        assert_eq!(json["line"], line);
+    }
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn undefined_database_connections_point_to_the_application_call() {
+    let named_line = line!() + 2;
+    async fn named() -> laravel::Result<()> {
+        laravel::db::connection("missing-analytics")?;
+        Ok(())
+    }
+    let default_line = line!() + 2;
+    async fn default() -> laravel::Result<()> {
+        laravel::db::default_connection()?;
+        Ok(())
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+            ("APP_DEBUG", "true"),
+        ]))
+        .with_config(|config, _| {
+            config.database.default = "missing-default".into();
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route: &mut Router| {
+                route.get("/named", named);
+                route.get("/default", default);
+            });
+        })
+        .create();
+
+    for (path, line, name) in [
+        ("/named", named_line, "missing-analytics"),
+        ("/default", default_line, "missing-default"),
+    ] {
+        let (logs, _guard) = crate::logging::Lines::capture();
+        app.get(path)
+            .await
+            .assert_server_error()
+            .assert_see(&format!("Database connection `{name}` is not defined"))
+            .assert_see_html(&format!(
+                r#"aria-current="true"><span class="line-number">{line}</span>"#
+            ));
+
+        let log = logs.find("error reported");
+        let location = log["fields"]["location"].as_str().unwrap();
+        assert!(location.starts_with(&format!("tests/errors.rs:{line}:")), "{log}");
 
         let json = app.get(path).header("accept", "application/json").await.json();
         assert_eq!(json["file"], "tests/errors.rs");

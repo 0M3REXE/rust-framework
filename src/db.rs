@@ -396,6 +396,7 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails when the default name is undefined or its source uses another backend.
+    #[track_caller]
     pub fn default_connection_for<DB: Backend>(&self) -> Result<Connection<DB>> {
         Connection::new(self.default_entry()?)
     }
@@ -404,10 +405,12 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails when the name is undefined or its source uses another backend.
+    #[track_caller]
     pub fn connection_for<DB: Backend>(&self, name: &str) -> Result<Connection<DB>> {
         Connection::new(self.entry(name)?)
     }
 
+    #[track_caller]
     fn default_entry(&self) -> Result<Arc<Entry>> {
         let scoped = defaults::name(self.id);
         let (name, entry) = {
@@ -416,9 +419,13 @@ impl DatabaseManager {
             (name.to_owned(), registry.connections.get(name).cloned())
         };
 
-        entry.ok_or_else(|| Error::msg(500, format!("Database connection `{name}` is not defined")))
+        match entry {
+            Some(entry) => Ok(entry),
+            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+        }
     }
 
+    #[track_caller]
     fn entry(&self, name: &str) -> Result<Arc<Entry>> {
         let entry = self
             .registry
@@ -428,7 +435,10 @@ impl DatabaseManager {
             .get(name)
             .cloned();
 
-        entry.ok_or_else(|| Error::msg(500, format!("Database connection `{name}` is not defined")))
+        match entry {
+            Some(entry) => Ok(entry),
+            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+        }
     }
 
     /// Create an unregistered connection. Keep the handle to reuse its pools. Creation does no I/O.

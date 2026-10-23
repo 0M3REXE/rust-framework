@@ -1281,7 +1281,13 @@ pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Resu
     let caller = Location::caller();
     async move {
         let context = Context::expect_for("laravel::resolve()", caller);
-        inject_in(&context).await
+        inject_in(&context).await.map_err(|error| {
+            if context.services().is_registered(TypeId::of::<T>()) {
+                error
+            } else {
+                error.at(caller)
+            }
+        })
     }
 }
 

@@ -302,6 +302,8 @@ Its **Application frame** inspector shows the first line of your own code in the
 
 Missing views point to the `view(..)` call, or to `route.view(..)` for a view route. When a handler requests an unregistered service through `Inject<T>`, the error points to the route registration because the handler never ran. These locations appear in the page's source excerpt, JSON responses, and logs. A failure inside a registered service's factory keeps its original location.
 
+An unregistered service requested with `laravel::resolve::<T>()` points to that call. An undefined database connection points to the connection lookup call. These locations also appear in JSON responses and logs.
+
 > [!NOTE]
 > The stack trace is the current thread's, so an error in a spawned task can't point back to the code that spawned it. Release builds without debug symbols may have no frames to show. When the inspector finds no frame of your own, the page shows the **Caller location**, where the error was converted, or for a [panic](#panics), the **Panic location**. Files that aren't on disk show "Source unavailable".
 

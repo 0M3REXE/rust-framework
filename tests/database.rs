@@ -145,13 +145,20 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     assert!(reporting.query("SELECT * FROM records").select().await.is_err());
     let row = another.query("SELECT value FROM records").select_one().await?.unwrap();
     assert_eq!(row.try_get::<i64, _>("value")?, 17);
-    assert!(
-        manager
-            .connection_for::<Sqlite>("missing")
-            .unwrap_err()
-            .to_string()
-            .contains("missing")
+    let missing_line = line!() + 1;
+    let missing = manager.connection_for::<Sqlite>("missing").unwrap_err();
+    assert_eq!(missing.to_string(), "Database connection `missing` is not defined");
+    assert_eq!(missing.location().unwrap().file(), file!());
+    assert_eq!(missing.location().unwrap().line(), missing_line);
+    manager.set_default_connection("missing-default");
+    let default_line = line!() + 1;
+    let missing = manager.default_connection_for::<Sqlite>().unwrap_err();
+    assert_eq!(
+        missing.to_string(),
+        "Database connection `missing-default` is not defined"
     );
+    assert_eq!(missing.location().unwrap().file(), file!());
+    assert_eq!(missing.location().unwrap().line(), default_line);
     manager.set_default_connection("reporting");
     assert_eq!(manager.default_connection_for::<Sqlite>()?.name(), "reporting");
     Ok(())

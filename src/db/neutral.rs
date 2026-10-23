@@ -283,6 +283,7 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails for missing definitions, or for drivers that are unsupported or disabled.
+    #[track_caller]
     pub fn default_connection(&self) -> Result<AnyConnection> {
         AnyConnection::new(self.default_entry()?)
     }
@@ -291,6 +292,7 @@ impl DatabaseManager {
     ///
     /// # Errors
     /// Fails for missing definitions, or for drivers that are unsupported or disabled.
+    #[track_caller]
     pub fn connection(&self, name: &str) -> Result<AnyConnection> {
         AnyConnection::new(self.entry(name)?)
     }
