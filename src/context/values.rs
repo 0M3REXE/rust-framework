@@ -123,14 +123,12 @@ pub fn all() -> Map<String, Value> {
 }
 
 impl Values {
-    /// The values log lines don't carry.
     pub(crate) const fn hidden(&self) -> &Map<String, Value> {
         &self.hidden
     }
 }
 
 impl Context {
-    /// Replace the context's values, such as with those a queued job carried from its dispatch.
     pub(crate) fn restore_values(&self, logged: Map<String, Value>, hidden: Map<String, Value>) {
         self.change_values(|values| *values = Values { logged, hidden });
     }

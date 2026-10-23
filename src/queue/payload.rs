@@ -1,5 +1,3 @@
-//! A queued job as it's stored, and running one from its payload.
-
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -15,16 +13,8 @@ use super::{Attempt, JobId};
 use crate::context::{Context, Values};
 use crate::{Error, Result};
 
-/// The payload format this version of Laravel Omega writes and reads.
 const VERSION: u32 = 1;
 
-/// A job as the queue stores it: its name and data, with the context it was dispatched in, the
-/// rest of its chain and its batch.
-///
-/// Options such as tries and backoff aren't stored: the worker reads them from the job's type
-/// when it runs, so a deployment that changes them applies to jobs already queued. The chain and
-/// batch are stored, since only the payload knows which jobs follow this one and what it belongs
-/// to.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Payload {
     pub(crate) version: u32,
@@ -35,22 +25,15 @@ pub(crate) struct Payload {
     pub(crate) context: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub(crate) hidden_context: Map<String, Value>,
-    /// When the job was dispatched, as a Unix timestamp in seconds.
     pub(crate) dispatched_at: i64,
-    /// The message group an SQS queue keeps the job in, and runs in order within.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) group: Option<String>,
-    /// The ID an SQS FIFO queue drops later copies of the job by.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) deduplication_id: Option<String>,
-    /// The job's debounce ID, when it's debounced. A job runs only while the cache names it as
-    /// the latest dispatch with this ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) debounce_id: Option<String>,
-    /// The jobs to dispatch once this one succeeds, and where they go.
     #[serde(default, skip_serializing_if = "Chain::is_empty")]
     pub(crate) chain: Chain,
-    /// The batch the job belongs to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) batch: Option<BatchId>,
     /// The W3C Trace Context fields of the span that pushed the job, which its runs continue.
@@ -59,22 +42,17 @@ pub(crate) struct Payload {
     pub(crate) trace: std::collections::HashMap<String, String>,
 }
 
-/// How one run of a job ended, with the rest of its chain, including the jobs it added, and what
-/// it asked of its batch.
 #[derive(Debug)]
 pub(crate) struct Ran {
     pub(crate) outcome: Outcome,
     pub(crate) chain: Chain,
     pub(crate) batch: BatchChanges,
-    /// The context values the job's code left, which its chain and batch carry on with.
     pub(crate) context: Option<ContextValues>,
 }
 
-/// A context's logged and hidden values.
 pub(crate) type ContextValues = (Map<String, Value>, Map<String, Value>);
 
 impl Ran {
-    /// A run that ended before the job's own code ran.
     fn ended(outcome: Outcome) -> Self {
         Self {
             outcome,
@@ -89,7 +67,6 @@ impl Ran {
     }
 }
 
-/// Where and how many times a job is running: its connection, queue and attempt number.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Place<'a> {
     pub(crate) connection: &'a str,
@@ -98,8 +75,6 @@ pub(crate) struct Place<'a> {
 }
 
 impl Payload {
-    /// The payload for dispatching an encoded job with a context's `values`, with its ID, and no
-    /// chain or batch. Its runs continue the current span's trace.
     pub(crate) fn new(job: EncodedJob, values: &Values) -> Self {
         Self {
             version: VERSION,
@@ -128,7 +103,6 @@ impl Payload {
             .map_err(|error| Error::msg(500, format!("A queued job couldn't be read: {error}")))
     }
 
-    /// Run one attempt of the job, unless its batch has been cancelled, which skips it.
     pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
         let cancelled = match self.batch {
             Some(id) => self.in_context(batch::is_cancelled(id)).await,
@@ -142,9 +116,6 @@ impl Payload {
         }
     }
 
-    /// Run one attempt of the job in a fresh context of the current application, with the values
-    /// of the context it was dispatched in. Returns how it ended, the rest of its chain with the
-    /// jobs it added, which is empty when the job couldn't run, and what it asked of its batch.
     pub(crate) async fn run(&self, place: Place<'_>) -> Ran {
         if self.version != VERSION {
             return Ran::failed(Error::msg(
@@ -192,14 +163,6 @@ impl Payload {
         .await
     }
 
-    /// After a run, apply what it asked of its batch and record how it ended there, then
-    /// dispatch the next step of its chain if it succeeded or deleted itself. A failure is
-    /// recorded once the job fails for good, and a skipped job's chain stops.
-    ///
-    /// A job is recorded before the next step of its chain is dispatched. The next step is
-    /// already counted, so the batch can't finish early, and a job that runs again because the
-    /// dispatch failed isn't counted twice. Both happen with the context values the job's code
-    /// left, so the next job sees the values this one added.
     pub(crate) async fn finish(
         &self,
         outcome: &Outcome,
@@ -236,10 +199,6 @@ impl Payload {
         .await
     }
 
-    /// Run the job once, as the `sync` connection does: a failure runs its `failed` hook and is
-    /// returned, while a release or a later dispatch replacing it just ends it. A success or
-    /// delete dispatches the next job of its chain, and returns that dispatch's error, such as
-    /// the next job's own on `sync`.
     pub(crate) async fn run_once(&self, connection: &str, queue: &str) -> Result<()> {
         let place = Place {
             connection,
@@ -273,8 +232,6 @@ impl Payload {
         .await
     }
 
-    /// The span one attempt of the job runs in, from the batch check to its `failed` hook, as a
-    /// child of the current span.
     pub(crate) fn span(&self, place: Place<'_>) -> tracing::Span {
         let manager = Context::current().map(|context| super::QueueManager::of(context.services()));
         tracing::info_span!(
@@ -295,10 +252,6 @@ impl Payload {
         )
     }
 
-    /// Once the job has failed for good, record the failure in its batch, call its chain's
-    /// `catch` callbacks, then run its `failed` hook on a fresh copy decoded from the payload,
-    /// each with `values`, the context values the job's code left, when it ran. Their failures
-    /// are reported. A job that can't be found or decoded doesn't run its hook.
     pub(crate) async fn run_failed_hook(&self, place: Place<'_>, error: &Error, values: Option<&ContextValues>) {
         self.in_context_with(values, async {
             let context = Context::expect("a failed job's chain");
@@ -336,18 +289,15 @@ impl Payload {
         .await;
     }
 
-    /// Report an attempt's error through the exception handler, from the job's context.
     pub(crate) async fn report(&self, error: Error) {
         self.in_context(async { Context::expect("a failed job").report(error) })
             .await;
     }
 
-    /// Run `future` in a fresh context with the dispatching context's values.
     pub(crate) async fn in_context<F: Future>(&self, future: F) -> F::Output {
         self.in_context_with(None, future).await
     }
 
-    /// Run `future` in a fresh context with `values`, or else the dispatching context's.
     async fn in_context_with<F: Future>(&self, values: Option<&ContextValues>, future: F) -> F::Output {
         let context = Context::expect("a queued job").fresh();
         let (logged, hidden) = values.map_or_else(
@@ -360,24 +310,16 @@ impl Payload {
     }
 }
 
-/// How one attempt of a job ended.
 #[derive(Debug)]
 pub(crate) enum Outcome {
     Succeeded,
     Released(Duration),
     Deleted,
-    /// A later dispatch of the debounced job replaced it, so it didn't run.
     Debounced,
-    /// Its batch was cancelled, so it didn't run.
     Skipped,
-    /// The attempt failed. Without `retry`, the job asked to fail for good, or can't run at all.
-    Failed {
-        error: Error,
-        retry: bool,
-    },
+    Failed { error: Error, retry: bool },
 }
 
-/// The application's clock, as a Unix timestamp in seconds.
 pub(crate) fn unix_now() -> i64 {
     let elapsed = crate::clock::system_now()
         .duration_since(UNIX_EPOCH)

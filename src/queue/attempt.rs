@@ -1,5 +1,3 @@
-//! One run of a job, and what the job asks the queue to do once it returns.
-
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -46,14 +44,12 @@ pub struct Attempt {
     queue: String,
     number: u32,
     requested: Mutex<Option<Requested>>,
-    /// The jobs still to run in the job's chain, with any it added.
     chain: Mutex<Vec<Link>>,
     debounce_id: Option<String>,
     batch: Option<BatchId>,
     batch_changes: Mutex<BatchChanges>,
 }
 
-/// What a job asked the queue to do once it returns.
 #[derive(Debug)]
 pub(crate) enum Requested {
     Release(Duration),

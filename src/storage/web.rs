@@ -186,7 +186,6 @@ impl Disk {
             let context = Context::expect("storage temporary URLs");
             signed::sign_path(&context.config().app, context.root(), &format!("{path}?{query}"))?
         } else if let Some(name) = self.fake_without_mount() {
-            // Nothing serves a fake's URLs, so they carry the request's terms without a signature...
             crate::url::to(&format!("{}/{encoded}?{query}", encode_segment(name)))
         } else {
             return Ok(self.presign(path, expires, upload).await?);

@@ -228,7 +228,6 @@ impl Entry {
 
 impl Drop for Entry {
     fn drop(&mut self) {
-        // Handles, queries and transactions keep the entry alive, so nothing in flight still needs these pools...
         let pools = self.pools.get_mut().unwrap_or_else(PoisonError::into_inner);
         pools.release(&self.lifecycle);
     }

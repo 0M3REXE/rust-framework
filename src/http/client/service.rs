@@ -426,7 +426,6 @@ impl Client {
         let mut builder = transport
             .request(request.head.method.clone(), url.clone())
             .headers(request.head.headers.clone());
-        // A buffered response's timeout covers its whole body, but a stream's covers each wait instead...
         if !streaming && !timeout.is_zero() {
             builder = builder.timeout(timeout);
         }
@@ -475,7 +474,6 @@ impl Client {
             return transport.as_ref().map_err(Clone::clone);
         }
 
-        // Configure outside the initialization lock, then share the first transport published...
         crate::tls::install_crypto_provider();
         let mut builder = reqwest::Client::builder();
         if !self.connect_timeout.is_zero() {

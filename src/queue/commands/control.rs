@@ -1,6 +1,3 @@
-//! Restarting workers and pausing queues. The commands write to the default cache store, and each
-//! worker reads it before it reserves a job.
-
 use std::fmt;
 use std::time::Duration;
 
@@ -22,7 +19,6 @@ const RESTART: &str = "laravel:queue-restart";
 
 const ALL_PAUSED: &str = "laravel:queues-paused";
 
-/// How long the cache keeps a restart signal or a pause, which is as good as forever.
 const KEPT_FOR: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 
 fn paused_key(connection: &str, queue: &str) -> String {
@@ -108,15 +104,12 @@ impl Continue {
     }
 }
 
-/// What `queue:pause` pauses and `queue:continue` continues.
 enum Paused {
     All,
     Queue { connection: String, queue: String },
 }
 
 impl Paused {
-    /// Read the command's `connection:queue` argument, whose connection defaults to the default
-    /// connection and whose queue defaults to the connection's.
     fn parse(argument: Option<String>, all: bool, manager: &QueueManager) -> Result<Self> {
         let Some(argument) = argument.filter(|_| !all) else {
             return Ok(Self::All);
@@ -149,9 +142,6 @@ impl fmt::Display for Paused {
     }
 }
 
-/// The default cache store, where the commands leave signals for the workers. A store that keeps
-/// nothing can't carry them, and workers in other processes can't read one kept in this process's
-/// memory.
 fn shared_store(console: &mut Console) -> Result<Repository> {
     let cache = &crate::config().cache;
     match cache.stores.get(&cache.default) {
@@ -176,21 +166,15 @@ fn shared_store(console: &mut Console) -> Result<Repository> {
     store()
 }
 
-/// What the commands told a worker, read from the cache before each reservation.
 pub(super) struct Signals {
     queues: Vec<String>,
-    /// The restart signal, then the pause of every queue, then each queue's pause.
     keys: Vec<String>,
-    /// The restart signal when the worker started, so a worker started after `queue:restart`
-    /// doesn't restart.
     started_with: Option<Value>,
     paused: Vec<bool>,
 }
 
-/// What a worker does next.
 pub(super) enum Next {
     Restart,
-    /// Reserve a job from these queues, in priority order, which are the worker's unpaused queues.
     Reserve(Vec<String>),
 }
 
@@ -200,7 +184,6 @@ impl Signals {
             .into_iter()
             .chain(queues.iter().map(|queue| paused_key(connection, queue)))
             .collect();
-        // Without a signal to compare against, the first one read restarts the worker, so it misses none...
         let started_with = async { store()?.get::<Value>(RESTART).await }
             .await
             .unwrap_or_else(|error| {
@@ -216,8 +199,6 @@ impl Signals {
         }
     }
 
-    /// Read the signals, printing the queues paused or resumed since the last read. While the
-    /// cache can't be read, the worker keeps working the queues it last read as unpaused.
     pub(super) async fn check(&mut self, console: &mut Console) -> Next {
         match async { store()?.many::<Value>(&self.keys).await }.await {
             Ok(values) => {

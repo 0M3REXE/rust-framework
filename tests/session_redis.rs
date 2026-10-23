@@ -12,8 +12,6 @@ use serde_json::json;
 
 use crate::redis::{key, server};
 
-/// An application keeping sessions on the `sessions` connection, database 14, under a cache prefix of its own.
-/// Its default connection is database 15, so only the configured connection works.
 fn application(prefix: &str) -> Application {
     let (url, prefix) = (server(), prefix.to_owned());
 

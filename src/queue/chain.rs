@@ -1,5 +1,3 @@
-//! Chains: jobs that run one after another, each dispatched once the one before it succeeds.
-
 use std::future::IntoFuture;
 use std::panic::Location;
 use std::sync::Arc;
@@ -61,7 +59,6 @@ impl Link {
         EncodedJob::new(job).map(Self::Job)
     }
 
-    /// The job's name, or `batch` for a batch.
     pub(crate) fn name(&self) -> &str {
         match self {
             Self::Job(job) => &job.job,
@@ -170,8 +167,6 @@ impl Chain {
         *self == Self::default()
     }
 
-    /// Dispatch `job` from `context` with the context `values`, carrying this chain as the rest
-    /// of it. The job, like the rest of the chain, belongs to the batch `member_of` names.
     pub(crate) async fn dispatch(
         self,
         job: EncodedJob,
@@ -188,8 +183,6 @@ impl Chain {
         Ok(id)
     }
 
-    /// The payload of `job` carrying this chain as the rest of it, with the connection and queue
-    /// it goes to.
     fn into_payload(
         self,
         manager: &QueueManager,
@@ -205,9 +198,6 @@ impl Chain {
         Ok((payload, connection, queue))
     }
 
-    /// The payload of the chain's next step, with the connection and queue it goes to, when that
-    /// step can be pushed together with others: a job that isn't debounced, for a connection
-    /// other than `sync`. Otherwise, the chain is given back, to dispatch on its own.
     pub(crate) fn into_bulk_payload(
         mut self,
         manager: &QueueManager,
@@ -233,9 +223,6 @@ impl Chain {
         self.into_payload(manager, job, values, member_of).map(Ok)
     }
 
-    /// Dispatch the chain's next step from `context` with the context `values`, carrying the rest
-    /// of the chain: its next job, or its next batch, which dispatches the rest once it finishes.
-    /// Does nothing when no step is left.
     pub(crate) fn dispatch_next(
         mut self,
         context: &Context,
@@ -256,15 +243,12 @@ impl Chain {
         })
     }
 
-    /// Call the chain's `catch` callbacks with the error that stopped it. Their errors are reported.
     pub(crate) async fn call_catch(&self, error: &Error, context: &Context) {
         for callback in &self.catch {
             callback.call(Point::Catch(None, error), context).await;
         }
     }
 
-    /// The IDs its steps are counted by in the batch the chain belongs to: each job's, and each
-    /// batch's, which counts as one job of that batch.
     pub(crate) fn member_ids(&self) -> impl Iterator<Item = uuid::Uuid> + '_ {
         self.jobs.iter().map(|link| match link {
             Link::Job(job) => job.id.into_uuid(),
@@ -272,8 +256,6 @@ impl Chain {
         })
     }
 
-    /// The connection and queue a job of this chain goes to: the chain's, or else the job's own
-    /// and the default connection's.
     pub(crate) fn route(&self, manager: &QueueManager, job: &str) -> Result<(String, String)> {
         let connection = self
             .connection
@@ -336,7 +318,6 @@ pub struct PendingChain {
     queue: Option<String>,
     delay: Option<Delay>,
     catch: Vec<EncodedCallback>,
-    /// The first job that couldn't be encoded, returned when the chain is awaited.
     error: Option<Error>,
     caller: &'static Location<'static>,
 }
@@ -402,12 +383,6 @@ impl PendingChain {
         self
     }
 
-    /// The chain as it waits in a batch, with every job, the first included, in `jobs`.
-    ///
-    /// # Errors
-    ///
-    /// Fails when a job couldn't be encoded, the chain has no jobs, or it has a delay, which
-    /// only a dispatched chain can have.
     pub(super) fn into_chain(self) -> Result<Chain> {
         if let Some(error) = self.error {
             return Err(error);

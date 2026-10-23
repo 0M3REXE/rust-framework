@@ -1,10 +1,3 @@
-//! Batches: jobs that run side by side, and jobs dispatched once they've all run.
-//!
-//! A batch keeps a row with its counts, and a row for each of its jobs with how that job ended.
-//! Recording a job's outcome changes its own row from `pending` first, so a job that runs twice
-//! is counted once. The worker whose update takes the batch over a threshold, such as its last
-//! pending job, calls the batch's `then`, `catch` and `finally` callbacks once the update commits.
-
 #[cfg(feature = "database")]
 pub(crate) mod store;
 
@@ -38,7 +31,6 @@ use self::unsupported::Store;
 pub struct BatchId(uuid::Uuid);
 
 impl BatchId {
-    /// A new ID, ordered by the time it's generated.
     pub(crate) fn generate() -> Result<Self> {
         super::job::time_ordered_uuid().map(Self)
     }
@@ -62,7 +54,6 @@ impl FromStr for BatchId {
     }
 }
 
-/// Where a batch's jobs go, and the callbacks it calls, as its row keeps them.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Options {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,12 +68,10 @@ pub(crate) struct Options {
     pub(crate) catch: Vec<EncodedCallback>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) finally: Vec<EncodedCallback>,
-    /// The rest of the chain the batch is a step of, which goes on once the batch finishes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) continuation: Option<Continuation>,
 }
 
-/// The rest of a chain after a batch, and the batch that chain belongs to, if any.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Continuation {
     pub(crate) chain: Chain,
@@ -104,7 +93,6 @@ pub struct BatchSpec {
 }
 
 impl BatchSpec {
-    /// The IDs of every job in the batch, including the later jobs of its chains.
     pub(crate) fn member_ids(&self) -> Vec<uuid::Uuid> {
         self.jobs.iter().flat_map(Chain::member_ids).collect()
     }
@@ -125,15 +113,6 @@ impl BatchSpec {
         Ok(id)
     }
 
-    /// Store the batch, then dispatch its jobs from `context` with `values`, the context values
-    /// from when the batch was dispatched, even if it waited for a transaction to commit. A batch
-    /// that's a step of a chain carries the rest of that chain, and the batch that chain belongs to.
-    ///
-    /// Dispatching a batch that's already stored does nothing, so a chain dispatching it twice
-    /// doesn't run its jobs twice. If a job can't be dispatched, the batch is cancelled, and the
-    /// jobs that weren't dispatched count as skipped. The error is returned, or for a batch
-    /// that's a step of a chain, passed to the chain's `catch` callbacks and reported, since the
-    /// cancelled batch stops the chain itself.
     pub(crate) fn dispatch(
         mut self,
         context: Context,
@@ -174,13 +153,6 @@ impl BatchSpec {
     }
 }
 
-/// Dispatch a batch's jobs, each a chain, to the batch's connection and queue if it has them.
-///
-/// Consecutive jobs for the same connection and queue are pushed together with the driver's
-/// [`bulk`](super::Driver::bulk). A job that's debounced, on the `sync` connection, or a batch
-/// is dispatched on its own. A job on the `sync` connection runs as it's dispatched, and its
-/// failure is already recorded, so its error is reported. Any other error cancels the batch,
-/// skips the jobs not known to be dispatched and is returned.
 async fn push(
     manager: &QueueManager,
     store: &Store,
@@ -246,8 +218,6 @@ async fn push(
     }
 }
 
-/// Cancel a batch whose job couldn't be dispatched, skip the `unpushed` members and the jobs of
-/// every chain in `rest`, and return `error`.
 async fn skip(
     store: &Store,
     id: BatchId,
@@ -278,10 +248,8 @@ async fn skip(
     Err(error)
 }
 
-/// A batch's jobs waiting to be pushed together to one queue of one connection.
 #[derive(Default)]
 struct Bulk {
-    /// The connection and queue, once a job is waiting.
     target: Option<(String, String)>,
     payloads: Vec<Payload>,
     members: Vec<uuid::Uuid>,
@@ -306,8 +274,6 @@ impl Bulk {
         self.members.extend(members);
     }
 
-    /// Push the waiting jobs, once the current database transaction commits. A failure returns
-    /// the waiting jobs' members, since the driver may have stored only some of them.
     async fn flush(&mut self, context: &Context) -> Result<(), (Error, Vec<uuid::Uuid>)> {
         let Some((connection, queue)) = self.target.take() else {
             return Ok(());
@@ -326,31 +292,23 @@ impl Bulk {
     }
 }
 
-/// The result of storing a batch.
 #[cfg_attr(
     not(feature = "database"),
     expect(dead_code, reason = "only the database store creates batches")
 )]
 pub(crate) enum Created {
-    /// The batch was stored before, by an earlier dispatch.
     Already,
-    /// The batch has no jobs, so it finished as it was stored.
     Empty(Box<Reached>),
-    /// The batch's jobs are waiting to be dispatched.
     Pending,
 }
 
-/// How one of a batch's jobs ended, as its row keeps it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ended {
     Succeeded,
     Failed,
-    /// It didn't run, or its chain stopped before it, so it counts as done without succeeding.
     Skipped,
 }
 
-/// What recording a job's outcome made of its batch: the thresholds it crossed, and the options
-/// that say what to dispatch for them.
 #[derive(Debug)]
 pub(crate) struct Reached {
     pub(crate) then: bool,
@@ -360,8 +318,6 @@ pub(crate) struct Reached {
     pub(crate) options: Options,
 }
 
-/// What a run asked of its batch: jobs to add, whether to cancel it, and the jobs it added to its
-/// chain, which the chain dispatches.
 #[derive(Debug, Default)]
 pub(crate) struct BatchChanges {
     pub(crate) added: Vec<Chain>,
@@ -369,12 +325,6 @@ pub(crate) struct BatchChanges {
     pub(crate) chained: Vec<uuid::Uuid>,
 }
 
-/// Apply what a run of one of the batch's jobs asked of the batch, then record how the run ended,
-/// with the error of a job that failed for good. A job that didn't succeed stops its chain, so
-/// the rest of the chain counts as skipped, until a retry of the job succeeds.
-///
-/// Jobs the run added, to the batch or to its chain, join the batch before or as the run is
-/// recorded, so the batch can't finish first. They join only when the run succeeded.
 pub(crate) fn settle<'a>(
     id: BatchId,
     job: JobId,
@@ -402,7 +352,6 @@ pub(crate) fn settle<'a>(
     })
 }
 
-/// Add jobs to a running batch: count them in, then dispatch them where the batch's jobs go.
 async fn add(id: BatchId, jobs: Vec<Chain>, context: &Context) -> Result<()> {
     let manager = QueueManager::of(context.services());
     let store = Store::open(&manager)?;
@@ -412,8 +361,6 @@ async fn add(id: BatchId, jobs: Vec<Chain>, context: &Context) -> Result<()> {
     push(&manager, &store, id, &options, jobs, context, &context.values()).await
 }
 
-/// Record how one of the batch's jobs ended, with the rest of its chain and the jobs it added to
-/// the chain, then call what the thresholds it crossed call for.
 fn record<'a>(
     id: BatchId,
     member: uuid::Uuid,
@@ -433,10 +380,6 @@ fn record<'a>(
     })
 }
 
-/// Call a batch's `catch`, `then` and `finally` callbacks for the thresholds it crossed, with
-/// the batch as it is now, then go on with the chain it's a step of. A batch that doesn't allow
-/// failures also calls that chain's `catch` callbacks when it fails. A callback's error is
-/// reported.
 async fn fire(id: BatchId, reached: Reached, error: Option<&Error>, context: &Context) {
     let Reached {
         then,
@@ -489,9 +432,6 @@ async fn fire(id: BatchId, reached: Reached, error: Option<&Error>, context: &Co
     }
 }
 
-/// Once a batch that's a step of a chain finishes, go on with the chain: dispatch its next step,
-/// unless the batch was cancelled, which stops the chain. If the chain belongs to a batch itself,
-/// this batch counts as one of that batch's jobs.
 async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context: &Context) -> Result<()> {
     let Continuation { chain, member_of } = continuation;
     if cancelled {
@@ -529,8 +469,6 @@ async fn go_on(id: BatchId, continuation: Continuation, cancelled: bool, context
     }
 }
 
-/// Whether a batch has been cancelled, so its jobs are skipped. A batch that no longer exists,
-/// such as one that was pruned, isn't.
 pub(crate) fn is_cancelled(id: BatchId) -> BoxFuture<'static, Result<bool>> {
     let manager = super::manager();
 
@@ -631,7 +569,6 @@ impl Batch {
         }
     }
 
-    /// A batch a fake recorded, as it would be stored: with every job pending.
     fn pending(spec: &BatchSpec, cancelled: bool) -> Self {
         let total = u64::try_from(spec.member_ids().len()).unwrap_or(u64::MAX);
         let now = Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH);
@@ -851,7 +788,6 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 #[must_use = "a batch is dispatched only when it's awaited"]
 pub struct PendingBatch {
     spec: BatchSpec,
-    /// The first job that couldn't be encoded, returned when the batch is awaited.
     error: Option<Error>,
     caller: &'static Location<'static>,
 }
@@ -979,7 +915,6 @@ impl IntoJobs for PendingBatch {
     }
 }
 
-/// Batches need a database. Without a database driver feature, opening the store fails.
 #[cfg(not(feature = "database"))]
 mod unsupported {
     use std::convert::Infallible;

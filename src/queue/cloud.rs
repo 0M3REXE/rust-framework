@@ -1,15 +1,3 @@
-//! The `cloud` driver: Laravel Cloud's managed queues.
-//!
-//! Managed queues are SQS queues. When Laravel Cloud runs its agent beside a worker, the agent
-//! receives the worker's messages and owns their reservations: the worker asks it for the next
-//! job over a Unix socket, and reports each job's outcome back. A release reports the message
-//! as released with its delay, and the agent hides it until then.
-//!
-//! The connection reports to Laravel Cloud's event socket as it goes: each job queued, started
-//! and finished, and each job that fails for good, which Laravel Cloud keeps instead of the
-//! failed jobs table. Laravel Cloud's dashboard retries a failed job by running `queue:retry` with
-//! a URL, which [`dashboard::jobs`] reads the jobs from.
-
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -27,7 +15,6 @@ use crate::{Error, Result};
 #[cfg(feature = "database")]
 pub(crate) mod dashboard;
 
-/// The `cloud` driver: SQS, with the agent handing out jobs when it's enabled.
 pub(crate) struct CloudDriver {
     sqs: SqsDriver,
     agent: Option<Arc<Agent>>,
@@ -54,7 +41,6 @@ impl Driver for CloudDriver {
         Ok(())
     }
 
-    /// Send the jobs in SQS batches, then report each one queued.
     async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
         let count = payloads.len();
         self.sqs.bulk(queue, payloads).await?;
@@ -107,7 +93,6 @@ impl Driver for CloudDriver {
 }
 
 impl CloudDriver {
-    /// Report a job queued to Laravel Cloud.
     async fn queued(&self, queue: &str) {
         self.events
             .emit(json!({
@@ -119,8 +104,6 @@ impl CloudDriver {
             .await;
     }
 
-    /// The next due job from the agent, sending on the ones that aren't due, as the `sqs` driver
-    /// does.
     async fn next(&self, agent: &Arc<Agent>, queue: &str) -> Result<Option<AgentJob>> {
         let sqs = &self.sqs.0;
         loop {
@@ -154,13 +137,11 @@ impl CloudDriver {
     }
 }
 
-/// A job from a managed queue, which reports how it ends to Laravel Cloud.
 pub(crate) struct CloudJob {
     source: Source,
     queue: String,
     events: Arc<Events>,
     started: Instant,
-    /// When the job was reserved, as Laravel Cloud's events give times.
     started_at: String,
 }
 
@@ -188,7 +169,6 @@ impl CloudJob {
         }
     }
 
-    /// Tell Laravel Cloud the job finished, as `processed`, `released` or `failed`.
     async fn finished(&self, kind: &str, timestamp: String) {
         let duration = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX);
 
@@ -234,7 +214,6 @@ impl ReservedJob for CloudJob {
         Ok(deleted)
     }
 
-    /// The agent hides a job it handed out for the delay, as the `sqs` driver does.
     async fn release(&self, delay: Duration) -> Result<bool> {
         let released = match &self.source {
             Source::Sqs(job) => job.release(delay).await?,
@@ -255,7 +234,6 @@ impl ReservedJob for CloudJob {
         Ok(released)
     }
 
-    /// Laravel Cloud keeps the failed job, so it isn't kept in the failed jobs table too.
     async fn fail(&self, error: &Error) -> Result<Failed> {
         if !self.delete_message().await? {
             return Ok(Failed::Lost);
@@ -303,8 +281,6 @@ struct AgentMessage {
     received: u32,
 }
 
-/// The agent can't be reached, or can't serve jobs, so the worker stops for Laravel Cloud to
-/// restart it.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct AgentUnreachable(String);
@@ -313,16 +289,13 @@ fn unreachable(message: impl Into<String>) -> Error {
     Error::new(500, AgentUnreachable(message.into()))
 }
 
-/// Laravel Cloud's agent, over its Unix socket.
 struct Agent {
     client: reqwest::Client,
 }
 
 impl Agent {
-    /// How long the agent may hold a request for the next job before saying there's none.
     const NEXT_TIMEOUT: Duration = Duration::from_secs(65);
 
-    /// How long the agent may take to accept an outcome.
     const RESULT_TIMEOUT: Duration = Duration::from_secs(10);
 
     #[cfg(unix)]
@@ -345,8 +318,6 @@ impl Agent {
         Err(Error::msg(500, "The Laravel Cloud agent needs a Unix socket"))
     }
 
-    /// Ask the agent for the next job, which it holds the request for until one arrives. A
-    /// failed request is tried twice more, after no wait and then half a second.
     async fn next(&self, sqs: &Sqs, queue: &str) -> Result<Option<AgentMessage>> {
         let mut waits = [Duration::ZERO, Duration::from_millis(500)].into_iter();
         let response = loop {
@@ -416,15 +387,11 @@ impl Agent {
         }))
     }
 
-    /// Tell the agent a job's message is done with, so it deletes the message.
     async fn processed(&self, job: &AgentJob) -> Result<()> {
         self.report(&job.message_id, job.receipt.as_deref(), "processed", None)
             .await
     }
 
-    /// Report what became of a message: `processed`, for the agent to delete it, or `released`,
-    /// for the agent to hide it for `delay` seconds. A request that can't connect is tried three
-    /// times, a tenth of a second apart.
     async fn report(&self, id: &str, receipt: Option<&str>, status: &str, delay: Option<i32>) -> Result<()> {
         let mut outcome = json!({ "messageId": id });
         if let Some(receipt) = receipt {
@@ -491,7 +458,6 @@ pub(crate) struct Events {
 }
 
 impl Events {
-    /// How long connecting to the socket, or writing an event, may take.
     const TIMEOUT: Duration = Duration::from_secs(2);
 
     pub(crate) fn new(address: &str) -> Self {
@@ -501,7 +467,6 @@ impl Events {
         }
     }
 
-    /// Write an event, connecting first if the socket isn't connected.
     async fn emit(&self, event: Value) {
         let mut line = event.to_string();
         line.push('\n');
@@ -552,7 +517,6 @@ impl Events {
     }
 }
 
-/// The current time on the application's clock, in UTC, as Laravel Cloud's events give times.
 fn timestamp() -> String {
     jiff::Timestamp::try_from(crate::clock::system_now())
         .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
@@ -560,7 +524,6 @@ fn timestamp() -> String {
         .to_string()
 }
 
-/// An error's type and message, and where it was made.
 fn preview(error: &Error) -> String {
     match error.location() {
         Some(location) => format!(
@@ -573,7 +536,6 @@ fn preview(error: &Error) -> String {
     }
 }
 
-/// An error in full: its preview, its causes, and its backtrace when one was captured.
 fn describe(error: &Error) -> String {
     let mut described = preview(error);
     for cause in error.chain().skip(1) {

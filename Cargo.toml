@@ -16,24 +16,20 @@ name = "laravel"
 name = "integration"
 path = "tests/main.rs"
 
-# Sets the process's panic hook, so it runs alone.
 [[test]]
 name = "panic_locations"
 path = "tests/panic_locations.rs"
 
-# Installs the process's logger.
 [[test]]
 name = "opentelemetry"
 path = "tests/opentelemetry.rs"
 required-features = ["opentelemetry"]
 
-# Installs the process's logger, which exports over OTLP.
 [[test]]
 name = "opentelemetry_exporter"
 path = "tests/opentelemetry_exporter.rs"
 required-features = ["opentelemetry"]
 
-# Needs the crate root to itself, as an application's `app::testing`.
 [[test]]
 name = "testing_attribute"
 path = "tests/testing_attribute.rs"
@@ -69,7 +65,6 @@ async-stream = { version = "0.3" }
 aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
 aws-sdk-s3 = { version = "1", optional = true, default-features = false, features = ["sigv4a", "http-1x", "rt-tokio"] }
 aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio"] }
-# The AWS SDK's HTTPS client with ring, instead of its default client's aws-lc: see `tls.rs`.
 aws-smithy-http-client = { version = "1.5", optional = true, default-features = false, features = ["rustls-ring"] }
 cap-std = "4"
 axum = { version = "0.8", features = ["original-uri", "matched-path"] }
@@ -117,10 +112,7 @@ percent-encoding = "2"
 pluralizer = "0.6"
 redis = { version = "1.7", optional = true, default-features = false, features = ["acl", "cluster-async", "connection-manager", "geospatial", "script", "streams", "tokio-comp", "tokio-rustls-comp"] }
 regex = "1"
-# TLS everywhere uses ring, installed as the process-wide crypto provider: see `tls.rs`.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-# The same version as Inertia's SSR gateway, with rustls but not its aws-lc provider, whose C build is slow.
-# `multipart` and `stream` send files from disk.
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "multipart", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "arbitrary_precision"] }

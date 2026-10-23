@@ -335,13 +335,11 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
         let (name, wildcard) = parameter
             .strip_prefix('*')
             .map_or((parameter, false), |name| (name, true));
-        // An empty value would drop the segment and link to another route, so it counts as missing...
         let value = params.take(name).filter(|value| !value.is_empty());
         if optional && value.is_none() {
             omitted.get_or_insert(name);
             continue;
         }
-        // An omitted segment cannot be skipped: `/a/{b?}/{c?}` cannot link to `c` alone...
         if let Some(name) = omitted {
             return Err(name);
         }
@@ -458,7 +456,6 @@ pub fn compile(
         return Err(problems);
     }
 
-    // The generic router also owns the final fallback to a file or a 404 when no domain applies...
     if hosts.iter().all(|host| host.domain.is_some()) {
         let no_routes = DomainRoutes::default();
         let generic = compile_host(None, no_routes, middleware, boundary, public_path, assets);
@@ -660,10 +657,8 @@ fn compile_route(
         location: route.location,
     });
 
-    // Publish the route's limit before middleware can read the body...
     let limits = route.middleware.limits().or(group_middleware.limits());
 
-    // Finish handler errors and files before route middleware inspect them...
     let handler = route.handler.layer(axum::middleware::from_fn(limits::enforce));
     let handler = if route.middleware.is_empty() {
         handler
@@ -693,7 +688,6 @@ async fn with_current_route(
             .iter()
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect(),
-        // A parameter that isn't text names no page, so the route never sees it...
         Err(RawPathParamsRejection::InvalidUtf8InPathParam(_)) => return abort(404).into_response(),
         Err(_) => Vec::new(),
     };

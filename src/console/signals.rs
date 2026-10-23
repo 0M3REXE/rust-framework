@@ -260,7 +260,6 @@ impl SignalScope {
             {
                 self.scripted.pop();
                 self.call(signal);
-                // Give work a chance to observe each notification before delivering another...
                 tokio::task::yield_now().await;
                 continue;
             }

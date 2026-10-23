@@ -78,7 +78,6 @@ pub(crate) fn propagate(span: &Span, headers: &mut HeaderMap) {
     TraceContextPropagator::new().inject_context(&span.context(), &mut OutgoingHeaders(headers));
 }
 
-/// The W3C Trace Context fields naming `span`, which a queued job stores so its runs continue the trace.
 pub(crate) fn job_trace(span: &Span) -> HashMap<String, String> {
     let mut trace = HashMap::new();
     TraceContextPropagator::new().inject_context(&span.context(), &mut trace);
@@ -87,12 +86,10 @@ pub(crate) fn job_trace(span: &Span) -> HashMap<String, String> {
     trace
 }
 
-/// Stop tracing tools from receiving `span` and every span inside it.
 pub(crate) fn suppress(span: &Span) {
     let _ = span.set_parent(opentelemetry::Context::new().with_telemetry_suppressed());
 }
 
-/// Parent `span` with the trace the W3C Trace Context fields in `carrier` name, if they're valid.
 pub(crate) fn continue_from(span: &Span, carrier: &dyn Extractor) {
     let parent = TraceContextPropagator::new().extract(carrier);
     if parent.span().span_context().is_valid() {

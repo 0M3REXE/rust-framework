@@ -11,14 +11,6 @@
 //! | `queues:{name}:payloads` | Hash | Each job's payload |
 //! | `queues:{name}:attempts` | Hash | How many times each job has been reserved |
 //! | `queues:{name}:notify` | List | A token for each available job, which waiting workers block on |
-//!
-//! Each push gives the job a fresh UUID v7, which identifies it in every key. A reservation
-//! is the job's entry in the reserved set together with its attempt count, which every
-//! reservation increments, so a worker whose reservation another worker took over sees a
-//! different count. A released or due job goes to the end of the list, but a lapsed reservation
-//! is taken over where it is, so its worker keeps it until another worker takes it. Lua scripts
-//! move jobs between the keys, so every step is atomic. Times are Unix timestamps in
-//! milliseconds, on the application's clock.
 
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, UNIX_EPOCH};
@@ -30,22 +22,15 @@ use crate::redis::client::Script;
 use crate::redis::client::aio::MultiplexedConnection;
 use crate::redis::{Commands, Connection, RedisManager};
 
-/// How many jobs one bulk script stores at most, so a large bulk doesn't hold up Redis.
 const BULK_JOBS: usize = 1000;
 
-/// How much longer than `block_for` a worker waits for Redis to answer `BLPOP`, before it gives
-/// up on the connection.
 const BLOCK_SLACK: Duration = Duration::from_secs(5);
 
-/// The keys every script receives, in this order:
-///
-/// `available`, `delayed`, `reserved`, `payloads`, `attempts` and `notify`.
 const KEYS: &str = r"
 local available, delayed, reserved = KEYS[1], KEYS[2], KEYS[3]
 local payloads, attempts, notify = KEYS[4], KEYS[5], KEYS[6]
 ";
 
-/// Stores payload `ARGV[2]` as job `ARGV[1]`, available now or, with `ARGV[3]`, at that time.
 static PUSH: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
@@ -61,7 +46,6 @@ static PUSH: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Stores jobs available now, given as `ARGV` pairs of the job's ID and its payload.
 static BULK: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
@@ -74,8 +58,6 @@ static BULK: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Counts the jobs pending, delayed and reserved at `ARGV[1]`, and returns them with the payload
-/// of the job at the front of the queue. Due delayed jobs and lapsed reservations count as pending.
 static SIZES: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
@@ -92,9 +74,6 @@ static SIZES: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Makes the delayed jobs that are due at `ARGV[1]` available, then reserves a job until
-/// `ARGV[2]`: one whose reservation lapsed, or else the first available one. Returns the job's
-/// ID, attempts and payload, or nothing.
 static RESERVE: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
@@ -122,14 +101,12 @@ static RESERVE: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Whether job `ARGV[1]` is still reserved with `ARGV[2]` attempts, so the reservation is the caller's.
 const OWNED: &str = r"
 if redis.call('hget', attempts, ARGV[1]) ~= ARGV[2] or not redis.call('zscore', reserved, ARGV[1]) then
     return 0
 end
 ";
 
-/// Extends the caller's reservation until `ARGV[3]`.
 static RENEW: LazyLock<Script> = LazyLock::new(|| {
     owned_script(
         r"
@@ -139,7 +116,6 @@ static RENEW: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Removes the caller's job.
 static DELETE: LazyLock<Script> = LazyLock::new(|| {
     owned_script(
         r"
@@ -151,7 +127,6 @@ static DELETE: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Puts the caller's job back at the end of its queue, now or, with `ARGV[3]`, at that time.
 static RELEASE: LazyLock<Script> = LazyLock::new(|| {
     owned_script(
         r"
@@ -167,7 +142,6 @@ static RELEASE: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Deletes every job, returning how many there were.
 static CLEAR: LazyLock<Script> = LazyLock::new(|| {
     script(
         r"
@@ -186,7 +160,6 @@ fn owned_script(body: &str) -> Script {
     Script::new(&format!("{KEYS}{OWNED}{body}"))
 }
 
-/// A connection's queues in Redis: the `redis` driver.
 pub(crate) struct RedisDriver {
     redis: Arc<RedisManager>,
     connection: String,
@@ -206,12 +179,10 @@ impl RedisDriver {
         }
     }
 
-    /// The Redis connection, looked up for each operation so a replaced definition applies.
     fn connection(&self) -> Result<Connection> {
         self.redis.connection(&self.connection)
     }
 
-    /// Reserve a job from the first of `queues` that has one available.
     async fn take(&self, connection: &Connection, queues: &[String]) -> Result<Option<RedisJob>> {
         for queue in queues {
             let now = unix_millis();
@@ -236,8 +207,6 @@ impl RedisDriver {
         Ok(None)
     }
 
-    /// Wait up to `block_for` for a job to be pushed to any of `queues`, and return the notify
-    /// key whose token the wait took, if one was.
     async fn wait(&self, queues: &[String], block_for: Duration) -> Result<Option<String>> {
         let taken = self.blocking.lock().unwrap_or_else(PoisonError::into_inner).take();
         let mut blocking = match taken {
@@ -275,11 +244,6 @@ impl Driver for RedisDriver {
         Ok(())
     }
 
-    /// Reserve a job straight away, or else wait up to `block_for` for one to be pushed and try once more.
-    ///
-    /// A reserve that's dropped loses no job: a dropped wait has reserved nothing, and a job a
-    /// dropped script reserved is reserved by no worker, so it's available again once its
-    /// reservation lapses.
     async fn reserve(&self, queues: &[String]) -> Result<Option<RedisJob>> {
         let connection = self.connection()?;
         if let Some(job) = self.take(&connection, queues).await? {
@@ -306,7 +270,6 @@ impl Driver for RedisDriver {
         Ok(CLEAR.key(&keys(queue)).invoke_async(&mut self.connection()?).await?)
     }
 
-    /// Store the jobs with one script for every thousand, so each thousand is stored atomically.
     async fn bulk(&self, queue: &str, payloads: Vec<String>) -> Result<()> {
         let mut connection = self.connection()?;
         let keys = keys(queue);
@@ -338,7 +301,6 @@ impl Driver for RedisDriver {
     }
 }
 
-/// When a payload's job was dispatched, read from the payload.
 fn dispatched_at(payload: &str) -> Option<jiff::Timestamp> {
     #[derive(serde::Deserialize)]
     struct Dispatched {
@@ -352,15 +314,12 @@ fn dispatched_at(payload: &str) -> Option<jiff::Timestamp> {
 pub(crate) struct RedisJob {
     connection: Connection,
     queue: String,
-    /// The UUID its push gave the job.
     id: String,
     attempts: u32,
     payload: String,
 }
 
 impl RedisJob {
-    /// Run a script that acts on this reservation, with `extra` after the job's ID and
-    /// attempts, and say whether the reservation was still this worker's.
     async fn run_owned(&self, script: &Script, extra: Option<u64>) -> Result<bool> {
         let mut invocation = script.key(&keys(&self.queue));
         invocation.arg(&self.id).arg(self.attempts).arg(extra);
@@ -399,7 +358,6 @@ impl ReservedJob for RedisJob {
     }
 }
 
-/// A queue's keys, in the order the scripts take them.
 fn keys(queue: &str) -> [String; 6] {
     ["", ":delayed", ":reserved", ":payloads", ":attempts", ":notify"].map(|suffix| key(queue, suffix))
 }
@@ -408,7 +366,6 @@ fn key(queue: &str, suffix: &str) -> String {
     format!("queues:{{{queue}}}{suffix}")
 }
 
-/// Now, on the application's clock, as a Unix timestamp in milliseconds.
 fn unix_millis() -> u64 {
     millis(
         crate::clock::system_now()
@@ -417,7 +374,6 @@ fn unix_millis() -> u64 {
     )
 }
 
-/// A duration in whole milliseconds, with a partial millisecond rounding up so a job is never available early.
 fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_nanos().div_ceil(1_000_000)).unwrap_or(u64::MAX)
 }

@@ -1,5 +1,3 @@
-//! The contract every queue driver implements, and the drivers applications and packages register by name.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
@@ -245,7 +243,6 @@ pub enum Failed {
     Lost,
 }
 
-/// A [`Driver`] behind a pointer, so connections can be chosen when the application runs.
 pub(crate) trait ErasedDriver: Send + Sync {
     fn push<'a>(&'a self, queue: &'a str, payload: String, delay: Duration) -> BoxFuture<'a, Result<()>>;
     fn reserve<'a>(&'a self, queues: &'a [String]) -> BoxFuture<'a, Result<Option<Arc<dyn ErasedJob>>>>;
@@ -279,7 +276,6 @@ impl<D: Driver> ErasedDriver for D {
     }
 }
 
-/// A [`ReservedJob`] behind a pointer, which the worker shares with its heartbeat.
 pub(crate) trait ErasedJob: Send + Sync {
     fn queue(&self) -> &str;
     fn payload(&self) -> &str;
@@ -323,7 +319,6 @@ impl<J: ReservedJob> ErasedJob for J {
 pub(crate) type Factory =
     Arc<dyn Fn(Resolver, ConnectionDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedDriver>>> + Send + Sync>;
 
-/// The registered drivers' factories, by lowercase name.
 pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 
 /// Queue driver factories, configured before the application boots.
@@ -397,7 +392,6 @@ impl Drivers {
         self
     }
 
-    /// Check that every custom connection's driver is registered, then hand over the factories.
     pub(crate) fn register(self, app: &Registrar) -> Result<Factories, String> {
         for (name, connection) in &app.config().queue.connections {
             if let ConnectionConfig::Custom(connection) = connection

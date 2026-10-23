@@ -55,7 +55,6 @@ pub struct Frame {
 
 impl Frame {
     fn new(connection: u64, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
-        // A root transaction remembers the transaction it began in, for detecting a wait on its own pool...
         let enclosing = match parent {
             Some(_) => None,
             None => current().as_ref().map(Arc::downgrade),

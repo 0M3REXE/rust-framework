@@ -26,8 +26,6 @@ use crate::str::resembles;
 use crate::url::InvalidSignature;
 use crate::validation::PASSWORD_FIELDS;
 
-/// The configuration of requests handled outside of an application, such
-/// as in unit tests: the defaults, without reading the environment.
 static DEFAULT_CONFIG: LazyLock<Arc<Config>> = LazyLock::new(Arc::default);
 
 /// The configuration of the application handling a request.

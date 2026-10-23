@@ -1,5 +1,3 @@
-//! The commands managing failed jobs, which are kept in a database table.
-
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -113,8 +111,6 @@ impl Retry {
     }
 }
 
-/// Push the failed jobs Laravel Cloud kept at `url` back onto their queues, telling Laravel Cloud
-/// about each, and return whether all of them were.
 #[cfg(feature = "sqs")]
 async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Console) -> bool {
     use crate::queue::cloud::{Events, dashboard};
@@ -185,10 +181,8 @@ pub(super) async fn retry_and_report(
     }
 }
 
-/// Push a failed job back onto its queue, then remove it from the failed jobs.
 async fn retry(manager: &QueueManager, failed: &Failed, job: &FailedJob) -> Result<()> {
     let mut payload = Payload::decode(&job.payload)?;
-    // A retry restarts `retry_for`, and a FIFO queue mustn't deduplicate it against the failed message...
     payload.dispatched_at = unix_now();
     payload.deduplication_id = None;
     manager

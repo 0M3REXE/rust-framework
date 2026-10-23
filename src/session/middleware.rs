@@ -181,7 +181,6 @@ impl Backend {
     }
 }
 
-/// The cookie driver keeps the data in the session cookie, so `EncryptCookies` must encrypt it.
 fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
     match request.extension::<CookiesDecrypted>() {
         None => crate::abort!(500, "The cookie session driver requires the EncryptCookies middleware"),

@@ -49,7 +49,6 @@ impl HttpBody for InContext {
             })
         };
 
-        // Cut off only pending bodies so ready responses, including shutdown errors, can still be sent...
         if frame.is_pending() && this.cut_off.as_mut().poll(cx).is_ready() {
             return Poll::Ready(Some(Err(axum::Error::new(
                 "the server stopped before the response was sent",

@@ -1,5 +1,3 @@
-//! What makes a type a job: its name, options and handler, and the registry the queue finds it in.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
@@ -155,7 +153,6 @@ impl JobOptions {
 pub struct JobId(uuid::Uuid);
 
 impl JobId {
-    /// A new ID, ordered by the time it's generated.
     pub(crate) fn generate() -> Result<Self> {
         time_ordered_uuid().map(Self)
     }
@@ -299,15 +296,9 @@ fn decode<J: Job>(data: Value) -> Result<J> {
         .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be decoded: {error}", J::NAME)))
 }
 
-/// A registered job type, found by its name.
 pub(crate) struct Registered(&'static __Registration);
 
 impl Registered {
-    /// The job registered under this name.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no job has the name, such as one renamed since it was dispatched.
     pub(crate) fn find(name: &str) -> Result<Self> {
         registry().get(name).copied().map(Self).ok_or_else(|| {
             Error::msg(
@@ -325,12 +316,10 @@ impl Registered {
         (self.0.options)()
     }
 
-    /// Decode the job and start its handler, inside its middleware.
     pub(crate) fn run(&self, data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
         (self.0.run)(data, attempt)
     }
 
-    /// Decode a fresh copy of the job and start its `failed` hook.
     pub(crate) fn failed<'a>(
         &self,
         data: Value,
@@ -341,7 +330,6 @@ impl Registered {
     }
 }
 
-/// Duplicates are found by [`check_names`] before the application starts.
 fn registry() -> &'static HashMap<&'static str, &'static __Registration> {
     static REGISTRY: LazyLock<HashMap<&'static str, &'static __Registration>> = LazyLock::new(|| {
         inventory::iter::<__Registration>
@@ -353,7 +341,6 @@ fn registry() -> &'static HashMap<&'static str, &'static __Registration> {
     &REGISTRY
 }
 
-/// Check that no two job types share a name, since a payload names the type to decode.
 pub(crate) fn check_names() -> Result<(), String> {
     duplicate_names(
         "jobs",
@@ -364,7 +351,6 @@ pub(crate) fn check_names() -> Result<(), String> {
     )
 }
 
-/// Fail on the first name, alphabetically, that several types of `kind` share.
 pub(super) fn duplicate_names<'a>(
     kind: &str,
     rename: &str,

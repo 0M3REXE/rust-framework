@@ -20,7 +20,6 @@ pub struct TrimStrings {
     except: Arc<[String]>,
 }
 
-/// The fields never trimmed.
 const PASSWORDS: [&str; 3] = ["current_password", "password", "password_confirmation"];
 
 impl TrimStrings {

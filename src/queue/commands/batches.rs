@@ -1,5 +1,3 @@
-//! The commands managing batches, which are kept in database tables.
-
 use super::failed::{NOT_KEPT, retry_and_report};
 use crate::Result;
 use crate::console::{Commands, Console, clap};

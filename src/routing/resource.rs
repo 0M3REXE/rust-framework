@@ -302,7 +302,6 @@ impl<'a> ResourceRoutes<'a> {
     /// `.except([Action::Create, Action::Edit])`.
     pub fn except(&mut self, actions: impl Actions) -> &mut Self {
         let actions = actions.into_actions();
-        // The resource's routes are the router's last, so removing them moves no other route...
         for position in (0..self.routes.len()).rev() {
             let (action, index) = self.routes[position];
             if actions.contains(&action) {

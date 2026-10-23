@@ -10,7 +10,6 @@ pub(crate) fn prepare(connection: &AnyConnection, template: &str, identifiers: &
     connection.query(AssertSqlSafe(render(connection.driver(), template, identifiers)))
 }
 
-/// The SQL [`prepare`] runs, for a query that runs on a transaction instead.
 pub(crate) fn render(driver: Driver, template: &str, identifiers: &[(&str, &str)]) -> String {
     let mut sql = template.to_owned();
     for (name, identifier) in identifiers {
@@ -35,7 +34,6 @@ pub(crate) fn quote(driver: Driver, identifier: &str) -> String {
         .join(".")
 }
 
-/// Whether a table name is safe to quote into SQL. It must be an identifier, optionally schema-qualified.
 pub(crate) fn is_identifier_path(table: &str) -> bool {
     let is_identifier = |part: &str| {
         part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')

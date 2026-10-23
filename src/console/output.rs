@@ -21,9 +21,7 @@ pub struct Console {
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,
-    /// The streams that a write failed on. Later writes skip them.
     closed: Closed,
-    /// The first failed write that the command hasn't seen. The command ends with it.
     failure: Option<io::Error>,
 }
 
@@ -56,7 +54,6 @@ enum Output {
         stdout: Vec<u8>,
         stderr: Vec<u8>,
     },
-    /// Stdout that nothing reads anymore, as with `| head` after its lines.
     #[cfg(test)]
     ClosedStdout {
         stderr: Vec<u8>,

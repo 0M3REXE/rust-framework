@@ -5,9 +5,6 @@ use syn::{FnArg, ItemFn, ReturnType, Type};
 
 use crate::job::{is_dependency, is_reference_to};
 
-/// Expand `#[laravel::queue::middleware]` into a struct named after the function. The struct's
-/// `Middleware::handle` resolves the services before `next`, then calls the function. Arguments
-/// after `next` are parameters, which become the struct's fields.
 pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     if signature.asyncness.is_none()
@@ -145,7 +142,6 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     })
 }
 
-/// Whether the type is written as a path ending in `name`, such as `laravel::queue::Next`.
 fn is_named(ty: &Type, name: &str) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == name))
 }

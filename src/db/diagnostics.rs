@@ -102,7 +102,6 @@ impl Entry {
     }
 
     fn hooks<T: Clone>(&self, select: impl Fn(&Hooks) -> &Vec<T>) -> Vec<T> {
-        // Clone the manager's and then the connection's hooks out, so a hook can register another...
         [&self.global_diagnostics, &self.diagnostics]
             .into_iter()
             .flat_map(|diagnostics| select(&diagnostics.hooks()).clone())
@@ -183,7 +182,6 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
     }
 }
 
-/// Whether MySQL closed an idle connection, which it reports with the generic `HY000` state.
 #[cfg(feature = "database-mysql")]
 fn is_lost_mysql_connection(error: &dyn sqlx::error::DatabaseError) -> bool {
     // 4031 is ER_CLIENT_INTERACTION_TIMEOUT. Other lost connections surface as I/O errors or 08 states...

@@ -173,7 +173,6 @@ fn contains_reference(ty: &Type) -> bool {
     }
 }
 
-/// Which callback method is being expanded, and what it may receive.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Then,
@@ -191,8 +190,6 @@ impl Kind {
     }
 }
 
-/// Expand `#[callback]` on the impl holding a callback's `then`, `catch` or `finally` methods:
-/// implement `Callback` and a trait for each method, and register the callback by name.
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some()
         || !implementation.generics.params.is_empty()
@@ -314,8 +311,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     })
 }
 
-/// Resolve a callback method's services and call it, normalizing its result. Also says whether
-/// the method takes the `&Batch`.
 fn call(ty: &Type, method: &ImplItemFn, kind: Kind) -> syn::Result<(TokenStream, bool)> {
     let name = &method.sig.ident;
     let mut batch = false;

@@ -6,10 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 
-/// A temporary directory of a test's own, removed when it's dropped.
-///
-/// Tests run in parallel, so each directory is unique to the call, not
-/// only to the process or the test's name.
 #[derive(Debug)]
 pub struct TempDir(PathBuf);
 
@@ -63,8 +59,6 @@ impl Drop for TempDir {
     }
 }
 
-/// An application with a temporary directory that lives as long as it does,
-/// such as its base path.
 pub struct WithDir {
     app: Application,
     _directory: TempDir,
@@ -88,7 +82,6 @@ impl Deref for WithDir {
 }
 
 pub trait Invalid {
-    /// The field errors, panicking on an operational failure.
     fn invalid(&self) -> &laravel::validation::InvalidInput;
 }
 
@@ -101,8 +94,6 @@ impl Invalid for laravel::validation::ValidationError {
     }
 }
 
-/// A cookie's value as the browser receives it, which is encrypted unless
-/// the cookie is excepted.
 pub fn received_cookie(response: &laravel::testing::TestResponse, name: &str) -> Option<String> {
     response
         .headers()

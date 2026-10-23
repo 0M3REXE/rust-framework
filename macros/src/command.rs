@@ -158,7 +158,6 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
     let visibility = &function.vis;
     let visibility = quote!(#visibility);
 
-    // The struct takes the function's documentation, which clap reads as the command's description...
     let documentation: Vec<TokenStream> = function
         .attrs
         .iter()

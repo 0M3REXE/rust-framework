@@ -15,7 +15,6 @@ pub(super) struct RedisStore {
     lock_connection: String,
 }
 
-/// Adds to an integer only when the key exists, keeping its expiry.
 static INCREMENT: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"if redis.call('exists', KEYS[1]) == 1 then return redis.call('incrby', KEYS[1], ARGV[1]) end
@@ -23,7 +22,6 @@ static INCREMENT: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Adds to an integer, first storing zero for the lifetime when the key is missing.
 static INCREMENT_OR_ADD: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"redis.call('set', KEYS[1], 0, 'NX', 'PX', ARGV[2])
@@ -31,7 +29,6 @@ static INCREMENT_OR_ADD: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Deletes a lock only when its owner holds it.
 static RELEASE_LOCK: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
@@ -39,7 +36,6 @@ static RELEASE_LOCK: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
-/// Gives a lock a new lifetime only when its owner holds it.
 static REFRESH_LOCK: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) end

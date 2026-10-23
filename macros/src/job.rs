@@ -9,7 +9,6 @@ use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Retur
 pub(crate) struct Options {
     pub(crate) name: Option<syn::LitStr>,
     pub(crate) setters: Vec<TokenStream>,
-    /// The `debounce_for` option, which `max_wait` and a `debounce_id` method need.
     pub(crate) debounce_for: bool,
     pub(crate) max_wait: Option<proc_macro2::Span>,
 }
@@ -82,7 +81,6 @@ impl Parse for Options {
     }
 }
 
-/// A count option's value, a whole number of at least 1, such as `tries = 3` in `example`.
 fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
     match value {
         Expr::Lit(ExprLit {
@@ -110,15 +108,12 @@ pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<syn::LitStr> {
     }
 }
 
-/// What a `handle` or `failed` parameter receives.
 enum Parameter<'a> {
     Attempt,
     Error,
     Dependency(&'a Type),
 }
 
-/// Expand `#[job(..)]` on the impl holding a job's `handle`: implement `Job`, add `dispatch` and
-/// `dispatch_sync`, and register the job by name.
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some()
         || !implementation.generics.params.is_empty()
@@ -218,7 +213,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     })
 }
 
-/// Resolve a method's services and call it, normalizing its result.
 fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream> {
     let name = &method.sig.ident;
     let mut attempt = false;
@@ -287,8 +281,6 @@ fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream
     })
 }
 
-/// Forward to the impl's `middleware` method, if it has one, converting its result into a
-/// middleware group.
 fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenStream>> {
     let Some(method) = borrowing_method(implementation, "middleware")? else {
         return Ok(None);
@@ -307,8 +299,6 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
     }))
 }
 
-/// Forward to the impl's `debounce_id` method, if it has one, formatting its result. The method
-/// only means something for a job with `debounce_for`, and `max_wait` only with it too.
 fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::Result<Option<TokenStream>> {
     let method = borrowing_method(implementation, "debounce_id")?;
     if !options.debounce_for {
@@ -342,7 +332,6 @@ fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::
     }))
 }
 
-/// A method of the impl that must be safe, synchronous and non-generic, taking only `&self`.
 fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(method) = implementation.items.iter().find_map(|item| match item {
         ImplItem::Fn(method) if method.sig.ident == name => Some(method),
@@ -372,7 +361,6 @@ fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result
     Ok(Some(method))
 }
 
-/// A method of the impl, which must be a safe, non-generic async method consuming `self`.
 pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
     let Some(method) = implementation.items.iter().find_map(|item| match item {
         ImplItem::Fn(method) if method.sig.ident == name => Some(method),
@@ -405,7 +393,6 @@ pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Resul
     Ok(Some(method))
 }
 
-/// Whether the type is a service or config section, rather than data.
 pub(crate) fn is_dependency(ty: &Type) -> bool {
     matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Inject" || segment.ident == "Section"))
 }

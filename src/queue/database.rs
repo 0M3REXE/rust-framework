@@ -1,6 +1,3 @@
-//! The `database` driver: jobs in a table, and failed jobs in another, through the application's
-//! database connections.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,10 +12,8 @@ const LEASE_SECONDS: i64 = LEASE.as_secs().cast_signed();
 /// How many jobs one `INSERT` adds at most, which keeps its bound values under every database's limit.
 const BULK_ROWS: usize = 500;
 
-/// How many available jobs a worker considers at once, so concurrent workers rarely race for one.
 const CANDIDATES: i64 = 5;
 
-/// A connection's jobs table: the `database` driver.
 pub(crate) struct Jobs {
     database: Arc<DatabaseManager>,
     connection: Option<String>,
@@ -34,7 +29,6 @@ impl Jobs {
         }
     }
 
-    /// The database connection, resolved for each operation so a scoped default connection applies.
     fn connection(&self) -> Result<AnyConnection> {
         connection(&self.database, self.connection.as_deref())
     }
@@ -100,7 +94,6 @@ impl Driver for Jobs {
         Ok(())
     }
 
-    /// Count the queue's jobs by state, and read when the next pending job was pushed.
     async fn sizes(&self, queue: &str) -> Result<Option<QueueSizes>> {
         let table = Table::new(self.connection()?, &self.table);
         let now = unix_now();
@@ -161,7 +154,6 @@ impl Table {
         }
     }
 
-    /// Prepare SQL written with the `{table}` and its columns, and `?` placeholders.
     fn query(&self, template: &str) -> AnyQuery<'static> {
         crate::db::template::prepare(
             &self.connection,
@@ -179,10 +171,6 @@ impl Table {
         )
     }
 
-    /// Reserve the oldest job on `queue` that's available, or whose reservation has lapsed.
-    ///
-    /// A reservation is claimed with a conditional update on the job's attempt count, so two
-    /// workers that pick the same job can't both claim it, on any database.
     async fn reserve(&self, queue: &str) -> Result<Option<Reserved>> {
         loop {
             let now = unix_now();
@@ -212,7 +200,6 @@ impl Table {
         }
     }
 
-    /// Claim one candidate, unless another worker got to it first.
     async fn claim(&self, id: i64, attempts: i64, now: i64) -> Result<Option<Reserved>> {
         let claimed = self
             .query(
@@ -252,10 +239,6 @@ impl Table {
     }
 }
 
-/// A job a worker has reserved: the row as it was once the reservation was made.
-///
-/// Its attempt count identifies the reservation, since another worker taking the job over
-/// increments it, so each update and delete matches on it.
 pub(crate) struct Reserved {
     table: Table,
     id: i64,
@@ -305,7 +288,6 @@ impl ReservedJob for Reserved {
         Ok(deleted > 0)
     }
 
-    /// Update the row in place, so the job keeps its place in the table.
     async fn release(&self, delay: Duration) -> Result<bool> {
         let released = self
             .table
@@ -323,7 +305,6 @@ impl ReservedJob for Reserved {
     }
 }
 
-/// A job that failed for good, as the failed jobs table keeps it.
 #[derive(Debug)]
 pub(crate) struct FailedJob {
     pub(crate) id: JobId,
@@ -331,7 +312,6 @@ pub(crate) struct FailedJob {
     pub(crate) queue: String,
     pub(crate) payload: String,
     pub(crate) error: String,
-    /// When the job failed, as a Unix timestamp in seconds.
     pub(crate) failed_at: i64,
 }
 
@@ -367,7 +347,6 @@ impl Failed {
 
     const COLUMNS: &str = "{job_id}, {connection}, {queue}, {payload}, {error}, {failed_at}";
 
-    /// Keep a job that failed for good, replacing an earlier failure of the same job.
     pub(crate) async fn record(&self, job: &FailedJob) -> Result<()> {
         self.forget(job.id).await?;
         self.query(&format!(
@@ -386,7 +365,6 @@ impl Failed {
         Ok(())
     }
 
-    /// Every failed job, the most recent first.
     pub(crate) async fn all(&self) -> Result<Vec<FailedJob>> {
         let rows = self
             .query(&format!("SELECT {} FROM {{table}} ORDER BY {{id}} DESC", Self::COLUMNS))
@@ -407,7 +385,6 @@ impl Failed {
         row.as_ref().map(failed_job).transpose()
     }
 
-    /// Delete a failed job, returning whether it was there.
     pub(crate) async fn forget(&self, id: JobId) -> Result<bool> {
         let deleted = self
             .query("DELETE FROM {table} WHERE {job_id} = ?")
@@ -418,7 +395,6 @@ impl Failed {
         Ok(deleted > 0)
     }
 
-    /// Delete the failed jobs that failed before `before`, or all of them, returning how many.
     pub(crate) async fn flush(&self, before: Option<i64>) -> Result<u64> {
         match before {
             Some(before) => {
@@ -451,22 +427,18 @@ fn connection(database: &DatabaseManager, name: Option<&str>) -> Result<AnyConne
     name.map_or_else(|| database.default_connection(), |name| database.connection(name))
 }
 
-/// Whether a table name is safe to write into SQL.
 pub(super) fn is_valid_table(table: &str) -> bool {
     crate::db::template::is_identifier_path(table)
 }
 
-/// Read a `BIGINT` or `INTEGER` column.
 fn int(row: &AnyRow, index: usize) -> Result<i64> {
     row.try_get::<i64>(index)
 }
 
-/// A count read from the table, clamped into a `u32`.
 fn count(value: i64) -> u32 {
     u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 
-/// Whole seconds, with a partial second rounding up so a job is never available early.
 fn seconds(delay: Duration) -> i64 {
     let seconds = delay.as_secs().saturating_add(u64::from(delay.subsec_nanos() > 0));
 

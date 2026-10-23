@@ -1,5 +1,3 @@
-//! Dispatching a job: choosing its connection, queue and delay, then pushing it.
-
 use std::future::IntoFuture;
 use std::panic::Location;
 use std::time::Duration;
@@ -119,11 +117,6 @@ impl<J: Job> PendingDispatch<J> {
     }
 }
 
-/// Send a job where it goes: to the active fake, which records it, or to its connection once the
-/// current database transaction commits. A debounced job becomes the latest of its debounce ID
-/// then, and waits for its `debounce_for` unless `delay` is given.
-///
-/// Boxed, since on the `sync` connection the job runs here, and its chain sends the next job.
 pub(super) fn send(
     manager: Inject<QueueManager>,
     payload: Payload,
@@ -256,9 +249,6 @@ impl IntoFuture for PendingBulk {
     }
 }
 
-/// Push jobs in order, each run of consecutive jobs for one connection and queue with the driver's
-/// [`bulk`](super::Driver::bulk). A debounced job, or one on the `sync` connection, is sent on its
-/// own, and the active fake records each job.
 async fn send_bulk(manager: Inject<QueueManager>, payloads: Vec<(Payload, String, String)>) -> Result<()> {
     let mut target: Option<(String, String)> = None;
     let mut group = Vec::new();
@@ -291,11 +281,6 @@ async fn flush(manager: &QueueManager, target: Option<(String, String)>, group: 
     }
 }
 
-/// Run a job straight away in this process, rather than queueing it, and return its error.
-///
-/// The job runs as a worker would run it, in a fresh context of the application with the
-/// dispatching context's values. A failure runs its `failed` hook. Unlike a dispatch, this
-/// doesn't wait for a database transaction to commit, and doesn't debounce the job.
 pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) -> Result<()> {
     let context = Context::expect_for("laravel::queue::dispatch_sync()", caller);
     let manager = QueueManager::of(context.services());
@@ -322,7 +307,6 @@ enum Kind {
 }
 
 impl Delay {
-    /// How long is left to wait, from now on the application's clock.
     pub(super) fn remaining(&self) -> Duration {
         match &self.0 {
             Kind::For(duration) => *duration,

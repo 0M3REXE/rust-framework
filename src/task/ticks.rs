@@ -283,7 +283,6 @@ async fn repeat(ticks: Arc<Ticks>, index: usize, app: Arc<Shared>) {
             () = tokio::time::sleep(wait) => {}
         }
 
-        // Admitted as background work, so shutdown waits for a tick in progress...
         let Some(_work) = app.shutdown.background() else {
             return;
         };

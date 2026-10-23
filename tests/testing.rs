@@ -779,7 +779,6 @@ async fn awaited_failure(future: impl std::future::IntoFuture) -> String {
     panic.downcast_ref::<String>().cloned().unwrap_or_default()
 }
 
-/// The line of this file, as an awaited failure names it.
 fn at(line: u32) -> String {
     format!("\n\nat {}:{line}:", file!())
 }
@@ -805,7 +804,6 @@ async fn awaited_request_failures_name_the_line_that_made_the_request() {
     let message = awaited_failure(app.post("/echo").attach("avatar", Attachment::from_path("missing.gif"))).await;
     assert!(message.contains(&at(line)), "{message}");
 
-    // The response is dropped, unasserted, once it's awaited...
     let line = line!() + 1;
     let message = awaited_failure(app.get("/api/broken")).await;
     assert!(message.contains(&at(line)), "{message}");

@@ -32,9 +32,6 @@ pub(super) fn date(value: &Value, format: Option<&str>, kwargs: Kwargs) -> Resul
         })
 }
 
-/// `{{ post.created_at|for_humans }}`: how long ago, or until, in words, such as
-/// "3 minutes ago" or "in 2 hours", from `laravel::now()`, which tests may
-/// move.
 pub(super) fn for_humans(value: &Value) -> Result<Value, Error> {
     if let Some(date) = value.as_str().and_then(date_only) {
         return Ok(Value::from(date.for_humans()));

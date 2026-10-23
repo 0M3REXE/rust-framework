@@ -274,7 +274,6 @@ impl PendingRequest {
         ))
     }
 
-    // Mark credentials sensitive, so debug output never shows them...
     fn authorization(mut self, value: String) -> Self {
         match HeaderValue::try_from(value) {
             Ok(mut value) => {
@@ -523,7 +522,6 @@ impl PendingRequest {
     /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
     pub fn send(mut self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
-        // Resolve on first poll, so `app.scope(request.send())` uses that application...
         let caller = Location::caller();
 
         async move {

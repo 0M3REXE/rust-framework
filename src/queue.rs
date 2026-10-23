@@ -297,7 +297,6 @@ pub struct QueueManager {
     batches: DatabaseBatches,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    /// The manager owns each creation, so a caller that stops waiting doesn't cancel it for the others.
     created: Mutex<HashMap<String, Creation>>,
     services: Resolver,
 }
@@ -318,7 +317,6 @@ impl QueueManager {
         }
     }
 
-    /// The application's queue manager, which every application registers.
     fn of(services: &Services) -> Inject<Self> {
         Inject::new(
             services
@@ -345,16 +343,12 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("Queue connection [{name}] is not defined.")))
     }
 
-    /// The queue a job joins on a connection when its dispatch doesn't name one: the job's `own`
-    /// queue option, or else the connection's.
     fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
         let connection = self.connection(connection)?;
 
         Ok(own.unwrap_or_else(|| connection.queue()).to_owned())
     }
 
-    /// The `messaging.system` a connection's job spans name: `aws_sqs` for SQS and Laravel Cloud,
-    /// or else its driver.
     fn messaging_system(&self, connection: &str) -> Option<&str> {
         match self.connection(connection).ok()? {
             ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Some("aws_sqs"),
@@ -375,8 +369,6 @@ impl QueueManager {
         }
     }
 
-    /// Push several jobs to one queue of a connection, in order, in as few round trips as its
-    /// driver allows.
     pub(crate) async fn bulk(&self, connection: &str, queue: &str, payloads: &[Payload]) -> Result<()> {
         if matches!(self.connection(connection)?, ConnectionConfig::Null) {
             return Ok(());
@@ -413,7 +405,6 @@ impl QueueManager {
         self.driver(connection).await?.sizes(queue).await
     }
 
-    /// A connection's driver and its default queue, for a worker or command.
     pub(crate) async fn worked(&self, connection: &str) -> Result<(Arc<dyn ErasedDriver>, String)> {
         let driver = self.driver(connection).await?;
 
@@ -435,7 +426,6 @@ impl QueueManager {
             return Ok(Arc::clone(driver));
         }
 
-        // A factory using the connection waits for its creation, so a creation needing that factory's service fails...
         let work = format!("the queue connection `{name}`");
         let _waiting = match Context::current() {
             Some(context) => container::wait_for_work(&context, &work)?,
@@ -497,7 +487,6 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))
     }
 
-    /// The failed jobs table, or `None` when failed jobs aren't kept.
     #[cfg(feature = "database")]
     pub(crate) fn failed(&self) -> Result<Option<database::Failed>> {
         match &self.failed {
@@ -509,7 +498,6 @@ impl QueueManager {
         }
     }
 
-    /// Check that failed jobs can be kept as configured, without a database driver.
     #[cfg(not(feature = "database"))]
     pub(crate) fn failed(&self) -> Result<Option<std::convert::Infallible>> {
         match &self.failed {
@@ -583,7 +571,6 @@ impl fmt::Debug for QueueManager {
     }
 }
 
-/// Check the queue configuration and the registered jobs before the application starts.
 pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
     if !config.connections.contains_key(&config.default) {
         return Err(format!(
@@ -748,7 +735,6 @@ pub fn dispatch_sync<J: Job>(job: J) -> impl Future<Output = Result<()>> + Send 
     dispatch::run_now(job, std::panic::Location::caller())
 }
 
-/// Run a job's future, turning a panic into an error.
 pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
     AssertUnwindSafe(future)
         .catch_unwind()

@@ -177,7 +177,6 @@ pub trait Command: clap::Parser + Send + 'static {
     ///         let stop = Arc::clone(&stopping);
     ///         self.trap(Signal::Interrupt, move |_| stop.store(true, Ordering::Relaxed))?;
     ///         while !stopping.load(Ordering::Relaxed) {
-    ///             // Finish each item before checking whether to stop...
     ///             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     ///         }
     ///         Ok(())
@@ -312,8 +311,6 @@ impl<T: Send + Sync + 'static> __Dependency for Section<T> {
     }
 }
 
-/// Trap SIGINT and SIGTERM for a command's invocation, flagging the returned receiver when either
-/// arrives, so a long-running command can finish its current work and stop.
 pub(crate) fn trap_stop(command: &impl Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
     let mut signals = vec![Signal::Interrupt];
     #[cfg(unix)]
@@ -352,9 +349,7 @@ struct Registered {
 #[derive(Default)]
 pub struct Commands {
     registered: IndexMap<String, Registered>,
-    /// The crates whose commands have been discovered.
     discovered_crates: HashSet<String>,
-    /// Startup errors for command names that two discovered registrations in one crate share.
     conflicts: Vec<String>,
 }
 

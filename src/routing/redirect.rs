@@ -32,7 +32,6 @@ pub(super) fn check(destination: &str, parameters: &[(&str, bool)]) -> Result<()
         Ok(index)
     };
 
-    // A route's optional parameters are captured in order, so a later one implies the earlier ones...
     let mut last_omittable: Option<(usize, &str)> = None;
     for parts in &template.segments {
         let is_omittable = matches!(parts.as_slice(), [Part::Placeholder(placeholder)] if placeholder.optional);
@@ -130,7 +129,6 @@ impl<'a> Template<'a> {
     }
 
     fn fill(&self, params: &[(String, String)]) -> Option<String> {
-        // An empty value would drop the segment and link elsewhere, so it counts as missing...
         let value = |name: &str| {
             params
                 .iter()

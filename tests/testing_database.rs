@@ -53,7 +53,6 @@ async fn panic_message(assertion: DatabaseAssertion) -> String {
     panic.downcast_ref::<String>().cloned().unwrap_or_default()
 }
 
-/// The failure's message, without the line naming where the test made the assertion.
 async fn failure(assertion: DatabaseAssertion) -> String {
     let message = panic_message(assertion).await;
     let (message, _) = message.rsplit_once("\n\nat ").expect("the failure names its location");
@@ -69,7 +68,6 @@ async fn statement(sql: String) -> laravel::Result<()> {
     Ok(())
 }
 
-/// Create `table` with three imports, using each driver's own column types.
 async fn seed(table: &str) -> laravel::Result<()> {
     let (decimal, json) = match db::default_connection()?.driver() {
         Driver::Postgres => ("NUMERIC(10, 3)", "JSON"),
@@ -99,7 +97,6 @@ async fn contract(app: &Application, table: &str) -> laravel::Result<()> {
 
     app.assert_database_has(table, json!({ "id": 7, "status": "failed" }))
         .await;
-    // Every column has to match in the same row, not in some row each...
     app.assert_database_missing(table, json!({ "id": 7, "status": "pending" }))
         .await;
 
@@ -118,7 +115,6 @@ async fn contract(app: &Application, table: &str) -> laravel::Result<()> {
     app.assert_database_missing(table, json!({ "total": 19.9 })).await;
     app.assert_database_missing(table, json!({ "status": "Failed" })).await;
 
-    // The row stores `theme` before `notifications`, with spaces...
     app.assert_database_has(table, json!({ "settings": { "notifications": true, "theme": "dark" } }))
         .await;
     app.assert_database_has(table, json!({ "settings": [1, 2] })).await;

@@ -41,7 +41,6 @@ impl Report {
     }
 }
 
-/// Keeps jobs in memory, so a worker in the same process runs them.
 #[derive(Clone, Default)]
 struct MemoryQueue(Arc<Mutex<VecDeque<String>>>);
 

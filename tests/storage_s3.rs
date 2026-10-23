@@ -15,7 +15,6 @@ use laravel::storage::StorageManager;
 #[tokio::test]
 #[ignore = "requires a disposable S3 server with storage-test / storage-test-secret credentials"]
 async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
-    // The upload below builds its own reqwest client, outside an application...
     let _ = rustls::crypto::ring::default_provider().install_default();
     let endpoint = std::env::var("OMEGA_TEST_S3_ENDPOINT").expect("set OMEGA_TEST_S3_ENDPOINT to a disposable server");
     let client = Client::from_conf(

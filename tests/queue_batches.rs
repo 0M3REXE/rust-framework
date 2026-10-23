@@ -120,7 +120,6 @@ struct Notes {
     errors: std::sync::Mutex<Vec<String>>,
 }
 
-/// Matches the batches tables in the queue docs.
 pub(crate) fn create_batch_tables(driver: Driver) -> [&'static str; 2] {
     match driver {
         Driver::MySql => [
@@ -639,7 +638,6 @@ async fn a_job_that_runs_twice_is_counted_once() {
     );
 }
 
-/// PostgreSQL and MySQL run this with the other contracts in `queue_worker`, since they share tables.
 pub(crate) async fn concurrent_completion_contract(app: &Application) {
     let id = dispatch(
         app,

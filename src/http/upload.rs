@@ -172,9 +172,6 @@ impl fmt::Debug for UploadedFile {
     }
 }
 
-/// A file name sent by a client, without the directories it may have sent
-/// with it: `C:\Users\taylor\photo.jpg` is `photo.jpg`, and `../../.env`
-/// is `.env`.
 fn base_name(name: &str) -> String {
     name.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
 }
@@ -238,7 +235,6 @@ pub async fn read(
             if fields.len() >= server.max_input_vars {
                 return Err(input::too_many_fields(server.max_input_vars));
             }
-            // Text is kept in memory, so it's held to the in-memory limit rather than the upload limit...
             let mut text = Vec::new();
             while let Some(chunk) = next_chunk(&mut field).await? {
                 text_read += chunk.len();

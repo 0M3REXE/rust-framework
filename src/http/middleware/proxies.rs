@@ -28,7 +28,6 @@ pub struct TrustProxies {
 
 #[derive(Debug, Clone, Default)]
 enum Proxies {
-    /// None, since the application didn't say.
     #[default]
     Unset,
     All,

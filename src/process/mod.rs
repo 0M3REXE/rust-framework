@@ -310,7 +310,6 @@ impl Process {
     /// Panics outside a request, command or [`Application::scope`](crate::Application::scope).
     #[track_caller]
     pub fn run(self) -> impl Future<Output = Result<ProcessResult>> + Send {
-        // Resolve on first poll so `app.scope(process.run())` works...
         let caller = Location::caller();
 
         async move {

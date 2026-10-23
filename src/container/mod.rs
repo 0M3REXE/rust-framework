@@ -943,7 +943,6 @@ impl Services {
                 State::Built(service) => return Ok(Arc::clone(service)),
                 State::Building(build) => build.clone(),
                 State::Idle => {
-                    // Shared builds own their ancestry, independently of the first caller's transient chain...
                     let scope = BuildScope::new(Product::Service(slot.type_id), Lifetime::Singleton, None);
                     let build = self.construct(slot, scope).boxed().shared();
                     *state = State::Building(build.clone());
@@ -1277,7 +1276,6 @@ impl fmt::Debug for Container {
 /// Panics outside of the application. See [`Context`].
 #[track_caller]
 pub fn resolve<T: ?Sized + Send + Sync + 'static>() -> impl Future<Output = Result<Inject<T>>> + Send {
-    // Look the context up on first poll so `app.scope(laravel::resolve())` works...
     let caller = Location::caller();
     async move {
         let context = Context::expect_for("laravel::resolve()", caller);
@@ -1385,7 +1383,6 @@ pub(crate) async fn inject<T: ?Sized + Send + Sync + 'static>(services: &Service
 }
 
 pub(crate) async fn inject_in<T: ?Sized + Send + Sync + 'static>(context: &Context) -> Result<Inject<T>> {
-    // Inside a factory, wait as the factory would, so a cycle back to its service fails rather than hangs...
     context.services().resolve_for(context.build_scope()).await.map(Inject)
 }
 

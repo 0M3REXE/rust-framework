@@ -1,5 +1,3 @@
-//! Retrying the failed jobs Laravel Cloud kept, as its dashboard hands them back to `queue:retry`.
-
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -10,7 +8,6 @@ use crate::context::Context;
 use crate::{Error, Result};
 
 impl Events {
-    /// Tell Laravel Cloud a failed job from its dashboard was pushed back onto its queue.
     pub(crate) async fn retried(&self, job: &Job) {
         self.emit(json!({
             "_cloud_event": "failed_job",
@@ -22,7 +19,6 @@ impl Events {
     }
 }
 
-/// A failed job that Laravel Cloud kept, as its dashboard hands it back to retry.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Job {
     #[serde(deserialize_with = "id")]
@@ -51,12 +47,6 @@ struct Links {
     next: Option<String>,
 }
 
-/// The failed jobs Laravel Cloud's dashboard hands back from `url`, every page of them.
-///
-/// # Errors
-///
-/// Fails when Laravel Cloud can't be reached after ten tries, refuses the request, or returns
-/// jobs that can't be decrypted with the application's key.
 pub(crate) async fn jobs(url: &str) -> Result<Vec<Job>> {
     let context = Context::expect("queue:retry");
     let cipher = context.config().app.cipher.name().to_ascii_uppercase();
@@ -95,8 +85,6 @@ fn read_page(version: Option<&str>, body: &str) -> Result<Page> {
     }
 }
 
-/// Fetch a page, trying ten times with a wait that doubles from half a second, unless Laravel
-/// Cloud refuses the request.
 async fn fetch(client: &reqwest::Client, url: &str, cipher: &str) -> Result<(Option<String>, String)> {
     let mut attempt = 1;
     loop {

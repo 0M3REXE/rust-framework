@@ -68,7 +68,6 @@ fn diagnostics(error: &Error, base_path: &Path) -> String {
     }
 
     if let Some(template) = error.downcast_ref::<crate::view::TemplateError>() {
-        // An embedded view's source is in the binary, so its path may not exist on disk...
         let contents = template
             .file_contents()
             .map(Cow::Borrowed)
@@ -94,7 +93,6 @@ fn diagnostics(error: &Error, base_path: &Path) -> String {
     diagnostics
 }
 
-/// The request's headers, without its credentials, and its route.
 fn request_context(request: &Request) -> String {
     let headers: Vec<(&str, String)> = request
         .headers()

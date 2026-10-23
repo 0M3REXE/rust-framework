@@ -14,8 +14,6 @@ struct DatabaseStore {
     table: String,
 }
 
-/// Register the store, built from the database manager when a request first uses the session.
-/// `register` checks the table name now, because the SQL contains the name rather than binding it.
 pub(super) fn register(app: &mut Registrar) -> Result<()> {
     let config = &app.config().session;
     let (connection, table) = (config.connection.clone(), config.table.clone());

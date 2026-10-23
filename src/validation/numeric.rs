@@ -99,7 +99,6 @@ impl Decimal {
             (true, false) => Ordering::Less,
             (false, true) => Ordering::Greater,
             (false, false) => self.magnitude.cmp(&other.magnitude).then_with(|| {
-                // Compare aligned significant digits without allocating exponent-sized padding...
                 (0..self.digits.len().max(other.digits.len()))
                     .map(|index| {
                         self.digits
@@ -124,7 +123,6 @@ impl Decimal {
         }
         let exponent =
             (self.magnitude - self.digits.len() as i128) - (divisor.magnitude - divisor.digits.len() as i128);
-        // Canonical coefficients have no trailing zeroes, so a negative scale cannot divide evenly...
         if exponent < 0 {
             return false;
         }
@@ -134,7 +132,6 @@ impl Decimal {
         ) else {
             return false;
         };
-        // Modular exponentiation avoids allocating padding for large scientific exponents...
         let factor = BigUint::from(10u8).modpow(&BigUint::from(exponent as u128), &denominator);
         (numerator % &denominator * factor % denominator) == BigUint::default()
     }

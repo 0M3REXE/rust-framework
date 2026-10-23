@@ -218,7 +218,6 @@ fn parse_template(literal: &LitStr) -> syn::Result<Vec<Part>> {
     Ok(parts)
 }
 
-/// Whether `#` starts a MySQL comment here, rather than PostgreSQL's `#>`, `#>>` or `#-` JSON operators.
 fn is_hash_comment(remaining: &str) -> bool {
     remaining.starts_with('#') && !remaining[1..].starts_with(['>', '-'])
 }

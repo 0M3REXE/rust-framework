@@ -55,7 +55,6 @@ async fn dispatch(mut request: Request, routes: Arc<Vec<HostRoutes>>) -> Result<
                         .flatten()
                 });
             if let Some((_, order)) = matched_method {
-                // Axum selects the path within each host, and registration order resolves overlaps between hosts...
                 let priority = (routes.domain.is_none(), *order);
                 if selected.as_ref().is_none_or(|(current, _, _)| priority < *current) {
                     selected = Some((priority, routes, params));

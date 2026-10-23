@@ -123,9 +123,6 @@ type ApplyToRouter = dyn Fn(axum::Router) -> axum::Router + Send + Sync;
 struct Entry {
     ids: [TypeId; 2],
     name: &'static str,
-    /// The limits, when the middleware is a [`LimitBody`] or a
-    /// [`LimitUploads`], so routes can apply theirs before any middleware
-    /// reads the body.
     limits: Limits,
     route: Arc<ApplyToRoute>,
     router: Arc<ApplyToRouter>,

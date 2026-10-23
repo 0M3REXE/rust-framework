@@ -85,7 +85,6 @@ impl Pending {
                 .map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
         }
 
-        // Boot hooks may add the default cache store, so check it once they've all run...
         container
             .resolve::<CacheManager>()
             .await

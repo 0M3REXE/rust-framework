@@ -26,8 +26,6 @@ const PRUNE_BATCH: u64 = 1000;
 const PRUNE_BATCHES: usize = 10;
 
 impl DatabaseStore {
-    /// A store using the configured tables. This function checks the table names, since the
-    /// store writes them into SQL rather than binding them.
     pub(super) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Arc<Self>> {
         for table in [&config.table, &config.lock_table] {
             if !crate::db::template::is_identifier_path(table) {

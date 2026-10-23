@@ -194,7 +194,6 @@ impl Connection {
     /// # Errors
     /// Fails when the message doesn't serialize, or the command fails.
     pub async fn publish(&mut self, channel: &str, message: impl Serialize) -> Result<usize> {
-        // `&mut self`, like `Commands::publish`, so calls resolve to this method even with that trait imported...
         let body = message::body(message)?;
 
         Ok(::redis::cmd("PUBLISH").arg(channel).arg(body).query_async(self).await?)
@@ -481,7 +480,6 @@ impl Server {
         // Created on first use rather than at lookup, since it needs a Tokio runtime...
         let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
         let shared = shared.get_or_insert_with(|| {
-            // Three retries, at most a second apart, so commands fail within seconds while Redis is down...
             let config = ConnectionManagerConfig::new()
                 .set_connection_timeout(Some(self.connect_timeout))
                 .set_response_timeout(self.response_timeout)
@@ -529,8 +527,6 @@ impl Cluster {
     }
 
     async fn connection(&self) -> RedisResult<ClusterConnection> {
-        // Callers share one attempt, so one that stops waiting doesn't cancel it for the others...
-        // After a failed attempt, the next caller starts another...
         let connecting = {
             let mut connecting = self.connecting.lock().unwrap_or_else(PoisonError::into_inner);
             match &*connecting {

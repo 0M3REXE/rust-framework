@@ -581,8 +581,6 @@ fn is_operation_span(metadata: &Metadata<'_>) -> bool {
         )
 }
 
-/// A span for framework housekeeping, such as a worker's polling, whose queries, cache reads and
-/// Redis commands tracing tools don't receive. Channels leave it out of log lines.
 pub(crate) fn untraced() -> tracing::Span {
     let span = tracing::debug_span!(target: UNTRACED_TARGET, "untraced");
     #[cfg(feature = "opentelemetry")]
