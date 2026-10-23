@@ -1,5 +1,3 @@
-//! Channel authorization handlers and the Echo subscription endpoint.
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -78,7 +76,6 @@ struct Route {
 ///
 /// fn channels(channel: &mut Channels) {
 ///     channel.private("orders.{order}", |Params(order): Params<u64>| async move {
-///         // Replace this decision with your application's access check.
 ///         Ok(order == 42)
 ///     });
 /// }
@@ -303,8 +300,6 @@ impl Handler<(Channels,), ()> for Channels {
     }
 }
 
-/// The extractor contract implemented for async channel authorization functions and closures.
-/// Use it through [`Channels::private`] and [`Channels::presence`].
 #[doc(hidden)]
 pub trait ChannelHandler<T, D>: Clone + Send + Sync + 'static {
     fn call(self, request: axum::extract::Request) -> BoxFuture<'static, std::result::Result<D, Response>>;

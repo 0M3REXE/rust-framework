@@ -1,5 +1,3 @@
-//! One-off messages that use broadcast delivery without dispatching an application event.
-
 use std::future::IntoFuture;
 use std::marker::PhantomData;
 use std::panic::Location;
