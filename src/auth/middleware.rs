@@ -1,8 +1,10 @@
+use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use http::Method;
 
-use super::{Auth, ErasedGuard, Guard, INTENDED, Registry, RequestUser};
+use super::{Auth, ErasedGuard, INTENDED, Registry, RequestGuard, RequestUser};
 use crate::container::Services;
 use crate::error::Result;
 use crate::http::middleware::{Middleware, Next};
@@ -49,11 +51,13 @@ impl Middleware for Authenticate {
 }
 
 impl Authenticate {
-    /// Lets through only requests that a [`Guard`] authenticates, such as by an API key. Others
-    /// get a `401`. On these routes, [`Auth`] returns the user the guard found.
+    /// Lets through only requests that a [`RequestGuard`] authenticates, such as by an API key.
+    /// Others get a `401`. The middleware resolves the guard from the container, so register it
+    /// as a service, such as by deriving `Service`. On these routes, [`Auth`] returns the user the
+    /// guard found.
     ///
     /// ```no_run
-    /// # use laravel::auth::{Authenticatable, Guard};
+    /// # use laravel::auth::{Authenticatable, RequestGuard};
     /// # use laravel::routing::Router;
     /// # #[derive(Clone)] struct User;
     /// # impl Authenticatable for User {
@@ -63,7 +67,7 @@ impl Authenticate {
     /// #     fn remember_token(&self) -> Option<&str> { None }
     /// # }
     /// # struct ApiKeys;
-    /// # impl Guard for ApiKeys {
+    /// # impl RequestGuard for ApiKeys {
     /// #     type User = User;
     /// #     async fn user(&self, _: &laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
     /// # }
@@ -71,22 +75,31 @@ impl Authenticate {
     /// use laravel::auth::Authenticate;
     ///
     /// # fn routes(route: &mut Router) {
-    /// route.get("/orders", index).middleware(Authenticate::via(ApiKeys));
+    /// route.get("/orders", index).middleware(Authenticate::via::<ApiKeys>());
     /// # }
     /// ```
-    pub fn via<G: Guard>(guard: G) -> AuthenticateVia<G> {
-        AuthenticateVia(guard)
+    #[must_use]
+    pub fn via<G: RequestGuard>() -> AuthenticateVia<G> {
+        AuthenticateVia(PhantomData)
     }
 }
 
-/// Lets through only requests that a [`Guard`] authenticates. See [`Authenticate::via`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct AuthenticateVia<G>(G);
+/// Lets through only requests that a [`RequestGuard`] authenticates. See [`Authenticate::via`].
+pub struct AuthenticateVia<G>(PhantomData<fn() -> G>);
 
-impl<G: Guard> Middleware for AuthenticateVia<G> {
+impl<G> fmt::Debug for AuthenticateVia<G> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("AuthenticateVia")
+            .field(&std::any::type_name::<G>())
+            .finish()
+    }
+}
+
+impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         if request.extension::<RequestUser<G::User>>().is_none() {
-            let Some(user) = self.0.user(&request).await? else {
+            let guard = services(&request)?.resolve::<G>().await?;
+            let Some(user) = guard.user(&request).await? else {
                 return Err(crate::abort_with(401, "Unauthenticated."));
             };
 
@@ -123,9 +136,13 @@ impl Middleware for RedirectIfAuthenticated {
 }
 
 async fn default_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
-    let services = request
-        .extension::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "Authentication needs the application's services"))?;
+    Ok(Arc::clone(
+        services(request)?.resolve::<Registry>().await?.default_guard()?,
+    ))
+}
 
-    Ok(Arc::clone(services.resolve::<Registry>().await?.default_guard()?))
+fn services(request: &Request) -> Result<&Services> {
+    request
+        .extension::<Services>()
+        .ok_or_else(|| crate::abort_with(500, "Authentication needs the application's services"))
 }

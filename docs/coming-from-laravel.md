@@ -390,7 +390,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Auth::login($user)`, `Auth::logout()` | `auth.login(&user).await?`, `auth.logout().await?` |
 | `Auth::guard('admin')` | `Auth<Admin>`, for the guard that authenticates `Admin` |
 | `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
-| `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | `impl Guard for ApiKeys`, and `Authenticate::via(ApiKeys)` on the routes |
+| `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | `impl RequestGuard for ApiKeys` on a service, and `Authenticate::via::<ApiKeys>()` on the routes |
 | `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |

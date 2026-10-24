@@ -39,7 +39,7 @@
 //! [`Authenticate`] middleware.
 //!
 //! To authenticate requests by something other than the session, such as an API key, implement
-//! [`Guard`] and protect routes with [`Authenticate::via`].
+//! [`RequestGuard`] and protect routes with [`Authenticate::via`].
 
 mod guard;
 mod middleware;
@@ -209,8 +209,9 @@ pub trait UserProvider: Send + Sync + 'static {
 /// Authenticates a request from the request itself, such as from an API key in its
 /// `Authorization` header, without a session.
 ///
-/// Protect routes with [`Authenticate::via`], which runs the guard for each request. [`Auth`]
-/// then returns the user the guard found, in handlers and later middleware.
+/// A request guard is a [service](crate::container): [`Authenticate::via`] resolves it from the
+/// container and runs it for each request. [`Auth`] then returns the user the guard found, in
+/// handlers and later middleware.
 ///
 /// ```no_run
 /// # mod app {
@@ -223,16 +224,20 @@ pub trait UserProvider: Send + Sync + 'static {
 /// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
 /// #     fn remember_token(&self) -> Option<&str> { None }
 /// # }
-/// # pub struct Users;
+/// # #[derive(laravel::container::Service)] pub struct Users;
 /// # impl Users { pub async fn find_by_api_key(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) } }
 /// # }
 /// # use app::{User, Users};
-/// use laravel::auth::Guard;
+/// use laravel::auth::RequestGuard;
+/// use laravel::container::{Inject, Service};
 /// use laravel::http::Request;
 ///
-/// pub struct ApiKeys;
+/// #[derive(Service)]
+/// pub struct ApiKeys {
+///     users: Inject<Users>,
+/// }
 ///
-/// impl Guard for ApiKeys {
+/// impl RequestGuard for ApiKeys {
 ///     type User = User;
 ///
 ///     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
@@ -240,11 +245,11 @@ pub trait UserProvider: Send + Sync + 'static {
 ///             return Ok(None);
 ///         };
 ///
-///         laravel::resolve::<Users>().await?.find_by_api_key(key).await
+///         self.users.find_by_api_key(key).await
 ///     }
 /// }
 /// ```
-pub trait Guard: Send + Sync + 'static {
+pub trait RequestGuard: Send + Sync + 'static {
     /// The users this guard authenticates.
     type User: Authenticatable;
 

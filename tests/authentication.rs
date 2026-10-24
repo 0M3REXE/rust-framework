@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::auth::{Auth, Authenticatable, Authenticate, Guard, RedirectIfAuthenticated, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Authenticate, RedirectIfAuthenticated, RequestGuard, UserProvider};
 use laravel::hash::{self, Password, PasswordHash};
 use laravel::prelude::*;
 use laravel::testing::{MakesHttpRequests, TestResponse};
@@ -152,9 +152,11 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
 }
 
 /// Authenticates a request whose bearer token is a user's email address.
-struct EmailTokens;
+struct EmailTokens {
+    users: Arc<Users>,
+}
 
-impl Guard for EmailTokens {
+impl RequestGuard for EmailTokens {
     type User = User;
 
     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
@@ -162,7 +164,7 @@ impl Guard for EmailTokens {
             return Ok(None);
         };
 
-        laravel::resolve::<Users>().await?.find_for_login(token).await
+        self.users.find_for_login(token).await
     }
 }
 
@@ -173,6 +175,11 @@ fn app(users: &Arc<Users>) -> Application {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_services(move |app| {
             app.instance_as(users);
+            app.singleton(|app| async move {
+                Ok(EmailTokens {
+                    users: app.resolve::<Users>().await?,
+                })
+            });
         })
         .with_auth(|guards, _| {
             guards
@@ -189,7 +196,7 @@ fn app(users: &Arc<Users>) -> Application {
                 route.post("/password", update_password).middleware(Authenticate);
             });
             routing.api(|route| {
-                route.middleware(Authenticate::via(EmailTokens)).group(|route| {
+                route.middleware(Authenticate::via::<EmailTokens>()).group(|route| {
                     route.get("/me", me);
                     route.post("/logout", api_logout);
                 });

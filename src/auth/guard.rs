@@ -58,7 +58,7 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 }
 
 /// A user that something other than the session already authenticated for this request: a
-/// [`Guard`](super::Guard) that [`Authenticate::via`](super::Authenticate::via) ran, or
+/// [`RequestGuard`](super::RequestGuard) that [`Authenticate::via`](super::Authenticate::via) ran, or
 /// [`TestRequest::acting_as`](crate::testing::TestRequest::acting_as).
 #[derive(Clone)]
 pub(crate) struct RequestUser<U>(pub(crate) Arc<U>);
@@ -95,7 +95,7 @@ pub(crate) struct RequestUser<U>(pub(crate) Arc<U>);
 /// password logs the user out everywhere else.
 ///
 /// On a route that [`Authenticate::via`](super::Authenticate::via) protects, the user is the one
-/// that route's [`Guard`](super::Guard) authenticated. Without a session guard for `U`, the methods
+/// that route's [`RequestGuard`](super::RequestGuard) authenticated. Without a session guard for `U`, the methods
 /// that use the session, such as `login` and `logout`, fail there.
 pub struct Auth<U: Authenticatable>(Arc<State<U>>);
 
