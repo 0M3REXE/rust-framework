@@ -117,7 +117,7 @@ impl<DB: Backend> Connection<DB> {
 
     /// Begin a transaction pinned to one writer connection. Use `transaction.query` for participating queries.
     /// Inside another connection's transaction closure, the new transaction is a separate physical transaction.
-    /// Its after-commit and after-rollback callbacks follow its own outcome. Use `Transaction::begin` to nest.
+    /// Its after-commit callbacks follow its own outcome. Use `Transaction::begin` to nest.
     /// Canceling the creation discards the physical connection instead of returning uncertain state to the pool.
     ///
     /// # Errors

@@ -1122,8 +1122,6 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -> laravel::Result<()> {
-    use std::sync::atomic::AtomicBool;
-
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
     let connection =
@@ -1143,14 +1141,6 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
         Ok(())
     })
     .await?;
-    let rolled_back = Arc::new(AtomicBool::new(false));
-    tx.after_rollback({
-        let rolled_back = Arc::clone(&rolled_back);
-        move || async move {
-            rolled_back.store(true, Ordering::SeqCst);
-            Ok(())
-        }
-    })?;
     assert!(
         tx.query("INSERT INTO omega_aborted_records VALUES (1)")
             .insert()
@@ -1158,7 +1148,6 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
             .is_err()
     );
     assert!(tx.commit().await.is_err());
-    assert!(rolled_back.load(Ordering::SeqCst));
     assert!(records.lock().unwrap().is_empty());
     assert!(
         connection
@@ -1356,12 +1345,6 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
     let app = application();
     app.scope(async {
         let records = Arc::new(Mutex::new(Vec::new()));
-        let rollback = |records: Arc<Mutex<Vec<i64>>>, value| {
-            db::after_rollback(move || async move {
-                records.lock().unwrap().push(value);
-                Ok(())
-            })
-        };
         let reporting = db::connection_for::<Sqlite>("reporting")?;
         let result: laravel::Result<()> = db::default_connection_for::<Sqlite>()?
             .transaction({
@@ -1375,7 +1358,6 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                             async move |tx| {
                                 tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
                                 record_after_commit(Arc::clone(&records), 2).await?;
-                                rollback(records, -2).await?;
                                 assert_rejects_nested_begin().await
                             }
                         })
@@ -1392,13 +1374,12 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                     assert_rejects_nested_begin().await?;
 
                     record_after_commit(Arc::clone(&records), 4).await?;
-                    rollback(Arc::clone(&records), -1).await?;
                     Err(laravel::Error::msg(409, "Roll back the outer transaction"))
                 }
             })
             .await;
         assert_eq!(result.unwrap_err().status().as_u16(), 409);
-        assert_eq!(*records.lock().unwrap(), [2, 3, -1]);
+        assert_eq!(*records.lock().unwrap(), [2, 3]);
         assert_eq!(
             reporting.query("SELECT COUNT(*) FROM notes").scalar::<i64>().await?,
             Some(0)
@@ -1469,12 +1450,6 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
             };
             let records = Arc::clone(&records);
             record_after_commit(Arc::clone(&records), attempt).await?;
-            let rollback_records = Arc::clone(&records);
-            db::after_rollback(move || async move {
-                rollback_records.lock().unwrap().push(-attempt);
-                Ok(())
-            })
-            .await?;
             tx.query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 1")
                 .update()
                 .await?;
@@ -1519,7 +1494,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
     .unwrap()?;
     completion.await??;
     assert_eq!(attempts.into_inner(), 2);
-    assert_eq!(*records.lock().unwrap(), [-1, 102, 2]);
+    assert_eq!(*records.lock().unwrap(), [102, 2]);
     for id in [1_i32, 2] {
         assert_eq!(
             connection

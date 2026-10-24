@@ -44,7 +44,7 @@ use self::pools::{Lifecycle, Pools};
 use self::routing::RoutingState;
 
 pub use self::backend::Backend;
-pub use self::callbacks::{AfterCommitError, AfterRollbackError, after_commit, after_rollback};
+pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
 pub use self::literal::Literal;
