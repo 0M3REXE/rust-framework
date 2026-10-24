@@ -206,12 +206,12 @@ pub trait UserProvider: Send + Sync + 'static {
     fn update_remember_token(&self, user: &Self::User, token: &str) -> impl Future<Output = Result<()>> + Send;
 }
 
-/// Authenticates a request from the request itself, such as from an API key in its
+/// Authenticates a request by the credentials it carries, such as an API key in its
 /// `Authorization` header, without a session.
 ///
-/// A request guard is a [service](crate::container): [`Authenticate::via`] resolves it from the
-/// container and runs it for each request. [`Auth`] then returns the user the guard found, in
-/// handlers and later middleware.
+/// A request guard is a [service](crate::container). [`Authenticate::via`] resolves it from the
+/// container and runs it for each request. [`Auth`] then returns the guard's user in handlers and
+/// later middleware.
 ///
 /// ```no_run
 /// # mod app {

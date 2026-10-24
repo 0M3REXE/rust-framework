@@ -298,7 +298,7 @@ It gives the user a new remember token and deletes the remember cookie. Then it 
 <a name="request-guards"></a>
 ## Authenticating requests without a session
 
-Some requests carry their credentials themselves, such as an API client that sends an API key in its `Authorization` header. To authenticate these requests, implement `RequestGuard` for a [service](container.md). Its `user` method returns the user the request authenticates as, or `None`:
+Some requests carry their own credentials, such as an API key in the `Authorization` header. To authenticate these requests, implement `RequestGuard` for a [service](container.md). Its `user` method returns the user that the request authenticates, or `None`:
 
 ```rust
 use laravel::auth::RequestGuard;
@@ -323,9 +323,9 @@ impl RequestGuard for ApiKeys {
 }
 ```
 
-`find_by_api_key` is your own method. Store a hash of each key, not the key itself, and look the user up by the hash.
+`find_by_api_key` is a method you write. Store a hash of each API key instead of the key, and find the user by that hash.
 
-Protect routes with `Authenticate::via`. It resolves the guard from the container, like any other service, and runs it for each request:
+To protect routes with the guard, use `Authenticate::via`. It resolves the guard from the container and runs it for each request:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -335,21 +335,23 @@ route.middleware(Authenticate::via::<ApiKeys>()).group(|route| {
 });
 ```
 
-A request that the guard doesn't authenticate gets a `401`. Otherwise, `Auth<User>` returns the user the guard found, in your handlers and in later middleware:
+If the guard returns `None`, the request gets a `401`. Otherwise, `Auth<User>` returns the guard's user in your handlers and in later middleware:
 
 ```rust
-pub async fn index(auth: Auth<User>) -> laravel::Result<Json<Vec<Order>>> {
+pub async fn index(auth: Auth<User>, orders: Inject<Orders>) -> laravel::Result<Json<Vec<Order>>> {
     let user = auth.user().await?.or_abort(401)?;
 
-    Ok(Json(Orders.for_user(user.id).await?))
+    Ok(Json(orders.for_user(user.id).await?))
 }
 ```
 
-A request guard doesn't need `with_auth`, a `UserProvider`, or a session, so it works on routes in the `api` group. Laravel Omega finds a guard that derives `Service` automatically, so there's nothing to register. The guard's user type must still implement `Authenticatable`.
+A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Omega registers it for you. The guard's user type must still implement `Authenticatable`.
 
-`login`, `attempt`, `validate`, `logout`, and `update_password` need a session guard for the user type and a session. Routes in the `api` group have no session, so these methods fail there with a server error.
+`login`, `attempt`, `validate`, `logout`, and `update_password` need a session. They also need a session guard for the user type. Routes in the `api` group have no session, so these methods return a server error there.
 
-Different routes can use different guards for the same user type, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages. In tests, [`acting_as`](#testing) also works on routes that a guard protects. The guard doesn't run for those requests.
+One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
+
+In tests, [`acting_as`](#testing) works on routes that a request guard protects. The guard doesn't run for those requests.
 
 <a name="passwords"></a>
 ## Passwords
