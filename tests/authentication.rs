@@ -384,7 +384,10 @@ async fn hashes_with_other_rounds_are_upgraded_when_users_log_in() {
     response.assert_redirect_to("http://localhost/dashboard");
 
     let upgraded = users.get("taylor@example.com").password.unwrap();
-    assert!(upgraded.as_str().starts_with("$2y$04$"), "{}", upgraded.as_str());
+    assert!(
+        upgraded.as_str().starts_with("$2y$04$"),
+        "the hash was upgraded to 4 rounds"
+    );
     app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
 }
 

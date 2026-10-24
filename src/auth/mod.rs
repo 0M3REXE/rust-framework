@@ -224,7 +224,7 @@ pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<A
 struct Entry {
     name: String,
     user: TypeId,
-    user_name: &'static str,
+    user_type: &'static str,
     redirects: Redirects,
     build: fn(&str, Redirects) -> Built,
 }
@@ -249,19 +249,19 @@ impl Guards {
     #[track_caller]
     pub fn session<P: UserProvider>(&mut self, name: &str) -> SessionGuard<'_> {
         let user = TypeId::of::<P::User>();
-        let user_name = type_name::<P::User>();
+        let user_type = type_name::<P::User>();
 
         if self.entries.iter().any(|entry| entry.name == name) {
             panic!("A guard named `{name}` is already registered");
         }
         if self.entries.iter().any(|entry| entry.user == user) {
-            panic!("A guard for `{user_name}` is already registered: each user type has one guard");
+            panic!("A guard for `{user_type}` is already registered: each user type has one guard");
         }
 
         self.entries.push(Entry {
             name: name.to_owned(),
             user,
-            user_name,
+            user_type,
             redirects: Redirects::default(),
             build: build::<P>,
         });
@@ -287,7 +287,7 @@ impl Guards {
 impl fmt::Debug for Guards {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list()
-            .entries(self.entries.iter().map(|entry| (&entry.name, entry.user_name)))
+            .entries(self.entries.iter().map(|entry| (&entry.name, entry.user_type)))
             .finish()
     }
 }
