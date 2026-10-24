@@ -182,6 +182,17 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
     Ok(Redirect::back())
 }
 
+/// Asks for the user before a later middleware authenticates the request.
+struct AskForTheUser;
+
+impl laravel::http::Middleware for AskForTheUser {
+    async fn handle(&self, request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+        assert!(request.user::<User>().await?.is_none(), "the session has no user");
+
+        Ok(next.run(request).await)
+    }
+}
+
 /// Shares the logged-in user's email with every page.
 #[cfg(feature = "inertia")]
 struct ShareUser;
@@ -248,6 +259,12 @@ fn app(users: &Arc<Users>) -> Application {
                 route.get("/billing", billing);
                 route.get("/whoami", whoami);
                 route.post("/logout-and-ask", logout_and_ask);
+                route
+                    .middleware(AskForTheUser)
+                    .middleware(Authenticate::via::<EmailTokens>())
+                    .group(|route| {
+                        route.get("/keyed", me);
+                    });
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
             });
@@ -428,6 +445,7 @@ async fn remember_cookies_log_users_in_until_they_log_out() {
     let remembered = app.get("/dashboard").cookie("remember_web", &remember).await;
     remembered.assert_ok().assert_see("Hello, taylor@example.com");
 
+    // The session alone keeps the user logged in, so a malformed remember cookie is ignored...
     app.get("/dashboard")
         .with_cookies_from(&remembered)
         .cookie("remember_web", "{}")
@@ -603,6 +621,17 @@ async fn request_guards_authenticate_routes_without_a_session() {
         .await
         .assert_unauthorized();
     app.get("/api/me").await.assert_unauthorized();
+}
+
+#[tokio::test]
+async fn request_guards_replace_a_guest_found_earlier_in_the_request() {
+    let (app, _) = with_taylor().await;
+
+    app.get("/keyed")
+        .header("authorization", "Bearer taylor@example.com")
+        .await
+        .assert_ok()
+        .assert_see("Hello, taylor@example.com");
 }
 
 #[tokio::test]

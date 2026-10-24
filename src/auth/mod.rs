@@ -48,7 +48,6 @@ use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -272,10 +271,6 @@ pub struct Guards {
     entries: Vec<Entry>,
 }
 
-/// A guard's definition, which [`Auth`] downcasts by its user type, and the same guard for the
-/// middleware.
-type Built = (Arc<dyn Any + Send + Sync>, Arc<dyn ErasedGuard>);
-
 /// Resolves a guard's provider from the container.
 pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<Arc<dyn Provider<U>>>>;
 
@@ -284,7 +279,7 @@ struct Entry {
     user: TypeId,
     user_type: &'static str,
     redirects: Redirects,
-    build: fn(&str, Redirects) -> Built,
+    build: fn(&str, Redirects) -> Arc<dyn ErasedGuard>,
 }
 
 /// Where a guard's middleware send users, set on [`SessionGuard`].
@@ -332,13 +327,10 @@ impl Guards {
         let mut registry = Registry::default();
 
         for entry in self.entries {
-            let (definition, guard) = (entry.build)(&entry.name, entry.redirects);
-
-            if registry.default.is_none() {
-                registry.default = Some(Arc::clone(&guard));
-                registry.default_user_key = Some(format!("{}.id", session_key(&entry.name)));
-            }
-            registry.definitions.insert(entry.user, definition);
+            registry.default.get_or_insert(entry.user);
+            registry
+                .guards
+                .insert(entry.user, (entry.build)(&entry.name, entry.redirects));
         }
 
         registry
@@ -373,12 +365,11 @@ impl SessionGuard<'_> {
     }
 }
 
-/// The registered guards, as the container holds them.
+/// The registered guards, by user type, as the container holds them. The first is the default.
 #[derive(Default)]
 pub(crate) struct Registry {
-    definitions: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
-    default: Option<Arc<dyn ErasedGuard>>,
-    default_user_key: Option<String>,
+    guards: HashMap<TypeId, Arc<dyn ErasedGuard>>,
+    default: Option<TypeId>,
 }
 
 /// The session key under which a guard stores its logged-in user.
@@ -389,50 +380,48 @@ pub(crate) fn session_key(guard: &str) -> String {
 impl Registry {
     /// The session key of the default guard's user ID, which the `database` session store
     /// records as the session's `user_id`.
-    pub(crate) fn default_user_key(&self) -> Option<&str> {
-        self.default_user_key.as_deref()
+    pub(crate) fn default_user_key(&self) -> Option<String> {
+        let guard = self.guards.get(&self.default?)?;
+
+        Some(format!("{}.id", guard.session_key()))
     }
 
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
-        self.definitions
-            .get(&TypeId::of::<U>())
-            .and_then(|definition| Arc::clone(definition).downcast().ok())
+        let guard = Arc::clone(self.guards.get(&TypeId::of::<U>())?);
+
+        (guard as Arc<dyn Any + Send + Sync>).downcast().ok()
     }
 
     fn definition<U: Authenticatable>(&self) -> Result<Arc<guard::Definition<U>>> {
         self.find().ok_or_else(|| {
-                crate::abort_with(
-                    500,
-                    format!(
-                        "No guard authenticates `{}`: register one with `with_auth`, as in `guards.session::<Users>(\"web\")`",
-                        type_name::<U>()
-                    ),
-                )
-            })
+            let user = type_name::<U>();
+            crate::abort_with(
+                500,
+                format!("No guard authenticates `{user}`: register one with `with_auth`, as in `guards.session::<Users>(\"web\")`"),
+            )
+        })
     }
 
     fn default_guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
         self.default
-            .as_ref()
+            .and_then(|user| self.guards.get(&user))
             .ok_or_else(|| crate::abort_with(500, "There's no guard: register one with `with_auth`"))
     }
 }
 
-/// A guard, without its user type, for the middleware.
-pub(crate) trait ErasedGuard: Send + Sync {
+/// A guard, without its user type, for the middleware. [`Auth`] downcasts it to its definition.
+pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
     fn redirects(&self) -> Redirects;
+
+    /// The session key under which the guard stores its logged-in user.
+    fn session_key(&self) -> &str;
 }
 
-fn build<P: UserProvider>(name: &str, redirects: Redirects) -> Built {
-    let definition = Arc::new(guard::Definition::<P::User>::new(name, redirects, provider::<P>));
-
-    (
-        Arc::clone(&definition) as Arc<dyn Any + Send + Sync>,
-        definition as Arc<dyn ErasedGuard>,
-    )
+fn build<P: UserProvider>(name: &str, redirects: Redirects) -> Arc<dyn ErasedGuard> {
+    Arc::new(guard::Definition::<P::User>::new(name, redirects, provider::<P>))
 }
 
 fn provider<P: UserProvider>(services: Services) -> BoxFuture<'static, Result<Arc<dyn Provider<P::User>>>> {
@@ -483,7 +472,7 @@ impl<U: Authenticatable> PendingLogin<'_, U> {
 
 impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
     type Output = Result<()>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
+    type IntoFuture = BoxFuture<'a, Result<()>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.auth.log_in(self.user, self.remember))
@@ -509,7 +498,7 @@ impl<U: Authenticatable> PendingAttempt<'_, U> {
 
 impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
     type Output = Result<U>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Result<U>> + Send + 'a>>;
+    type IntoFuture = BoxFuture<'a, Result<U>>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))

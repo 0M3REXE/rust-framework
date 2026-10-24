@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::body::Body;
 use axum::extract::FromRequestParts;
-use axum::response::IntoResponse;
 use futures_util::future::BoxFuture;
 use hmac::{Hmac, KeyInit, Mac};
 use http::request::Parts;
@@ -51,12 +50,6 @@ impl<U: Authenticatable> Definition<U> {
     }
 }
 
-impl<U: Authenticatable> Definition<U> {
-    pub(crate) const fn redirects(&self) -> Redirects {
-        self.redirects
-    }
-}
-
 impl<U: Authenticatable> ErasedGuard for Definition<U> {
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check().await })
@@ -64,6 +57,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn redirects(&self) -> Redirects {
         self.redirects
+    }
+
+    fn session_key(&self) -> &str {
+        &self.session_key
     }
 }
 
@@ -236,7 +233,7 @@ impl<U> Deref for Authenticated<U> {
 }
 
 impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U> {
-    type Rejection = axum::response::Response;
+    type Rejection = crate::http::Response;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let rejected = match Auth::<U>::of(parts).await {
@@ -248,7 +245,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
             Err(error) => Err(error),
         };
 
-        Err(rejected.map_or_else(IntoResponse::into_response, IntoResponse::into_response))
+        Err(rejected.unwrap_or_else(crate::http::Response::new))
     }
 }
 

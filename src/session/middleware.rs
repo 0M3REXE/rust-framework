@@ -73,10 +73,7 @@ impl Middleware for StartSession {
             && !request.prefetch();
         let current_url = remember.then(|| request.full_url());
         let mut identity = Identity::from_request(&request);
-        let user_key = crate::resolve::<crate::auth::Registry>()
-            .await?
-            .default_user_key()
-            .map(str::to_owned);
+        let user_key = crate::resolve::<crate::auth::Registry>().await?.default_user_key();
 
         let mut response = next.run(request).await;
 
