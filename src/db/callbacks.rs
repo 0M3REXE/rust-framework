@@ -12,8 +12,14 @@ tokio::task_local! {
     static CURRENT: Option<Arc<Frame>>;
 }
 
+/// The innermost scoped frame, or its open savepoint when one exists. An open savepoint borrows its
+/// parent mutably, so each frame has at most one pending child, and it is the last one begun.
 pub fn current() -> Option<Arc<Frame>> {
-    CURRENT.try_with(Clone::clone).ok().flatten()
+    let mut frame = CURRENT.try_with(Clone::clone).ok().flatten()?;
+    while let Some(child) = frame.open_child() {
+        frame = child;
+    }
+    Some(frame)
 }
 
 pub fn scope<F: Future>(frame: Option<Arc<Frame>>, future: F) -> impl Future<Output = F::Output> {
@@ -76,6 +82,17 @@ impl Frame {
             self.state.lock().unwrap_or_else(PoisonError::into_inner).status,
             Status::Pending
         )
+    }
+
+    fn open_child(&self) -> Option<Arc<Self>> {
+        let child = self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .children
+            .last()
+            .cloned()?;
+        child.is_pending().then_some(child)
     }
 
     fn register(&self, callback: Callback) -> Result<Option<Callback>> {
@@ -208,8 +225,8 @@ pub struct AfterCommitError {
 
 /// Register async work with the active transaction context, or execute immediately when none exists.
 ///
-/// The active context is the innermost transaction whose closure or `scope` this task is running, whatever
-/// its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction. A
+/// The active context is the innermost transaction whose closure or `scope` this task is running, or its
+/// open savepoint, whatever its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction. A
 /// transaction begun on another connection inside that closure runs its callbacks at its own commit.
 /// Rollback and failed attempts discard their callbacks.
 /// After a confirmed commit, a callback error stops the remaining callbacks. Cancellation may also skip them.

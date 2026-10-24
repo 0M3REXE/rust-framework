@@ -798,9 +798,9 @@ tx.after_commit(|| async { Ok(()) }).await?;
 tx.commit().await?;
 ```
 
-Savepoints work the same way. Work registered in a savepoint waits for the outermost commit. Laravel Omega discards it if that savepoint, or any transaction around it, rolls back. Callbacks run in the order they were registered, with a savepoint's callbacks before its parent's.
+Savepoints work the same way. While a savepoint is open, `db::after_commit` registers with it, even outside its `scope`. Work registered in a savepoint waits for the outermost commit. Laravel Omega discards it if that savepoint, or any transaction around it, rolls back. Callbacks run in the order they were registered, with a savepoint's callbacks before its parent's.
 
-`db::after_commit` and held events don't name a connection. They belong to the innermost transaction whose closure or `scope` is running, whatever its connection. A transaction you begin on another connection inside a transaction's closure commits on its own, so its callbacks run when it commits, and the outer transaction's outcome doesn't affect them:
+`db::after_commit` and held events don't name a connection. They belong to the innermost transaction whose closure or `scope` is running, or to its open savepoint, whatever its connection. A transaction you begin on another connection inside a transaction's closure commits on its own, so its callbacks run when it commits, and the outer transaction's outcome doesn't affect them:
 
 ```rust
 connection.transaction(async |tx| {

@@ -932,6 +932,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
                     })
                     .await?;
                 grandchild.commit().await?;
+                record_after_commit(Arc::clone(&records), 31).await?;
                 failed.rollback().await?;
 
                 let sibling = tx.begin().await?;
@@ -944,6 +945,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
                         }
                     })
                     .await?;
+                record_after_commit(Arc::clone(&records), 51).await?;
                 sibling.commit().await?;
                 record_after_commit(Arc::clone(&records), 11).await?;
                 assert!(records.lock().unwrap().is_empty());
@@ -951,7 +953,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
             }
         })
         .await?;
-    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 10, 11]);
+    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 51, 10, 11]);
 
     let result: laravel::Result<()> = connection
         .transaction({
@@ -970,9 +972,9 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
         })
         .await;
     assert!(result.is_err());
-    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 10, 11]);
+    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 51, 10, 11]);
     record_after_commit(Arc::clone(&records), 99).await?;
-    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 10, 11, 99]);
+    assert_eq!(*records.lock().unwrap(), [20, 21, 50, 51, 10, 11, 99]);
     Ok(())
 }
 
