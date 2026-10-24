@@ -23,7 +23,7 @@
 mod builder;
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
@@ -56,6 +56,36 @@ pub(crate) struct CookiesDecrypted {
 impl CookiesDecrypted {
     pub(crate) fn decrypted(&self, name: &str) -> bool {
         !excepts(&self.except, name)
+    }
+}
+
+/// Cookies to attach to the response, from code that doesn't return it, such as
+/// [`Auth`](crate::auth::Auth)'s remember cookie. `EncryptCookies` attaches them
+/// before it encrypts the response's cookies.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct QueuedCookies(Arc<Mutex<Vec<(Cookie, bool)>>>);
+
+impl QueuedCookies {
+    pub(crate) fn queue(&self, cookie: Cookie) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((cookie, false));
+    }
+
+    pub(crate) fn forget(&self, name: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((Cookie::new(name.to_owned(), String::new()), true));
+    }
+
+    fn attach_to(&self, response: &mut Response) {
+        let cookies = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
+
+        for (cookie, removal) in cookies {
+            attach(response, cookie, removal);
+        }
     }
 }
 
@@ -182,7 +212,11 @@ impl Middleware for EncryptCookies {
             except: Arc::clone(&self.except),
         });
 
+        let queued = QueuedCookies::default();
+        request.extensions_mut().insert(queued.clone());
+
         let mut response = next.run(request).await;
+        queued.attach_to(&mut response);
         self.encrypt(response.headers_mut(), &encrypter)?;
 
         Ok(response)

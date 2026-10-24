@@ -59,6 +59,7 @@ pub struct TestRequest {
     body: Bytes,
     attachments: Vec<(String, Attachment)>,
     session: Option<Map<String, Value>>,
+    extensions: http::Extensions,
     ip: IpAddr,
     follow_redirects: bool,
     location: &'static Location<'static>,
@@ -81,6 +82,7 @@ impl TestRequest {
             body: Bytes::new(),
             attachments: Vec::new(),
             session: None,
+            extensions: http::Extensions::new(),
             ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
             follow_redirects: false,
             location: Location::caller(),
@@ -236,6 +238,22 @@ impl TestRequest {
             panic!("the session values should be a map, such as `json!({{ \"cart\": [1] }})`");
         };
         self.session.get_or_insert_with(Map::new).extend(values);
+        self
+    }
+
+    /// Send the request as a logged-in user, for the guard that authenticates the user's type.
+    /// The session isn't involved. Followed redirects act as the user too, even after a handler
+    /// logs them out.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test<U: laravel::auth::Authenticatable>(app: laravel::Application, user: U) {
+    /// app.get("/dashboard").acting_as(&user).await.assert_ok();
+    /// # }
+    /// ```
+    pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
+        self.extensions
+            .insert(crate::auth::ActingAs(std::sync::Arc::new(user.clone())));
         self
     }
 
@@ -451,6 +469,7 @@ impl TestRequest {
         let root = RecordRoot::default();
         request.extensions_mut().insert(root.clone());
 
+        request.extensions_mut().extend(self.extensions.clone());
         if let Some(values) = self.session.take() {
             request.extensions_mut().insert(SessionSeed(values));
         }

@@ -29,6 +29,7 @@
     - [Responses and errors](#differs-responses)
     - [Sessions, cookies, and CSRF](#differs-sessions)
     - [Encryption](#differs-encryption)
+    - [Authentication](#differs-authentication)
     - [Middleware and proxies](#differs-middleware)
     - [Validation](#differs-validation)
     - [Views and templates](#differs-views)
@@ -383,6 +384,14 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `@error('name') {{ $message }} @enderror` | `{% if error('name') %}{{ error('name') }}{% endif %}` |
 | `$request->merge([...])` | `request.merge(json!({ .. })).await?` |
 | `TransformsRequest` middleware | `request.transform_input(\|input\| ..)` in a middleware |
+| `config/auth.php` guards and providers | `with_auth(\|guards, _\| guards.session::<Users>("web"))`, with `UserProvider` implemented for your `Users` service |
+| `Auth::attempt($credentials, $remember)` | `auth.attempt(&email, &password).remember(remember).await?`, with an `Auth<User>` argument |
+| `Auth::user()`, `Auth::id()`, `Auth::check()` | `auth.user().await?`, `auth.id().await?`, `auth.check().await?` |
+| `Auth::login($user)`, `Auth::logout()` | `auth.login(&user).await?`, `auth.logout().await?` |
+| `Auth::guard('admin')` | `Auth<Admin>`, for the guard that authenticates `Admin` |
+| `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
+| `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
+| `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
 | `DB::select('select * from users where email = ?', [$email])` | `db::query!("SELECT * FROM users WHERE email = {email}").select().await?` |
 | `DB::connection('reporting')->select(..)` | `db::query!(db::connection("reporting")?, "..").select().await?` |
@@ -739,6 +748,18 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | --- | --- |
 | `Crypt::encrypt` serializes values other than strings with PHP's `serialize` | [`encrypt`](encryption.md#encrypting-other-types) serializes them as JSON, so only strings are interchangeable |
 
+<a name="differs-authentication"></a>
+### Authentication
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `session`, `token`, and request guards, with `eloquent` and `database` user providers | Session guards only. Implement [`UserProvider`](authentication.md#your-user-provider) for a service of your own |
+| `attempt` takes an array of credentials and returns `false` on failure | `attempt` takes the login and the password. On failure, it returns a validation error on `email`. Put other conditions, such as an active account, in `find_for_login`. [`validate`](authentication.md#handling-a-failed-login-yourself) returns `None` instead, for handling failure yourself |
+| A password change logs out other sessions only with the `AuthenticateSession` middleware, or `logoutOtherDevices` | Every session and remember cookie checks a fingerprint of the password hash, so any password change logs out the user's other sessions. `update_password` keeps the current one |
+| `logout` cycles the remember token only when the user has one, and the controller invalidates the session and regenerates its token | `logout` always gives a new remember token, and invalidates the session itself |
+| The remember cookie is `remember_web_<hash>`, and the session stores the user under `login_web_<hash>` | The remember cookie is `remember_web`, and the session stores the user under `_auth.web`. Their contents differ too, so a Laravel Classic application and a Laravel Omega application don't share logins |
+| `Login`, `Logout`, `Failed`, and other authentication events | Not yet |
+
 <a name="differs-middleware"></a>
 ### Middleware and proxies
 
@@ -966,7 +987,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Reverb, Pusher, Ably, Redis, and other transports | Reverb publishing and subscription authorization for private and presence channels, plus log and discard connections |
 | The `null` broadcaster discards events, and it's the default connection | The connection is named `discard`, so `BROADCAST_CONNECTION=discard` selects it. It's still the default, including when `BROADCAST_CONNECTION` is empty or `null`, which counts as unset |
 | Log and null broadcasters return no authorization response | Log and discard connections return 403 without issuing subscription grants |
-| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors. Applications establish identity and check access. Registration alone does not authenticate the request |
+| Channel callbacks receive the authenticated user from a guard | Channel handlers use ordinary extractors, so they take `Auth<User>` and call `user()`. Registration alone does not authenticate the request |
 | Channel callbacks return an access decision or member information | Private handlers return `bool` or `Result<bool>`. Presence handlers return `Option<Member>` or `Result<Option<Member>>`, with a trusted member ID and public information |
 | Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
 | One channel registry. Null callback results may fall through | Private and presence channels have separate registrations. The first matching handler decides access. `false` and `None` deny without trying later registrations |
@@ -975,4 +996,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and authentication. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, password resets, and email verification. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.

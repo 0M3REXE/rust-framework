@@ -72,7 +72,7 @@ A few more details about how `Valid<T>` reads input:
 - Laravel Omega collects decoding errors and rule errors together, so a bad type in one field doesn't hide a length error in another.
 - The struct receives its declared fields, including fields without rules. Serde ignores other submitted keys unless you add `#[serde(deny_unknown_fields)]`. Map and `serde_json::Value` fields keep their contents.
 
-The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, and `Vec` by their written type, so type aliases, `flatten`, and `deserialize_with` need a [manual `Validate` implementation](#validating-in-a-handler). The derive doesn't support field names that contain literal dots, because dots in rule paths mean nesting.
+The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](hashing.md#password-length) by their written type, so type aliases, `flatten`, and `deserialize_with` need a [manual `Validate` implementation](#validating-in-a-handler). The derive doesn't support field names that contain literal dots, because dots in rule paths mean nesting.
 
 <a name="validation-responses"></a>
 ## Validation responses
