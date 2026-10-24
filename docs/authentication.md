@@ -255,7 +255,7 @@ pub async fn show(user: Authenticated<User>) -> laravel::Result<Response> {
 }
 ```
 
-A guest gets the same response from `Authenticated<User>` as from the `Authenticate` middleware, as [Redirecting guests](#redirecting-guests) describes.
+For a guest, `Authenticated<User>` responds as the `Authenticate` middleware does. [Redirecting guests](#redirecting-guests) describes that response.
 
 For a page that guests see too, call `user` on `Auth`. It returns the logged-in user, or `None` for a guest:
 
@@ -270,13 +270,13 @@ pub async fn home(auth: Auth<User>) -> laravel::Result<Response> {
 }
 ```
 
-If you have a `Request` but can't take extractors, such as in Inertia's [`share`](inertia.md#shared-data), call `request.user()`. Name your user type, because nothing else there tells Rust which type you want:
+Where you have a `Request` but no extractors, such as in Inertia's [`share`](inertia.md#shared-data), call `request.user()`. Annotate the user type, because nothing else in that code tells Rust which type you want:
 
 ```rust
 let user: Option<User> = request.user().await?;
 ```
 
-`Auth`, `Authenticated`, and `request.user()` read the same state. Laravel Omega loads the user once per request, from the session or else from a remember cookie, and each call returns a clone of that user. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
+`Auth`, `Authenticated`, and `request.user()` read the same state. Laravel Omega loads the user once per request, from the session or else from a remember cookie. Each call returns a clone of that user. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
 
 `Auth` works wherever extractors do, such as middleware and [broadcast channel](broadcasting.md#authorizing-subscriptions) callbacks.
 
