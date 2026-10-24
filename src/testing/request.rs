@@ -242,8 +242,9 @@ impl TestRequest {
     }
 
     /// Send the request as a logged-in user, for the guard that authenticates the user's type.
-    /// The session isn't involved. Followed redirects act as the user too, even after a handler
-    /// logs them out.
+    /// The session isn't involved, and [`Authenticate::via`](crate::auth::Authenticate::via)
+    /// doesn't run its guard. Followed redirects act as the user too, even after a handler logs
+    /// them out.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -253,7 +254,7 @@ impl TestRequest {
     /// ```
     pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
         self.extensions
-            .insert(crate::auth::ActingAs(std::sync::Arc::new(user.clone())));
+            .insert(crate::auth::RequestUser(std::sync::Arc::new(user.clone())));
         self
     }
 

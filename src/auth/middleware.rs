@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use http::Method;
 
-use super::{ErasedGuard, INTENDED, Registry};
+use super::{Auth, ErasedGuard, Guard, INTENDED, Registry, RequestUser};
 use crate::container::Services;
 use crate::error::Result;
 use crate::http::middleware::{Middleware, Next};
@@ -45,6 +45,57 @@ impl Middleware for Authenticate {
         }
 
         Ok(Response::new(Redirect::to(route_to(login, ())?)))
+    }
+}
+
+impl Authenticate {
+    /// Lets through only requests that a [`Guard`] authenticates, such as by an API key. Others
+    /// get a `401`. On these routes, [`Auth`] returns the user the guard found.
+    ///
+    /// ```no_run
+    /// # use laravel::auth::{Authenticatable, Guard};
+    /// # use laravel::routing::Router;
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&laravel::hash::PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct ApiKeys;
+    /// # impl Guard for ApiKeys {
+    /// #     type User = User;
+    /// #     async fn user(&self, _: &laravel::http::Request) -> laravel::Result<Option<User>> { Ok(None) }
+    /// # }
+    /// # async fn index() {}
+    /// use laravel::auth::Authenticate;
+    ///
+    /// # fn routes(route: &mut Router) {
+    /// route.get("/orders", index).middleware(Authenticate::via(ApiKeys));
+    /// # }
+    /// ```
+    pub fn via<G: Guard>(guard: G) -> AuthenticateVia<G> {
+        AuthenticateVia(guard)
+    }
+}
+
+/// Lets through only requests that a [`Guard`] authenticates. See [`Authenticate::via`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AuthenticateVia<G>(G);
+
+impl<G: Guard> Middleware for AuthenticateVia<G> {
+    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
+        if request.extension::<RequestUser<G::User>>().is_none() {
+            let Some(user) = self.0.user(&request).await? else {
+                return Err(crate::abort_with(401, "Unauthenticated."));
+            };
+
+            let extensions = request.extensions_mut();
+            extensions.remove::<Auth<G::User>>();
+            extensions.insert(RequestUser(Arc::new(user)));
+        }
+
+        Ok(next.run(request).await)
     }
 }
 

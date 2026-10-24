@@ -57,10 +57,11 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
     }
 }
 
-/// The user a test request acts as, from
+/// A user that something other than the session already authenticated for this request: a
+/// [`Guard`](super::Guard) that [`Authenticate::via`](super::Authenticate::via) ran, or
 /// [`TestRequest::acting_as`](crate::testing::TestRequest::acting_as).
 #[derive(Clone)]
-pub(crate) struct ActingAs<U>(pub(crate) Arc<U>);
+pub(crate) struct RequestUser<U>(pub(crate) Arc<U>);
 
 /// The current request's authentication, for users of type `U`. Clones share it.
 ///
@@ -92,16 +93,26 @@ pub(crate) struct ActingAs<U>(pub(crate) Arc<U>);
 /// It loads the user once per request, from the session or else from a remember cookie. A session
 /// or remember cookie made before the user's password changed doesn't log them in, so changing a
 /// password logs the user out everywhere else.
+///
+/// On a route that [`Authenticate::via`](super::Authenticate::via) protects, the user is the one
+/// that route's [`Guard`](super::Guard) authenticated. Without a session guard for `U`, the methods
+/// that use the session, such as `login` and `logout`, fail there.
 pub struct Auth<U: Authenticatable>(Arc<State<U>>);
 
 struct State<U: Authenticatable> {
+    session: Option<Stateful<U>>,
+    current: Mutex<Current<U>>,
+}
+
+/// The session guard's parts, which only `Auth`s for a user type with a session guard, on a route
+/// with a session, have.
+struct Stateful<U: Authenticatable> {
     definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     session: Session,
     encrypter: Encrypter,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
-    current: Mutex<Current<U>>,
 }
 
 /// What a request knows about its user. A user's remember token is kept once this request knows
@@ -174,36 +185,41 @@ impl<U: Authenticatable> Auth<U> {
             .get::<Services>()
             .cloned()
             .ok_or_else(|| crate::abort_with(500, "`Auth` needs the application's services"))?;
-        let definition = services.resolve::<Registry>().await?.definition::<U>()?;
-        let session = extensions
-            .get::<Session>()
-            .cloned()
-            .ok_or_else(crate::session::missing)?;
-        let encrypter = extensions
-            .get::<AppEncrypter>()
-            .ok_or(KeyError::Missing)?
-            .get()?
-            .clone();
-        let provider = (definition.provider)(services).await?;
+        let registry = services.resolve::<Registry>().await?;
+        let preset = extensions.get::<RequestUser<U>>().map(|user| Arc::clone(&user.0));
 
-        let remembered = extensions
-            .get::<CookiesDecrypted>()
-            .filter(|cookies| cookies.decrypted(&definition.cookie))
-            .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == definition.cookie))
-            .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
-        let user = extensions
-            .get::<ActingAs<U>>()
-            .map_or(Loaded::NotYet, |acting| Loaded::User(Arc::clone(&acting.0)));
+        let session = match (&preset, registry.find::<U>(), extensions.get::<Session>()) {
+            (Some(_), None, _) | (Some(_), _, None) => None,
+            (_, definition, session) => {
+                let definition = definition.map_or_else(|| registry.definition::<U>(), Ok)?;
+                let session = session.cloned().ok_or_else(crate::session::missing)?;
+                let encrypter = extensions
+                    .get::<AppEncrypter>()
+                    .ok_or(KeyError::Missing)?
+                    .get()?
+                    .clone();
+                let provider = (definition.provider)(services).await?;
+                let remembered = extensions
+                    .get::<CookiesDecrypted>()
+                    .filter(|cookies| cookies.decrypted(&definition.cookie))
+                    .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == definition.cookie))
+                    .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
+
+                Some(Stateful {
+                    definition,
+                    provider,
+                    session,
+                    encrypter,
+                    cookies: extensions.get::<QueuedCookies>().cloned(),
+                    remembered,
+                })
+            }
+        };
 
         let auth = Self(Arc::new(State {
-            definition,
-            provider,
             session,
-            encrypter,
-            cookies: extensions.get::<QueuedCookies>().cloned(),
-            remembered,
             current: Mutex::new(Current {
-                user,
+                user: preset.map_or(Loaded::NotYet, Loaded::User),
                 remember_token: None,
             }),
         }));
@@ -264,7 +280,8 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// Fails when the provider fails, or the new hash can't be made or stored.
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
-        let user = self.0.provider.find_for_login(login).await?;
+        let provider = &self.stateful("validate")?.provider;
+        let user = provider.find_for_login(login).await?;
         let Some((user, hash)) = user.and_then(|user| {
             let hash = user.auth_password()?.clone();
             Some((user, hash))
@@ -279,9 +296,9 @@ impl<U: Authenticatable> Auth<U> {
 
         if hash::needs_rehash(&hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
             let rehashed = hash::make(password).await?;
-            self.0.provider.update_password(&user, &rehashed).await?;
+            provider.update_password(&user, &rehashed).await?;
 
-            return self.0.provider.find(&user.auth_id()).await;
+            return provider.find(&user.auth_id()).await;
         }
 
         Ok(Some(user))
@@ -344,15 +361,17 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the provider can't store the new remember token, or the session can't be
     /// invalidated.
     pub async fn logout(&self) -> Result<()> {
+        let state = self.stateful("logout")?;
+
         if let Some(user) = self.user().await? {
-            self.0
+            state
                 .provider
                 .update_remember_token(&user, &try_random(TOKEN_LENGTH)?)
                 .await?;
         }
 
-        self.forget_remember_cookie();
-        self.0.session.invalidate()?;
+        self.forget_remember_cookie(state);
+        state.session.invalidate()?;
         *self.current() = Current {
             user: Loaded::Guest,
             remember_token: None,
@@ -395,17 +414,18 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails with a `401` for a guest. Fails when the password can't be hashed, such as one over
     /// [`MAX_PASSWORD_BYTES`], or the provider fails.
     pub async fn update_password(&self, password: &Password) -> Result<()> {
+        let state = self.stateful("update_password")?;
         let user = self.user().await?.ok_or_else(unauthenticated)?;
         let hash = hash::make(password).await?;
-        self.0.provider.update_password(&user, &hash).await?;
+        state.provider.update_password(&user, &hash).await?;
 
-        let Some(user) = self.0.provider.find(&user.auth_id()).await? else {
+        let Some(user) = state.provider.find(&user.auth_id()).await? else {
             return self.logout().await;
         };
 
-        self.start_session(&user)?;
-        if let Some(token) = self.remember_token(&user) {
-            self.queue_remember_cookie(&user, token)?;
+        self.start_session(state, &user)?;
+        if let Some(token) = self.remember_token(state, &user) {
+            self.queue_remember_cookie(state, &user, token)?;
         }
         self.current().user = Loaded::User(Arc::new(user));
 
@@ -413,19 +433,20 @@ impl<U: Authenticatable> Auth<U> {
     }
 
     pub(super) async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
-        self.start_session(user)?;
+        let state = self.stateful("login")?;
+        self.start_session(state, user)?;
 
         if remember {
             let token = match user.remember_token().filter(|token| !token.is_empty()) {
                 Some(token) => token.to_owned(),
                 None => {
                     let token = try_random(TOKEN_LENGTH)?;
-                    self.0.provider.update_remember_token(user, &token).await?;
+                    state.provider.update_remember_token(user, &token).await?;
                     token
                 }
             };
 
-            self.queue_remember_cookie(user, token)?;
+            self.queue_remember_cookie(state, user, token)?;
         }
 
         self.current().user = Loaded::User(Arc::new(user.clone()));
@@ -446,17 +467,19 @@ impl<U: Authenticatable> Auth<U> {
     /// The user from the session, or else from the remember cookie. A session or cookie whose
     /// password fingerprint is stale logs nobody in, and is removed.
     async fn load(&self) -> Result<Option<U>> {
-        let state = &self.0;
+        let Some(state) = &self.0.session else {
+            return Ok(None);
+        };
 
         if let Some(stored) = state.session.get::<Stored<U::Id>>(&state.definition.session_key) {
             let user = state.provider.find(&stored.id).await?;
 
-            if let Some(user) = user.filter(|user| self.fingerprint_matches(user, &stored.fingerprint)) {
+            if let Some(user) = user.filter(|user| fingerprint_matches(state, user, &stored.fingerprint)) {
                 return Ok(Some(user));
             }
 
             state.session.invalidate()?;
-            self.forget_remember_cookie();
+            self.forget_remember_cookie(state);
             return Ok(None);
         }
 
@@ -467,31 +490,29 @@ impl<U: Authenticatable> Auth<U> {
         let user = state.provider.find(&remembered.id).await?.filter(|user| {
             user.remember_token()
                 .is_some_and(|token| bool::from(token.as_bytes().ct_eq(remembered.token.as_bytes())))
-                && self.fingerprint_matches(user, &remembered.fingerprint)
+                && fingerprint_matches(state, user, &remembered.fingerprint)
         });
 
         match user {
             Some(user) => {
-                self.start_session(&user)?;
+                self.start_session(state, &user)?;
                 self.current().remember_token = Some(remembered.token.clone());
                 Ok(Some(user))
             }
             None => {
-                self.forget_remember_cookie();
+                self.forget_remember_cookie(state);
                 Ok(None)
             }
         }
     }
 
-    fn start_session(&self, user: &U) -> Result<()> {
-        let state = &self.0;
-
+    fn start_session(&self, state: &Stateful<U>, user: &U) -> Result<()> {
         state.session.regenerate()?;
         state.session.put(
             &state.definition.session_key,
             Stored {
                 id: user.auth_id(),
-                fingerprint: self.fingerprint(user, state.encrypter.key()),
+                fingerprint: fingerprint(user, state.encrypter.key()),
             },
         );
 
@@ -500,20 +521,19 @@ impl<U: Authenticatable> Auth<U> {
 
     /// The remember token to reuse for a new remember cookie: one this request set or logged in
     /// with, or the one in a remember cookie the browser sent for this user.
-    fn remember_token(&self, user: &U) -> Option<String> {
+    fn remember_token(&self, state: &Stateful<U>, user: &U) -> Option<String> {
         if let Some(token) = self.current().remember_token.clone() {
             return Some(token);
         }
 
-        self.0
+        state
             .remembered
             .as_ref()
             .filter(|remembered| remembered.id == user.auth_id() && user.remember_token() == Some(&remembered.token))
             .map(|remembered| remembered.token.clone())
     }
 
-    fn queue_remember_cookie(&self, user: &U, token: String) -> Result<()> {
-        let state = &self.0;
+    fn queue_remember_cookie(&self, state: &Stateful<U>, user: &U, token: String) -> Result<()> {
         let cookies = state.cookies.as_ref().ok_or_else(|| {
             crate::abort_with(
                 500,
@@ -524,7 +544,7 @@ impl<U: Authenticatable> Auth<U> {
         let value = serde_json::to_string(&Remembered {
             id: user.auth_id(),
             token: token.clone(),
-            fingerprint: self.fingerprint(user, state.encrypter.key()),
+            fingerprint: fingerprint(user, state.encrypter.key()),
         })?;
         cookies.queue(Cookie::new(state.definition.cookie.clone(), value).forever());
         self.current().remember_token = Some(token);
@@ -532,9 +552,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    fn forget_remember_cookie(&self) {
-        let state = &self.0;
-
+    fn forget_remember_cookie(&self, state: &Stateful<U>) {
         if (state.remembered.is_some() || self.current().remember_token.is_some())
             && let Some(cookies) = &state.cookies
         {
@@ -542,24 +560,37 @@ impl<U: Authenticatable> Auth<U> {
         }
     }
 
-    /// A keyed hash of the user's password hash, which changes whenever the password does.
-    fn fingerprint(&self, user: &U, key: &[u8]) -> String {
-        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
-        mac.update(user.auth_password().map_or("", |hash| hash.as_str()).as_bytes());
-
-        hex::encode(mac.finalize().into_bytes())
-    }
-
-    fn fingerprint_matches(&self, user: &U, fingerprint: &str) -> bool {
-        self.0
-            .encrypter
-            .keys()
-            .any(|key| bool::from(self.fingerprint(user, key).as_bytes().ct_eq(fingerprint.as_bytes())))
+    /// The session guard's parts, for a method that needs them.
+    fn stateful(&self, method: &str) -> Result<&Stateful<U>> {
+        self.0.session.as_ref().ok_or_else(|| {
+            crate::abort_with(
+                500,
+                format!(
+                    "`Auth::{method}` needs a session guard for `{}` and a session, but this request's user came from a request guard",
+                    std::any::type_name::<U>()
+                ),
+            )
+        })
     }
 
     fn current(&self) -> MutexGuard<'_, Current<U>> {
         self.0.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A keyed hash of the user's password hash, which changes whenever the password does.
+fn fingerprint<U: Authenticatable>(user: &U, key: &[u8]) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(user.auth_password().map_or("", |hash| hash.as_str()).as_bytes());
+
+    hex::encode(mac.finalize().into_bytes())
+}
+
+fn fingerprint_matches<U: Authenticatable>(state: &Stateful<U>, user: &U, fingerprint: &str) -> bool {
+    state
+        .encrypter
+        .keys()
+        .any(|key| bool::from(self::fingerprint(user, key).as_bytes().ct_eq(fingerprint.as_bytes())))
 }
 
 fn unauthenticated() -> Error {

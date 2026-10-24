@@ -37,6 +37,9 @@
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware.
+//!
+//! To authenticate requests by something other than the session, such as an API key, implement
+//! [`Guard`] and protect routes with [`Authenticate::via`].
 
 mod guard;
 mod middleware;
@@ -52,9 +55,9 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub(crate) use self::guard::ActingAs;
 pub use self::guard::Auth;
-pub use self::middleware::{Authenticate, RedirectIfAuthenticated};
+pub(crate) use self::guard::RequestUser;
+pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 use crate::container::Services;
 use crate::error::Result;
 use crate::hash::PasswordHash;
@@ -203,6 +206,56 @@ pub trait UserProvider: Send + Sync + 'static {
     fn update_remember_token(&self, user: &Self::User, token: &str) -> impl Future<Output = Result<()>> + Send;
 }
 
+/// Authenticates a request from the request itself, such as from an API key in its
+/// `Authorization` header, without a session.
+///
+/// Protect routes with [`Authenticate::via`], which runs the guard for each request. [`Auth`]
+/// then returns the user the guard found, in handlers and later middleware.
+///
+/// ```no_run
+/// # mod app {
+/// # use laravel::auth::Authenticatable;
+/// # use laravel::hash::PasswordHash;
+/// # #[derive(Clone)] pub struct User;
+/// # impl Authenticatable for User {
+/// #     type Id = u64;
+/// #     fn auth_id(&self) -> u64 { 1 }
+/// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
+/// #     fn remember_token(&self) -> Option<&str> { None }
+/// # }
+/// # pub struct Users;
+/// # impl Users { pub async fn find_by_api_key(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) } }
+/// # }
+/// # use app::{User, Users};
+/// use laravel::auth::Guard;
+/// use laravel::http::Request;
+///
+/// pub struct ApiKeys;
+///
+/// impl Guard for ApiKeys {
+///     type User = User;
+///
+///     async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+///         let Some(key) = request.bearer_token() else {
+///             return Ok(None);
+///         };
+///
+///         laravel::resolve::<Users>().await?.find_by_api_key(key).await
+///     }
+/// }
+/// ```
+pub trait Guard: Send + Sync + 'static {
+    /// The users this guard authenticates.
+    type User: Authenticatable;
+
+    /// The user the request authenticates as, or `None` when it doesn't authenticate anyone.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the user can't be looked up, such as when the database is down.
+    fn user(&self, request: &Request) -> impl Future<Output = Result<Option<Self::User>>> + Send;
+}
+
 /// The application's guards, which [`with_auth`](crate::foundation::ApplicationBuilder::with_auth)
 /// registers.
 ///
@@ -320,11 +373,14 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
-    fn definition<U: Authenticatable>(&self) -> Result<Arc<guard::Definition<U>>> {
+    fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
         self.definitions
             .get(&TypeId::of::<U>())
             .and_then(|definition| Arc::clone(definition).downcast().ok())
-            .ok_or_else(|| {
+    }
+
+    fn definition<U: Authenticatable>(&self) -> Result<Arc<guard::Definition<U>>> {
+        self.find().ok_or_else(|| {
                 crate::abort_with(
                     500,
                     format!(

@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::auth::{Auth, Authenticatable, Authenticate, RedirectIfAuthenticated, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Authenticate, Guard, RedirectIfAuthenticated, UserProvider};
 use laravel::hash::{self, Password, PasswordHash};
 use laravel::prelude::*;
 use laravel::testing::{MakesHttpRequests, TestResponse};
@@ -123,6 +123,18 @@ async fn dashboard(auth: Auth<User>) -> laravel::Result<String> {
     Ok(format!("Hello, {}", user.email))
 }
 
+async fn me(auth: Auth<User>) -> laravel::Result<String> {
+    let user = auth.user().await?.or_abort(401)?;
+
+    Ok(format!("Hello, {}", user.email))
+}
+
+async fn api_logout(auth: Auth<User>) -> laravel::Result<NoContent> {
+    auth.logout().await?;
+
+    Ok(NoContent)
+}
+
 async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     auth.logout().await?;
 
@@ -137,6 +149,21 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back())
+}
+
+/// Authenticates a request whose bearer token is a user's email address.
+struct EmailTokens;
+
+impl Guard for EmailTokens {
+    type User = User;
+
+    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+        let Some(token) = request.bearer_token() else {
+            return Ok(None);
+        };
+
+        laravel::resolve::<Users>().await?.find_for_login(token).await
+    }
 }
 
 fn app(users: &Arc<Users>) -> Application {
@@ -160,6 +187,12 @@ fn app(users: &Arc<Users>) -> Application {
                 route.get("/dashboard", dashboard).middleware(Authenticate);
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
+            });
+            routing.api(|route| {
+                route.middleware(Authenticate::via(EmailTokens)).group(|route| {
+                    route.get("/me", me);
+                    route.post("/logout", api_logout);
+                });
             });
         })
         .create()
@@ -426,4 +459,42 @@ async fn tests_can_act_as_a_user_without_logging_in() {
         .await
         .assert_ok()
         .assert_see("Hello, taylor@example.com");
+}
+
+#[tokio::test]
+async fn request_guards_authenticate_routes_without_a_session() {
+    let (app, _) = with_taylor().await;
+
+    app.get("/api/me")
+        .header("authorization", "Bearer taylor@example.com")
+        .await
+        .assert_ok()
+        .assert_see("Hello, taylor@example.com");
+    app.get("/api/me")
+        .header("authorization", "Bearer nobody@example.com")
+        .await
+        .assert_unauthorized();
+    app.get("/api/me").await.assert_unauthorized();
+}
+
+#[tokio::test]
+async fn request_guards_let_tests_act_as_a_user() {
+    let (app, users) = with_taylor().await;
+
+    app.get("/api/me")
+        .acting_as(&users.get("taylor@example.com"))
+        .await
+        .assert_ok()
+        .assert_see("Hello, taylor@example.com");
+}
+
+#[tokio::test]
+async fn session_methods_fail_for_users_from_a_request_guard() {
+    let (app, _) = with_taylor().await;
+
+    app.post("/api/logout")
+        .header("authorization", "Bearer taylor@example.com")
+        .await
+        .assert_server_error()
+        .assert_see("needs a session guard");
 }

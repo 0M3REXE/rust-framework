@@ -15,6 +15,7 @@
     - [Redirecting guests](#redirecting-guests)
     - [Pages for guests only](#pages-for-guests-only)
 - [Logging out](#logging-out)
+- [Authenticating requests without a session](#request-guards)
 - [Passwords](#passwords)
     - [Password fields](#password-fields)
     - [Changing a password](#changing-a-password)
@@ -293,6 +294,58 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
 ```
 
 It gives the user a new remember token and deletes the remember cookie. Then it removes the session's data and gives the session a new ID and CSRF token.
+
+<a name="request-guards"></a>
+## Authenticating requests without a session
+
+Some requests carry their credentials themselves, such as an API client that sends an API key in its `Authorization` header. To authenticate these requests, implement `Guard`. Its `user` method returns the user the request authenticates as, or `None`:
+
+```rust
+use laravel::auth::Guard;
+use laravel::http::Request;
+
+pub struct ApiKeys;
+
+impl Guard for ApiKeys {
+    type User = User;
+
+    async fn user(&self, request: &Request) -> laravel::Result<Option<User>> {
+        let Some(key) = request.bearer_token() else {
+            return Ok(None);
+        };
+
+        laravel::resolve::<Users>().await?.find_by_api_key(key).await
+    }
+}
+```
+
+`find_by_api_key` is your own method. Store a hash of each key, not the key itself, and look the user up by the hash.
+
+Protect routes with `Authenticate::via`, which runs the guard for each request:
+
+```rust
+use laravel::auth::Authenticate;
+
+route.middleware(Authenticate::via(ApiKeys)).group(|route| {
+    route.get("/orders", orders::index);
+});
+```
+
+A request that the guard doesn't authenticate gets a `401`. Otherwise, `Auth<User>` returns the user the guard found, in your handlers and in later middleware:
+
+```rust
+pub async fn index(auth: Auth<User>) -> laravel::Result<Json<Vec<Order>>> {
+    let user = auth.user().await?.or_abort(401)?;
+
+    Ok(Json(Orders.for_user(user.id).await?))
+}
+```
+
+A guard doesn't need `with_auth`, a `UserProvider`, or a session, so it works on routes in the `api` group. The guard's user type must still implement `Authenticatable`.
+
+`login`, `attempt`, `validate`, `logout`, and `update_password` need a session guard for the user type and a session. Routes in the `api` group have no session, so these methods fail there with a server error.
+
+Different routes can use different guards for the same user type, such as `Authenticate::via(ApiKeys)` for your API and `Authenticate` for your pages. In tests, [`acting_as`](#testing) also works on routes that a guard protects. The guard doesn't run for those requests.
 
 <a name="passwords"></a>
 ## Passwords

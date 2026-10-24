@@ -390,6 +390,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `Auth::login($user)`, `Auth::logout()` | `auth.login(&user).await?`, `auth.logout().await?` |
 | `Auth::guard('admin')` | `Auth<Admin>`, for the guard that authenticates `Admin` |
 | `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
+| `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | `impl Guard for ApiKeys`, and `Authenticate::via(ApiKeys)` on the routes |
 | `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
@@ -753,7 +754,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| `session`, `token`, and request guards, with `eloquent` and `database` user providers | Session guards only. Implement [`UserProvider`](authentication.md#your-user-provider) for a service of your own |
+| `session`, `token`, and request guards, with `eloquent` and `database` user providers | Session guards, for which you implement [`UserProvider`](authentication.md#your-user-provider) for a service of your own, and [request guards](authentication.md#request-guards). There's no `token` guard |
 | `attempt` takes an array of credentials and returns `false` on failure | `attempt` takes the login and the password. On failure, it returns a validation error on `email`. Put other conditions, such as an active account, in `find_for_login`. [`validate`](authentication.md#handling-a-failed-login-yourself) returns `None` instead, for handling failure yourself |
 | A password change logs out other sessions only with the `AuthenticateSession` middleware, or `logoutOtherDevices` | Every session and remember cookie checks a fingerprint of the password hash, so any password change logs out the user's other sessions. `update_password` keeps the current one |
 | `logout` cycles the remember token only when the user has one, and the controller invalidates the session and regenerates its token | `logout` always gives a new remember token, and invalidates the session itself |
