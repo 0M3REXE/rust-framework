@@ -148,6 +148,18 @@ async fn whoami(
     Ok(format!("{} {} {}", from_request.email, from_auth.email, user.email))
 }
 
+/// Logs out, then asks for the user again.
+async fn logout_and_ask(auth: Auth<User>, request: Request) -> laravel::Result<String> {
+    let before = request.user::<User>().await?.map(|user| user.email);
+    auth.logout().await?;
+    let after = request.user::<User>().await?.map(|user| user.email);
+
+    Ok(format!(
+        "{before:?} {after:?} {:?}",
+        auth.user().await?.map(|user| user.email)
+    ))
+}
+
 async fn api_logout(auth: Auth<User>) -> laravel::Result<NoContent> {
     auth.logout().await?;
 
@@ -235,6 +247,7 @@ fn app(users: &Arc<Users>) -> Application {
                 route.get("/dashboard", dashboard).middleware(Authenticate);
                 route.get("/billing", billing);
                 route.get("/whoami", whoami);
+                route.post("/logout-and-ask", logout_and_ask);
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
             });
@@ -379,6 +392,18 @@ async fn inertia_shares_the_user_from_the_request() {
         }
         request.await.assert_inertia().component("Home").equals("email", email);
     }
+}
+
+#[tokio::test]
+async fn the_request_has_no_user_after_logging_out() {
+    let (app, _) = with_taylor().await;
+    let response = log_in(&app, "secret-password", true).await;
+
+    app.post("/logout-and-ask")
+        .with_cookies_from(&response)
+        .await
+        .assert_ok()
+        .assert_see(r#"Some("taylor@example.com") None None"#);
 }
 
 #[tokio::test]

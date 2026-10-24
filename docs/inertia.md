@@ -81,15 +81,30 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
-To share the logged-in user, call [`request.user()`](authentication.md#retrieving-the-logged-in-user). Share only the fields your pages need. `PasswordHash` doesn't implement `Serialize`, so a user type with a password can't be shared whole:
+To share the logged-in user, call [`request.user()`](authentication.md#retrieving-the-logged-in-user). Pages receive `null` for a guest:
 
 ```rust
 async fn share(&self, request: &Request) -> laravel::Result<Props> {
     let user: Option<User> = request.user().await?;
 
     Ok(props! {
-        user => user.map(|user| json!({ "name": user.name, "email": user.email })),
+        auth => json!({ "user": user }),
     })
+}
+```
+
+Your user type needs to implement `Serialize`. Skip its password and remember token, so pages never receive them:
+
+```rust
+#[derive(Clone, Serialize)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    #[serde(skip_serializing)]
+    pub password: Option<PasswordHash>,
+    #[serde(skip_serializing)]
+    pub remember_token: Option<String>,
 }
 ```
 
