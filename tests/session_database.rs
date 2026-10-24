@@ -1,11 +1,13 @@
 use std::time::Duration;
 
 use laravel::Application;
+use laravel::auth::{Auth, Authenticatable, UserProvider};
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
 use laravel::config::session::{Driver, Lottery};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::db::{self, AnyConnection, DatabaseManager};
+use laravel::hash::PasswordHash;
 use laravel::http::Request;
 use laravel::testing::MakesHttpRequests;
 use serde_json::json;
@@ -13,6 +15,49 @@ use serde_json::json;
 use crate::support::TempDir;
 
 const TABLE: &str = "omega_sessions";
+
+/// Taylor, whose ID is 7, is the only user.
+#[derive(Default)]
+struct Users;
+
+#[derive(Clone)]
+struct User;
+
+impl Authenticatable for User {
+    type Id = u64;
+
+    fn auth_id(&self) -> u64 {
+        7
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}
+
+impl UserProvider for Users {
+    type User = User;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
+        Ok((*id == 7).then_some(User))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
 
 fn create_table(connection: &AnyConnection) -> String {
     let payload = match connection.driver() {
@@ -42,6 +87,12 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
             config.session.table = TABLE.into();
             config.session.lottery = lottery;
         })
+        .with_services(|app| {
+            app.instance(Users);
+        })
+        .with_auth(|guards, _| {
+            guards.session::<Users>("web");
+        })
         .with_middleware(|middleware, _| {
             middleware.trust_proxies(["10.0.0.0/8"]);
         })
@@ -67,6 +118,14 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                     let session = request.session()?;
                     session.invalidate()?;
                     Ok::<_, laravel::Error>(session.id())
+                });
+                route.post("/auth/login", |auth: Auth<User>, request: Request| async move {
+                    auth.login(&User).await?;
+                    Ok::<_, laravel::Error>(request.session()?.id())
+                });
+                route.post("/auth/logout", |auth: Auth<User>, request: Request| async move {
+                    auth.logout().await?;
+                    Ok::<_, laravel::Error>(request.session()?.id())
                 });
             });
         })
@@ -156,6 +215,24 @@ async fn identity_contract(app: &Application) -> laravel::Result<()> {
 
     app.get("/show").with_cookies_from(&first).await;
     assert_eq!(identity(app, &id).await?, (None, Some("127.0.0.1".into()), None));
+
+    let login = app.post("/auth/login").with_cookies_from(&first).await;
+    let login_id = login.text();
+    assert_eq!(
+        identity(app, &login_id).await?.0,
+        Some(7),
+        "the row records the logged-in user"
+    );
+
+    app.get("/show").with_cookies_from(&login).await;
+    assert_eq!(
+        identity(app, &login_id).await?.0,
+        Some(7),
+        "later requests keep the user"
+    );
+
+    let guest_id = app.post("/auth/logout").with_cookies_from(&login).await.text();
+    assert_eq!(identity(app, &guest_id).await?.0, None, "logging out clears the user");
     Ok(())
 }
 

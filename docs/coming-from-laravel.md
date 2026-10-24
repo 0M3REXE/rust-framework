@@ -738,7 +738,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `regenerate()` keeps the old ID's stored session until `regenerate(true)` or garbage collection | `regenerate()` always destroys it, as logging in does in Laravel Classic |
 | The `cookie` driver keeps the session ID in the session cookie and the data in a second cookie, named by the ID | The session cookie holds both, so cookie sessions can't be shared with a Laravel Classic application. Other drivers' session cookies can |
 | The `redis` driver keeps sessions through the `redis` cache store, PHP-serialized, under `REDIS_PREFIX` and the cache prefix, and `SESSION_STORE` can pick another store | It keeps the JSON payload directly on `SESSION_CONNECTION`, under the cache prefix alone, so Redis sessions can't be shared with a Laravel Classic application. There's no `SESSION_STORE` |
-| The `sessions` table's `payload` is base64 and its `last_activity` an `INTEGER` | The `payload` is the JSON as it is, and `last_activity` is a `BIGINT`, so it lasts past 2038. Payloads are JSON rather than PHP's `serialize`, so a table can't be shared with a Laravel Classic application. `user_id` stays `NULL` until there's authentication |
+| The `sessions` table's `payload` is base64 and its `last_activity` an `INTEGER` | The `payload` is the JSON as it is, and `last_activity` is a `BIGINT`, so it lasts past 2038. Payloads are JSON rather than PHP's `serialize`, so a table can't be shared with a Laravel Classic application. |
 
 <a name="differs-encryption"></a>
 ### Encryption

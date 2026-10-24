@@ -334,7 +334,10 @@ impl Guards {
         for entry in self.entries {
             let (definition, guard) = (entry.build)(&entry.name, entry.redirects);
 
-            registry.default.get_or_insert_with(|| Arc::clone(&guard));
+            if registry.default.is_none() {
+                registry.default = Some(Arc::clone(&guard));
+                registry.default_user_key = Some(format!("{}.id", session_key(&entry.name)));
+            }
             registry.definitions.insert(entry.user, definition);
         }
 
@@ -375,9 +378,21 @@ impl SessionGuard<'_> {
 pub(crate) struct Registry {
     definitions: HashMap<TypeId, Arc<dyn Any + Send + Sync>>,
     default: Option<Arc<dyn ErasedGuard>>,
+    default_user_key: Option<String>,
+}
+
+/// The session key under which a guard stores its logged-in user.
+pub(crate) fn session_key(guard: &str) -> String {
+    format!("_auth.{guard}")
 }
 
 impl Registry {
+    /// The session key of the default guard's user ID, which the `database` session store
+    /// records as the session's `user_id`.
+    pub(crate) fn default_user_key(&self) -> Option<&str> {
+        self.default_user_key.as_deref()
+    }
+
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
         self.definitions
             .get(&TypeId::of::<U>())

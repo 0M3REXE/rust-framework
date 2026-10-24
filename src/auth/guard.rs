@@ -39,7 +39,7 @@ pub(crate) struct Definition<U: Authenticatable> {
 impl<U: Authenticatable> Definition<U> {
     pub(crate) fn new(name: &str, redirects: Redirects, provider: ResolveProvider<U>) -> Self {
         Self {
-            session_key: format!("_auth.{name}"),
+            session_key: super::session_key(name),
             cookie: format!("remember_{name}"),
             redirects,
             provider,

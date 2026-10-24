@@ -108,12 +108,14 @@ impl<S: SessionStore> SessionStore for Arc<S> {
 }
 
 /// Who a session belongs to, as of the request saving it: the client's IP
-/// address and user agent. Stores may keep it so users can see where
-/// they're signed in, as the `database` driver does.
+/// address and user agent, and the ID of the user logged in with the
+/// default guard. Stores may keep it so users can see where they're signed
+/// in, as the `database` driver does.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Identity {
     ip_address: Option<IpAddr>,
     user_agent: Option<String>,
+    pub(super) user_id: Option<serde_json::Value>,
 }
 
 const USER_AGENT_LENGTH: usize = 500;
@@ -130,6 +132,7 @@ impl Identity {
         Self {
             ip_address: request.ip(),
             user_agent,
+            user_id: None,
         }
     }
 
@@ -141,6 +144,13 @@ impl Identity {
     /// The client's `User-Agent` header, up to its first 500 characters.
     pub fn user_agent(&self) -> Option<&str> {
         self.user_agent.as_deref()
+    }
+
+    /// The ID of the user logged in with the session through the default
+    /// [guard](crate::auth::Guards), as it serializes, such as a number or a
+    /// string. `None` for a guest.
+    pub fn user_id(&self) -> Option<&serde_json::Value> {
+        self.user_id.as_ref()
     }
 }
 

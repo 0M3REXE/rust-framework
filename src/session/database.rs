@@ -5,7 +5,7 @@ use super::middleware::Backend;
 use super::{Identity, SessionStore};
 use crate::container::Registrar;
 use crate::db::template::{is_identifier_path, prepare};
-use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver};
+use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver, Value};
 use crate::error::{Error, Result};
 
 struct DatabaseStore {
@@ -54,6 +54,7 @@ impl DatabaseStore {
             &[
                 ("table", &self.table),
                 ("id", "id"),
+                ("user_id", "user_id"),
                 ("ip_address", "ip_address"),
                 ("user_agent", "user_agent"),
                 ("payload", "payload"),
@@ -87,14 +88,16 @@ impl SessionStore for DatabaseStore {
         let connection = self.connection()?;
         let upsert = match connection.driver() {
             Driver::MySql => {
-                "INSERT INTO {table} ({id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {ip_address} = VALUES({ip_address}), \
+                "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
+                 VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
+                 {ip_address} = VALUES({ip_address}), \
                  {user_agent} = VALUES({user_agent}), {payload} = VALUES({payload}), \
                  {last_activity} = VALUES({last_activity})"
             }
             _ => {
-                "INSERT INTO {table} ({id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {ip_address} = excluded.{ip_address}, \
+                "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
+                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
+                 {ip_address} = excluded.{ip_address}, \
                  {user_agent} = excluded.{user_agent}, {payload} = excluded.{payload}, \
                  {last_activity} = excluded.{last_activity}"
             }
@@ -102,6 +105,7 @@ impl SessionStore for DatabaseStore {
 
         self.query(&connection, upsert)
             .bind(id)
+            .bind(user_id(identity))
             .bind(identity.ip_address().map(|ip| ip.to_string()))
             .bind(identity.user_agent())
             .bind(payload)
@@ -143,4 +147,18 @@ fn now() -> i64 {
 
 fn idle_since(lifetime: Duration) -> i64 {
     now().saturating_sub(i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX))
+}
+
+/// Bind the user's ID as the column type it most likely has: integers for a `BIGINT`, UUIDs for a PostgreSQL `UUID`,
+/// and other strings as text.
+fn user_id(identity: &Identity) -> Value<'_> {
+    match identity.user_id() {
+        Some(serde_json::Value::Number(id)) if id.is_i64() => Value::BigInteger(id.as_i64()),
+        Some(serde_json::Value::Number(id)) if id.is_u64() => Value::UnsignedInteger(id.as_u64()),
+        Some(serde_json::Value::String(id)) => match uuid::Uuid::parse_str(id) {
+            Ok(uuid) => Value::Uuid(Some(uuid)),
+            Err(_) => Value::Text(Some(id.as_str().into())),
+        },
+        _ => Value::BigInteger(None),
+    }
 }

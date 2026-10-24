@@ -31,6 +31,8 @@ You decide where users live, and you implement two traits that tell Laravel Omeg
 
 ```rust
 use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::validation::Valid;
 
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
     auth.attempt(&form.email, &form.password).remember(form.remember).await?;
@@ -157,7 +159,9 @@ Each guard authenticates one user type, so `Auth<User>` finds the guard for `Use
 ```rust
 use laravel::auth::Auth;
 use laravel::hash::Password;
+use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
 pub struct Login {
@@ -188,7 +192,9 @@ On success, `attempt` gives the session a new ID to prevent session fixation, st
 `attempt` calls `validate`, then `login`. To decide what a failed login does, call the two yourself. `validate` returns the user whose credentials match, without logging them in:
 
 ```rust
-use laravel::validation::invalid;
+use laravel::auth::Auth;
+use laravel::prelude::*;
+use laravel::validation::{Valid, invalid};
 
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
     let Some(user) = auth.validate(&form.email, &form.password).await? else {
@@ -215,6 +221,11 @@ Like `attempt`, `validate` takes as long to fail whether or not the account exis
 To log in a user without checking a password, such as one who just signed up, pass them to `login`:
 
 ```rust
+use laravel::auth::Auth;
+use laravel::hash;
+use laravel::prelude::*;
+use laravel::validation::Valid;
+
 pub async fn sign_up(auth: Auth<User>, users: Inject<Users>, Valid(form): Valid<SignUp>) -> laravel::Result<Redirect> {
     let password = hash::make(&form.password).await?;
     let user = users.create(&form.name, &form.email, password).await?;
@@ -236,6 +247,10 @@ pub async fn sign_up(auth: Auth<User>, users: Inject<Users>, Valid(form): Valid<
 `user` returns the logged-in user, or `None` for a guest:
 
 ```rust
+use laravel::auth::Auth;
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+
 pub async fn show(auth: Auth<User>) -> laravel::Result<Response> {
     let user = auth.user().await?.or_abort(401)?;
 
@@ -286,6 +301,9 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 `logout` logs the user out on this device, and their remember cookies out everywhere:
 
 ```rust
+use laravel::auth::Auth;
+use laravel::prelude::*;
+
 pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     auth.logout().await?;
 
@@ -338,6 +356,9 @@ route.middleware(Authenticate::via::<ApiKeys>()).group(|route| {
 If the guard returns `None`, the request gets a `401`. Otherwise, `Auth<User>` returns the guard's user in your handlers and in later middleware:
 
 ```rust
+use laravel::auth::Auth;
+use laravel::prelude::*;
+
 pub async fn index(auth: Auth<User>, orders: Inject<Orders>) -> laravel::Result<Json<Vec<Order>>> {
     let user = auth.user().await?.or_abort(401)?;
 
@@ -371,6 +392,12 @@ The session and the remember cookie keep a fingerprint of the user's password ha
 To change the logged-in user's password, use `update_password`. It hashes the password, stores the hash with your provider's `update_password`, and keeps the current device logged in with a new session ID:
 
 ```rust
+use laravel::auth::Auth;
+use laravel::hash::Password;
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate, invalid};
+use serde::Deserialize;
+
 #[derive(Deserialize, Validate)]
 pub struct UpdatePassword {
     #[validate(required)]
@@ -405,6 +432,9 @@ A user whose `auth_password` is `None`, such as one who signs in through another
 To send a test request as a logged-in user, use `acting_as`:
 
 ```rust
+use laravel::hash;
+use laravel::prelude::*;
+
 #[laravel::test]
 async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> {
     let password = hash::make("password").await?;
