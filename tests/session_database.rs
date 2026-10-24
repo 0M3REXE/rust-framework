@@ -393,6 +393,40 @@ async fn postgres_keeps_sessions_in_the_table() -> laravel::Result<()> {
     session_contract(&app).await
 }
 
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_stores_guests_in_a_uuid_user_id_column() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let app = application(ConnectionConfig::new(url), NEVER).await?;
+    sessions(&app)
+        .await?
+        .query(db::sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {TABLE} ALTER COLUMN user_id TYPE UUID USING NULL"
+        )))
+        .statement()
+        .await?;
+
+    let id = app
+        .post("/remember")
+        .json(json!({ "name": "Taylor" }))
+        .await
+        .assert_ok()
+        .text();
+    let row = sessions(&app)
+        .await?
+        .query(db::sqlx::AssertSqlSafe(format!(
+            "SELECT user_id IS NULL FROM {TABLE} WHERE id = $1"
+        )))
+        .bind(id)
+        .select_one()
+        .await?
+        .expect("the session is stored");
+    assert!(row.try_get::<bool>(0_usize)?, "a guest's user_id is NULL");
+
+    Ok(())
+}
+
 #[cfg(feature = "database-mysql")]
 #[tokio::test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]

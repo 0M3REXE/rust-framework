@@ -89,23 +89,30 @@ impl SessionStore for DatabaseStore {
         let upsert = match connection.driver() {
             Driver::MySql => {
                 "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
+                 VALUES (?, {user_id_value}, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
                  {ip_address} = VALUES({ip_address}), \
                  {user_agent} = VALUES({user_agent}), {payload} = VALUES({payload}), \
                  {last_activity} = VALUES({last_activity})"
             }
             _ => {
                 "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
+                 VALUES (?, {user_id_value}, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
                  {ip_address} = excluded.{ip_address}, \
                  {user_agent} = excluded.{user_agent}, {payload} = excluded.{payload}, \
                  {last_activity} = excluded.{last_activity}"
             }
         };
 
-        self.query(&connection, upsert)
-            .bind(id)
-            .bind(user_id(identity))
+        // A guest's ID is a literal NULL, which fits whatever type the column has. A bound NULL needs a type, and
+        // PostgreSQL rejects one that doesn't match the column...
+        let user_id = user_id(identity);
+        let upsert = upsert.replace("{user_id_value}", if user_id.is_some() { "?" } else { "NULL" });
+        let mut query = self.query(&connection, &upsert).bind(id);
+        if let Some(user_id) = user_id {
+            query = query.bind(user_id);
+        }
+
+        query
             .bind(identity.ip_address().map(|ip| ip.to_string()))
             .bind(identity.user_agent())
             .bind(payload)
@@ -151,14 +158,15 @@ fn idle_since(lifetime: Duration) -> i64 {
 
 /// Bind the user's ID as the column type it most likely has: integers for a `BIGINT`, UUIDs for a PostgreSQL `UUID`,
 /// and other strings as text.
-fn user_id(identity: &Identity) -> Value<'_> {
-    match identity.user_id() {
-        Some(serde_json::Value::Number(id)) if id.is_i64() => Value::BigInteger(id.as_i64()),
-        Some(serde_json::Value::Number(id)) if id.is_u64() => Value::UnsignedInteger(id.as_u64()),
-        Some(serde_json::Value::String(id)) => match uuid::Uuid::parse_str(id) {
+/// `None` for a guest.
+fn user_id(identity: &Identity) -> Option<Value<'_>> {
+    match identity.user_id()? {
+        serde_json::Value::Number(id) if id.is_i64() => Some(Value::BigInteger(id.as_i64())),
+        serde_json::Value::Number(id) if id.is_u64() => Some(Value::UnsignedInteger(id.as_u64())),
+        serde_json::Value::String(id) => Some(match uuid::Uuid::parse_str(id) {
             Ok(uuid) => Value::Uuid(Some(uuid)),
             Err(_) => Value::Text(Some(id.as_str().into())),
-        },
-        _ => Value::BigInteger(None),
+        }),
+        _ => None,
     }
 }
