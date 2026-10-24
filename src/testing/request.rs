@@ -253,8 +253,7 @@ impl TestRequest {
     /// # }
     /// ```
     pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
-        self.extensions
-            .insert(crate::auth::RequestUser(std::sync::Arc::new(user.clone())));
+        self.extensions.insert(crate::auth::RequestUser(user.clone()));
         self
     }
 

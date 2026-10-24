@@ -81,6 +81,20 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 }
 ```
 
+To share the logged-in user, call [`request.user()`](authentication.md#retrieving-the-logged-in-user). Share only the fields your pages need. `PasswordHash` doesn't implement `Serialize`, so a user type with a password can't be shared whole:
+
+```rust
+async fn share(&self, request: &Request) -> laravel::Result<Props> {
+    let user: Option<User> = request.user().await?;
+
+    Ok(props! {
+        user => user.map(|user| json!({ "name": user.name, "email": user.email })),
+    })
+}
+```
+
+`share` reads the user before your handler runs. That's still correct after a login or logout, because the handler redirects, and the next page shares the new user.
+
 When `share` fails, the request fails with it. The error renders the same way as errors outside Inertia, with your [error views](errors.md#error-pages) or the built-in page, instead of as your Inertia [error page](#error-pages), because that page would share the same props. JSON requests still get JSON, and failures still get the debug page in debug mode.
 
 <a name="rendering-pages"></a>

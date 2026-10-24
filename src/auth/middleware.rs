@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use http::Method;
 
-use super::{Auth, ErasedGuard, INTENDED, Registry, RequestGuard, RequestUser};
+use super::{AuthCache, ErasedGuard, INTENDED, Redirects, Registry, RequestGuard, RequestUser};
 use crate::container::Services;
 use crate::error::Result;
 use crate::http::middleware::{Middleware, Next};
@@ -30,24 +30,29 @@ use crate::routing::url::route_to;
 pub struct Authenticate;
 
 impl Middleware for Authenticate {
-    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let guard = default_guard(&request).await?;
 
-        if guard.authenticated(&mut request).await? {
+        if guard.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        let login = guard.redirects().guests.filter(|_| !request.expects_json());
-        let Some(login) = login else {
-            return Err(crate::abort_with(401, "Unauthenticated."));
-        };
-
-        if *request.method() == Method::GET {
-            request.session()?.put(INTENDED, request.full_url());
-        }
-
-        Ok(Response::new(Redirect::to(route_to(login, ())?)))
+        reject_guest(&request, guard.redirects())
     }
+}
+
+/// Send a guest to the login route, remembering the page they wanted, or give them a `401`.
+pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Response> {
+    let login = redirects.guests.filter(|_| !request.expects_json());
+    let Some(login) = login else {
+        return Err(crate::abort_with(401, "Unauthenticated."));
+    };
+
+    if *request.method() == Method::GET {
+        request.session()?.put(INTENDED, request.full_url());
+    }
+
+    Ok(Response::new(Redirect::to(route_to(login, ())?)))
 }
 
 impl Authenticate {
@@ -103,9 +108,10 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
                 return Err(crate::abort_with(401, "Unauthenticated."));
             };
 
-            let extensions = request.extensions_mut();
-            extensions.remove::<Auth<G::User>>();
-            extensions.insert(RequestUser(Arc::new(user)));
+            if let Some(cache) = request.extension::<AuthCache>() {
+                cache.forget::<G::User>();
+            }
+            request.extensions_mut().insert(RequestUser(user));
         }
 
         Ok(next.run(request).await)
@@ -119,10 +125,10 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
 pub struct RedirectIfAuthenticated;
 
 impl Middleware for RedirectIfAuthenticated {
-    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let guard = default_guard(&request).await?;
 
-        if !guard.authenticated(&mut request).await? {
+        if !guard.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 

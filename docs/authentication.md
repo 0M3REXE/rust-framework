@@ -244,21 +244,39 @@ pub async fn sign_up(auth: Auth<User>, users: Inject<Users>, Valid(form): Valid<
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
 
-`user` returns the logged-in user, or `None` for a guest:
+For a page that only logged-in users see, take an `Authenticated<User>` argument. It derefs to your `User`:
 
 ```rust
-use laravel::auth::Auth;
+use laravel::auth::Authenticated;
 use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
 
-pub async fn show(auth: Auth<User>) -> laravel::Result<Response> {
-    let user = auth.user().await?.or_abort(401)?;
-
+pub async fn show(user: Authenticated<User>) -> laravel::Result<Response> {
     inertia::render("Dashboard", props! { "name" => user.name.clone() })
 }
 ```
 
-`Auth` loads the user once per request, from the session or else from a remember cookie, and returns it as an `Arc<User>`. `id` returns the user's ID, and `check` returns whether a user is logged in.
+A guest gets the same response from `Authenticated<User>` as from the `Authenticate` middleware, as [Redirecting guests](#redirecting-guests) describes.
+
+For a page that guests see too, call `user` on `Auth`. It returns the logged-in user, or `None` for a guest:
+
+```rust
+use laravel::auth::Auth;
+use laravel::inertia::{self, Response, props};
+
+pub async fn home(auth: Auth<User>) -> laravel::Result<Response> {
+    let name = auth.user().await?.map(|user| user.name);
+
+    inertia::render("Home", props! { "name" => name })
+}
+```
+
+If you have a `Request` but can't take extractors, such as in Inertia's [`share`](inertia.md#shared-data), call `request.user()`. Name your user type, because nothing else there tells Rust which type you want:
+
+```rust
+let user: Option<User> = request.user().await?;
+```
+
+`Auth`, `Authenticated`, and `request.user()` read the same state. Laravel Omega loads the user once per request, from the session or else from a remember cookie, and each call returns a clone of that user. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
 
 `Auth` works wherever extractors do, such as middleware and [broadcast channel](broadcasting.md#authorizing-subscriptions) callbacks.
 
@@ -353,15 +371,13 @@ route.middleware(Authenticate::via::<ApiKeys>()).group(|route| {
 });
 ```
 
-If the guard returns `None`, the request gets a `401`. Otherwise, `Auth<User>` returns the guard's user in your handlers and in later middleware:
+If the guard returns `None`, the request gets a `401`. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` return the guard's user in your handlers and in later middleware:
 
 ```rust
-use laravel::auth::Auth;
+use laravel::auth::Authenticated;
 use laravel::prelude::*;
 
-pub async fn index(auth: Auth<User>, orders: Inject<Orders>) -> laravel::Result<Json<Vec<Order>>> {
-    let user = auth.user().await?.or_abort(401)?;
-
+pub async fn index(user: Authenticated<User>, orders: Inject<Orders>) -> laravel::Result<Json<Vec<Order>>> {
     Ok(Json(orders.for_user(user.id).await?))
 }
 ```

@@ -1,6 +1,9 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use laravel::auth::{Auth, Authenticatable, Authenticate, RedirectIfAuthenticated, RequestGuard, UserProvider};
+use laravel::auth::{
+    Auth, Authenticatable, Authenticate, Authenticated, RedirectIfAuthenticated, RequestGuard, UserProvider,
+};
 use laravel::hash::{self, Password, PasswordHash};
 use laravel::prelude::*;
 use laravel::testing::{MakesHttpRequests, TestResponse};
@@ -33,11 +36,14 @@ impl Authenticatable for User {
 }
 
 #[derive(Default)]
-struct Users(Mutex<Vec<User>>);
+struct Users {
+    users: Mutex<Vec<User>>,
+    finds: AtomicUsize,
+}
 
 impl Users {
     fn add(&self, email: &str, password: Option<PasswordHash>) {
-        let mut users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         let id = users.len() as u64 + 1;
         users.push(User {
             id,
@@ -48,7 +54,7 @@ impl Users {
     }
 
     fn get(&self, email: &str) -> User {
-        self.0
+        self.users
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
@@ -58,7 +64,7 @@ impl Users {
     }
 
     fn update(&self, id: u64, update: impl FnOnce(&mut User)) {
-        let mut users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         update(users.iter_mut().find(|user| user.id == id).expect("the user exists"));
     }
 }
@@ -67,12 +73,13 @@ impl UserProvider for Users {
     type User = User;
 
     async fn find(&self, id: &u64) -> laravel::Result<Option<User>> {
-        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        self.finds.fetch_add(1, Ordering::SeqCst);
+        let users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(users.iter().find(|user| user.id == *id).cloned())
     }
 
     async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
-        let users = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let users = self.users.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(users.iter().find(|user| user.email == email).cloned())
     }
 
@@ -117,16 +124,28 @@ async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<R
     Ok(Redirect::intended(dashboard, ()))
 }
 
-async fn dashboard(auth: Auth<User>) -> laravel::Result<String> {
-    let user = auth.user().await?.or_abort(401)?;
-
-    Ok(format!("Hello, {}", user.email))
+async fn dashboard(user: Authenticated<User>) -> String {
+    format!("Hello, {}", user.email)
 }
 
-async fn me(auth: Auth<User>) -> laravel::Result<String> {
-    let user = auth.user().await?.or_abort(401)?;
+async fn billing(user: Authenticated<User>) -> String {
+    format!("Billing for {}", user.email)
+}
 
-    Ok(format!("Hello, {}", user.email))
+async fn me(user: Authenticated<User>) -> String {
+    format!("Hello, {}", user.email)
+}
+
+/// Asks for the user three ways, which share one lookup.
+async fn whoami(
+    auth: Auth<User>,
+    Authenticated(user): Authenticated<User>,
+    request: Request,
+) -> laravel::Result<String> {
+    let from_request = request.user::<User>().await?.or_abort(401)?;
+    let from_auth = auth.user().await?.or_abort(401)?;
+
+    Ok(format!("{} {} {}", from_request.email, from_auth.email, user.email))
 }
 
 async fn api_logout(auth: Auth<User>) -> laravel::Result<NoContent> {
@@ -149,6 +168,19 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back())
+}
+
+/// Shares the logged-in user's email with every page.
+#[cfg(feature = "inertia")]
+struct ShareUser;
+
+#[cfg(feature = "inertia")]
+impl laravel::inertia::Middleware for ShareUser {
+    async fn share(&self, request: &Request) -> laravel::Result<laravel::inertia::Props> {
+        let user: Option<User> = request.user().await?;
+
+        Ok(laravel::inertia::props! { "email" => user.map(|user| user.email) })
+    }
 }
 
 /// Authenticates a request whose bearer token is a user's email address.
@@ -187,11 +219,22 @@ fn app(users: &Arc<Users>) -> Application {
                 .redirect_guests_to(show_login)
                 .redirect_users_to(dashboard);
         })
+        .with_middleware(|middleware, _| {
+            #[cfg(feature = "inertia")]
+            middleware.web(|web| {
+                web.append(laravel::inertia::middleware(ShareUser));
+            });
+            let _ = middleware;
+        })
         .with_routing(|routing, _| {
             routing.web(|route| {
+                #[cfg(feature = "inertia")]
+                route.inertia("/home", "Home");
                 route.get("/login", show_login).middleware(RedirectIfAuthenticated);
                 route.post("/login", login);
                 route.get("/dashboard", dashboard).middleware(Authenticate);
+                route.get("/billing", billing);
+                route.get("/whoami", whoami);
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
             });
@@ -283,6 +326,59 @@ async fn guests_log_in_and_arrive_at_the_page_they_wanted() {
         .header("accept", "application/json")
         .await
         .assert_unauthorized();
+}
+
+#[tokio::test]
+async fn handlers_that_need_a_user_send_guests_to_log_in() {
+    let (app, _) = with_taylor().await;
+
+    let guest = app.get("/billing?plan=pro").await;
+    guest.assert_redirect_to("http://localhost/login");
+    app.get("/billing")
+        .header("accept", "application/json")
+        .await
+        .assert_unauthorized();
+
+    let response = app
+        .post("/login")
+        .with_cookies_from(&guest)
+        .form(json!({ "email": "taylor@example.com", "password": "secret-password" }))
+        .await;
+    response.assert_redirect_to("http://localhost/billing?plan=pro");
+    app.get("/billing")
+        .with_cookies_from(&response)
+        .await
+        .assert_ok()
+        .assert_see("Billing for taylor@example.com");
+}
+
+#[tokio::test]
+async fn the_request_auth_and_authenticated_share_one_user_lookup() {
+    let (app, users) = with_taylor().await;
+    let response = log_in(&app, "secret-password", true).await;
+    let finds = users.finds.load(Ordering::SeqCst);
+
+    app.get("/whoami")
+        .with_cookies_from(&response)
+        .await
+        .assert_ok()
+        .assert_see("taylor@example.com taylor@example.com taylor@example.com");
+    assert_eq!(users.finds.load(Ordering::SeqCst), finds + 1);
+}
+
+#[cfg(feature = "inertia")]
+#[tokio::test]
+async fn inertia_shares_the_user_from_the_request() {
+    let (app, _) = with_taylor().await;
+    let response = log_in(&app, "secret-password", false).await;
+
+    for (cookies, email) in [(Some(&response), json!("taylor@example.com")), (None, json!(null))] {
+        let mut request = app.get("/home").header("x-inertia", "true");
+        if let Some(cookies) = cookies {
+            request = request.with_cookies_from(cookies);
+        }
+        request.await.assert_inertia().component("Home").equals("email", email);
+    }
 }
 
 #[tokio::test]

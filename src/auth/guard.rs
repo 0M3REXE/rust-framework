@@ -1,7 +1,10 @@
 use std::fmt;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use axum::body::Body;
 use axum::extract::FromRequestParts;
+use axum::response::IntoResponse;
 use futures_util::future::BoxFuture;
 use hmac::{Hmac, KeyInit, Mac};
 use http::request::Parts;
@@ -20,6 +23,7 @@ use crate::hash::{self, MAX_PASSWORD_BYTES, Password};
 use crate::http::Request;
 use crate::session::Session;
 use crate::str::try_random;
+use crate::type_map::TypeMap;
 use crate::validation::InvalidInput;
 
 /// The length of the remember tokens that guards generate.
@@ -47,9 +51,15 @@ impl<U: Authenticatable> Definition<U> {
     }
 }
 
+impl<U: Authenticatable> Definition<U> {
+    pub(crate) const fn redirects(&self) -> Redirects {
+        self.redirects
+    }
+}
+
 impl<U: Authenticatable> ErasedGuard for Definition<U> {
-    fn authenticated<'a>(&'a self, request: &'a mut Request) -> BoxFuture<'a, Result<bool>> {
-        Box::pin(async move { Auth::<U>::from_parts(request.parts_mut()).await?.check().await })
+    fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { Auth::<U>::of(request.parts()).await?.check().await })
     }
 
     fn redirects(&self) -> Redirects {
@@ -61,7 +71,23 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 /// [`RequestGuard`](super::RequestGuard) that [`Authenticate::via`](super::Authenticate::via) ran, or
 /// [`TestRequest::acting_as`](crate::testing::TestRequest::acting_as).
 #[derive(Clone)]
-pub(crate) struct RequestUser<U>(pub(crate) Arc<U>);
+pub(crate) struct RequestUser<U>(pub(crate) U);
+
+/// The request's [`Auth`]s, one for each user type, so extractors, middleware and
+/// [`Request::user`] share them. Every request gets one before its middleware run.
+#[derive(Clone, Default)]
+pub(crate) struct AuthCache(Arc<Mutex<TypeMap>>);
+
+impl AuthCache {
+    fn lock(&self) -> MutexGuard<'_, TypeMap> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Forget the `Auth` for `U`, so the next one sees a user that a request guard found.
+    pub(crate) fn forget<U: Authenticatable>(&self) {
+        self.lock().remove::<Auth<U>>();
+    }
+}
 
 /// The current request's authentication, for users of type `U`. Clones share it.
 ///
@@ -80,15 +106,17 @@ pub(crate) struct RequestUser<U>(pub(crate) Arc<U>);
 /// # }
 /// # }
 /// # use app::User;
-/// use laravel::OrAbort;
 /// use laravel::auth::Auth;
 ///
-/// async fn dashboard(auth: Auth<User>) -> laravel::Result<String> {
-///     let user = auth.user().await?.or_abort(401)?;
-///
-///     Ok(format!("Hello, {}!", user.name))
+/// async fn home(auth: Auth<User>) -> laravel::Result<String> {
+///     Ok(match auth.user().await? {
+///         Some(user) => format!("Hello, {}!", user.name),
+///         None => "Hello, guest!".to_owned(),
+///     })
 /// }
 /// ```
+///
+/// A handler that only logged-in users reach can take [`Authenticated`] instead.
 ///
 /// It loads the user once per request, from the session or else from a remember cookie. A session
 /// or remember cookie made before the user's password changed doesn't log them in, so changing a
@@ -126,11 +154,11 @@ struct Current<U> {
 enum Loaded<U> {
     NotYet,
     Guest,
-    User(Arc<U>),
+    User(U),
 }
 
 impl<U> Loaded<U> {
-    fn of(user: Option<Arc<U>>) -> Self {
+    fn of(user: Option<U>) -> Self {
         user.map_or(Self::Guest, Self::User)
     }
 }
@@ -166,27 +194,115 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Auth<U> {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
-        Self::from_parts(parts).await
+        Self::of(parts).await
     }
 }
 
+/// The logged-in user, for handlers that only logged-in users should reach. It derefs to the user.
+///
+/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the guard's
+/// [`redirect_guests_to`](super::SessionGuard::redirect_guests_to) route, which remembers the
+/// page for [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request
+/// that expects JSON or a guard without that route.
+///
+/// ```no_run
+/// # mod app {
+/// # use laravel::auth::Authenticatable;
+/// # use laravel::hash::PasswordHash;
+/// # #[derive(Clone)] pub struct User { pub name: String }
+/// # impl Authenticatable for User {
+/// #     type Id = u64;
+/// #     fn auth_id(&self) -> u64 { 1 }
+/// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
+/// #     fn remember_token(&self) -> Option<&str> { None }
+/// # }
+/// # }
+/// # use app::User;
+/// use laravel::auth::Authenticated;
+///
+/// async fn dashboard(user: Authenticated<User>) -> String {
+///     format!("Hello, {}!", user.name)
+/// }
+/// ```
+#[derive(Debug, Clone)]
+pub struct Authenticated<U>(pub U);
+
+impl<U> Deref for Authenticated<U> {
+    type Target = U;
+
+    fn deref(&self) -> &U {
+        &self.0
+    }
+}
+
+impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U> {
+    type Rejection = axum::response::Response;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let rejected = match Auth::<U>::of(parts).await {
+            Ok(auth) => match auth.user().await {
+                Ok(Some(user)) => return Ok(Self(user)),
+                Ok(None) => guest::<U>(parts).await,
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+
+        Err(rejected.map_or_else(IntoResponse::into_response, IntoResponse::into_response))
+    }
+}
+
+/// What a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
+async fn guest<U: Authenticatable>(parts: &Parts) -> Result<crate::http::Response> {
+    let services = parts
+        .extensions
+        .get::<Services>()
+        .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
+    let redirects = services
+        .resolve::<Registry>()
+        .await?
+        .find::<U>()
+        .map(|definition| definition.redirects())
+        .unwrap_or_default();
+    let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
+
+    super::middleware::reject_guest(&request, redirects)
+}
+
 impl<U: Authenticatable> Auth<U> {
-    /// The request's `Auth`, which the first extractor or middleware to need it creates.
-    async fn from_parts(parts: &mut Parts) -> Result<Self> {
+    /// The request's `Auth`, which the first extractor, middleware or [`Request::user`] call to
+    /// need it creates.
+    pub(crate) async fn of(parts: &Parts) -> Result<Self> {
+        let cache = parts.extensions.get::<AuthCache>();
+        if let Some(auth) = cache.and_then(|cache| cache.lock().get::<Self>().cloned()) {
+            return Ok(auth);
+        }
+
+        let auth = Self::create(parts).await?;
+        let Some(cache) = cache else {
+            return Ok(auth);
+        };
+
+        let mut cached = cache.lock();
+        if let Some(existing) = cached.get::<Self>() {
+            return Ok(existing.clone());
+        }
+        cached.insert(auth.clone());
+
+        Ok(auth)
+    }
+
+    async fn create(parts: &Parts) -> Result<Self> {
         let Parts {
             extensions, headers, ..
         } = parts;
-
-        if let Some(auth) = extensions.get::<Self>() {
-            return Ok(auth.clone());
-        }
 
         let services = extensions
             .get::<Services>()
             .cloned()
             .ok_or_else(|| crate::abort_with(500, "`Auth` needs the application's services"))?;
         let registry = services.resolve::<Registry>().await?;
-        let preset = extensions.get::<RequestUser<U>>().map(|user| Arc::clone(&user.0));
+        let preset = extensions.get::<RequestUser<U>>().map(|user| user.0.clone());
 
         let session = match (&preset, registry.find::<U>(), extensions.get::<Session>()) {
             (Some(_), None, _) | (Some(_), _, None) => None,
@@ -216,16 +332,13 @@ impl<U: Authenticatable> Auth<U> {
             }
         };
 
-        let auth = Self(Arc::new(State {
+        Ok(Self(Arc::new(State {
             session,
             current: Mutex::new(Current {
                 user: preset.map_or(Loaded::NotYet, Loaded::User),
                 remember_token: None,
             }),
-        }));
-        extensions.insert(auth.clone());
-
-        Ok(auth)
+        })))
     }
 
     /// The logged-in user, or `None` for a guest.
@@ -234,14 +347,14 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// Fails when the [`UserProvider`](super::UserProvider) can't find the user, or the session
     /// can't be regenerated after a remember cookie logs the user in.
-    pub async fn user(&self) -> Result<Option<Arc<U>>> {
+    pub async fn user(&self) -> Result<Option<U>> {
         match &self.current().user {
             Loaded::NotYet => {}
             Loaded::Guest => return Ok(None),
-            Loaded::User(user) => return Ok(Some(Arc::clone(user))),
+            Loaded::User(user) => return Ok(Some(user.clone())),
         }
 
-        let user = self.load().await?.map(Arc::new);
+        let user = self.load().await?;
         self.current().user = Loaded::of(user.clone());
 
         Ok(user)
@@ -427,7 +540,7 @@ impl<U: Authenticatable> Auth<U> {
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }
-        self.current().user = Loaded::User(Arc::new(user));
+        self.current().user = Loaded::User(user);
 
         Ok(())
     }
@@ -449,7 +562,7 @@ impl<U: Authenticatable> Auth<U> {
             self.queue_remember_cookie(state, user, token)?;
         }
 
-        self.current().user = Loaded::User(Arc::new(user.clone()));
+        self.current().user = Loaded::User(user.clone());
 
         Ok(())
     }

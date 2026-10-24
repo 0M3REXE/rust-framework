@@ -55,8 +55,8 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use self::guard::Auth;
-pub(crate) use self::guard::RequestUser;
+pub use self::guard::{Auth, Authenticated};
+pub(crate) use self::guard::{AuthCache, RequestUser};
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 use crate::container::Services;
 use crate::error::Result;
@@ -421,7 +421,7 @@ impl Registry {
 /// A guard, without its user type, for the middleware.
 pub(crate) trait ErasedGuard: Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
-    fn authenticated<'a>(&'a self, request: &'a mut Request) -> BoxFuture<'a, Result<bool>>;
+    fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
     fn redirects(&self) -> Redirects;
 }
