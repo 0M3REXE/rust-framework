@@ -100,14 +100,34 @@ impl From<Cookie> for cookie::Cookie<'static> {
     }
 }
 
-impl From<&str> for Cookie {
+/// The cookie [`without_cookie`](crate::http::Response::without_cookie)
+/// removes: a name, which uses the default path and domain, or a [`Cookie`]
+/// with the path and domain it was set with.
+///
+/// [`with_cookie`](crate::http::Response::with_cookie) needs a value, so a bare
+/// name doesn't compile there:
+///
+/// ```compile_fail
+/// laravel::http::Response::new("Saved").with_cookie("theme");
+/// ```
+#[derive(Debug, Clone)]
+#[must_use = "a removal does nothing unless it's attached to a response"]
+pub struct Removal(pub(crate) Cookie);
+
+impl From<&str> for Removal {
     fn from(name: &str) -> Self {
-        Self::new(name, "")
+        Self(Cookie::new(name, ""))
     }
 }
 
-impl From<String> for Cookie {
+impl From<String> for Removal {
     fn from(name: String) -> Self {
-        Self::new(name, "")
+        Self(Cookie::new(name, ""))
+    }
+}
+
+impl From<Cookie> for Removal {
+    fn from(cookie: Cookie) -> Self {
+        Self(cookie)
     }
 }

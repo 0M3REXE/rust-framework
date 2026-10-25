@@ -29,7 +29,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
 
-pub use self::builder::Cookie;
+pub use self::builder::{Cookie, Removal};
 pub use crate::config::session::SameSite;
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
