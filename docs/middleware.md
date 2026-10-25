@@ -398,6 +398,8 @@ route
     .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
 ```
 
+If you call `public` and `private`, or `max_age` or `s_maxage` more than once, the last call wins.
+
 `CacheHeaders` changes only successful responses to `GET` and `HEAD` requests, so error pages are never cached. A `Cache-Control` header that your handler sets wins. `CacheHeaders` adds an `ETag` only to a complete `200` response of up to 1 MB, such as a view, JSON, or an [Inertia](inertia.md) page. It leaves streams and files alone.
 
 > [!WARNING]

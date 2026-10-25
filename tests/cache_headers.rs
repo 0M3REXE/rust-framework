@@ -21,6 +21,13 @@ fn app() -> Application {
                 route
                     .get("/own", || async { ([(header::CACHE_CONTROL, "no-store")], "mine") })
                     .middleware(cached());
+                route.get("/revised", || async { "revised" }).middleware(
+                    CacheHeaders::new()
+                        .public()
+                        .max_age(Duration::from_secs(60))
+                        .private()
+                        .max_age(Duration::from_secs(300)),
+                );
                 route
                     .get("/stream", || async { Streamed::new(laravel::stream::iter(["a", "b"])) })
                     .middleware(cached());
@@ -48,6 +55,14 @@ async fn responses_get_cache_control_and_an_etag() {
         .assert_see("Pro: $19");
     let etag = response.header("etag").expect("an ETag");
     assert!(etag.starts_with('"') && etag.ends_with('"'), "{etag}");
+}
+
+#[tokio::test]
+async fn the_last_visibility_and_age_win() {
+    app()
+        .get("/api/revised")
+        .await
+        .assert_header("cache-control", "private, max-age=300");
 }
 
 #[tokio::test]
