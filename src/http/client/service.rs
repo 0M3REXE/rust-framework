@@ -182,7 +182,7 @@ impl Client {
     /// side effects. Request timeouts, hooks, retries and fakes still apply.
     ///
     /// ```
-    /// use laravel::http::client::Client;
+    /// use laravel::http::client::{Client, reqwest};
     ///
     /// let client = Client::new()
     ///     .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()));

@@ -384,7 +384,9 @@ impl fmt::Debug for QueueFake {
     }
 }
 
-/// A job a [`QueueFake`] recorded, decoded from its payload. Dereferences to the job.
+/// A job a [`QueueFake`] recorded, decoded from its payload. Dereferences to the job, but its own
+/// methods, such as `connection`, `queue`, `delay` and `chain`, take precedence over job methods
+/// with the same name, so call those through [`job`](Self::job). Job fields are unaffected.
 #[derive(Debug, Clone)]
 pub struct Pushed<J> {
     job: J,

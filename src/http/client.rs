@@ -56,6 +56,9 @@ pub use self::retry::Backoff;
 pub use self::service::Client;
 pub(crate) use self::service::ClientServiceProvider;
 pub use self::stream::{ServerSentEvent, StreamedResponse};
+/// The [reqwest](https://docs.rs/reqwest) crate the client is built on, for naming its types in
+/// [`configure_transport`](Client::configure_transport) callbacks.
+pub use reqwest;
 
 /// Start a `GET` request.
 ///

@@ -445,7 +445,7 @@ impl PendingRequest {
     /// # async fn example() -> laravel::Result<()> {
     /// let response = client::get("https://example.com")
     ///     .token("secret")
-    ///     .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()))
+    ///     .configure_transport(|transport| transport.redirect(client::reqwest::redirect::Policy::none()))
     ///     .await?;
     /// # Ok(()) }
     /// ```

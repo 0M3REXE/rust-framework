@@ -495,12 +495,14 @@ In a test, you can [swap](testing.md#swapping-services) the client to change its
 For options such as a private CA, mutual TLS, an explicit proxy, or a redirect policy, use `configure_transport`. It receives reqwest's `ClientBuilder`, so you can configure the connection without bypassing Laravel Omega:
 
 ```rust
+use laravel::http::client::{Client, reqwest};
+
 Client::new().configure_transport(|transport| {
     transport.redirect(reqwest::redirect::Policy::none())
 })
 ```
 
-To name reqwest types in your configuration, add `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }` to your application's dependencies. Enable any other reqwest features your options need.
+To name reqwest types in your configuration, use `laravel::http::client::reqwest`. It's the same crate the client is built on, so its types always match. If your options need a reqwest feature that Laravel Omega doesn't enable, add `reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }` to your application's dependencies with that feature.
 
 TLS connections use [rustls](https://github.com/rustls/rustls) with its `ring` crypto provider, which Laravel Omega installs for the whole process when it builds the application, or before the first client outside an application, unless your application installed one first. Avoid reqwest's `rustls` feature: it adds the `aws-lc-rs` provider, whose C library slows down every clean build.
 
@@ -512,7 +514,7 @@ To change transport options for one outgoing request, call the same method on it
 let response = client::get("https://api.example.com/report")
     .token(&token)
     .configure_transport(|transport| {
-        transport.redirect(reqwest::redirect::Policy::none())
+        transport.redirect(client::reqwest::redirect::Policy::none())
     })
     .ensure_successful()
     .await?;
@@ -526,7 +528,7 @@ The request keeps all its existing options and the selected client's hooks. The 
 To give an integration its own settings and connection pool without changing the application-wide client, construct a `Client` and start requests directly from it:
 
 ```rust
-use laravel::http::client::Client;
+use laravel::http::client::{Client, reqwest};
 
 let api = Client::new()
     .user_agent("Acme/1.0")

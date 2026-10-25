@@ -96,6 +96,10 @@ impl RunningProcess {
     }
 
     /// The operating system's ID for the process, or `0` for a faked process.
+    ///
+    /// `0` isn't a real process ID. Passed to `kill` or another signal API, it targets the
+    /// caller's own process group. Send signals with `signal` instead, which does nothing for a
+    /// faked process.
     pub fn id(&self) -> u32 {
         self.id
     }
