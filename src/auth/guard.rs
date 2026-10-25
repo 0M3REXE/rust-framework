@@ -135,7 +135,7 @@ struct Stateful<U: Authenticatable> {
     definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     session: Session,
-    encrypter: Encrypter,
+    encrypter: Arc<Encrypter>,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
 }
@@ -312,11 +312,7 @@ impl<U: Authenticatable> Auth<U> {
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions
-                    .get::<AppEncrypter>()
-                    .ok_or(KeyError::Missing)?
-                    .get()?
-                    .clone();
+                let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<CookiesDecrypted>()
@@ -397,20 +393,20 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the provider fails, or the new hash can't be made or stored.
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
         let provider = &self.stateful("validate")?.provider;
-        let user = provider.find_for_login(login).await?;
-        let Some((user, hash)) = user.and_then(|user| {
-            let hash = user.auth_password()?.clone();
-            Some((user, hash))
-        }) else {
+        let Some(user) = provider.find_for_login(login).await? else {
+            hash::waste_time(password.as_str()).await;
+            return Ok(None);
+        };
+        let Some(hash) = user.auth_password() else {
             hash::waste_time(password.as_str()).await;
             return Ok(None);
         };
 
-        if !hash::check(password, &hash).await {
+        if !hash::check(password, hash).await {
             return Ok(None);
         }
 
-        if hash::needs_rehash(&hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
+        if hash::needs_rehash(hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
             let rehashed = hash::make(password).await?;
             provider.update_password(&user, &rehashed).await?;
 

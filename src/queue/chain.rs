@@ -106,6 +106,7 @@ impl<J: Job> IntoJobs for J {
 
 /// Distinguishes iterable inputs from single jobs during type inference.
 #[doc(hidden)]
+#[derive(Debug)]
 pub enum Iterable {}
 
 impl<I: IntoIterator<Item: Job>> sealed::Sealed<Iterable> for I {}
@@ -311,6 +312,7 @@ pub enum ChainDispatched {
 ///     .await?;
 /// # Ok(()) }
 /// ```
+#[derive(Debug)]
 #[must_use = "a chain is dispatched only when it's awaited"]
 pub struct PendingChain {
     jobs: Vec<Link>,

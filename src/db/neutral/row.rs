@@ -70,6 +70,7 @@ native_from!(
 );
 
 /// A column's zero-based position or name.
+#[derive(Debug)]
 pub enum ColumnIndex<'a> {
     /// A zero-based position.
     Position(usize),

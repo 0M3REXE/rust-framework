@@ -5,6 +5,8 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Attribute, FnArg, ImplItem, ImplItemFn, ItemFn, ItemImpl, LitStr, Meta, Pat, ReturnType, Token, Type};
 
+use crate::syntax::{self, is_dependency, is_mut_reference_to, is_reference_to};
+
 pub(crate) fn expand(implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some()
         || !implementation.generics.params.is_empty()
@@ -133,19 +135,10 @@ enum Parameter<'a> {
 
 pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
-    if signature.asyncness.is_none()
-        || signature.unsafety.is_some()
-        || signature.constness.is_some()
-        || signature.abi.is_some()
-        || !signature.generics.params.is_empty()
-        || signature.generics.where_clause.is_some()
-        || signature.variadic.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "a command function must be a safe async function without generic parameters",
-        ));
-    }
+    syntax::require_async(
+        signature,
+        "a command function must be a safe async function without generic parameters",
+    )?;
     if !options.names_command() {
         return Err(syn::Error::new_spanned(
             &signature.ident,
@@ -333,18 +326,10 @@ fn handler(implementation: &ItemImpl) -> syn::Result<&ImplItemFn> {
         .ok_or_else(|| syn::Error::new_spanned(implementation, "a command requires an async `handle` method"))?;
 
     let signature = &handler.sig;
-    if signature.asyncness.is_none()
-        || signature.unsafety.is_some()
-        || signature.constness.is_some()
-        || signature.abi.is_some()
-        || !signature.generics.params.is_empty()
-        || signature.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "`handle` must be a safe async method without generic parameters",
-        ));
-    }
+    syntax::require_async(
+        signature,
+        "`handle` must be a safe async method without generic parameters",
+    )?;
 
     if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
     {
@@ -358,20 +343,11 @@ fn handler(implementation: &ItemImpl) -> syn::Result<&ImplItemFn> {
 }
 
 fn is_console(ty: &Type) -> bool {
-    is_reference_to(ty, true, "Console")
+    is_mut_reference_to(ty, "Console")
 }
 
 fn is_application(ty: &Type) -> bool {
-    is_reference_to(ty, false, "Application")
-}
-
-fn is_dependency(ty: &Type) -> bool {
-    matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "Inject" || segment.ident == "Section"))
-}
-
-fn is_reference_to(ty: &Type, mutable: bool, name: &str) -> bool {
-    matches!(ty, Type::Reference(reference) if reference.mutability.is_some() == mutable
-        && matches!(&*reference.elem, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == name)))
+    is_reference_to(ty, "Application")
 }
 
 #[cfg(test)]

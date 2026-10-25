@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -45,7 +46,7 @@ type Authorize = Arc<
     dyn Fn(axum::extract::Request) -> BoxFuture<'static, std::result::Result<Option<Member>, Response>> + Send + Sync,
 >;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Private,
     Presence,
@@ -84,6 +85,16 @@ struct Route {
 pub struct Channels {
     routes: Vec<Route>,
     connection: Option<String>,
+}
+
+impl fmt::Debug for Channels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let routes: Vec<_> = self.routes.iter().map(|route| (route.kind, &route.pattern)).collect();
+        f.debug_struct("Channels")
+            .field("routes", &routes)
+            .field("connection", &self.connection)
+            .finish()
+    }
 }
 
 impl Channels {

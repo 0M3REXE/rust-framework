@@ -1,8 +1,17 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
-//! re-exports them as `laravel::embed!`, `#[laravel::test]`, `#[laravel::console::command]`,
-//! `#[laravel::event::listener]`, `laravel::event::Event`, `#[laravel::queue::job]`,
-//! `#[laravel::queue::middleware]`, `#[laravel::queue::callback]`,
-//! `laravel::validation::Validate`, and `laravel::db::{query!, FromRow, Json, Enum}`.
+//! re-exports them:
+//!
+//! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
+//! - `laravel::config::Section`
+//! - `#[laravel::console::command]`
+//! - `#[laravel::container::singleton]` and `laravel::container::Service`
+//! - `laravel::db::{query!, FromRow, Json, Enum}`
+//! - `#[laravel::event::listener]` and `laravel::event::Event`
+//! - `laravel::exceptions::Status`
+//! - `#[laravel::http::middleware]`
+//! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
+//! - `laravel::routing::resource!`
+//! - `laravel::validation::Validate`
 
 mod command;
 mod database_enum;
@@ -20,6 +29,7 @@ mod resource;
 mod section;
 mod service;
 mod status;
+mod syntax;
 mod testing;
 mod validation;
 

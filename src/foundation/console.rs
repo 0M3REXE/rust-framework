@@ -59,14 +59,19 @@ impl Application {
 
         // Export `.env` for external libraries before the runtime and logging threads can read it...
         if let Some(contents) = &self.dotenv {
-            dotenv::export(contents);
+            // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
+            unsafe { dotenv::export(contents) };
         }
 
         let _logs = match self.init_logging() {
             Ok(logs) => Some(logs),
             Err(LoggingError::AlreadyInstalled) => None,
             Err(error) => {
-                eprintln!("{error}");
+                let causes = std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
+                let messages: Vec<_> = std::iter::once(error.to_string())
+                    .chain(causes.map(ToString::to_string))
+                    .collect();
+                eprintln!("{}", messages.join(": "));
                 return ExitCode::FAILURE;
             }
         };
@@ -193,7 +198,7 @@ impl Application {
         let result = async {
             self.boot()
                 .await
-                .map_err(|error| std::io::Error::other(format!("The application failed to boot: {error}")))?;
+                .map_err(|error| std::io::Error::other(error.for_boot("The application failed to boot".to_owned())))?;
 
             let listener = tokio::net::TcpListener::bind(address).await?;
             self.serve_on(listener, console, shutdown_signal()).await

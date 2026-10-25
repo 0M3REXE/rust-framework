@@ -141,6 +141,7 @@ pub use inventory as __inventory;
 
 /// A discovered command, which [`Commands::discover`] registers for its crate.
 #[doc(hidden)]
+#[derive(Debug)]
 pub struct __Registration {
     pub crate_name: &'static str,
     pub name: fn() -> &'static str,

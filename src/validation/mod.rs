@@ -279,13 +279,14 @@ impl Definition {
 /// Rules by input field, using dotted paths for nested fields and array items.
 ///
 /// ```
-/// # async fn example() {
+/// # async fn example() -> laravel::Result<()> {
 /// use laravel::validation::{Rule, Rules};
 /// use serde_json::json;
 ///
 /// let rules = Rules::new().field("name", [Rule::Required, Rule::String, Rule::MaxLength(100)]);
-/// let input = json!({ "name": "Taylor" });
-/// assert!(rules.validate(input.as_object().unwrap()).await.is_ok());
+/// let input = serde_json::from_value(json!({ "name": "Taylor" }))?;
+/// assert!(rules.validate(&input).await.is_ok());
+/// # Ok(())
 /// # }
 /// ```
 #[derive(Debug, Default)]
@@ -308,16 +309,18 @@ impl Rules {
     /// Use a friendly name in messages while preserving the submitted error key.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
     /// let rules = Rules::new().field("email", [Rule::Required])
     ///     .label("email", "email address")
     ///     .message("email", "required", "Please enter your :attribute.");
-    /// let Err(ValidationError::Invalid(errors)) = rules.validate(json!({}).as_object().unwrap()).await else {
+    /// let input = serde_json::from_value(json!({}))?;
+    /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
     /// };
     /// assert_eq!(errors.errors()["email"], ["Please enter your email address."]);
+    /// # Ok(())
     /// # }
     /// ```
     #[must_use]
@@ -350,16 +353,18 @@ impl Rules {
     /// and `:position` is one based. Both use the first numeric segment of the input path.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
     /// let rules = Rules::new().each_value("tags", [Rule::Required])
     ///     .item_label("tags", "tag")
     ///     .item_message("tags", "required", "Tag #:position cannot be blank.");
-    /// let Err(ValidationError::Invalid(errors)) = rules.validate(json!({"tags": [""]}).as_object().unwrap()).await else {
+    /// let input = serde_json::from_value(json!({"tags": [""]}))?;
+    /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
     /// };
     /// assert_eq!(errors.errors()["tags.0"], ["Tag #1 cannot be blank."]);
+    /// # Ok(())
     /// # }
     /// ```
     #[must_use]
@@ -399,17 +404,18 @@ impl Rules {
     /// Nullable objects skip their children when null.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rules, Validate, ValidationError};
     /// use serde_json::json;
     /// #[derive(Validate)]
     /// struct Address { #[validate(required)] city: String }
     /// let rules = Rules::new().nested::<Address>("address");
-    /// let input = json!({"address": {}});
-    /// let Err(ValidationError::Invalid(errors)) = rules.validate(input.as_object().unwrap()).await else {
+    /// let input = serde_json::from_value(json!({"address": {}}))?;
+    /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
     /// };
     /// assert!(errors.errors().contains_key("address.city"));
+    /// # Ok(())
     /// # }
     /// ```
     #[must_use]
@@ -424,7 +430,7 @@ impl Rules {
     /// The item rules are built lazily, so input types can be recursive.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rules, Validate, ValidationError};
     /// use serde_json::json;
     /// #[derive(Validate)]
@@ -433,11 +439,12 @@ impl Rules {
     ///     name: String,
     /// }
     /// let rules = Rules::new().each::<Item>("items");
-    /// let input = json!({"items": [{"name": "long"}]});
-    /// let Err(ValidationError::Invalid(errors)) = rules.validate(input.as_object().unwrap()).await else {
+    /// let input = serde_json::from_value(json!({"items": [{"name": "long"}]}))?;
+    /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
     /// };
     /// assert!(errors.errors().contains_key("items.0.name"));
+    /// # Ok(())
     /// # }
     /// ```
     #[must_use]
@@ -450,15 +457,16 @@ impl Rules {
     /// Replaces the field's [`nested`](Self::nested) or [`each`](Self::each) rules.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
     /// let rules = Rules::new().each_value("tags", [Rule::Required, Rule::String, Rule::MaxLength(20)]);
-    /// let input = json!({"tags": ["rust", ""]});
-    /// let Err(ValidationError::Invalid(errors)) = rules.validate(input.as_object().unwrap()).await else {
+    /// let input = serde_json::from_value(json!({"tags": ["rust", ""]}))?;
+    /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
     /// };
     /// assert!(errors.errors().contains_key("tags.1"));
+    /// # Ok(())
     /// # }
     /// ```
     #[must_use]

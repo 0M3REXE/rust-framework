@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -42,8 +43,48 @@ pub struct Task {
     filters: Vec<Filter>,
     skips: Vec<Filter>,
     before: Vec<Call>,
-    after: Vec<(Option<bool>, Hook)>,
-    output: Option<(PathBuf, bool)>,
+    after: Vec<(HookOn, Hook)>,
+    output: Option<(PathBuf, OutputMode)>,
+}
+
+/// The executions a completion hook runs after.
+#[derive(Clone, Copy)]
+enum HookOn {
+    Completion,
+    Success,
+    Failure,
+}
+
+impl HookOn {
+    const fn admits(self, succeeded: bool) -> bool {
+        match self {
+            Self::Completion => true,
+            Self::Success => succeeded,
+            Self::Failure => !succeeded,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum OutputMode {
+    Overwrite,
+    Append,
+}
+
+impl fmt::Debug for Task {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Task")
+            .field("description", &self.description)
+            .field("name", &self.name)
+            .field("fields", &self.fields)
+            .field("arguments", &self.arguments)
+            .field("environments", &self.environments)
+            .field("sequential", &self.sequential)
+            .field("on_one_runner", &self.on_one_runner)
+            .field("overlap_expiration", &self.overlap_expiration)
+            .field("output", &self.output)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Task {
@@ -232,7 +273,7 @@ impl Task {
     where
         H: Listener<TaskResult, Args>,
     {
-        self.hook(None, hook)
+        self.hook(HookOn::Completion, hook)
     }
 
     /// Run when execution succeeds, regardless of failures in other completion hooks.
@@ -240,7 +281,7 @@ impl Task {
     where
         H: Listener<TaskResult, Args>,
     {
-        self.hook(Some(true), hook)
+        self.hook(HookOn::Success, hook)
     }
 
     /// Run when execution fails. Completion-hook failures do not change which hooks are selected.
@@ -248,16 +289,16 @@ impl Task {
     where
         H: Listener<TaskResult, Args>,
     {
-        self.hook(Some(false), hook)
+        self.hook(HookOn::Failure, hook)
     }
 
-    fn hook<H, Args>(&mut self, success: Option<bool>, hook: H) -> &mut Self
+    fn hook<H, Args>(&mut self, on: HookOn, hook: H) -> &mut Self
     where
         H: Listener<TaskResult, Args>,
     {
         let hook = Arc::new(hook);
         self.after.push((
-            success,
+            on,
             Box::new(move |result| {
                 let hook = Arc::clone(&hook);
                 Box::pin(async move { hook.call(result).await })
@@ -269,13 +310,13 @@ impl Task {
     /// Overwrite a process output file, merging stdout and stderr. Relative paths use the base path.
     /// The scheduler doesn't capture callback output, so callbacks should use application logging.
     pub fn send_output_to(&mut self, path: impl Into<PathBuf>) -> &mut Self {
-        self.output = Some((path.into(), false));
+        self.output = Some((path.into(), OutputMode::Overwrite));
         self
     }
 
     /// Append process stdout and stderr to a file rather than overwriting it.
     pub fn append_output_to(&mut self, path: impl Into<PathBuf>) -> &mut Self {
-        self.output = Some((path.into(), true));
+        self.output = Some((path.into(), OutputMode::Append));
         self
     }
 
@@ -484,8 +525,8 @@ impl Task {
 
         let succeeded = result.succeeded();
         let completion = Event(Arc::new(result.clone()));
-        for (success, hook) in &self.after {
-            if success.is_none_or(|success| success == succeeded)
+        for (on, hook) in &self.after {
+            if on.admits(succeeded)
                 && let Err(error) = super::commands::catch(hook(completion.clone())).await
             {
                 result.error.get_or_insert_with(|| error.to_string());
@@ -504,7 +545,7 @@ impl Task {
             }
             Action::Command(name) if captured => {
                 let file = match &self.output {
-                    Some((path, append)) => Some(output_file(&app.config().app.base_path.join(path), *append).await?),
+                    Some((path, mode)) => Some(output_file(&app.config().app.base_path.join(path), *mode).await?),
                     None => None,
                 };
                 let mut captured = Console::captured();
@@ -547,8 +588,8 @@ impl Task {
             .current_dir(&app.config().app.base_path)
             .stdin(Stdio::null())
             .kill_on_drop(true);
-        if let Some((path, append)) = &self.output {
-            let file = output_file(&app.config().app.base_path.join(path), *append)
+        if let Some((path, mode)) = &self.output {
+            let file = output_file(&app.config().app.base_path.join(path), *mode)
                 .await?
                 .into_std()
                 .await;
@@ -598,7 +639,8 @@ pub(super) fn parse_time(value: &str) -> Result<Time, String> {
     Time::new(hour, minute, 0, 0).map_err(|error| error.to_string())
 }
 
-async fn output_file(path: &Path, append: bool) -> std::io::Result<tokio::fs::File> {
+async fn output_file(path: &Path, mode: OutputMode) -> std::io::Result<tokio::fs::File> {
+    let append = matches!(mode, OutputMode::Append);
     tokio::fs::OpenOptions::new()
         .create(true)
         .write(true)

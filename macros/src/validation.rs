@@ -5,10 +5,12 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Expr, Fields, LitInt, LitStr, Token, Type};
 
+use crate::syntax::option_inner;
+
 #[derive(Default)]
 struct Names {
     rename: Option<String>,
-    rename_all: Option<String>,
+    rename_all: Option<LitStr>,
     aliases: Vec<String>,
     skip: bool,
 }
@@ -31,7 +33,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let mut declarations = Vec::new();
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
-        let (nullable, ty) = inner(&field.ty);
+        let (nullable, ty) = option_inner(&field.ty).map_or((false, &field.ty), |ty| (true, ty));
         let mut parsed = ParsedRules::default();
         for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
             if matches!(&attr.meta, syn::Meta::Path(_)) {
@@ -64,7 +66,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let original = ident.to_string().trim_start_matches("r#").to_owned();
         let field_name = match names_field.rename {
             Some(name) => name,
-            None => rename(&original, container.rename_all.as_deref())?,
+            None => rename(&original, container.rename_all.as_ref())?,
         };
         if field_name.contains('.') || names_field.aliases.iter().any(|alias| alias.contains('.')) {
             return Err(syn::Error::new_spanned(
@@ -87,7 +89,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         };
         let each = if let Some(entries) = parsed.each.take() {
             let item = list_item(ty).ok_or_else(|| syn::Error::new_spanned(field, "each requires a Vec field"))?;
-            let (nullable_item, item) = inner(item);
+            let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
             let each = match entries {
                 None => {
                     add_bound(item, &input.ident, &mut input.generics);
@@ -884,18 +886,6 @@ fn list_item(ty: &Type) -> Option<&Type> {
     None
 }
 
-fn inner(ty: &Type) -> (bool, &Type) {
-    if let Type::Path(path) = ty
-        && let Some(segment) = path.path.segments.last()
-        && segment.ident == "Option"
-        && let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
-        && let Some(syn::GenericArgument::Type(ty)) = arguments.args.first()
-    {
-        return (true, ty);
-    }
-    (false, ty)
-}
-
 fn names(attrs: &[Attribute]) -> syn::Result<Names> {
     let mut names = Names::default();
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("serde")) {
@@ -903,21 +893,21 @@ fn names(attrs: &[Attribute]) -> syn::Result<Names> {
             if meta.path.is_ident("rename") || meta.path.is_ident("rename_all") {
                 let mut value = None;
                 if meta.input.peek(Token![=]) {
-                    value = Some(meta.value()?.parse::<LitStr>()?.value());
+                    value = Some(meta.value()?.parse::<LitStr>()?);
                 } else {
                     meta.parse_nested_meta(|meta| {
-                        let text = meta.value()?.parse::<LitStr>()?.value();
+                        let text = meta.value()?.parse::<LitStr>()?;
                         if meta.path.is_ident("deserialize") {
                             value = Some(text);
                         }
                         Ok(())
                     })?;
                 }
-                if value.is_some() {
+                if let Some(value) = value {
                     if meta.path.is_ident("rename") {
-                        names.rename = value;
+                        names.rename = Some(value.value());
                     } else {
-                        names.rename_all = value;
+                        names.rename_all = Some(value);
                     }
                 }
             } else if meta.path.is_ident("alias") {
@@ -945,7 +935,10 @@ fn names(attrs: &[Attribute]) -> syn::Result<Names> {
     Ok(names)
 }
 
-fn rename(name: &str, case: Option<&str>) -> syn::Result<String> {
+fn rename(name: &str, case: Option<&LitStr>) -> syn::Result<String> {
+    let Some(case) = case else {
+        return Ok(name.to_owned());
+    };
     let pascal = || {
         name.split('_')
             .map(|part| {
@@ -957,11 +950,11 @@ fn rename(name: &str, case: Option<&str>) -> syn::Result<String> {
             })
             .collect::<String>()
     };
-    Ok(match case {
-        None | Some("snake_case") | Some("lowercase") => name.to_owned(),
-        Some("UPPERCASE") => name.to_ascii_uppercase(),
-        Some("PascalCase") => pascal(),
-        Some("camelCase") => {
+    Ok(match case.value().as_str() {
+        "snake_case" | "lowercase" => name.to_owned(),
+        "UPPERCASE" => name.to_ascii_uppercase(),
+        "PascalCase" => pascal(),
+        "camelCase" => {
             let value = pascal();
             let mut chars = value.chars();
             chars
@@ -969,14 +962,11 @@ fn rename(name: &str, case: Option<&str>) -> syn::Result<String> {
                 .map(|first| first.to_ascii_lowercase().to_string() + chars.as_str())
                 .unwrap_or_default()
         }
-        Some("SCREAMING_SNAKE_CASE") => name.to_ascii_uppercase(),
-        Some("kebab-case") => name.replace('_', "-"),
-        Some("SCREAMING-KEBAB-CASE") => name.to_ascii_uppercase().replace('_', "-"),
-        Some(_) => {
-            return Err(syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "unsupported serde rename_all convention",
-            ));
+        "SCREAMING_SNAKE_CASE" => name.to_ascii_uppercase(),
+        "kebab-case" => name.replace('_', "-"),
+        "SCREAMING-KEBAB-CASE" => name.to_ascii_uppercase().replace('_', "-"),
+        _ => {
+            return Err(syn::Error::new(case.span(), "unsupported serde rename_all convention"));
         }
     })
 }

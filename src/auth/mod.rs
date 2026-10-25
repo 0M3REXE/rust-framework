@@ -467,6 +467,14 @@ pub struct PendingLogin<'a, U: Authenticatable> {
     remember: bool,
 }
 
+impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<U: Authenticatable> PendingLogin<'_, U> {
     /// Also remember the user with a cookie, so they stay logged in after the session ends.
     pub fn remember(mut self, remember: bool) -> Self {
@@ -491,6 +499,15 @@ pub struct PendingAttempt<'a, U: Authenticatable> {
     login: &'a str,
     password: &'a crate::hash::Password,
     remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingAttempt")
+            .field("login", &self.login)
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<U: Authenticatable> PendingAttempt<'_, U> {

@@ -47,14 +47,14 @@ impl Middleware for StartSession {
         let shared = request.shared_config();
         let config = &shared.session;
         let backend = crate::resolve::<Backend>().await?;
-        let encrypter = config.encrypt.then(|| request.encrypter().cloned()).transpose()?;
+        let encrypter = config.encrypt.then(|| request.shared_encrypter()).transpose()?;
 
         if matches!(*backend, Backend::Cookie) {
             ensure_cookie_is_encrypted(&request, &config.cookie)?;
         }
 
         let incoming = request.cookie(&config.cookie);
-        let (session, stored) = backend.start(incoming, config, encrypter.as_ref()).await?;
+        let (session, stored) = backend.start(incoming, config, encrypter.as_deref()).await?;
         if let Some(SessionSeed(values)) = request.extension::<SessionSeed>().cloned() {
             for (key, value) in values {
                 session.put(&key, value);
@@ -102,7 +102,7 @@ impl Middleware for StartSession {
         }
 
         let value = backend
-            .save(saved, stored, config, encrypter.as_ref(), &identity, destroy_others)
+            .save(saved, stored, config, encrypter.as_deref(), &identity, destroy_others)
             .await?;
         let cookie = session_cookie(&shared, &config.cookie, value).build();
         if let Some(value) = crate::cookie::to_header(&cookie) {

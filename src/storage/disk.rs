@@ -1,7 +1,7 @@
 use super::{Error, Result, local::Local};
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
-use std::{pin::Pin, sync::Arc, time::SystemTime};
+use std::{fmt, pin::Pin, sync::Arc, time::SystemTime};
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
 /// An owned, fallible stream of file contents.
@@ -28,9 +28,17 @@ pub struct ReadFile {
     pub stream: ByteStream,
 }
 
+impl fmt::Debug for ReadFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReadFile")
+            .field("metadata", &self.metadata)
+            .finish_non_exhaustive()
+    }
+}
+
 /// A cheaply cloned disk handle. Clones retain fake disk directories and backend resources.
 /// Run disk operations within an application context, including when using a retained handle.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Disk(pub(crate) Arc<Backend>);
 
 pub(crate) enum Backend {
@@ -43,6 +51,32 @@ pub(crate) enum Backend {
         promote: bool,
         throw: bool,
     },
+}
+
+impl fmt::Debug for Backend {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local(local) => f
+                .debug_struct("Local")
+                .field("root", &local.config.root)
+                .field("fake", &local.fake)
+                .finish_non_exhaustive(),
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => f.debug_struct("S3").field("config", &s3.config).finish_non_exhaustive(),
+            Self::ReadThrough {
+                primary,
+                fallback,
+                promote,
+                throw,
+            } => f
+                .debug_struct("ReadThrough")
+                .field("primary", primary)
+                .field("fallback", fallback)
+                .field("promote", promote)
+                .field("throw", throw)
+                .finish(),
+        }
+    }
 }
 
 impl Disk {
@@ -535,6 +569,8 @@ impl Disk {
 }
 
 /// A pending cross-disk copy or move.
+#[derive(Debug)]
+#[must_use = "a transfer does nothing until it's awaited"]
 pub struct Transfer {
     source: Disk,
     destination: Disk,

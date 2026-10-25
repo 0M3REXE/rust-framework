@@ -2,7 +2,7 @@ use super::{Disk, Result};
 use std::ops::Deref;
 
 /// A temporary disk with public-behavior assertions. Cloned disks keep the directory alive.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct FakeDisk(pub(super) Disk);
 
 impl Deref for FakeDisk {
@@ -19,7 +19,9 @@ impl FakeDisk {
     /// Panics if the file is absent or the existence check fails.
     pub async fn assert_exists(&self, path: &str) {
         assert!(
-            self.exists(path).await.expect("Storage existence check failed"),
+            self.exists(path)
+                .await
+                .unwrap_or_else(|error| panic!("Storage existence check for `{path}` failed: {error}")),
             "Expected storage file `{path}` to exist"
         );
     }
@@ -29,7 +31,9 @@ impl FakeDisk {
     /// Panics if the file exists or the existence check fails.
     pub async fn assert_missing(&self, path: &str) {
         assert!(
-            self.missing(path).await.expect("Storage existence check failed"),
+            self.missing(path)
+                .await
+                .unwrap_or_else(|error| panic!("Storage existence check for `{path}` failed: {error}")),
             "Expected storage file `{path}` to be missing"
         );
     }
@@ -39,7 +43,10 @@ impl FakeDisk {
     /// Panics on a read failure or differing contents.
     pub async fn assert_contents(&self, path: &str, expected: impl AsRef<[u8]>) {
         assert_eq!(
-            self.get(path).await.expect("Storage read failed").as_ref(),
+            self.get(path)
+                .await
+                .unwrap_or_else(|error| panic!("Storage read of `{path}` failed: {error}"))
+                .as_ref(),
             expected.as_ref(),
             "Unexpected storage file contents for `{path}`"
         );

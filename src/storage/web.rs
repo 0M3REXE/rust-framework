@@ -27,7 +27,7 @@ pub struct SignedRequest {
 }
 
 /// A disk file served through the request's response boundary, without reopening an unchecked host path.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 #[must_use]
 pub struct FileResponse {
     disk: Disk,

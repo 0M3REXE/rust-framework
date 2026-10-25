@@ -230,10 +230,13 @@ impl From<PasswordHash> for String {
 ///     password: Password,
 /// }
 ///
-/// let login: Login = serde_json::from_str(r#"{"email": "taylor@example.com", "password": "secret"}"#).unwrap();
+/// # fn main() -> Result<(), serde_json::Error> {
+/// let login: Login = serde_json::from_str(r#"{"email": "taylor@example.com", "password": "secret"}"#)?;
 ///
 /// assert_eq!(login.password.as_str(), "secret");
 /// assert!(!format!("{login:?}").contains("secret"));
+/// # Ok(())
+/// # }
 /// ```
 #[derive(Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(transparent)]

@@ -397,12 +397,14 @@ impl Rule {
     /// accept input that the request decoder can read as that scalar type.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules};
     /// use serde_json::json;
     /// let rules = Rules::new().nullable("address")
     ///     .field("address", [Rule::required_if("delivery", "ship")]);
-    /// assert!(rules.validate(json!({"delivery":"ship"}).as_object().unwrap()).await.is_err());
+    /// let input = serde_json::from_value(json!({"delivery":"ship"}))?;
+    /// assert!(rules.validate(&input).await.is_err());
+    /// # Ok(())
     /// # }
     /// ```
     pub fn required_if(field: impl Into<String>, value: impl Into<Value>) -> Self {

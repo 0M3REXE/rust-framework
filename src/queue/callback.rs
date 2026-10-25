@@ -95,6 +95,7 @@ type OnCatch = for<'a> fn(Value, Option<&'a Batch>, &'a Error) -> Result<BoxFutu
 
 /// A callback type a batch or chain can call by name, registered by [`#[callback]`](macro@super::callback).
 #[doc(hidden)]
+#[derive(Debug)]
 pub struct __CallbackRegistration {
     name: &'static str,
     type_name: fn() -> &'static str,

@@ -20,7 +20,7 @@ use super::assets::{Assets, ServeAssets};
 use super::dispatch::DomainParams;
 use super::domain::Domain;
 use super::handler::{HandlerId, RouteHandler};
-use super::router::{ANY, Route, method_filter};
+use super::router::{ANY, Route, Target, method_filter};
 use super::url::{Params, encode_segment};
 use crate::error::{Error, Result, abort};
 use crate::exceptions::ResponseBoundary;
@@ -179,7 +179,7 @@ impl RouteTable {
                 .collect(),
         };
 
-        if let Some(handler) = route.handler_type {
+        if let Some(handler) = route.target.handler_type() {
             self.handlers.entry(handler).or_default().push(self.routes.len());
         }
         self.routes.push(info);
@@ -649,7 +649,7 @@ fn compile_route(
     boundary: &ResponseBoundary,
 ) -> MethodRouter {
     let identity = Arc::new(RouteIdentity {
-        handler_type: route.handler_type,
+        handler_type: route.target.handler_type(),
         handler: route.handler_name,
         uri: route.uri,
         domain: route.domain,
@@ -741,7 +741,7 @@ fn validate(routes: &[(Option<Group>, Route)], domain: Option<&Domain>, problems
                 ));
             }
         }
-        if let Some(destination) = &route.redirect_to {
+        if let Target::Redirect(destination) = &route.target {
             let domain_parameters = domain.into_iter().flat_map(Domain::parameters);
             let parameters: Vec<_> = domain_parameters
                 .map(|name| (name, false))

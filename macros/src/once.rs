@@ -2,21 +2,14 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{FnArg, ItemFn, Pat, Type};
 
+use crate::syntax;
+
 pub(crate) fn expand(function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
-    if signature.asyncness.is_none()
-        || signature.unsafety.is_some()
-        || signature.constness.is_some()
-        || signature.abi.is_some()
-        || !signature.generics.params.is_empty()
-        || signature.generics.where_clause.is_some()
-        || signature.variadic.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "`once` requires a safe async function without generic parameters",
-        ));
-    }
+    syntax::require_async(
+        signature,
+        "`once` requires a safe async function without generic parameters",
+    )?;
 
     let mut parameters = Vec::new();
     let mut bindings = Vec::new();
