@@ -290,7 +290,7 @@ fn collect(directory: &Path, prefix: &str, files: &mut Vec<(String, PathBuf)>) -
             format!("{prefix}/{name}")
         };
         let path = entry.path();
-        if entry.file_type()?.is_dir() {
+        if path.is_dir() {
             collect(&path, &relative, files)?;
         } else {
             files.push((relative, path));
