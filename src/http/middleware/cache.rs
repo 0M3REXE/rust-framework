@@ -5,6 +5,7 @@ use std::time::Duration;
 use axum::body::Body;
 use http::{HeaderValue, Method, StatusCode, header};
 use http_body_util::BodyExt;
+use jiff::ZonedArithmetic;
 use sha2::{Digest, Sha256};
 
 use super::{Middleware, Next};
@@ -16,15 +17,15 @@ use crate::http::{Request, Response};
 /// cheaply.
 ///
 /// ```
-/// # use std::time::Duration;
 /// # use laravel::routing::Router;
 /// use laravel::http::middleware::CacheHeaders;
+/// use laravel::time::ToSpan;
 ///
 /// # async fn pricing() {}
 /// # fn routes(route: &mut Router) {
 /// route
 ///     .get("/pricing", pricing)
-///     .middleware(CacheHeaders::new().public().max_age(Duration::from_secs(300)).etag());
+///     .middleware(CacheHeaders::new().public().max_age(5.minutes()).etag());
 /// # }
 /// ```
 ///
@@ -100,16 +101,17 @@ impl CacheHeaders {
         self
     }
 
-    /// How long the response stays fresh. The last age given wins.
-    pub fn max_age(mut self, age: Duration) -> Self {
-        self.max_age = Some(age);
+    /// How long the response stays fresh, as a span, such as `5.minutes()`, or a
+    /// `std::time::Duration`. The last age given wins.
+    pub fn max_age(mut self, age: impl Into<ZonedArithmetic>) -> Self {
+        self.max_age = Some(crate::clock::exact_duration(age));
         self
     }
 
-    /// How long the response stays fresh in shared caches, such as CDNs.
-    /// The last age given wins.
-    pub fn s_maxage(mut self, age: Duration) -> Self {
-        self.s_maxage = Some(age);
+    /// How long the response stays fresh in shared caches, such as CDNs, as a span or a
+    /// `std::time::Duration`. The last age given wins.
+    pub fn s_maxage(mut self, age: impl Into<ZonedArithmetic>) -> Self {
+        self.s_maxage = Some(crate::clock::exact_duration(age));
         self
     }
 

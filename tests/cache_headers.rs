@@ -6,6 +6,7 @@ use laravel::http::middleware::CacheHeaders;
 use laravel::http::{Streamed, header};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
+use laravel::time::ToSpan;
 
 fn app() -> Application {
     Application::configure()
@@ -24,9 +25,10 @@ fn app() -> Application {
                 route.get("/revised", || async { "revised" }).middleware(
                     CacheHeaders::new()
                         .public()
-                        .max_age(Duration::from_secs(60))
+                        .max_age(1.minute())
                         .private()
-                        .max_age(Duration::from_secs(300)),
+                        .max_age(5.minutes())
+                        .s_maxage(1.hour()),
                 );
                 route
                     .get("/stream", || async { Streamed::new(laravel::stream::iter(["a", "b"])) })
@@ -62,7 +64,7 @@ async fn the_last_visibility_and_age_win() {
     app()
         .get("/api/revised")
         .await
-        .assert_header("cache-control", "private, max-age=300");
+        .assert_header("cache-control", "private, max-age=300, s-maxage=3600");
 }
 
 #[tokio::test]

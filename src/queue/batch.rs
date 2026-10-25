@@ -788,111 +788,94 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 #[derive(Debug)]
 #[must_use = "a batch is dispatched only when it's awaited"]
 pub struct PendingBatch {
-    spec: BatchSpec,
-    error: Option<Error>,
+    spec: Result<BatchSpec>,
     caller: &'static Location<'static>,
 }
 
 impl PendingBatch {
     #[track_caller]
     pub(super) fn new<Kind>(jobs: impl IntoBatchJobs<Kind>) -> Self {
-        let caller = Location::caller();
-        let (id, jobs) = match BatchId::generate().and_then(|id| Ok((id, jobs.into_chains()?))) {
-            Ok(created) => created,
-            Err(error) => {
-                return Self {
-                    spec: BatchSpec {
-                        id: BatchId(uuid::Uuid::nil()),
-                        name: None,
-                        jobs: Vec::new(),
-                        options: Options::default(),
-                    },
-                    error: Some(error),
-                    caller,
-                };
-            }
-        };
-
-        Self {
-            spec: BatchSpec {
+        let spec = BatchId::generate().and_then(|id| {
+            Ok(BatchSpec {
                 id,
                 name: None,
-                jobs,
+                jobs: jobs.into_chains()?,
                 options: Options::default(),
-            },
-            error: None,
-            caller,
+            })
+        });
+
+        Self {
+            spec,
+            caller: Location::caller(),
         }
     }
 
     /// Name the batch, as [`Batch::name`] reports it.
     pub fn name(mut self, name: impl Into<String>) -> Self {
-        self.spec.name = Some(name.into());
+        if let Ok(spec) = &mut self.spec {
+            spec.name = Some(name.into());
+        }
         self
     }
 
     /// Call `callback`'s `then` once every job of the batch has succeeded. A cancelled batch
     /// never calls it. Further calls add more callbacks.
-    pub fn then(mut self, callback: impl Then) -> Self {
-        if let Some(callback) = self.encode(callback) {
-            self.spec.options.then.push(callback);
-        }
-        self
+    pub fn then(self, callback: impl Then) -> Self {
+        self.add_callback(callback, |options| &mut options.then)
     }
 
     /// Call `callback`'s `catch` with the error when the first of the batch's jobs fails for
     /// good. Further calls add more callbacks.
-    pub fn catch(mut self, callback: impl Catch) -> Self {
-        if let Some(callback) = self.encode(callback) {
-            self.spec.options.catch.push(callback);
-        }
-        self
+    pub fn catch(self, callback: impl Catch) -> Self {
+        self.add_callback(callback, |options| &mut options.catch)
     }
 
     /// Call `callback`'s `finally` once every job of the batch has run, whether it succeeded,
     /// failed or was skipped because the batch was cancelled. Further calls add more callbacks.
-    pub fn finally(mut self, callback: impl Finally) -> Self {
-        if let Some(callback) = self.encode(callback) {
-            self.spec.options.finally.push(callback);
-        }
-        self
+    pub fn finally(self, callback: impl Finally) -> Self {
+        self.add_callback(callback, |options| &mut options.finally)
     }
 
     /// Keep the batch running when one of its jobs fails for good, rather than cancelling it.
     pub fn allow_failures(mut self) -> Self {
-        self.spec.options.allow_failures = true;
+        if let Ok(spec) = &mut self.spec {
+            spec.options.allow_failures = true;
+        }
         self
     }
 
     /// Push every job of the batch to this connection rather than the default one.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.spec.options.connection = Some(connection.into());
+        if let Ok(spec) = &mut self.spec {
+            spec.options.connection = Some(connection.into());
+        }
         self
     }
 
     /// Push every job of the batch to this queue, rather than the one each job's options or
     /// connection choose.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.spec.options.queue = Some(queue.into());
+        if let Ok(spec) = &mut self.spec {
+            spec.options.queue = Some(queue.into());
+        }
         self
     }
 
-    fn encode<C: super::Callback>(&mut self, callback: C) -> Option<EncodedCallback> {
-        EncodedCallback::new(callback)
-            .map_err(|error| self.error.get_or_insert(error))
-            .ok()
-    }
-
-    fn into_spec(self) -> Result<BatchSpec> {
-        match self.error {
-            Some(error) => Err(error),
-            None => Ok(self.spec),
-        }
+    fn add_callback<C: super::Callback>(
+        mut self,
+        callback: C,
+        callbacks: impl FnOnce(&mut Options) -> &mut Vec<EncodedCallback>,
+    ) -> Self {
+        self.spec = self.spec.and_then(|mut spec| {
+            callbacks(&mut spec.options).push(EncodedCallback::new(callback)?);
+            Ok(spec)
+        });
+        self
     }
 
     async fn send(self) -> Result<BatchId> {
         let context = Context::expect_for("laravel::queue::batch()", self.caller);
-        self.into_spec()?.dispatch_after_commit(context, None).await
+        self.spec?.dispatch_after_commit(context, None).await
     }
 }
 
@@ -911,7 +894,7 @@ impl super::chain::sealed::Sealed for PendingBatch {}
 impl IntoJobs for PendingBatch {
     fn into_links(self) -> Result<Vec<Link>> {
         Ok(vec![Link::Batch {
-            batch: Box::new(self.into_spec()?),
+            batch: Box::new(self.spec?),
         }])
     }
 }
