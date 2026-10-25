@@ -219,7 +219,7 @@ impl Broadcast {
                 #[automatically_derived]
                 impl ::laravel::broadcast::Broadcast for #name {
                     fn broadcast_on(&self) -> ::laravel::Result<::std::vec::Vec<::laravel::broadcast::Channel>> {
-                        Ok(::std::vec![#(#channels),*])
+                        ::laravel::Result::Ok(::std::vec![#(#channels),*])
                     }
                     #broadcast_name
                 }
@@ -234,7 +234,7 @@ impl Broadcast {
                 fn __payload(&self) -> ::laravel::Result<::laravel::broadcast::__serde_json::Value> {
                     let #mutable payload = ::laravel::broadcast::__serde_json::Map::new();
                     #(#payload)*
-                    Ok(::laravel::broadcast::__serde_json::Value::Object(payload))
+                    ::laravel::Result::Ok(::laravel::broadcast::__serde_json::Value::Object(payload))
                 }
             }
             #implementation
