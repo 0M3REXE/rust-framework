@@ -84,7 +84,19 @@ impl Authenticatable for User {
 
 The session and the remember cookie store the ID, so the ID type must implement `Serialize` and `Deserialize`, as numbers and strings do. [`PasswordHash`](hashing.md#storing-hashes) doesn't implement `Serialize`, so a JSON response can't include the hash by accident.
 
-Your `users` table needs a nullable `password` column for the hash and a nullable `remember_token` column of at least 60 characters.
+Your `users` table needs a nullable `password` column for the hash and a nullable `remember_token` column of at least 60 characters. Laravel Omega doesn't create the table. On PostgreSQL, a table for the `User` above looks like this:
+
+```sql
+CREATE TABLE users (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(255) NOT NULL,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    password VARCHAR(255) NULL,
+    remember_token VARCHAR(100) NULL
+);
+```
+
+On SQLite, declare `id` as `INTEGER PRIMARY KEY AUTOINCREMENT`. On MySQL, declare it as `BIGINT AUTO_INCREMENT PRIMARY KEY`.
 
 <a name="your-user-provider"></a>
 ### Your user provider
@@ -330,6 +342,31 @@ pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
 ```
 
 It gives the user a new remember token and deletes the remember cookie. Then it removes the session's data and gives the session a new ID and CSRF token.
+
+After a logout, the browser's back button can still show pages from the user's session, because the browser keeps them in its history. With Inertia, encrypt the history of every page in your [Inertia middleware](inertia.md#the-inertia-middleware):
+
+```rust
+fn configure(&self, config: inertia::Config) -> inertia::Config {
+    config.encrypt_history(true)
+}
+```
+
+Then clear the history when the user logs out:
+
+```rust
+use laravel::auth::Auth;
+use laravel::inertia::Inertia;
+use laravel::prelude::*;
+
+pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redirect> {
+    auth.logout().await?;
+    inertia.clear_history();
+
+    Ok(Redirect::to("/"))
+}
+```
+
+`clear_history` makes the next page delete the encrypted history, so the back button can't restore those pages.
 
 <a name="request-guards"></a>
 ## Authenticating requests without a session

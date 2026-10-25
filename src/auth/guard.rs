@@ -305,7 +305,13 @@ impl<U: Authenticatable> Auth<U> {
             (Some(_), None, _) | (Some(_), _, None) => None,
             (_, definition, session) => {
                 let definition = definition.map_or_else(|| registry.definition::<U>(), Ok)?;
-                let session = session.cloned().ok_or_else(crate::session::missing)?;
+                let session = session.cloned().ok_or_else(|| {
+                    crate::abort_with(
+                        500,
+                        "Can't authenticate the user: this route has no request guard and no session. Add \
+                         `Authenticate::via::<G>()` to the route, or move it to the `web` group",
+                    )
+                })?;
                 let encrypter = extensions
                     .get::<AppEncrypter>()
                     .ok_or(KeyError::Missing)?
