@@ -472,6 +472,8 @@ pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> lar
 
 `check_password` checks a password against the logged-in user's, and returns `false` for a guest.
 
+With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. The `file`, `redis`, and `cookie` drivers keep those sessions until they expire, but the old fingerprint stops them from logging the user in.
+
 If you store a new hash another way, such as from a console command, the user's existing sessions and remember cookies also stop working.
 
 <a name="users-without-passwords"></a>

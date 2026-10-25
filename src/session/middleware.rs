@@ -93,6 +93,7 @@ impl Middleware for StartSession {
         }
 
         let saved = session.save();
+        let destroy_others = saved.destroy_others.is_some() && saved.destroy_others == user_key;
         identity.user_id = user_key
             .and_then(|key| super::lookup(&saved.attributes, &key).cloned())
             .filter(|id| !id.is_null());
@@ -101,7 +102,7 @@ impl Middleware for StartSession {
         }
 
         let value = backend
-            .save(saved, stored, config, encrypter.as_ref(), &identity)
+            .save(saved, stored, config, encrypter.as_ref(), &identity, destroy_others)
             .await?;
         let cookie = session_cookie(&shared, &config.cookie, value).build();
         if let Some(value) = crate::cookie::to_header(&cookie) {
@@ -154,6 +155,7 @@ impl Backend {
         config: &SessionConfig,
         encrypter: Option<&Encrypter>,
         identity: &Identity,
+        destroy_others: bool,
     ) -> Result<String> {
         match self {
             Self::Store(store) => {
@@ -170,6 +172,15 @@ impl Backend {
                 store
                     .write(&saved.id, payload, config.lifetime, identity, exists)
                     .await?;
+
+                // The password fingerprint already logs the other sessions out, so a failure here leaves them
+                // stored but unusable...
+                if destroy_others
+                    && let Some(user_id) = identity.user_id()
+                    && let Err(error) = store.destroy_others(user_id, &saved.id).await
+                {
+                    tracing::warn!(%error, "destroying the user's other sessions failed");
+                }
 
                 Ok(saved.id)
             }

@@ -377,13 +377,18 @@ pub(crate) fn session_key(guard: &str) -> String {
     format!("_auth.{guard}")
 }
 
+/// The session key of a guard's logged-in user ID, under its session key.
+pub(crate) fn user_id_key(session_key: &str) -> String {
+    format!("{session_key}.id")
+}
+
 impl Registry {
     /// The session key of the default guard's user ID, which the `database` session store
     /// records as the session's `user_id`.
     pub(crate) fn default_user_key(&self) -> Option<String> {
         let guard = self.guards.get(&self.default?)?;
 
-        Some(format!("{}.id", guard.session_key()))
+        Some(user_id_key(guard.session_key()))
     }
 
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {

@@ -540,6 +540,9 @@ impl<U: Authenticatable> Auth<U> {
         };
 
         self.start_session(state, &user)?;
+        state
+            .session
+            .destroy_other_sessions(&super::user_id_key(&state.definition.session_key));
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }

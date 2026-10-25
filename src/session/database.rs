@@ -118,7 +118,7 @@ impl SessionStore for DatabaseStore {
 
         // A guest's ID is a literal NULL, which fits whatever type the column has. A bound NULL needs a type, and
         // PostgreSQL rejects one that doesn't match the column...
-        let user_id = user_id(identity);
+        let user_id = identity.user_id().map(bindable);
         let template = template.replace("{user_id_value}", if user_id.is_some() { "?" } else { "NULL" });
         let mut query = self.query(&connection, &template);
         if let Some(user_id) = user_id {
@@ -132,6 +132,17 @@ impl SessionStore for DatabaseStore {
             .bind(now())
             .bind(id)
             .statement()
+            .await?;
+
+        Ok(())
+    }
+
+    async fn destroy_others(&self, user_id: &serde_json::Value, except: &str) -> Result<()> {
+        let connection = self.connection()?;
+        self.query(&connection, "DELETE FROM {table} WHERE {user_id} = ? AND {id} <> ?")
+            .bind(bindable(user_id))
+            .bind(except)
+            .delete()
             .await?;
 
         Ok(())
@@ -170,17 +181,16 @@ fn idle_since(lifetime: Duration) -> i64 {
     now().saturating_sub(i64::try_from(lifetime.as_secs()).unwrap_or(i64::MAX))
 }
 
-/// Bind the user's ID as the column type it most likely has: integers for a `BIGINT`, UUIDs for a PostgreSQL `UUID`,
+/// Bind a user's ID as the column type it most likely has: integers for a `BIGINT`, UUIDs for a PostgreSQL `UUID`,
 /// and other strings as text.
-/// `None` for a guest.
-fn user_id(identity: &Identity) -> Option<Value<'_>> {
-    match identity.user_id()? {
-        serde_json::Value::Number(id) if id.is_i64() => Some(Value::BigInteger(id.as_i64())),
-        serde_json::Value::Number(id) if id.is_u64() => Some(Value::UnsignedInteger(id.as_u64())),
-        serde_json::Value::String(id) => Some(match uuid::Uuid::parse_str(id) {
+fn bindable(user_id: &serde_json::Value) -> Value<'_> {
+    match user_id {
+        serde_json::Value::Number(id) if id.is_i64() => Value::BigInteger(id.as_i64()),
+        serde_json::Value::Number(id) if id.is_u64() => Value::UnsignedInteger(id.as_u64()),
+        serde_json::Value::String(id) => match uuid::Uuid::parse_str(id) {
             Ok(uuid) => Value::Uuid(Some(uuid)),
             Err(_) => Value::Text(Some(id.as_str().into())),
-        }),
-        _ => None,
+        },
+        other => Value::Text(Some(other.to_string().into())),
     }
 }

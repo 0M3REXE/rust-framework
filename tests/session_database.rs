@@ -138,6 +138,10 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                     auth.login(&User).await?;
                     Ok::<_, laravel::Error>(request.session()?.id())
                 });
+                route.post("/auth/password", |auth: Auth<User>, request: Request| async move {
+                    auth.update_password(&"new-password".into()).await?;
+                    Ok::<_, laravel::Error>(request.session()?.id())
+                });
                 route.post("/auth/logout", |auth: Auth<User>, request: Request| async move {
                     auth.logout().await?;
                     Ok::<_, laravel::Error>(request.session()?.id())
@@ -246,7 +250,23 @@ async fn identity_contract(app: &Application) -> laravel::Result<()> {
         "later requests keep the user"
     );
 
-    let guest_id = app.post("/auth/logout").with_cookies_from(&login).await.text();
+    let other_device = app.post("/auth/login").await.text();
+    let guest = app.post("/remember").json(json!({ "name": "Abigail" })).await.text();
+    let changed = app.post("/auth/password").with_cookies_from(&login).await;
+    let changed_id = changed.text();
+    let ids: Vec<String> = rows(app).await?.into_iter().map(|(id, _)| id).collect();
+    assert!(
+        !ids.contains(&other_device),
+        "changing the password destroys the user's other sessions"
+    );
+    assert!(ids.contains(&guest), "other users' sessions are kept");
+    assert_eq!(
+        identity(app, &changed_id).await?.0,
+        Some(7),
+        "the current session is kept"
+    );
+
+    let guest_id = app.post("/auth/logout").with_cookies_from(&changed).await.text();
     assert_eq!(identity(app, &guest_id).await?.0, None, "logging out clears the user");
     Ok(())
 }

@@ -85,6 +85,8 @@ Together, these let you show users where they're signed in. The indexes speed up
 
 A request updates its session's row only if the row existed when the request read the session. If another request deletes the row in the meantime, such as by logging out, the row stays deleted. The next request with the old session cookie starts a new session.
 
+When a user changes their password with [`update_password`](authentication.md#changing-a-password), Laravel Omega deletes the rows of the user's other sessions. The table then lists only the sessions that can still log the user in.
+
 Laravel Omega treats a session that has been idle longer than `SESSION_LIFETIME` as missing. Its row stays in the table until cleanup. On 2 in 100 requests, the `lottery` setting's default, the request first deletes every expired session and then runs as usual.
 
 <a name="redis-sessions"></a>
@@ -239,6 +241,7 @@ To keep sessions somewhere the built-in drivers don't cover, such as Memcached, 
 | `read(id, lifetime)` | Return the opaque stored payload as `Some(String)`, or `None` for a missing or expired session. Storage failures return an error. |
 | `write(id, payload, lifetime, identity, exists)` | Persist the payload and refresh its lifetime. `identity` has the client's `ip_address()` and `user_agent()`, for stores that keep them. `exists` is `true` when `read` found the session at the start of the request. Storage failures return an error. |
 | `destroy(id)` | Remove the session. Destroying a session that's already missing succeeds. |
+| `destroy_others(user_id, except)` | Optionally remove the user's sessions other than `except`, after a password change. `user_id` is the value `identity.user_id()` gave `write`. The default does nothing. Laravel Omega logs failures without failing the request. |
 | `collect_garbage(lifetime)` | Optionally remove expired sessions. The default does nothing. Laravel Omega logs failures without failing the request. |
 
 A request can still be running when another request destroys its session, such as a logout in another tab. When the slower request writes, it stores the destroyed session again unless the store prevents it. If your store can write a key only when the key already exists, use that write when `exists` is `true`. When `exists` is `false`, create the session or overwrite an expired copy. The `database` driver works this way. The `file`, `memory`, and `redis` drivers always overwrite.
