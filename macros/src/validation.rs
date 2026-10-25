@@ -772,9 +772,19 @@ impl ParsedRules {
     }
 
     fn infer_string(&mut self, ty: &Type) {
-        if matches!(ty, Type::Path(path) if path.path.segments.last().is_some_and(|segment| segment.ident == "String"))
-            && !self.builtins.contains("string")
-        {
+        let Type::Path(path) = ty else { return };
+        let Some(segment) = path.path.segments.last() else {
+            return;
+        };
+
+        if segment.ident == "Password" {
+            self.rules.insert(
+                self.required_position,
+                quote!(::laravel::validation::Rule::custom(
+                    ::laravel::validation::__PasswordType
+                )),
+            );
+        } else if segment.ident == "String" && !self.builtins.contains("string") {
             self.rules.insert(
                 self.required_position,
                 quote!(::laravel::validation::Rule::custom(::laravel::validation::__StringType)),

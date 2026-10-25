@@ -2,9 +2,11 @@ use std::fmt::{self, Write};
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use ::url::Url;
 use bytes::Bytes;
+use cookie::time::OffsetDateTime;
 use http::{HeaderMap, StatusCode, header};
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -38,6 +40,7 @@ pub struct TestResponse {
     pub(super) view: Option<RenderedView>,
     pub(super) session: Option<Map<String, Value>>,
     pub(super) earlier_cookies: Vec<cookie::Cookie<'static>>,
+    pub(super) received_at: SystemTime,
     pub(super) requested_at: &'static Location<'static>,
 }
 
@@ -97,12 +100,21 @@ impl TestResponse {
     }
 
     pub(super) fn removes(&self, cookie: &cookie::Cookie<'_>) -> bool {
-        match cookie.max_age() {
-            Some(age) => !age.is_positive(),
-            None => cookie
-                .expires_datetime()
-                .is_some_and(|expires| expires <= cookie::time::OffsetDateTime::from(self.application.clock().now())),
-        }
+        self.expired_by(cookie, self.received_at)
+    }
+
+    pub(super) fn has_expired(&self, cookie: &cookie::Cookie<'_>) -> bool {
+        self.expired_by(cookie, self.application.clock().now())
+    }
+
+    fn expired_by(&self, cookie: &cookie::Cookie<'_>, time: SystemTime) -> bool {
+        let expires = match cookie.max_age() {
+            Some(age) if !age.is_positive() => return true,
+            Some(age) => Some(OffsetDateTime::from(self.received_at).saturating_add(age)),
+            None => cookie.expires_datetime(),
+        };
+
+        expires.is_some_and(|expires| expires < OffsetDateTime::from(time))
     }
 
     /// Assert the value of a cookie the response sets, as the application
@@ -1158,6 +1170,7 @@ mod tests {
             view: None,
             session: None,
             earlier_cookies: Vec::new(),
+            received_at: SystemTime::now(),
             requested_at: Location::caller(),
         }
     }

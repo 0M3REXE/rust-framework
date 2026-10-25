@@ -59,6 +59,7 @@ pub struct TestRequest {
     body: Bytes,
     attachments: Vec<(String, Attachment)>,
     session: Option<Map<String, Value>>,
+    extensions: http::Extensions,
     ip: IpAddr,
     follow_redirects: bool,
     location: &'static Location<'static>,
@@ -81,6 +82,7 @@ impl TestRequest {
             body: Bytes::new(),
             attachments: Vec::new(),
             session: None,
+            extensions: http::Extensions::new(),
             ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
             follow_redirects: false,
             location: Location::caller(),
@@ -132,7 +134,9 @@ impl TestRequest {
 
     /// Send the cookies a previous response set, as a browser would receive
     /// them. The request doesn't send cookies the response removed, such as with
-    /// [`Response::without_cookie`](crate::http::Response::without_cookie). After
+    /// [`Response::without_cookie`](crate::http::Response::without_cookie). It
+    /// doesn't send cookies that expire on the application's clock after the
+    /// response arrives either. After
     /// [`follow_redirects`](Self::follow_redirects), the request sends the
     /// cookies that every response along the redirects set, and later responses
     /// win. A [`cookie`](Self::cookie) of the same name takes precedence.
@@ -151,7 +155,7 @@ impl TestRequest {
     }
 
     fn receive_cookie(&mut self, response: &TestResponse, cookie: &cookie::Cookie<'_>) {
-        if response.removes(cookie) {
+        if response.has_expired(cookie) {
             self.cookies.retain(|existing| existing.name != cookie.name());
         } else {
             self.put_cookie(cookie.name(), cookie.value(), false);
@@ -236,6 +240,22 @@ impl TestRequest {
             panic!("the session values should be a map, such as `json!({{ \"cart\": [1] }})`");
         };
         self.session.get_or_insert_with(Map::new).extend(values);
+        self
+    }
+
+    /// Send the request as a logged-in user, for the guard that authenticates the user's type.
+    /// The session isn't involved, and [`Authenticate::via`](crate::auth::Authenticate::via)
+    /// doesn't run its guard. Followed redirects act as the user too, even after a handler logs
+    /// them out.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test<U: laravel::auth::Authenticatable>(app: laravel::Application, user: U) {
+    /// app.get("/dashboard").acting_as(&user).await.assert_ok();
+    /// # }
+    /// ```
+    pub fn acting_as<U: crate::auth::Authenticatable>(mut self, user: &U) -> Self {
+        self.extensions.insert(crate::auth::RequestUser(user.clone()));
         self
     }
 
@@ -451,6 +471,7 @@ impl TestRequest {
         let root = RecordRoot::default();
         request.extensions_mut().insert(root.clone());
 
+        request.extensions_mut().extend(self.extensions.clone());
         if let Some(values) = self.session.take() {
             request.extensions_mut().insert(SessionSeed(values));
         }
@@ -484,6 +505,7 @@ impl TestRequest {
             failed_body,
             asserted_failed_body: AtomicBool::new(false),
             earlier_cookies: Vec::new(),
+            received_at: self.application.clock().now(),
             requested_at: self.location,
             application: self.application.clone(),
         }

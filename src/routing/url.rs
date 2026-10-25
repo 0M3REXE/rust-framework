@@ -39,10 +39,15 @@ pub fn route<H, T>(handler: H, parameters: impl RouteParams) -> Result<String>
 where
     H: RouteHandler<T>,
 {
+    route_to(HandlerId::of(handler), parameters)
+}
+
+#[track_caller]
+pub(crate) fn route_to(handler: HandlerId, parameters: impl RouteParams) -> Result<String> {
     let context = Context::expect("laravel::url::route()");
     let destination = context
         .routes()
-        .destination(HandlerId::of(handler), parameters.into_params(), context.root())?;
+        .destination(handler, parameters.into_params(), context.root())?;
 
     Ok(destination.url())
 }

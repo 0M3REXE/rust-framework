@@ -99,6 +99,7 @@ impl Application {
             exceptions: Vec::new(),
             commands: Vec::new(),
             events: Vec::new(),
+            auth: Vec::new(),
             sessions: Vec::new(),
             cache: Vec::new(),
             queue: Vec::new(),
@@ -294,6 +295,7 @@ type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
 type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
 type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
 type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
+type AuthFile = Box<dyn FnOnce(&mut crate::auth::Guards, &Config)>;
 type SessionsFile = Box<dyn FnOnce(&mut Drivers, &Config)>;
 type CacheFile = Box<dyn FnOnce(&mut crate::cache::Drivers, &Config)>;
 type QueueFile = Box<dyn FnOnce(&mut crate::queue::Drivers, &Config)>;
@@ -318,6 +320,7 @@ pub struct ApplicationBuilder {
     exceptions: Vec<ExceptionsFile>,
     commands: Vec<CommandsFile>,
     events: Vec<EventsFile>,
+    auth: Vec<AuthFile>,
     sessions: Vec<SessionsFile>,
     cache: Vec<CacheFile>,
     queue: Vec<QueueFile>,
@@ -467,6 +470,37 @@ impl ApplicationBuilder {
     /// ```
     pub fn with_events(mut self, configure: impl FnOnce(&mut Dispatcher, &Config) + 'static) -> Self {
         self.events.push(Box::new(configure));
+        self
+    }
+
+    /// Register the application's [guards](crate::auth::Guards), which log users in and out.
+    /// The first guard is the default guard.
+    ///
+    /// ```
+    /// # use laravel::auth::{Authenticatable, UserProvider};
+    /// # use laravel::hash::PasswordHash;
+    /// # #[derive(Clone)] struct User;
+    /// # impl Authenticatable for User {
+    /// #     type Id = u64;
+    /// #     fn auth_id(&self) -> u64 { 1 }
+    /// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
+    /// #     fn remember_token(&self) -> Option<&str> { None }
+    /// # }
+    /// # struct Users;
+    /// # impl UserProvider for Users {
+    /// #     type User = User;
+    /// #     async fn find(&self, _: &u64) -> laravel::Result<Option<User>> { Ok(None) }
+    /// #     async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> { Ok(None) }
+    /// #     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> { Ok(()) }
+    /// #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
+    /// # }
+    /// # async fn login() {}
+    /// laravel::Application::configure().with_auth(|guards, _| {
+    ///     guards.session::<Users>("web").redirect_guests_to(login);
+    /// });
+    /// ```
+    pub fn with_auth(mut self, configure: impl FnOnce(&mut crate::auth::Guards, &Config) + 'static) -> Self {
+        self.auth.push(Box::new(configure));
         self
     }
 
@@ -785,6 +819,12 @@ impl ApplicationBuilder {
         for configure in std::mem::take(&mut self.events) {
             configure(&mut registrar.events, config);
         }
+
+        let mut guards = crate::auth::Guards::default();
+        for configure in std::mem::take(&mut self.auth) {
+            configure(&mut guards, config);
+        }
+        registrar.instance(guards.finish());
 
         for configure in std::mem::take(&mut self.sessions) {
             configure(&mut registrar.sessions, config);

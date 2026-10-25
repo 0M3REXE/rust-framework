@@ -607,6 +607,13 @@ async fn cookies_expire_at_the_applications_time() {
         .with_cookies_from(&set)
         .await
         .assert_see("dark");
+
+    app.travel(2.days());
+    set.assert_cookie("theme", "dark");
+    app.get("/api/cookies/theme")
+        .with_cookies_from(&set)
+        .await
+        .assert_see("none");
 }
 
 #[tokio::test]

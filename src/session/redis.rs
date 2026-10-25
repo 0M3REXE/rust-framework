@@ -48,7 +48,14 @@ impl SessionStore for RedisStore {
         Ok(self.connection()?.get(self.key(id)).await?)
     }
 
-    async fn write(&self, id: &str, payload: String, lifetime: Duration, _identity: &Identity) -> Result<()> {
+    async fn write(
+        &self,
+        id: &str,
+        payload: String,
+        lifetime: Duration,
+        _identity: &Identity,
+        _exists: bool,
+    ) -> Result<()> {
         Ok(self
             .connection()?
             .pset_ex(self.key(id), payload, milliseconds(lifetime))

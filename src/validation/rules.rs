@@ -1169,6 +1169,29 @@ impl ValidationRule for __StringType {
     }
 }
 
+/// The check the derive gives a [`Password`](crate::hash::Password) field: a string of at most
+/// [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), so the password can be hashed. Like
+/// [`__StringType`], it leaves null to decoding.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct __PasswordType;
+
+impl ValidationRule for __PasswordType {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        ValidationRule::validate(&__StringType, field).await?;
+
+        match field.value.and_then(serde_json::Value::as_str) {
+            Some(password) if password.len() > crate::hash::MAX_PASSWORD_BYTES => Err(RuleError::invalid(
+                field.message(
+                    &super::messages::Message::new("max_bytes")
+                        .with("max", crate::hash::MAX_PASSWORD_BYTES.to_string()),
+                ),
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
 /// An opaque custom rule, created by [`Rule::custom`].
 ///
 /// Create it with the constructor and a [`ValidationRule`] implementation.
