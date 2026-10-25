@@ -842,7 +842,7 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 
 Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`. Named object keys fail the list's shape check.
 
-`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::Required, Rule::String])`, `.nullable("items")`, and `.nullable_items("items")`.
+`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::Required, Rule::String])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
 
 > [!NOTE]
 > `each` traverses only `Vec` fields, which the derive recognizes by their written type. Type aliases need a manual implementation, and typed maps support collection rules like `max_items` but not per-entry rules.
