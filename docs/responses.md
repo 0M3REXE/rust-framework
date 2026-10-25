@@ -321,7 +321,7 @@ pub async fn tokens(model: Inject<Model>) -> Streamed {
 }
 ```
 
-When it's easier to produce chunks in a loop, use `channel`. Its producer sends each chunk as it's ready. `send` fails once the client disconnects, so `?` stops the producer:
+When it's easier to produce chunks in a loop, use `channel`. Its producer starts when the handler returns the response, and sends each chunk as it's ready. `send` fails once the client disconnects, so `?` stops the producer:
 
 ```rust
 pub async fn answer(model: Inject<Model>) -> Streamed {
