@@ -83,6 +83,9 @@ impl<'a> Field<'a> {
             } else if attribute.path().is_ident("section") {
                 attribute.parse_nested_meta(|meta| {
                     if meta.path.is_ident("default") {
+                        if default.is_some() {
+                            return Err(meta.error("the field's default is given twice"));
+                        }
                         default = Some(meta.value()?.parse()?);
                         Ok(())
                     } else {
@@ -232,6 +235,7 @@ impl Parse for EnvAttribute {
             default: None,
         };
 
+        let twice = |option: &syn::Ident| syn::Error::new(option.span(), format!("`{option}` is given twice"));
         while !input.is_empty() {
             if input.peek(LitStr) {
                 attribute.names.push(input.parse()?);
@@ -242,6 +246,9 @@ impl Parse for EnvAttribute {
                     "seconds" | "minutes" if attribute.unit.is_some() => {
                         return Err(syn::Error::new(option.span(), "a field takes one unit"));
                     }
+                    "separator" if attribute.separator.is_some() => return Err(twice(&option)),
+                    "with" if attribute.with.is_some() => return Err(twice(&option)),
+                    "default" if attribute.default.is_some() => return Err(twice(&option)),
                     "seconds" => attribute.unit = Some(Unit::Seconds),
                     "minutes" => attribute.unit = Some(Unit::Minutes),
                     "separator" => {
@@ -431,6 +438,26 @@ mod tests {
             ),
             (
                 "struct Config { #[env(\"A\", default = 1)] #[section(default = 2)] key: u8 }",
+                "given twice",
+            ),
+            (
+                "struct Config { #[env(\"A\", separator = \",\", separator = \";\")] keys: Vec<String> }",
+                "`separator` is given twice",
+            ),
+            (
+                "struct Config { #[env(\"A\", default = 1, default = 2)] key: u8 }",
+                "`default` is given twice",
+            ),
+            (
+                "struct Config { #[env(with = a, with = b)] key: u8 }",
+                "`with` is given twice",
+            ),
+            (
+                "struct Config { #[section(default = 1)] #[section(default = 2)] key: u8 }",
+                "given twice",
+            ),
+            (
+                "struct Config { #[section(default = 1, default = 2)] key: u8 }",
                 "given twice",
             ),
             (
