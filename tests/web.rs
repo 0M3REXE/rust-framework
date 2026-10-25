@@ -276,9 +276,16 @@ impl SessionStore for CountingStore {
         self.sessions.read(id, lifetime).await
     }
 
-    async fn write(&self, id: &str, payload: String, lifetime: Duration, identity: &Identity) -> laravel::Result<()> {
+    async fn write(
+        &self,
+        id: &str,
+        payload: String,
+        lifetime: Duration,
+        identity: &Identity,
+        exists: bool,
+    ) -> laravel::Result<()> {
         self.writes.fetch_add(1, Ordering::SeqCst);
-        self.sessions.write(id, payload, lifetime, identity).await
+        self.sessions.write(id, payload, lifetime, identity, exists).await
     }
 
     async fn destroy(&self, id: &str) -> laravel::Result<()> {

@@ -11,6 +11,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::Request;
 use laravel::testing::MakesHttpRequests;
 use serde_json::json;
+use tokio::sync::Notify;
 
 use crate::support::TempDir;
 
@@ -59,6 +60,13 @@ impl UserProvider for Users {
     }
 }
 
+/// Holds `/slow` requests after they've read the session, until the test releases them.
+#[derive(Default)]
+struct Gate {
+    started: Notify,
+    release: Notify,
+}
+
 fn create_table(connection: &AnyConnection) -> String {
     let payload = match connection.driver() {
         db::Driver::MySql => "MEDIUMTEXT",
@@ -89,6 +97,7 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
         })
         .with_services(|app| {
             app.instance(Users);
+            app.instance(Gate::default());
         })
         .with_auth(|guards, _| {
             guards.session::<Users>("web");
@@ -108,6 +117,12 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                         "id": request.session()?.id(),
                         "name": request.session()?.get::<String>("name"),
                     })))
+                });
+                route.get("/slow", |request: Request| async move {
+                    let gate = laravel::resolve::<Gate>().await?;
+                    gate.started.notify_one();
+                    gate.release.notified().await;
+                    Ok::<_, laravel::Error>(request.session()?.id())
                 });
                 route.post("/login", |request: Request| async move {
                     let session = request.session()?;
@@ -285,12 +300,23 @@ async fn session_contract(app: &Application) -> laravel::Result<()> {
         .await
         .assert_json(json!({ "id": login_id, "name": "Jess" }));
 
-    let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+    let gate = app.resolve::<Gate>().await;
+    let (_, new_id) = tokio::join!(app.get("/slow").with_cookies_from(&login), async {
+        gate.started.notified().await;
+        let new_id = app.post("/logout").with_cookies_from(&login).await.text();
+        gate.release.notify_one();
+        new_id
+    });
     assert_ne!(new_id, login_id);
     assert_eq!(
         rows(app).await?.into_iter().map(|(id, _)| id).collect::<Vec<_>>(),
-        [new_id]
+        [new_id],
+        "a request in flight during logout doesn't store the invalidated session again"
     );
+    app.get("/show")
+        .with_cookies_from(&login)
+        .await
+        .assert_json(json!({ "id": login_id, "name": null }));
     app.get("/show")
         .with_cookies_from(&third)
         .await
@@ -407,12 +433,12 @@ async fn postgres_stores_guests_in_a_uuid_user_id_column() -> laravel::Result<()
         .statement()
         .await?;
 
-    let id = app
-        .post("/remember")
-        .json(json!({ "name": "Taylor" }))
+    let first = app.post("/remember").json(json!({ "name": "Taylor" })).await;
+    let id = first.assert_ok().text();
+    app.get("/show")
+        .with_cookies_from(&first)
         .await
-        .assert_ok()
-        .text();
+        .assert_json(json!({ "id": id, "name": "Taylor" }));
     let row = sessions(&app)
         .await?
         .query(db::sqlx::AssertSqlSafe(format!(

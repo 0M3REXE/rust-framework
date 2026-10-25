@@ -54,7 +54,7 @@ impl Middleware for StartSession {
         }
 
         let incoming = request.cookie(&config.cookie);
-        let session = backend.start(incoming, config, encrypter.as_ref()).await?;
+        let (session, stored) = backend.start(incoming, config, encrypter.as_ref()).await?;
         if let Some(SessionSeed(values)) = request.extension::<SessionSeed>().cloned() {
             for (key, value) in values {
                 session.put(&key, value);
@@ -100,7 +100,9 @@ impl Middleware for StartSession {
             response.extensions_mut().insert(SavedSession(saved.attributes.clone()));
         }
 
-        let value = backend.save(saved, config, encrypter.as_ref(), &identity).await?;
+        let value = backend
+            .save(saved, stored, config, encrypter.as_ref(), &identity)
+            .await?;
         let cookie = session_cookie(&shared, &config.cookie, value).build();
         if let Some(value) = crate::cookie::to_header(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
@@ -118,14 +120,13 @@ impl Backend {
         incoming: Option<String>,
         config: &SessionConfig,
         encrypter: Option<&Encrypter>,
-    ) -> Result<Session> {
+    ) -> Result<(Session, bool)> {
         match self {
             Self::Store(store) => {
                 let id = id_or_new(incoming)?;
-                let attributes = match store.read(&id, config.lifetime).await? {
-                    Some(payload) => decode(&payload, encrypter),
-                    None => Map::new(),
-                };
+                let payload = store.read(&id, config.lifetime).await?;
+                let stored = payload.is_some();
+                let attributes = payload.map_or_else(Map::new, |payload| decode(&payload, encrypter));
 
                 if config.lottery.draw()
                     && let Err(error) = store.collect_garbage(config.lifetime).await
@@ -133,7 +134,7 @@ impl Backend {
                     tracing::warn!(%error, "cleaning up expired sessions failed");
                 }
 
-                Session::start(id, attributes)
+                Ok((Session::start(id, attributes)?, stored))
             }
             Self::Cookie => {
                 let (id, attributes) = match incoming.and_then(|cookie| unexpired(&cookie, now())) {
@@ -141,7 +142,7 @@ impl Backend {
                     None => (None, Map::new()),
                 };
 
-                Session::start(id_or_new(id)?, attributes)
+                Ok((Session::start(id_or_new(id)?, attributes)?, false))
             }
         }
     }
@@ -149,18 +150,26 @@ impl Backend {
     async fn save(
         &self,
         saved: Saved,
+        stored: bool,
         config: &SessionConfig,
         encrypter: Option<&Encrypter>,
         identity: &Identity,
     ) -> Result<String> {
         match self {
             Self::Store(store) => {
-                if let Some(old) = saved.destroy {
-                    store.destroy(&old).await?;
-                }
+                // A regenerated ID has never been stored...
+                let exists = match saved.destroy {
+                    Some(old) => {
+                        store.destroy(&old).await?;
+                        false
+                    }
+                    None => stored,
+                };
 
                 let payload = encode(&saved.attributes, encrypter)?;
-                store.write(&saved.id, payload, config.lifetime, identity).await?;
+                store
+                    .write(&saved.id, payload, config.lifetime, identity, exists)
+                    .await?;
 
                 Ok(saved.id)
             }

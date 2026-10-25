@@ -84,19 +84,32 @@ impl SessionStore for DatabaseStore {
         row.map(|row| row.try_get(0_usize)).transpose()
     }
 
-    async fn write(&self, id: &str, payload: String, _lifetime: Duration, identity: &Identity) -> Result<()> {
+    async fn write(
+        &self,
+        id: &str,
+        payload: String,
+        _lifetime: Duration,
+        identity: &Identity,
+        exists: bool,
+    ) -> Result<()> {
         let connection = self.connection()?;
-        let upsert = match connection.driver() {
-            Driver::MySql => {
-                "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, {user_id_value}, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
+
+        // Only update a session that was read, so a request in flight during a logout can't store it again...
+        let template = match (exists, connection.driver()) {
+            (true, _) => {
+                "UPDATE {table} SET {user_id} = {user_id_value}, {ip_address} = ?, {user_agent} = ?, {payload} = ?, \
+                 {last_activity} = ? WHERE {id} = ?"
+            }
+            (false, Driver::MySql) => {
+                "INSERT INTO {table} ({user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}, {id}) \
+                 VALUES ({user_id_value}, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
                  {ip_address} = VALUES({ip_address}), \
                  {user_agent} = VALUES({user_agent}), {payload} = VALUES({payload}), \
                  {last_activity} = VALUES({last_activity})"
             }
-            _ => {
-                "INSERT INTO {table} ({id}, {user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}) \
-                 VALUES (?, {user_id_value}, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
+            (false, _) => {
+                "INSERT INTO {table} ({user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}, {id}) \
+                 VALUES ({user_id_value}, ?, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
                  {ip_address} = excluded.{ip_address}, \
                  {user_agent} = excluded.{user_agent}, {payload} = excluded.{payload}, \
                  {last_activity} = excluded.{last_activity}"
@@ -106,8 +119,8 @@ impl SessionStore for DatabaseStore {
         // A guest's ID is a literal NULL, which fits whatever type the column has. A bound NULL needs a type, and
         // PostgreSQL rejects one that doesn't match the column...
         let user_id = user_id(identity);
-        let upsert = upsert.replace("{user_id_value}", if user_id.is_some() { "?" } else { "NULL" });
-        let mut query = self.query(&connection, &upsert).bind(id);
+        let template = template.replace("{user_id_value}", if user_id.is_some() { "?" } else { "NULL" });
+        let mut query = self.query(&connection, &template);
         if let Some(user_id) = user_id {
             query = query.bind(user_id);
         }
@@ -117,7 +130,8 @@ impl SessionStore for DatabaseStore {
             .bind(identity.user_agent())
             .bind(payload)
             .bind(now())
-            .insert()
+            .bind(id)
+            .statement()
             .await?;
 
         Ok(())
