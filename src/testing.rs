@@ -146,7 +146,7 @@ impl Application {
     /// Panics for a time before 1970, or after 2554.
     #[track_caller]
     pub fn travel_to(&self, time: impl Into<jiff::Timestamp>) -> &Self {
-        self.clock().stop_at(Some(std::time::SystemTime::from(time.into())));
+        self.clock().stop_at(Some(time.into()));
 
         self
     }
