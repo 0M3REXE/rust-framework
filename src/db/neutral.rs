@@ -78,6 +78,7 @@ pub enum Driver {
 /// # Ok(()) }
 /// ```
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum AnyConnection {
     /// A managed PostgreSQL connection.
     #[cfg(feature = "database-postgres")]
