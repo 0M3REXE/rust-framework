@@ -182,7 +182,7 @@ app.get("/cart")
     .assert_see("1 item");
 ```
 
-As in a browser, cookies that the response removed, such as with `without_cookie`, aren't sent back. The other cookies go back as the browser received them, already encrypted.
+As in a browser, cookies that the response removed, such as with `without_cookie`, aren't sent back. Neither are cookies that expire after the response arrives, such as the session cookie once you [travel](#time-travel) past its lifetime. The other cookies go back as the browser received them, already encrypted.
 
 To send a cookie of your own, use `cookie` with its plain value. The route reads the value you gave, whether or not its middleware decrypts cookies. The `web` group's `EncryptCookies` decrypts them, and API routes don't:
 

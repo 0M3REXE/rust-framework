@@ -276,15 +276,18 @@ async fn session_contract(app: &Application) -> laravel::Result<()> {
         .await
         .assert_json(json!({ "id": id, "name": "Abigail" }));
 
+    // The cookie expires with the session, so send it by hand to check that the table expires the session too...
+    let cookie = &app.config().session.cookie;
+    let stale = second.cookie(cookie).expect("a session cookie");
     app.travel(Duration::from_secs(120 * 60 + 1));
     app.get("/show")
-        .with_cookies_from(&second)
+        .cookie(cookie, &stale)
         .await
         .assert_json(json!({ "id": id, "name": null }));
 
     let third = app
         .post("/remember")
-        .with_cookies_from(&second)
+        .cookie(cookie, &stale)
         .json(json!({ "name": "Jess" }))
         .await;
     let login = app.post("/login").with_cookies_from(&third).await;

@@ -134,7 +134,9 @@ impl TestRequest {
 
     /// Send the cookies a previous response set, as a browser would receive
     /// them. The request doesn't send cookies the response removed, such as with
-    /// [`Response::without_cookie`](crate::http::Response::without_cookie). After
+    /// [`Response::without_cookie`](crate::http::Response::without_cookie). It
+    /// doesn't send cookies that expire on the application's clock after the
+    /// response arrives either. After
     /// [`follow_redirects`](Self::follow_redirects), the request sends the
     /// cookies that every response along the redirects set, and later responses
     /// win. A [`cookie`](Self::cookie) of the same name takes precedence.
@@ -153,7 +155,7 @@ impl TestRequest {
     }
 
     fn receive_cookie(&mut self, response: &TestResponse, cookie: &cookie::Cookie<'_>) {
-        if response.removes(cookie) {
+        if response.has_expired(cookie) {
             self.cookies.retain(|existing| existing.name != cookie.name());
         } else {
             self.put_cookie(cookie.name(), cookie.value(), false);
@@ -503,6 +505,7 @@ impl TestRequest {
             failed_body,
             asserted_failed_body: AtomicBool::new(false),
             earlier_cookies: Vec::new(),
+            received_at: self.application.clock().now(),
             requested_at: self.location,
             application: self.application.clone(),
         }

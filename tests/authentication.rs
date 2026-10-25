@@ -462,6 +462,27 @@ async fn remember_cookies_log_users_in_until_they_log_out() {
 }
 
 #[tokio::test]
+async fn users_are_guests_once_their_session_and_remember_cookies_expire() {
+    let (app, _) = with_taylor().await;
+    app.freeze_time();
+    let forgotten = log_in(&app, "secret-password", false).await;
+    let remembered = log_in(&app, "secret-password", true).await;
+
+    app.travel(3.hours());
+    app.get("/dashboard")
+        .with_cookies_from(&forgotten)
+        .await
+        .assert_redirect_to("http://localhost/login");
+    app.get("/dashboard").with_cookies_from(&remembered).await.assert_ok();
+
+    app.travel(400.days());
+    app.get("/dashboard")
+        .with_cookies_from(&remembered)
+        .await
+        .assert_redirect_to("http://localhost/login");
+}
+
+#[tokio::test]
 async fn logging_out_forgets_the_user_and_their_other_remember_cookies() {
     let (app, _) = with_taylor().await;
     let laptop = log_in(&app, "secret-password", true).await;
