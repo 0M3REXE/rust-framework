@@ -374,11 +374,10 @@ A limit's position among the middleware doesn't matter. A route's limit applies 
 Handling a request can take up to 30 seconds. A slower request gets a `503 Service Unavailable` response, and Laravel Omega reports it as a `TimedOut` failure, so slow routes appear in your logs. To give a route more time, set a `Timeout`:
 
 ```rust
-use std::time::Duration;
-
 use laravel::http::middleware::Timeout;
+use laravel::time::ToSpan;
 
-route.get("/reports/export", reports::export).middleware(Timeout::after(Duration::from_secs(120)));
+route.get("/reports/export", reports::export).middleware(Timeout::after(2.minutes()));
 ```
 
 `Timeout::none()` removes the limit, such as for a long poll. The timeout covers your handler only until it returns, so a [streamed response](responses.md#streamed-responses) can keep streaming past it.
