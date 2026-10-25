@@ -181,12 +181,23 @@ impl RunningProcess {
     ///
     /// # Errors
     ///
-    /// Fails when the process has already finished.
+    /// Fails when the signal number isn't a valid signal, or the process has already finished.
     #[cfg(unix)]
     pub fn signal(&self, signal: Signal) -> Result<()> {
         let Outcome::Running(driver) = &self.outcome else {
             return Ok(());
         };
+
+        if !is_signal(signal.number()) {
+            return Err(crate::Error::msg(
+                500,
+                format!(
+                    "Cannot send signal {} to `{}`: it isn't a signal",
+                    signal.number(),
+                    self.command
+                ),
+            ));
+        }
 
         driver
             .controls
@@ -261,6 +272,16 @@ impl RunningProcess {
             Outcome::Running(mut driver) => result((&mut driver.task).await),
             Outcome::Faked(result) => result,
         }
+    }
+}
+
+#[cfg(unix)]
+fn is_signal(number: i32) -> bool {
+    // SAFETY: both calls only write to the set they're given, which lives on this stack...
+    unsafe {
+        let mut set = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        libc::sigaddset(&mut set, number) == 0
     }
 }
 
