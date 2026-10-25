@@ -392,6 +392,8 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
 | `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | A service that implements `RequestGuard`, such as `ApiKeys`, and `Authenticate::via::<ApiKeys>()` on the routes |
 | `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
+| `Password::sendResetLink($credentials)` | `passwords.send_reset_link(&email, async \|user, token\| { .. }).await?`, with a `Passwords<User>` argument |
+| `Password::reset($credentials, fn ($user, $password) => ...)` | `passwords.reset(&email, &token, &password).await?`, which saves the password itself |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
 | `DB::select('select * from users where email = ?', [$email])` | `db::query!("SELECT * FROM users WHERE email = {email}").select().await?` |
@@ -759,7 +761,11 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | A password change logs out other sessions only with the `AuthenticateSession` middleware, or `logoutOtherDevices` | Every session and remember cookie checks a fingerprint of the password hash, so any password change logs out the user's other sessions. `update_password` keeps the current one |
 | `logout` cycles the remember token only when the user has one, and the controller invalidates the session and regenerates its token | `logout` always gives a new remember token, and invalidates the session itself |
 | The remember cookie is `remember_web_<hash>`, and the session stores the user under `login_web_<hash>` | The remember cookie is `remember_web`, and the session stores the user under `_auth.web`. Their contents differ too, so a Laravel Classic application and a Laravel Omega application don't share logins |
-| `Login`, `Logout`, `Failed`, and other authentication events | Not yet |
+| Reset tokens live in the `password_reset_tokens` table, or in the cache, as bcrypt hashes | Reset tokens live in the cache's default store, as HMACs keyed with the application key. There's no table. See [resetting passwords](authentication.md#resetting-passwords) |
+| `sendResetLink` reports "We can't find a user with that email address." for an unknown email, and "Please wait before retrying." within the throttle window | `send_reset_link` returns the same result for every email and every request, so the form doesn't reveal who has an account |
+| `reset` reports "We can't find a user with that email address." for an unknown email | `reset` reports "This password reset token is invalid." for an unknown email too |
+| The reset callback saves the password and cycles the remember token | `reset` saves the password and deletes the user's stored sessions itself. It doesn't cycle the remember token, because the password fingerprint already logs out old remember cookies |
+| `Login`, `Logout`, `Failed`, `PasswordReset`, and other authentication events | Not yet |
 
 <a name="differs-middleware"></a>
 ### Middleware and proxies

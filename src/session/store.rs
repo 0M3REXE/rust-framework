@@ -94,8 +94,8 @@ pub trait SessionStore: Send + Sync + 'static {
 
     /// Remove every session of the user whose ID is `user_id`, as
     /// [`Identity::user_id`] gives it, except the session `except`. Laravel Omega
-    /// calls it when a user changes their password, after it writes the
-    /// current session. Does nothing by default, for stores that can't find
+    /// calls it when a user changes or resets their password, after it writes
+    /// the current session. Does nothing by default, for stores that can't find
     /// sessions by user. Those sessions stay stored, but they can't log the
     /// user in, because they hold the old password's fingerprint.
     ///

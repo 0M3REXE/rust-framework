@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::auth::{Auth, Authenticatable, UserProvider};
+use laravel::auth::{Auth, Authenticatable, Passwords, UserProvider};
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
 use laravel::config::session::{Driver, Lottery};
@@ -17,7 +17,7 @@ use crate::support::TempDir;
 
 const TABLE: &str = "omega_sessions";
 
-/// Taylor, whose ID is 7, is the only user.
+/// Taylor, whose ID is 7 and whose email is `taylor@example.com`, is the only user.
 #[derive(Default)]
 struct Users;
 
@@ -47,8 +47,8 @@ impl UserProvider for Users {
         Ok((*id == 7).then_some(User))
     }
 
-    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> {
-        Ok(None)
+    async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
+        Ok((email == "taylor@example.com").then_some(User))
     }
 
     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
@@ -142,6 +142,23 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                     auth.update_password(&"new-password".into()).await?;
                     Ok::<_, laravel::Error>(request.session()?.id())
                 });
+                route.post(
+                    "/auth/reset",
+                    |passwords: Passwords<User>, request: Request| async move {
+                        let mut token = None;
+                        passwords
+                            .send_reset_link("taylor@example.com", async |_, sent| {
+                                token = Some(sent);
+                                Ok(())
+                            })
+                            .await?;
+                        let token = token.expect("a reset token");
+                        passwords
+                            .reset("taylor@example.com", &token, &"new-password".into())
+                            .await?;
+                        Ok::<_, laravel::Error>(request.session()?.id())
+                    },
+                );
                 route.post("/auth/logout", |auth: Auth<User>, request: Request| async move {
                     auth.logout().await?;
                     Ok::<_, laravel::Error>(request.session()?.id())
@@ -268,6 +285,16 @@ async fn identity_contract(app: &Application) -> laravel::Result<()> {
 
     let guest_id = app.post("/auth/logout").with_cookies_from(&changed).await.text();
     assert_eq!(identity(app, &guest_id).await?.0, None, "logging out clears the user");
+
+    let other_device = app.post("/auth/login").await.text();
+    let reset_id = app.post("/auth/reset").await.text();
+    let ids: Vec<String> = rows(app).await?.into_iter().map(|(id, _)| id).collect();
+    assert!(
+        !ids.contains(&other_device),
+        "resetting the password from a guest's session destroys the user's sessions"
+    );
+    assert!(ids.contains(&reset_id), "the guest's session is kept");
+    assert!(ids.contains(&guest_id), "other guests' sessions are kept");
     Ok(())
 }
 

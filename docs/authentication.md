@@ -20,6 +20,12 @@
     - [Password fields](#password-fields)
     - [Changing a password](#changing-a-password)
     - [Users without passwords](#users-without-passwords)
+- [Resetting passwords](#resetting-passwords)
+    - [Sending reset links](#sending-reset-links)
+    - [Resetting the password](#resetting-the-password)
+    - [Logging the user in after a reset](#logging-in-after-a-reset)
+    - [Checking a link before showing the form](#checking-a-link)
+    - [Where tokens are stored](#where-tokens-are-stored)
 - [Testing](#testing)
 
 <a name="introduction"></a>
@@ -480,6 +486,168 @@ If you store a new hash another way, such as from a console command, the user's 
 ### Users without passwords
 
 A user whose `auth_password` is `None`, such as one who signs in through another service, can't log in with a password. `validate` and `attempt` treat them as not found. Log them in with `login` instead. To let them set a first password, skip the `check_password` step and call `update_password`.
+
+<a name="resetting-passwords"></a>
+## Resetting passwords
+
+A user who forgot their password asks for a reset link. The link holds a token, and the page it opens lets the user choose a new password. `Passwords<User>` makes and checks the tokens, and saves the new password. Your application sends the email.
+
+A reset needs the four routes below. Put them in the `web` group, behind `RedirectIfAuthenticated`, because only guests need them:
+
+```rust
+use laravel::auth::RedirectIfAuthenticated;
+
+route.middleware(RedirectIfAuthenticated).group(|route| {
+    route.get("/forgot-password", passwords::show_forgot_password);
+    route.post("/forgot-password", passwords::send_reset_link);
+    route.get("/reset-password/{token}", passwords::show_reset_password);
+    route.post("/reset-password", passwords::reset_password);
+});
+```
+
+<a name="sending-reset-links"></a>
+### Sending reset links
+
+`send_reset_link` finds the user with your provider's `find_for_login`, makes a token, and passes the user and the token to your closure. The closure builds the link and emails it:
+
+```rust
+use laravel::auth::Passwords;
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+pub struct ForgotPassword {
+    #[validate(required, email)]
+    email: String,
+}
+
+pub async fn send_reset_link(
+    passwords: Passwords<User>,
+    mailer: Inject<Mailer>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
+    passwords
+        .send_reset_link(&form.email, async |user, token| {
+            let url = laravel::url::route(show_reset_password, [("token", token), ("email", user.email.clone())])?;
+
+            laravel::task::spawn(async move {
+                if let Err(error) = mailer.send(ResetPasswordMail { to: user.email, url }).await {
+                    laravel::report(error);
+                }
+            });
+
+            Ok(())
+        })
+        .await?;
+
+    Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+}
+```
+
+Laravel Omega doesn't send email yet, so `Mailer` and `ResetPasswordMail` stand for your own mail service.
+
+The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so the form doesn't reveal who has an account. The closure sends the email in a [task](tasks.md), so the response doesn't wait for your mail server.
+
+A new link replaces the user's previous one, so only the newest link works. If the closure returns an error, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
+
+Don't send the email from a [queued job](queues.md). The job's payload would hold the token, and the queue stores payloads unencrypted.
+
+<a name="resetting-the-password"></a>
+### Resetting the password
+
+The link opens your reset page, with the token in its path and the email in its query string. The page shows a form with the email, a new password, and the token in a hidden field:
+
+```rust
+use laravel::auth::Passwords;
+use laravel::hash::Password;
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+pub struct ResetPassword {
+    #[validate(required)]
+    token: String,
+    #[validate(required, email)]
+    email: String,
+    #[validate(required, min_length = 8, confirmed)]
+    password: Password,
+}
+
+pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
+    let email = request.string("email").unwrap_or_default();
+
+    inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email })
+}
+
+pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<ResetPassword>) -> laravel::Result<Redirect> {
+    passwords.reset(&form.email, &form.token, &form.password).await?;
+
+    Ok(Redirect::route(auth::show_login, ()).with("status", "Your password has been reset."))
+}
+```
+
+Make the email field read-only, with `autocomplete="username"`. A password manager then saves the new password for that account.
+
+`reset` checks that the token is the live token of the user that `find_for_login` finds for the email. Then it hashes the password, deletes the token, and stores the hash with your provider's `update_password`. A token works once, for 60 minutes.
+
+When the token doesn't check out, `reset` fails as a [validation](validation.md) error does. The browser goes back to the form with "This password reset token is invalid." on the `email` field, and a JSON client gets a `422`. A failed check leaves the token in place, so a wrong guess doesn't cancel the user's link.
+
+The new hash logs the user out of every session and remember cookie, as [changing a password](#changing-a-password) does. With the `database` and `memory` session drivers, `reset` also deletes the user's stored sessions, for users of the default guard.
+
+The reset also works for a [user without a password](#users-without-passwords). It gives them their first one.
+
+<a name="logging-in-after-a-reset"></a>
+### Logging the user in after a reset
+
+`reset` returns the user, so you can log them in instead of sending them to the login page:
+
+```rust
+pub async fn reset_password(
+    passwords: Passwords<User>,
+    auth: Auth<User>,
+    Valid(form): Valid<ResetPassword>,
+) -> laravel::Result<Redirect> {
+    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+    auth.login(&user).await?;
+
+    Ok(Redirect::route(dashboard::show, ()))
+}
+```
+
+`login` gives the session a new ID, so the session that asked for the reset doesn't carry over.
+
+<a name="checking-a-link"></a>
+### Checking a link before showing the form
+
+`validate` returns the user whose live token it is, or `None`, without using the token up. Use it to show an expired link's page before the user types a new password:
+
+```rust
+pub async fn show_reset_password(
+    passwords: Passwords<User>,
+    Params(token): Params<String>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let email = request.string("email").unwrap_or_default();
+
+    if passwords.validate(&email, &token).await?.is_none() {
+        return inertia::render("auth/ResetLinkExpired", props! {});
+    }
+
+    inertia::render("auth/ResetPassword", props! { "token" => token, "email" => email })
+}
+```
+
+<a name="where-tokens-are-stored"></a>
+### Where tokens are stored
+
+The [cache](cache.md)'s default store, which `CACHE_STORE` names, keeps each user's token for 60 minutes. It stores an HMAC of the token, keyed with your `APP_KEY`, not the token itself. Tokens made before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`.
+
+Every server that handles requests must share the store. A link made on one server must work on the next. Behind a load balancer, use a shared store such as `database` or `redis`, not `memory`. The `discard` store keeps nothing, so no link works with it. Running `cache:clear` deletes every outstanding token, and users with those links ask for new ones.
+
+The request log records each request's path. For the reset page, the path includes the token, which works until the user resets their password or 60 minutes pass.
 
 <a name="testing"></a>
 ## Testing

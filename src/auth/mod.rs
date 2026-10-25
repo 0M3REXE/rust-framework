@@ -36,13 +36,14 @@
 //! ```
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
-//! [`Authenticate`] middleware.
+//! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
 //!
 //! To authenticate requests by something other than the session, such as an API key, implement
 //! [`RequestGuard`] and protect routes with [`Authenticate::via`].
 
 mod guard;
 mod middleware;
+mod passwords;
 
 use std::any::{Any, TypeId, type_name};
 use std::collections::HashMap;
@@ -51,13 +52,18 @@ use std::future::{Future, IntoFuture};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
+use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser};
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
+pub use self::passwords::Passwords;
 use crate::container::Services;
+use crate::crypt::Encrypter;
 use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
@@ -65,6 +71,22 @@ use crate::routing::{HandlerId, RouteHandler};
 
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";
+
+/// A keyed hash of `value`, in hex.
+fn sign(key: &[u8], value: &[u8]) -> String {
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
+    mac.update(value);
+
+    hex::encode(mac.finalize().into_bytes())
+}
+
+/// Whether `signature` is [`sign`]'s hash of `value` with the application's current key or a
+/// previous one, compared in constant time.
+fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
+    encrypter
+        .keys()
+        .any(|key| bool::from(sign(key, value).as_bytes().ct_eq(signature.as_bytes())))
+}
 
 /// A user that can log in.
 ///
