@@ -516,7 +516,8 @@ pub(crate) struct Handled {
     pub(crate) reported: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+// Not `Debug`, since formatting the reports under their lock would format application errors...
+#[derive(Clone, Default)]
 pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
 #[cfg(feature = "inertia")]
