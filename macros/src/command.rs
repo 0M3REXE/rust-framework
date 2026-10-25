@@ -179,14 +179,22 @@ pub(crate) fn expand_function(options: Options, mut function: ItemFn) -> syn::Re
         let FnArg::Typed(argument) = input else {
             return Err(syn::Error::new_spanned(input, "a command function can't take `self`"));
         };
-        let field_attributes: Vec<Attribute> = std::mem::take(&mut argument.attrs)
-            .into_iter()
-            .filter(|attribute| {
+        let (field_attributes, parameter_attributes): (Vec<Attribute>, Vec<Attribute>) =
+            std::mem::take(&mut argument.attrs).into_iter().partition(|attribute| {
                 ["doc", "arg", "command", "clap", "value"]
                     .iter()
                     .any(|name| attribute.path().is_ident(name))
-            })
-            .collect();
+            });
+        if let Some(condition) = parameter_attributes
+            .iter()
+            .find(|attribute| attribute.path().is_ident("cfg"))
+        {
+            return Err(syn::Error::new_spanned(
+                condition,
+                "a command's parameters can't be conditional; put `#[cfg(..)]` on the command instead",
+            ));
+        }
+        argument.attrs = parameter_attributes;
         let ty = &*argument.ty;
 
         let parameter = if is_console(ty) {
@@ -412,10 +420,47 @@ mod tests {
                 "async fn work(/// Docs.\n mailer: Inject<Mailer>) {}",
                 "only the command's own arguments",
             ),
+            (
+                "\"work\"",
+                "async fn work(#[cfg(test)] force: bool) {}",
+                "can't be conditional",
+            ),
         ] {
             let options: Options = syn::parse_str(options).unwrap();
             let error = expand_function(options, syn::parse_str(input).unwrap()).unwrap_err();
             assert!(error.to_string().contains(expected), "{input}: {error}");
         }
+    }
+
+    #[test]
+    fn functions_keep_their_parameters_lint_attributes() {
+        let options: Options = syn::parse_str("\"work\"").unwrap();
+        let input = "async fn work(/// Skip the backup.\n #[arg(long)] #[expect(unused_variables, reason = \"later\")] force: bool, #[allow(unused_variables)] mailer: Inject<Mailer>) {}";
+        let output = expand_function(options, syn::parse_str(input).unwrap()).unwrap();
+        let file: syn::File = syn::parse2(output).unwrap();
+        let syn::Item::Fn(function) = &file.items[0] else {
+            panic!("the function comes first");
+        };
+        let attributes: Vec<_> = function
+            .sig
+            .inputs
+            .iter()
+            .map(|input| {
+                let FnArg::Typed(argument) = input else { unreachable!() };
+                argument
+                    .attrs
+                    .iter()
+                    .map(|attribute| quote!(#attribute).to_string())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+
+        assert_eq!(
+            attributes,
+            [
+                vec![quote!(#[expect(unused_variables, reason = "later")]).to_string()],
+                vec![quote!(#[allow(unused_variables)]).to_string()],
+            ]
+        );
     }
 }
