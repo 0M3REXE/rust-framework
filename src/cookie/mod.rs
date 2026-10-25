@@ -192,7 +192,7 @@ impl EncryptCookies {
             let encrypted = to_header(&cookie).ok_or_else(|| {
                 Error::msg(
                     http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("The encrypted `{}` cookie isn't a valid header", cookie.name()),
+                    format!("the encrypted `{}` cookie isn't a valid header", cookie.name()),
                 )
             })?;
 
@@ -238,7 +238,7 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     }
 
     let Some(value) = to_header(&cookie) else {
-        target.fail(format!("The `{}` cookie isn't a valid header", cookie.name()));
+        target.fail(format!("the `{}` cookie isn't a valid header", cookie.name()));
         return;
     };
 

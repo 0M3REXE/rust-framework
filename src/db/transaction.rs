@@ -69,7 +69,7 @@ where
     F: AsyncFnOnce(&mut Tx) -> Result<T> + Clone,
 {
     if attempts == 0 {
-        return Err(Error::msg(500, "Transaction attempts must be positive"));
+        return Err(Error::msg(500, "transaction attempts must be positive"));
     }
     for attempt in 1..=attempts {
         match run_once(begin(), callback.clone()).await {
@@ -323,13 +323,13 @@ pub(super) fn ensure_usable(invalidated: &Invalidation, failed: &AtomicBool) -> 
     if invalidated.is_set() {
         return Err(Error::msg(
             500,
-            "This physical transaction is no longer usable; discard it before continuing",
+            "this physical transaction is no longer usable; discard it before continuing",
         ));
     }
     if failed.load(Ordering::Acquire) {
         return Err(Error::msg(
             500,
-            "This transaction scope failed; roll it back before continuing",
+            "this transaction scope failed; roll it back before continuing",
         ));
     }
     Ok(())

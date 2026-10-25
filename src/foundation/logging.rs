@@ -127,7 +127,7 @@ impl Drop for LogGuard {
 #[non_exhaustive]
 pub enum LoggingError {
     /// The `daily` channel's directory can't be written.
-    #[error("Log files can't be written in `{path}`")]
+    #[error("log files can't be written in `{path}`")]
     Files {
         /// The directory.
         path: String,
@@ -135,12 +135,12 @@ pub enum LoggingError {
         source: rolling::InitError,
     },
     /// The process already has a logger, such as one a test installed.
-    #[error("A logger is already installed")]
+    #[error("a logger is already installed")]
     AlreadyInstalled,
     /// The OpenTelemetry exporter's configuration is invalid, such as an
     /// endpoint that isn't a URL.
     #[cfg(feature = "opentelemetry")]
-    #[error("Traces can't be exported to OpenTelemetry: {0}")]
+    #[error("traces can't be exported to OpenTelemetry: {0}")]
     OpenTelemetry(String),
 }
 

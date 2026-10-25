@@ -285,7 +285,7 @@ async fn store(mut field: multer::Field<'_>, first_chunk: Option<Bytes>, client_
         .map_err(|error| {
             Error::msg(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Can't store the upload: {error}"),
+                format!("can't store the upload: {error}"),
             )
         })?;
     let (file, path) = temporary.into_parts();

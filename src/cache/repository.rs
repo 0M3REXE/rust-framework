@@ -318,7 +318,7 @@ impl Repository {
         let Some(by) = by.checked_neg() else {
             return Err(crate::Error::msg(
                 500,
-                format!("Decrementing `{key}` by {by} overflows"),
+                format!("decrementing `{key}` by {by} overflows"),
             ));
         };
 

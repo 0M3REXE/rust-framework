@@ -62,7 +62,7 @@ impl Local {
             let mut file = dir.open(&path)?;
             let metadata = file.metadata()?;
             if !metadata.is_file() {
-                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "Not a regular file").into());
+                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a regular file").into());
             }
             let metadata = Metadata {
                 size: metadata.len(),
@@ -97,7 +97,7 @@ impl Local {
             let dir = Arc::new(dir.open_dir(parent)?);
             let destination = path
                 .file_name()
-                .ok_or_else(|| super::Error::Invalid("Empty filename".into()))?
+                .ok_or_else(|| super::Error::Invalid("empty filename".into()))?
                 .to_owned();
             let temporary = format!(".omega-storage-{}", ulid::Ulid::new());
             let mut options = OpenOptions::new();
@@ -192,7 +192,7 @@ impl Local {
         crate::task::spawn_blocking(move || {
             let metadata = dir.metadata(&path)?;
             if !metadata.is_file() {
-                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "Not a file").into());
+                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a file").into());
             }
             Ok(Metadata {
                 size: metadata.len(),
@@ -267,7 +267,7 @@ impl Local {
                         let kind = entry.file_type()?;
                         if kind.is_symlink() { continue; }
                         let name = entry.file_name().into_string()
-                            .map_err(|_| super::Error::Invalid("Non-UTF-8 storage filename".into()))?;
+                            .map_err(|_| super::Error::Invalid("non-UTF-8 storage filename".into()))?;
                         if name.starts_with(".omega-storage-") { continue; }
                         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
                         if kind.is_dir() {

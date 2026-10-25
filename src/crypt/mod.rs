@@ -231,9 +231,7 @@ impl Encrypter {
     pub fn generate_key(cipher: Cipher) -> String {
         let mut key = vec![0; cipher.key_size()];
         getrandom::fill(&mut key).unwrap_or_else(|error| {
-            panic!(
-                "Could not generate an application key: the operating system couldn't provide random bytes ({error})"
-            )
+            panic!("couldn't generate an application key: the operating system couldn't provide random bytes ({error})")
         });
 
         format!("base64:{}", BASE64.encode(key))
@@ -525,14 +523,14 @@ fn gcm_decrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], ciphertext: &[u8],
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
     /// There's no `APP_KEY`.
-    #[error("No application encryption key has been specified. Run `cargo run -- key:generate` to create one.")]
+    #[error("no application encryption key has been specified; run `cargo run -- key:generate` to create one")]
     Missing,
     /// The key isn't valid base64.
-    #[error("The application encryption key isn't valid base64.")]
+    #[error("the application encryption key isn't valid base64")]
     InvalidEncoding,
     /// The key isn't the cipher's key size.
     #[error(
-        "The application encryption key is {length} bytes, but {cipher} needs {}. Run `cargo run -- key:generate` to create a new one.",
+        "the application encryption key is {length} bytes, but {cipher} needs {}; run `cargo run -- key:generate` to create a new one",
         .cipher.key_size()
     )]
     InvalidLength {
@@ -543,7 +541,7 @@ pub enum KeyError {
     },
     /// A previous key isn't valid base64, or isn't the cipher's key size.
     #[error(
-        "Key {position} of `APP_PREVIOUS_KEYS` isn't a valid {cipher} key. List previous keys as they were set in `APP_KEY`, with their `base64:` prefix."
+        "key {position} of `APP_PREVIOUS_KEYS` isn't a valid {cipher} key; list previous keys as they were set in `APP_KEY`, with their `base64:` prefix"
     )]
     InvalidPreviousKey {
         /// The cipher.
@@ -553,7 +551,7 @@ pub enum KeyError {
     },
     /// The cipher isn't supported.
     #[error(
-        "The cipher `{0}` isn't supported. Supported ciphers are: aes-128-cbc, aes-256-cbc, aes-128-gcm, aes-256-gcm."
+        "the cipher `{0}` isn't supported; supported ciphers are: aes-128-cbc, aes-256-cbc, aes-128-gcm, aes-256-gcm"
     )]
     UnsupportedCipher(String),
 }

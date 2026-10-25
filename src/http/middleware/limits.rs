@@ -271,7 +271,7 @@ impl TimedOut {
 
 impl fmt::Display for TimedOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "The request took longer than {:?} to handle", self.after)
+        write!(f, "the request took longer than {:?} to handle", self.after)
     }
 }
 

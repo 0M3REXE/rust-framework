@@ -205,7 +205,7 @@ impl IntoResponse for Redirect {
             }
             Err(_) => Error::msg(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Can't redirect to `{target}`: it isn't a valid header value"),
+                format!("can't redirect to `{target}`: it isn't a valid header value"),
             )
             .into_response(),
         }

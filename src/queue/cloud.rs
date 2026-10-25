@@ -306,7 +306,7 @@ impl Agent {
             .map_err(|error| {
                 Error::msg(
                     500,
-                    format!("The Laravel Cloud agent's client couldn't be built: {error}"),
+                    format!("the Laravel Cloud agent's client couldn't be built: {error}"),
                 )
             })?;
 
@@ -315,7 +315,7 @@ impl Agent {
 
     #[cfg(not(unix))]
     fn new(_socket: &Path) -> Result<Self> {
-        Err(Error::msg(500, "The Laravel Cloud agent needs a Unix socket"))
+        Err(Error::msg(500, "the Laravel Cloud agent needs a Unix socket"))
     }
 
     async fn next(&self, sqs: &Sqs, queue: &str) -> Result<Option<AgentMessage>> {
@@ -338,7 +338,7 @@ impl Agent {
         };
         let response = response.map_err(|error| {
             unreachable(format!(
-                "The Laravel Cloud agent runtime socket is unreachable: {error}"
+                "the Laravel Cloud agent runtime socket is unreachable: {error}"
             ))
         })?;
         let status = response.status();
@@ -347,21 +347,21 @@ impl Agent {
         }
         if status != reqwest::StatusCode::OK {
             return Err(unreachable(format!(
-                "The Laravel Cloud agent returned HTTP {} from GET /next.",
+                "the Laravel Cloud agent returned HTTP {} from `GET /next`",
                 status.as_u16()
             )));
         }
 
         let body = response.bytes().await.map_err(|error| {
             unreachable(format!(
-                "The Laravel Cloud agent runtime socket is unreachable: {error}"
+                "the Laravel Cloud agent runtime socket is unreachable: {error}"
             ))
         })?;
         let message = match serde_json::from_slice::<Value>(&body) {
             Ok(message @ Value::Object(_)) => message,
             _ => {
                 return Err(unreachable(
-                    "The Laravel Cloud agent returned a non-array body from GET /next.",
+                    "the Laravel Cloud agent returned a non-array body from `GET /next`",
                 ));
             }
         };
@@ -421,7 +421,7 @@ impl Agent {
                 sent => {
                     break sent.map_err(|error| {
                         unreachable(format!(
-                            "The Laravel Cloud agent runtime socket is unreachable: {error}"
+                            "the Laravel Cloud agent runtime socket is unreachable: {error}"
                         ))
                     })?;
                 }
@@ -431,7 +431,7 @@ impl Agent {
         let status = response.status();
         if status.is_server_error() {
             return Err(unreachable(format!(
-                "The Laravel Cloud agent returned HTTP {} from POST /result.",
+                "the Laravel Cloud agent returned HTTP {} from `POST /result`",
                 status.as_u16()
             )));
         }
@@ -439,7 +439,7 @@ impl Agent {
             return Err(Error::msg(
                 500,
                 format!(
-                    "The Laravel Cloud agent returned HTTP {} from POST /result.",
+                    "the Laravel Cloud agent returned HTTP {} from `POST /result`",
                     status.as_u16()
                 ),
             ));
@@ -504,7 +504,7 @@ impl Events {
         #[cfg(unix)]
         return Ok(Box::new(tokio::net::UnixStream::connect(path).await?));
         #[cfg(not(unix))]
-        Err(std::io::Error::other(format!("[{path}] is a Unix socket")))
+        Err(std::io::Error::other(format!("`{path}` is a Unix socket")))
     }
 
     fn dropped(&self, error: &dyn std::fmt::Display) {

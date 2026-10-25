@@ -8,19 +8,19 @@ pub enum Error {
     #[error(transparent)]
     Io(#[from] io::Error),
     /// A remote object was not found.
-    #[error("Storage object not found: {0}")]
+    #[error("storage object not found: {0}")]
     NotFound(String),
     /// Invalid configuration or object path.
-    #[error("Invalid storage configuration or path: {0}")]
+    #[error("invalid storage configuration or path: {0}")]
     Invalid(String),
     /// This operation needs an unavailable backend or capability.
-    #[error("Unsupported storage operation: {0}")]
+    #[error("unsupported storage operation: {0}")]
     Unsupported(String),
     /// A remote backend failed.
-    #[error("Storage backend failed: {0}")]
+    #[error("storage backend failed")]
     Backend(#[source] Box<dyn std::error::Error + Send + Sync>),
     /// Reading the object would exceed the configured limit.
-    #[error("Storage read exceeds the {0}-byte limit")]
+    #[error("storage read exceeds the {0}-byte limit")]
     ReadLimit(u64),
     /// JSON decoding failed.
     #[error(transparent)]

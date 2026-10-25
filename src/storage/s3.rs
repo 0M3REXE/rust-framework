@@ -206,7 +206,7 @@ impl S3 {
                             id: Some(id.into()),
                         });
                     }
-                    let active = upload.as_ref().expect("Upload initialized");
+                    let active = upload.as_ref().expect("upload initialized");
                     parts.push(active.part(buffer.split().freeze(), parts.len() + 1).await?);
                 }
             }
@@ -219,7 +219,7 @@ impl S3 {
                 .complete_multipart_upload()
                 .bucket(&upload.bucket)
                 .key(&upload.key)
-                .upload_id(upload.id.as_deref().expect("Active upload"))
+                .upload_id(upload.id.as_deref().expect("active upload"))
                 .multipart_upload(CompletedMultipartUpload::builder().set_parts(Some(parts)).build())
                 .send()
                 .await
@@ -379,7 +379,7 @@ impl S3 {
     pub async fn presign(&self, path: &str, expires: SystemTime, upload: bool) -> Result<super::web::SignedRequest> {
         let duration = expires
             .duration_since(SystemTime::now())
-            .map_err(|_| Error::Invalid("Expiration is in the past".into()))?;
+            .map_err(|_| Error::Invalid("expiration is in the past".into()))?;
         let config = aws_sdk_s3::presigning::PresigningConfig::expires_in(duration).map_err(backend)?;
         let client = self.client().await;
         let request = if upload {
@@ -432,7 +432,7 @@ impl Upload {
             .upload_part()
             .bucket(&self.bucket)
             .key(&self.key)
-            .upload_id(self.id.as_deref().expect("Active upload"))
+            .upload_id(self.id.as_deref().expect("active upload"))
             .part_number(number as i32)
             .body(AwsStream::from(bytes))
             .send()

@@ -208,7 +208,7 @@ mod dates {
     }
 
     #[test]
-    #[should_panic(expected = "The date can't be formatted with `%H`")]
+    #[should_panic(expected = "the date can't be formatted with `%H`")]
     fn formatting_a_time_of_day_from_a_date_panics() {
         let _ = civil::date(2026, 10, 5).format("%H");
     }

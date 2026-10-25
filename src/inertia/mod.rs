@@ -241,7 +241,7 @@ pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()>
     let value = serde_json::to_value(value).map_err(|error| {
         Error::msg(
             500,
-            format!("The Inertia flash data `{key}` can't be serialized: {error}"),
+            format!("the Inertia flash data `{key}` can't be serialized: {error}"),
         )
     })?;
 

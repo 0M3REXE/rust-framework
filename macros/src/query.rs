@@ -140,7 +140,7 @@ fn parse_template(literal: &LitStr) -> syn::Result<Vec<Part>> {
         if ch == '}' {
             return Err(syn::Error::new(
                 literal.span(),
-                "unmatched closing brace; use }} for a literal brace",
+                "unmatched closing brace; use `}}` for a literal brace",
             ));
         }
 
@@ -171,7 +171,7 @@ fn parse_template(literal: &LitStr) -> syn::Result<Vec<Part>> {
                 } else if ch == '?' {
                     return Err(syn::Error::new(
                         literal.span(),
-                        "use captured bindings instead of ? SQL parameters (including ? operators)",
+                        "use captured bindings instead of `?` SQL parameters (including `?` operators)",
                     ));
                 }
             }

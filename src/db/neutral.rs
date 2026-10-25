@@ -116,7 +116,7 @@ impl AnyConnection {
         Err(Error::msg(
             500,
             format!(
-                "Database connection `{}` uses an unsupported or disabled driver",
+                "database connection `{}` uses an unsupported or disabled driver",
                 entry.name
             ),
         ))

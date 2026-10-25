@@ -33,7 +33,7 @@ impl Boot {
 
         let boot = AssertUnwindSafe(pending.boot()).catch_unwind().map(|booted| {
             booted.unwrap_or_else(|panic| {
-                Err(panic::into_error(&*panic).for_boot("Booting the application failed".to_owned()))
+                Err(panic::into_error(&*panic).for_boot("booting the application failed".to_owned()))
             })
         });
 
@@ -56,7 +56,7 @@ impl Pending {
         let app = self
             .app
             .upgrade()
-            .ok_or_else(|| boot_error("The application was dropped before it booted"))?;
+            .ok_or_else(|| boot_error("the application was dropped before it booted"))?;
         let container = Container::new(app.services.clone());
 
         Context::new(app, None).scope(self.run_hooks(container)).await
@@ -66,20 +66,20 @@ impl Pending {
         for provider in self.providers.iter() {
             run_hook(|| provider.provider.boot(&container))
                 .await
-                .map_err(|error| error.for_boot(format!("Booting `{}` failed", provider.name)))?;
+                .map_err(|error| error.for_boot(format!("booting `{}` failed", provider.name)))?;
         }
 
         for booted in self.booted {
             run_hook(|| booted(container.clone()))
                 .await
-                .map_err(|error| error.for_boot("Booting the application failed".to_owned()))?;
+                .map_err(|error| error.for_boot("booting the application failed".to_owned()))?;
         }
 
         container
             .resolve::<CacheManager>()
             .await
             .and_then(|cache| cache.check_default_store())
-            .map_err(|error| error.for_boot("Booting the application failed".to_owned()))
+            .map_err(|error| error.for_boot("booting the application failed".to_owned()))
     }
 }
 

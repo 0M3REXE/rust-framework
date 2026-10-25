@@ -249,7 +249,7 @@ impl Lock {
         if ttl.is_zero() {
             return Err(Error::msg(
                 500,
-                format!("The cache lock `{}` needs a duration longer than zero", self.name),
+                format!("the cache lock `{}` needs a duration longer than zero", self.name),
             ));
         }
 

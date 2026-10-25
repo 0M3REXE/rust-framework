@@ -21,13 +21,13 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
             &input,
-            "Validate requires a struct with named fields",
+            "`Validate` requires a struct with named fields",
         ));
     };
     let Fields::Named(fields) = &data.fields else {
         return Err(syn::Error::new_spanned(
             &input,
-            "Validate requires a struct with named fields",
+            "`Validate` requires a struct with named fields",
         ));
     };
     let mut declarations = Vec::new();
@@ -71,14 +71,14 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         if field_name.contains('.') || names_field.aliases.iter().any(|alias| alias.contains('.')) {
             return Err(syn::Error::new_spanned(
                 field,
-                "literal dotted input names are not supported by Validate",
+                "`Validate` doesn't support literal dotted input names",
             ));
         }
         parsed.infer_string(ty);
         if parsed.nested && parsed.each.is_some() {
             return Err(syn::Error::new_spanned(
                 field,
-                "use nested for an object or each for a list, not both",
+                "use `nested` for an object or `each` for a list, not both",
             ));
         }
         let nested = if parsed.nested {
@@ -88,7 +88,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             quote!()
         };
         let each = if let Some(entries) = parsed.each.take() {
-            let item = list_item(ty).ok_or_else(|| syn::Error::new_spanned(field, "each requires a Vec field"))?;
+            let item = list_item(ty).ok_or_else(|| syn::Error::new_spanned(field, "`each` requires a `Vec` field"))?;
             let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
             let each = match entries {
                 None => {
@@ -100,7 +100,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                     if entries.each.is_some() || entries.nested {
                         return Err(syn::Error::new_spanned(
                             field,
-                            "use a validated item struct for nested each rules",
+                            "use a validated item struct for nested `each` rules",
                         ));
                     }
                     entries.infer_string(item);
@@ -209,9 +209,10 @@ impl Parse for Entry {
         if let Expr::Assign(assign) = &expression {
             return Err(match unknown_rule_name(&assign.left) {
                 Some(name) => unknown_rule(name),
-                None => {
-                    syn::Error::new_spanned(expression, "custom rules must be Rust expressions, such as Slug::new()")
-                }
+                None => syn::Error::new_spanned(
+                    expression,
+                    "custom rules must be Rust expressions, such as `Slug::new()`",
+                ),
             });
         }
         Ok(Self::Custom(expression))
@@ -541,7 +542,7 @@ fn check_scheme(scheme: &LitStr) -> syn::Result<()> {
     {
         return Err(syn::Error::new_spanned(
             scheme,
-            "expected a scheme such as https, without ://",
+            "expected a scheme such as `https`, without `://`",
         ));
     }
     Ok(())
@@ -919,7 +920,7 @@ fn names(attrs: &[Attribute]) -> syn::Result<Names> {
                 .any(|name| meta.path.is_ident(name))
             {
                 return Err(meta.error(
-                    "Validate cannot infer input rules for this serde transformation; implement Validate manually",
+                    "`Validate` can't infer input rules for this serde transformation; implement `Validate` manually",
                 ));
             } else if meta.input.peek(Token![=]) {
                 let _: Expr = meta.value()?.parse()?;
@@ -1055,7 +1056,7 @@ mod tests {
             ),
             (
                 quote!(#[validate(Slug = 3)]),
-                "custom rules must be Rust expressions, such as Slug::new()",
+                "custom rules must be Rust expressions, such as `Slug::new()`",
             ),
             (quote!(#[validate(max_length)]), "expected `max_length = 10`"),
             (quote!(#[validate(max_length = "10")]), "expected `max_length = 10`"),

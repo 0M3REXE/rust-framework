@@ -259,11 +259,11 @@ pub(crate) fn validate(config: &Filesystems) -> Result<(), Vec<String>> {
                     .any(|part| part.is_empty() || part == "." || part == "..")
             {
                 errors.push(format!(
-                    "Storage disk `{name}` needs a non-root URL mount with plain path segments"
+                    "storage disk `{name}` needs a non-root URL mount with plain path segments"
                 ));
             }
             if !mounts.insert(mount) {
-                errors.push(format!("Storage URL mount `{mount}` is configured more than once"));
+                errors.push(format!("storage URL mount `{mount}` is configured more than once"));
             }
         }
     }

@@ -343,7 +343,7 @@ impl Disk {
                 .deletes_destination(&path, &primary.write_disk(), &destination)
                 .await?
             {
-                return Err(Error::Invalid("Cannot move a file onto itself".into()));
+                return Err(Error::Invalid("can't move a file onto itself".into()));
             }
             if primary.exists(&path).await? {
                 Box::pin(primary.move_to(&path, &destination)).await?;
@@ -514,7 +514,7 @@ impl Disk {
             Backend::S3(s3) => s3.presign(&path, expires, upload).await,
             _ => {
                 let _ = (expires, path);
-                Err(Error::Unsupported("Local disks use application-signed URLs".into()))
+                Err(Error::Unsupported("local disks use application-signed URLs".into()))
             }
         }
     }
@@ -607,7 +607,7 @@ impl Transfer {
                     .deletes_destination(&path, &destination_disk, &destination)
                     .await?)
         {
-            return Err(Error::Invalid("Cannot transfer a file onto itself".into()));
+            return Err(Error::Invalid("can't transfer a file onto itself".into()));
         }
         #[cfg(feature = "s3")]
         if let (Backend::S3(source), Backend::S3(target)) = (&*self.source.0, &*destination_disk.0)
@@ -637,24 +637,24 @@ impl Transfer {
 pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
     if path.starts_with('/') || path.contains('\\') || path.chars().any(char::is_control) {
         return Err(Error::Invalid(
-            "Storage paths must be relative and contain no control characters or backslashes".into(),
+            "storage paths must be relative and contain no control characters or backslashes".into(),
         ));
     }
     let mut parts = Vec::new();
     for part in path.split('/') {
         if part.starts_with(".omega-storage-") {
             return Err(Error::Invalid(
-                "The .omega-storage- prefix is reserved for unpublished writes".into(),
+                "the `.omega-storage-` prefix is reserved for unpublished writes".into(),
             ));
         }
         match part {
             "" | "." => {}
-            ".." => return Err(Error::Invalid("Parent traversal is forbidden".into())),
+            ".." => return Err(Error::Invalid("parent traversal is forbidden".into())),
             _ => parts.push(part),
         }
     }
     if parts.is_empty() && !allow_empty {
-        return Err(Error::Invalid("An object path is required".into()));
+        return Err(Error::Invalid("an object path is required".into()));
     }
     Ok(parts.join("/"))
 }

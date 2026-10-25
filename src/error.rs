@@ -27,7 +27,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// async fn license() -> laravel::Result<String> {
 ///     let license = tokio::fs::read_to_string("license.txt")
 ///         .await
-///         .context("The license can't be read")?;
+///         .context("the license can't be read")?;
 ///
 ///     Ok(license)
 /// }

@@ -258,25 +258,25 @@ impl<T: Clone + Eq + 'static> Menu<T> {
         let invalid = |message: &str| PromptError::InvalidChoice(question.to_owned(), message.to_owned());
 
         if self.choices.is_empty() {
-            return Err(invalid("provide at least one option."));
+            return Err(invalid("provide at least one option"));
         }
 
         for (index, choice) in self.choices.iter().enumerate() {
             if self.choices[..index].iter().any(|other| other.value == choice.value) {
-                return Err(invalid("provide unique option values."));
+                return Err(invalid("provide unique option values"));
             }
         }
 
         for (index, value) in values.iter().enumerate() {
             let description = string_value(value).map_or_else(
-                || format!("value of type {}", type_name::<T>()),
+                || format!("value of type `{}`", type_name::<T>()),
                 |value| format!("{value:?}"),
             );
             if !self.choices.iter().any(|choice| &choice.value == value) {
-                return Err(invalid(&format!("{description} is not an option.")));
+                return Err(invalid(&format!("{description} isn't an option")));
             }
             if values[..index].contains(value) {
-                return Err(invalid(&format!("{description} was selected more than once.")));
+                return Err(invalid(&format!("{description} was selected more than once")));
             }
         }
 
@@ -291,7 +291,7 @@ impl<T: Clone + Eq + 'static> Menu<T> {
         if typed.is_none() && !(string_menu && text.is_some()) {
             return Err(PromptError::InvalidChoice(
                 question.to_owned(),
-                format!("expected value type {}, received {}.", type_name::<T>(), answer.name),
+                format!("expected value type `{}`, received `{}`", type_name::<T>(), answer.name),
             ));
         }
 
@@ -299,7 +299,7 @@ impl<T: Clone + Eq + 'static> Menu<T> {
             .iter()
             .find(|choice| typed.map_or_else(|| string_value(&choice.value) == text, |value| &choice.value == value))
             .map(|choice| choice.value.clone())
-            .ok_or_else(|| PromptError::InvalidChoice(question.to_owned(), format!("{answer:?} is not an option.")))
+            .ok_or_else(|| PromptError::InvalidChoice(question.to_owned(), format!("{answer:?} isn't an option")))
     }
 
     fn normalize(&self, values: &[T]) -> Vec<T> {
@@ -382,7 +382,7 @@ impl<T: Clone + Eq + Send + 'static> Input<Vec<T>> for Multiple<T> {
                 Err(PromptError::InvalidChoice(
                     question.to_owned(),
                     format!(
-                        "expected value type {}, received {}.",
+                        "expected value type `{}`, received `{}`",
                         type_name::<Vec<T>>(),
                         answer.name
                     ),

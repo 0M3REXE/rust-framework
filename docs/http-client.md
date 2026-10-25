@@ -357,7 +357,7 @@ match client::get(url).ensure_successful().await {
 With `?`, the error converts into a `laravel::Error`. Laravel Omega [reports](errors.md) a failure that reaches a handler and renders it as a `500`, with a message that names the URL and the start of the body:
 
 ```
-The HTTP request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
+the HTTP request to https://api.example.com/users returned 404 Not Found: {"message":"Not found"}
 ```
 
 > [!NOTE]

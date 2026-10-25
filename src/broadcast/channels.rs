@@ -33,7 +33,7 @@ impl Member {
     pub fn new(id: impl Into<String>, info: impl Serialize) -> Result<Self> {
         let id = id.into();
         if id.is_empty() {
-            return Err(Error::msg(500, "A presence member requires a nonempty ID"));
+            return Err(Error::msg(500, "a presence member requires a nonempty ID"));
         }
         Ok(Self {
             id,
@@ -172,7 +172,7 @@ impl Channels {
                 .routes
                 .iter()
                 .any(|route| route.kind == kind && route.pattern == pattern),
-            "Duplicate broadcast channel pattern [{pattern}]"
+            "duplicate broadcast channel pattern `{pattern}`"
         );
         let mut names = Vec::new();
         let segments = pattern
@@ -181,15 +181,15 @@ impl Channels {
                 if let Some(name) = segment.strip_prefix('{').and_then(|name| name.strip_suffix('}')) {
                     assert!(
                         !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
-                        "Invalid broadcast channel parameter [{name}]"
+                        "invalid broadcast channel parameter `{name}`"
                     );
-                    assert!(!names.contains(&name), "Duplicate broadcast channel parameter [{name}]");
+                    assert!(!names.contains(&name), "duplicate broadcast channel parameter `{name}`");
                     names.push(name);
                     Segment::Parameter(name.to_owned())
                 } else {
                     assert!(
                         super::Channel::public(segment).is_ok(),
-                        "Invalid broadcast channel pattern [{pattern}]"
+                        "invalid broadcast channel pattern `{pattern}`"
                     );
                     Segment::Literal(segment.to_owned())
                 }
@@ -243,7 +243,7 @@ impl Channels {
             None => {
                 return Err(Error::msg(
                     500,
-                    format!("Broadcast connection [{connection}] is not configured"),
+                    format!("broadcast connection `{connection}` isn't configured"),
                 ));
             }
         };

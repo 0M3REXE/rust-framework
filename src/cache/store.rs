@@ -124,7 +124,7 @@ pub trait Store: Send + Sync + 'static {
 
             Err(Error::msg(
                 500,
-                format!("The cached value of `{key}` kept changing while it was incremented"),
+                format!("the cached value of `{key}` kept changing while it was incremented"),
             ))
         }
     }
@@ -362,17 +362,17 @@ impl Store for DiscardStore {
 }
 
 fn locks_unsupported() -> Error {
-    Error::msg(500, "This cache store doesn't support locks")
+    Error::msg(500, "this cache store doesn't support locks")
 }
 
 pub(super) fn add_to_integer(key: &str, value: &str, by: i64) -> Result<i64> {
     let Ok(current) = value.parse::<i64>() else {
-        return Err(Error::msg(500, format!("The cached value of `{key}` isn't an integer")));
+        return Err(Error::msg(500, format!("the cached value of `{key}` isn't an integer")));
     };
 
     current
         .checked_add(by)
-        .ok_or_else(|| Error::msg(500, format!("Incrementing the cached value of `{key}` overflows")))
+        .ok_or_else(|| Error::msg(500, format!("incrementing the cached value of `{key}` overflows")))
 }
 
 pub(super) trait ErasedStore: Send + Sync {

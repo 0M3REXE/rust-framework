@@ -17,19 +17,19 @@ pub use menu::{Choice, ChoicePrompt, MultiselectPrompt};
 #[derive(Debug, thiserror::Error)]
 pub enum PromptError {
     /// The user dismissed the prompt.
-    #[error("Prompt cancelled.")]
+    #[error("prompt cancelled")]
     Cancelled,
     /// No interactive terminal or explicit default was available.
-    #[error("Cannot ask {0:?} without an interactive terminal. Supply a default or command-line input.")]
+    #[error("can't ask {0:?} without an interactive terminal; supply a default or command-line input")]
     NonInteractive(String),
     /// A choice prompt had no options or an invalid default or scripted answer.
-    #[error("Invalid choice for {0:?}: {1}")]
+    #[error("invalid choice for {0:?}: {1}")]
     InvalidChoice(String, String),
     /// An answer failed validation.
-    #[error("Invalid answer for {0:?}: {1}")]
+    #[error("invalid answer for {0:?}: {1}")]
     InvalidAnswer(String, String),
     /// A builder option does not apply to this prompt.
-    #[error("Invalid prompt {0:?}: {1}")]
+    #[error("invalid prompt {0:?}: {1}")]
     InvalidConfiguration(String, String),
     /// Reading or rendering the prompt failed.
     #[error(transparent)]
@@ -265,11 +265,11 @@ impl<T> Default for Options<T> {
 impl<T> Options<T> {
     fn configuration(&self, question: &str, kind: ExpectedKind) -> Result<(), PromptError> {
         let message = if (self.placeholder.is_some() || self.suggestions.is_some()) && kind != ExpectedKind::Text {
-            "placeholder and autocomplete are only available for text input."
+            "placeholder and autocomplete are only available for text input"
         } else if self.multiline && kind != ExpectedKind::Text {
-            "multiline is only available for text input."
+            "multiline is only available for text input"
         } else if self.multiline && self.suggestions.is_some() {
-            "multiline input cannot use autocomplete."
+            "multiline input can't use autocomplete"
         } else {
             return Ok(());
         };
@@ -284,7 +284,7 @@ impl<T> Options<T> {
         if self.required && input.is_missing(value) {
             return Err(PromptError::InvalidAnswer(
                 question.to_owned(),
-                "Input required.".to_owned(),
+                "input required".to_owned(),
             ));
         }
 
@@ -372,7 +372,7 @@ async fn ask_terminal<T: Send + 'static>(
         }
     })
     .await
-    .map_err(|error| io::Error::other(format!("Prompt worker failed: {error}")))?
+    .map_err(|error| io::Error::other(format!("prompt worker failed: {error}")))?
 }
 
 fn interact<T>(
@@ -462,7 +462,7 @@ impl Input<String> for Text {
             };
 
             if required && value.trim().is_empty() {
-                return Err("Input required.".to_owned());
+                return Err("input required".to_owned());
             }
 
             validator.as_ref().map_or(Ok(()), |validator| validator(value))
@@ -592,7 +592,7 @@ fn next_expected(
 
     if !next.is_some_and(|next| next.question == question && next.kind == kind) {
         return Err(PromptError::Io(io::Error::other(format!(
-            "Unexpected prompt {question:?} ({kind:?}); next expectation: {next:?}"
+            "unexpected prompt {question:?} ({kind:?}); next expectation: {next:?}"
         ))));
     }
 
@@ -616,7 +616,7 @@ impl Console {
 
         let mut unmet = failures.clone();
         if !expected.is_empty() {
-            unmet.push(format!("The command did not ask these expected prompts: {expected:?}"));
+            unmet.push(format!("the command didn't ask these expected prompts: {expected:?}"));
         }
 
         unmet

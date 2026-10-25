@@ -42,7 +42,7 @@ impl std::fmt::Display for QueryInfo {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "Database query on `{}` ({}): {}",
+            "database query on `{}` ({}): {}",
             self.connection, self.driver, self.sql
         )
     }

@@ -142,7 +142,7 @@ impl Schedule {
     pub(crate) fn validate(&mut self, commands: &Commands) -> Result<(), String> {
         for task in &mut self.tasks {
             task.validate(commands)
-                .map_err(|error| format!("Scheduled task [{}]: {error}", task.description))?;
+                .map_err(|error| format!("scheduled task `{}`: {error}", task.description))?;
         }
         Ok(())
     }

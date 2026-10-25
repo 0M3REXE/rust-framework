@@ -266,7 +266,7 @@ async fn error_statuses_are_responses_unless_the_request_ensures_success() {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(
             error.to_string(),
-            format!(r#"The HTTP request to {url}/missing returned 404 Not Found: {{"message":"Not found"}}"#)
+            format!(r#"the HTTP request to {url}/missing returned 404 Not Found: {{"message":"Not found"}}"#)
         );
 
         let error = client::get(format!("{url}/missing"))
@@ -305,10 +305,10 @@ async fn decoding_the_wrong_type_names_the_status_and_body() {
         assert_eq!(decode.status(), StatusCode::NOT_FOUND);
         let message = error.to_string();
         assert!(message.starts_with(&format!(
-            "The response from {url}/missing (404 Not Found) can't be decoded as `alloc::vec::Vec<u64>`: "
+            "the response from {url}/missing (404 Not Found) can't be decoded as `alloc::vec::Vec<u64>`: "
         )));
         assert!(
-            message.ends_with(r#". The body starts: {"message":"Not found"}"#),
+            message.ends_with(r#"; the body starts: {"message":"Not found"}"#),
             "{message}"
         );
     })
@@ -1017,7 +1017,7 @@ async fn prevented_stray_requests_are_refused_unless_allowed() {
 
         let error = client::get("https://laravel.com/docs").await.unwrap_err();
         assert!(
-            matches!(&error, Error::Invalid(message) if message.contains("No fake matches the request GET https://laravel.com/docs")),
+            matches!(&error, Error::Invalid(message) if message.contains("no fake matches the request GET https://laravel.com/docs")),
             "{error}"
         );
 

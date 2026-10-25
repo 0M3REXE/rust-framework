@@ -221,7 +221,7 @@ impl RedisDriver {
                 .map_err(|_| {
                     Error::msg(
                         500,
-                        format!("Redis connection `{}` didn't answer BLPOP in time", self.connection),
+                        format!("Redis connection `{}` didn't answer `BLPOP` in time", self.connection),
                     )
                 })??;
         *self.blocking.lock().unwrap_or_else(PoisonError::into_inner) = Some(blocking);

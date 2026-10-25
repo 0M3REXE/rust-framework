@@ -222,7 +222,7 @@ async fn tuples_that_dont_fit_the_route_are_server_errors() {
     })
     .with_config(|config, _| config.app.debug = true)
     .create();
-    let failure = |message: &str| json!({ "message": format!("The route's parameters don't fit the handler's `Params`: {message}") });
+    let failure = |message: &str| json!({ "message": format!("the route's parameters don't fit the handler's `Params`: {message}") });
 
     app.get("/required/2026/10")
         .await
@@ -504,7 +504,7 @@ async fn urls_given_more_parameters_than_the_route_has_fail() {
     app.scope(async {
         assert_eq!(
             laravel::url::route(comment, (1, 2)).unwrap_err().to_string(),
-            "Unused parameter `2` for `integration::routing::comment` (/comments/{comment})"
+            "unused parameter `2` for `integration::routing::comment` (/comments/{comment})"
         );
         assert!(laravel::url::route(page, ("acme", 2, 3)).is_err());
         assert!(laravel::url::signed_route(comment, (1, 2)).is_err());
@@ -521,7 +521,7 @@ async fn empty_values_dont_fill_required_parameters() {
     app.scope(async {
         assert_eq!(
             laravel::url::route(comment, "").unwrap_err().to_string(),
-            "Missing parameter `comment` for `integration::routing::comment` (/comments/{comment})"
+            "missing parameter `comment` for `integration::routing::comment` (/comments/{comment})"
         );
     })
     .await;
@@ -1103,7 +1103,7 @@ async fn params_that_dont_fit_the_route_are_server_errors() {
         .await
         .assert_server_error()
         .assert_json(json!({
-            "message": "The route's parameters don't fit the handler's `Params`: missing field `member`"
+            "message": "the route's parameters don't fit the handler's `Params`: missing field `member`"
         }));
     app.get("/members/1")
         .header("host", "acme.example.com")

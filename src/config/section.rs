@@ -85,7 +85,7 @@ impl<T: Send + Sync + 'static> crate::container::__Dependency for Section<T> {
 
 pub(super) fn missing<T>() -> String {
     format!(
-        "The config section `{}` isn't set: add it in your config files with `config.set(..)`",
+        "the config section `{}` isn't set: add it in your config files with `config.set(..)`",
         type_name::<T>()
     )
 }

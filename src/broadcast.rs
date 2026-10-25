@@ -76,7 +76,7 @@ impl Channel {
             return Err(Error::msg(
                 500,
                 format!(
-                    "The broadcast channel `{prefix}{}` must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes including its prefix",
+                    "the broadcast channel `{prefix}{}` must contain ASCII letters, digits, or _ - = @ , . ;, up to 200 bytes including its prefix",
                     name.escape_debug()
                 ),
             ));
@@ -336,7 +336,7 @@ async fn publish(connection: &str, message: &Message) -> Result<()> {
         Some(ConnectionConfig::Discard) => Ok(()),
         None => Err(Error::msg(
             500,
-            format!("Broadcast connection [{connection}] is not configured"),
+            format!("broadcast connection `{connection}` isn't configured"),
         )),
     }
 }
@@ -346,12 +346,12 @@ pub(crate) fn validate(config: &crate::config::Config) -> std::result::Result<()
     match config.broadcast.connections.get(connection) {
         Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
         Some(ConnectionConfig::Log | ConnectionConfig::Discard) => {}
-        None => return Err(format!("Broadcast connection [{connection}] is not configured")),
+        None => return Err(format!("broadcast connection `{connection}` isn't configured")),
     }
     if let Some(connection) = &config.broadcast.queue_connection
         && !config.queue.connections.contains_key(connection)
     {
-        return Err(format!("Broadcast queue connection [{connection}] is not configured"));
+        return Err(format!("broadcast queue connection `{connection}` isn't configured"));
     }
     Ok(())
 }
@@ -403,7 +403,7 @@ fn validate_name(name: &str) -> Result<()> {
         return Err(Error::msg(
             500,
             format!(
-                "The broadcast event name `{}` must contain 1–200 bytes, no control characters, and cannot start with pusher:",
+                "the broadcast event name `{}` must contain 1–200 bytes, no control characters, and can't start with `pusher:`",
                 name.escape_debug()
             ),
         ));
@@ -416,7 +416,7 @@ fn encode_payload(payload: impl Serialize) -> Result<String> {
     if !payload.is_object() {
         return Err(Error::msg(
             500,
-            format!("A broadcast payload must be a JSON object, not `{payload}`"),
+            format!("a broadcast payload must be a JSON object, not `{payload}`"),
         ));
     }
     Ok(serde_json::to_string(&payload)?)
@@ -487,7 +487,7 @@ async fn deliver(mut message: Message, options: Options, now: bool, event_type: 
         None => {
             return Err(Error::msg(
                 500,
-                format!("Broadcast connection [{connection}] is not configured"),
+                format!("broadcast connection `{connection}` isn't configured"),
             ));
         }
     }

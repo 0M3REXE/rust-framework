@@ -269,7 +269,7 @@ fn invalid_failover_stores_stop_the_application_from_starting() {
     assert!(
         unknown
             .to_string()
-            .contains("Failover cache store [failover] uses store [missing], which is not defined.")
+            .contains("failover cache store `failover` uses store `missing`, which isn't defined")
     );
 
     let cycle = startup_error(&[
@@ -283,6 +283,6 @@ fn invalid_failover_stores_stop_the_application_from_starting() {
     assert!(
         empty
             .to_string()
-            .contains("Failover cache store [failover] has no stores.")
+            .contains("failover cache store `failover` has no stores")
     );
 }

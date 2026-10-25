@@ -278,7 +278,7 @@ async fn fakes_can_time_out_or_fail_to_start() {
 
         let error = process::run(["convert", "a.png"]).await.unwrap_err();
         assert!(error.is::<std::io::Error>());
-        assert!(error.to_string().starts_with("Failed to start `convert a.png`"));
+        assert!(error.to_string().starts_with("failed to start `convert a.png`"));
         assert!(Process::new(["convert", "b.png"]).start().is_err());
 
         let mut started = Process::new(["ffmpeg", "-i", "in.mp4"]).start().unwrap();
@@ -375,7 +375,7 @@ async fn only_valid_signal_numbers_are_sent() {
     app.scope(async {
         let process = Process::new(["sleep", "5"]).start().unwrap();
         let error = process.signal(Signal::Unix(9999)).unwrap_err();
-        assert!(error.to_string().contains("Cannot send signal 9999"), "{error}");
+        assert!(error.to_string().contains("can't send signal 9999"), "{error}");
 
         process.signal(Signal::Unix(9)).unwrap();
         let result = tokio::time::timeout(Duration::from_secs(3), process.wait())
@@ -521,7 +521,7 @@ async fn missing_programs_fail_to_start() {
         assert!(
             error
                 .to_string()
-                .starts_with("Failed to start `laravel-omega-no-such-program`")
+                .starts_with("failed to start `laravel-omega-no-such-program`")
         );
         assert!(process::run(Vec::<String>::new()).await.is_err());
 
@@ -624,7 +624,7 @@ async fn stray_processes_fail_when_prevented() {
         let error = process::run(["git", "status"]).await.unwrap_err();
         assert_eq!(
             error.to_string(),
-            "Attempted to run `git status` without a matching process fake"
+            "attempted to run `git status` without a matching process fake"
         );
         assert!(Process::new(["git", "status"]).start().is_err());
         processes.assert_nothing_ran();

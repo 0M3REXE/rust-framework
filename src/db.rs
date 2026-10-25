@@ -420,7 +420,7 @@ impl DatabaseManager {
 
         match entry {
             Some(entry) => Ok(entry),
-            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+            None => Err(Error::msg(500, format!("database connection `{name}` isn't defined"))),
         }
     }
 
@@ -436,7 +436,7 @@ impl DatabaseManager {
 
         match entry {
             Some(entry) => Ok(entry),
-            None => Err(Error::msg(500, format!("Database connection `{name}` is not defined"))),
+            None => Err(Error::msg(500, format!("database connection `{name}` isn't defined"))),
         }
     }
 

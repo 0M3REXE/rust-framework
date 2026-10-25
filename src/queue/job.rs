@@ -164,7 +164,7 @@ impl JobId {
 
 pub(crate) fn time_ordered_uuid() -> Result<uuid::Uuid> {
     let mut random = [0_u8; 10];
-    getrandom::fill(&mut random).map_err(|error| Error::msg(500, format!("Couldn't generate an ID: {error}")))?;
+    getrandom::fill(&mut random).map_err(|error| Error::msg(500, format!("couldn't generate an ID: {error}")))?;
     let millis = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -209,7 +209,7 @@ impl JobTimedOut {
 
 impl fmt::Display for JobTimedOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "The job ran longer than its timeout of {:?}", self.after)
+        write!(f, "the job ran longer than its timeout of {:?}", self.after)
     }
 }
 
@@ -294,7 +294,7 @@ fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Re
 
 fn decode<J: Job>(data: Value) -> Result<J> {
     serde_json::from_value(data)
-        .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be decoded: {error}", J::NAME)))
+        .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be decoded: {error}", J::NAME)))
 }
 
 pub(crate) struct Registered(&'static __Registration);
@@ -304,7 +304,7 @@ impl Registered {
         registry().get(name).copied().map(Self).ok_or_else(|| {
             Error::msg(
                 500,
-                format!("No job named [{name}] is registered: was it renamed, or removed, after it was dispatched?"),
+                format!("no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
             )
         })
     }

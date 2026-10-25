@@ -340,7 +340,7 @@ impl QueueManager {
     fn connection(&self, name: &str) -> Result<&ConnectionConfig> {
         self.connections
             .get(name)
-            .ok_or_else(|| Error::msg(500, format!("Queue connection [{name}] is not defined.")))
+            .ok_or_else(|| Error::msg(500, format!("queue connection `{name}` isn't defined")))
     }
 
     fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
@@ -417,7 +417,7 @@ impl QueueManager {
             return Err(Error::msg(
                 500,
                 format!(
-                    "The queue connection [{name}] uses the [{}] driver, which keeps no jobs to work",
+                    "queue connection `{name}` uses the `{}` driver, which keeps no jobs to work",
                     config.driver()
                 ),
             ));
@@ -462,7 +462,7 @@ impl QueueManager {
         async move {
             create
                 .await
-                .map_err(|error| error.for_boot(format!("Failed to create queue connection [{name}].")))
+                .map_err(|error| error.for_boot(format!("failed to create queue connection `{name}`")))
         }
         .boxed()
         .shared()
@@ -484,7 +484,7 @@ impl QueueManager {
     fn database(&self) -> Result<Arc<crate::db::DatabaseManager>> {
         self.services
             .built::<crate::db::DatabaseManager>()
-            .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))
+            .ok_or_else(|| Error::msg(500, "the database queue needs the database manager"))
     }
 
     #[cfg(feature = "database")]
@@ -503,9 +503,9 @@ impl QueueManager {
         match &self.failed {
             FailedJobs::Database(_) => Err(Error::msg(
                 500,
-                "Failed jobs are kept in a database table, which needs a database driver feature: \
-                 [database-sqlite], [database-postgres] or [database-mysql]. To discard them, set \
-                 [config.queue.failed] to [FailedJobs::Discard].",
+                "failed jobs are kept in a database table, which needs a database driver feature: \
+                 `database-sqlite`, `database-postgres` or `database-mysql`; to discard them, set \
+                 `config.queue.failed` to `FailedJobs::Discard`",
             )),
             FailedJobs::Discard => Ok(None),
         }
@@ -522,23 +522,23 @@ async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Resul
         ConnectionConfig::Database(config) => {
             let database = services
                 .built::<crate::db::DatabaseManager>()
-                .ok_or_else(|| Error::msg(500, "The database queue needs the database manager"))?;
+                .ok_or_else(|| Error::msg(500, "the database queue needs the database manager"))?;
             Ok(Arc::new(database::Jobs::new(database, config)))
         }
         #[cfg(not(feature = "database"))]
         ConnectionConfig::Database(_) => Err(Error::msg(
             500,
-            "The database queue needs a database driver feature: [database-sqlite], [database-postgres] or [database-mysql]",
+            "the database queue needs a database driver feature: `database-sqlite`, `database-postgres` or `database-mysql`",
         )),
         #[cfg(feature = "redis")]
         ConnectionConfig::Redis(config) => {
             let redis = services
                 .built::<crate::redis::RedisManager>()
-                .ok_or_else(|| Error::msg(500, "The redis queue needs the Redis manager"))?;
+                .ok_or_else(|| Error::msg(500, "the Redis queue needs the Redis manager"))?;
             Ok(Arc::new(redis::RedisDriver::new(redis, config)))
         }
         #[cfg(not(feature = "redis"))]
-        ConnectionConfig::Redis(_) => Err(Error::msg(500, "The [redis] queue driver needs the [redis] feature")),
+        ConnectionConfig::Redis(_) => Err(Error::msg(500, "the `redis` queue driver needs the `redis` feature")),
         #[cfg(feature = "sqs")]
         ConnectionConfig::Sqs(config) => Ok(Arc::new(sqs::SqsDriver(Arc::new(sqs::Sqs::connect(config).await)))),
         #[cfg(feature = "sqs")]
@@ -547,14 +547,14 @@ async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Resul
         ConnectionConfig::Sqs(_) | ConnectionConfig::Cloud(_) => Err(Error::msg(
             500,
             format!(
-                "The [{}] queue driver needs the [sqs] feature",
+                "the `{}` queue driver needs the `sqs` feature",
                 definition.config().driver()
             ),
         )),
         ConnectionConfig::Sync | ConnectionConfig::Discard | ConnectionConfig::Custom(_) => Err(Error::msg(
             500,
             format!(
-                "Queue connection [{}] uses the driver [{}], which is not registered.",
+                "queue connection `{}` uses the driver `{}`, which isn't registered",
                 definition.name(),
                 definition.config().driver()
             ),
@@ -574,7 +574,7 @@ impl fmt::Debug for QueueManager {
 pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
     if !config.connections.contains_key(&config.default) {
         return Err(format!(
-            "the default queue connection [{}] isn't defined",
+            "the default queue connection `{}` isn't defined",
             config.default
         ));
     }
@@ -585,7 +585,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
             && !database::is_valid_table(&database.table)
         {
             return Err(format!(
-                "the queue connection [{name}] uses the table [{}], which must be letters, digits and underscores, \
+                "queue connection `{name}` uses the table `{}`, which must be letters, digits and underscores, \
                  optionally schema-qualified",
                 database.table
             ));
@@ -595,7 +595,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
     for table in [&config.batches.table, &config.batches.jobs_table] {
         if !database::is_valid_table(table) {
             return Err(format!(
-                "batches use the table [{table}], which must be letters, digits and underscores, optionally schema-qualified"
+                "batches use the table `{table}`, which must be letters, digits and underscores, optionally schema-qualified"
             ));
         }
     }
@@ -604,7 +604,7 @@ pub(crate) fn validate(config: &QueueConfig) -> Result<(), String> {
         && !database::is_valid_table(&failed.table)
     {
         return Err(format!(
-            "failed jobs use the table [{}], which must be letters, digits and underscores, optionally schema-qualified",
+            "failed jobs use the table `{}`, which must be letters, digits and underscores, optionally schema-qualified",
             failed.table
         ));
     }
@@ -755,7 +755,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         async move {
             container::inject_in(&context)
                 .await
-                .map_err(|error| error.for_boot(format!("Injecting job [{job}] failed")))
+                .map_err(|error| error.for_boot(format!("injecting job `{job}` failed")))
         }
     }
 }

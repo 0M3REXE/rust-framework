@@ -145,7 +145,7 @@ impl TestResponse {
                 (Some(_), Some(actual)) => format!("it's `{actual}`"),
             };
             panic!(
-                "expected the `{name}` cookie to be `{expected}`, but {problem}.\n\n{}",
+                "expected the `{name}` cookie to be `{expected}`, but {problem}\n\n{}",
                 self.summary()
             );
         }
@@ -163,7 +163,7 @@ impl TestResponse {
         let cookie = self.set_cookies().find(|cookie| cookie.name() == name);
         assert!(
             cookie.as_ref().is_some_and(|cookie| self.removes(cookie)),
-            "expected the response to remove the `{name}` cookie, but {}.\n\n{}",
+            "expected the response to remove the `{name}` cookie, but {}\n\n{}",
             if cookie.is_some() {
                 "it sets it"
             } else {
@@ -197,7 +197,7 @@ impl TestResponse {
     pub fn json(&self) -> Value {
         match serde_json::from_slice(&self.body) {
             Ok(json) => json,
-            Err(error) => panic!("expected a JSON response ({error}).\n\n{}", self.summary()),
+            Err(error) => panic!("expected a JSON response ({error})\n\n{}", self.summary()),
         }
     }
 
@@ -212,7 +212,7 @@ impl TestResponse {
 
         assert!(
             self.status == expected,
-            "expected status {expected}, got {}.\n\n{}",
+            "expected status {expected}, got {}\n\n{}",
             self.status,
             self.summary()
         );
@@ -318,7 +318,7 @@ impl TestResponse {
     pub fn assert_redirect(&self) -> &Self {
         assert!(
             self.status.is_redirection() && self.header("location").is_some(),
-            "expected a redirect, got {}.\n\n{}",
+            "expected a redirect, got {}\n\n{}",
             self.status,
             self.summary()
         );
@@ -341,7 +341,7 @@ impl TestResponse {
         let location = self.location();
         assert!(
             expected_url.is_some() && location == expected_url,
-            "expected a redirect to {}, but it redirects to {}.\n\n{}",
+            "expected a redirect to {}, but it redirects to {}\n\n{}",
             expected_url.as_ref().map_or(expected, Url::as_str),
             location
                 .as_ref()
@@ -391,7 +391,7 @@ impl TestResponse {
         let actual = self.header(name);
         assert!(
             actual == Some(expected),
-            "expected the `{name}` header to be `{expected}`, but it's {}.\n\n{}",
+            "expected the `{name}` header to be `{expected}`, but it's {}\n\n{}",
             actual.map_or_else(|| "missing".to_owned(), |actual| format!("`{actual}`")),
             self.summary()
         );
@@ -406,10 +406,7 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_header_missing(&self, name: &str) -> &Self {
         if let Some(actual) = self.header(name) {
-            panic!(
-                "expected no `{name}` header, but it's `{actual}`.\n\n{}",
-                self.summary()
-            );
+            panic!("expected no `{name}` header, but it's `{actual}`\n\n{}", self.summary());
         }
         self
     }
@@ -426,7 +423,7 @@ impl TestResponse {
     pub fn assert_see(&self, text: &str) -> &Self {
         assert!(
             find(&self.text(), text).is_some(),
-            "expected the response to contain `{text}`.\n\n{}",
+            "expected the response to contain `{text}`\n\n{}",
             self.summary()
         );
         self
@@ -441,7 +438,7 @@ impl TestResponse {
     pub fn assert_see_html(&self, markup: &str) -> &Self {
         assert!(
             self.text().contains(markup),
-            "expected the response to contain `{markup}`.\n\n{}",
+            "expected the response to contain `{markup}`\n\n{}",
             self.summary()
         );
         self
@@ -476,7 +473,7 @@ impl TestResponse {
         for text in texts {
             let Some((position, length)) = find(rest, text) else {
                 panic!(
-                    "expected the response to contain {texts:?} in order, but not `{text}` after those before it.\n\n{}",
+                    "expected the response to contain {texts:?} in order, but not `{text}` after those before it\n\n{}",
                     self.summary()
                 );
             };
@@ -495,7 +492,7 @@ impl TestResponse {
     pub fn assert_dont_see(&self, text: &str) -> &Self {
         assert!(
             find(&self.text(), text).is_none(),
-            "expected the response not to contain `{text}`.\n\n{}",
+            "expected the response not to contain `{text}`\n\n{}",
             self.summary()
         );
         self
@@ -510,7 +507,7 @@ impl TestResponse {
     pub fn assert_dont_see_html(&self, markup: &str) -> &Self {
         assert!(
             !self.text().contains(markup),
-            "expected the response not to contain `{markup}`.\n\n{}",
+            "expected the response not to contain `{markup}`\n\n{}",
             self.summary()
         );
         self
@@ -618,7 +615,7 @@ impl TestResponse {
     pub fn assert_inertia(&self) -> crate::inertia::AssertablePage {
         let body = self.text();
         let has_page = self.header("x-inertia").is_some() || body.contains(r#"type="application/json">"#);
-        assert!(has_page, "expected an Inertia page.\n\n{}", self.summary());
+        assert!(has_page, "expected an Inertia page\n\n{}", self.summary());
 
         crate::inertia::AssertablePage::from_body(&body)
     }
@@ -633,7 +630,7 @@ impl TestResponse {
         let rendered = self.view.as_ref().map(|view| view.name.as_str());
         assert!(
             rendered == Some(name),
-            "expected the view `{name}`, but {}.\n\n{}",
+            "expected the view `{name}`, but {}\n\n{}",
             rendered.map_or_else(
                 || "the response isn't a view".to_owned(),
                 |other| format!("got `{other}`")
@@ -655,7 +652,7 @@ impl TestResponse {
         let actual = self.view_data(name);
         assert!(
             actual == Some(&expected),
-            "expected the view data `{name}` to be {expected}, but it's {}.\n\n{}",
+            "expected the view data `{name}` to be {expected}, but it's {}\n\n{}",
             actual.map_or_else(|| "missing".to_owned(), ToString::to_string),
             self.summary()
         );
@@ -671,7 +668,7 @@ impl TestResponse {
     pub fn assert_view_missing(&self, name: &str) -> &Self {
         assert!(
             self.view_data(name).is_none(),
-            "expected the view not to have the data `{name}`.\n\n{}",
+            "expected the view not to have the data `{name}`\n\n{}",
             self.summary()
         );
         self
@@ -688,7 +685,7 @@ impl TestResponse {
         let fragment = self.view.as_ref().and_then(|view| view.fragment.as_deref());
         assert!(
             fragment == Some(block),
-            "expected the fragment `{block}`, but {}.\n\n{}",
+            "expected the fragment `{block}`, but {}\n\n{}",
             fragment.map_or_else(
                 || "the whole view rendered".to_owned(),
                 |other| format!("got `{other}`")
@@ -708,7 +705,7 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_invalid(&self, fields: &[&str]) -> &Self {
         let errors = self.validation_errors();
-        assert!(!errors.is_empty(), "expected validation errors.\n\n{}", self.summary());
+        assert!(!errors.is_empty(), "expected validation errors\n\n{}", self.summary());
         for field in fields {
             assert!(
                 errors.contains_key(*field),
@@ -749,7 +746,7 @@ impl TestResponse {
 
             assert!(
                 found,
-                "expected a validation error for `{field}` containing \"{text}\", but the errors are:\n{}\n\n{}",
+                "expected a validation error for `{field}` containing `{text}`, but the errors are:\n{}\n\n{}",
                 pretty(&errors),
                 self.summary()
             );
@@ -813,7 +810,7 @@ impl TestResponse {
             .and_then(Value::as_object);
         assert!(
             errors.is_some_and(|errors| !errors.is_empty()),
-            "expected session validation errors for the `{form}` form.\n\n{}",
+            "expected session validation errors for the `{form}` form\n\n{}",
             self.summary()
         );
         for field in fields {
@@ -865,7 +862,7 @@ impl TestResponse {
         let actual = self.session(key);
         assert!(
             actual == Some(&expected),
-            "expected the session's `{key}` to be {expected}, but it's {}.\n\n{}",
+            "expected the session's `{key}` to be {expected}, but it's {}\n\n{}",
             actual.map_or_else(|| "missing".to_owned(), ToString::to_string),
             self.summary()
         );
@@ -883,7 +880,7 @@ impl TestResponse {
         let actual = self.session(key).filter(|value| !value.is_null());
         assert!(
             actual.is_none(),
-            "expected the session to have no `{key}`, but it's {}.\n\n{}",
+            "expected the session to have no `{key}`, but it's {}\n\n{}",
             actual.map_or_else(String::new, ToString::to_string),
             self.summary()
         );
@@ -894,7 +891,7 @@ impl TestResponse {
     fn expect_session(&self) {
         assert!(
             self.session.is_some(),
-            "the route has no session: only routes in the `web` group start one.\n\n{}",
+            "the route has no session: only routes in the `web` group start one\n\n{}",
             self.summary()
         );
     }
@@ -976,16 +973,16 @@ impl TestResponse {
 
         match self.error().map(|error| error.downcast_ref::<E>()) {
             None => panic!(
-                "expected the response's error to be a `{expected}`, but it has no error.\n\n{}",
+                "expected the response's error to be a `{expected}`, but it has no error\n\n{}",
                 self.summary()
             ),
             Some(None) => panic!(
-                "expected the response's error to be a `{expected}`.\n\n{}",
+                "expected the response's error to be a `{expected}`\n\n{}",
                 self.summary()
             ),
             Some(Some(error)) => assert!(
                 check(error),
-                "expected the response's `{expected}` to pass the check, but it was {error:?}.\n\n{}",
+                "expected the response's `{expected}` to pass the check, but it was {error:?}\n\n{}",
                 self.summary()
             ),
         }
@@ -1012,7 +1009,7 @@ impl TestResponse {
 
         assert!(
             reported,
-            "expected a `{}` to be reported, but it wasn't.\n\n{}",
+            "expected a `{}` to be reported, but it wasn't\n\n{}",
             std::any::type_name::<E>(),
             self.summary()
         );
@@ -1028,7 +1025,7 @@ impl TestResponse {
     pub fn assert_nothing_reported(&self) -> &Self {
         assert!(
             self.reported().next().is_none(),
-            "expected nothing to be reported.\n\n{}",
+            "expected nothing to be reported\n\n{}",
             self.summary()
         );
         self
@@ -1057,7 +1054,7 @@ impl TestResponse {
     pub fn assert_body_failed(&self) -> &Self {
         assert!(
             self.failed_body.is_some(),
-            "expected the body to fail part way.\n\n{}",
+            "expected the body to fail part way\n\n{}",
             self.summary()
         );
         self.asserted_failed_body.store(true, Ordering::Relaxed);
@@ -1132,7 +1129,7 @@ impl Drop for TestResponse {
             && !std::thread::panicking()
         {
             panic!(
-                "The response's body failed: {error}. Use `assert_body_failed()` to test a body that fails part way.\n\n{}\n\nat {}",
+                "the response's body failed: {error}; use `assert_body_failed()` to test a body that fails part way\n\n{}\n\nat {}",
                 self.summary(),
                 self.requested_at
             );

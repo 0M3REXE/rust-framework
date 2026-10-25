@@ -229,7 +229,7 @@ async fn all_extended_prompts_have_consistent_noninteractive_defaults() {
             .command(&format!("input {kind} -n"))
             .await
             .assert_failed()
-            .assert_error_output_contains("Supply a default");
+            .assert_error_output_contains("supply a default");
     }
 }
 
@@ -244,13 +244,13 @@ async fn empty_input_and_selections_can_be_allowed_or_required() {
             .command(&format!("input {kind} --default='' --required -n"))
             .await
             .assert_failed()
-            .assert_error_output_contains("Input required");
+            .assert_error_output_contains("input required");
     }
     app()
         .command("input text --default='   ' --required -n")
         .await
         .assert_failed()
-        .assert_error_output_contains("Input required");
+        .assert_error_output_contains("input required");
     app()
         .command("input multiple")
         .expects_multiselect("Values?", Vec::<String>::new())
@@ -291,7 +291,7 @@ async fn required_confirmations_must_be_accepted() {
         .command("input confirm --default=no --required -n")
         .await
         .assert_failed()
-        .assert_error_output_contains("Input required");
+        .assert_error_output_contains("input required");
     app()
         .command("input confirm --required")
         .expects_confirmation("Accept?", true)
@@ -317,7 +317,7 @@ async fn defaults_must_pass_validation_and_match_menu_values() {
         .command("input multiple --default=missing -n")
         .await
         .assert_failed()
-        .assert_error_output_contains("is not an option");
+        .assert_error_output_contains("isn't an option");
     app()
         .command("input multiple --default=one,one -n")
         .await
@@ -327,7 +327,7 @@ async fn defaults_must_pass_validation_and_match_menu_values() {
         .command("input text --default=valid --invalid-configuration -n")
         .await
         .assert_failed()
-        .assert_error_output_contains("multiline input cannot use autocomplete");
+        .assert_error_output_contains("multiline input can't use autocomplete");
 }
 
 #[tokio::test]
@@ -399,7 +399,7 @@ async fn unused_password_expectations_are_redacted_from_failure_diagnostics() {
     .await
     .unwrap_err();
     let message = panic.downcast_ref::<String>().unwrap();
-    assert!(message.contains("did not ask"));
+    assert!(message.contains("didn't ask"));
     assert!(!message.contains("never-print-this"));
 }
 

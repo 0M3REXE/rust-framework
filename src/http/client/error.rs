@@ -64,7 +64,7 @@ impl Error {
 
 fn status_message(response: &Response) -> String {
     let message = format!(
-        "The HTTP request to {} returned {}",
+        "the HTTP request to {} returned {}",
         response.redacted_url(),
         response.status()
     );
@@ -140,7 +140,7 @@ impl ConnectionError {
 
 impl fmt::Display for ConnectionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "The HTTP request to {} failed: {}", self.url, self.reason)
+        write!(f, "the HTTP request to {} failed: {}", self.url, self.reason)
     }
 }
 
@@ -171,12 +171,12 @@ impl fmt::Display for DecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "The response from {} ({}) can't be decoded as `{}`: {}",
+            "the response from {} ({}) can't be decoded as `{}`: {}",
             self.url, self.status, self.type_name, self.message
         )?;
         match &self.summary {
-            Some(summary) => write!(f, ". The body starts: {summary}"),
-            None => f.write_str(". The body is empty"),
+            Some(summary) => write!(f, "; the body starts: {summary}"),
+            None => f.write_str("; the body is empty"),
         }
     }
 }
