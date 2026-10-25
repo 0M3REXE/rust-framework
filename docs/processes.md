@@ -281,6 +281,8 @@ use laravel::console::Signal;
 import.signal(Signal::Terminate)?;
 ```
 
+`signal` returns an error when the signal number isn't a valid signal, or when the process has already exited.
+
 To stop a process gracefully, call `stop` with a grace period. On Unix, `stop` sends the process `Signal::Terminate` so it can clean up, and kills it if it's still running when the grace period ends. On Windows, `stop` kills the process immediately. Like `wait`, `stop` returns the process's result:
 
 ```rust

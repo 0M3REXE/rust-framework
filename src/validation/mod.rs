@@ -237,6 +237,12 @@ pub trait ValidationRule: Send + Sync {
 }
 
 #[derive(Debug)]
+enum Children {
+    Nested(fn() -> Rules),
+    Each(Each),
+}
+
+#[derive(Debug)]
 enum Each {
     Typed(fn() -> Rules),
     Values(Vec<Rule>),
@@ -247,8 +253,7 @@ struct Definition {
     rules: Vec<Rule>,
     nullable: bool,
     aliases: Vec<String>,
-    each: Option<Each>,
-    nested: Option<fn() -> Rules>,
+    children: Option<Children>,
     nullable_items: bool,
     presentation: Presentation,
     item_presentation: Presentation,
@@ -257,6 +262,17 @@ struct Definition {
 impl Definition {
     fn names<'a>(&'a self, declared: &'a str) -> impl Iterator<Item = &'a str> {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
+    }
+
+    fn each(&self) -> Option<&Each> {
+        match &self.children {
+            Some(Children::Each(each)) => Some(each),
+            _ => None,
+        }
+    }
+
+    fn has_item_settings(&self) -> bool {
+        self.nullable_items || self.item_presentation.label.is_some() || !self.item_presentation.messages.is_empty()
     }
 }
 
@@ -377,6 +393,7 @@ impl Rules {
     }
 
     /// Validate a submitted object with its type's rules, building them lazily.
+    /// Replaces the field's [`each`](Self::each) or [`each_value`](Self::each_value) rules.
     ///
     /// Decoding or a parent `required` rule handles a missing object.
     /// Nullable objects skip their children when null.
@@ -397,11 +414,12 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn nested<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().nested = Some(T::rules);
+        self.0.entry(name.into()).or_default().children = Some(Children::Nested(T::rules));
         self
     }
 
     /// Validate every object in a list with the item type's rules.
+    /// Replaces the field's [`nested`](Self::nested) or [`each_value`](Self::each_value) rules.
     ///
     /// The item rules are built lazily, so input types can be recursive.
     ///
@@ -424,11 +442,12 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn each<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().each = Some(Each::Typed(T::rules));
+        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Typed(T::rules)));
         self
     }
 
     /// Apply rules to every value in a list, in declaration order.
+    /// Replaces the field's [`nested`](Self::nested) or [`each`](Self::each) rules.
     ///
     /// ```
     /// # async fn example() {
@@ -444,7 +463,8 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = Rule>) -> Self {
-        self.0.entry(name.into()).or_default().each = Some(Each::Values(rules.into_iter().collect()));
+        self.0.entry(name.into()).or_default().children =
+            Some(Children::Each(Each::Values(rules.into_iter().collect())));
         self
     }
 
@@ -466,8 +486,11 @@ impl Rules {
     ///
     /// Returns [`ValidationError::Invalid`] for failed fields, and
     /// [`ValidationError::Failed`] when a custom rule's check fails, which aborts
-    /// validation. Unlike [`Request::validate`], field errors don't capture old
-    /// input for a form redirect.
+    /// validation, or when a field has list entry settings, such as
+    /// [`item_label`](Self::item_label) or [`nullable_items`](Self::nullable_items),
+    /// without [`each`](Self::each) or [`each_value`](Self::each_value).
+    /// Unlike [`Request::validate`], field errors don't capture old input
+    /// for a form redirect.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
         let errors = self
             .validate_input(input)
@@ -495,6 +518,13 @@ impl Rules {
         validation: &mut Validation,
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
+            if definition.has_item_settings() && definition.each().is_none() {
+                return Err(crate::Error::msg(
+                    500,
+                    format!("The `{declared_name}` field has list entry settings but no `each` or `each_value` rules"),
+                ));
+            }
+
             let (name, value) = definition
                 .names(declared_name)
                 .find_map(|name| crate::http::input::get(object, name).map(|value| (name, Some(value))))
@@ -523,16 +553,19 @@ impl Rules {
                 continue;
             }
 
-            if let Some(rules) = definition.nested {
-                match value {
-                    Value::Object(object) => {
-                        Box::pin(rules().validate_object(object, &path, input, validation)).await?;
+            let each = match &definition.children {
+                None => continue,
+                Some(Children::Nested(rules)) => {
+                    match value {
+                        Value::Object(object) => {
+                            Box::pin(rules().validate_object(object, &path, input, validation)).await?;
+                        }
+                        _ => add_error(&mut validation.errors, &path, field.message(&shape_message(value))),
                     }
-                    _ => add_error(&mut validation.errors, &path, field.message(&shape_message(value))),
+                    continue;
                 }
-            }
-
-            let Some(each) = &definition.each else { continue };
+                Some(Children::Each(each)) => each,
+            };
             let Some(entries) = list_entries(value) else {
                 add_error(&mut validation.errors, &path, field.message(&shape_message(value)));
                 continue;
@@ -587,10 +620,10 @@ impl Rules {
                 let Some(rest) = path.strip_prefix(name).and_then(|rest| rest.strip_prefix('.')) else {
                     continue;
                 };
-                if let Some(nested) = definition.nested {
+                if let Some(Children::Nested(nested)) = definition.children {
                     return nested().label_for(rest);
                 }
-                if let Some(each) = &definition.each {
+                if let Some(each) = definition.each() {
                     let (index, child) = rest
                         .split_once('.')
                         .map_or((rest, None), |(index, child)| (index, Some(child)));

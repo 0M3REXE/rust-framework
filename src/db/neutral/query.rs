@@ -75,6 +75,7 @@ macro_rules! bind_query {
 
 /// A driver-neutral raw query using the selected backend's existing execution path.
 #[must_use = "a query does nothing until it is executed"]
+#[non_exhaustive]
 pub enum AnyQuery<'c> {
     /// A managed PostgreSQL query.
     #[cfg(feature = "database-postgres")]
@@ -432,6 +433,7 @@ impl<'c> AnyQuery<'c> {
 
 /// Native completion metadata behind a driver-neutral interface.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AnyQueryResult {
     /// PostgreSQL completion metadata.
     #[cfg(feature = "database-postgres")]

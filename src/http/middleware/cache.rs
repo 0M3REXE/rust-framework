@@ -42,8 +42,20 @@ use crate::http::{Request, Response};
 #[derive(Debug, Clone, Default)]
 #[must_use = "cache headers do nothing unless they're added as middleware"]
 pub struct CacheHeaders {
-    directives: Vec<String>,
+    visibility: Option<Visibility>,
+    no_cache: bool,
+    no_store: bool,
+    must_revalidate: bool,
+    max_age: Option<Duration>,
+    s_maxage: Option<Duration>,
+    immutable: bool,
     etag: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Visibility {
+    Public,
+    Private,
 }
 
 impl CacheHeaders {
@@ -52,44 +64,53 @@ impl CacheHeaders {
         Self::default()
     }
 
-    /// Shared caches, such as CDNs, may keep the response.
-    pub fn public(self) -> Self {
-        self.directive("public")
+    /// Shared caches, such as CDNs, may keep the response. Replaces [`private`](Self::private).
+    pub fn public(mut self) -> Self {
+        self.visibility = Some(Visibility::Public);
+        self
     }
 
-    /// Only the user's own browser may keep the response.
-    pub fn private(self) -> Self {
-        self.directive("private")
+    /// Only the user's own browser may keep the response. Replaces [`public`](Self::public).
+    pub fn private(mut self) -> Self {
+        self.visibility = Some(Visibility::Private);
+        self
     }
 
     /// Caches must check with the server before using a kept response.
-    pub fn no_cache(self) -> Self {
-        self.directive("no-cache")
+    pub fn no_cache(mut self) -> Self {
+        self.no_cache = true;
+        self
     }
 
     /// Caches must not keep the response at all.
-    pub fn no_store(self) -> Self {
-        self.directive("no-store")
+    pub fn no_store(mut self) -> Self {
+        self.no_store = true;
+        self
     }
 
     /// Caches must check with the server once the response is stale.
-    pub fn must_revalidate(self) -> Self {
-        self.directive("must-revalidate")
+    pub fn must_revalidate(mut self) -> Self {
+        self.must_revalidate = true;
+        self
     }
 
     /// The response never changes while it's fresh, such as a versioned asset.
-    pub fn immutable(self) -> Self {
-        self.directive("immutable")
+    pub fn immutable(mut self) -> Self {
+        self.immutable = true;
+        self
     }
 
-    /// How long the response stays fresh.
-    pub fn max_age(self, age: Duration) -> Self {
-        self.directive(&format!("max-age={}", age.as_secs()))
+    /// How long the response stays fresh. The last age given wins.
+    pub fn max_age(mut self, age: Duration) -> Self {
+        self.max_age = Some(age);
+        self
     }
 
     /// How long the response stays fresh in shared caches, such as CDNs.
-    pub fn s_maxage(self, age: Duration) -> Self {
-        self.directive(&format!("s-maxage={}", age.as_secs()))
+    /// The last age given wins.
+    pub fn s_maxage(mut self, age: Duration) -> Self {
+        self.s_maxage = Some(age);
+        self
     }
 
     /// Give responses an `ETag` of their contents, and answer requests
@@ -99,9 +120,35 @@ impl CacheHeaders {
         self
     }
 
-    fn directive(mut self, directive: &str) -> Self {
-        self.directives.push(directive.to_owned());
-        self
+    fn cache_control(&self) -> String {
+        let mut directives = Vec::new();
+        match self.visibility {
+            Some(Visibility::Public) => directives.push("public".to_owned()),
+            Some(Visibility::Private) => directives.push("private".to_owned()),
+            None => {}
+        }
+        let flags = [
+            (self.no_cache, "no-cache"),
+            (self.no_store, "no-store"),
+            (self.must_revalidate, "must-revalidate"),
+        ];
+        directives.extend(
+            flags
+                .into_iter()
+                .filter(|(set, _)| *set)
+                .map(|(_, flag)| flag.to_owned()),
+        );
+        if let Some(age) = self.max_age {
+            directives.push(format!("max-age={}", age.as_secs()));
+        }
+        if let Some(age) = self.s_maxage {
+            directives.push(format!("s-maxage={}", age.as_secs()));
+        }
+        if self.immutable {
+            directives.push("immutable".to_owned());
+        }
+
+        directives.join(", ")
     }
 }
 
@@ -117,9 +164,10 @@ impl Middleware for CacheHeaders {
             return Ok(response);
         }
 
-        if !self.directives.is_empty()
+        let cache_control = self.cache_control();
+        if !cache_control.is_empty()
             && !response.headers().contains_key(header::CACHE_CONTROL)
-            && let Ok(value) = HeaderValue::try_from(self.directives.join(", "))
+            && let Ok(value) = HeaderValue::try_from(cache_control)
         {
             response.headers_mut().insert(header::CACHE_CONTROL, value);
         }

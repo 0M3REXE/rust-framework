@@ -368,6 +368,43 @@ async fn started_processes_can_be_signalled() {
 }
 
 #[tokio::test]
+async fn only_valid_signal_numbers_are_sent() {
+    let root = TempDir::new("process-signal-numbers");
+    let app = app(&root);
+
+    app.scope(async {
+        let process = Process::new(["sleep", "5"]).start().unwrap();
+        let error = process.signal(Signal::Unix(9999)).unwrap_err();
+        assert!(error.to_string().contains("Cannot send signal 9999"), "{error}");
+
+        process.signal(Signal::Unix(9)).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(3), process.wait())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.exit_code(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn signalling_a_process_that_has_exited_fails() {
+    let root = TempDir::new("process-signal-exited");
+    let app = app(&root);
+
+    app.scope(async {
+        // The background `sleep` keeps the output open after the shell has exited and been reaped...
+        let mut process = Process::shell("sleep 1 & echo exited").start().unwrap();
+        assert!(process.wait_until(|output| output.text().contains("exited")).await);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let error = process.signal(Signal::Terminate).unwrap_err();
+        assert!(error.to_string().contains("has already finished"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn dropping_a_process_kills_it() {
     let root = TempDir::new("process-drops");
     let app = app(&root);

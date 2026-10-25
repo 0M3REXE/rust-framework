@@ -136,8 +136,8 @@ macro_rules! header_methods {
         ///     .without_cookie("remember")
         ///     .without_cookie(Cookie::new("tour", "").path("/admin"));
         /// ```
-        pub fn without_cookie(mut self, cookie: impl Into<$crate::cookie::Cookie>) -> Self {
-            $crate::cookie::attach(&mut self, cookie.into(), true);
+        pub fn without_cookie(mut self, cookie: impl Into<$crate::cookie::Removal>) -> Self {
+            $crate::cookie::attach(&mut self, cookie.into().0, true);
             self
         }
 
@@ -227,7 +227,7 @@ pub trait ResponseExt: IntoResponse + Sized {
     ///
     /// let response = "Signed out".without_cookie("remember");
     /// ```
-    fn without_cookie(self, cookie: impl Into<crate::cookie::Cookie>) -> Response {
+    fn without_cookie(self, cookie: impl Into<crate::cookie::Removal>) -> Response {
         Response::new(self).without_cookie(cookie)
     }
 

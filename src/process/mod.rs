@@ -383,11 +383,15 @@ impl Process {
     fn prepare(self, context: &Context, chunks: Option<mpsc::UnboundedSender<Output>>) -> (Invocation, Sink) {
         let base_path = &context.config().app.base_path;
         let path = self.path.map_or_else(|| base_path.clone(), |path| base_path.join(path));
+        #[cfg(windows)]
+        let shell = self.shell.is_some();
         let command = self.shell.unwrap_or_else(|| display(&self.arguments));
         let mut arguments = self.arguments.into_iter();
 
         let invocation = Invocation {
             command,
+            #[cfg(windows)]
+            shell,
             program: arguments.next().unwrap_or_default(),
             arguments: arguments.collect(),
             path,
@@ -429,6 +433,8 @@ impl fmt::Debug for Process {
 #[derive(Clone, Debug)]
 pub struct Invocation {
     command: String,
+    #[cfg(windows)]
+    shell: bool,
     program: OsString,
     arguments: Vec<OsString>,
     path: PathBuf,
@@ -547,8 +553,16 @@ fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     }
 
     let mut command = tokio::process::Command::new(&invocation.program);
+    // `cmd` splits its own command line, so the script goes verbatim, and `/S` strips just the quotes around it...
+    #[cfg(windows)]
+    if invocation.shell {
+        command.raw_arg("/S /C").raw_arg(format!("\"{}\"", invocation.command));
+    } else {
+        command.args(&invocation.arguments);
+    }
+    #[cfg(not(windows))]
+    command.args(&invocation.arguments);
     command
-        .args(&invocation.arguments)
         .current_dir(&invocation.path)
         .stdin(if invocation.input.is_some() {
             Stdio::piped()

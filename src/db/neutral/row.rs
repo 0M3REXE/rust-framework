@@ -49,6 +49,7 @@ pub trait FromRow: Sized {
 /// A native row decoded only when a column is requested.
 /// Unsupported native columns remain accessible by matching the driver's variant.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum AnyRow {
     /// A native PostgreSQL row.
     #[cfg(feature = "database-postgres")]

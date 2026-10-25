@@ -124,6 +124,7 @@ impl Drop for LogGuard {
 
 /// Why the logger couldn't be installed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum LoggingError {
     /// The `daily` channel's directory can't be written.
     #[error("Log files can't be written in `{path}`: {source}")]

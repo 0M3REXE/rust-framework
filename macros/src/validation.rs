@@ -913,10 +913,12 @@ fn names(attrs: &[Attribute]) -> syn::Result<Names> {
                         Ok(())
                     })?;
                 }
-                if meta.path.is_ident("rename") {
-                    names.rename = value;
-                } else {
-                    names.rename_all = value;
+                if value.is_some() {
+                    if meta.path.is_ident("rename") {
+                        names.rename = value;
+                    } else {
+                        names.rename_all = value;
+                    }
                 }
             } else if meta.path.is_ident("alias") {
                 names.aliases.push(meta.value()?.parse::<LitStr>()?.value());
@@ -1003,6 +1005,27 @@ mod tests {
         ] {
             assert!(result.contains(expected), "{expected}");
         }
+    }
+
+    #[test]
+    fn serialize_only_renames_keep_the_deserialize_name() {
+        let result = expand(syn::parse_quote!(
+            #[serde(rename_all(deserialize = "camelCase"))]
+            #[serde(rename_all(serialize = "SCREAMING_SNAKE_CASE"))]
+            struct Input {
+                #[serde(rename(deserialize = "mail"))]
+                #[serde(rename(serialize = "email_address"))]
+                #[validate(required)]
+                email: String,
+                #[validate(required)]
+                first_name: String,
+            }
+        ))
+        .unwrap()
+        .to_string();
+
+        assert!(result.contains(". field (\"mail\""), "{result}");
+        assert!(result.contains(". field (\"firstName\""), "{result}");
     }
 
     #[test]

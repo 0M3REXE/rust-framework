@@ -90,6 +90,8 @@ pub(super) async fn drive(
             }
         }
     }
+    // The process has been reaped, so later signals fail rather than go nowhere...
+    drop(controls);
 
     let drained = Instant::now() + DRAIN;
     while (stdout.is_some() || stderr.is_some()) && Instant::now() < drained {
@@ -341,6 +343,8 @@ mod tests {
     fn invocation() -> Invocation {
         Invocation {
             command: "example".into(),
+            #[cfg(windows)]
+            shell: false,
             program: "example".into(),
             arguments: Vec::new(),
             path: ".".into(),
