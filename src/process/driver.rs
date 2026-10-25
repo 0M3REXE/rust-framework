@@ -343,6 +343,8 @@ mod tests {
     fn invocation() -> Invocation {
         Invocation {
             command: "example".into(),
+            #[cfg(windows)]
+            shell: false,
             program: "example".into(),
             arguments: Vec::new(),
             path: ".".into(),
