@@ -61,7 +61,7 @@ const INVALID: &str = "This password reset token is invalid.";
 ///
 ///     passwords
 ///         .send_reset_link(&email, async |user, token| {
-///             let url = laravel::url::route(show_reset_password, [("token", token), ("email", user.email.clone())])?;
+///             let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &user.email)])?;
 ///
 ///             send(&user.email, url).await
 ///         })

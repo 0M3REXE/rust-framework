@@ -529,7 +529,7 @@ pub async fn send_reset_link(
 ) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link(&form.email, async |user, token| {
-            let url = laravel::url::route(show_reset_password, [("token", token), ("email", user.email.clone())])?;
+            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &user.email)])?;
 
             laravel::task::spawn(async move {
                 if let Err(error) = mailer.send(ResetPasswordMail { to: user.email, url }).await {
