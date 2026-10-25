@@ -308,7 +308,7 @@ impl<U: Authenticatable> Auth<U> {
                 let session = session.cloned().ok_or_else(|| {
                     crate::abort_with(
                         500,
-                        "Can't authenticate the user: this route has no request guard and no session. Add \
+                        "can't authenticate the user: this route has no request guard and no session; add \
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
@@ -652,7 +652,7 @@ impl<U: Authenticatable> Auth<U> {
         let cookies = state.cookies.as_ref().ok_or_else(|| {
             crate::abort_with(
                 500,
-                "Remember cookies need the EncryptCookies middleware, as in the `web` group",
+                "remember cookies need the EncryptCookies middleware, as in the `web` group",
             )
         })?;
 

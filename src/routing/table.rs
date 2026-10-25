@@ -222,7 +222,7 @@ impl RouteTable {
 
                 Err(Error::msg(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("No route's handler is `{name}`: {hint}"),
+                    format!("no route's handler is `{name}`: {hint}"),
                 ))
             }
             _ => Err(Error::msg(
@@ -283,12 +283,12 @@ impl RouteTable {
             None => root.to_owned(),
         };
         let path = fill(uri, &mut params)
-            .map_err(|param| Error::msg(500, format!("Missing parameter `{param}` for `{handler_name}` ({uri})")))?;
+            .map_err(|param| Error::msg(500, format!("missing parameter `{param}` for `{handler_name}` ({uri})")))?;
 
         if let Some(unused) = params.positional.first() {
             return Err(Error::msg(
                 500,
-                format!("Unused parameter `{unused}` for `{handler_name}` ({uri})"),
+                format!("unused parameter `{unused}` for `{handler_name}` ({uri})"),
             ));
         }
 

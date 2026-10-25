@@ -147,7 +147,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     assert_eq!(row.try_get::<i64, _>("value")?, 17);
     let missing_line = line!() + 1;
     let missing = manager.connection_for::<Sqlite>("missing").unwrap_err();
-    assert_eq!(missing.to_string(), "Database connection `missing` is not defined");
+    assert_eq!(missing.to_string(), "database connection `missing` isn't defined");
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), missing_line);
     manager.set_default_connection("missing-default");
@@ -155,7 +155,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     let missing = manager.default_connection_for::<Sqlite>().unwrap_err();
     assert_eq!(
         missing.to_string(),
-        "Database connection `missing-default` is not defined"
+        "database connection `missing-default` isn't defined"
     );
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), default_line);
@@ -1561,7 +1561,7 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
     assert_eq!(
         messages,
         [
-            "Database transaction committed, but an after-commit callback failed",
+            "database transaction committed, but an after-commit callback failed",
             "Deferred work failed"
         ]
     );

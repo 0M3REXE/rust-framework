@@ -21,8 +21,8 @@ impl FakeDisk {
         assert!(
             self.exists(path)
                 .await
-                .unwrap_or_else(|error| panic!("Storage existence check for `{path}` failed: {error}")),
-            "Expected storage file `{path}` to exist"
+                .unwrap_or_else(|error| panic!("storage existence check for `{path}` failed: {error}")),
+            "expected storage file `{path}` to exist"
         );
     }
     /// Assert a file is absent.
@@ -33,8 +33,8 @@ impl FakeDisk {
         assert!(
             self.missing(path)
                 .await
-                .unwrap_or_else(|error| panic!("Storage existence check for `{path}` failed: {error}")),
-            "Expected storage file `{path}` to be missing"
+                .unwrap_or_else(|error| panic!("storage existence check for `{path}` failed: {error}")),
+            "expected storage file `{path}` to be missing"
         );
     }
     /// Assert exact file contents, using the default read limit.
@@ -45,10 +45,10 @@ impl FakeDisk {
         assert_eq!(
             self.get(path)
                 .await
-                .unwrap_or_else(|error| panic!("Storage read of `{path}` failed: {error}"))
+                .unwrap_or_else(|error| panic!("storage read of `{path}` failed: {error}"))
                 .as_ref(),
             expected.as_ref(),
-            "Unexpected storage file contents for `{path}`"
+            "unexpected storage file contents for `{path}`"
         );
     }
 }

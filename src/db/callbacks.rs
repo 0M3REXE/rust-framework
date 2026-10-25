@@ -70,7 +70,7 @@ impl Frame {
         if let Some(parent) = parent {
             let mut state = parent.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !matches!(state.status, Status::Pending) {
-                return Err(Error::msg(500, "Cannot begin work in a completed transaction context"));
+                return Err(Error::msg(500, "can't begin work in a completed transaction context"));
             }
             state.children.push(Arc::clone(&frame));
         }
@@ -109,12 +109,12 @@ impl Frame {
                 .parent
                 .as_ref()
                 .and_then(Weak::upgrade)
-                .ok_or_else(|| Error::msg(500, "Transaction parent is no longer available"))?
+                .ok_or_else(|| Error::msg(500, "transaction parent is no longer available"))?
                 .register(callback),
             Status::Committed => Ok(Some(callback)),
             Status::Aborted => Err(Error::msg(
                 500,
-                "Cannot register after-commit work in a rolled-back transaction context",
+                "can't register after-commit work in a rolled-back transaction context",
             )),
             Status::Pending => unreachable!(),
         }
@@ -164,7 +164,7 @@ impl Callbacks {
             let mut state = self.frame.state.lock().unwrap_or_else(PoisonError::into_inner);
             if !matches!(state.status, Status::Pending) {
                 return Err(AfterCommitError {
-                    source: Error::msg(500, "Parent transaction completed before its child committed").into(),
+                    source: Error::msg(500, "parent transaction completed before its child committed").into(),
                 }
                 .into());
             }
@@ -217,7 +217,7 @@ pub(super) fn is_inside(connection: u64) -> bool {
 /// # }
 /// ```
 #[derive(Debug, thiserror::Error)]
-#[error("Database transaction committed, but an after-commit callback failed")]
+#[error("database transaction committed, but an after-commit callback failed")]
 pub struct AfterCommitError {
     #[source]
     source: Box<dyn std::error::Error + Send + Sync>,

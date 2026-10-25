@@ -81,7 +81,7 @@ impl Signal {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("Cannot trap signal {number}."),
+                    format!("can't trap signal {number}"),
                 ));
             }
         }
@@ -162,7 +162,7 @@ impl Callbacks {
         if signals.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "A trap requires at least one signal.",
+                "a trap requires at least one signal",
             ));
         }
 
@@ -187,7 +187,7 @@ impl Callbacks {
 }
 
 fn finished() -> io::Error {
-    io::Error::other("Cannot register a trap after the command has finished.")
+    io::Error::other("can't register a trap after the command has finished")
 }
 
 type Received = io::Result<(Signal, Listener)>;
@@ -203,7 +203,7 @@ impl ScriptedSignals {
     pub(crate) fn unmet(&self) -> Option<String> {
         let remaining = self.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
 
-        (!remaining.is_empty()).then(|| format!("The command did not trap these scripted signals: {remaining:?}"))
+        (!remaining.is_empty()).then(|| format!("the command didn't trap these scripted signals: {remaining:?}"))
     }
 
     fn front(&self) -> Option<Signal> {
@@ -267,7 +267,7 @@ impl SignalScope {
             tokio::select! {
                 registration = self.receiver.recv() => {
                     let Some(registration) = registration else {
-                        return io::Error::other("The command's signal registration channel closed.");
+                        return io::Error::other("the command's signal registration channel closed");
                     };
                     self.add(registration);
                 }
@@ -336,14 +336,14 @@ impl Listener {
         #[cfg(not(any(unix, windows)))]
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "Signal traps are not supported on this platform.",
+            "signal traps aren't supported on this platform",
         ))
     }
 
     pub(crate) async fn receive(mut self) -> Received {
         #[cfg(any(unix, windows))]
         if self.receiver.recv().await.is_none() {
-            return Err(io::Error::other("The operating-system signal listener closed."));
+            return Err(io::Error::other("the operating-system signal listener closed"));
         }
         #[cfg(not(any(unix, windows)))]
         std::future::pending::<()>().await;

@@ -72,16 +72,16 @@ impl StorageManager {
             return Ok(disk.clone());
         }
         if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(Error::Invalid("Invalid disk name".into()));
+            return Err(Error::Invalid("invalid disk name".into()));
         }
         if visiting.iter().any(|n| n == name) {
-            return Err(Error::Invalid(format!("Read-through disk cycle at `{name}`")));
+            return Err(Error::Invalid(format!("read-through disk cycle at `{name}`")));
         }
         let config = self
             .config
             .disks
             .get(name)
-            .ok_or_else(|| Error::Invalid(format!("Disk `{name}` is not defined")))?;
+            .ok_or_else(|| Error::Invalid(format!("disk `{name}` isn't defined")))?;
         visiting.push(name.into());
         let backend = match config {
             DiskConfig::ReadThrough(config) => Backend::ReadThrough {
@@ -143,14 +143,14 @@ impl StorageManager {
         let backend = match config {
             DiskConfig::Local(config) => {
                 if config.root.as_os_str().is_empty() {
-                    return Err(Error::Invalid("Local disk root is empty".into()));
+                    return Err(Error::Invalid("local disk root is empty".into()));
                 }
                 if let Some(mount) = &config.mount
                     && (!mount.starts_with('/')
                         || mount.contains(['?', '#', '\\'])
                         || mount.split('/').any(|p| matches!(p, "." | "..")))
                 {
-                    return Err(Error::Invalid("Local mount must be an absolute URL path".into()));
+                    return Err(Error::Invalid("local mount must be an absolute URL path".into()));
                 }
                 Backend::Local(Arc::new(local::Local::new(
                     self.base_path.join(&config.root),
@@ -173,7 +173,7 @@ impl StorageManager {
                 }
                 #[cfg(not(feature = "s3"))]
                 {
-                    return Err(Error::Unsupported("Enable the `s3` feature to use S3 disks".into()));
+                    return Err(Error::Unsupported("enable the `s3` feature to use S3 disks".into()));
                 }
             }
             DiskConfig::ReadThrough(_) => unreachable!(),
@@ -190,10 +190,10 @@ impl StorageManager {
     pub fn fake(&self, name: &str) -> Result<FakeDisk> {
         let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         if registry.resolved {
-            return Err(Error::Invalid("Install storage fakes before resolving disks".into()));
+            return Err(Error::Invalid("install storage fakes before resolving disks".into()));
         }
         if !self.config.disks.contains_key(name) {
-            return Err(Error::Invalid(format!("Disk `{name}` is not defined")));
+            return Err(Error::Invalid(format!("disk `{name}` isn't defined")));
         }
         let directory = Arc::new(tempfile::tempdir()?);
         let mut config = match self.config.disks.get(name) {

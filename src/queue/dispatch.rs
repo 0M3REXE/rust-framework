@@ -212,7 +212,7 @@ impl PendingBulk {
             .into_iter()
             .map(|link| match link {
                 Link::Job(job) => Ok(job),
-                Link::Batch { .. } => Err(Error::msg(500, "Bulk dispatches take jobs, not batches")),
+                Link::Batch { .. } => Err(Error::msg(500, "bulk dispatches take jobs, not batches")),
             })
             .collect::<Result<Vec<_>>>()?;
         let context = Context::expect_for("laravel::queue::bulk()", self.caller);

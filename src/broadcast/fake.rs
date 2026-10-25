@@ -83,7 +83,7 @@ impl BroadcastFake {
     pub fn assert_broadcasted<E: Broadcast>(&self) -> &Self {
         assert!(
             !self.broadcasted::<E>().is_empty(),
-            "Event [{}] was not broadcast. Recorded broadcasts: {:?}.",
+            "event `{}` wasn't broadcast; recorded broadcasts: {:?}",
             type_name::<E>(),
             self.recorded(),
         );
@@ -101,7 +101,7 @@ impl BroadcastFake {
         let payloads: Vec<String> = broadcasts.iter().map(|record| record.payload.to_string()).collect();
         assert!(
             broadcasts.iter().any(predicate),
-            "No matching broadcast of [{}]. Recorded payloads of this type: {payloads:?}.",
+            "no matching broadcast of `{}`; recorded payloads of this type: {payloads:?}",
             type_name::<E>(),
         );
         self
@@ -117,7 +117,7 @@ impl BroadcastFake {
         assert_eq!(
             self.broadcasted::<E>().len(),
             expected,
-            "Unexpected broadcast count for [{}]. Recorded broadcasts: {:?}.",
+            "unexpected broadcast count for `{}`; recorded broadcasts: {:?}",
             type_name::<E>(),
             self.recorded(),
         );
@@ -142,10 +142,7 @@ impl BroadcastFake {
     #[track_caller]
     pub fn assert_nothing_broadcasted(&self) -> &Self {
         let recorded = self.recorded();
-        assert!(
-            recorded.is_empty(),
-            "Unexpected broadcasts were recorded: {recorded:?}."
-        );
+        assert!(recorded.is_empty(), "unexpected broadcasts were recorded: {recorded:?}");
         self
     }
 

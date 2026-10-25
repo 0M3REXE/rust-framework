@@ -419,7 +419,7 @@ impl Commands {
             let name = (command.definition)().get_name().to_owned();
             if let Some(previous) = names.insert(name.clone(), (command.name)()) {
                 self.conflicts.push(format!(
-                    "Command [{name}] is registered by both [{previous}] and [{}].",
+                    "command `{name}` is registered by both `{previous}` and `{}`",
                     (command.name)()
                 ));
             }
@@ -528,7 +528,7 @@ impl Commands {
             for name in std::iter::once(owner).chain(command.definition.get_all_aliases()) {
                 if let Some(previous) = names.insert(name, owner) {
                     return Err(format!(
-                        "Command [{name}] is registered by both [{previous}] and [{owner}]."
+                        "command `{name}` is registered by both `{previous}` and `{owner}`"
                     ));
                 }
             }
@@ -556,7 +556,7 @@ impl Commands {
         if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
             let error = clap::Error::raw(
                 clap::error::ErrorKind::ArgumentConflict,
-                "Argument [--quiet] cannot be used with [--verbose].",
+                "argument `--quiet` can't be used with `--verbose`",
             )
             .format(&mut root);
 
@@ -651,7 +651,7 @@ fn validate_global_options(command: &clap::Command) -> Result<(), String> {
     for argument in command.get_arguments() {
         if is_reserved_option(argument) {
             return Err(format!(
-                "Command [{}] defines argument [{}], which conflicts with the console's reserved quiet, verbose or no-interaction options. Remove it and use [Console::verbosity()] or [Console::is_interactive()] instead.",
+                "command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose or no-interaction options; remove it and use `Console::verbosity()` or `Console::is_interactive()` instead",
                 command.get_name(),
                 argument.get_id(),
             ));
@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(
             error,
             StartupError::Commands(
-                "Command [discovered:probe] is registered by both [conflicting_package::first] and [conflicting_package::second]."
+                "command `discovered:probe` is registered by both `conflicting_package::first` and `conflicting_package::second`"
                     .to_owned()
             )
         );

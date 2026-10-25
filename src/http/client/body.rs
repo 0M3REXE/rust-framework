@@ -61,7 +61,7 @@ impl Outgoing {
             Payload::Form(fields) => fields.clone(),
             Payload::Bytes(_) | Payload::File(_) => {
                 return Err(Error::Invalid(
-                    "Files can't be attached to a JSON or raw body: give the other fields to `form` instead".to_owned(),
+                    "files can't be attached to a JSON or raw body: give the other fields to `form` instead".to_owned(),
                 ));
             }
         };
@@ -112,7 +112,7 @@ impl Outgoing {
                         .mime_str(&attachment.content_type())
                         .map_err(|error| {
                             Error::Invalid(format!(
-                                "The content type of `{}` isn't valid: {error}",
+                                "the content type of `{}` isn't valid: {error}",
                                 attachment.file_name
                             ))
                         })?;
@@ -163,7 +163,7 @@ pub(super) fn encode(fields: &[(String, String)]) -> String {
 
 async fn open(path: &Path) -> Result<(tokio::fs::File, u64), Error> {
     let unreadable =
-        |error: std::io::Error| Error::Invalid(format!("The file `{}` can't be read: {error}", path.display()));
+        |error: std::io::Error| Error::Invalid(format!("the file `{}` can't be read: {error}", path.display()));
     let file = tokio::fs::File::open(path).await.map_err(unreadable)?;
     let length = file.metadata().await.map_err(unreadable)?.len();
 
@@ -174,7 +174,7 @@ async fn read(path: &Path) -> Result<Bytes, Error> {
     tokio::fs::read(path)
         .await
         .map(Bytes::from)
-        .map_err(|error| Error::Invalid(format!("The file `{}` can't be read: {error}", path.display())))
+        .map_err(|error| Error::Invalid(format!("the file `{}` can't be read: {error}", path.display())))
 }
 
 impl std::fmt::Debug for Payload {

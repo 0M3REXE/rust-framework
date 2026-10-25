@@ -9,7 +9,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         if attr.path().is_ident("db") {
             return Err(syn::Error::new_spanned(
                 attr,
-                "FromRow does not support container #[db] attributes",
+                "`FromRow` doesn't support container `#[db]` attributes",
             ));
         }
     }
@@ -20,7 +20,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     else {
         return Err(syn::Error::new_spanned(
             input.ident,
-            "FromRow requires a named-field struct",
+            "`FromRow` requires a named-field struct",
         ));
     };
     let name = input.ident;
@@ -32,7 +32,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
         let ty = &field.ty;
         let decoded = if column.nullable {
             let inner = option_inner(ty)
-                .ok_or_else(|| syn::Error::new_spanned(ty, "json(nullable) requires an Option<T> field"))?;
+                .ok_or_else(|| syn::Error::new_spanned(ty, "`json(nullable)` requires an `Option<T>` field"))?;
             quote!(::core::option::Option<::laravel::db::Json<#inner>>)
         } else if column.json {
             quote!(::laravel::db::Json<#ty>)
@@ -85,34 +85,34 @@ impl Column {
                 populated = true;
                 if meta.path.is_ident("rename") {
                     if renamed {
-                        return Err(meta.error("duplicate FromRow rename"));
+                        return Err(meta.error("duplicate `FromRow` `rename`"));
                     }
                     name = meta.value()?.parse()?;
                     renamed = true;
                 } else if meta.path.is_ident("json") {
                     if json {
-                        return Err(meta.error("duplicate FromRow json"));
+                        return Err(meta.error("duplicate `FromRow` `json`"));
                     }
                     json = true;
                     if meta.input.peek(syn::token::Paren) {
                         meta.parse_nested_meta(|option| {
                             if !option.path.is_ident("nullable") || nullable {
-                                return Err(option.error("expected a single nullable option"));
+                                return Err(option.error("expected a single `nullable` option"));
                             }
                             nullable = true;
                             Ok(())
                         })?;
                         if !nullable {
-                            return Err(meta.error("expected json(nullable)"));
+                            return Err(meta.error("expected `json(nullable)`"));
                         }
                     }
                 } else {
-                    return Err(meta.error("FromRow supports #[db(rename = \"column\")] and #[db(json)]"));
+                    return Err(meta.error("`FromRow` supports `#[db(rename = \"column\")]` and `#[db(json)]`"));
                 }
                 Ok(())
             })?;
             if !populated {
-                return Err(syn::Error::new_spanned(attr, "expected rename or json"));
+                return Err(syn::Error::new_spanned(attr, "expected `rename` or `json`"));
             }
         }
 

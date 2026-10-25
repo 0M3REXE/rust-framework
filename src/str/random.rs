@@ -21,7 +21,7 @@ const SYMBOLS: &str = "~!#$%^&*()-_.,<>?/\\{}[]|:;";
 /// Panics when the operating system can't provide random bytes.
 #[must_use]
 pub fn random(length: usize) -> String {
-    try_random(length).expect("The operating system couldn't provide random bytes")
+    try_random(length).expect("the operating system couldn't provide random bytes")
 }
 
 pub(crate) fn try_random(length: usize) -> Result<String, getrandom::Error> {
@@ -123,17 +123,17 @@ fn milliseconds() -> u64 {
 
 fn bytes<const N: usize>() -> [u8; N] {
     let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).expect("The operating system couldn't provide random bytes");
+    getrandom::fill(&mut bytes).expect("the operating system couldn't provide random bytes");
     bytes
 }
 
 fn pick<T: Copy>(items: &[T]) -> T {
-    items[below(items.len()).expect("The operating system couldn't provide random bytes")]
+    items[below(items.len()).expect("the operating system couldn't provide random bytes")]
 }
 
 fn shuffled<T>(mut items: Vec<T>) -> Vec<T> {
     for last in (1..items.len()).rev() {
-        let other = below(last + 1).expect("The operating system couldn't provide random bytes");
+        let other = below(last + 1).expect("the operating system couldn't provide random bytes");
         items.swap(last, other);
     }
 

@@ -369,7 +369,7 @@ impl Process {
         }
 
         tokio::runtime::Handle::try_current()
-            .map_err(|error| crate::Error::msg(500, format!("Starting a process requires a Tokio runtime: {error}")))?;
+            .map_err(|error| crate::Error::msg(500, format!("starting a process requires a Tokio runtime: {error}")))?;
         let child = spawn(&invocation)?;
         let id = child.id().unwrap_or_default();
 
@@ -562,7 +562,7 @@ pub enum OutputKind {
 
 fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     if invocation.program.is_empty() {
-        return Err(crate::Error::msg(500, "A process needs a program to run"));
+        return Err(crate::Error::msg(500, "a process needs a program to run"));
     }
 
     let mut command = tokio::process::Command::new(&invocation.program);
@@ -608,7 +608,7 @@ fn failed_to_start(invocation: &Invocation, error: std::io::Error) -> crate::Err
         ""
     };
     let message = format!(
-        "Failed to start `{}` in `{}`{hint}",
+        "failed to start `{}` in `{}`{hint}",
         invocation.command,
         invocation.path.display()
     );

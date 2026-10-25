@@ -529,7 +529,7 @@ impl Rules {
             if definition.has_item_settings() && definition.each().is_none() {
                 return Err(crate::Error::msg(
                     500,
-                    format!("The `{declared_name}` field has list entry settings but no `each` or `each_value` rules"),
+                    format!("the `{declared_name}` field has list entry settings but no `each` or `each_value` rules"),
                 ));
             }
 

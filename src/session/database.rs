@@ -20,7 +20,7 @@ pub(super) fn register(app: &mut Registrar) -> Result<()> {
     if !is_identifier_path(&table) {
         return Err(Error::msg(
             500,
-            format!("The session table `{table}` must be letters, digits and underscores, optionally schema-qualified"),
+            format!("the session table `{table}` must be letters, digits and underscores, optionally schema-qualified"),
         ));
     }
 

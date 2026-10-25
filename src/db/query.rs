@@ -317,7 +317,7 @@ where
                 if row.columns().len() != 1 {
                     return Err(crate::Error::msg(
                         500,
-                        "A scalar database query must return exactly one column",
+                        "a scalar database query must return exactly one column",
                     ));
                 }
                 row.try_get(0).map_err(Into::into)
@@ -347,7 +347,7 @@ where
         if !self.bindings.is_empty() {
             return Err(crate::Error::msg(
                 500,
-                "Unprepared database statements do not accept bindings",
+                "unprepared database statements don't accept bindings",
             ));
         }
         self.run(true, Modification::None, |connection, query| {
@@ -377,7 +377,7 @@ where
         if !self.bindings.is_empty() {
             return Err(crate::Error::msg(
                 500,
-                "Unprepared database statements do not accept bindings",
+                "unprepared database statements don't accept bindings",
             ));
         }
         self.run(false, Modification::After(|_| true), |connection, query| {
@@ -514,7 +514,7 @@ where
                 if row.columns().len() != 1 {
                     return Err(crate::Error::msg(
                         500,
-                        "An insert returning ID must return exactly one column",
+                        "an insert returning ID must return exactly one column",
                     ));
                 }
                 if row.try_get_raw(0)?.is_null() {

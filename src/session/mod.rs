@@ -82,7 +82,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Session {
 pub(crate) fn missing() -> Error {
     crate::abort_with(
         http::StatusCode::INTERNAL_SERVER_ERROR,
-        "There's no session: only routes in the `web` group have one, started by StartSession",
+        "there's no session: only routes in the `web` group have one, started by StartSession",
     )
 }
 

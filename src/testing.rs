@@ -47,7 +47,7 @@ pub fn __run<F: Future>(future: F) -> F::Output {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("The test runtime could not be created")
+        .expect("the test runtime couldn't be created")
         .block_on(future)
 }
 

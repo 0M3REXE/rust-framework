@@ -238,7 +238,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
                     return ::std::result::Result::Err(::laravel::Error::msg(
                         500,
                         ::std::format!(
-                            "The callback [{}] takes a `&Batch`, so only a batch can call its `catch`",
+                            "the callback `{}` takes a `&Batch`, so only a batch can call its `catch`",
                             <Self as ::laravel::queue::Callback>::NAME,
                         ),
                     ));

@@ -207,10 +207,13 @@ impl Backend {
 
 fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
     match request.extension::<CookiesDecrypted>() {
-        None => crate::abort!(500, "The cookie session driver requires the EncryptCookies middleware"),
+        None => crate::abort!(
+            500,
+            "the `cookie` session driver requires the EncryptCookies middleware"
+        ),
         Some(cookies) if !cookies.decrypted(cookie) => crate::abort!(
             500,
-            "The cookie session driver requires the `{cookie}` cookie to be encrypted: remove it from `EncryptCookies::except`"
+            "the `cookie` session driver requires the `{cookie}` cookie to be encrypted: remove it from `EncryptCookies::except`"
         ),
         Some(_) => Ok(()),
     }

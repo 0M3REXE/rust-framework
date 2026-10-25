@@ -362,14 +362,14 @@ async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, erro
     if expired(payload, options) {
         return Some(Error::msg(
             500,
-            format!("[{}] has run past its [retry_for]", payload.job),
+            format!("`{}` has run past its `retry_for`", payload.job),
         ));
     }
     if options.retry_for.is_none() && job.attempts() > tries {
         return Some(Error::msg(
             500,
             format!(
-                "[{}] has been attempted more than its {tries} [tries] allow",
+                "`{}` has been attempted more than its {tries} `tries` allow",
                 payload.job
             ),
         ));
@@ -388,7 +388,7 @@ async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, erro
         Error::msg(
             500,
             format!(
-                "[{}] stopped its worker, and that was the last of its {} [max_errors]",
+                "`{}` stopped its worker, and that was the last of its {} `max_errors`",
                 payload.job, errors.max
             ),
         )

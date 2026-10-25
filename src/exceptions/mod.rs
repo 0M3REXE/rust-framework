@@ -47,7 +47,7 @@ use crate::validation::InvalidInput;
 ///     BelowMinimum(u64),
 ///
 ///     // No status, so a `500`...
-///     #[error("The payment provider failed")]
+///     #[error("the payment provider failed")]
 ///     Provider,
 /// }
 /// ```

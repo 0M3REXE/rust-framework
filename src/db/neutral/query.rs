@@ -183,7 +183,7 @@ impl<'c> AnyQuery<'c> {
                 if row.len() != 1 {
                     return Err(Error::msg(
                         500,
-                        "A scalar database query must return exactly one column",
+                        "a scalar database query must return exactly one column",
                     ));
                 }
                 row.try_get(0_usize)

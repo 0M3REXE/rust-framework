@@ -123,7 +123,7 @@ impl RunningProcess {
     #[track_caller]
     pub fn chunks(&mut self) -> Chunks {
         let Some(chunks) = self.chunks.take() else {
-            panic!("The output of `{}` was already taken", self.command)
+            panic!("the output of `{}` was already taken", self.command)
         };
 
         chunks
@@ -152,7 +152,7 @@ impl RunningProcess {
     /// Panics when the chunks were already taken.
     pub async fn wait_until(&mut self, mut predicate: impl FnMut(&Output) -> bool) -> bool {
         let Some(chunks) = self.chunks.as_mut() else {
-            panic!("The output of `{}` was already taken", self.command)
+            panic!("the output of `{}` was already taken", self.command)
         };
 
         while let Some(output) = chunks.next().await {
@@ -192,7 +192,7 @@ impl RunningProcess {
             return Err(crate::Error::msg(
                 500,
                 format!(
-                    "Cannot send signal {} to `{}`: it isn't a signal",
+                    "can't send signal {} to `{}`: it isn't a signal",
                     signal.number(),
                     self.command
                 ),
@@ -202,7 +202,7 @@ impl RunningProcess {
         driver
             .controls
             .send(Control::Signal(signal))
-            .map_err(|_| crate::Error::msg(500, format!("The process `{}` has already finished", self.command)))
+            .map_err(|_| crate::Error::msg(500, format!("the process `{}` has already finished", self.command)))
     }
 
     /// Stop the process gracefully, and return its result.

@@ -17,11 +17,11 @@ where
     V: TryInto<HeaderValue>,
 {
     let Ok(name) = name.try_into() else {
-        target.fail(format!("A header name given at {} isn't valid", Location::caller()));
+        target.fail(format!("a header name given at {} isn't valid", Location::caller()));
         return;
     };
     let Ok(value) = value.try_into() else {
-        target.fail(format!("The `{name}` header's value isn't valid"));
+        target.fail(format!("the `{name}` header's value isn't valid"));
         return;
     };
 
@@ -60,7 +60,7 @@ impl PendingHeaders {
             Ok(value) => {
                 self.map.insert(header::CONTENT_TYPE, value);
             }
-            Err(_) => self.fail(format!("The content type `{content_type}` isn't a valid header")),
+            Err(_) => self.fail(format!("the content type `{content_type}` isn't a valid header")),
         }
     }
 

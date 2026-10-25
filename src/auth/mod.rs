@@ -305,10 +305,10 @@ impl Guards {
         let user_type = type_name::<P::User>();
 
         if self.entries.iter().any(|entry| entry.name == name) {
-            panic!("A guard named `{name}` is already registered");
+            panic!("a guard named `{name}` is already registered");
         }
         if self.entries.iter().any(|entry| entry.user == user) {
-            panic!("A guard for `{user_type}` is already registered: each user type has one guard");
+            panic!("a guard for `{user_type}` is already registered: each user type has one guard");
         }
 
         self.entries.push(Entry {
@@ -402,7 +402,7 @@ impl Registry {
             let user = type_name::<U>();
             crate::abort_with(
                 500,
-                format!("No guard authenticates `{user}`: register one with `with_auth`, as in `guards.session::<Users>(\"web\")`"),
+                format!("no guard authenticates `{user}`: register one with `with_auth`, as in `guards.session::<Users>(\"web\")`"),
             )
         })
     }
@@ -410,7 +410,7 @@ impl Registry {
     fn default_guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
         self.default
             .and_then(|user| self.guards.get(&user))
-            .ok_or_else(|| crate::abort_with(500, "There's no guard: register one with `with_auth`"))
+            .ok_or_else(|| crate::abort_with(500, "there's no guard: register one with `with_auth`"))
     }
 }
 

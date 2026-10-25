@@ -815,7 +815,7 @@ impl Request {
             None => {
                 return Err(Error::msg(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "The body hasn't been read: call `load_input` first in a middleware",
+                    "the body hasn't been read: call `load_input` first in a middleware",
                 ));
             }
         };
@@ -1123,7 +1123,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
         Value::Null => Ok(Map::new()),
         other => Err(Error::msg(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Input must be a JSON object, not `{other}`"),
+            format!("input must be a JSON object, not `{other}`"),
         )),
     }
 }

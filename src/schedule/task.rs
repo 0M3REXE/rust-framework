@@ -328,32 +328,32 @@ impl Task {
             && matches!(self.action, Action::Call(_))
             && self.name.as_deref().is_none_or(str::is_empty)
         {
-            return Err("coordinated callbacks require a nonempty explicit name.".to_owned());
+            return Err("coordinated callbacks require a nonempty explicit name".to_owned());
         }
         if self.overlap_expiration.is_some_and(|duration| duration.is_zero()) {
-            return Err("overlap lock duration must be longer than zero.".to_owned());
+            return Err("the overlap lock duration must be longer than zero".to_owned());
         }
         if matches!(self.action, Action::Call(_) | Action::Shell(_)) && !self.arguments.is_empty() {
-            return Err("args are only supported for application commands and external programs.".to_owned());
+            return Err("`args` is only supported for application commands and external programs".to_owned());
         }
         if matches!(self.action, Action::Call(_)) && self.output.is_some() {
-            return Err("output files are only supported for processes; callbacks use application logging.".to_owned());
+            return Err("output files are only supported for processes; callbacks use application logging".to_owned());
         }
         if let Action::Command(name) = &self.action {
             let definition = commands.definition();
             let command = definition.find_subcommand(name).ok_or_else(|| {
                 let hint = if name.contains(char::is_whitespace) {
-                    "; pass its arguments separately with [args]"
+                    "; pass its arguments separately with `args`"
                 } else {
                     ""
                 };
-                format!("application command [{name}] is not registered{hint}.")
+                format!("application command `{name}` isn't registered{hint}")
             })?;
             if matches!(
                 command.get_name(),
                 "schedule:run" | "schedule:work" | "schedule:list" | "schedule:clear-cache"
             ) {
-                return Err("scheduler commands cannot schedule themselves.".to_owned());
+                return Err("scheduler commands can't schedule themselves".to_owned());
             }
         }
         self.expression = Some(Expression::parse(&self.fields)?);
@@ -510,8 +510,8 @@ impl Task {
                 result.exit_code = code;
                 if code != Some(0) {
                     let message = code.map_or_else(
-                        || "Process exited with a signal.".to_owned(),
-                        |code| format!("Process exited with status {code}."),
+                        || "the process exited with a signal".to_owned(),
+                        |code| format!("the process exited with status {code}"),
                     );
                     Context::expect("scheduled process failure").report(crate::Error::msg(500, message.clone()));
                     result.error = Some(message);
@@ -631,11 +631,11 @@ fn cache_store(store: Option<&str>) -> Result<crate::cache::Repository> {
 pub(super) fn parse_time(value: &str) -> Result<Time, String> {
     let (hour, minute) = value
         .split_once(':')
-        .ok_or_else(|| format!("invalid time [{value}]; expected HH:MM."))?;
-    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in [{value}]."))?;
+        .ok_or_else(|| format!("invalid time `{value}`; expected `HH:MM`"))?;
+    let hour = hour.parse::<i8>().map_err(|_| format!("invalid hour in `{value}`"))?;
     let minute = minute
         .parse::<i8>()
-        .map_err(|_| format!("invalid minute in [{value}]."))?;
+        .map_err(|_| format!("invalid minute in `{value}`"))?;
     Time::new(hour, minute, 0, 0).map_err(|error| error.to_string())
 }
 

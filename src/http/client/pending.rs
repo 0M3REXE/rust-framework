@@ -92,7 +92,7 @@ impl PendingRequest {
     pub fn url(&self) -> Result<Url, Error> {
         let Some(url) = &self.url else {
             return Err(Error::Invalid(
-                "The HTTP request has no URL: start it with a verb, such as `get(url)`".to_owned(),
+                "the HTTP request has no URL: start it with a verb, such as `get(url)`".to_owned(),
             ));
         };
         let joined = match &self.base_url {
@@ -104,9 +104,9 @@ impl PendingRequest {
         let expanded = template::expand(&joined, &self.url_parameters).map_err(Error::Invalid)?;
         let mut url = Url::parse(&expanded).map_err(|error| match error {
             url::ParseError::RelativeUrlWithoutBase => Error::Invalid(format!(
-                "The HTTP request's URL `{expanded}` isn't absolute, and the request has no base URL"
+                "the HTTP request's URL `{expanded}` isn't absolute, and the request has no base URL"
             )),
-            error => Error::Invalid(format!("The HTTP request's URL `{expanded}` isn't valid: {error}")),
+            error => Error::Invalid(format!("the HTTP request's URL `{expanded}` isn't valid: {error}")),
         })?;
         if !self.query.is_empty() {
             let query: Vec<&str> = url

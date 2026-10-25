@@ -33,7 +33,7 @@ impl EncodedJob {
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
-            .map_err(|error| Error::msg(500, format!("The job [{}] couldn't be encoded: {error}", J::NAME)))?;
+            .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
             id: JobId::generate()?,
@@ -390,10 +390,10 @@ impl PendingChain {
             return Err(error);
         }
         if self.jobs.is_empty() {
-            return Err(Error::msg(500, "The chain has no jobs to dispatch"));
+            return Err(Error::msg(500, "the chain has no jobs to dispatch"));
         }
         if self.delay.is_some() {
-            return Err(Error::msg(500, "A chain in a batch can't have a delay"));
+            return Err(Error::msg(500, "a chain in a batch can't have a delay"));
         }
 
         Ok(Chain {
@@ -413,7 +413,7 @@ impl PendingChain {
         let mut jobs = self.jobs.into_iter();
         let first = jobs
             .next()
-            .ok_or_else(|| Error::msg(500, "The chain has no jobs to dispatch"))?;
+            .ok_or_else(|| Error::msg(500, "the chain has no jobs to dispatch"))?;
         let rest = Chain {
             jobs: jobs.collect(),
             connection: self.connection,
@@ -428,7 +428,7 @@ impl PendingChain {
                 .map(ChainDispatched::Job),
             Link::Batch { batch } => {
                 if delay.is_some() {
-                    return Err(Error::msg(500, "A chain starting with a batch can't have a delay"));
+                    return Err(Error::msg(500, "a chain starting with a batch can't have a delay"));
                 }
 
                 batch

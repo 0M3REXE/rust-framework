@@ -407,7 +407,7 @@ impl Drivers {
                 && !self.factories.contains_key(&connection.driver.to_ascii_lowercase())
             {
                 return Err(format!(
-                    "the queue connection [{name}] uses the driver [{}], which isn't registered",
+                    "queue connection `{name}` uses the driver `{}`, which isn't registered",
                     connection.driver
                 ));
             }
@@ -458,7 +458,7 @@ impl ConnectionDefinition {
             return Err(Error::msg(
                 500,
                 format!(
-                    "Queue connection [{}] has no settings, but its driver expects [{}].",
+                    "queue connection `{}` has no settings, but its driver expects `{}`",
                     self.name,
                     std::any::type_name::<T>(),
                 ),
@@ -469,7 +469,7 @@ impl ConnectionDefinition {
             Error::msg(
                 500,
                 format!(
-                    "Queue connection [{}] has settings of type [{}], but its driver expects [{}].",
+                    "queue connection `{}` has settings of type `{}`, but its driver expects `{}`",
                     self.name,
                     settings.type_name(),
                     std::any::type_name::<T>(),

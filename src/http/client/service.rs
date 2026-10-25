@@ -304,7 +304,7 @@ impl Client {
     fn prepare(&self, pending: &PendingRequest, base_path: &Path) -> Result<Prepared, Error> {
         let user_agent = match (&pending.invalid, &self.user_agent) {
             (Some(reason), _) | (None, Err(reason)) => {
-                return Err(Error::Invalid(format!("The HTTP request is invalid: {reason}")));
+                return Err(Error::Invalid(format!("the HTTP request is invalid: {reason}")));
             }
             (None, Ok(user_agent)) => user_agent,
         };

@@ -423,12 +423,12 @@ fn between(from: &Zoned, to: &Zoned, largest: Unit) -> Span {
 
 #[track_caller]
 fn out_of_range(date: &impl std::fmt::Display, error: &jiff::Error) -> ! {
-    panic!("The date {date} can't be moved that far: {error}. Use `checked_add` for dates near the limits.")
+    panic!("the date {date} can't be moved that far: {error}; use `checked_add` for dates near the limits")
 }
 
 #[track_caller]
 fn invalid_format(format: &str, error: &jiff::Error) -> ! {
-    panic!("The date can't be formatted with `{format}`: {error}")
+    panic!("the date can't be formatted with `{format}`: {error}")
 }
 
 #[cfg(test)]

@@ -32,7 +32,7 @@ impl DatabaseStore {
                 return Err(Error::msg(
                     500,
                     format!(
-                        "The cache table `{table}` must be letters, digits and underscores, optionally schema-qualified"
+                        "the cache table `{table}` must be letters, digits and underscores, optionally schema-qualified"
                     ),
                 ));
             }
