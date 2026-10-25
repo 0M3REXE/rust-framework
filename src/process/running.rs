@@ -37,6 +37,7 @@ use crate::Result;
 /// # Ok(())
 /// # }
 /// ```
+#[must_use = "dropping a `RunningProcess` kills the process"]
 pub struct RunningProcess {
     command: String,
     id: u32,
