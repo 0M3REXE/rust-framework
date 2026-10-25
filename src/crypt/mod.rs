@@ -560,13 +560,13 @@ pub enum KeyError {
 #[derive(Debug, thiserror::Error)]
 pub enum EncryptError {
     /// The value couldn't be serialized as JSON.
-    #[error("Could not encrypt the data: {0}")]
+    #[error("couldn't serialize the data for encryption")]
     Serialize(#[from] serde_json::Error),
     /// The operating system couldn't provide random bytes for the IV.
-    #[error("Could not encrypt the data: the operating system couldn't provide random bytes ({0})")]
+    #[error("couldn't encrypt the data: the operating system couldn't provide random bytes ({0})")]
     Random(getrandom::Error),
     /// The cipher failed.
-    #[error("Could not encrypt the data.")]
+    #[error("couldn't encrypt the data")]
     Failed,
 }
 

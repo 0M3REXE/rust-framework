@@ -212,19 +212,19 @@ impl Channels {
         let socket = request
             .input("socket_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a socket_id string"))?;
+            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `socket_id` string."))?;
         super::validate_socket(socket)?;
         let wire = request
             .input("channel_name")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a channel_name string"))?;
+            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `channel_name` string."))?;
         let (kind, logical) = if wire.starts_with("private-encrypted-") {
             return Err(crate::abort(403));
         } else if let Some(name) = wire.strip_prefix("private-") {
-            super::Channel::private(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name"))?;
+            super::Channel::private(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
             (Kind::Private, name)
         } else if let Some(name) = wire.strip_prefix("presence-") {
-            super::Channel::presence(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name"))?;
+            super::Channel::presence(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
             (Kind::Presence, name)
         } else {
             return Err(crate::abort(403));

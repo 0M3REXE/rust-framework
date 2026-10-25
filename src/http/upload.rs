@@ -242,7 +242,7 @@ pub async fn read(
                 if text_read > text_limit {
                     return Err(Error::msg(
                         StatusCode::PAYLOAD_TOO_LARGE,
-                        "The form's text fields are over the body limit",
+                        "The form's text fields are over the body limit.",
                     ));
                 }
                 text.extend_from_slice(&chunk);
@@ -263,7 +263,7 @@ pub async fn read(
             return Err(Error::msg(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!(
-                    "The form uploads more than {} files (`SERVER_MAX_FILE_UPLOADS`)",
+                    "The form uploads more than {} files (`SERVER_MAX_FILE_UPLOADS`).",
                     server.max_file_uploads
                 ),
             ));

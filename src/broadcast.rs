@@ -248,7 +248,7 @@ fn validate_socket(socket: &str) -> Result<()> {
     if !valid {
         return Err(Error::msg(
             400,
-            "A broadcast socket ID must have the form digits.digits",
+            "A broadcast socket ID must have the form `digits.digits`.",
         ));
     }
     Ok(())

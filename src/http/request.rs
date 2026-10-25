@@ -810,7 +810,7 @@ impl Request {
         let bytes = match &self.loaded {
             Some(Loaded::Bytes(bytes)) => bytes,
             Some(Loaded::Multipart { .. }) => {
-                return Err(Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON"));
+                return Err(Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON."));
             }
             None => {
                 return Err(Error::msg(
