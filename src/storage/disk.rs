@@ -93,9 +93,11 @@ impl Disk {
                     })
                     .await
                     .map_err(|e| Error::Backend(Box::new(e)))??;
-                    let result = primary.write_stream(path, super::local::stream_file(upload)).await;
-                    if *throw {
-                        result?;
+                    if let Err(error) = primary.write_stream(path, super::local::stream_file(upload)).await {
+                        if *throw {
+                            return Err(error);
+                        }
+                        crate::report(error);
                     }
                     let mut spool = tokio::fs::File::from_std(file);
                     spool.rewind().await?;

@@ -316,6 +316,43 @@ async fn promotion_failures_are_optional_but_primary_read_errors_never_fall_back
     assert!(manager.disk("strict").unwrap().get("directory.txt").await.is_err());
 }
 
+#[tokio::test]
+async fn optional_promotion_failures_are_reported() {
+    let reported = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let app = laravel::Application::configure()
+        .replace_env(laravel::config::Env::default())
+        .with_exceptions({
+            let reported = reported.clone();
+            move |exceptions, _| {
+                exceptions.report_all(move |error| reported.lock().unwrap().push(error.to_string()));
+            }
+        })
+        .create();
+    let (_root, manager) = fixture();
+
+    let contents = app
+        .scope(async {
+            manager
+                .disk("primary")
+                .unwrap()
+                .make_directory("directory.txt")
+                .await
+                .unwrap();
+            manager
+                .disk("fallback")
+                .unwrap()
+                .put("directory.txt", "fallback")
+                .await
+                .unwrap();
+            manager.disk("through").unwrap().get("directory.txt").await.unwrap()
+        })
+        .await;
+
+    assert_eq!(contents, "fallback");
+    let reported = reported.lock().unwrap();
+    assert_eq!(reported.len(), 1, "{reported:?}");
+}
+
 #[laravel::test(app = crate::storage::application)]
 async fn copies_and_moves_stream_across_disks_without_promoting_the_source(_app: laravel::Application) {
     let (_root, manager) = fixture();
