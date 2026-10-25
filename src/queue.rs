@@ -431,17 +431,18 @@ impl QueueManager {
             Some(context) => container::wait_for_work(&context, &work)?,
             None => None,
         };
-        let creation = {
+        let (creation, failed) = {
             let mut created = self.created();
             match created.get(name) {
-                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => creation.clone(),
+                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => (creation.clone(), None),
                 _ => {
                     let creation = self.create(name, config, &work);
-                    created.insert(name.to_owned(), creation.clone());
-                    creation
+                    (creation.clone(), created.insert(name.to_owned(), creation))
                 }
             }
         };
+        // Drop a failed attempt after the lock, since its error can wrap an application error...
+        drop(failed);
 
         creation.await
     }

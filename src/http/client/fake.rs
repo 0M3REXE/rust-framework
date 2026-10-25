@@ -349,7 +349,9 @@ impl Sequence {
     /// Give this response once every pushed one is used, rather than failing.
     pub fn when_empty(self, response: impl Into<FakeHandler>) -> Self {
         let response = response.into();
-        self.lock().when_empty = Some(response);
+        let replaced = self.lock().when_empty.replace(response);
+        // Drop a replaced response after the lock, since a callback's captures can run application code...
+        drop(replaced);
         self
     }
 

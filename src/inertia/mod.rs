@@ -380,7 +380,13 @@ impl<M: Middleware> ::inertia::RootView for AppRootView<M> {
         match self.middleware.root_view(&page) {
             Ok(html) => html.into_string(),
             Err(error) => {
-                *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some(error);
+                let replaced = self
+                    .failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .replace(error);
+                // Drop an earlier failure after the lock, since it can wrap an application error...
+                drop(replaced);
                 String::new()
             }
         }

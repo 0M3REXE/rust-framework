@@ -82,7 +82,9 @@ impl AuthCache {
 
     /// Forget the `Auth` for `U`, so the next one sees a user that a request guard found.
     pub(crate) fn forget<U: Authenticatable>(&self) {
-        self.lock().remove::<Auth<U>>();
+        let removed = self.lock().remove::<Auth<U>>();
+        // Drop the `Auth` after the lock, since it can hold the last copy of a loaded user...
+        drop(removed);
     }
 }
 
@@ -147,16 +149,18 @@ struct Current<U> {
     remember_token: Option<String>,
 }
 
-/// Whether the request has loaded its user yet.
+/// Whether the request has loaded its user yet. Holding the user in an `Arc` lets `Auth` clone it
+/// after releasing the lock.
+#[derive(Clone)]
 enum Loaded<U> {
     NotYet,
     Guest,
-    User(U),
+    User(Arc<U>),
 }
 
 impl<U> Loaded<U> {
     fn of(user: Option<U>) -> Self {
-        user.map_or(Self::Guest, Self::User)
+        user.map_or(Self::Guest, |user| Self::User(Arc::new(user)))
     }
 }
 
@@ -334,7 +338,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(Self(Arc::new(State {
             session,
             current: Mutex::new(Current {
-                user: preset.map_or(Loaded::NotYet, Loaded::User),
+                user: preset.map_or(Loaded::NotYet, |user| Loaded::User(Arc::new(user))),
                 remember_token: None,
             }),
         })))
@@ -347,14 +351,16 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the [`UserProvider`](super::UserProvider) can't find the user, or the session
     /// can't be regenerated after a remember cookie logs the user in.
     pub async fn user(&self) -> Result<Option<U>> {
-        match &self.current().user {
+        // Clone the user after the lock, since the user type's `Clone` is application code...
+        let loaded = self.current().user.clone();
+        match loaded {
             Loaded::NotYet => {}
             Loaded::Guest => return Ok(None),
-            Loaded::User(user) => return Ok(Some(user.clone())),
+            Loaded::User(user) => return Ok(Some(U::clone(&user))),
         }
 
         let user = self.load().await?;
-        self.current().user = Loaded::of(user.clone());
+        self.set_user(Loaded::of(user.clone()));
 
         Ok(user)
     }
@@ -484,10 +490,15 @@ impl<U: Authenticatable> Auth<U> {
 
         self.forget_remember_cookie(state);
         state.session.invalidate()?;
-        *self.current() = Current {
-            user: Loaded::Guest,
-            remember_token: None,
-        };
+        let replaced = std::mem::replace(
+            &mut *self.current(),
+            Current {
+                user: Loaded::Guest,
+                remember_token: None,
+            },
+        );
+        // Drop the logged-out user after the lock, since the user type's `Drop` is application code...
+        drop(replaced);
 
         Ok(())
     }
@@ -542,7 +553,7 @@ impl<U: Authenticatable> Auth<U> {
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }
-        self.current().user = Loaded::User(user);
+        self.set_user(Loaded::User(Arc::new(user)));
 
         Ok(())
     }
@@ -564,7 +575,7 @@ impl<U: Authenticatable> Auth<U> {
             self.queue_remember_cookie(state, user, token)?;
         }
 
-        self.current().user = Loaded::User(user.clone());
+        self.set_user(Loaded::User(Arc::new(user.clone())));
 
         Ok(())
     }
@@ -690,6 +701,12 @@ impl<U: Authenticatable> Auth<U> {
 
     fn current(&self) -> MutexGuard<'_, Current<U>> {
         self.0.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_user(&self, user: Loaded<U>) {
+        let replaced = std::mem::replace(&mut self.current().user, user);
+        // Drop the replaced user after the lock, since the user type's `Drop` is application code...
+        drop(replaced);
     }
 }
 
