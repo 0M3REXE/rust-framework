@@ -217,7 +217,7 @@ pub(super) fn is_inside(connection: u64) -> bool {
 /// # }
 /// ```
 #[derive(Debug, thiserror::Error)]
-#[error("Database transaction committed, but an after-commit callback failed: {source}")]
+#[error("Database transaction committed, but an after-commit callback failed")]
 pub struct AfterCommitError {
     #[source]
     source: Box<dyn std::error::Error + Send + Sync>,

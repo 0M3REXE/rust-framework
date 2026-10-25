@@ -1558,6 +1558,14 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
         .await
         .unwrap_err();
     assert!(error.is::<db::AfterCommitError>());
+    let messages: Vec<_> = error.chain().map(ToString::to_string).take(2).collect();
+    assert_eq!(
+        messages,
+        [
+            "Database transaction committed, but an after-commit callback failed",
+            "Deferred work failed"
+        ]
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(*records.lock().unwrap(), [1]);
     assert_eq!(connection.query("SELECT value FROM records").select().await?.len(), 1);
