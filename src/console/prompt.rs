@@ -15,6 +15,7 @@ pub use menu::{Choice, ChoicePrompt, MultiselectPrompt};
 
 /// A prompt could not obtain an answer.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum PromptError {
     /// The user dismissed the prompt.
     #[error("prompt cancelled")]
@@ -23,14 +24,29 @@ pub enum PromptError {
     #[error("can't ask {0:?} without an interactive terminal; supply a default or command-line input")]
     NonInteractive(String),
     /// A choice prompt had no options or an invalid default or scripted answer.
-    #[error("invalid choice for {0:?}: {1}")]
-    InvalidChoice(String, String),
+    #[error("invalid choice for {question:?}: {reason}")]
+    InvalidChoice {
+        /// The prompt's question.
+        question: String,
+        /// Why the choice is invalid.
+        reason: String,
+    },
     /// An answer failed validation.
-    #[error("invalid answer for {0:?}: {1}")]
-    InvalidAnswer(String, String),
-    /// A builder option does not apply to this prompt.
-    #[error("invalid prompt {0:?}: {1}")]
-    InvalidConfiguration(String, String),
+    #[error("invalid answer for {question:?}: {reason}")]
+    InvalidAnswer {
+        /// The prompt's question.
+        question: String,
+        /// The validation error.
+        reason: String,
+    },
+    /// The prompt combines builder options that don't work together.
+    #[error("invalid prompt {question:?}: {reason}")]
+    InvalidConfiguration {
+        /// The prompt's question.
+        question: String,
+        /// Which options conflict.
+        reason: String,
+    },
     /// Reading or rendering the prompt failed.
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -74,8 +90,9 @@ impl<F: Fn(&str) -> Vec<String> + Send + Sync + 'static> Suggest for F {
     }
 }
 
-/// An awaitable text, password or confirmation prompt created by [`Console`].
-/// Configure it before awaiting. Menus use [`ChoicePrompt`] and [`MultiselectPrompt`].
+/// An awaitable text or confirmation prompt created by [`Console`].
+/// Configure it before awaiting. Passwords use [`PasswordPrompt`], and menus use
+/// [`ChoicePrompt`] and [`MultiselectPrompt`].
 ///
 /// Prompts use stderr and a blocking worker, which keeps waiting for input if
 /// the prompt future is dropped early. Without a terminal, or with
@@ -129,7 +146,6 @@ impl<'a, T: 'static> Prompt<'a, T> {
 
     /// Validate submitted input. Invalid terminal answers can be corrected.
     /// Invalid scripted answers fail the test, and invalid defaults return an error.
-    /// Validators must not include passwords in their error messages.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -152,21 +168,20 @@ impl<'a, T: 'static> Prompt<'a, T> {
 }
 
 impl Prompt<'_, String> {
-    pub(super) fn text(console: &mut Console, question: String, password: bool) -> Prompt<'_, String> {
-        Prompt::new(console, question, Text { password })
+    pub(super) fn text(console: &mut Console, question: String) -> Prompt<'_, String> {
+        Prompt::new(console, question, Text { password: false })
     }
 
     /// Use this value on Enter, or when interaction is disabled.
-    /// Password defaults stay hidden.
     #[must_use = "use the returned builder"]
     pub fn default(mut self, value: impl Into<String>) -> Self {
         self.default = Some(value.into());
         self
     }
 
-    /// Enable multiline editing for `ask`. Enter inserts a newline. Escape
-    /// opens a preview, and then Enter submits. Typing resumes editing.
-    /// Returns a configuration error for passwords.
+    /// Enable multiline editing. Enter inserts a newline. Escape opens a preview,
+    /// and then Enter submits. Typing resumes editing. It can't be combined with
+    /// [`autocomplete`](Self::autocomplete).
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -180,7 +195,6 @@ impl Prompt<'_, String> {
     }
 
     /// Display a text input hint. The hint is not a default answer.
-    /// Only `ask` supports it.
     ///
     /// ```no_run
     /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
@@ -193,13 +207,94 @@ impl Prompt<'_, String> {
         self
     }
 
-    /// Suggest text from an array, vector, or closure. Only `ask` supports it.
+    /// Suggest text from an array, vector, or closure.
     /// Down selects a suggestion, Tab accepts it, and Enter submits the answer.
     /// See [`Suggest`] for examples.
     #[must_use = "use the returned builder"]
     pub fn autocomplete(mut self, suggestions: impl Suggest) -> Self {
         self.options.suggestions = Some(Arc::new(suggestions));
         self
+    }
+}
+
+/// An awaitable masked-text prompt created by [`Console::password`].
+///
+/// Password prompts offer only the options that suit secrets. They redact their
+/// default and scripted answers from debug output.
+///
+/// ```no_run
+/// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+/// let password = console.password("Password?").required(true).await?;
+/// # Ok(()) }
+/// ```
+///
+/// Multiline editing, placeholders and autocomplete belong to `ask`:
+///
+/// ```compile_fail
+/// # fn example(console: &mut laravel::console::Console) {
+/// console.password("Password?").multiline();
+/// # }
+/// ```
+///
+/// ```compile_fail
+/// # fn example(console: &mut laravel::console::Console) {
+/// console.password("Password?").placeholder("secret");
+/// # }
+/// ```
+///
+/// ```compile_fail
+/// # fn example(console: &mut laravel::console::Console) {
+/// console.password("Password?").autocomplete(["secret"]);
+/// # }
+/// ```
+#[must_use = "a prompt does nothing unless awaited"]
+pub struct PasswordPrompt<'a>(Prompt<'a, String>);
+
+impl fmt::Debug for PasswordPrompt<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<'a> PasswordPrompt<'a> {
+    pub(super) fn new(console: &'a mut Console, question: String) -> Self {
+        Self(Prompt::new(console, question, Text { password: true }))
+    }
+
+    /// Use this value on Enter, or when interaction is disabled. The default stays hidden.
+    #[must_use = "use the returned builder"]
+    pub fn default(mut self, value: impl Into<String>) -> Self {
+        self.0 = self.0.default(value);
+        self
+    }
+
+    /// Require a nonblank password. Defaults to false.
+    #[must_use = "use the returned builder"]
+    pub const fn required(mut self, required: bool) -> Self {
+        self.0.options.required = required;
+        self
+    }
+
+    /// Validate the submitted password. Invalid terminal answers can be corrected.
+    /// Invalid scripted answers fail the test, and invalid defaults return an error.
+    /// Validators must not include the password in their error messages.
+    #[must_use = "use the returned builder"]
+    pub fn validate<F, E>(mut self, validator: F) -> Self
+    where
+        F: Fn(&String) -> Result<(), E> + Send + Sync + 'static,
+        E: ToString,
+    {
+        self.0 = self.0.validate(validator);
+        self
+    }
+}
+
+impl<'a> IntoFuture for PasswordPrompt<'a> {
+    type Output = Result<String, PromptError>;
+    type IntoFuture = BoxFuture<'a, Self::Output>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        self.0.into_future()
     }
 }
 
@@ -263,33 +358,30 @@ impl<T> Default for Options<T> {
 }
 
 impl<T> Options<T> {
-    fn configuration(&self, question: &str, kind: ExpectedKind) -> Result<(), PromptError> {
-        let message = if (self.placeholder.is_some() || self.suggestions.is_some()) && kind != ExpectedKind::Text {
-            "placeholder and autocomplete are only available for text input"
-        } else if self.multiline && kind != ExpectedKind::Text {
-            "multiline is only available for text input"
-        } else if self.multiline && self.suggestions.is_some() {
-            "multiline input can't use autocomplete"
-        } else {
-            return Ok(());
-        };
+    fn configuration(&self, question: &str) -> Result<(), PromptError> {
+        if self.multiline && self.suggestions.is_some() {
+            return Err(PromptError::InvalidConfiguration {
+                question: question.to_owned(),
+                reason: "multiline input can't use autocomplete".to_owned(),
+            });
+        }
 
-        Err(PromptError::InvalidConfiguration(
-            question.to_owned(),
-            message.to_owned(),
-        ))
+        Ok(())
     }
 
     fn validate(&self, question: &str, input: &dyn Input<T>, value: &T) -> Result<(), PromptError> {
         if self.required && input.is_missing(value) {
-            return Err(PromptError::InvalidAnswer(
-                question.to_owned(),
-                "input required".to_owned(),
-            ));
+            return Err(PromptError::InvalidAnswer {
+                question: question.to_owned(),
+                reason: "input required".to_owned(),
+            });
         }
 
         if let Some(validator) = &self.validator {
-            validator(value).map_err(|error| PromptError::InvalidAnswer(question.to_owned(), error))?;
+            validator(value).map_err(|reason| PromptError::InvalidAnswer {
+                question: question.to_owned(),
+                reason,
+            })?;
         }
 
         Ok(())
@@ -333,7 +425,7 @@ async fn answer<T: Send + 'static>(
     options: Options<T>,
 ) -> Result<T, PromptError> {
     let kind = input.kind();
-    options.configuration(question, kind)?;
+    options.configuration(question)?;
     input.validate(question, default.as_ref())?;
 
     let answer = match &mut console.interaction {

@@ -46,7 +46,7 @@ mod template;
 use http::Method;
 
 pub use self::attachment::Attachment;
-pub use self::error::{ConnectionError, DecodeError, Error};
+pub use self::error::{ConnectionError, DecodeError, Error, InvalidRequest};
 pub(crate) use self::fake::Fakes;
 pub use self::fake::{FakeHandler, FakeResponse, HttpFake, Sequence, failed_connection, fake, response, sequence};
 pub use self::pending::PendingRequest;

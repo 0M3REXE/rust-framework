@@ -517,7 +517,7 @@ struct Product {
 
 Patterns use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) without `/.../` delimiters. They match anywhere in the text, so anchor with `\A` and `\z` to match the whole value. Inline flags like `(?i)` and Unicode classes work, but look-around and backreferences don't. Rust's `$` doesn't allow a trailing newline outside multiline mode. Booleans and collections fail both rules.
 
-The derive compiles patterns at build time and reuses them across requests. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. Keep the built rule around to reuse its compiled pattern, or pass a `regex::Regex` to `Rule::Regex` or `Rule::NotRegex` directly.
+The derive compiles patterns at build time and reuses them across requests. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. Keep the built rule around to reuse its compiled pattern, or pass a `regex::Regex` to `Rule::Regex` or `Rule::NotRegex` directly. `laravel::validation::regex` re-exports the [regex](https://docs.rs/regex) crate, so you don't need your own dependency on it, and its types always match the framework's version.
 
 <a name="presence-and-acceptance"></a>
 ### Presence and acceptance

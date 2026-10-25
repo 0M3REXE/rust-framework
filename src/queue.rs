@@ -80,12 +80,14 @@ pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
 pub use self::chain::{Chain, EncodedJob, Iterable, Link};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
-pub use self::driver::{ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, ReservedJob};
+pub use self::driver::{
+    ConnectionDefinition, Driver, Drivers, Failed, HEARTBEAT, LEASE, QueueSizes, Reservation, ReservedJob,
+};
 pub(crate) use self::driver::{ErasedDriver, ErasedJob, Factories};
 pub use self::fake::{CallbackList, JobList, JobTypes, Pushed, PushedBatch, QueueFake, fake};
 #[doc(hidden)]
 pub use self::job::__Registration;
-pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut};
+pub use self::job::{Job, JobId, JobOptions, JobResult, JobTimedOut, ParseIdError};
 pub use self::middleware::{IntoMiddleware, Middleware, MiddlewareGroup, Next};
 pub(crate) use self::payload::{Outcome, Payload, Place, Ran};
 #[doc(hidden)]

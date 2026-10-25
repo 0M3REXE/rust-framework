@@ -11,7 +11,7 @@ use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
 use super::job::Registered;
 use super::payload::{ContextValues, Outcome, Payload, Place, Ran, unix_now};
-use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager};
+use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager, Reservation};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -239,7 +239,7 @@ impl Worker {
     ) -> Result<JobOutcome> {
         match job.fail(&error).await? {
             Failed::Lost => {
-                self.finish(false);
+                self.finish(Reservation::Lost);
                 return Ok(JobOutcome::Failed);
             }
             Failed::Removed => self.record(job, payload.id, &error).await,
@@ -255,7 +255,7 @@ impl Worker {
             .in_context(async {
                 emit(JobFailed {
                     job: info(payload, place),
-                    error: error.to_string(),
+                    error: error.clone(),
                 })
                 .await;
                 Context::expect("a failed job").report(error);
@@ -282,7 +282,11 @@ impl Worker {
             };
             self.record(job, id, &error).await;
         }
-        if self.finish(failed != Failed::Lost) {
+        let reservation = match failed {
+            Failed::Lost => Reservation::Lost,
+            Failed::Removed | Failed::Kept => Reservation::Held,
+        };
+        if self.finish(reservation) {
             Context::expect("a queue worker").report(error);
         }
 
@@ -316,8 +320,8 @@ impl Worker {
     #[expect(clippy::unused_async, reason = "the same signature as with a database")]
     async fn record(&self, _job: &Reserved, _id: JobId, _error: &Error) {}
 
-    fn finish(&self, owned: bool) -> bool {
-        if !owned {
+    fn finish(&self, reservation: Reservation) -> bool {
+        if reservation == Reservation::Lost {
             tracing::warn!(
                 target: "laravel::queue",
                 connection = %self.connection,
@@ -325,7 +329,7 @@ impl Worker {
             );
         }
 
-        owned
+        reservation == Reservation::Held
     }
 }
 
@@ -334,8 +338,8 @@ async fn heartbeat(job: Reserved) {
     loop {
         interval.tick().await;
         match job.renew().await {
-            Ok(true) => {}
-            Ok(false) => {
+            Ok(Reservation::Held) => {}
+            Ok(Reservation::Lost) => {
                 tracing::warn!(
                     target: "laravel::queue",
                     "Another worker took over this job after its reservation lapsed, so it may run twice"

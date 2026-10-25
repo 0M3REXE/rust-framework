@@ -8,7 +8,7 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 use tokio::time::Instant;
 
 use super::sqs::{Opened, Reserved, Sqs, SqsDriver, SqsJob, released_for};
-use super::{Driver, Failed, QueueSizes, ReservedJob};
+use super::{Driver, Failed, QueueSizes, Reservation, ReservedJob};
 use crate::config::queue::CloudQueue;
 use crate::{Error, Result};
 
@@ -158,13 +158,13 @@ impl CloudJob {
         }
     }
 
-    async fn delete_message(&self) -> Result<bool> {
+    async fn delete_message(&self) -> Result<Reservation> {
         match &self.source {
             Source::Sqs(job) => job.delete().await,
             Source::Agent(job) => {
                 job.agent.processed(job).await?;
                 job.sqs.forget(&job.reserved).await;
-                Ok(true)
+                Ok(Reservation::Held)
             }
         }
     }
@@ -198,23 +198,23 @@ impl ReservedJob for CloudJob {
     }
 
     /// The agent keeps the reservations of the jobs it hands out.
-    async fn renew(&self) -> Result<bool> {
+    async fn renew(&self) -> Result<Reservation> {
         match &self.source {
             Source::Sqs(job) => job.renew().await,
-            Source::Agent(_) => Ok(true),
+            Source::Agent(_) => Ok(Reservation::Held),
         }
     }
 
-    async fn delete(&self) -> Result<bool> {
+    async fn delete(&self) -> Result<Reservation> {
         let deleted = self.delete_message().await?;
-        if deleted {
+        if deleted == Reservation::Held {
             self.finished("processed", timestamp()).await;
         }
 
         Ok(deleted)
     }
 
-    async fn release(&self, delay: Duration) -> Result<bool> {
+    async fn release(&self, delay: Duration) -> Result<Reservation> {
         let released = match &self.source {
             Source::Sqs(job) => job.release(delay).await?,
             Source::Agent(job) => {
@@ -226,7 +226,7 @@ impl ReservedJob for CloudJob {
                         Some(released_for(delay)),
                     )
                     .await?;
-                true
+                Reservation::Held
             }
         };
         self.finished("released", timestamp()).await;
@@ -235,7 +235,7 @@ impl ReservedJob for CloudJob {
     }
 
     async fn fail(&self, error: &Error) -> Result<Failed> {
-        if !self.delete_message().await? {
+        if self.delete_message().await? == Reservation::Lost {
             return Ok(Failed::Lost);
         }
 

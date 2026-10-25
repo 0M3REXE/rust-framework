@@ -114,6 +114,7 @@ impl CurrentRoute {
 
 /// A route, as listed by `route:list`.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct RouteInfo {
     /// The HTTP methods, or `ANY`.
     pub methods: Vec<String>,

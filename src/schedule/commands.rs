@@ -198,7 +198,7 @@ impl Invocation {
                         let result = TaskResult {
                             task: task.info(),
                             exit_code: None,
-                            error: Some(error.to_string()),
+                            error: Some(error.clone()),
                             duration: Duration::ZERO,
                             output: None,
                         };
@@ -262,23 +262,22 @@ impl Invocation {
     }
 
     async fn fail(&self, result: TaskResult) -> Result<()> {
-        let error = result.error.as_deref().unwrap_or("task failed");
-        self.output
-            .send(Progress::Error(format!("task `{}` failed: {error}", result.task.name)))
-            .await?;
+        let message = match &result.error {
+            Some(error) => format!("task `{}` failed: {error}", result.task.name),
+            None => format!("task `{}` failed", result.task.name),
+        };
+        self.output.send(Progress::Error(message)).await?;
         emit(ScheduledTaskFailed { result }).await;
         Ok(())
     }
 }
 
-async fn release(overlap: Option<Lock>) -> Result<(), String> {
+async fn release(overlap: Option<Lock>) -> Result<()> {
     let Some(lock) = overlap else {
         return Ok(());
     };
-    catch(lock.release()).await.map(drop).map_err(|error| {
-        let message = error.to_string();
-        Context::expect("scheduled overlap lock release").report(error);
-        message
+    catch(lock.release()).await.map(drop).inspect_err(|error| {
+        Context::expect("scheduled overlap lock release").report(error.clone());
     })
 }
 

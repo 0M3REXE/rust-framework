@@ -277,39 +277,6 @@ async fn multiline_scripted_answers_are_validated() {
 }
 
 #[tokio::test]
-async fn unsupported_multiline_combinations_return_configuration_errors() {
-    #[derive(clap::Parser)]
-    #[command(name = "invalid")]
-    struct Invalid {
-        kind: String,
-    }
-    #[laravel::console::command]
-    impl Invalid {
-        async fn handle(self, console: &mut Console) -> laravel::Result<()> {
-            let prompt = match self.kind.as_str() {
-                "password" => console.password("Value?"),
-                _ => console.ask("Value?").autocomplete(["a"]),
-            };
-            prompt.multiline().default("a").await?;
-            Ok(())
-        }
-    }
-    let application = Application::configure()
-        .replace_env(Env::default())
-        .with_commands(|commands, _| {
-            commands.add::<Invalid>();
-        })
-        .create();
-    for kind in ["password", "autocomplete"] {
-        application
-            .command(&format!("invalid {kind} -n"))
-            .await
-            .assert_failed()
-            .assert_error_output_contains("invalid prompt");
-    }
-}
-
-#[tokio::test]
 async fn groups_capture_concurrent_work_and_explicit_outcomes_without_animation() {
     for (outcome, message) in [
         ("success", "Ready."),

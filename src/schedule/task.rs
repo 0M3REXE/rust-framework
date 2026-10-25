@@ -513,12 +513,13 @@ impl Task {
                         || "the process exited with a signal".to_owned(),
                         |code| format!("the process exited with status {code}"),
                     );
-                    Context::expect("scheduled process failure").report(crate::Error::msg(500, message.clone()));
-                    result.error = Some(message);
+                    let error = crate::Error::msg(500, message);
+                    Context::expect("scheduled process failure").report(error.clone());
+                    result.error = Some(error);
                 }
             }
             Err(error) => {
-                result.error = Some(error.to_string());
+                result.error = Some(error.clone());
                 Context::expect("scheduled task failure").report(error);
             }
         }
@@ -529,7 +530,7 @@ impl Task {
             if on.admits(succeeded)
                 && let Err(error) = super::commands::catch(hook(completion.clone())).await
             {
-                result.error.get_or_insert_with(|| error.to_string());
+                result.error.get_or_insert_with(|| error.clone());
                 Context::expect("scheduled hook failure").report(error);
             }
         }

@@ -57,7 +57,7 @@ pub use self::neutral::{__DecodeSealed, __decode_enum};
 #[cfg(feature = "database")]
 pub use self::neutral::{
     AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, Decode, Driver,
-    FromRow, JsonElement, Value,
+    EncodedJson, FromRow, JsonElement, Value,
 };
 pub use self::query::{Query, ResultSet};
 pub use self::transaction::Transaction;

@@ -97,7 +97,7 @@ impl Local {
             let dir = Arc::new(dir.open_dir(parent)?);
             let destination = path
                 .file_name()
-                .ok_or_else(|| super::Error::Invalid("empty filename".into()))?
+                .ok_or_else(|| super::Error::invalid_path(&path.to_string_lossy(), "the path has no file name"))?
                 .to_owned();
             let temporary = format!(".omega-storage-{}", ulid::Ulid::new());
             let mut options = OpenOptions::new();
@@ -267,7 +267,7 @@ impl Local {
                         let kind = entry.file_type()?;
                         if kind.is_symlink() { continue; }
                         let name = entry.file_name().into_string()
-                            .map_err(|_| super::Error::Invalid("non-UTF-8 storage filename".into()))?;
+                            .map_err(|name| super::Error::invalid_path(&name.to_string_lossy(), "the file name isn't UTF-8"))?;
                         if name.starts_with(".omega-storage-") { continue; }
                         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
                         if kind.is_dir() {

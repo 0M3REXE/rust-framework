@@ -6,7 +6,7 @@ use comfy_table::{
 };
 
 use super::Verbosity;
-use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Prompt};
+use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, PasswordPrompt, Prompt};
 
 /// A command's output and interactive input.
 ///
@@ -610,7 +610,7 @@ impl Console {
     /// # Ok(()) }
     /// ```
     pub fn ask(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
-        Prompt::text(self, question.into(), false)
+        Prompt::text(self, question.into())
     }
 
     /// Ask for masked text. Empty input is accepted unless `required(true)` is set.
@@ -621,8 +621,8 @@ impl Console {
     /// let password = console.password("Password?").required(true).await?;
     /// # Ok(()) }
     /// ```
-    pub fn password(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
-        Prompt::text(self, question.into(), true)
+    pub fn password(&mut self, question: impl Into<String>) -> PasswordPrompt<'_> {
+        PasswordPrompt::new(self, question.into())
     }
 
     /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.

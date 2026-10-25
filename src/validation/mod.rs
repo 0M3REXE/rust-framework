@@ -51,6 +51,9 @@ mod presence;
 mod rules;
 mod text;
 use messages::{Message, Presentation};
+/// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a
+/// [`Rule::Regex`] yourself and naming its errors.
+pub use regex;
 #[doc(hidden)]
 pub use rules::{__PasswordType, __StringType};
 pub use rules::{CustomRule, Rule};

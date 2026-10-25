@@ -135,7 +135,7 @@ async fn processes_inherit_the_environment_unless_told_not_to() {
 
         let isolated = Process::new(["env"])
             .env("GREETING", "hello")
-            .inherit_env(false)
+            .without_inheriting_env()
             .run()
             .await
             .unwrap();

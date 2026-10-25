@@ -239,12 +239,12 @@ To keep sessions somewhere the built-in drivers don't cover, such as Memcached, 
 | Method | Contract |
 | --- | --- |
 | `read(id, lifetime)` | Return the opaque stored payload as `Some(String)`, or `None` for a missing or expired session. Storage failures return an error. |
-| `write(id, payload, lifetime, identity, exists)` | Persist the payload and refresh its lifetime. `identity` has the client's `ip_address()` and `user_agent()`, for stores that keep them. `exists` is `true` when `read` found the session at the start of the request. Storage failures return an error. |
+| `write(id, payload, lifetime, identity, write)` | Persist the payload and refresh its lifetime. `identity` has the client's `ip_address()` and `user_agent()`, for stores that keep them. `write` is `Write::Existing` when `read` found the session at the start of the request, and `Write::New` otherwise. Storage failures return an error. |
 | `destroy(id)` | Remove the session. Destroying a session that's already missing succeeds. |
 | `destroy_others(user_id, except)` | Optionally remove the user's sessions other than `except`, after a password change. `user_id` matches what `identity.user_id()` returned when `write` stored the session. The default does nothing. Laravel Omega logs failures without failing the request. |
 | `collect_garbage(lifetime)` | Optionally remove expired sessions. The default does nothing. Laravel Omega logs failures without failing the request. |
 
-A request can still be running when another request destroys its session, such as a logout in another tab. When the slower request writes, it stores the destroyed session again unless the store prevents it. If your store can write a key only when the key already exists, use that write when `exists` is `true`. When `exists` is `false`, create the session or overwrite an expired copy. The `database` driver works this way. The `file`, `memory`, and `redis` drivers always overwrite.
+A request can still be running when another request destroys its session, such as a logout in another tab. When the slower request writes, it stores the destroyed session again unless the store prevents it. If your store can write a key only when the key already exists, use that write for `Write::Existing`. For `Write::New`, create the session or overwrite an expired copy. The `database` driver works this way. The `file`, `memory`, and `redis` drivers always overwrite.
 
 The first three methods are required, and all of them are asynchronous. Stores are shared across requests, so they must be `Send + Sync + 'static`. Laravel Omega handles serialization, encryption, cookies, IDs, and flash data, so your store only saves payloads and returns them unchanged. Session IDs are 40 ASCII letters and digits, so they're safe to use in keys and file names.
 
@@ -266,7 +266,7 @@ use cloudflare_kv::Client as KvClient;
 use laravel::config::{Config, Env};
 use laravel::container::Registrar;
 use laravel::foundation::ServiceProvider;
-use laravel::session::{Identity, SessionStore};
+use laravel::session::{Identity, SessionStore, Write};
 
 #[derive(Clone)]
 pub struct KvSessionConfig {
@@ -290,7 +290,7 @@ impl SessionStore for KvSessionStore {
         payload: String,
         lifetime: Duration,
         _identity: &Identity,
-        _exists: bool,
+        _write: Write,
     ) -> laravel::Result<()> {
         self.client.put(&format!("{}{id}", self.prefix), payload, lifetime).await?;
         Ok(())

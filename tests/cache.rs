@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, CacheManager, LockTimeout, MemoryStore, Store};
+use laravel::cache::{self, CacheManager, LockStore, LockTimeout, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
 use laravel::container::Inject;
@@ -640,7 +640,9 @@ async fn lock_names_carry_the_prefix_and_stores_without_locks_fail() -> laravel:
         let lock = cache::store("shared")?.lock("reports", MINUTE);
         assert!(lock.acquire().await?);
         assert_eq!(
-            Store::lock_owner(&shared, "laravel_cache_reports").await?.as_deref(),
+            LockStore::lock_owner(&shared, "laravel_cache_reports")
+                .await?
+                .as_deref(),
             Some(lock.owner())
         );
 

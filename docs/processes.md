@@ -135,11 +135,11 @@ Process::new(["bash", "import.sh"])
     .await?;
 ```
 
-Your application's environment includes the values from its `.env` file, such as `APP_KEY`. To give a process only the variables you choose, call `inherit_env(false)`. The call can go anywhere in the chain:
+Your application's environment includes the values from its `.env` file, such as `APP_KEY`. To give a process only the variables you choose, call `without_inheriting_env()`. The call can go anywhere in the chain:
 
 ```rust
 Process::new(["node", "render.js"])
-    .inherit_env(false)
+    .without_inheriting_env()
     .env("NODE_ENV", "production")
     .env("PATH", "/usr/local/bin:/usr/bin:/bin")
     .run()

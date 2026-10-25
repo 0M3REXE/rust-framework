@@ -17,6 +17,7 @@ use crate::url::Expiration;
 
 /// A temporary upload's URL and the method and headers the client must send unchanged.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SignedRequest {
     /// The signed, externally reachable URL.
     pub url: String,

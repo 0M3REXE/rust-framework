@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::callback::{Catch, EncodedCallback, Finally, Point, Then};
 use super::chain::{Chain, IntoJobs, Iterable, Link};
 use super::payload::Payload;
-use super::{Job, JobId, QueueManager};
+use super::{Job, JobId, ParseIdError, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::context::{Context, Values};
 use crate::{Error, Result};
@@ -47,10 +47,10 @@ impl fmt::Display for BatchId {
 }
 
 impl FromStr for BatchId {
-    type Err = uuid::Error;
+    type Err = ParseIdError;
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
-        id.parse().map(Self)
+        id.parse().map(Self).map_err(ParseIdError)
     }
 }
 

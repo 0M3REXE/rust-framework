@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
-use laravel::config::filesystems::{Filesystems, LocalDisk, ReadThroughDisk};
+use laravel::config::filesystems::{Filesystems, LocalDisk, Promotion, ReadThroughDisk};
 use laravel::storage::{Disk, Error, StorageManager};
 
 fn application() -> laravel::Application {
@@ -33,12 +33,15 @@ async fn lookup_is_lazy_and_validates_cycles(_app: laravel::Application) {
     manager.disk("through").unwrap();
     assert!(!root.path().join("primary").exists());
     assert!(!root.path().join("fallback").exists());
-    assert!(manager.disk("unknown").is_err());
+    assert!(matches!(manager.disk("unknown"), Err(Error::UnknownDisk(name)) if name == "unknown"));
 
     let mut config = Filesystems::default();
     config.add_disk("a", ReadThroughDisk::new("b", "local"));
     config.add_disk("b", ReadThroughDisk::new("a", "local"));
-    assert!(StorageManager::new(&config, root.path()).disk("a").is_err());
+    assert!(matches!(
+        StorageManager::new(&config, root.path()).disk("a"),
+        Err(Error::Config { source: None, .. })
+    ));
 }
 
 #[laravel::test(app = crate::storage::application)]
@@ -102,7 +105,7 @@ async fn failed_and_cancelled_writes_leave_old_file_and_clean_temporary_files(_a
     disk.put("file.txt", "original").await.unwrap();
     let chunks = futures_util::stream::iter([
         Ok(Bytes::from_static(b"partial")),
-        Err(Error::Invalid("source failed".into())),
+        Err(std::io::Error::other("source failed").into()),
     ]);
     assert!(disk.write_stream("file.txt", Box::pin(chunks)).await.is_err());
     assert_eq!(disk.get("file.txt").await.unwrap(), "original");
@@ -287,6 +290,14 @@ async fn read_through_can_disable_promotion_and_nest(_app: laravel::Application)
     assert_eq!(manager.disk("nested").unwrap().get("file.txt").await.unwrap(), "nested");
     assert_eq!(manager.disk("local").unwrap().get("file.txt").await.unwrap(), "nested");
     assert_eq!(manager.disk("outer").unwrap().get("file.txt").await.unwrap(), "nested");
+}
+
+#[test]
+fn promotion_builders_select_a_mode() {
+    let disk = ReadThroughDisk::new("primary", "fallback");
+    assert_eq!(disk.promotion, Promotion::BestEffort);
+    assert_eq!(disk.clone().without_promotion().promotion, Promotion::Disabled);
+    assert_eq!(disk.throw_on_promotion_failure().promotion, Promotion::Required);
 }
 
 #[laravel::test(app = crate::storage::application)]
@@ -503,8 +514,8 @@ async fn local_confinement_rejects_symlink_escapes_and_identity_aliases(_app: la
         "real\\file",
         "bad\0name",
     ] {
-        assert!(disk.put(path, "no").await.is_err());
-        assert!(disk.get(path).await.is_err());
+        assert!(matches!(disk.put(path, "no").await, Err(Error::InvalidPath { path: invalid, .. }) if invalid == path));
+        assert!(matches!(disk.get(path).await, Err(Error::InvalidPath { .. })));
     }
 }
 
