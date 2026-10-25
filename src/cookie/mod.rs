@@ -205,7 +205,7 @@ impl EncryptCookies {
 
 impl Middleware for EncryptCookies {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        let encrypter = request.encrypter()?.clone();
+        let encrypter = request.shared_encrypter()?;
 
         self.decrypt(&mut request, &encrypter);
         request.extensions_mut().insert(CookiesDecrypted {

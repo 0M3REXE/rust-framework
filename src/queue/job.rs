@@ -243,6 +243,7 @@ type Failed = for<'a> fn(Value, &'a Error, &'a Attempt) -> Result<BoxFuture<'a, 
 
 /// A job type the queue can run from a payload, registered by [`#[job]`](macro@super::job).
 #[doc(hidden)]
+#[derive(Debug)]
 pub struct __Registration {
     name: &'static str,
     type_name: fn() -> &'static str,

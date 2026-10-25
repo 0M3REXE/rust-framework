@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,6 +102,14 @@ pub struct Transaction<'c, DB: Backend> {
     inner: Physical<'c, DB>,
     active: ActiveTransaction,
     callbacks: Callbacks,
+}
+
+impl<DB: Backend> fmt::Debug for Transaction<'_, DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transaction")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'c, DB: Backend> Transaction<'c, DB> {

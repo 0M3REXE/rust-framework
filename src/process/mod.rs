@@ -430,7 +430,7 @@ impl fmt::Debug for Process {
 ///     process.command() == "bash import.sh" && process.timeout() == Some(Duration::from_secs(60))
 /// }
 /// ```
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Invocation {
     command: String,
     #[cfg(windows)]
@@ -443,6 +443,19 @@ pub struct Invocation {
     env: BTreeMap<OsString, Option<OsString>>,
     inherit_env: bool,
     input: Option<Vec<u8>>,
+}
+
+impl fmt::Debug for Invocation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Invocation")
+            .field("command", &self.command)
+            .field("path", &self.path)
+            .field("timeout", &self.timeout)
+            .field("idle_timeout", &self.idle_timeout)
+            .field("env", &self.env.keys().collect::<Vec<_>>())
+            .field("inherit_env", &self.inherit_env)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Invocation {

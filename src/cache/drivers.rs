@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -45,6 +46,14 @@ pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 #[derive(Default)]
 pub struct Drivers {
     factories: HashMap<String, Factory>,
+}
+
+impl fmt::Debug for Drivers {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut names: Vec<_> = self.factories.keys().collect();
+        names.sort();
+        f.debug_struct("Drivers").field("drivers", &names).finish()
+    }
 }
 
 impl Drivers {

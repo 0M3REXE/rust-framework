@@ -799,6 +799,16 @@ async fn invalid_requests_fail_when_sent_without_panicking() {
             matches!(&error, Error::Invalid(message) if message.contains("has no URL")),
             "{error}"
         );
+
+        let error = Client::new()
+            .user_agent("Acme\n1.0")
+            .get("https://example.com")
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(message) if message.contains("the client's user agent isn't a valid header value")),
+            "{error}"
+        );
     })
     .await;
 }

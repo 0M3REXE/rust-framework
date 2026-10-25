@@ -66,6 +66,7 @@ pub use laravel_omega_macros::Status;
 pub use inventory as __inventory;
 
 #[doc(hidden)]
+#[derive(Debug)]
 pub struct __Status {
     pub of: fn(&Error) -> Option<StatusCode>,
 }

@@ -528,6 +528,7 @@ impl Repository {
     /// }
     /// # Ok(()) }
     /// ```
+    #[must_use]
     pub fn lock(&self, name: &str, ttl: impl Into<ZonedArithmetic>) -> Lock {
         Lock::new(Arc::clone(&self.store), name, self.key(name), exact_duration(ttl), None)
     }

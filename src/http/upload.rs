@@ -127,6 +127,7 @@ impl UploadedFile {
 }
 
 /// A borrowed upload waiting to be copied into durable storage. Awaiting returns its disk-relative key.
+#[derive(Debug)]
 #[must_use = "an upload is not persisted until awaited"]
 pub struct PendingStore<'a> {
     file: &'a UploadedFile,

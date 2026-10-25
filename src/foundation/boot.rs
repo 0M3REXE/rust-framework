@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 use std::sync::Weak;
@@ -32,12 +31,11 @@ impl Boot {
     pub(crate) fn new(app: Weak<context::Shared>, providers: Providers, booted: Vec<Booted>) -> Self {
         let pending = Pending { app, providers, booted };
 
-        let boot = AssertUnwindSafe(pending.boot())
-            .catch_unwind()
-            .map(|booted| match booted {
-                Ok(booted) => booted,
-                Err(panic) => Err(boot_error(format!("Booting panicked: {}", panic_message(&*panic)))),
-            });
+        let boot = AssertUnwindSafe(pending.boot()).catch_unwind().map(|booted| {
+            booted.unwrap_or_else(|panic| {
+                Err(panic::into_error(&*panic).for_boot("Booting the application failed".to_owned()))
+            })
+        });
 
         Self {
             boot: boot.boxed().shared(),
@@ -51,14 +49,6 @@ impl Boot {
     pub(crate) async fn run(&self) -> Result<()> {
         self.boot.clone().await
     }
-}
-
-fn panic_message(panic: &(dyn Any + Send)) -> &str {
-    panic
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| panic.downcast_ref::<&str>().copied())
-        .unwrap_or("the boot panicked")
 }
 
 impl Pending {

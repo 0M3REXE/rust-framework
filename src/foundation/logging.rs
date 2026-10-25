@@ -127,7 +127,7 @@ impl Drop for LogGuard {
 #[non_exhaustive]
 pub enum LoggingError {
     /// The `daily` channel's directory can't be written.
-    #[error("Log files can't be written in `{path}`: {source}")]
+    #[error("Log files can't be written in `{path}`")]
     Files {
         /// The directory.
         path: String,

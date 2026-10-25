@@ -74,6 +74,7 @@ macro_rules! bind_query {
 }
 
 /// A driver-neutral raw query using the selected backend's existing execution path.
+#[derive(Debug)]
 #[must_use = "a query does nothing until it is executed"]
 #[non_exhaustive]
 pub enum AnyQuery<'c> {
@@ -478,6 +479,7 @@ impl AnyQueryResult {
 }
 
 /// A native result completion group, including empty and affected-only groups.
+#[derive(Debug)]
 pub struct AnyResultSet {
     /// Native-backed rows preceding this completion.
     pub rows: Vec<AnyRow>,

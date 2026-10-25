@@ -1,6 +1,8 @@
 use proc_macro2::TokenStream;
 use quote::quote;
-use syn::{Data, DataStruct, DeriveInput, Field, Fields, LitStr, Type, parse_quote};
+use syn::{Data, DataStruct, DeriveInput, Field, Fields, LitStr, parse_quote};
+
+use crate::syntax::option_inner;
 
 pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     for attr in &input.attrs {
@@ -25,7 +27,7 @@ pub fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
     let mut generics = input.generics;
     let mut assignments = Vec::new();
     for field in fields.named {
-        let ident = field.ident.as_ref().unwrap();
+        let ident = field.ident.as_ref().expect("named fields have names");
         let column = Column::of(&field)?;
         let ty = &field.ty;
         let decoded = if column.nullable {
@@ -68,7 +70,7 @@ struct Column {
 
 impl Column {
     fn of(field: &Field) -> syn::Result<Self> {
-        let ident = field.ident.as_ref().unwrap();
+        let ident = field.ident.as_ref().expect("FromRow fields are named");
         let field_name = ident.to_string();
         let mut name = LitStr::new(field_name.strip_prefix("r#").unwrap_or(&field_name), ident.span());
         let mut renamed = false;
@@ -115,23 +117,6 @@ impl Column {
         }
 
         Ok(Self { name, json, nullable })
-    }
-}
-
-fn option_inner(ty: &Type) -> Option<&Type> {
-    let Type::Path(path) = ty else {
-        return None;
-    };
-    let segment = path.path.segments.last()?;
-    if segment.ident != "Option" {
-        return None;
-    }
-    match &segment.arguments {
-        syn::PathArguments::AngleBracketed(arguments) if arguments.args.len() == 1 => match arguments.args.first() {
-            Some(syn::GenericArgument::Type(inner)) => Some(inner),
-            _ => None,
-        },
-        _ => None,
     }
 }
 

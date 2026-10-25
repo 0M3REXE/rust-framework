@@ -9,7 +9,7 @@ use crate::{Error, Result};
 
 use super::query::Source;
 use super::routing::RoutingState;
-use super::{Backend, Entry, Query, Transaction};
+use super::{Backend, Driver, Entry, Query, Transaction};
 
 /// A cheap, cloneable handle to a logical connection's lazy reader and writer pools.
 pub struct Connection<DB: Backend> {
@@ -263,9 +263,9 @@ impl<DB: Backend> Connection<DB> {
         String: for<'r> sqlx::Decode<'r, DB> + sqlx::Type<DB>,
         usize: sqlx::ColumnIndex<DB::Row>,
     {
-        let sql = match DB::NAME {
-            "SQLite" => "SELECT sqlite_version()",
-            _ => "SELECT version()",
+        let sql = match DB::DRIVER {
+            Driver::Sqlite => "SELECT sqlite_version()",
+            Driver::Postgres | Driver::MySql => "SELECT version()",
         };
         self.query(sql)
             .use_write_connection()

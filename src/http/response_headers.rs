@@ -1,4 +1,5 @@
 use std::fmt;
+use std::panic::Location;
 use std::sync::Arc;
 
 use axum::response::IntoResponse;
@@ -7,23 +8,24 @@ use http::{HeaderMap, HeaderName, HeaderValue, header};
 use super::{HttpResponse, Response};
 use crate::error::Error;
 
-/// A header from anything that converts to one.
-///
-/// # Panics
-///
-/// Panics when the name or value isn't a valid header.
+/// Send a header in `target`, replacing any of the same name, or fail the
+/// response when the name or value isn't a valid header.
 #[track_caller]
-pub fn header<K, V>(name: K, value: V) -> (HeaderName, HeaderValue)
+pub fn insert<K, V>(target: &mut impl HeaderTarget, name: K, value: V)
 where
     K: TryInto<HeaderName>,
-    K::Error: fmt::Debug,
     V: TryInto<HeaderValue>,
-    V::Error: fmt::Debug,
 {
-    (
-        name.try_into().expect("a valid header name"),
-        value.try_into().expect("a valid header value"),
-    )
+    let Ok(name) = name.try_into() else {
+        target.fail(format!("A header name given at {} isn't valid", Location::caller()));
+        return;
+    };
+    let Ok(value) = value.try_into() else {
+        target.fail(format!("The `{name}` header's value isn't valid"));
+        return;
+    };
+
+    target.header_map().insert(name, value);
 }
 
 /// Send `headers` in `target`, replacing any of the same names it has.
@@ -152,9 +154,8 @@ macro_rules! header_methods {
         /// }
         /// ```
         ///
-        /// # Panics
-        ///
-        /// Panics when the name or value isn't a valid header.
+        /// A name or value that isn't a valid header fails the response with
+        /// a `500` error when it's sent.
         #[track_caller]
         pub fn with_header<K, V>(mut self, name: K, value: V) -> Self
         where
@@ -163,17 +164,15 @@ macro_rules! header_methods {
             V: TryInto<::http::HeaderValue>,
             V::Error: ::std::fmt::Debug,
         {
-            let (name, value) = $crate::http::response_headers::header(name, value);
-            $crate::http::response_headers::HeaderTarget::header_map(&mut self).insert(name, value);
+            $crate::http::response_headers::insert(&mut self, name, value);
             self
         }
 
         /// Send several headers with the response:
         /// `.with_headers([("x-one", "1"), ("x-two", "2")])`.
         ///
-        /// # Panics
-        ///
-        /// Panics when a name or value isn't a valid header.
+        /// A name or value that isn't a valid header fails the response with
+        /// a `500` error when it's sent.
         #[track_caller]
         pub fn with_headers<K, V>(mut self, headers: impl IntoIterator<Item = (K, V)>) -> Self
         where
@@ -183,8 +182,7 @@ macro_rules! header_methods {
             V::Error: ::std::fmt::Debug,
         {
             for (name, value) in headers {
-                let (name, value) = $crate::http::response_headers::header(name, value);
-                $crate::http::response_headers::HeaderTarget::header_map(&mut self).insert(name, value);
+                $crate::http::response_headers::insert(&mut self, name, value);
             }
             self
         }
@@ -232,10 +230,7 @@ pub trait ResponseExt: IntoResponse + Sized {
     }
 
     /// Send a header with the response. It replaces any of the same name.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the name or value isn't a valid header.
+    /// A name or value that isn't a valid header makes the response a `500` error.
     #[track_caller]
     fn with_header<K, V>(self, name: K, value: V) -> Response
     where
@@ -248,10 +243,7 @@ pub trait ResponseExt: IntoResponse + Sized {
     }
 
     /// Send several headers with the response.
-    ///
-    /// # Panics
-    ///
-    /// Panics when a name or value isn't a valid header.
+    /// A name or value that isn't a valid header makes the response a `500` error.
     #[track_caller]
     fn with_headers<K, V>(self, headers: impl IntoIterator<Item = (K, V)>) -> Response
     where

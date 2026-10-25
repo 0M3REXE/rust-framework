@@ -1336,8 +1336,7 @@ async fn assert_rejects_nested_begin() -> laravel::Result<()> {
     let error = tokio::time::timeout(Duration::from_secs(5), connection.begin())
         .await
         .expect("a nested begin on the same connection must not wait for its pool")
-        .err()
-        .expect("a nested begin on the same connection fails");
+        .expect_err("a nested begin on the same connection fails");
     assert!(error.to_string().contains("already has a transaction open"));
     Ok(())
 }

@@ -785,6 +785,7 @@ tuple_batch_jobs!(A, B, C, D, E, F, G, H, I, K, L, M);
 /// .await?;
 /// # Ok(()) }
 /// ```
+#[derive(Debug)]
 #[must_use = "a batch is dispatched only when it's awaited"]
 pub struct PendingBatch {
     spec: BatchSpec,

@@ -34,13 +34,14 @@ use std::{
 };
 
 /// Application-scoped disk registry. Lookup validates configuration but opens no connections.
+#[derive(Debug)]
 pub struct StorageManager {
     config: Filesystems,
     base_path: PathBuf,
     registry: Mutex<Registry>,
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Registry {
     disks: BTreeMap<String, Disk>,
     resolved: bool,

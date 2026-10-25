@@ -59,7 +59,7 @@ enum Source {
     Factory(Factory, Lifetime),
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Lifetime {
     Singleton,
     Transient,
@@ -560,6 +560,15 @@ pub struct __Service<'a, T> {
     service: PhantomData<fn() -> T>,
 }
 
+impl<T> fmt::Debug for __Service<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("__Service")
+            .field("service", &std::any::type_name::<T>())
+            .field("lifetime", &self.lifetime)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<T: Send + Sync + 'static> __Service<'_, T> {
     /// Resolve `C` through the service, using the same lifetime.
     #[doc(hidden)]
@@ -684,6 +693,7 @@ pub use inventory as __inventory;
 
 /// A discovered service: what [`Registrar::discover`] registers for its crate.
 #[doc(hidden)]
+#[derive(Debug)]
 pub struct __Registration {
     pub crate_name: &'static str,
     pub name: fn() -> &'static str,

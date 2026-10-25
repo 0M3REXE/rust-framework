@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +15,7 @@ use crate::Result;
 
 use super::routing::RoutingState;
 use super::transaction::Invalidation;
-use super::{Backend, Binding, Connection, Entry, QueryInfo};
+use super::{Backend, Binding, Connection, Driver, Entry, QueryInfo};
 
 pub(super) enum Source<'c, DB: Backend> {
     Connection(Connection<DB>),
@@ -109,6 +110,19 @@ pub struct Query<'c, DB: Backend> {
     replay: bool,
 }
 
+impl<DB: Backend> fmt::Debug for Query<'_, DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Query")
+            .field("connection", &self.source.entry().name)
+            .field("driver", &DB::DRIVER)
+            .field("sql", &self.sql.as_str())
+            .field("bindings", &self.bindings)
+            .field("force_write", &self.force_write)
+            .field("replay", &self.replay)
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'c, DB: Backend> Query<'c, DB> {
     pub(super) fn new(source: Source<'c, DB>, sql: impl sqlx::SqlSafeStr) -> Self {
         let sql = sql.into_sql_str();
@@ -136,10 +150,9 @@ impl<'c, DB: Backend> Query<'c, DB> {
     pub fn __bind_template<'t, T: Encode<'t, DB> + Type<DB>>(self, sql: &mut String, value: T) -> Self {
         use std::fmt::Write;
 
-        if DB::NAME == "PostgreSQL" {
-            write!(sql, "${}", self.bindings.len() + 1).expect("writing to a String cannot fail");
-        } else {
-            sql.push('?');
+        match DB::DRIVER {
+            Driver::Postgres => write!(sql, "${}", self.bindings.len() + 1).expect("writing to a String cannot fail"),
+            Driver::MySql | Driver::Sqlite => sql.push('?'),
         }
 
         self.bind(value)
@@ -199,11 +212,10 @@ impl<'c, DB: Backend> Query<'c, DB> {
     }
 
     fn span(&self) -> tracing::Span {
-        let system = match DB::NAME {
-            "PostgreSQL" => "postgresql",
-            "MySQL" => "mysql",
-            "SQLite" => "sqlite",
-            name => name,
+        let system = match DB::DRIVER {
+            Driver::Postgres => "postgresql",
+            Driver::MySql => "mysql",
+            Driver::Sqlite => "sqlite",
         };
         let span = tracing::debug_span!(
             target: crate::foundation::logging::DB_TARGET,
@@ -240,6 +252,19 @@ pub struct ResultSet<DB: Backend> {
     pub rows: Vec<DB::Row>,
     /// Native completion metadata, including affected rows and driver-specific insert IDs.
     pub result: DB::QueryResult,
+}
+
+impl<DB: Backend> fmt::Debug for ResultSet<DB>
+where
+    DB::Row: fmt::Debug,
+    DB::QueryResult: fmt::Debug,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ResultSet")
+            .field("rows", &self.rows)
+            .field("result", &self.result)
+            .finish()
+    }
 }
 
 impl<'c, DB: Backend> Query<'c, DB>

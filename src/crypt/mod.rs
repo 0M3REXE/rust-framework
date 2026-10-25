@@ -229,7 +229,12 @@ impl Encrypter {
     /// Panics when the operating system can't provide random bytes.
     #[must_use]
     pub fn generate_key(cipher: Cipher) -> String {
-        let key = random_bytes(cipher.key_size()).unwrap_or_else(|error| panic!("{error}"));
+        let mut key = vec![0; cipher.key_size()];
+        getrandom::fill(&mut key).unwrap_or_else(|error| {
+            panic!(
+                "Could not generate an application key: the operating system couldn't provide random bytes ({error})"
+            )
+        });
 
         format!("base64:{}", BASE64.encode(key))
     }
@@ -391,15 +396,20 @@ impl fmt::Debug for Encrypter {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AppEncrypter(Arc<Result<Encrypter, KeyError>>);
+pub(crate) struct AppEncrypter(Result<Arc<Encrypter>, KeyError>);
 
 impl AppEncrypter {
     pub(crate) fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
-        Self(Arc::new(encrypter))
+        Self(encrypter.map(Arc::new))
     }
 
     pub(crate) fn get(&self) -> Result<&Encrypter, KeyError> {
-        self.0.as_ref().as_ref().map_err(Clone::clone)
+        self.0.as_deref().map_err(Clone::clone)
+    }
+
+    /// The encrypter for keeping past a borrow, sharing its keys rather than copying them.
+    pub(crate) fn shared(&self) -> Result<Arc<Encrypter>, KeyError> {
+        self.0.clone()
     }
 }
 

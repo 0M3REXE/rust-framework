@@ -269,6 +269,7 @@ impl fmt::Debug for Lock {
 
 /// Waiting for a [`Lock`]. Await it to take the lock, or call [`get`](Self::get) to run a callback
 /// while holding the lock.
+#[derive(Debug)]
 #[must_use = "a lock is only taken when this is awaited"]
 pub struct Block<'a> {
     lock: &'a Lock,

@@ -76,8 +76,9 @@ pub fn uuid() -> Uuid {
     uuid::Builder::from_random_bytes(bytes()).into_uuid()
 }
 
-/// A version 7 UUID: the system time in milliseconds, then random bits, so
-/// later IDs sort after earlier ones.
+/// A version 7 UUID: the system time in milliseconds, then random bits. IDs
+/// sort by the millisecond they were created in. IDs from the same millisecond
+/// sort in random order.
 ///
 /// ```
 /// let first = laravel::str::uuid7();
@@ -97,7 +98,8 @@ pub fn uuid7() -> Uuid {
 }
 
 /// A ULID: the system time in milliseconds, then random bits, in 26
-/// characters that sort in the order they were created.
+/// characters. IDs sort by the millisecond they were created in. IDs from the
+/// same millisecond sort in random order.
 ///
 /// ```
 /// let id = laravel::str::ulid();

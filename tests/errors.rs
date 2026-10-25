@@ -73,6 +73,13 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
                 route.get("/limited", || async {
                     Err::<(), _>(laravel::abort(429).with_header(header::RETRY_AFTER, "60"))
                 });
+                route.get("/limited-with-invalid-header", || async {
+                    Err::<(), _>(
+                        laravel::abort(429)
+                            .with_header("x-reason", "line\nbreak")
+                            .with_header(header::RETRY_AFTER, "60"),
+                    )
+                });
                 route.get("/gzipped-failure", || async {
                     ([(header::CONTENT_ENCODING, "gzip")], laravel::abort(404))
                 });
@@ -191,6 +198,16 @@ async fn errors_send_their_headers() {
         .await
         .assert_status(StatusCode::TOO_MANY_REQUESTS)
         .assert_header("retry-after", "60");
+}
+
+#[tokio::test]
+async fn errors_skip_invalid_headers_and_keep_their_status() {
+    let response = quiet_app().get("/limited-with-invalid-header").await;
+
+    response
+        .assert_status(StatusCode::TOO_MANY_REQUESTS)
+        .assert_header("retry-after", "60");
+    assert!(response.headers().get("x-reason").is_none());
 }
 
 #[tokio::test]

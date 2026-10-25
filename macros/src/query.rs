@@ -112,7 +112,10 @@ fn parse_template(literal: &LitStr) -> syn::Result<Vec<Part>> {
     let mut offset = 0;
     while offset < text.len() {
         let remaining = &text[offset..];
-        let ch = remaining.chars().next().unwrap();
+        let ch = remaining
+            .chars()
+            .next()
+            .expect("the offset is before the template's end");
         if remaining.starts_with("{{") || remaining.starts_with("}}") {
             chunk.push(ch);
             offset += 2;

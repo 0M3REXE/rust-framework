@@ -96,8 +96,10 @@ impl TestRequest {
     /// Panics when the name or value isn't a valid header.
     #[track_caller]
     pub fn header(mut self, name: &str, value: &str) -> Self {
-        let name = HeaderName::try_from(name).expect("a valid header name");
-        let value = HeaderValue::try_from(value).expect("a valid header value");
+        let name = HeaderName::try_from(name)
+            .unwrap_or_else(|error| panic!("The test request header name `{name}` is invalid: {error}"));
+        let value = HeaderValue::try_from(value)
+            .unwrap_or_else(|error| panic!("The test request header `{name}` value `{value}` is invalid: {error}"));
         self.headers.insert(name, value);
         self
     }

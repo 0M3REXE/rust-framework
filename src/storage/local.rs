@@ -123,7 +123,11 @@ impl Local {
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
             temporary = crate::task::spawn_blocking(move || -> Result<_> {
-                temporary.file.as_mut().unwrap().write_all(&chunk)?;
+                temporary
+                    .file
+                    .as_mut()
+                    .expect("the file stays open until the write commits")
+                    .write_all(&chunk)?;
                 Ok(temporary)
             })
             .await
@@ -139,9 +143,17 @@ impl Local {
             if public {
                 use std::os::unix::fs::PermissionsExt;
                 let permissions = cap_std::fs::Permissions::from_std(std::fs::Permissions::from_mode(0o644));
-                temporary.file.as_ref().unwrap().set_permissions(permissions)?;
+                temporary
+                    .file
+                    .as_ref()
+                    .expect("the file stays open until the write commits")
+                    .set_permissions(permissions)?;
             }
-            temporary.file.as_ref().unwrap().sync_all()?;
+            temporary
+                .file
+                .as_ref()
+                .expect("the file stays open until the write commits")
+                .sync_all()?;
             drop(temporary.file.take());
             temporary
                 .dir

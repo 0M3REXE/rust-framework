@@ -527,6 +527,13 @@ impl Request {
         Ok(encrypter.get()?)
     }
 
+    /// The application's encrypter, as a handle that outlives the request's borrow.
+    pub(crate) fn shared_encrypter(&self) -> Result<Arc<Encrypter>> {
+        let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
+
+        Ok(encrypter.shared()?)
+    }
+
     /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
