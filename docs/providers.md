@@ -30,7 +30,9 @@ Your application doesn't need a provider of its own. `src/app.rs` has builder ca
 A service provider is a type that implements the `ServiceProvider` trait. Every method has a default, so implement only the ones you need:
 
 ```rust
-use laravel::prelude::*;
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
 
 pub struct StripeServiceProvider;
 

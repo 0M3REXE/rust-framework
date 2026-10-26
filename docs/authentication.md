@@ -657,7 +657,7 @@ To send a test request as a logged-in user, use `acting_as`:
 
 ```rust
 use laravel::hash;
-use laravel::prelude::*;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> {

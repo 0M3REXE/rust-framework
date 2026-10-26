@@ -3,10 +3,11 @@
 //! Use [`crate::test`] to run tests with an optional application context.
 //!
 //! Requests go through the whole application, including middleware, routing and
-//! error handling, without opening a socket. Import [`MakesHttpRequests`] to send them:
+//! error handling, without opening a socket. Import [`prelude`], which includes
+//! [`MakesHttpRequests`], to send them:
 //!
 //! ```no_run
-//! use laravel::testing::MakesHttpRequests;
+//! use laravel::testing::prelude::*;
 //!
 //! # mod users { pub async fn show() {} }
 //! # async fn test(app: laravel::Application) {
@@ -23,6 +24,7 @@ mod console;
 #[cfg(feature = "database")]
 mod database;
 mod json;
+pub mod prelude;
 mod queue;
 mod request;
 mod response;

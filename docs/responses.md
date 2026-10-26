@@ -65,7 +65,7 @@ pub async fn destroy(users: Inject<Users>, Params(id): Params<u64>) -> laravel::
 }
 ```
 
-`Created` sends its value as JSON. `NoContent` sends no body. Both are in `laravel::prelude`.
+`Created` sends its value as JSON. `NoContent` sends no body.
 
 To give the new resource's URL, add a `Location` header:
 
