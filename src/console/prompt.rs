@@ -219,8 +219,8 @@ impl Prompt<'_, String> {
 
 /// An awaitable masked-text prompt created by [`Console::password`].
 ///
-/// Password prompts offer only the options that suit secrets. They redact their
-/// default and scripted answers from debug output.
+/// Password prompts offer only `default`, `required` and `validate`. They redact
+/// their default and scripted answers from debug output.
 ///
 /// ```no_run
 /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {

@@ -61,8 +61,8 @@ pub enum Value<'a> {
     Timestamp(Option<Timestamp>),
     /// An exact decimal. SQLite encodes this as text and requires TEXT-affinity storage.
     Decimal(Option<Cow<'a, Decimal>>),
-    /// JSON or SQL NULL. Build it with [`Value::json`]. A value that failed to serialize
-    /// returns its error when the query executes.
+    /// JSON or SQL NULL. Build it with [`Value::json`]. If serialization failed, the query
+    /// returns that error when it executes.
     Json(Option<EncodedJson>),
     /// A UUID, native on PostgreSQL and text on MySQL and SQLite.
     Uuid(Option<Uuid>),
@@ -89,8 +89,8 @@ impl Value<'_> {
     }
 }
 
-/// The JSON a [`Value::Json`] binds, or the error serializing it, which the query returns when
-/// it executes.
+/// The JSON that a [`Value::Json`] binds, or the error from serializing it. The query returns
+/// that error when it executes.
 #[derive(Clone, Debug)]
 pub struct EncodedJson(pub(super) Result<serde_json::Value, Arc<serde_json::Error>>);
 

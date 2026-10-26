@@ -189,8 +189,8 @@ pub trait Store: Send + Sync + 'static {
         async { Ok(()) }
     }
 
-    /// The store's locks, for a store that implements [`LockStore`]. Without them, locking the
-    /// store is an error.
+    /// The store's locks. A store that implements [`LockStore`] returns `Some(self)`. The default
+    /// returns `None`, and locking the store is then an error.
     ///
     /// ```
     /// # use std::time::Duration;
@@ -225,7 +225,8 @@ pub trait Store: Send + Sync + 'static {
     }
 }
 
-/// The [locks](super::Lock) of a [`Store`], which returns them from [`Store::locks`].
+/// A [`Store`]'s [locks](super::Lock). A store that implements this trait returns itself from
+/// [`Store::locks`].
 ///
 /// Lock names arrive with the cache prefix already applied. An owner is a random token that
 /// identifies one [`Lock`](super::Lock).

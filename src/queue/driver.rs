@@ -177,9 +177,9 @@ impl QueueSizes {
 
 /// One reservation of a job, which a worker runs and then settles.
 ///
-/// `renew`, `delete` and `release` return [`Reservation::Lost`], and `fail` returns
-/// [`Failed::Lost`], when the reservation lapsed and another worker took the job, so the worker
-/// leaves it alone.
+/// When the reservation lapsed and another worker took the job, `renew`, `delete` and `release`
+/// return [`Reservation::Lost`], and `fail` returns [`Failed::Lost`]. The worker then leaves the
+/// job alone.
 pub trait ReservedJob: Send + Sync + 'static {
     /// The queue the job was reserved from.
     fn queue(&self) -> &str;

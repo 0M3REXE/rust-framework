@@ -169,7 +169,7 @@ By default, reading a fallback file also copies it to the primary. This is calle
 
 During promotion, Omega first saves the fallback contents to a temporary file, then copies them to the primary. `read_stream` waits for this work to finish before returning its stream. The temporary file avoids holding the entire contents in memory.
 
-If copying to the primary fails, the read still returns the fallback contents by default. `.throw_on_promotion_failure()` makes that failure an error. `.without_promotion()` disables the copy entirely. These methods set the disk's `promotion` field to one of the `Promotion` modes in `laravel::config::filesystems`: `BestEffort`, `Required`, or `Disabled`.
+If copying to the primary fails, the read still returns the fallback contents by default. `.throw_on_promotion_failure()` makes that failure an error. `.without_promotion()` disables the copy entirely. The disk keeps this choice in its `promotion` field, a `laravel::config::filesystems::Promotion`. `ReadThroughDisk::new` sets `Promotion::BestEffort`, `throw_on_promotion_failure` sets `Promotion::Required`, and `without_promotion` sets `Promotion::Disabled`.
 
 | Operation | Destination |
 | --- | --- |

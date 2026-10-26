@@ -339,7 +339,7 @@ The client's `Error` tells you why a request failed:
 | `Error::Connection` | No response arrived. The host couldn't be found or reached, TLS failed, the request timed out, or a fake failed the connection |
 | `Error::Status` | The response's status was outside `2xx`, with `ensure_successful` or after `retry`. `error.response()` returns the response |
 | `Error::Decode` | `json` couldn't decode the body as the type you asked for |
-| `Error::Invalid` | The request couldn't be sent. Its URL, a header, or its body is invalid, or no fake in a test answers it. `is_stray()` tells the last case apart |
+| `Error::Invalid` | The request couldn't be sent. Its URL, a header, or its body is invalid, or no fake in a test answers it. For a request that no fake answers, `is_stray()` returns `true` |
 
 To handle particular failures, match on the error:
 
@@ -742,7 +742,7 @@ assert_eq!(response.status(), 500);
 <a name="stray-requests"></a>
 ### Stray requests
 
-A faked request never reaches the network. A request that no pattern matches gets an empty `200`. To make sure your test fakes every request it expects, call `prevent_stray_requests`. A request that no pattern matches then fails with an `Error::Invalid` that names its method and URL, and whose `is_stray()` returns `true`. The client never sends the request, so the fake doesn't record it:
+A faked request never reaches the network. A request that no pattern matches gets an empty `200`. To make sure your test fakes every request it expects, call `prevent_stray_requests`. A request that no pattern matches then fails with an `Error::Invalid` that names its method and URL. That error's `is_stray()` returns `true`. The client never sends the request, so the fake doesn't record it:
 
 ```rust
 let http = client::fake()

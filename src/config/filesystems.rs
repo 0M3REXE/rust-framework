@@ -199,7 +199,7 @@ impl ReadThroughDisk {
 pub enum Promotion {
     /// Serve the fallback's file without copying it.
     Disabled,
-    /// Copy the file, and report a failed copy but still serve the file.
+    /// Copy the file. If the copy fails, report the error and serve the file anyway.
     #[default]
     BestEffort,
     /// Copy the file, and fail the read if the copy fails.
