@@ -1164,3 +1164,23 @@ async fn request_route_helpers_keep_route_parameters_separate_from_input() {
             "uri": "/users/{user}", "domain": "{account}.example.com",
         }));
 }
+
+async fn file(Params(path): Params<String>) -> String {
+    path
+}
+
+#[tokio::test]
+async fn generated_urls_keep_dot_segment_parameters_on_their_route() {
+    let app = configure(|route| {
+        route.get("/files/{*path}", file);
+        route.get("/link", || async { laravel::url::route(file, "a/../../admin") });
+    })
+    .create();
+
+    app.get("/link")
+        .await
+        .assert_see("http://example.com:8000/files/a/%2E%2E/%2E%2E/admin");
+    app.get("/files/a/%2E%2E/%2E%2E/admin")
+        .await
+        .assert_see("a/../../admin");
+}

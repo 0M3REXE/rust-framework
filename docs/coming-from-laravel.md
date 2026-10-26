@@ -693,6 +693,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | `route()` can be relative | URLs from `route()` are always absolute |
 | Positional parameters without a placeholder are added to the query string | They're an error, since the link would be wrong. Pass query parameters by name |
 | Query strings encode spaces as `%20`, and parameters keep `/` and `@` | Spaces are `+`, and `/` and `@` in a parameter are encoded |
+| A parameter of `.` or `..` stays as it is, so browsers resolve it away | It's encoded as `%2E` or `%2E%2E`, so the link reaches its route |
 | Signed URLs can be relative, and their parameters are sorted | They're absolute, with parameters in the order given. When both applications share an `APP_KEY`, absolute links that Laravel Classic signs validate here, and the other way around |
 | Optional route parameters can have defaults on handler arguments | Trailing whole segments are optional. Handlers use `Option` fields or `Params<Option<T>>` and choose defaults in Rust |
 | Domain placeholders can appear within a host label | Domain parameters capture whole labels, and the host pattern has no scheme or port |
