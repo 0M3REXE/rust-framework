@@ -160,10 +160,11 @@ pub enum Rule {
     },
     /// Require the same submitted value in `<name>_confirmation`.
     Confirmed,
-    /// Require the logged-in user's password, such as before they change it. Guests fail.
+    /// Require the logged-in user's password, such as on a form that changes it. Guests fail.
     ///
-    /// The rule checks the session guard's user, so it needs the request and validates only
-    /// through [`Valid`](super::Valid) or [`Request::validate`](crate::http::Request::validate).
+    /// The rule checks the session guard's user, so it reads the request. Validate it with
+    /// [`Valid`](super::Valid), [`Request::validate`](crate::http::Request::validate), or
+    /// [`Request::validate_with`](crate::http::Request::validate_with).
     CurrentPassword,
     /// Require a value that no row of a table has yet.
     #[cfg(feature = "database")]

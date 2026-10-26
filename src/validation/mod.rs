@@ -318,10 +318,15 @@ impl Rules {
         Self::default()
     }
 
-    /// Append rules for a field, preserving their order.
+    /// Append rules for a field, preserving their order. A list holds either [`Rule`]s or rule
+    /// objects such as `Unique`. To mix them in one list, convert each object with `.into()`.
     #[must_use]
-    pub fn field(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = Rule>) -> Self {
-        self.0.entry(name.into()).or_default().rules.extend(rules);
+    pub fn field(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
+        self.0
+            .entry(name.into())
+            .or_default()
+            .rules
+            .extend(rules.into_iter().map(Into::into));
         self
     }
 
@@ -489,9 +494,10 @@ impl Rules {
     /// # }
     /// ```
     #[must_use]
-    pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = Rule>) -> Self {
-        self.0.entry(name.into()).or_default().children =
-            Some(Children::Each(Each::Values(rules.into_iter().collect())));
+    pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
+        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Values(
+            rules.into_iter().map(Into::into).collect(),
+        )));
         self
     }
 

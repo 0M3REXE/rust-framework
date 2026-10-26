@@ -112,7 +112,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                     entries.infer_string(item);
                     let presentation = entries.presentation(&field_name, true);
                     let rules = entries.rules;
-                    quote!(.each_value(#field_name, [#(#rules),*]) #presentation)
+                    let rules = rule_list(&rules);
+                    quote!(.each_value(#field_name, #rules) #presentation)
                 }
             };
             let nullable_item = nullable_item.then(|| quote!(.nullable_items(#field_name)));
@@ -121,14 +122,14 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             quote!()
         };
         let presentation = parsed.presentation(&field_name, false);
-        let rules = parsed.rules;
+        let rules = rule_list(&parsed.rules);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
         let aliases = names_field
             .aliases
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
         declarations.push(quote! {
-            .field(#field_name, [#(#rules),*]) #nullable #(#aliases)* #nested #each #presentation
+            .field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
@@ -145,6 +146,16 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             #form
         }
     })
+}
+
+/// A field's rules as a list `Rules::field` accepts. An empty list names its type, which Rust
+/// can't infer from no elements.
+fn rule_list(rules: &[TokenStream]) -> TokenStream {
+    if rules.is_empty() {
+        quote!(::std::iter::empty::<::laravel::validation::Rule>())
+    } else {
+        quote!([#(#rules),*])
+    }
 }
 
 fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {

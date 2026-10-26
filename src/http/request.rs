@@ -1011,18 +1011,18 @@ impl Request {
         self.validate_with(|rules| rules)
     }
 
-    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds, such
-    /// as a rule that needs a value only the handler has. Added rules run after a field's declared
-    /// rules. Validation responds as [`validate`](Self::validate) does.
+    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds. Use it
+    /// for a rule that needs a value only the handler has. The closure receives `T`'s rules and
+    /// returns them. Added rules run after the field's declared rules.
     ///
     /// # Errors
     ///
-    /// Fails as [`validate`](Self::validate) does.
+    /// Fails as [`validate`](Self::validate) does, with the same responses.
     ///
     /// ```no_run
     /// # #[cfg(feature = "database")]
     /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
-    /// use laravel::validation::{Rule, Unique, Validate};
+    /// use laravel::validation::{Unique, Validate};
     ///
     /// #[derive(serde::Deserialize, Validate)]
     /// struct UpdateTeam {
@@ -1032,7 +1032,7 @@ impl Request {
     ///
     /// let team: UpdateTeam = request
     ///     .validate_with(|rules| {
-    ///         rules.field("name", [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team_id))])
+    ///         rules.field("name", [Unique::new::<String>("teams", "name").ignore(team_id)])
     ///     })
     ///     .await?;
     /// # Ok(())

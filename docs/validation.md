@@ -138,12 +138,12 @@ The template can then use the submitted `name` and `errors.name[0]`.
 <a name="adding-rules-in-the-handler"></a>
 ### Adding rules in the handler
 
-Some rules need a value that only the handler has. `request.validate_with` validates the type's declared rules plus the rules you add to them:
+Some rules need a value that only the handler has, such as the ID of the team it's updating. `request.validate_with` runs the type's declared rules plus the rules you add:
 
 ```rust
 use laravel::http::Request;
 use laravel::routing::Params;
-use laravel::validation::{Rule, Unique, Validate};
+use laravel::validation::{Unique, Validate};
 
 #[derive(Deserialize, Validate)]
 struct RenameTeam {
@@ -154,7 +154,7 @@ struct RenameTeam {
 async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
         .validate_with(|rules| {
-            rules.field("name", [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team))])
+            rules.field("name", [Unique::new::<String>("teams", "name").ignore(team)])
         })
         .await?;
 
@@ -162,7 +162,15 @@ async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<
 }
 ```
 
-The closure receives the type's `Rules` and returns them. `field` appends to a field's declared rules, so `required` and `max_length` run first, and a failed `required` still stops the field. `validate_with` responds and fails as `validate` does. `Valid<T>` can't take extra rules, so take `Request` instead.
+The closure receives the type's `Rules` and returns them. `field` appends to the field's declared rules, so `required` and `max_length` run first. If `required` fails, the added rule doesn't run. On failure, `validate_with` responds as `validate` does.
+
+`Valid<T>` validates before the handler runs, so it can't use the handler's values. Take `Request` instead, as above.
+
+A list of rules can hold `Rule` values or rule objects such as `Unique`, but not both. To mix them, convert the object with `.into()`:
+
+```rust
+rules.field("name", [Rule::MaxLength(100), Unique::new::<String>("teams", "name").ignore(team).into()])
+```
 
 <a name="writing-rules-by-hand"></a>
 ### Writing rules by hand
@@ -609,25 +617,27 @@ struct NewPost {
 }
 ```
 
-The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. Names may be qualified by a schema, as in `"app.posts"`. The derive checks them at compile time.
+The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. You can qualify a name with a schema, as in `"app.posts"`. The derive checks the names at compile time.
 
-| Attribute | Builder rule | Behavior |
+| Attribute | Builder | Behavior |
 | --- | --- | --- |
-| `unique("users", "email")` | `Rule::Unique(Unique::new::<String>("users", "email"))` | No row has the value in the column |
-| `unique("users", ignore = user)` | `Unique::new::<String>(..).ignore_user()` | No row other than the logged-in user's has it |
-| `unique("users", ignore = route("user"))` | `Unique::new::<String>(..).ignore_route("user")` | No row other than the one the route parameter names has it |
-| `unique("users", ignore = user("uuid"))` | `Unique::new::<String>(..).ignore_user().ignore_column("uuid")` | Finds the skipped row by another column |
-| None | `Unique::new::<String>(..).ignore(team.id)` | No row other than the one with this ID has it. Add it with [`validate_with`](#adding-rules-in-the-handler) |
-| `exists("categories", "id")` | `Rule::Exists(Exists::new::<i64>("categories", "id"))` | A row has the value in the column |
+| `unique("users", "email")` | `Unique::new::<String>("users", "email")` | No row has the value in the column |
+| `unique("users", ignore = user)` | `Unique::new::<String>(..).ignore_user()` | No row except the logged-in user's has the value |
+| `unique("users", ignore = route("user"))` | `Unique::new::<String>(..).ignore_route("user")` | No row except the one that the route parameter names has the value |
+| `unique("users", ignore = user("uuid"))` | `Unique::new::<String>(..).ignore_user().ignore_column("uuid")` | The rule finds the skipped row by the `uuid` column instead of `id` |
+| No attribute | `Unique::new::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule with [`validate_with`](#adding-rules-in-the-handler) |
+| `exists("categories", "id")` | `Exists::new::<i64>("categories", "id")` | A row has the value in the column |
 
-The rules query the default [database connection](database.md) and bind the submitted value as the field's Rust type. A form submits `category_id=3` as text, but an `i64` field binds the integer `3`, so it matches an integer column on every driver. A `String` field binds text, and types such as `uuid::Uuid` and `db::Enum` enums bind as they do in queries. A value that doesn't decode as the field's type isn't looked up, and the field reports its type error instead. Builders name the type themselves, as in `Unique::new::<i64>`.
+The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so the value matches the column's type on every driver. For example, a form submits `category_id=3` as text, and an `i64` field binds it as the integer `3`. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
 
-Inside `each(...)`, the rule checks each entry with one query. The comparison follows the column's collation, so a MySQL column with a case-insensitive collation finds `Taylor@example.com` for `taylor@example.com`, while PostgreSQL compares exactly.
+If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type in `new`, as in `Exists::new::<i64>`.
+
+Inside `each(...)`, the rule runs one query per entry. The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
 
-When users update their profile, their own email address shouldn't count as taken. `ignore = user` skips the row whose `id` column holds the logged-in user's ID:
+When users update their profile, their own email address doesn't count as taken. `ignore = user` skips the row whose `id` column holds the logged-in user's ID:
 
 ```rust
 #[derive(Deserialize, Validate)]
@@ -637,9 +647,9 @@ struct UpdateProfile {
 }
 ```
 
-For a guest, nothing is skipped. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds that route parameter instead. Both read the request, never the submitted input, so a client can't choose which row to skip. They compare the ID with the column as text, so integer, UUID, and text keys all work.
+For a guest, the rule skips no row. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
 
-To find the skipped row by another column, name it after the source. `ignore = user("uuid")` matches the user's ID against the `uuid` column, and `ignore = route("team", "slug")` matches the route parameter against the `slug` column:
+To find the skipped row by another column, pass the column's name. `ignore = user("uuid")` compares the user's ID with the `uuid` column. `ignore = route("team", "slug")` compares the route parameter with the `slug` column:
 
 ```rust
 #[derive(Deserialize, Validate)]
@@ -650,14 +660,16 @@ struct UpdateTeam {
 }
 ```
 
-When the ID comes from somewhere else, such as a record the handler loaded, build the rule in the handler with `Unique::ignore` and add it with [`validate_with`](#adding-rules-in-the-handler). `ignore` binds the ID as its own Rust type, and a null ID, such as `None::<i64>`, skips no row.
+If the ID comes from somewhere else, such as a record that the handler loaded, build the rule with `Unique::ignore` and add it with [`validate_with`](#adding-rules-in-the-handler). `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
 
-Default messages read like "The email has already been taken." and "The selected category id is invalid." under the `unique` and `exists` keys. A database error stops validation with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature. `ignore` reads the request, so validate a rule that uses it with `Valid<T>` or `request.validate()`, not `Rules::validate`.
+The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature.
+
+`ignore = user` and `ignore = route(..)` read the request. Validate them with `Valid<T>`, `request.validate()`, or `request.validate_with()`. With `Rules::validate`, they fail with a server error.
 
 <a name="current-password"></a>
 ### Current password
 
-`current_password` checks that the field matches the logged-in user's password. Use it before letting a user change their password or email address:
+`current_password` checks that the field matches the logged-in user's password. Use it on forms that change a user's password or email address:
 
 ```rust
 use laravel::hash::Password;
@@ -673,9 +685,11 @@ struct UpdatePassword {
 }
 ```
 
-The rule checks the user of the application's [session guard](authentication.md#registering-a-guard), including a user of that type that a request guard or `acting_as` authenticated. A guest, a user without a password, and a wrong password all fail with "The password is incorrect." under the `current_password` key. Like `ignore`, it needs the request.
+The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. A wrong password fails with "The password is incorrect." So do a guest and a user without a password.
 
-Your handler doesn't need to read the field, so the derive treats validating it as using it, and Rust doesn't warn about an unused field.
+The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
+
+Handlers rarely read this field. The derive counts the `current_password` rule as a use of the field, so Rust doesn't warn that the field is never read.
 
 <a name="conditional-rules"></a>
 ## Conditional rules
@@ -891,7 +905,7 @@ struct NewUser {
 }
 ```
 
-Register the service through your providers or `with_services`. For plain table lookups, use the built-in [`unique` and `exists`](#database-records) rules instead.
+Register the service through your providers or `with_services`. For a lookup in one table, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
 Use `RuleError::invalid` only when the input itself fails. Service, database, and I/O errors returned with `?` become `RuleError::Failed`, which stops validation immediately. A `laravel::Result` failure keeps its status, headers, and location. A database outage therefore becomes an operational error instead of an "email taken" message. `request.validate()` returns it as `ValidationError::Failed`, which you can [handle yourself](#validating-in-a-handler).
 

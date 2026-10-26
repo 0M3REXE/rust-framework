@@ -471,7 +471,7 @@ pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> lar
 }
 ```
 
-The [`current_password`](validation.md#current-password) rule rejects the form unless its field matches the logged-in user's password. To check a password yourself, `auth.check_password(&password)` returns whether it matches, and `false` for a guest.
+The [`current_password`](validation.md#current-password) rule rejects the form when its field doesn't match the logged-in user's password. To check a password yourself, call `auth.check_password(&password)`. It returns whether the password matches, and `false` for a guest.
 
 With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. With the `file`, `redis`, and `cookie` drivers, those sessions last until they expire, but their old fingerprint stops them from logging the user in.
 

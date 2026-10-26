@@ -7,19 +7,18 @@ use crate::db::template::{is_identifier_path, prepare};
 use crate::db::{self, Driver};
 
 /// Require that no row of a table has the submitted value in a column, such as an email address
-/// that no other user has. Put it in [`Rule::Unique`](super::Rule::Unique).
+/// that no other user has. It converts into [`Rule::Unique`](super::Rule::Unique).
 ///
-/// [`new`](Self::new) takes the field's type. The rule decodes the submitted value into it and binds
-/// it, so form text like `"42"` matches an integer column. A value that doesn't decode passes, and
-/// the field's type reports it. The derive passes the field's type for you.
+/// [`new`](Self::new) takes the field's Rust type. The rule decodes the submitted value as that type
+/// and binds it, so form text like `"42"` matches an integer column. If the value doesn't decode,
+/// the rule passes, and the field reports its type error. The derive supplies the type.
 ///
 /// ```
 /// use laravel::validation::{Rule, Rules, Unique};
 ///
-/// let rules = Rules::new().field(
-///     "email",
-///     [Rule::Required, Rule::Unique(Unique::new::<String>("users", "email").ignore_user())],
-/// );
+/// let rules = Rules::new()
+///     .field("email", [Rule::Required, Rule::Email])
+///     .field("email", [Unique::new::<String>("users", "email").ignore_user()]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Unique {
@@ -29,7 +28,7 @@ pub struct Unique {
 }
 
 /// Require that a row of a table has the submitted value in a column, such as the ID of a category
-/// that exists. Put it in [`Rule::Exists`](super::Rule::Exists).
+/// that exists. It converts into [`Rule::Exists`](super::Rule::Exists).
 ///
 /// [`new`](Self::new) takes the field's type, as for [`Unique`].
 ///
@@ -37,7 +36,7 @@ pub struct Unique {
 /// use laravel::validation::{Exists, Rule, Rules};
 ///
 /// let category = Exists::new::<i64>("categories", "id");
-/// let rules = Rules::new().field("category_id", [Rule::Required, Rule::Exists(category)]);
+/// let rules = Rules::new().field("category_id", [Rule::Required, category.into()]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Exists(Lookup);
@@ -57,15 +56,15 @@ enum Ignore {
     Id(db::Value<'static>),
 }
 
-/// The ID of the row to skip. Text from the request is compared with the column as text, so it
-/// matches integer, UUID and text keys. A typed ID is compared as itself.
+/// The ID of the row to skip. The rule compares text from the request with the column as text, so
+/// it matches integer, UUID, and text keys. It compares a typed ID with the column directly.
 enum Ignored {
     Text(String),
     Value(db::Value<'static>),
 }
 
 impl Unique {
-    /// Check `column` of `table`. Either may be qualified, as in `"app.users"`.
+    /// Check `column` of `table`. Either name may include a schema, as in `"app.users"`.
     pub fn new<T>(table: impl Into<String>, column: impl Into<String>) -> Self
     where
         T: DeserializeOwned + Into<db::Value<'static>>,
@@ -99,7 +98,7 @@ impl Unique {
         self
     }
 
-    /// Skip the row this route parameter names, such as `user` in `/users/{user}`.
+    /// Skip the row that this route parameter names, such as `user` in `/users/{user}`.
     #[must_use]
     pub fn ignore_route(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into()));
@@ -145,7 +144,7 @@ impl Unique {
 }
 
 impl Exists {
-    /// Check `column` of `table`. Either may be qualified, as in `"app.categories"`.
+    /// Check `column` of `table`. Either name may include a schema, as in `"app.categories"`.
     pub fn new<T>(table: impl Into<String>, column: impl Into<String>) -> Self
     where
         T: DeserializeOwned + Into<db::Value<'static>>,
@@ -230,5 +229,17 @@ fn id_text(id: &Value) -> crate::Result<String> {
             500,
             "the `unique` rule ignores the user's row by ID, so the ID must serialize as a number or string",
         )),
+    }
+}
+
+impl From<Unique> for super::Rule {
+    fn from(rule: Unique) -> Self {
+        Self::Unique(rule)
+    }
+}
+
+impl From<Exists> for super::Rule {
+    fn from(rule: Exists) -> Self {
+        Self::Exists(rule)
     }
 }

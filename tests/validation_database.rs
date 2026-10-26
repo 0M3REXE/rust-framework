@@ -104,12 +104,7 @@ async fn update_team(Valid(form): Valid<EditTeam>) -> String {
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
-        .validate_with(|rules| {
-            rules.field(
-                "name",
-                [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team))],
-            )
-        })
+        .validate_with(|rules| rules.field("name", [Unique::new::<String>("teams", "name").ignore(team)]))
         .await?;
 
     Ok(form.name)
@@ -273,7 +268,10 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
     let input = serde_json::from_value(json!({ "name": "Omega" }))?;
     let rules = Rules::new().field(
         "name",
-        [Rule::Unique(Unique::new::<String>("teams", "name").ignore(None::<i64>))],
+        [
+            Rule::Required,
+            Unique::new::<String>("teams", "name").ignore(None::<i64>).into(),
+        ],
     );
     assert!(
         matches!(
@@ -310,7 +308,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
             "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
         ),
     ] {
-        let rules = Rules::new().field("email", [Rule::Unique(rule)]);
+        let rules = Rules::new().field("email", [rule]);
         let Err(ValidationError::Failed(error)) = app.scope(rules.validate(&input)).await else {
             panic!("validation should fail");
         };
