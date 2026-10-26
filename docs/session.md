@@ -73,7 +73,7 @@ Every request with a session writes its row, so each row describes the session a
 | Column | Holds |
 | --- | --- |
 | `id` | The session ID. |
-| `user_id` | The ID of the user logged in through the default [session guard](authentication.md#registering-a-guard), or `NULL` for a guest. If your users have UUIDs, make it a `UUID` or `CHAR(36)` column instead. |
+| `user_id` | The ID of the user logged in through the [session guard](authentication.md#registering-a-guard), or `NULL` for a guest. If your users have UUIDs, make it a `UUID` or `CHAR(36)` column instead. |
 | `ip_address` | The client's IP address, as `request.ip()` reports it, through a [trusted proxy](middleware.md#trusting-proxies) when there is one. |
 | `user_agent` | The client's `User-Agent` header, up to its first 500 characters. |
 | `payload` | The session's data as JSON, encrypted when `SESSION_ENCRYPT=true`. |

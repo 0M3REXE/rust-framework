@@ -99,8 +99,8 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
             app.instance(Users);
             app.instance(Gate::default());
         })
-        .with_auth(|guards, _| {
-            guards.session::<Users>("web");
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
         })
         .with_middleware(|middleware, _| {
             middleware.trust_proxies(["10.0.0.0/8"]);

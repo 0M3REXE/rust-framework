@@ -11,7 +11,7 @@ use crate::http::middleware::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
 
-/// Lets only logged-in users through, as the default guard decides.
+/// Lets only users that the session guard logged in through.
 ///
 /// It sends a guest to the guard's [`redirect_guests_to`](super::SessionGuard::redirect_guests_to)
 /// route. For a `GET` request, the session remembers the page for [`Redirect::intended`]. A
@@ -31,7 +31,7 @@ pub struct Authenticate;
 
 impl Middleware for Authenticate {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = default_guard(&request).await?;
+        let guard = session_guard(&request).await?;
 
         if guard.authenticated(&request).await? {
             return Ok(next.run(request).await);
@@ -118,7 +118,7 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     }
 }
 
-/// Sends logged-in users, as the default guard decides, to the guard's
+/// Sends users that the session guard logged in to its
 /// [`redirect_users_to`](super::SessionGuard::redirect_users_to) route, or else the home page.
 /// Use it for pages only guests need, such as the login page.
 #[derive(Debug, Clone, Copy, Default)]
@@ -126,7 +126,7 @@ pub struct RedirectIfAuthenticated;
 
 impl Middleware for RedirectIfAuthenticated {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = default_guard(&request).await?;
+        let guard = session_guard(&request).await?;
 
         if !guard.authenticated(&request).await? {
             return Ok(next.run(request).await);
@@ -141,10 +141,8 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
-async fn default_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
-    Ok(Arc::clone(
-        services(request)?.resolve::<Registry>().await?.default_guard()?,
-    ))
+async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
+    Ok(Arc::clone(services(request)?.resolve::<Registry>().await?.guard()?))
 }
 
 fn services(request: &Request) -> Result<&Services> {

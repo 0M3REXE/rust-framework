@@ -4,7 +4,7 @@
 - [Setting up](#setting-up)
     - [Your user type](#your-user-type)
     - [Your user provider](#your-user-provider)
-    - [Registering a guard](#registering-a-guard)
+    - [Registering the session guard](#registering-a-guard)
 - [Logging users in](#logging-users-in)
     - [Attempting a login](#attempting-a-login)
     - [Handling a failed login yourself](#handling-a-failed-login-yourself)
@@ -146,15 +146,14 @@ impl UserProvider for Users {
 The provider is an ordinary service, so register it as you would any other, such as with a [service function](container.md#service-functions) or by deriving `Service`.
 
 <a name="registering-a-guard"></a>
-### Registering a guard
+### Registering the session guard
 
-A guard ties a provider to the session. Register one in `src/app.rs`:
+The session guard ties your provider to the session. Register it in `src/app.rs`:
 
 ```rust
 Application::configure()
-    .with_auth(|guards, _| {
-        guards
-            .session::<Users>("web")
+    .with_auth(|auth, _| {
+        auth.session::<Users>()
             .redirect_guests_to(auth::show_login)
             .redirect_users_to(dashboard::show);
     })
@@ -162,9 +161,9 @@ Application::configure()
 
 `redirect_guests_to` names the login page that [`Authenticate`](#protecting-routes) sends guests to. `redirect_users_to` names the page that [`RedirectIfAuthenticated`](#pages-for-guests-only) sends logged-in users to.
 
-The guard's name keeps its session values and cookies apart from other guards'. This guard's remember cookie is `remember_web`.
+An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
-Each guard authenticates one user type, so `Auth<User>` finds the guard for `User`. To log in a second kind of user, such as an `Admin` in its own table, register a second guard with its own provider and take `Auth<Admin>`. The middleware check the first guard you register, the default guard.
+To give some users more access, such as administrators, store a role on your `User` and check it in your handlers or middleware. A [request guard](#request-guards) can authenticate another kind of user without a session, such as an API client.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -427,7 +426,7 @@ pub async fn index(user: Authenticated<User>, orders: Inject<Orders>) -> laravel
 
 A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Omega registers it for you. The guard's user type must still implement `Authenticatable`.
 
-`login`, `attempt`, `validate`, `logout`, and `update_password` need a session. They also need a session guard for the user type. Routes in the `api` group have no session, so these methods return a server error there.
+`login`, `attempt`, `validate`, `logout`, and `update_password` need a session. They also work only for the session guard's user type. Routes in the `api` group have no session, so these methods return a server error there.
 
 One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
 
@@ -597,7 +596,7 @@ Make the email field read-only, with `autocomplete="username"`. A password manag
 
 When the token doesn't check out, `reset` fails as a [validation](validation.md) error does. The browser goes back to the form with "This password reset token is invalid." on the `email` field, and a JSON client gets a `422`. A failed check leaves the token in place, so a wrong guess doesn't cancel the user's link.
 
-The new hash logs the user out of every session and remember cookie, as [changing a password](#changing-a-password) does. With the `database` and `memory` session drivers, `reset` also deletes the user's stored sessions, for users of the default guard.
+The new hash logs the user out of every session and remember cookie, as [changing a password](#changing-a-password) does. With the `database` and `memory` session drivers, `reset` also deletes the user's stored sessions.
 
 The reset also works for a [user without a password](#users-without-passwords). It gives them their first one.
 

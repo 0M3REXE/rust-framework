@@ -73,7 +73,6 @@ impl Middleware for StartSession {
             && !request.prefetch();
         let current_url = remember.then(|| request.full_url());
         let mut identity = Identity::from_request(&request);
-        let user_key = crate::resolve::<crate::auth::Registry>().await?.default_user_key();
 
         let mut response = next.run(request).await;
 
@@ -93,14 +92,10 @@ impl Middleware for StartSession {
         }
 
         let mut saved = session.save();
-        let destroy_others = saved
-            .destroy_others
-            .take()
-            .filter(|(key, _)| user_key.as_ref() == Some(key))
-            .map(|(_, user_id)| user_id);
-        identity.user_id = user_key
-            .and_then(|key| super::lookup(&saved.attributes, &key).cloned())
-            .filter(|id| !id.is_null());
+        let destroy_others = saved.destroy_others.take();
+        identity.user_id = super::lookup(&saved.attributes, crate::auth::USER_ID_KEY)
+            .filter(|id| !id.is_null())
+            .cloned();
         if record {
             response.extensions_mut().insert(SavedSession(saved.attributes.clone()));
         }

@@ -295,7 +295,7 @@ type ServicesFile = Box<dyn FnOnce(&mut Registrar)>;
 type ExceptionsFile = Box<dyn FnOnce(&mut Exceptions, &Config)>;
 type ViewsFile = Box<dyn FnOnce(&mut ViewConfig, &Config)>;
 type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
-type AuthFile = Box<dyn FnOnce(&mut crate::auth::Guards, &Config)>;
+type AuthFile = Box<dyn FnOnce(&mut crate::auth::AuthConfig, &Config)>;
 type SessionsFile = Box<dyn FnOnce(&mut Drivers, &Config)>;
 type CacheFile = Box<dyn FnOnce(&mut crate::cache::Drivers, &Config)>;
 type QueueFile = Box<dyn FnOnce(&mut crate::queue::Drivers, &Config)>;
@@ -473,8 +473,8 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Register the application's [guards](crate::auth::Guards), which log users in and out.
-    /// The first guard is the default guard.
+    /// Register the application's [session guard](crate::auth::AuthConfig), which logs users in
+    /// and out.
     ///
     /// ```
     /// # use laravel::auth::{Authenticatable, UserProvider};
@@ -495,11 +495,11 @@ impl ApplicationBuilder {
     /// #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
     /// # }
     /// # async fn login() {}
-    /// laravel::Application::configure().with_auth(|guards, _| {
-    ///     guards.session::<Users>("web").redirect_guests_to(login);
+    /// laravel::Application::configure().with_auth(|auth, _| {
+    ///     auth.session::<Users>().redirect_guests_to(login);
     /// });
     /// ```
-    pub fn with_auth(mut self, configure: impl FnOnce(&mut crate::auth::Guards, &Config) + 'static) -> Self {
+    pub fn with_auth(mut self, configure: impl FnOnce(&mut crate::auth::AuthConfig, &Config) + 'static) -> Self {
         self.auth.push(Box::new(configure));
         self
     }
@@ -821,11 +821,11 @@ impl ApplicationBuilder {
             configure(&mut registrar.events, config);
         }
 
-        let mut guards = crate::auth::Guards::default();
+        let mut auth = crate::auth::AuthConfig::default();
         for configure in std::mem::take(&mut self.auth) {
-            configure(&mut guards, config);
+            configure(&mut auth, config);
         }
-        registrar.instance(guards.finish());
+        registrar.instance(auth.finish());
 
         for configure in std::mem::take(&mut self.sessions) {
             configure(&mut registrar.sessions, config);

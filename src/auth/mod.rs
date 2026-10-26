@@ -1,8 +1,8 @@
 //! Authentication: logging users in and out with the session.
 //!
 //! Your application tells Laravel Omega how to find its users by implementing [`UserProvider`] for
-//! a service, such as a `Users` repository, and [`Authenticatable`] for its user type. Register a
-//! guard for them in `src/app.rs`:
+//! a service, such as a `Users` repository, and [`Authenticatable`] for its user type. Register the
+//! session guard for them in `src/app.rs`:
 //!
 //! ```no_run
 //! # mod app {
@@ -27,9 +27,8 @@
 //! # pub async fn dashboard() {}
 //! # }
 //! # use app::*;
-//! laravel::Application::configure().with_auth(|guards, _| {
-//!     guards
-//!         .session::<Users>("web")
+//! laravel::Application::configure().with_auth(|auth, _| {
+//!     auth.session::<Users>()
 //!         .redirect_guests_to(login)
 //!         .redirect_users_to(dashboard);
 //! });
@@ -45,8 +44,7 @@ mod guard;
 mod middleware;
 mod passwords;
 
-use std::any::{Any, TypeId, type_name};
-use std::collections::HashMap;
+use std::any::{Any, type_name};
 use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::sync::Arc;
@@ -139,8 +137,8 @@ pub trait Authenticatable: Clone + Send + Sync + 'static {
 /// Finds and updates an application's users, for a guard.
 ///
 /// Implement it for a [service](crate::container), such as a `Users` repository that queries the
-/// `users` table, and register a guard for it with
-/// [`Guards::session`]. The container resolves the service when a request first uses the guard.
+/// `users` table, and register the session guard for it with
+/// [`AuthConfig::session`]. The container resolves the service when a request first uses the guard.
 ///
 /// ```no_run
 /// # #[cfg(feature = "database")] mod example {
@@ -282,92 +280,72 @@ pub trait RequestGuard: Send + Sync + 'static {
     fn user(&self, request: &Request) -> impl Future<Output = Result<Option<Self::User>>> + Send;
 }
 
-/// The application's guards, which [`with_auth`](crate::foundation::ApplicationBuilder::with_auth)
+/// The application's session guard, which [`with_auth`](crate::foundation::ApplicationBuilder::with_auth)
 /// registers.
 ///
-/// Each guard authenticates one user type, so [`Auth<User>`](Auth) finds its guard by the type.
-/// The first guard is the default guard, which [`Authenticate`] and [`RedirectIfAuthenticated`]
-/// check.
+/// An application logs users in with one session guard, for one user type. To authenticate requests
+/// some other way, such as by an API key, implement a [`RequestGuard`] instead.
 #[derive(Default)]
-pub struct Guards {
-    entries: Vec<Entry>,
+pub struct AuthConfig {
+    guard: Option<Entry>,
 }
 
 /// Resolves a guard's provider from the container.
 pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<Arc<dyn Provider<U>>>>;
 
 struct Entry {
-    name: String,
-    user: TypeId,
     user_type: &'static str,
     redirects: Redirects,
-    build: fn(&str, Redirects) -> Arc<dyn ErasedGuard>,
+    build: fn(Redirects) -> Arc<dyn ErasedGuard>,
 }
 
-/// Where a guard's middleware send users, set on [`SessionGuard`].
+/// Where the session guard's middleware send users, set on [`SessionGuard`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Redirects {
     pub(crate) guests: Option<HandlerId>,
     pub(crate) users: Option<HandlerId>,
 }
 
-impl Guards {
-    /// Register a guard that keeps users logged in with the session, and remembers them with a
-    /// cookie, for the users a provider finds.
-    ///
-    /// The name keeps this guard's session values and cookies apart from other guards'. The
-    /// remember cookie is `remember_{name}`.
+impl AuthConfig {
+    /// Log users in with the session, and remember them with a cookie, for the users a provider
+    /// finds.
     ///
     /// # Panics
     ///
-    /// Panics when another guard has the same name or authenticates the same user type.
+    /// Panics when the application already has a session guard.
     #[track_caller]
-    pub fn session<P: UserProvider>(&mut self, name: &str) -> SessionGuard<'_> {
-        let user = TypeId::of::<P::User>();
-        let user_type = type_name::<P::User>();
-
-        if self.entries.iter().any(|entry| entry.name == name) {
-            panic!("a guard named `{name}` is already registered");
-        }
-        if self.entries.iter().any(|entry| entry.user == user) {
-            panic!("a guard for `{user_type}` is already registered: each user type has one guard");
+    pub fn session<P: UserProvider>(&mut self) -> SessionGuard<'_> {
+        if let Some(entry) = &self.guard {
+            panic!(
+                "the session guard already logs in `{}`: an application has one session guard, so \
+                 authenticate other users with a `RequestGuard`",
+                entry.user_type
+            );
         }
 
-        self.entries.push(Entry {
-            name: name.to_owned(),
-            user,
-            user_type,
+        let entry = self.guard.insert(Entry {
+            user_type: type_name::<P::User>(),
             redirects: Redirects::default(),
             build: build::<P>,
         });
 
-        let entry = self.entries.last_mut().expect("the guard was just pushed");
         SessionGuard(&mut entry.redirects)
     }
 
     pub(crate) fn finish(self) -> Registry {
-        let mut registry = Registry::default();
-
-        for entry in self.entries {
-            registry.default.get_or_insert(entry.user);
-            registry
-                .guards
-                .insert(entry.user, (entry.build)(&entry.name, entry.redirects));
-        }
-
-        registry
+        Registry(self.guard.map(|entry| (entry.build)(entry.redirects)))
     }
 }
 
-impl fmt::Debug for Guards {
+impl fmt::Debug for AuthConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list()
-            .entries(self.entries.iter().map(|entry| (&entry.name, entry.user_type)))
+        f.debug_struct("AuthConfig")
+            .field("session", &self.guard.as_ref().map(|entry| entry.user_type))
             .finish()
     }
 }
 
-/// A session guard's options, from [`Guards::session`].
+/// The session guard's options, from [`AuthConfig::session`].
 #[derive(Debug)]
 pub struct SessionGuard<'a>(&'a mut Redirects);
 
@@ -387,34 +365,19 @@ impl SessionGuard<'_> {
     }
 }
 
-/// The registered guards, by user type, as the container holds them. The first is the default.
-#[derive(Default)]
-pub(crate) struct Registry {
-    guards: HashMap<TypeId, Arc<dyn ErasedGuard>>,
-    default: Option<TypeId>,
-}
+/// The session guard, if the application has one, as the container holds it.
+pub(crate) struct Registry(Option<Arc<dyn ErasedGuard>>);
 
-/// The session key under which a guard stores its logged-in user.
-pub(crate) fn session_key(guard: &str) -> String {
-    format!("_auth.{guard}")
-}
+/// The session key under which the session guard stores its logged-in user.
+pub(crate) const SESSION_KEY: &str = "_auth.web";
 
-/// The session key of a guard's logged-in user ID, under its session key.
-pub(crate) fn user_id_key(session_key: &str) -> String {
-    format!("{session_key}.id")
-}
+/// The session key of the logged-in user's ID, inside [`SESSION_KEY`], which the `database` session
+/// store records as the session's `user_id`.
+pub(crate) const USER_ID_KEY: &str = "_auth.web.id";
 
 impl Registry {
-    /// The session key of the default guard's user ID, which the `database` session store
-    /// records as the session's `user_id`.
-    pub(crate) fn default_user_key(&self) -> Option<String> {
-        let guard = self.guards.get(&self.default?)?;
-
-        Some(user_id_key(guard.session_key()))
-    }
-
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
-        let guard = Arc::clone(self.guards.get(&TypeId::of::<U>())?);
+        let guard = Arc::clone(self.0.as_ref()?);
 
         (guard as Arc<dyn Any + Send + Sync>).downcast().ok()
     }
@@ -424,31 +387,32 @@ impl Registry {
             let user = type_name::<U>();
             crate::abort_with(
                 500,
-                format!("no guard authenticates `{user}`: register one with `with_auth`, as in `guards.session::<Users>(\"web\")`"),
+                format!(
+                    "no session guard logs in `{user}`: `with_auth` registers the application's one session guard, as in \
+                     `auth.session::<Users>()`, and a `RequestGuard` authenticates other user types"
+                ),
             )
         })
     }
 
-    fn default_guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
-        self.default
-            .and_then(|user| self.guards.get(&user))
-            .ok_or_else(|| crate::abort_with(500, "there's no guard: register one with `with_auth`"))
+    fn guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
+        self.0
+            .as_ref()
+            .ok_or_else(|| crate::abort_with(500, "there's no session guard: register one with `with_auth`"))
     }
 }
 
-/// A guard, without its user type, for the middleware. [`Auth`] downcasts it to its definition.
+/// The session guard, without its user type, for the middleware. [`Auth`] downcasts it to its
+/// definition.
 pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
     fn redirects(&self) -> Redirects;
-
-    /// The session key under which the guard stores its logged-in user.
-    fn session_key(&self) -> &str;
 }
 
-fn build<P: UserProvider>(name: &str, redirects: Redirects) -> Arc<dyn ErasedGuard> {
-    Arc::new(guard::Definition::<P::User>::new(name, redirects, provider::<P>))
+fn build<P: UserProvider>(redirects: Redirects) -> Arc<dyn ErasedGuard> {
+    Arc::new(guard::Definition::<P::User>::new(redirects, provider::<P>))
 }
 
 fn provider<P: UserProvider>(services: Services) -> BoxFuture<'static, Result<Arc<dyn Provider<P::User>>>> {

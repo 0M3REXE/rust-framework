@@ -9,7 +9,6 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use http::request::Parts;
 use serde::{Deserialize, Serialize};
 
-use super::guard::Definition;
 use super::{Authenticatable, Provider, Registry};
 use crate::cache::{CacheManager, Repository};
 use crate::container::Services;
@@ -75,7 +74,6 @@ const INVALID: &str = "This password reset token is invalid.";
 /// only once, and a new link replaces the old one. Every server must share the store, so tokens
 /// can't use the `memory` store behind a load balancer, or the `discard` store at all.
 pub struct Passwords<U: Authenticatable> {
-    definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     cache: Repository,
     encrypter: Arc<Encrypter>,
@@ -116,7 +114,6 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             .shared()?;
 
         Ok(Self {
-            definition,
             provider,
             cache,
             encrypter,
@@ -206,7 +203,7 @@ impl<U: Authenticatable> Passwords<U> {
     /// It hashes the password, deletes the token, so the link works once, and stores the hash with
     /// the provider's [`update_password`](super::UserProvider::update_password). The new hash logs
     /// out the user's sessions and remember cookies everywhere. With the `database` and `memory`
-    /// session drivers, the stored sessions of the default guard's users are deleted too.
+    /// session drivers, the user's stored sessions are deleted too.
     ///
     /// It doesn't log the user in. To do that, pass the user it returns to
     /// [`Auth::login`](super::Auth::login).
@@ -233,10 +230,7 @@ impl<U: Authenticatable> Passwords<U> {
         let user = self.provider.find(&user.auth_id()).await?.ok_or_else(invalid)?;
 
         if let Some(session) = &self.session {
-            session.destroy_other_sessions(
-                &super::user_id_key(&self.definition.session_key),
-                serde_json::to_value(user.auth_id())?,
-            );
+            session.destroy_other_sessions(serde_json::to_value(user.auth_id())?);
         }
 
         Ok(user)
@@ -249,7 +243,7 @@ impl<U: Authenticatable> Passwords<U> {
             id => id.to_string(),
         };
 
-        Ok(format!("password_reset:{}:{id}", self.definition.name))
+        Ok(format!("password_reset:web:{id}"))
     }
 }
 

@@ -321,9 +321,8 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 })
             });
         })
-        .with_auth(|guards, _| {
-            guards
-                .session::<Users>("web")
+        .with_auth(|auth, _| {
+            auth.session::<Users>()
                 .redirect_guests_to(show_login)
                 .redirect_users_to(dashboard);
         })
@@ -1013,4 +1012,14 @@ async fn a_token_resets_once_when_requests_race() {
 
     let errors = [reset_error(&first), reset_error(&second)];
     assert_eq!(errors.iter().filter(|error| error.is_none()).count(), 1, "{errors:?}");
+}
+
+#[test]
+#[should_panic(expected = "an application has one session guard")]
+fn applications_have_one_session_guard() {
+    configure(&Arc::new(Users::default()))
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .create();
 }

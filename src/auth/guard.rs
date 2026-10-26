@@ -11,6 +11,7 @@ use subtle::ConstantTimeEq;
 
 use super::{
     Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Redirects, Registry, ResolveProvider,
+    SESSION_KEY,
 };
 use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
@@ -29,24 +30,18 @@ const TOKEN_LENGTH: usize = 60;
 /// The message a failed [`Auth::attempt`] gives the `email` field.
 const FAILED: &str = "These credentials do not match our records.";
 
-/// A guard's options and provider, for one user type.
+/// The session guard's remember cookie.
+const COOKIE: &str = "remember_web";
+
+/// The session guard's options and provider, for its user type.
 pub(crate) struct Definition<U: Authenticatable> {
-    pub(super) name: String,
-    pub(super) session_key: String,
-    cookie: String,
     redirects: Redirects,
     pub(super) provider: ResolveProvider<U>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(name: &str, redirects: Redirects, provider: ResolveProvider<U>) -> Self {
-        Self {
-            name: name.to_owned(),
-            session_key: super::session_key(name),
-            cookie: format!("remember_{name}"),
-            redirects,
-            provider,
-        }
+    pub(crate) fn new(redirects: Redirects, provider: ResolveProvider<U>) -> Self {
+        Self { redirects, provider }
     }
 }
 
@@ -57,10 +52,6 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn redirects(&self) -> Redirects {
         self.redirects
-    }
-
-    fn session_key(&self) -> &str {
-        &self.session_key
     }
 }
 
@@ -122,8 +113,8 @@ impl AuthCache {
 /// password logs the user out everywhere else.
 ///
 /// On a route that [`Authenticate::via`](super::Authenticate::via) protects, the user is the one
-/// that route's [`RequestGuard`](super::RequestGuard) authenticated. Without a session guard for `U`, the methods
-/// that use the session, such as `login` and `logout`, fail there.
+/// that route's [`RequestGuard`](super::RequestGuard) authenticated. When `U` isn't the session guard's user
+/// type, the methods that use the session, such as `login` and `logout`, fail there.
 pub struct Auth<U: Authenticatable>(Arc<State<U>>);
 
 struct State<U: Authenticatable> {
@@ -131,10 +122,9 @@ struct State<U: Authenticatable> {
     current: Mutex<Current<U>>,
 }
 
-/// The session guard's parts, which only `Auth`s for a user type with a session guard, on a route
-/// with a session, have.
+/// The session guard's parts, which only `Auth`s for the session guard's user type, on a route with a
+/// session, have.
 struct Stateful<U: Authenticatable> {
-    definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     session: Session,
     encrypter: Arc<Encrypter>,
@@ -320,12 +310,11 @@ impl<U: Authenticatable> Auth<U> {
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<CookiesDecrypted>()
-                    .filter(|cookies| cookies.decrypted(&definition.cookie))
-                    .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == definition.cookie))
+                    .filter(|cookies| cookies.decrypted(COOKIE))
+                    .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == COOKIE))
                     .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
 
                 Some(Stateful {
-                    definition,
                     provider,
                     session,
                     encrypter,
@@ -547,10 +536,9 @@ impl<U: Authenticatable> Auth<U> {
         };
 
         self.start_session(state, &user)?;
-        state.session.destroy_other_sessions(
-            &super::user_id_key(&state.definition.session_key),
-            serde_json::to_value(user.auth_id())?,
-        );
+        state
+            .session
+            .destroy_other_sessions(serde_json::to_value(user.auth_id())?);
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }
@@ -598,7 +586,7 @@ impl<U: Authenticatable> Auth<U> {
             return Ok(None);
         };
 
-        if let Some(stored) = state.session.get::<Stored<U::Id>>(&state.definition.session_key) {
+        if let Some(stored) = state.session.get::<Stored<U::Id>>(SESSION_KEY) {
             let user = state.provider.find(&stored.id).await?;
 
             if let Some(user) = user.filter(|user| fingerprint_matches(state, user, &stored.fingerprint)) {
@@ -636,7 +624,7 @@ impl<U: Authenticatable> Auth<U> {
     fn start_session(&self, state: &Stateful<U>, user: &U) -> Result<()> {
         state.session.regenerate()?;
         state.session.put(
-            &state.definition.session_key,
+            SESSION_KEY,
             Stored {
                 id: user.auth_id(),
                 fingerprint: fingerprint(user, state.encrypter.key()),
@@ -673,7 +661,7 @@ impl<U: Authenticatable> Auth<U> {
             token: token.clone(),
             fingerprint: fingerprint(user, state.encrypter.key()),
         })?;
-        cookies.queue(Cookie::new(state.definition.cookie.clone(), value).forever());
+        cookies.queue(Cookie::new(COOKIE, value).forever());
         self.current().remember_token = Some(token);
 
         Ok(())
@@ -683,7 +671,7 @@ impl<U: Authenticatable> Auth<U> {
         if (state.remembered.is_some() || self.current().remember_token.is_some())
             && let Some(cookies) = &state.cookies
         {
-            cookies.forget(&state.definition.cookie);
+            cookies.forget(COOKIE);
         }
     }
 

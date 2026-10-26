@@ -95,9 +95,8 @@ struct Store {
     /// session has had since, because the new IDs were never stored.
     started_as: String,
     migrated: bool,
-    /// The user whose other sessions to destroy once this one is saved: the session key of their
-    /// guard's user ID, and the ID.
-    destroy_others: Option<(String, Value)>,
+    /// The ID of the user whose other sessions to destroy once this one is saved.
+    destroy_others: Option<Value>,
 }
 
 impl Session {
@@ -296,11 +295,9 @@ impl Session {
         self.store().put("_previous.url", Value::String(url.to_owned()));
     }
 
-    /// Destroy a user's other stored sessions once this one is saved. `user_id_key` is the session
-    /// key of their guard's user ID. Only the default guard's users are recorded with their
-    /// sessions, so other guards' users have no stored sessions to destroy.
-    pub(crate) fn destroy_other_sessions(&self, user_id_key: &str, user_id: Value) {
-        self.store().destroy_others = Some((user_id_key.to_owned(), user_id));
+    /// Destroy the other stored sessions of the user whose ID is `user_id` once this one is saved.
+    pub(crate) fn destroy_other_sessions(&self, user_id: Value) {
+        self.store().destroy_others = Some(user_id);
     }
 
     pub(crate) fn save(&self) -> Saved {
@@ -326,7 +323,7 @@ pub(crate) struct Saved {
     pub(crate) id: String,
     pub(crate) attributes: Map<String, Value>,
     pub(crate) destroy: Option<String>,
-    pub(crate) destroy_others: Option<(String, Value)>,
+    pub(crate) destroy_others: Option<Value>,
 }
 
 impl Store {
