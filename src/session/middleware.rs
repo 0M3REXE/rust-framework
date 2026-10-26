@@ -4,7 +4,7 @@ use http::{Method, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use super::store::{ErasedStore, Identity};
+use super::store::{ErasedStore, Identity, Write};
 use super::{Flash, ID_LENGTH, RecordSession, Saved, SavedSession, Session, SessionSeed, session_cookie};
 use crate::config::session::Session as SessionConfig;
 use crate::context::Context;
@@ -160,17 +160,18 @@ impl Backend {
         match self {
             Self::Store(store) => {
                 // A regenerated ID has never been stored...
-                let exists = match saved.destroy {
+                let write = match saved.destroy {
                     Some(old) => {
                         store.destroy(&old).await?;
-                        false
+                        Write::New
                     }
-                    None => stored,
+                    None if stored => Write::Existing,
+                    None => Write::New,
                 };
 
                 let payload = encode(&saved.attributes, encrypter)?;
                 store
-                    .write(&saved.id, payload, config.lifetime, identity, exists)
+                    .write(&saved.id, payload, config.lifetime, identity, write)
                     .await?;
 
                 // The password fingerprint already logs the other sessions out, so a failure here leaves them

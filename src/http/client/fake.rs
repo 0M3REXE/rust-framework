@@ -7,7 +7,7 @@ use http::header::{self, HeaderName, HeaderValue};
 use http::{HeaderMap, StatusCode};
 use serde::Serialize;
 
-use super::{ConnectionError, Error, Request, Response};
+use super::{ConnectionError, Error, InvalidRequest, Request, Response};
 use crate::context::Context;
 use crate::http::IntoStatusCode;
 use crate::str::resembles;
@@ -404,12 +404,12 @@ impl FakeHandler {
             Kind::Callback(respond) => respond(request).respond(request),
             Kind::Sequence(sequence) => match sequence.next() {
                 Some(handler) => handler.respond(request),
-                None => Err(Error::Invalid(format!(
+                None => Err(Error::Invalid(InvalidRequest::new(format!(
                     "the fake response sequence for {} {} has no responses left: add more, or one \
                      to give `when_empty`",
                     request.method(),
                     request.url()
-                ))),
+                )))),
             },
         }
     }
@@ -538,12 +538,12 @@ impl Recording {
         match handler {
             Some(handler) => Answer::Faked(handler.respond(request)),
             None if allowed => Answer::Allowed,
-            None if prevent_stray_requests => Answer::Stray(Error::Invalid(format!(
+            None if prevent_stray_requests => Answer::Stray(Error::Invalid(InvalidRequest::stray(format!(
                 "no fake matches the request {} {}, and stray requests are prevented: fake it with \
                  `with`, or allow it to reach the network with `allow_stray_requests`",
                 request.method(),
                 request.url()
-            ))),
+            )))),
             None => Answer::Faked(Ok(response().into_response(request))),
         }
     }

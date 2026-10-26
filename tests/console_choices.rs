@@ -83,7 +83,7 @@ impl Setup {
                 "empty-multiple" => vec![],
                 _ => vec![Feature::Queues, Feature::Mail],
             })
-            .validate(move |values: &Vec<Feature>| {
+            .validate(move |values: &[Feature]| {
                 assert_eq!(values.first(), Some(&Feature::Mail));
                 if reject { Err("Features rejected.") } else { Ok(()) }
             })

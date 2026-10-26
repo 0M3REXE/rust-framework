@@ -51,7 +51,7 @@ impl Profile {
             .multiselect("Roles?", ["admin", "editor", "viewer"])
             .searchable()
             .default(["editor"])
-            .validate(|roles: &Vec<String>| {
+            .validate(|roles: &[String]| {
                 if roles.len() > 2 {
                     Err("Select at most two roles.")
                 } else {
@@ -91,25 +91,32 @@ struct Input {
 #[laravel::console::command]
 impl Input {
     async fn handle(self, console: &mut Console) -> laravel::Result<()> {
+        let reject_invalid = |value: &String| {
+            if value == "invalid" {
+                Err("Value was rejected.")
+            } else {
+                Ok(())
+            }
+        };
         match self.kind.as_str() {
-            "text" | "password" => {
-                let prompt = if self.kind == "password" {
-                    console.password("Value?")
-                } else {
-                    console.ask("Value?")
-                };
-                let mut prompt = prompt.required(self.required).validate(|value: &String| {
-                    if value == "invalid" {
-                        Err("Value was rejected.")
-                    } else {
-                        Ok(())
-                    }
-                });
+            "text" => {
+                let mut prompt = console.ask("Value?").required(self.required).validate(reject_invalid);
                 if let Some(default) = self.default {
                     prompt = prompt.default(default);
                 }
                 if self.invalid_configuration {
                     prompt = prompt.multiline().autocomplete(["valid"]);
+                }
+                let value = prompt.await?;
+                console.line(format!("Accepted {} characters.", value.len()));
+            }
+            "password" => {
+                let mut prompt = console
+                    .password("Value?")
+                    .required(self.required)
+                    .validate(reject_invalid);
+                if let Some(default) = self.default {
+                    prompt = prompt.default(default);
                 }
                 let value = prompt.await?;
                 console.line(format!("Accepted {} characters.", value.len()));

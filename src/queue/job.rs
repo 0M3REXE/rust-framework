@@ -180,12 +180,25 @@ impl fmt::Display for JobId {
 }
 
 impl FromStr for JobId {
-    type Err = uuid::Error;
+    type Err = ParseIdError;
 
     fn from_str(id: &str) -> Result<Self, Self::Err> {
-        id.parse().map(Self)
+        id.parse().map(Self).map_err(ParseIdError)
     }
 }
+
+/// Text that isn't a [`JobId`] or [`BatchId`](super::BatchId), because it isn't a UUID.
+///
+/// ```
+/// use laravel::queue::{BatchId, JobId, ParseIdError};
+///
+/// let error: ParseIdError = "not-an-id".parse::<JobId>().unwrap_err();
+/// assert_eq!(error.to_string(), "the ID isn't a UUID");
+/// assert!("not-an-id".parse::<BatchId>().is_err());
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the ID isn't a UUID")]
+pub struct ParseIdError(#[source] pub(super) uuid::Error);
 
 /// A job ran longer than its `timeout`, and was stopped.
 ///

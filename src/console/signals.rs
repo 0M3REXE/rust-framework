@@ -16,6 +16,7 @@ use tokio::sync::mpsc;
 /// # assert_eq!(signal, Signal::Interrupt);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Signal {
     /// Ctrl+C, which is `SIGINT` on Unix.
     Interrupt,

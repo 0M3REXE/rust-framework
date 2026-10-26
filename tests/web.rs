@@ -12,7 +12,7 @@ use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Redirect, Request, Response, header};
 use laravel::routing::Router;
-use laravel::session::{Identity, MemoryStore, Session, SessionStore};
+use laravel::session::{Identity, MemoryStore, Session, SessionStore, Write};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
 use laravel::validation::{Valid, Validate};
@@ -282,10 +282,10 @@ impl SessionStore for CountingStore {
         payload: String,
         lifetime: Duration,
         identity: &Identity,
-        exists: bool,
+        write: Write,
     ) -> laravel::Result<()> {
         self.writes.fetch_add(1, Ordering::SeqCst);
-        self.sessions.write(id, payload, lifetime, identity, exists).await
+        self.sessions.write(id, payload, lifetime, identity, write).await
     }
 
     async fn destroy(&self, id: &str) -> laravel::Result<()> {

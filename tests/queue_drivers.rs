@@ -8,7 +8,7 @@ use laravel::config::queue::ConnectionConfig;
 use laravel::console::Signal;
 use laravel::container::Inject;
 use laravel::foundation::StartupError;
-use laravel::queue::{Attempt, Driver, ReservedJob, job};
+use laravel::queue::{Attempt, Driver, Reservation, ReservedJob, job};
 use laravel::testing::{MakesConsoleRequests, TestCommandResult};
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
@@ -143,21 +143,21 @@ impl ReservedJob for MemoryJob {
         self.attempts
     }
 
-    async fn renew(&self) -> laravel::Result<bool> {
-        Ok(true)
+    async fn renew(&self) -> laravel::Result<Reservation> {
+        Ok(Reservation::Held)
     }
 
-    async fn delete(&self) -> laravel::Result<bool> {
-        Ok(true)
+    async fn delete(&self) -> laravel::Result<Reservation> {
+        Ok(Reservation::Held)
     }
 
-    async fn release(&self, _delay: Duration) -> laravel::Result<bool> {
+    async fn release(&self, _delay: Duration) -> laravel::Result<Reservation> {
         self.memory
             .jobs
             .lock()
             .unwrap()
             .push_back((self.queue.clone(), self.payload.clone(), self.attempts));
-        Ok(true)
+        Ok(Reservation::Held)
     }
 }
 

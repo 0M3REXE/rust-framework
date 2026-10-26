@@ -51,7 +51,7 @@ pub use row::{__DecodeSealed, __decode_enum};
 pub use row::{AnyRow, ColumnIndex, Decode, FromRow};
 pub use transaction::AnyTransaction;
 pub use value::Nullable;
-pub use value::Value;
+pub use value::{EncodedJson, Value};
 
 /// The database dialect selected by a logical connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

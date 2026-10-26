@@ -21,7 +21,7 @@ use crate::http::Request;
 /// ```
 /// use std::time::Duration;
 ///
-/// use laravel::session::{Identity, SessionStore};
+/// use laravel::session::{Identity, SessionStore, Write};
 ///
 /// struct MemcachedStore { /* a client */ }
 ///
@@ -37,7 +37,7 @@ use crate::http::Request;
 ///         payload: String,
 ///         lifetime: Duration,
 ///         _identity: &Identity,
-///         _exists: bool,
+///         _write: Write,
 ///     ) -> laravel::Result<()> {
 ///         // set session:{id} 0 lifetime payload: Memcached expires it, so there's no garbage to collect...
 ///         # Ok(())
@@ -65,13 +65,13 @@ pub trait SessionStore: Send + Sync + 'static {
     /// use `lifetime`, and stores that keep who a session belongs to can
     /// use `identity`, from the request saving it.
     ///
-    /// `exists` is `true` when [`read`](Self::read) found the session at the
-    /// start of the request. Another request may have destroyed the session
-    /// since then, such as by logging out. If the store can write only to a
-    /// session that's still stored, it should, so the destroyed session stays
-    /// destroyed. The `database` driver does this. When `exists` is `false`,
-    /// such as for a new or regenerated ID, the store creates the session or
-    /// overwrites an expired copy.
+    /// `write` is [`Write::Existing`] when [`read`](Self::read) found the
+    /// session at the start of the request. Another request may have destroyed
+    /// the session since then, such as by logging out. If the store can write
+    /// only to a session that's still stored, it should, so the destroyed
+    /// session stays destroyed. The `database` driver does this. For
+    /// [`Write::New`], such as for a new or regenerated ID, the store creates
+    /// the session or overwrites an expired copy.
     ///
     /// # Errors
     ///
@@ -82,7 +82,7 @@ pub trait SessionStore: Send + Sync + 'static {
         payload: String,
         lifetime: Duration,
         identity: &Identity,
-        exists: bool,
+        write: Write,
     ) -> impl Future<Output = Result<()>> + Send;
 
     /// Remove a session, such as after its ID was regenerated.
@@ -120,6 +120,15 @@ pub trait SessionStore: Send + Sync + 'static {
     }
 }
 
+/// Whether a [`SessionStore::write`] saves a session the request read, or a new one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Write {
+    /// The request read the session from the store, though another request may have destroyed it since.
+    Existing,
+    /// The session is new, or has a regenerated ID, so the store hasn't seen it.
+    New,
+}
+
 impl<S: SessionStore> SessionStore for Arc<S> {
     async fn read(&self, id: &str, lifetime: Duration) -> Result<Option<String>> {
         self.as_ref().read(id, lifetime).await
@@ -131,9 +140,9 @@ impl<S: SessionStore> SessionStore for Arc<S> {
         payload: String,
         lifetime: Duration,
         identity: &Identity,
-        exists: bool,
+        write: Write,
     ) -> Result<()> {
-        self.as_ref().write(id, payload, lifetime, identity, exists).await
+        self.as_ref().write(id, payload, lifetime, identity, write).await
     }
 
     async fn destroy(&self, id: &str) -> Result<()> {
@@ -234,7 +243,7 @@ impl SessionStore for FileStore {
         payload: String,
         _lifetime: Duration,
         _identity: &Identity,
-        _exists: bool,
+        _write: Write,
     ) -> Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
 
@@ -331,7 +340,7 @@ impl SessionStore for MemoryStore {
         payload: String,
         _lifetime: Duration,
         identity: &Identity,
-        _exists: bool,
+        _write: Write,
     ) -> Result<()> {
         let stored = Stored {
             payload,
@@ -368,7 +377,7 @@ pub(super) trait ErasedStore: Send + Sync {
         payload: String,
         lifetime: Duration,
         identity: &'a Identity,
-        exists: bool,
+        write: Write,
     ) -> BoxFuture<'a, Result<()>>;
     fn destroy<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>>;
     fn destroy_others<'a>(&'a self, user_id: &'a serde_json::Value, except: &'a str) -> BoxFuture<'a, Result<()>>;
@@ -386,9 +395,9 @@ impl<S: SessionStore> ErasedStore for S {
         payload: String,
         lifetime: Duration,
         identity: &'a Identity,
-        exists: bool,
+        write: Write,
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(SessionStore::write(self, id, payload, lifetime, identity, exists))
+        Box::pin(SessionStore::write(self, id, payload, lifetime, identity, write))
     }
 
     fn destroy<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<()>> {
@@ -408,7 +417,7 @@ impl<S: SessionStore> ErasedStore for S {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{FileStore, Identity, MemoryStore, SessionStore, is_expired};
+    use super::{FileStore, Identity, MemoryStore, SessionStore, Write, is_expired};
 
     const HOUR: Duration = Duration::from_secs(3600);
 
@@ -416,7 +425,7 @@ mod tests {
     async fn memory_stores_keep_sessions_until_they_expire() {
         let store = MemoryStore::default();
         store
-            .write("abc", "payload".to_owned(), HOUR, &Identity::default(), false)
+            .write("abc", "payload".to_owned(), HOUR, &Identity::default(), Write::New)
             .await
             .unwrap();
 
@@ -428,11 +437,11 @@ mod tests {
     async fn memory_stores_destroy_and_collect_sessions() {
         let store = MemoryStore::default();
         store
-            .write("kept", "{}".to_owned(), HOUR, &Identity::default(), false)
+            .write("kept", "{}".to_owned(), HOUR, &Identity::default(), Write::New)
             .await
             .unwrap();
         store
-            .write("destroyed", "{}".to_owned(), HOUR, &Identity::default(), false)
+            .write("destroyed", "{}".to_owned(), HOUR, &Identity::default(), Write::New)
             .await
             .unwrap();
         store.destroy("destroyed").await.unwrap();
@@ -457,7 +466,10 @@ mod tests {
             ("someone", user(8)),
             ("guest", Identity::default()),
         ] {
-            store.write(id, "{}".to_owned(), HOUR, &identity, false).await.unwrap();
+            store
+                .write(id, "{}".to_owned(), HOUR, &identity, Write::New)
+                .await
+                .unwrap();
         }
 
         store.destroy_others(&7.into(), "current").await.unwrap();
@@ -489,7 +501,7 @@ mod tests {
         let store = FileStore::new(&directory);
 
         store
-            .write("abc", "payload".to_owned(), HOUR, &Identity::default(), false)
+            .write("abc", "payload".to_owned(), HOUR, &Identity::default(), Write::New)
             .await
             .unwrap();
         assert_eq!(store.read("abc", HOUR).await.unwrap().as_deref(), Some("payload"));
@@ -513,7 +525,11 @@ mod tests {
             let writes = payloads.iter().map(|payload| {
                 let store = store.clone();
                 let payload = payload.clone();
-                tokio::spawn(async move { store.write("abc", payload, HOUR, &Identity::default(), false).await })
+                tokio::spawn(async move {
+                    store
+                        .write("abc", payload, HOUR, &Identity::default(), Write::New)
+                        .await
+                })
             });
 
             for write in futures_util::future::join_all(writes).await {

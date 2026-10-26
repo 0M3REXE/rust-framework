@@ -15,7 +15,7 @@ use super::body::Outgoing;
 use super::error::redact;
 use super::fake::{Answer, Fakes, Recording};
 use super::stream::{Body, StreamedResponse, within};
-use super::{ConnectionError, Error, PendingRequest, Request, Response};
+use super::{ConnectionError, Error, InvalidRequest, PendingRequest, Request, Response};
 use crate::clock::exact_duration;
 use crate::container::{Inject, Registrar};
 use crate::context::Context;
@@ -65,7 +65,7 @@ const ERROR_BODY_LIMIT: usize = 8 * 1024;
 pub struct Client {
     timeout: Duration,
     connect_timeout: Duration,
-    user_agent: Result<HeaderValue, String>,
+    user_agent: Result<HeaderValue, InvalidRequest>,
     before_sending: Vec<BeforeSending>,
     after_response: Vec<AfterResponse>,
     configure_transport: Vec<ConfigureTransport>,
@@ -202,7 +202,7 @@ impl Client {
     #[must_use]
     pub fn user_agent(mut self, user_agent: &str) -> Self {
         self.user_agent = HeaderValue::try_from(user_agent)
-            .map_err(|_| "the client's user agent isn't a valid header value".to_owned());
+            .map_err(|_| InvalidRequest::new("the client's user agent isn't a valid header value"));
         self
     }
 
@@ -303,8 +303,11 @@ impl Client {
 
     fn prepare(&self, pending: &PendingRequest, base_path: &Path) -> Result<Prepared, Error> {
         let user_agent = match (&pending.invalid, &self.user_agent) {
-            (Some(reason), _) | (None, Err(reason)) => {
-                return Err(Error::Invalid(format!("the HTTP request is invalid: {reason}")));
+            (Some(invalid), _) | (None, Err(invalid)) => {
+                return Err(Error::Invalid(InvalidRequest {
+                    message: format!("the HTTP request is invalid: {}", invalid.message),
+                    ..invalid.clone()
+                }));
             }
             (None, Ok(user_agent)) => user_agent,
         };

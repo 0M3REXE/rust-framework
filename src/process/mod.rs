@@ -206,7 +206,7 @@ impl Process {
     /// Set an environment variable for the process.
     ///
     /// The process also inherits the application's environment unless
-    /// you call [`inherit_env(false)`](Self::inherit_env).
+    /// you call [`without_inheriting_env`](Self::without_inheriting_env).
     pub fn env(mut self, name: impl Into<OsString>, value: impl Into<OsString>) -> Self {
         self.env.insert(name.into(), Some(value.into()));
         self
@@ -233,20 +233,20 @@ impl Process {
         self
     }
 
-    /// Whether the process inherits the application's environment. Defaults to `true`.
+    /// Start the process without the application's environment.
     ///
-    /// With `false`, the process sees only the variables given with
-    /// [`env`](Self::env) and [`envs`](Self::envs), wherever `inherit_env(false)`
-    /// appears in the chain. Pass `PATH` yourself if the program relies on it.
+    /// The process sees only the variables given with [`env`](Self::env) and
+    /// [`envs`](Self::envs), wherever this call appears in the chain. Pass `PATH`
+    /// yourself if the program relies on it.
     ///
     /// ```
     /// use laravel::process::Process;
     /// let process = Process::new(["node", "render.js"])
-    ///     .inherit_env(false)
+    ///     .without_inheriting_env()
     ///     .env("NODE_ENV", "production");
     /// ```
-    pub fn inherit_env(mut self, inherit: bool) -> Self {
-        self.inherit_env = inherit;
+    pub fn without_inheriting_env(mut self) -> Self {
+        self.inherit_env = false;
         self
     }
 

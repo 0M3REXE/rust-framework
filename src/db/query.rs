@@ -247,6 +247,7 @@ enum Modification<T> {
 }
 
 /// One native completion group, including empty groups and affected-only completions.
+#[non_exhaustive]
 pub struct ResultSet<DB: Backend> {
     /// Rows preceding this completion.
     pub rows: Vec<DB::Row>,

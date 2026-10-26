@@ -549,9 +549,9 @@ impl ApplicationBuilder {
     /// #     fn queue(&self) -> &str { "default" }
     /// #     fn payload(&self) -> &str { "{}" }
     /// #     fn attempts(&self) -> u32 { 1 }
-    /// #     async fn renew(&self) -> laravel::Result<bool> { Ok(true) }
-    /// #     async fn delete(&self) -> laravel::Result<bool> { Ok(true) }
-    /// #     async fn release(&self, _: Duration) -> laravel::Result<bool> { Ok(true) }
+    /// #     async fn renew(&self) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
+    /// #     async fn delete(&self) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
+    /// #     async fn release(&self, _: Duration) -> laravel::Result<laravel::queue::Reservation> { Ok(laravel::queue::Reservation::Held) }
     /// # }
     /// # impl laravel::queue::Driver for Beanstalkd {
     /// #     type Job = Reserved;
@@ -979,6 +979,7 @@ struct RegisteredDrivers {
 
 /// Why an application couldn't be created.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum StartupError {
     /// Console command definitions conflict or contain invalid argument declarations.
     #[error("the application's console commands are invalid: {0}")]

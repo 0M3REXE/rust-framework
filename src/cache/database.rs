@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, UNIX_EPOCH};
 
-use super::store::{Store, add_to_integer};
+use super::store::{LockStore, Store, add_to_integer};
 use crate::config::cache::DatabaseStore as DatabaseStoreConfig;
 use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver};
 use crate::error::{Error, Result};
@@ -110,7 +110,7 @@ impl DatabaseStore {
 
     async fn prune_once_per_interval(&self, interval: Duration) -> Result<()> {
         let name = format!("laravel:cache:prune:{}", self.table);
-        if !Store::acquire_lock(self, &name, &super::lock::owner_token(), interval).await? {
+        if !LockStore::acquire_lock(self, &name, &super::lock::owner_token(), interval).await? {
             return Ok(());
         }
 
@@ -348,6 +348,12 @@ impl Store for DatabaseStore {
         self.prune_expired(None).await
     }
 
+    fn locks(&self) -> Option<&impl LockStore> {
+        Some(self)
+    }
+}
+
+impl LockStore for DatabaseStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.prune_when_due();
         let connection = self.lock_connection()?;

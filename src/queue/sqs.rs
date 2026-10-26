@@ -25,7 +25,7 @@ use aws_smithy_http_client::tls::{Provider, rustls_provider::CryptoMode};
 use serde::{Deserialize, Serialize};
 
 use super::payload::unix_now;
-use super::{Driver, LEASE, QueueSizes, ReservedJob};
+use super::{Driver, LEASE, QueueSizes, Reservation, ReservedJob};
 use crate::cache::Repository;
 use crate::config::queue::{SqsOverflow, SqsQueue};
 use crate::{Error, Result};
@@ -571,23 +571,29 @@ impl ReservedJob for SqsJob {
         self.reserved.attempts
     }
 
-    async fn renew(&self) -> Result<bool> {
-        self.sqs.hide(&self.url, &self.receipt, VISIBILITY).await
+    async fn renew(&self) -> Result<Reservation> {
+        self.sqs
+            .hide(&self.url, &self.receipt, VISIBILITY)
+            .await
+            .map(Reservation::held_if)
     }
 
-    async fn delete(&self) -> Result<bool> {
+    async fn delete(&self) -> Result<Reservation> {
         let deleted = self.sqs.delete(&self.url, &self.receipt).await?;
         if deleted {
             self.sqs.forget(&self.reserved).await;
         }
 
-        Ok(deleted)
+        Ok(Reservation::held_if(deleted))
     }
 
     /// Hide the message for the delay, so the job keeps its place, and a FIFO queue's group
     /// waits for it.
-    async fn release(&self, delay: Duration) -> Result<bool> {
-        self.sqs.hide(&self.url, &self.receipt, released_for(delay)).await
+    async fn release(&self, delay: Duration) -> Result<Reservation> {
+        self.sqs
+            .hide(&self.url, &self.receipt, released_for(delay))
+            .await
+            .map(Reservation::held_if)
     }
 }
 

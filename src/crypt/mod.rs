@@ -99,6 +99,7 @@ pub fn decrypt<T: DeserializeOwned>(payload: &str) -> crate::Result<T> {
 
 /// An encryption cipher.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Cipher {
     /// AES-128 in CBC mode, with an HMAC-SHA256 MAC.
     Aes128Cbc,
@@ -521,6 +522,7 @@ fn gcm_decrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], ciphertext: &[u8],
 
 /// The application key is missing or invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum KeyError {
     /// There's no `APP_KEY`.
     #[error("no application encryption key has been specified; run `cargo run -- key:generate` to create one")]
@@ -558,6 +560,7 @@ pub enum KeyError {
 
 /// A value couldn't be encrypted.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum EncryptError {
     /// The value couldn't be serialized as JSON.
     #[error("couldn't serialize the data for encryption")]
@@ -572,6 +575,7 @@ pub enum EncryptError {
 
 /// A payload couldn't be decrypted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum DecryptError {
     /// The payload isn't an encrypted payload.
     #[error("The payload is invalid.")]

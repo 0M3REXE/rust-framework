@@ -29,8 +29,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
 
-pub use self::builder::{Cookie, Removal};
-pub use crate::config::session::SameSite;
+pub use self::builder::{Cookie, Removal, SameSite};
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::http::middleware::{Middleware, Next};
@@ -341,6 +340,11 @@ mod tests {
 
     fn encrypter() -> Encrypter {
         Encrypter::new(&[1; 32], Cipher::Aes256Cbc).unwrap()
+    }
+
+    #[test]
+    fn same_site_parses() {
+        assert_eq!("strict".parse::<SameSite>(), Ok(SameSite::Strict));
     }
 
     #[test]
