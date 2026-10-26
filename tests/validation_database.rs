@@ -2,7 +2,7 @@ use laravel::auth::{Authenticatable, UserProvider};
 use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, sqlx::AssertSqlSafe};
 use laravel::hash::PasswordHash;
-use laravel::http::Json;
+use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
 use laravel::validation::{Rule, Rules, Unique, Valid, Validate, ValidationError};
@@ -74,6 +74,18 @@ struct EditUser {
     email: String,
 }
 
+#[derive(Deserialize, Validate)]
+struct EditTeam {
+    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    name: String,
+}
+
+#[derive(Deserialize, Validate)]
+struct RenameTeam {
+    #[validate(required, max_length = 10)]
+    name: String,
+}
+
 async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {
     Json(json!({ "email": registration.email, "team_id": registration.team_id, "tag_ids": registration.tag_ids }))
 }
@@ -84,6 +96,23 @@ async fn update_profile(Valid(profile): Valid<Profile>) -> String {
 
 async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) -> String {
     format!("{user}: {}", form.email)
+}
+
+async fn update_team(Valid(form): Valid<EditTeam>) -> String {
+    form.name
+}
+
+async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: RenameTeam = request
+        .validate_with(|rules| {
+            rules.field(
+                "name",
+                [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team))],
+            )
+        })
+        .await?;
+
+    Ok(form.name)
 }
 
 fn application(connection: ConnectionConfig) -> Application {
@@ -104,6 +133,8 @@ fn application(connection: ConnectionConfig) -> Application {
                 route.post("/register", register);
                 route.put("/profile", update_profile);
                 route.put("/users/{user}", update_user);
+                route.put("/teams/{team}", update_team);
+                route.put("/teams/{team}/name", rename_team);
             });
         })
         .create()
@@ -117,10 +148,10 @@ async fn seed(app: &Application) -> laravel::Result<()> {
             "DROP TABLE IF EXISTS teams",
             "DROP TABLE IF EXISTS tags",
             "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL)",
-            "CREATE TABLE teams (id BIGINT PRIMARY KEY)",
+            "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255))",
             "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
             "INSERT INTO users (id, email) VALUES (1, 'taylor@example.com'), (2, 'jess@example.com')",
-            "INSERT INTO teams (id) VALUES (2)",
+            "INSERT INTO teams (id, name, slug) VALUES (2, 'Omega', 'omega'), (3, 'Classic', 'classic')",
             "INSERT INTO tags (id) VALUES (1), (3)",
         ] {
             connection.query(AssertSqlSafe(sql)).statement().await?;
@@ -194,6 +225,38 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .assert_status(422)
         .assert_invalid(&["email"]);
 
+    app.put("/teams/omega")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok();
+    app.put("/teams/classic")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["name"]);
+
+    app.put("/teams/2/name")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("Omega");
+    let response = app.put("/teams/3/name").json(json!({ "name": "Omega" })).await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "name": ["The name has already been taken."] })
+    );
+    let response = app
+        .put("/teams/2/name")
+        .json(json!({ "name": "Omega Labs Incorporated" }))
+        .await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "name": ["The name field must not be greater than 10 characters."] }),
+        "the type's declared rules still run"
+    );
+
     Ok(())
 }
 
@@ -204,7 +267,23 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
     connection.idle_timeout = None;
     connection.max_lifetime = None;
 
-    check_database_rules(application(connection)).await
+    let app = application(connection);
+    check_database_rules(app.clone()).await?;
+
+    let input = serde_json::from_value(json!({ "name": "Omega" }))?;
+    let rules = Rules::new().field(
+        "name",
+        [Rule::Unique(Unique::new::<String>("teams", "name").ignore(None::<i64>))],
+    );
+    assert!(
+        matches!(
+            app.scope(rules.validate(&input)).await,
+            Err(ValidationError::Invalid(_))
+        ),
+        "a null ID skips no row"
+    );
+
+    Ok(())
 }
 
 #[cfg(feature = "database-postgres")]

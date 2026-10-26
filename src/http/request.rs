@@ -1008,11 +1008,45 @@ impl Request {
     pub fn validate<T: DeserializeOwned + crate::validation::Validate>(
         &self,
     ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + '_ {
+        self.validate_with(|rules| rules)
+    }
+
+    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds, such
+    /// as a rule that needs a value only the handler has. Added rules run after a field's declared
+    /// rules. Validation responds as [`validate`](Self::validate) does.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`validate`](Self::validate) does.
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "database")]
+    /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
+    /// use laravel::validation::{Rule, Unique, Validate};
+    ///
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct UpdateTeam {
+    ///     #[validate(required, max_length = 255)]
+    ///     name: String,
+    /// }
+    ///
+    /// let team: UpdateTeam = request
+    ///     .validate_with(|rules| {
+    ///         rules.field("name", [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team_id))])
+    ///     })
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn validate_with<T: DeserializeOwned + crate::validation::Validate>(
+        &self,
+        rules: impl FnOnce(crate::validation::Rules) -> crate::validation::Rules,
+    ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + '_ {
         use crate::validation::ValidationError;
 
         let input = &self.input;
+        let rules = rules(T::rules());
         async move {
-            let rules = T::rules();
             let mut validation = rules
                 .validate_input(input, Some(self))
                 .await

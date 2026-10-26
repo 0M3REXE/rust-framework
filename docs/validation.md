@@ -4,6 +4,7 @@
 - [Typed input](#typed-input)
 - [Validation responses](#validation-responses)
 - [Validating in a handler](#validating-in-a-handler)
+    - [Adding rules in the handler](#adding-rules-in-the-handler)
     - [Writing rules by hand](#writing-rules-by-hand)
 - [Rules](#rules)
     - [Text and choices](#text-and-choices)
@@ -133,6 +134,35 @@ let user = match request.validate::<NewUser>().await {
 The template can then use the submitted `name` and `errors.name[0]`.
 
 `ValidationError::Invalid` holds the field errors. `ValidationError::Failed` holds an operational error, such as a database outage inside an [async rule](#async-rules). When you return them with `?`, field errors produce the normal JSON or redirect response, and operational errors reach the exception handler unchanged. To handle one particular operational failure, match `Failed(error)` with an `error.is::<YourError>()` guard.
+
+<a name="adding-rules-in-the-handler"></a>
+### Adding rules in the handler
+
+Some rules need a value that only the handler has. `request.validate_with` validates the type's declared rules plus the rules you add to them:
+
+```rust
+use laravel::http::Request;
+use laravel::routing::Params;
+use laravel::validation::{Rule, Unique, Validate};
+
+#[derive(Deserialize, Validate)]
+struct RenameTeam {
+    #[validate(required, max_length = 255)]
+    name: String,
+}
+
+async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: RenameTeam = request
+        .validate_with(|rules| {
+            rules.field("name", [Rule::Unique(Unique::new::<String>("teams", "name").ignore(team))])
+        })
+        .await?;
+
+    Ok(form.name)
+}
+```
+
+The closure receives the type's `Rules` and returns them. `field` appends to a field's declared rules, so `required` and `max_length` run first, and a failed `required` still stops the field. `validate_with` responds and fails as `validate` does. `Valid<T>` can't take extra rules, so take `Request` instead.
 
 <a name="writing-rules-by-hand"></a>
 ### Writing rules by hand
@@ -586,6 +616,8 @@ The first argument names the table, and the second names the column. Without a c
 | `unique("users", "email")` | `Rule::Unique(Unique::new::<String>("users", "email"))` | No row has the value in the column |
 | `unique("users", ignore = user)` | `Unique::new::<String>(..).ignore_user()` | No row other than the logged-in user's has it |
 | `unique("users", ignore = route("user"))` | `Unique::new::<String>(..).ignore_route("user")` | No row other than the one the route parameter names has it |
+| `unique("users", ignore = user("uuid"))` | `Unique::new::<String>(..).ignore_user().ignore_column("uuid")` | Finds the skipped row by another column |
+| None | `Unique::new::<String>(..).ignore(team.id)` | No row other than the one with this ID has it. Add it with [`validate_with`](#adding-rules-in-the-handler) |
 | `exists("categories", "id")` | `Rule::Exists(Exists::new::<i64>("categories", "id"))` | A row has the value in the column |
 
 The rules query the default [database connection](database.md) and bind the submitted value as the field's Rust type. A form submits `category_id=3` as text, but an `i64` field binds the integer `3`, so it matches an integer column on every driver. A `String` field binds text, and types such as `uuid::Uuid` and `db::Enum` enums bind as they do in queries. A value that doesn't decode as the field's type isn't looked up, and the field reports its type error instead. Builders name the type themselves, as in `Unique::new::<i64>`.
@@ -605,7 +637,20 @@ struct UpdateProfile {
 }
 ```
 
-For a guest, nothing is skipped. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds that route parameter instead. Both read the request, never the submitted input, so a client can't choose which row to skip. The ignored ID is compared with the `id` column as text, so integer, UUID, and text keys all work.
+For a guest, nothing is skipped. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds that route parameter instead. Both read the request, never the submitted input, so a client can't choose which row to skip. They compare the ID with the column as text, so integer, UUID, and text keys all work.
+
+To find the skipped row by another column, name it after the source. `ignore = user("uuid")` matches the user's ID against the `uuid` column, and `ignore = route("team", "slug")` matches the route parameter against the `slug` column:
+
+```rust
+#[derive(Deserialize, Validate)]
+struct UpdateTeam {
+    // PUT /teams/{team}, where {team} is the team's slug.
+    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    name: String,
+}
+```
+
+When the ID comes from somewhere else, such as a record the handler loaded, build the rule in the handler with `Unique::ignore` and add it with [`validate_with`](#adding-rules-in-the-handler). `ignore` binds the ID as its own Rust type, and a null ID, such as `None::<i64>`, skips no row.
 
 Default messages read like "The email has already been taken." and "The selected category id is invalid." under the `unique` and `exists` keys. A database error stops validation with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature. `ignore` reads the request, so validate a rule that uses it with `Valid<T>` or `request.validate()`, not `Rules::validate`.
 

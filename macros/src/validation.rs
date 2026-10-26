@@ -400,7 +400,7 @@ impl Arguments {
             Self::Places => format!("expected `{name}(2)` or `{name}(2, 4)`"),
             Self::Lookup => format!("expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`"),
             Self::UniqueLookup => format!(
-                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user` or `ignore = route(\"parameter\")`"
+                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`"
             ),
         }
     }
@@ -578,7 +578,8 @@ impl Arguments {
     }
 }
 
-/// Parse `ignore = user` or `ignore = route("parameter")` into `Unique` builder calls.
+/// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`, or
+/// `ignore = route("parameter", "column")` into `Unique` builder calls.
 fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     let keyword = input.call(syn::Ident::parse_any)?;
     if keyword != "ignore" {
@@ -586,19 +587,35 @@ fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
     }
     input.parse::<Token![=]>()?;
     let source = input.call(syn::Ident::parse_any)?;
-    if source == "user" {
-        return Ok(quote!(.ignore_user()));
+    let mut arguments = Vec::new();
+    if input.peek(syn::token::Paren) {
+        let content;
+        syn::parenthesized!(content in input);
+        arguments = content
+            .parse_terminated(|input| input.parse::<LitStr>(), Token![,])?
+            .into_iter()
+            .collect();
     }
-    if source != "route" {
-        return Err(syn::Error::new(source.span(), "expected `user` or `route`"));
-    }
-    let content;
-    syn::parenthesized!(content in input);
-    let parameter: LitStr = content.parse()?;
-    if !content.is_empty() || parameter.value().is_empty() {
-        return Err(syn::Error::new(parameter.span(), "expected a route parameter name"));
-    }
-    Ok(quote!(.ignore_route(#parameter)))
+    let (ignore, column) = match (source.to_string().as_str(), arguments.as_slice()) {
+        ("user", []) => (quote!(.ignore_user()), None),
+        ("user", [column]) => (quote!(.ignore_user()), Some(column)),
+        ("route", [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
+            (quote!(.ignore_route(#parameter)), rest.first())
+        }
+        _ => {
+            return Err(syn::Error::new(
+                source.span(),
+                "expected `user` or `route(\"parameter\")`",
+            ));
+        }
+    };
+    let column = column
+        .map(|column| {
+            check_identifier(column)?;
+            Ok::<_, syn::Error>(quote!(.ignore_column(#column)))
+        })
+        .transpose()?;
+    Ok(quote!(#ignore #column))
 }
 
 /// Check a table or column name, optionally qualified, as the framework does before querying.
@@ -1115,6 +1132,10 @@ mod tests {
                 email_address: Option<String>,
                 #[validate(unique("teams", "name", ignore = route("team")))]
                 name: String,
+                #[validate(unique("teams", "slug", ignore = route("team", "slug")))]
+                slug: String,
+                #[validate(unique("users", "handle", ignore = user("uuid")))]
+                handle: String,
                 #[validate(each(exists("app.tags", "id")))]
                 tag_ids: Vec<Option<i64>>,
             }
@@ -1125,6 +1146,8 @@ mod tests {
             "Unique :: new :: < String > (\"users\" , \"emailAddress\") . ignore_user ()",
             "Unique :: new :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
             "Exists :: new :: < i64 > (\"app.tags\" , \"id\")",
+            "Unique :: new :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
+            "Unique :: new :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         ] {
             assert!(result.contains(expected), "{expected} in {result}");
         }
@@ -1180,7 +1203,7 @@ mod tests {
             ),
             (
                 quote!(#[validate(unique)]),
-                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user` or `ignore = route(\"parameter\")`",
+                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
             ),
             (
                 quote!(#[validate(exists("users", ignore = user))]),
@@ -1192,7 +1215,7 @@ mod tests {
             ),
             (
                 quote!(#[validate(unique("users", ignore = request))]),
-                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user` or `ignore = route(\"parameter\")`",
+                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
             ),
             (
                 quote!(#[validate(foo)]),

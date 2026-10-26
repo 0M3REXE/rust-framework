@@ -25,6 +25,7 @@ use crate::db::{self, Driver};
 pub struct Unique {
     lookup: Lookup,
     ignore: Option<Ignore>,
+    ignore_column: String,
 }
 
 /// Require that a row of a table has the submitted value in a column, such as the ID of a category
@@ -48,11 +49,19 @@ struct Lookup {
     bind: fn(&Value) -> Option<db::Value<'static>>,
 }
 
-/// The row a [`Unique`] rule skips, by its `id` column.
+/// Where a [`Unique`] rule finds the ID of the row it skips.
 #[derive(Clone, Debug)]
 enum Ignore {
     User,
     Route(String),
+    Id(db::Value<'static>),
+}
+
+/// The ID of the row to skip. Text from the request is compared with the column as text, so it
+/// matches integer, UUID and text keys. A typed ID is compared as itself.
+enum Ignored {
+    Text(String),
+    Value(db::Value<'static>),
 }
 
 impl Unique {
@@ -64,21 +73,43 @@ impl Unique {
         Self {
             lookup: Lookup::new::<T>(table.into(), column.into()),
             ignore: None,
+            ignore_column: "id".to_owned(),
         }
     }
 
-    /// Skip the logged-in user's row, whose `id` column holds their ID, so a user can keep their own
-    /// email address. Guests skip no row.
+    /// Skip the row with this ID, such as the team a handler is updating. A null ID, such as
+    /// `None::<i64>`, skips no row.
+    ///
+    /// ```
+    /// use laravel::validation::Unique;
+    ///
+    /// # let team_id = 7_i64;
+    /// let rule = Unique::new::<String>("teams", "name").ignore(team_id);
+    /// ```
+    #[must_use]
+    pub fn ignore(mut self, id: impl Into<db::Value<'static>>) -> Self {
+        self.ignore = Some(Ignore::Id(id.into()));
+        self
+    }
+
+    /// Skip the logged-in user's row, so a user can keep their own email address. Guests skip no row.
     #[must_use]
     pub fn ignore_user(mut self) -> Self {
         self.ignore = Some(Ignore::User);
         self
     }
 
-    /// Skip the row whose `id` column holds this route parameter, such as `user` in `/users/{user}`.
+    /// Skip the row this route parameter names, such as `user` in `/users/{user}`.
     #[must_use]
     pub fn ignore_route(mut self, parameter: impl Into<String>) -> Self {
         self.ignore = Some(Ignore::Route(parameter.into()));
+        self
+    }
+
+    /// Find the skipped row by this column instead of `id`, such as `uuid` or `slug`.
+    #[must_use]
+    pub fn ignore_column(mut self, column: impl Into<String>) -> Self {
+        self.ignore_column = column.into();
         self
     }
 
@@ -88,9 +119,10 @@ impl Unique {
         };
         let ignored = match &self.ignore {
             None => None,
+            Some(Ignore::Id(id)) => Some(Ignored::Value(id.clone())),
             Some(Ignore::User) => crate::auth::user_id(field.request("unique")?)
                 .await?
-                .map(|id| id_text(&id))
+                .map(|id| id_text(&id).map(Ignored::Text))
                 .transpose()?,
             Some(Ignore::Route(parameter)) => {
                 let id = field.request("unique")?.route(parameter).ok_or_else(|| {
@@ -99,11 +131,14 @@ impl Unique {
                         format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
                     )
                 })?;
-                Some(id.to_owned())
+                Some(Ignored::Text(id.to_owned()))
             }
         };
 
-        let taken = self.lookup.find(value, ignored).await?;
+        let taken = self
+            .lookup
+            .find(value, ignored.map(|ignored| (self.ignore_column.as_str(), ignored)))
+            .await?;
 
         Ok(taken.then(|| Message::new("unique")))
     }
@@ -142,10 +177,11 @@ impl Lookup {
         field.value.and_then(self.bind)
     }
 
-    /// Whether a row has the value, other than the one whose `id` is `ignored`. Comparing the `id`
-    /// as text lets one ID string match integer, UUID and text keys on every driver.
-    async fn find(&self, value: db::Value<'static>, ignored: Option<String>) -> crate::Result<bool> {
-        for identifier in [&self.table, &self.column] {
+    /// Whether a row has the value, other than the one whose `column` holds the ignored ID. The
+    /// comparison is null-safe, so a null ID skips no row and rows with a null key still count.
+    async fn find(&self, value: db::Value<'static>, ignored: Option<(&str, Ignored)>) -> crate::Result<bool> {
+        let ignore_column = ignored.as_ref().map(|(column, _)| *column);
+        for identifier in [self.table.as_str(), &self.column].into_iter().chain(ignore_column) {
             if !is_identifier_path(identifier) {
                 return Err(crate::Error::msg(
                     500,
@@ -156,18 +192,30 @@ impl Lookup {
 
         let connection = db::default_connection()?;
         let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
-        if ignored.is_some() {
-            template.push_str(match connection.driver() {
-                Driver::MySql => " AND CAST({id} AS CHAR) <> ?",
-                Driver::Postgres | Driver::Sqlite => " AND CAST({id} AS TEXT) <> ?",
-            });
-        }
+        let ignored = ignored.map(|(_, ignored)| {
+            let (key, id) = match (ignored, connection.driver()) {
+                (Ignored::Text(id), Driver::MySql) => ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into()))),
+                (Ignored::Text(id), _) => ("CAST({ignore} AS TEXT)", db::Value::Text(Some(id.into()))),
+                (Ignored::Value(id), _) => ("{ignore}", id),
+            };
+            let (before, after) = match connection.driver() {
+                Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
+                Driver::Sqlite => (" AND ", " IS NOT ?"),
+                Driver::MySql => (" AND NOT (", " <=> ?)"),
+            };
+            template.extend([before, key, after]);
+            id
+        });
         template.push_str(" LIMIT 1");
 
-        let identifiers = [("table", self.table.as_str()), ("column", &self.column), ("id", "id")];
+        let identifiers = [
+            ("table", self.table.as_str()),
+            ("column", &self.column),
+            ("ignore", ignore_column.unwrap_or("id")),
+        ];
         let mut query = prepare(&connection, &template, &identifiers).bind(value);
-        if let Some(ignored) = ignored {
-            query = query.bind(ignored);
+        if let Some(id) = ignored {
+            query = query.bind(id);
         }
 
         Ok(query.select_one().await?.is_some())
