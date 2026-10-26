@@ -78,7 +78,7 @@ pub struct Passwords<U: Authenticatable> {
     definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     cache: Repository,
-    encrypter: Encrypter,
+    encrypter: Arc<Encrypter>,
     session: Option<Session>,
 }
 
@@ -113,8 +113,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             .extensions
             .get::<AppEncrypter>()
             .ok_or(KeyError::Missing)?
-            .get()?
-            .clone();
+            .shared()?;
 
         Ok(Self {
             definition,
