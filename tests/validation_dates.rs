@@ -34,7 +34,7 @@ async fn calendar_rules_match_classic_or_the_explicit_date_policy() {
     for fixture in fixtures {
         let name = fixture["rule"].as_str().unwrap();
         let rule = if name == "date" {
-            Rule::Date
+            Rule::date()
         } else {
             comparison(name, "starts_on")
         };

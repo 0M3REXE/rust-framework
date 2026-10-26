@@ -322,7 +322,7 @@ async fn bail_stops_later_rules_and_children_after_membership_failures() {
         let calls = Arc::new(AtomicUsize::new(0));
         let probe = || Rule::custom(Probe(calls.clone()));
         let rules = Rules::new()
-            .field("value", [rule.clone(), probe(), Rule::Bail])
+            .field("value", [rule.clone(), probe(), Rule::bail()])
             .each_value("value", [probe()])
             .field("other", [probe()]);
         assert_ne!(

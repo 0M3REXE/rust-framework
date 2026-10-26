@@ -349,7 +349,7 @@ impl Definition {
 /// use laravel::validation::{Rule, Rules};
 /// use serde_json::json;
 ///
-/// let rules = Rules::new().field("name", [Rule::Required, Rule::String, Rule::MaxLength(100)]);
+/// let rules = Rules::new().field("name", [Rule::required(), Rule::string(), Rule::max_length(100)]);
 /// let input = serde_json::from_value(json!({ "name": "Taylor" }))?;
 /// assert!(rules.validate(&input).await.is_ok());
 /// # Ok(())
@@ -383,7 +383,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().field("email", [Rule::Required])
+    /// let rules = Rules::new().field("email", [Rule::required()])
     ///     .label("email", "email address")
     ///     .message("email", "required", "Please enter your :attribute.");
     /// let input = serde_json::from_value(json!({}))?;
@@ -427,7 +427,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().each_value("tags", [Rule::Required])
+    /// let rules = Rules::new().each_value("tags", [Rule::required()])
     ///     .item_label("tags", "tag")
     ///     .item_message("tags", "required", "Tag #:position cannot be blank.");
     /// let input = serde_json::from_value(json!({"tags": [""]}))?;
@@ -531,7 +531,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().each_value("tags", [Rule::Required, Rule::String, Rule::MaxLength(20)]);
+    /// let rules = Rules::new().each_value("tags", [Rule::required(), Rule::string(), Rule::max_length(20)]);
     /// let input = serde_json::from_value(json!({"tags": ["rust", ""]}))?;
     /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
@@ -560,7 +560,7 @@ impl Rules {
     /// Missing fields and blank strings skip non-implicit rules.
     /// Present null values require `nullable` to skip them.
     /// A failing built-in required rule stops the remaining validation of that field.
-    /// [`Rule::Bail`] stops on any rule failure for that field, including children.
+    /// [`Rule::bail`] stops on any rule failure for that field, including children.
     ///
     /// # Errors
     ///

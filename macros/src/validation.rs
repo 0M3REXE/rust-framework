@@ -566,9 +566,9 @@ impl Arguments {
                 let ty = quote!(__laravel_field_type);
                 match self {
                     Self::UniqueLookup => {
-                        quote!(#rule::Unique(::laravel::validation::Unique::new::<#ty>(#table, #column) #ignore))
+                        quote!(#rule::Unique(#rule::unique::<#ty>(#table, #column) #ignore))
                     }
-                    _ => quote!(#rule::Exists(::laravel::validation::Exists::new::<#ty>(#table, #column))),
+                    _ => quote!(#rule::exists::<#ty>(#table, #column)),
                 }
             }
             Self::Bounds => {
@@ -1172,11 +1172,11 @@ mod tests {
         .unwrap()
         .to_string();
         for expected in [
-            "Unique :: new :: < String > (\"users\" , \"emailAddress\") . ignore_user ()",
-            "Unique :: new :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
-            "Exists :: new :: < i64 > (\"app.tags\" , \"id\")",
-            "Unique :: new :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
-            "Unique :: new :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
+            "Rule :: unique :: < String > (\"users\" , \"emailAddress\") . ignore_user ()",
+            "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
+            "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
+            "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
+            "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         ] {
             assert!(result.contains(expected), "{expected} in {result}");
         }

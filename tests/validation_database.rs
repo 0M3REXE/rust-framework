@@ -5,7 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Unique, Valid, Validate, ValidationError};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -104,7 +104,7 @@ async fn update_team(Valid(form): Valid<EditTeam>) -> String {
 
 async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
-        .validate_with(|rules| rules.field("name", [Unique::new::<String>("teams", "name").ignore(team)]))
+        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
         .await?;
 
     Ok(form.name)
@@ -269,8 +269,8 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
     let rules = Rules::new().field(
         "name",
         [
-            Rule::Required,
-            Unique::new::<String>("teams", "name").ignore(None::<i64>).into(),
+            Rule::required(),
+            Rule::unique::<String>("teams", "name").ignore(None::<i64>).into(),
         ],
     );
     assert!(
@@ -300,11 +300,11 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
 
     for (rule, expected) in [
         (
-            Unique::new::<String>("users", "email").ignore_user(),
+            Rule::unique::<String>("users", "email").ignore_user(),
             "the `unique` rule needs the request: validate with `Valid` or `request.validate()`",
         ),
         (
-            Unique::new::<String>("users; DROP TABLE users", "email"),
+            Rule::unique::<String>("users; DROP TABLE users", "email"),
             "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
         ),
     ] {

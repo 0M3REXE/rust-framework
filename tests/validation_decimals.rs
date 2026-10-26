@@ -375,7 +375,7 @@ async fn invalid_parameters_and_values_use_rule_keys_and_bail_skips_service_chec
         (Rule::multiple_of(0.01), "Bad step."),
     ] {
         let rules = Rules::new()
-            .field("value", [rule, Rule::custom(Probe(calls.clone())), Rule::Bail])
+            .field("value", [rule, Rule::custom(Probe(calls.clone())), Rule::bail()])
             .message("value", "decimal", "Bad places.")
             .message("value", "multiple_of", "Bad step.");
         let failures = errors(rules, json!({"value": "text"})).await;
