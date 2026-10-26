@@ -61,6 +61,7 @@ impl CurrentRoute {
     }
 
     /// Whether the route is handled by the given handler: `route.is(users::show)`.
+    #[must_use]
     pub fn is<H, T>(&self, handler: H) -> bool
     where
         H: RouteHandler<T>,
@@ -848,6 +849,9 @@ mod tests {
     #[case::escaped_braces_before_a_parameter("/{{x}}-{id}", params(&["1"], &[]), "/%7Bx%7D-1")]
     #[case::non_ascii_text("/café/{id}", params(&["1"], &[]), "/caf%C3%A9/1")]
     #[case::sub_delimiters_and_percent_escapes("/@a:b+c/caf%C3%A9", params(&[], &[]), "/@a:b+c/caf%C3%A9")]
+    #[case::dot_segment_values("/tags/{tag}", params(&[".."], &[]), "/tags/%2E%2E")]
+    #[case::dot_segments_in_wildcards("/files/{*path}", params(&["./a/../b"], &[]), "/files/%2E/a/%2E%2E/b")]
+    #[case::dots_within_a_segment("/files/{name}", params(&["...a.b"], &[]), "/files/...a.b")]
     fn fills_route_parameters(#[case] uri: &str, #[case] mut params: Params, #[case] expected: &str) {
         assert_eq!(fill(uri, &mut params).unwrap(), expected);
     }
