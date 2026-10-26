@@ -11,7 +11,7 @@ use laravel::hash::{self, Password, PasswordHash};
 use laravel::http::NoContent;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -253,6 +253,35 @@ async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
     Ok(Redirect::to("/"))
 }
 
+/// Renames a team. Only Taylor may, and the name can't be the team's slug.
+#[derive(Deserialize, Validate)]
+struct RenameTeam {
+    #[validate(required)]
+    name: String,
+}
+
+impl RenameTeam {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        let user: Option<User> = request.user().await?;
+
+        Ok(user.is_some_and(|user| user.email == "taylor@example.com"))
+    }
+
+    fn rules(request: &Request, rules: Rules) -> Rules {
+        let slug = request.route("team").unwrap_or_default().to_owned();
+
+        rules.field("name", [Rule::not_one_of([slug])])
+    }
+}
+
+async fn rename_team(team: ValidRequest<RenameTeam>) -> String {
+    format!(
+        "{} is now {}",
+        team.request().route("team").unwrap_or_default(),
+        team.name
+    )
+}
+
 async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
     auth.update_password(&form.password).await?;
 
@@ -348,6 +377,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                     });
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
+                route.put("/teams/{team}", rename_team);
                 route.middleware(RedirectIfAuthenticated).group(|route| {
                     route.post("/forgot-password", send_reset_link);
                     route.post(
@@ -664,6 +694,44 @@ async fn the_current_password_must_match_to_change_it() {
         .assert_valid(&["password"]);
 
     assert_eq!(users.get("taylor@example.com").password, before);
+}
+
+#[tokio::test]
+async fn form_types_authorize_the_request_and_add_rules_from_it() {
+    let (app, users) = with_taylor().await;
+    users.add("jess@example.com", None);
+    let rename = |name: &str| json!({ "name": name });
+
+    app.put("/teams/omega")
+        .json(rename(""))
+        .await
+        .assert_forbidden()
+        .assert_json_path("message", "This action is unauthorized.");
+    app.put("/teams/omega")
+        .acting_as(&users.get("jess@example.com"))
+        .json(rename("Omega Labs"))
+        .await
+        .assert_forbidden();
+
+    let taylor = users.get("taylor@example.com");
+    app.put("/teams/omega")
+        .acting_as(&taylor)
+        .json(rename("omega"))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("name", "The selected name is invalid.")]);
+    app.put("/teams/omega")
+        .acting_as(&taylor)
+        .json(rename(""))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("name", "The name field is required.")]);
+    app.put("/teams/omega")
+        .acting_as(&taylor)
+        .json(rename("Omega Labs"))
+        .await
+        .assert_ok()
+        .assert_see("omega is now Omega Labs");
 }
 
 #[tokio::test]

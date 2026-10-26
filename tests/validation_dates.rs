@@ -295,10 +295,10 @@ async fn dotted_references_resolve_parent_aliases_and_labels_and_primary_names_w
         json!({"ends_on": ["Meet booking deadline (booking deadline)."]})
     );
     let input = json!({"starts_on": "2024-02-28", "arrival": "2024-03-01", "ends_on": "2024-02-29"});
-    assert_eq!(errors(Booking::rules(), input).await, json!({}));
+    assert_eq!(errors(Booking::declared_rules(), input).await, json!({}));
     let input = json!({"limits": {"deadline": "2024-03-01"}, "policy": {"deadline": "2024-02-28"},
         "ends_on": "2024-02-29"});
-    assert_eq!(errors(Offer::rules(), input).await, json!({}));
+    assert_eq!(errors(Offer::declared_rules(), input).await, json!({}));
 }
 
 #[tokio::test]

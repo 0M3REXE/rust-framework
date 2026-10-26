@@ -109,14 +109,38 @@ pub use laravel_omega_macros::Validate;
 ///
 /// Implement this directly for dynamic rules or field paths, or derive it.
 /// The rules inspect submitted values, never deserializer placeholders.
+///
+/// The derive also runs two optional associated functions that the type defines in its own `impl`
+/// block. `async fn authorize(request: &Request) -> laravel::Result<bool>` runs before validation,
+/// and `false` rejects the request with a `403`. `fn rules(request: &Request, rules: Rules) ->
+/// Rules` receives the declared rules and returns the rules to validate with.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't declare validation rules",
     label = "`{Self}` doesn't implement `Validate`",
     note = "derive it with `#[derive(Deserialize, Validate)]`; scalar fields and lists use rules such as `#[validate(required)]` or `#[validate(each(required))]` instead of a bare `#[validate]`"
 )]
 pub trait Validate {
-    /// The input's rules, in declaration order.
-    fn rules() -> Rules;
+    /// The input's declared rules, in declaration order. Nested and list types use these.
+    fn declared_rules() -> Rules;
+
+    /// Whether the request may submit this input, checked before validation. `true` unless the
+    /// type defines `authorize`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the check can't run, such as when the user can't be loaded.
+    fn authorize_request(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+        let _ = request;
+        async { Ok(true) }
+    }
+
+    /// The rules to validate a request with: the declared rules, or what the type's `rules`
+    /// function returns for them.
+    #[must_use]
+    fn request_rules(request: &Request) -> Rules {
+        let _ = request;
+        Self::declared_rules()
+    }
 
     /// The form the input's errors belong to, `default` unless the derive names
     /// another with `#[validate(form = "login")]`.
@@ -127,12 +151,35 @@ pub trait Validate {
 }
 
 impl<T: Validate> Validate for Box<T> {
-    fn rules() -> Rules {
-        T::rules()
+    fn declared_rules() -> Rules {
+        T::declared_rules()
+    }
+
+    fn authorize_request(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+        T::authorize_request(request)
+    }
+
+    fn request_rules(request: &Request) -> Rules {
+        T::request_rules(request)
     }
 
     fn form() -> &'static str {
         T::form()
+    }
+}
+
+/// The defaults behind a derived [`Validate`] type's optional `authorize` and `rules` functions.
+/// The type's own functions take precedence, because Rust resolves inherent functions first.
+#[doc(hidden)]
+pub trait __ValidateHooks {
+    fn authorize(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+        let _ = request;
+        async { Ok(true) }
+    }
+
+    fn rules(request: &Request, rules: Rules) -> Rules {
+        let _ = request;
+        rules
     }
 }
 
@@ -444,7 +491,7 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn nested<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Nested(T::rules));
+        self.0.entry(name.into()).or_default().children = Some(Children::Nested(T::declared_rules));
         self
     }
 
@@ -473,7 +520,7 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn each<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Typed(T::rules)));
+        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Typed(T::declared_rules)));
         self
     }
 
@@ -813,6 +860,66 @@ where
     async fn from_request(request: http::Request<Body>, state: &S) -> crate::Result<Self> {
         let request = Request::from_request(request, state).await?;
         Ok(Self(request.validate().await?))
+    }
+}
+
+/// Validated input together with the request it came from.
+///
+/// Like [`Valid<T>`], it validates `T` before the handler runs, and it reads the body, so take it as
+/// the handler's last argument. It derefs to `T`, and [`request`](Self::request) returns the request,
+/// for handlers that need both, such as one that reads the client's IP address.
+///
+/// ```no_run
+/// use laravel::validation::{ValidRequest, Validate};
+///
+/// #[derive(serde::Deserialize, Validate)]
+/// struct Login {
+///     #[validate(required, email)]
+///     email: String,
+/// }
+///
+/// async fn login(login: ValidRequest<Login>) -> String {
+///     format!("{}|{}", login.email, login.request().ip().map(|ip| ip.to_string()).unwrap_or_default())
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ValidRequest<T> {
+    input: T,
+    request: Request,
+}
+
+impl<T> ValidRequest<T> {
+    /// The request the input came from.
+    pub const fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// The validated input and the request, by value.
+    pub fn into_parts(self) -> (T, Request) {
+        (self.input, self.request)
+    }
+}
+
+impl<T> std::ops::Deref for ValidRequest<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.input
+    }
+}
+
+impl<S, T> FromRequest<S> for ValidRequest<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned + Validate,
+{
+    type Rejection = crate::Error;
+
+    async fn from_request(request: http::Request<Body>, state: &S) -> crate::Result<Self> {
+        let request = Request::from_request(request, state).await?;
+        let input = request.validate().await?;
+
+        Ok(Self { input, request })
     }
 }
 

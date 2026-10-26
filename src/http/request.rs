@@ -985,14 +985,16 @@ impl Request {
 
     /// Decode and validate input with the rules declared on `T`.
     ///
-    /// Both rule and decoding errors are collected, even when another field
-    /// prevents the type from being constructed. Catch the errors to render
-    /// a form with `422`, or use `?` for the normal validation response.
+    /// First, `T`'s `authorize` function runs, if it has one. Then validation uses the rules
+    /// that `T`'s `rules` function returns, or the declared rules. Both rule and decoding errors
+    /// are collected, even when another field prevents the type from being constructed. Catch the
+    /// errors to render a form with `422`, or use `?` for the normal validation response.
     ///
     /// # Errors
     ///
     /// JSON and API requests receive `422`. Browser requests with a session
     /// redirect back with errors and old input. Passwords aren't flashed.
+    /// When `authorize` returns `false`, validation fails with a `403`.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -1038,15 +1040,21 @@ impl Request {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn validate_with<T: DeserializeOwned + crate::validation::Validate>(
-        &self,
-        rules: impl FnOnce(crate::validation::Rules) -> crate::validation::Rules,
-    ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + '_ {
+    pub fn validate_with<'a, T: DeserializeOwned + crate::validation::Validate>(
+        &'a self,
+        rules: impl FnOnce(crate::validation::Rules) -> crate::validation::Rules + Send + 'a,
+    ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + 'a {
         use crate::validation::ValidationError;
 
         let input = &self.input;
-        let rules = rules(T::rules());
         async move {
+            if !T::authorize_request(self).await.map_err(ValidationError::Failed)? {
+                return Err(ValidationError::Failed(crate::abort_with(
+                    403,
+                    "This action is unauthorized.",
+                )));
+            }
+            let rules = rules(T::request_rules(self));
             let mut validation = rules
                 .validate_input(input, Some(self))
                 .await

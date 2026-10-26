@@ -311,7 +311,7 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
         )]
         tags: Option<Vec<Option<String>>>,
     }
-    let rules = Tags::rules();
+    let rules = Tags::declared_rules();
     assert_eq!(
         rules
             .validate(json!({"tags": []}).as_object().unwrap())
@@ -333,7 +333,7 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
         json!({"tags.0": ["Fill tag #1."]})
     );
     assert!(
-        Input::rules()
+        Input::declared_rules()
             .validate(json!({"name": "ok", "tags": null}).as_object().unwrap())
             .await
             .is_ok()

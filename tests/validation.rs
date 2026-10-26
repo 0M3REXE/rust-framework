@@ -344,7 +344,7 @@ struct Item {
     name: String,
 }
 impl Validate for Nested {
-    fn rules() -> Rules {
+    fn declared_rules() -> Rules {
         Rules::new().field("items.0.name", [Rule::Required, Rule::String, Rule::MaxLength(2)])
     }
 }

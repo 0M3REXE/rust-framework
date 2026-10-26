@@ -266,9 +266,9 @@ async fn dotted_references_resolve_parent_aliases_labels_and_primary_name_preced
     );
 
     let input = json!({"minimum": 1, "low": 10, "maximum": 5});
-    assert_eq!(errors(PriceRange::rules(), input).await, json!({}));
+    assert_eq!(errors(PriceRange::declared_rules(), input).await, json!({}));
     let input = json!({"limits": {"floor": 1}, "prices": {"floor": 10}, "amount": 5});
-    assert_eq!(errors(Offer::rules(), input).await, json!({}));
+    assert_eq!(errors(Offer::declared_rules(), input).await, json!({}));
 }
 
 #[tokio::test]

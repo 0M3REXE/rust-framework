@@ -302,7 +302,7 @@ async fn nested_and_sparse_entries_compare_local_instants_with_aliases_and_label
     );
     assert_eq!(
         errors(
-            Appointment::rules(),
+            Appointment::declared_rules(),
             json!({"starts_at": "2024-02-29T00:00:00Z",
         "start": "2025-01-01T00:00:00Z", "ends_at": "2024-02-29T00:00:01Z"})
         )

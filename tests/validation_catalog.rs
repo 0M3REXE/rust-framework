@@ -402,7 +402,10 @@ struct Catalog {
 #[tokio::test]
 async fn choice_messages_use_the_renamed_rule_keys() {
     let input = json!({"one_of": "unknown", "not_one_of": "other"});
-    let error = Catalog::rules().validate(input.as_object().unwrap()).await.unwrap_err();
+    let error = Catalog::declared_rules()
+        .validate(input.as_object().unwrap())
+        .await
+        .unwrap_err();
     let invalid = error.invalid();
     assert_eq!(invalid.errors()["one_of"], ["Custom one of."]);
     assert_eq!(invalid.errors()["not_one_of"], ["Custom not one of."]);
