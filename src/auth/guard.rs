@@ -53,6 +53,19 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
     fn redirects(&self) -> Redirects {
         self.redirects
     }
+
+    #[cfg(feature = "database")]
+    fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
+        Box::pin(async move {
+            let id = Auth::<U>::of(request.parts()).await?.id().await?;
+
+            Ok(id.map(serde_json::to_value).transpose()?)
+        })
+    }
+
+    fn check_password<'a>(&'a self, request: &'a Request, password: &'a Password) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { Auth::<U>::of(request.parts()).await?.check_password(password).await })
+    }
 }
 
 /// A user that something other than the session already authenticated for this request: a

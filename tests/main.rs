@@ -108,6 +108,8 @@ mod validation_catalog;
 mod validation_classic;
 mod validation_comparisons;
 mod validation_composition;
+#[cfg(feature = "database-sqlite")]
+mod validation_database;
 mod validation_dates;
 mod validation_datetime;
 mod validation_decimals;

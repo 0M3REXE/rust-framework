@@ -43,6 +43,11 @@ pub use validation_error::ValidationError;
 
 mod addresses;
 mod collections;
+#[cfg(feature = "database")]
+mod database;
+mod passwords;
+#[cfg(feature = "database")]
+pub use database::{Exists, Unique};
 mod dates;
 pub(crate) mod messages;
 mod numeric;
@@ -147,6 +152,7 @@ pub struct Field<'a> {
     pub scope: &'a str,
     rules: &'a Rules,
     presentation: &'a Presentation,
+    request: Option<&'a Request>,
 }
 
 impl<'a> Field<'a> {
@@ -192,6 +198,16 @@ impl<'a> Field<'a> {
 
     fn qualify(&self, name: &str) -> String {
         child_path(self.scope, name)
+    }
+
+    /// The request being validated, for rules that read the logged-in user or the route.
+    fn request(&self, rule: &str) -> crate::Result<&'a Request> {
+        self.request.ok_or_else(|| {
+            crate::Error::msg(
+                500,
+                format!("the `{rule}` rule needs the request: validate with `Valid` or `request.validate()`"),
+            )
+        })
     }
 }
 
@@ -504,7 +520,7 @@ impl Rules {
     /// for a form redirect.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
         let errors = self
-            .validate_input(input)
+            .validate_input(input, None)
             .await
             .map_err(ValidationError::Failed)?
             .errors;
@@ -515,9 +531,13 @@ impl Rules {
         }
     }
 
-    pub(crate) async fn validate_input(&self, input: &Map<String, Value>) -> crate::Result<Validation> {
+    pub(crate) async fn validate_input(
+        &self,
+        input: &Map<String, Value>,
+        request: Option<&Request>,
+    ) -> crate::Result<Validation> {
         let mut validation = Validation::default();
-        self.validate_object(input, "", input, &mut validation).await?;
+        self.validate_object(input, "", input, request, &mut validation).await?;
         Ok(validation)
     }
 
@@ -526,6 +546,7 @@ impl Rules {
         object: &Map<String, Value>,
         prefix: &str,
         input: &Map<String, Value>,
+        request: Option<&Request>,
         validation: &mut Validation,
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
@@ -555,6 +576,7 @@ impl Rules {
                 scope: prefix,
                 rules: self,
                 presentation: &definition.presentation,
+                request,
             };
             if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
                 continue;
@@ -569,7 +591,7 @@ impl Rules {
                 Some(Children::Nested(rules)) => {
                     match value {
                         Value::Object(object) => {
-                            Box::pin(rules().validate_object(object, &path, input, validation)).await?;
+                            Box::pin(rules().validate_object(object, &path, input, request, validation)).await?;
                         }
                         _ => add_error(&mut validation.errors, &path, field.message(&shape_message(value))),
                     }
@@ -591,7 +613,7 @@ impl Rules {
                         match value {
                             Value::Null if definition.nullable_items => {}
                             Value::Object(object) => {
-                                Box::pin(rules.validate_object(object, &path, input, validation)).await?;
+                                Box::pin(rules.validate_object(object, &path, input, request, validation)).await?;
                             }
                             _ => add_error(
                                 &mut validation.errors,
@@ -613,6 +635,7 @@ impl Rules {
                             scope: prefix,
                             rules: self,
                             presentation: &definition.item_presentation,
+                            request,
                         };
                         validate_rules(rules, definition.nullable_items, &item, validation).await?;
                     }

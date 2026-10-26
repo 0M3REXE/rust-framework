@@ -160,6 +160,17 @@ pub enum Rule {
     },
     /// Require the same submitted value in `<name>_confirmation`.
     Confirmed,
+    /// Require the logged-in user's password, such as before they change it. Guests fail.
+    ///
+    /// The rule checks the session guard's user, so it needs the request and validates only
+    /// through [`Valid`](super::Valid) or [`Request::validate`](crate::http::Request::validate).
+    CurrentPassword,
+    /// Require a value that no row of a table has yet.
+    #[cfg(feature = "database")]
+    Unique(super::Unique),
+    /// Require a value that a row of a table has.
+    #[cfg(feature = "database")]
+    Exists(super::Exists),
     /// Require a nonempty value if this field is submitted.
     Filled,
     /// Require this field to be submitted, including null or empty values.
@@ -1019,6 +1030,12 @@ impl ValidationRule for Rule {
             Self::Same(other) => text::same(field, other),
             Self::Different(other) => text::different(field, other),
             Self::Confirmed => text::confirmed(field),
+            // Boxed, so the auth and database futures don't nest inside every validation future.
+            Self::CurrentPassword => Box::pin(super::passwords::current_password(field)).await?,
+            #[cfg(feature = "database")]
+            Self::Unique(rule) => Box::pin(rule.check(field)).await?,
+            #[cfg(feature = "database")]
+            Self::Exists(rule) => Box::pin(rule.check(field)).await?,
 
             Self::MinValue(min) => numeric::min_value(field, min),
             Self::MaxValue(max) => numeric::max_value(field, max),
@@ -1088,6 +1105,7 @@ impl ValidationRule for Rule {
             | Self::ProhibitedIfDeclined(_)
             | Self::Prohibits(_)
             | Self::Confirmed
+            | Self::CurrentPassword
             | Self::String
             | Self::MinLength(_)
             | Self::MaxLength(_)
@@ -1151,6 +1169,8 @@ impl ValidationRule for Rule {
             | Self::Contains(_)
             | Self::DoesntContain(_)
             | Self::Distinct => false,
+            #[cfg(feature = "database")]
+            Self::Unique(_) | Self::Exists(_) => false,
         }
     }
 }

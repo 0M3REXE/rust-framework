@@ -409,6 +409,33 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
     fn redirects(&self) -> Redirects;
+
+    /// The ID of the request's user, as JSON, or `None` for a guest.
+    #[cfg(feature = "database")]
+    fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>>;
+
+    /// Whether the password matches the request's user's, as [`Auth::check_password`] checks it.
+    fn check_password<'a>(
+        &'a self,
+        request: &'a Request,
+        password: &'a crate::hash::Password,
+    ) -> BoxFuture<'a, Result<bool>>;
+}
+
+/// The ID of the session guard's logged-in user, as JSON, for code that doesn't know the user type,
+/// such as the `unique` validation rule.
+#[cfg(feature = "database")]
+pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Value>> {
+    middleware::session_guard(request).await?.user_id(request).await
+}
+
+/// Whether the password matches the session guard's logged-in user's, for code that doesn't know
+/// the user type, such as the `current_password` validation rule.
+pub(crate) async fn check_password(request: &Request, password: &crate::hash::Password) -> Result<bool> {
+    middleware::session_guard(request)
+        .await?
+        .check_password(request, password)
+        .await
 }
 
 fn build<P: UserProvider>(redirects: Redirects) -> Arc<dyn ErasedGuard> {

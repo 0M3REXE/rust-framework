@@ -11,7 +11,7 @@ use laravel::hash::{self, Password, PasswordHash};
 use laravel::http::NoContent;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel::validation::{Valid, Validate, invalid};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -110,7 +110,7 @@ struct Login {
 
 #[derive(Deserialize, Validate)]
 struct UpdatePassword {
-    #[validate(required)]
+    #[validate(required, current_password)]
     current_password: Password,
     #[validate(required, min_length = 8)]
     password: Password,
@@ -254,10 +254,6 @@ async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
 }
 
 async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
-    if !auth.check_password(&form.current_password).await? {
-        invalid!(current_password => "The password is incorrect.");
-    }
-
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back())
@@ -659,6 +655,13 @@ async fn the_current_password_must_match_to_change_it() {
         .form(json!({ "current_password": "wrong-password", "password": "new-password" }))
         .await
         .assert_session_has_errors(&["current_password"]);
+    app.post("/password")
+        .acting_as(&users.get("taylor@example.com"))
+        .json(json!({ "current_password": "wrong-password", "password": "new-password" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("current_password", "The password is incorrect.")])
+        .assert_valid(&["password"]);
 
     assert_eq!(users.get("taylor@example.com").password, before);
 }

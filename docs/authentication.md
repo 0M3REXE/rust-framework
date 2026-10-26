@@ -453,29 +453,25 @@ To change the logged-in user's password, use `update_password`. It hashes the pa
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, invalid};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
 pub struct UpdatePassword {
-    #[validate(required)]
+    #[validate(required, current_password)]
     current_password: Password,
     #[validate(required, min_length = 8, confirmed)]
     password: Password,
 }
 
 pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
-    if !auth.check_password(&form.current_password).await? {
-        invalid!(current_password => "The password is incorrect.");
-    }
-
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back().with("status", "Password updated."))
 }
 ```
 
-`check_password` checks a password against the logged-in user's, and returns `false` for a guest.
+The [`current_password`](validation.md#current-password) rule rejects the form unless its field matches the logged-in user's password. To check a password yourself, `auth.check_password(&password)` returns whether it matches, and `false` for a guest.
 
 With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. With the `file`, `redis`, and `cookie` drivers, those sessions last until they expire, but their old fingerprint stops them from logging the user in.
 

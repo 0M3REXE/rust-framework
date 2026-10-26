@@ -17,6 +17,8 @@
     - [Formats](#formats)
     - [Regular expressions](#regular-expressions)
     - [Presence and acceptance](#presence-and-acceptance)
+    - [Database records](#database-records)
+    - [Current password](#current-password)
 - [Conditional rules](#conditional-rules)
 - [Custom messages and labels](#custom-messages-and-labels)
     - [Type errors](#type-errors)
@@ -557,6 +559,79 @@ Unlike ordinary rules, presence and acceptance rules run on missing and null val
 
 Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
 
+<a name="database-records"></a>
+### Database records
+
+`unique` checks that no row of a table already has the submitted value, and `exists` checks that one does:
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct NewPost {
+    #[validate(required, max_length = 255, unique("posts"))]
+    slug: String,
+    #[validate(required, exists("categories", "id"))]
+    category_id: i64,
+    #[validate(each(exists("tags", "id")))]
+    tag_ids: Vec<i64>,
+}
+```
+
+The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. Names may be qualified by a schema, as in `"app.posts"`. The derive checks them at compile time.
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `unique("users", "email")` | `Rule::Unique(Unique::new::<String>("users", "email"))` | No row has the value in the column |
+| `unique("users", ignore = user)` | `Unique::new::<String>(..).ignore_user()` | No row other than the logged-in user's has it |
+| `unique("users", ignore = route("user"))` | `Unique::new::<String>(..).ignore_route("user")` | No row other than the one the route parameter names has it |
+| `exists("categories", "id")` | `Rule::Exists(Exists::new::<i64>("categories", "id"))` | A row has the value in the column |
+
+The rules query the default [database connection](database.md) and bind the submitted value as the field's Rust type. A form submits `category_id=3` as text, but an `i64` field binds the integer `3`, so it matches an integer column on every driver. A `String` field binds text, and types such as `uuid::Uuid` and `db::Enum` enums bind as they do in queries. A value that doesn't decode as the field's type isn't looked up, and the field reports its type error instead. Builders name the type themselves, as in `Unique::new::<i64>`.
+
+Inside `each(...)`, the rule checks each entry with one query. The comparison follows the column's collation, so a MySQL column with a case-insensitive collation finds `Taylor@example.com` for `taylor@example.com`, while PostgreSQL compares exactly.
+
+<a name="ignoring-a-row"></a>
+#### Ignoring a row
+
+When users update their profile, their own email address shouldn't count as taken. `ignore = user` skips the row whose `id` column holds the logged-in user's ID:
+
+```rust
+#[derive(Deserialize, Validate)]
+struct UpdateProfile {
+    #[validate(required, email, unique("users", ignore = user))]
+    email: String,
+}
+```
+
+For a guest, nothing is skipped. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds that route parameter instead. Both read the request, never the submitted input, so a client can't choose which row to skip. The ignored ID is compared with the `id` column as text, so integer, UUID, and text keys all work.
+
+Default messages read like "The email has already been taken." and "The selected category id is invalid." under the `unique` and `exists` keys. A database error stops validation with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature. `ignore` reads the request, so validate a rule that uses it with `Valid<T>` or `request.validate()`, not `Rules::validate`.
+
+<a name="current-password"></a>
+### Current password
+
+`current_password` checks that the field matches the logged-in user's password. Use it before letting a user change their password or email address:
+
+```rust
+use laravel::hash::Password;
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct UpdatePassword {
+    #[validate(required, current_password)]
+    current_password: Password,
+    #[validate(required, min_length = 8, confirmed)]
+    password: Password,
+}
+```
+
+The rule checks the user of the application's [session guard](authentication.md#registering-a-guard), including a user of that type that a request guard or `acting_as` authenticated. A guest, a user without a password, and a wrong password all fail with "The password is incorrect." under the `current_password` key. Like `ignore`, it needs the request.
+
+Your handler doesn't need to read the field, so the derive treats validating it as using it, and Rust doesn't warn about an unused field.
+
 <a name="conditional-rules"></a>
 ## Conditional rules
 
@@ -771,7 +846,7 @@ struct NewUser {
 }
 ```
 
-Register the service through your providers or `with_services`. Built-in `unique` and `exists` rules aren't available yet.
+Register the service through your providers or `with_services`. For plain table lookups, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
 Use `RuleError::invalid` only when the input itself fails. Service, database, and I/O errors returned with `?` become `RuleError::Failed`, which stops validation immediately. A `laravel::Result` failure keeps its status, headers, and location. A database outage therefore becomes an operational error instead of an "email taken" message. `request.validate()` returns it as `ValidationError::Failed`, which you can [handle yourself](#validating-in-a-handler).
 
@@ -1002,4 +1077,4 @@ app.post("/users")
 `assert_invalid(&[])` checks that at least one field failed, and `assert_valid(&[])` checks that there were no errors at all. Session errors are read from the default form. To check a named form, use `assert_session_has_errors_in("login", &["email"])`. `assert_invalid_messages` checks what the errors say. Each field needs an error that contains the given text. These assertions read JSON and session errors, while `assert_session_has_errors(&["name"])` checks only the session. Field names are literal dotted paths.
 
 > [!NOTE]
-> Database rules, wildcard paths, per-entry rules for maps, conditional exclusion, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.
+> Wildcard paths, per-entry rules for maps, conditional exclusion, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.
