@@ -61,7 +61,7 @@ const INVALID: &str = "This password reset token is invalid.";
 ///
 ///     passwords
 ///         .send_reset_link(&email, async |user, token| {
-///             let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &user.email)])?;
+///             let url = laravel::url::route(show_reset_password, [("token", token.as_str()), ("email", email)])?;
 ///
 ///             send(&user.email, url).await
 ///         })
@@ -128,7 +128,10 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
 
 impl<U: Authenticatable> Passwords<U> {
     /// Make a reset token for the user who logs in as `email`, and pass the user and the token to
-    /// `send`, which emails the user a link with the token in it.
+    /// `send`, which emails the user a link with the token and `email` in it.
+    ///
+    /// The token works only with this `email`, so put `email` in the link as it was given here.
+    /// A link stops working when the user's email changes.
     ///
     /// It does nothing when the provider's [`find_for_login`](super::UserProvider::find_for_login)
     /// doesn't find the user, or when it sent the user a link in the last 60 seconds. It returns
@@ -162,7 +165,7 @@ impl<U: Authenticatable> Passwords<U> {
 
         let token = token()?;
         let entry = Entry {
-            hash: super::sign(self.encrypter.key(), token.as_bytes()),
+            hash: super::sign(self.encrypter.key(), &signed_value(&token, email)),
             created: now,
         };
         self.cache.put(&key, entry, LIFETIME).await?;
@@ -177,9 +180,9 @@ impl<U: Authenticatable> Passwords<U> {
         Ok(())
     }
 
-    /// The user who logs in as `email`, if `token` is their live reset token. `None` when the
-    /// provider doesn't find the user, or the token is wrong, used, replaced, or older than 60
-    /// minutes.
+    /// The user who logs in as `email`, if `token` is their live reset token and was sent for
+    /// `email`. `None` when the provider doesn't find the user, or the token is wrong, used,
+    /// replaced, older than 60 minutes, or was sent for another email.
     ///
     /// It doesn't use the token up. Use it to decide yourself what a failed reset does, such as
     /// showing an expired link's page before the user types a new password.
@@ -195,7 +198,7 @@ impl<U: Authenticatable> Passwords<U> {
             return Ok(None);
         };
 
-        Ok(super::signed(&self.encrypter, token.as_bytes(), &entry.hash).then_some(user))
+        Ok(super::signed(&self.encrypter, &signed_value(token, email), &entry.hash).then_some(user))
     }
 
     /// Reset the password of the user who logs in as `email`, if `token` is their live reset
@@ -249,6 +252,12 @@ impl<U: Authenticatable> Passwords<U> {
 
         Ok(format!("password_reset:{}:{id}", self.definition.name))
     }
+}
+
+/// What a token's HMAC covers: the token and the email it was sent for, so a link stops working
+/// once the user's email changes. Tokens are URL-safe Base64, so the newline can't be part of one.
+fn signed_value(token: &str, email: &str) -> Vec<u8> {
+    format!("{token}\n{email}").into_bytes()
 }
 
 /// A new reset token: random bytes, as URL-safe Base64.

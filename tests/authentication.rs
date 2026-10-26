@@ -147,8 +147,8 @@ async fn send_reset_link(
     Valid(form): Valid<ForgotPassword>,
 ) -> laravel::Result<Redirect> {
     passwords
-        .send_reset_link(&form.email, async |user, token| {
-            let url = laravel::url::route(show_reset_password, [("token", token), ("email", user.email)])?;
+        .send_reset_link(&form.email, async |_, token| {
+            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
             mailbox.0.lock().unwrap_or_else(PoisonError::into_inner).push(url);
             Ok(())
         })
@@ -925,6 +925,36 @@ async fn a_token_works_only_with_its_own_email_and_wrong_tokens_dont_spend_it() 
     assert!(users.get("jess@example.com").password.is_none());
 
     assert_eq!(reset_error(&reset(&app, &token, &email, "new-password").await), None);
+}
+
+#[tokio::test]
+async fn a_link_stops_working_once_the_user_changes_their_email() {
+    let (app, users) = with_taylor().await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    let taylor = users.get("taylor@example.com");
+    users.update(taylor.id, |user| user.email = "otwell@example.com".to_owned());
+
+    for email in [email.as_str(), "otwell@example.com"] {
+        let response = reset(&app, &token, email, "new-password").await;
+        assert_eq!(reset_error(&response).as_deref(), Some(INVALID_TOKEN), "with {email}");
+    }
+}
+
+#[tokio::test]
+async fn failed_resets_keep_the_email_but_not_the_token_in_old_input() {
+    let (app, _) = with_taylor().await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+
+    for response in [
+        reset(&app, &token, &email, "short").await,
+        reset(&app, "not-the-token", &email, "new-password").await,
+    ] {
+        response.assert_session_has_errors(&[]);
+        assert_eq!(
+            response.session("_old_input"),
+            Some(&json!({ "email": "taylor@example.com" }))
+        );
+    }
 }
 
 #[tokio::test]

@@ -529,7 +529,7 @@ pub async fn send_reset_link(
 ) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link(&form.email, async |user, token| {
-            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &user.email)])?;
+            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
 
             laravel::task::spawn(async move {
                 if let Err(error) = mailer.send(ResetPasswordMail { to: user.email, url }).await {
@@ -546,6 +546,8 @@ pub async fn send_reset_link(
 ```
 
 Laravel Omega doesn't send email yet, so `Mailer` and `ResetPasswordMail` stand for your own mail service.
+
+Put the email in the link exactly as you passed it to `send_reset_link`. The token works only with that email, so a link stops working once the user changes their email.
 
 The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so the form doesn't reveal who has an account. The closure sends the email in a [task](tasks.md), so the response doesn't wait for your mail server.
 
@@ -591,7 +593,7 @@ pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<Reset
 
 Make the email field read-only, with `autocomplete="username"`. A password manager then saves the new password for that account.
 
-`reset` checks that the token is the live token of the user that `find_for_login` finds for the email. Then it hashes the password, deletes the token, and stores the hash with your provider's `update_password`. A token works once, for 60 minutes.
+`reset` checks that the token is the live token of the user that `find_for_login` finds for the email, and that the token was sent for that email. Then it hashes the password, deletes the token, and stores the hash with your provider's `update_password`. A token works once, for 60 minutes.
 
 When the token doesn't check out, `reset` fails as a [validation](validation.md) error does. The browser goes back to the form with "This password reset token is invalid." on the `email` field, and a JSON client gets a `422`. A failed check leaves the token in place, so a wrong guess doesn't cancel the user's link.
 
@@ -643,7 +645,7 @@ pub async fn show_reset_password(
 <a name="where-tokens-are-stored"></a>
 ### Where tokens are stored
 
-The [cache](cache.md)'s default store, which `CACHE_STORE` names, keeps each user's token for 60 minutes. It stores an HMAC of the token, keyed with your `APP_KEY`, not the token itself. Tokens made before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`.
+The [cache](cache.md)'s default store, which `CACHE_STORE` names, keeps each user's token for 60 minutes. It stores an HMAC of the token and the email it was sent for, keyed with your `APP_KEY`, not the token itself. Tokens made before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`.
 
 Every server that handles requests must share the store. A link made on one server must work on the next. Behind a load balancer, use a shared store such as `database` or `redis`, not `memory`. The `discard` store keeps nothing, so no link works with it. Running `cache:clear` deletes every outstanding token, and users with those links ask for new ones.
 
