@@ -3,16 +3,17 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use tracing::level_filters::LevelFilter;
 use tracing::{Event, Metadata, Subscriber};
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_appender::rolling::{self, Rotation};
+use tracing_log::{AsLog, AsTrace};
 use tracing_subscriber::field::{RecordFields, VisitOutput};
 use tracing_subscriber::filter::{FilterExt, filter_fn};
 use tracing_subscriber::fmt::format::{DefaultVisitor, JsonVisitor, Writer};
 use tracing_subscriber::fmt::{FmtContext, FormatEvent, FormatFields, FormattedFields};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::registry::LookupSpan;
-use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{Layer, Registry};
 
 use super::Application;
@@ -192,10 +193,10 @@ impl Application {
             layers.push(super::opentelemetry::layer(provider, self.config()));
         }
 
-        tracing_subscriber::registry()
-            .with(layers)
-            .try_init()
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(layers))
             .map_err(|_| LoggingError::AlreadyInstalled)?;
+        log::set_logger(&LogBridge).map_err(|_| LoggingError::AlreadyInstalled)?;
+        log::set_max_level(LevelFilter::current().as_log());
 
         Ok(LogGuard {
             #[cfg(feature = "opentelemetry")]
@@ -229,6 +230,30 @@ impl Application {
             }
         })
     }
+}
+
+/// Sends records from crates that use `log`, such as sqlx, to the logger.
+///
+/// tracing-log's bridge answers `enabled` by asking the subscriber, and each channel's filter records its decision
+/// for the next span or event. `log::log_enabled!` has no next event, so the next event whose callsite is always
+/// enabled finds those decisions, and the channels that rejected the check skip it
+/// (<https://github.com/tokio-rs/tracing/issues/2519>). sqlx makes that check after every query. This bridge checks
+/// only the level, and lets each record's dispatch run the filters before the event that consumes their decisions.
+struct LogBridge;
+
+impl log::Log for LogBridge {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level().as_trace() <= LevelFilter::current()
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            // Always `Ok`: it dispatches rather than writes.
+            let _ = tracing_log::format_trace(record);
+        }
+    }
+
+    fn flush(&self) {}
 }
 
 fn use_ansi(is_terminal: bool) -> bool {

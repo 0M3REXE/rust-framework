@@ -659,3 +659,36 @@ fn a_destination_listed_twice_stops_the_application() {
         .try_create();
     assert!(in_code.is_err());
 }
+
+/// sqlx checks its query log level with `log::log_enabled!` after each query, then logs with `tracing`.
+#[test]
+fn a_log_check_every_channel_rejects_keeps_the_next_line() {
+    if std::env::var_os("OMEGA_TEST_REJECTED_LOG_CHECK").is_some() {
+        let app = Application::configure()
+            .replace_env(Env::default())
+            .with_config(|config, _| config.logging.channels = vec![LogChannel::stderr()])
+            .create();
+        let guard = app.init_logging().unwrap();
+        if log::log_enabled!(target: "sqlx::query", log::Level::Debug) {
+            tracing::debug!(target: "sqlx::query", "SELECT 1");
+        }
+        tracing::warn!("the line after the check");
+        log::warn!(target: "dependency", "a log record");
+        drop(guard);
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "logging::a_log_check_every_channel_rejects_keeps_the_next_line",
+            "--nocapture",
+        ])
+        .env("OMEGA_TEST_REJECTED_LOG_CHECK", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("the line after the check"), "{stderr}");
+    assert!(stderr.contains("dependency: a log record"), "{stderr}");
+}
