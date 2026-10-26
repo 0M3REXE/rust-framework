@@ -203,7 +203,7 @@ Each field's `#[env(..)]` takes the variable's name, followed by any of these op
 Laravel Omega doesn't read a field without `#[env(..)]` from the environment. Give such a field a default with `#[section(default = ..)]`. The derive also writes the section's `Default` implementation and a `from_env` function whose documentation lists every variable, so don't derive or implement `Default` yourself.
 
 > [!NOTE]
-> The prelude brings in the `Section` type for handler arguments, but not the derive. Import `laravel::config::Section` where you declare a section, so the `config::` path appears at the top of the file.
+> The prelude doesn't include `Section`. Import `laravel::config::Section`, which is both the derive and the handler argument, so the `config::` path appears at the top of the file.
 
 Then accept it as a handler argument with `Section`, or read it from the configuration:
 

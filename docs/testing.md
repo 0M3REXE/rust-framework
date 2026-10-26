@@ -29,7 +29,7 @@
 Laravel Omega is built with testing in mind. The test client sends requests through your application and gives you assertions to check the responses:
 
 ```rust
-use laravel::prelude::*;
+use laravel::testing::prelude::*;
 
 #[laravel::test]
 async fn the_application_returns_a_successful_response(app: Application) {
@@ -39,7 +39,7 @@ async fn the_application_returns_a_successful_response(app: Application) {
 
 The `get` method makes a `GET` request into the application, and `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application, including its middleware, routing, and error handling, without opening a socket or running a server. For frontend behavior, use browser tests as well.
 
-The request methods come from the `MakesHttpRequests` trait, which the [prelude](README.md#the-prelude) brings in, along with `MakesConsoleRequests` for testing commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). Without the prelude, import them from `laravel::testing`.
+The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for testing commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
 
 <a name="testing-console-commands"></a>
 ## Testing console commands
@@ -415,7 +415,7 @@ assert_eq!(response.text(), "id,name\n");
 <a name="testing-the-database"></a>
 ## Testing the database
 
-To check what your application wrote to the [database](database.md), use the assertions from the `InteractsWithDatabase` trait. The prelude brings it in when you enable a database driver feature:
+To check what your application wrote to the [database](database.md), use the assertions from the `InteractsWithDatabase` trait. The testing prelude brings it in when you enable a database driver feature:
 
 ```rust
 use serde_json::json;

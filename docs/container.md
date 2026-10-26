@@ -81,6 +81,7 @@ Put service functions anywhere in your application, such as `src/services/`, as 
 An argument can also be an `Arc<T>` for another service. It can be the `Resolver` itself, for anything the function decides while it builds the service, such as a dependency that only some configurations need:
 
 ```rust
+use laravel::config::Section;
 use laravel::container::{Resolver, singleton};
 
 #[singleton]
@@ -266,6 +267,9 @@ To make a service swappable for a different implementation, register it as a tra
 
 ```rust
 use std::sync::Arc;
+
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
 use laravel::prelude::*;
 
 pub trait CacheStore: Send + Sync {

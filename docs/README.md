@@ -13,7 +13,11 @@ Most examples in these docs assume Laravel Omega's prelude, which imports the ty
 use laravel::prelude::*;
 ```
 
-The prelude brings in `Application`, `Request`, `Redirect`, `Router`, `Json`, `StatusCode`, `Middleware`, `Session`, the service provider and container types, the `OrAbort` and [`Str`](strings.md) traits, and the `MakesHttpRequests`, `MakesConsoleRequests`, and `RunsJobs` traits for [tests](testing.md), among others. It leaves out `Result` and `Error` because they would shadow the standard library's types, so write those as `laravel::Result` and `laravel::Error`.
+The prelude brings in two kinds of item. The first is the extension traits, whose methods only work while the trait is in scope: `OrAbort` for `or_abort`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `ResponseExt` and `IntoResponse` for responses. The second is the types most handlers and route files use: `Application`, `Request`, `Response`, `Redirect`, `Json`, `StatusCode`, `Router`, `Params`, `Inject`, and `Session`.
+
+Import everything else from its module, such as `laravel::foundation::ServiceProvider` or `laravel::view::{data, view}`, so the module appears at the top of the file. Each section's first example shows these imports, and the shorter examples after it assume them. The prelude leaves out `Result` and `Error` because they would shadow the standard library's types, so write those as `laravel::Result` and `laravel::Error`.
+
+Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
 
 Examples also assume your own application's types, such as `User` and `Users`, and import `serde::{Deserialize, Serialize}` and `serde_json::json` where needed.
 

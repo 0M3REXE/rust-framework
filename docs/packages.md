@@ -44,7 +44,9 @@ Cargo combines every crate's features, so a package that keeps the defaults woul
 A service provider connects your package to Laravel Omega. Everything your package adds to an application goes through it:
 
 ```rust
-use laravel::prelude::*;
+use laravel::config::{Config, Env};
+use laravel::container::{Container, Registrar};
+use laravel::foundation::ServiceProvider;
 
 pub struct InspireServiceProvider;
 
@@ -369,8 +371,7 @@ Your application's own callbacks run after every provider, so the application ca
 A package's tests build a small application around the package, the same way a real application uses it:
 
 ```rust
-use laravel::prelude::*;
-use laravel::testing::MakesHttpRequests;
+use laravel::testing::prelude::*;
 
 fn app() -> Application {
     Application::configure()

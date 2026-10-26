@@ -11,6 +11,7 @@ use super::InvalidInput;
 /// ```no_run
 /// use laravel::prelude::*;
 /// use laravel::validation::{Validate, ValidationError};
+/// use laravel::view::{data, view};
 ///
 /// #[derive(serde::Deserialize, Validate)]
 /// struct Input {

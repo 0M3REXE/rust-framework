@@ -1,4 +1,4 @@
-//! The items most applications and packages use, to import at once:
+//! The extension traits and handler types most code uses, to import at once:
 //!
 //! ```
 //! use laravel::prelude::*;
@@ -10,40 +10,25 @@
 //! }
 //! ```
 //!
+//! Its traits add methods to existing types, such as `or_abort` on options and results,
+//! `snake` on strings, `is_past` on dates and `with_cookie` on responses.
+//! Those methods only work while the trait is in scope.
+//! Its types are the ones most handlers and route files use. Import everything else
+//! from its module, such as `laravel::foundation::ServiceProvider`, so the module's
+//! name appears at the top of the file.
+//!
 //! It leaves out [`Result`](crate::Result) and [`Error`](crate::Error),
 //! which would shadow the standard library's. Write them as `laravel::Result`
 //! and `laravel::Error`.
 //!
-//! Tests get the test clients' traits too, so requests and commands need no other import:
-//!
-//! ```
-//! use laravel::prelude::*;
-//!
-//! # laravel::testing::__run(async {
-//! let app = Application::configure().replace_env(Env::default()).create();
-//!
-//! app.get("/missing").await.assert_not_found();
-//! app.command("list").await.assert_successful();
-//! # });
-//! ```
+//! Tests import [`laravel::testing::prelude`](crate::testing::prelude) instead, which
+//! adds the test clients' traits.
 
 pub use crate::OrAbort;
-pub use crate::config::{Config, Env};
-
-pub use crate::config::section::Section;
-pub use crate::container::{Container, Inject, Registrar};
-pub use crate::foundation::{Application, LogLayers, Providers, Routing, ServiceProvider};
-pub use crate::http::{
-    Created, IntoResponse, Json, Middleware, MiddlewareConfig, Next, NoContent, Redirect, Request, Response,
-    ResponseExt, StatusCode,
-};
-#[cfg(feature = "inertia")]
-pub use crate::inertia::{Inertia, props};
+pub use crate::container::Inject;
+pub use crate::foundation::Application;
+pub use crate::http::{IntoResponse, Json, Redirect, Request, Response, ResponseExt, StatusCode};
 pub use crate::routing::{Params, Router};
 pub use crate::session::Session;
 pub use crate::str::Str;
-#[cfg(feature = "database")]
-pub use crate::testing::InteractsWithDatabase;
-pub use crate::testing::{MakesConsoleRequests, MakesHttpRequests, RunsJobs};
 pub use crate::time::{Dates, ToSpan};
-pub use crate::view::{Html, View, data, view};
