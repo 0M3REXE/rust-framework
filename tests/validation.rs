@@ -270,9 +270,9 @@ async fn rule_semantics_and_messages_match_classic_fixtures() {
         let mut nullable = false;
         for rule in fixture["rules"].as_str().unwrap().split('|') {
             match rule {
-                "required" => rules.push(Rule::Required),
-                "string" => rules.push(Rule::String),
-                "max:2" => rules.push(Rule::MaxLength(2)),
+                "required" => rules.push(Rule::required()),
+                "string" => rules.push(Rule::string()),
+                "max:2" => rules.push(Rule::max_length(2)),
                 "nullable" => nullable = true,
                 _ => unreachable!("fixture rule"),
             }
@@ -345,7 +345,7 @@ struct Item {
 }
 impl Validate for Nested {
     fn declared_rules() -> Rules {
-        Rules::new().field("items.0.name", [Rule::Required, Rule::String, Rule::MaxLength(2)])
+        Rules::new().field("items.0.name", [Rule::required(), Rule::string(), Rule::max_length(2)])
     }
 }
 

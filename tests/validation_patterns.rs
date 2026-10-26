@@ -30,7 +30,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
     let mut failures = Vec::new();
     for fixture in fixtures {
         let rule = match fixture["rule"].as_str().unwrap() {
-            "uuid" if fixture["argument"].is_null() => Rule::Uuid,
+            "uuid" if fixture["argument"].is_null() => Rule::uuid(None),
             "uuid" => Rule::uuid(fixture["argument"].as_u64().unwrap() as u8),
             "regex" => Rule::regex(fixture["argument"].as_str().unwrap()).unwrap(),
             "not_regex" => Rule::not_regex(fixture["argument"].as_str().unwrap()).unwrap(),
@@ -316,7 +316,7 @@ async fn uuid_restrictions_cover_all_versions_variants_nil_and_invalid_configura
             json!({"id": ["The id field must be a valid UUID."]})
         );
     }
-    let rules = Rules::new().field("id", [Rule::Uuid]);
+    let rules = Rules::new().field("id", [Rule::uuid(None)]);
     for id in [
         Uuid::nil().to_string(),
         Uuid::max().to_string(),

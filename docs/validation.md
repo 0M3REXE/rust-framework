@@ -112,7 +112,7 @@ An input type can also decide who may submit it and add rules that depend on the
 
 ```rust
 use laravel::http::Request;
-use laravel::validation::{Rules, Unique, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateTeam {
@@ -130,7 +130,7 @@ impl UpdateTeam {
     fn rules(request: &Request, rules: Rules) -> Rules {
         let team: Option<i64> = request.route("team").and_then(|id| id.parse().ok());
 
-        rules.field("name", [Unique::new::<String>("teams", "name").ignore(team)])
+        rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)])
     }
 }
 
@@ -226,7 +226,7 @@ Some rules need a value that only the handler has, such as the ID of a record th
 ```rust
 use laravel::http::Request;
 use laravel::routing::Params;
-use laravel::validation::{Unique, Validate};
+use laravel::validation::{Rule, Validate};
 
 #[derive(Deserialize, Validate)]
 struct RenameTeam {
@@ -237,7 +237,7 @@ struct RenameTeam {
 async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
     let form: RenameTeam = request
         .validate_with(|rules| {
-            rules.field("name", [Unique::new::<String>("teams", "name").ignore(team)])
+            rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)])
         })
         .await?;
 
@@ -249,10 +249,10 @@ The closure receives the type's rules, after its `rules` function if it has one,
 
 `Valid<T>` validates before the handler runs, so it can't use the handler's values. Take `Request` instead, as above.
 
-A list of rules can hold `Rule` values or rule objects such as `Unique`, but not both. To mix them, convert the object with `.into()`:
+`Rule::unique` returns a `Unique` builder, so you can chain `ignore`. A list of rules has one element type, so convert the builder with `.into()` to list it with other rules:
 
 ```rust
-rules.field("name", [Rule::MaxLength(100), Unique::new::<String>("teams", "name").ignore(team).into()])
+rules.field("name", [Rule::max_length(100), Rule::unique::<String>("teams", "name").ignore(team).into()])
 ```
 
 <a name="writing-rules-by-hand"></a>
@@ -266,8 +266,8 @@ use laravel::validation::{Rule, Rules, Validate};
 impl Validate for NewUser {
     fn declared_rules() -> Rules {
         Rules::new()
-            .field("name", [Rule::Required, Rule::String, Rule::MaxLength(100)])
-            .field("nickname", [Rule::String, Rule::MaxLength(100)])
+            .field("name", [Rule::required(), Rule::string(), Rule::max_length(100)])
+            .field("nickname", [Rule::string(), Rule::max_length(100)])
             .nullable("nickname")
     }
 }
@@ -278,26 +278,26 @@ Field paths use dot notation, such as `address.city` and `items.0.name`. A hand-
 <a name="rules"></a>
 ## Rules
 
-Every rule has a derive attribute and a matching builder for manual `Rules`. Unless a rule says otherwise, it's an ordinary rule. Ordinary rules skip missing fields and blank strings, and they skip null on nullable fields. Add `required` when an empty value should fail. All rules support labels, `each(...)`, `bail`, and custom messages, with the rule's name as the message key.
+Every rule has a derive attribute and a `Rule` constructor for manual `Rules`. The constructor has the attribute's name. `Rule::url` and `Rule::uuid` always take their argument, so bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`. Unless a rule says otherwise, it's an ordinary rule. Ordinary rules skip missing fields and blank strings, and they skip null on nullable fields. Add `required` when an empty value should fail. All rules support labels, `each(...)`, `bail`, and custom messages, with the rule's name as the message key.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `bail` | `Rule::Bail` | Stop this field after its first rule failure. Other fields continue. |
-| `required` | `Rule::Required` | Present and nonempty. Missing, null, blank strings, and empty collections fail, and `0` and `false` pass |
-| `string` | `Rule::String` | A string, without converting numbers or booleans to text |
-| `max_length = 100` | `Rule::MaxLength(100)` | A string of at most 100 Unicode scalar values |
-| `min_items = 1` | `Rule::MinItems(1)` | At least this many array or object entries |
-| `max_items = 10` | `Rule::MaxItems(10)` | At most this many array or object entries |
-| `list` | `Rule::List` | Consecutive keys starting at zero, in submitted order |
+| `bail` | `Rule::bail()` | Stop this field after its first rule failure. Other fields continue. |
+| `required` | `Rule::required()` | Present and nonempty. Missing, null, blank strings, and empty collections fail, and `0` and `false` pass |
+| `string` | `Rule::string()` | A string, without converting numbers or booleans to text |
+| `max_length = 100` | `Rule::max_length(100)` | A string of at most 100 Unicode scalar values |
+| `min_items = 1` | `Rule::min_items(1)` | At least this many array or object entries |
+| `max_items = 10` | `Rule::max_items(10)` | At most this many array or object entries |
+| `list` | `Rule::list()` | Consecutive keys starting at zero, in submitted order |
 | `allowed_keys("theme", "locale")` | `Rule::allowed_keys(["theme", "locale"])` | Only the configured literal keys may appear |
 | `required_keys("theme")` | `Rule::required_keys(["theme"])` | Every configured literal key exists, regardless of its value |
 | `contains("editor", "reviewer")` | `Rule::contains(["editor", "reviewer"])` | Every configured value appears in the collection |
 | `doesnt_contain("admin", "root")` | `Rule::doesnt_contain(["admin", "root"])` | None of the configured values appear in the collection |
-| `distinct` | `Rule::Distinct` | Strictly distinct submitted values throughout a collection |
+| `distinct` | `Rule::distinct()` | Strictly distinct submitted values throughout a collection |
 | `required_if("delivery", "ship")` | `Rule::required_if("delivery", "ship")` | A nonempty value when another field matches |
 | `required_with("phone", "contact_name")` | `Rule::required_with(["phone", "contact_name"])` | A nonempty value when any named field is nonempty |
 | `prohibited_if("delivery", "pickup")` | `Rule::prohibited_if("delivery", "pickup")` | An empty or absent value when another field matches |
-| `confirmed` | `Rule::Confirmed` | The same submitted value in `<name>_confirmation` |
+| `confirmed` | `Rule::confirmed()` | The same submitted value in `<name>_confirmation` |
 
 String lengths count characters (`chars().count()`), so accented letters and emoji count as characters, not bytes. Combining characters and multi-code-point emoji may count as several. Limits are inclusive. `min_length` and `max_length` measure only strings. They report a string error for other types instead of measuring numbers, collections, or files.
 
@@ -306,13 +306,13 @@ String lengths count characters (`chars().count()`), so accented letters and emo
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `min_length = 3` | `Rule::MinLength(3)` | A string of at least 3 Unicode scalar values |
-| `ascii` | `Rule::Ascii` | ASCII characters, including control characters |
-| `alpha` | `Rule::Alpha` | Unicode letters and combining marks |
-| `alpha_num` | `Rule::AlphaNum` | Unicode letters, marks, and numbers |
-| `alpha_dash` | `Rule::AlphaDash` | Letters, marks, numbers, dashes, and underscores |
-| `lowercase` | `Rule::Lowercase` | Unchanged by Unicode lowercasing |
-| `uppercase` | `Rule::Uppercase` | Unchanged by Unicode uppercasing |
+| `min_length = 3` | `Rule::min_length(3)` | A string of at least 3 Unicode scalar values |
+| `ascii` | `Rule::ascii()` | ASCII characters, including control characters |
+| `alpha` | `Rule::alpha()` | Unicode letters and combining marks |
+| `alpha_num` | `Rule::alpha_num()` | Unicode letters, marks, and numbers |
+| `alpha_dash` | `Rule::alpha_dash()` | Letters, marks, numbers, dashes, and underscores |
+| `lowercase` | `Rule::lowercase()` | Unchanged by Unicode lowercasing |
+| `uppercase` | `Rule::uppercase()` | Unchanged by Unicode uppercasing |
 | `starts_with("pre", "alt")` | `Rule::starts_with(["pre", "alt"])` | At least one configured prefix |
 | `ends_with(".jpg", ".png")` | `Rule::ends_with([".jpg", ".png"])` | At least one configured suffix |
 | `doesnt_start_with("_")` | `Rule::doesnt_start_with(["_"])` | None of the configured prefixes |
@@ -321,10 +321,10 @@ String lengths count characters (`chars().count()`), so accented letters and emo
 | `not_one_of("admin", "root")` | `Rule::not_one_of(["admin", "root"])` | None of the configured choices |
 | `same("password")` | `Rule::same("password")` | Strictly equal to the referenced submitted value |
 | `different("username")` | `Rule::different("username")` | Different from the referenced submitted value. A missing reference passes |
-| `digits = 3` | `Rule::Digits(3)` | Exactly 3 ASCII digits |
-| `digits_between(2, 4)` | `Rule::DigitsBetween(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
-| `min_digits = 3` | `Rule::MinDigits(3)` | At least 3 ASCII digits |
-| `max_digits = 6` | `Rule::MaxDigits(6)` | At most 6 ASCII digits |
+| `digits = 3` | `Rule::digits(3)` | Exactly 3 ASCII digits |
+| `digits_between(2, 4)` | `Rule::digits_between(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
+| `min_digits = 3` | `Rule::min_digits(3)` | At least 3 ASCII digits |
+| `max_digits = 6` | `Rule::max_digits(6)` | At most 6 ASCII digits |
 
 These rules have a few details worth knowing:
 
@@ -365,7 +365,7 @@ Comparisons use exact decimal arithmetic on the submitted digits, so large integ
 
 The Rust type still controls decoding, so a `u32` quantity rejects negative or fractional input even inside the bounds. Use a `String` field when you need to keep decimal text exactly.
 
-Attributes accept integer and finite float literals, including negatives and explicit suffixes. Unsuffixed integers keep full `i128` and `u128` precision. Builders accept any Rust numeric primitive through `validation::Number`, such as `Rule::MinValue(1.into())`. Reversed intervals and nonfinite builder bounds fail validation instead of panicking.
+Attributes accept integer and finite float literals, including negatives and explicit suffixes. Unsuffixed integers keep full `i128` and `u128` precision. Builders accept any Rust numeric primitive through `validation::Number`, such as `Rule::min_value(1_u8)`. Reversed intervals and nonfinite builder bounds fail validation instead of panicking.
 
 <a name="decimal-places-and-multiples"></a>
 ### Decimal places and multiples
@@ -440,7 +440,7 @@ Messages read like "The maximum price field must be greater than or equal to 10.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `date` | `Rule::Date` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
+| `date` | `Rule::date()` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
 | `date_equals("starts_on")` | `Rule::date_equals("starts_on")` | A calendar date equal to the referenced date, or a timestamp representing the same instant |
 | `after("starts_on")` | `Rule::after("starts_on")` | A calendar date strictly after the referenced date |
 | `after_or_equal("starts_on")` | `Rule::after_or_equal("starts_on")` | A calendar date on or after the referenced date |
@@ -476,7 +476,7 @@ Messages read like "The departure date field must be a date after or equal to ar
 <a name="date-times"></a>
 ### Date-times
 
-`datetime`, or `Rule::DateTime`, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Pair it with [`laravel::time::Timestamp`](time.md) to receive a typed instant:
+`datetime`, or `Rule::datetime()`, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Pair it with [`laravel::time::Timestamp`](time.md) to receive a typed instant:
 
 ```rust
 use laravel::time::Timestamp;
@@ -540,7 +540,7 @@ The default message is "The birthday field must match the format %d/%m/%Y, %Y-%m
 <a name="timezones"></a>
 ### Timezones
 
-`timezone`, or `Rule::Timezone`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. Jiff reads the system's copy of the database and falls back to its bundled copy. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
+`timezone`, or `Rule::timezone()`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. Jiff reads the system's copy of the database and falls back to its bundled copy. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
 
 ```rust
 #[derive(serde::Deserialize, laravel::validation::Validate)]
@@ -557,19 +557,19 @@ Pass the name to `laravel::time::tz::TimeZone::get(&preferences.timezone)` when 
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `email` | `Rule::Email` | A single email address, including international local parts and domains |
-| `url` | `Rule::Url` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
+| `email` | `Rule::email()` | A single email address, including international local parts and domains |
+| `url` | `Rule::url(["http", "https"])` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
 | `url("https")` | `Rule::url(["https"])` | An absolute URL using one of the configured schemes, with a host |
-| `hex_color` | `Rule::HexColor` | A `#` followed by 3, 4, 6, or 8 hexadecimal digits |
-| `ip` | `Rule::Ip` | An IPv4 or IPv6 address |
-| `ipv4` | `Rule::Ipv4` | An IPv4 address |
-| `ipv6` | `Rule::Ipv6` | An IPv6 address |
-| `mac_address` | `Rule::MacAddress` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
-| `json` | `Rule::Json` | Valid JSON text, including scalar JSON such as `null` or `12` |
-| `uuid` | `Rule::Uuid` | A canonical hexadecimal UUID. Nil and max UUIDs also pass |
+| `hex_color` | `Rule::hex_color()` | A `#` followed by 3, 4, 6, or 8 hexadecimal digits |
+| `ip` | `Rule::ip()` | An IPv4 or IPv6 address |
+| `ipv4` | `Rule::ipv4()` | An IPv4 address |
+| `ipv6` | `Rule::ipv6()` | An IPv6 address |
+| `mac_address` | `Rule::mac_address()` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
+| `json` | `Rule::json()` | Valid JSON text, including scalar JSON such as `null` or `12` |
+| `uuid` | `Rule::uuid(None)` | A canonical hexadecimal UUID. Nil and max UUIDs also pass |
 | `uuid = 7` | `Rule::uuid(7)` | A canonical UUID of the specified version, from 1 through 8. Version 0 requires the nil UUID |
-| `ulid` | `Rule::Ulid` | A canonical ULID, case-insensitively |
-| `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
+| `ulid` | `Rule::ulid()` | A canonical ULID, case-insensitively |
+| `base64` | `Rule::base64()` | Canonical padded Base64, without whitespace or URL-safe substitutions |
 
 Format rules check the submitted text and never rewrite it. `json` validates a string's contents but leaves it a string.
 
@@ -647,12 +647,12 @@ The derive compiles patterns at build time and reuses them across requests. Buil
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `filled` | `Rule::Filled` | Nonempty if submitted. Absence passes |
-| `present` | `Rule::Present` | Submitted, even if null or empty |
-| `missing` | `Rule::Missing` | Absent. Even a submitted null fails |
-| `prohibited` | `Rule::Prohibited` | Absent or empty |
-| `accepted` | `Rule::Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
-| `declined` | `Rule::Declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
+| `filled` | `Rule::filled()` | Nonempty if submitted. Absence passes |
+| `present` | `Rule::present()` | Submitted, even if null or empty |
+| `missing` | `Rule::missing()` | Absent. Even a submitted null fails |
+| `prohibited` | `Rule::prohibited()` | Absent or empty |
+| `accepted` | `Rule::accepted()` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
+| `declined` | `Rule::declined()` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 | `accepted_if("delivery", "ship")` | `Rule::accepted_if("delivery", "ship")` | Accepted when the reference matches |
 | `declined_if("delivery", "ship")` | `Rule::declined_if("delivery", "ship")` | Declined when the reference matches |
 | `required_unless("delivery", "pickup")` | `Rule::required_unless("delivery", "pickup")` | Nonempty unless the reference matches |
@@ -704,16 +704,16 @@ The first argument names the table, and the second names the column. Without a c
 
 | Attribute | Builder | Behavior |
 | --- | --- | --- |
-| `unique("users", "email")` | `Unique::new::<String>("users", "email")` | No row has the value in the column |
-| `unique("users", ignore = user)` | `Unique::new::<String>(..).ignore_user()` | No row except the logged-in user's has the value |
-| `unique("users", ignore = route("user"))` | `Unique::new::<String>(..).ignore_route("user")` | No row except the one that the route parameter names has the value |
-| `unique("users", ignore = user("uuid"))` | `Unique::new::<String>(..).ignore_user().ignore_column("uuid")` | The rule finds the skipped row by the `uuid` column instead of `id` |
-| No attribute | `Unique::new::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule in a [`rules` function](#adding-rules-from-the-request) or with [`validate_with`](#adding-rules-in-the-handler) |
-| `exists("categories", "id")` | `Exists::new::<i64>("categories", "id")` | A row has the value in the column |
+| `unique("users", "email")` | `Rule::unique::<String>("users", "email")` | No row has the value in the column |
+| `unique("users", ignore = user)` | `Rule::unique::<String>(..).ignore_user()` | No row except the logged-in user's has the value |
+| `unique("users", ignore = route("user"))` | `Rule::unique::<String>(..).ignore_route("user")` | No row except the one that the route parameter names has the value |
+| `unique("users", ignore = user("uuid"))` | `Rule::unique::<String>(..).ignore_user().ignore_column("uuid")` | The rule finds the skipped row by the `uuid` column instead of `id` |
+| No attribute | `Rule::unique::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule in a [`rules` function](#adding-rules-from-the-request) or with [`validate_with`](#adding-rules-in-the-handler) |
+| `exists("categories", "id")` | `Rule::exists::<i64>("categories", "id")` | A row has the value in the column |
 
 The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so the value matches the column's type on every driver. For example, a form submits `category_id=3` as text, and an `i64` field binds it as the integer `3`. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
 
-If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type in `new`, as in `Exists::new::<i64>`.
+If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`.
 
 Inside `each(...)`, the rule runs one query per entry. The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
 
@@ -743,7 +743,7 @@ struct UpdateTeam {
 }
 ```
 
-If the ID comes from somewhere else, build the rule with `Unique::ignore`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
+If the ID comes from somewhere else, build the rule with `Rule::unique(..).ignore(id)`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
 
 The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature.
 
@@ -899,16 +899,16 @@ Explicit rule errors take precedence over decoding errors for the same field. Th
 <a name="manual-rules"></a>
 ### Manual rules
 
-Manual `Rules` use matching builders:
+Manual `Rules` take the same rules from `Rule` constructors:
 
 ```rust
 Rules::new()
-    .field("email", [Rule::Required, Rule::String, Rule::MaxLength(100)])
+    .field("email", [Rule::required(), Rule::string(), Rule::max_length(100)])
     .label("email", "email address")
     .message("email", "required", "Please enter your :attribute.")
-    .field("tags", [Rule::MaxItems(10)])
+    .field("tags", [Rule::max_items(10)])
     .message("tags", "max_items", "Choose at most :max tags.")
-    .each_value("tags", [Rule::Required, Rule::String])
+    .each_value("tags", [Rule::required(), Rule::string()])
     .item_label("tags", "tag")
     .item_message("tags", "required", "Tag #:position cannot be blank.");
 ```
@@ -1059,7 +1059,7 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 
 Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`. Named object keys fail the list's shape check.
 
-`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::Required, Rule::String])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
+`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::required(), Rule::string()])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
 
 > [!NOTE]
 > `each` traverses only `Vec` fields, which the derive recognizes by their written type. Type aliases need a manual implementation, and typed maps support collection rules like `max_items` but not per-entry rules.

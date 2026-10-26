@@ -1024,7 +1024,7 @@ impl Request {
     /// ```no_run
     /// # #[cfg(feature = "database")]
     /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
-    /// use laravel::validation::{Unique, Validate};
+    /// use laravel::validation::{Rule, Validate};
     ///
     /// #[derive(serde::Deserialize, Validate)]
     /// struct UpdateTeam {
@@ -1034,7 +1034,7 @@ impl Request {
     ///
     /// let team: UpdateTeam = request
     ///     .validate_with(|rules| {
-    ///         rules.field("name", [Unique::new::<String>("teams", "name").ignore(team_id)])
+    ///         rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team_id)])
     ///     })
     ///     .await?;
     /// # Ok(())

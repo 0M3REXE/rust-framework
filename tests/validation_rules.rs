@@ -330,7 +330,7 @@ async fn custom_rule_execution_and_list_paths_match_classic_fixtures() {
                 rules = rules.nullable("value");
             }
             if fixture["required"] == true {
-                rules = rules.field("value", [Rule::Required]);
+                rules = rules.field("value", [Rule::required()]);
             }
             rules = rules.field(
                 "value",

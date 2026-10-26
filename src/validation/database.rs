@@ -6,19 +6,13 @@ use super::messages::Message;
 use crate::db::template::{is_identifier_path, prepare};
 use crate::db::{self, Driver};
 
-/// Require that no row of a table has the submitted value in a column, such as an email address
-/// that no other user has. It converts into [`Rule::Unique`](super::Rule::Unique).
-///
-/// [`new`](Self::new) takes the field's Rust type. The rule decodes the submitted value as that type
-/// and binds it, so form text like `"42"` matches an integer column. If the value doesn't decode,
-/// the rule passes, and the field reports its type error. The derive supplies the type.
+/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips. It converts into
+/// [`Rule::Unique`](super::Rule::Unique).
 ///
 /// ```
-/// use laravel::validation::{Rule, Rules, Unique};
+/// use laravel::validation::{Rule, Rules};
 ///
-/// let rules = Rules::new()
-///     .field("email", [Rule::Required, Rule::Email])
-///     .field("email", [Unique::new::<String>("users", "email").ignore_user()]);
+/// let rules = Rules::new().field("email", [Rule::unique::<String>("users", "email").ignore_user()]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Unique {
@@ -27,17 +21,7 @@ pub struct Unique {
     ignore_column: String,
 }
 
-/// Require that a row of a table has the submitted value in a column, such as the ID of a category
-/// that exists. It converts into [`Rule::Exists`](super::Rule::Exists).
-///
-/// [`new`](Self::new) takes the field's type, as for [`Unique`].
-///
-/// ```
-/// use laravel::validation::{Exists, Rule, Rules};
-///
-/// let category = Exists::new::<i64>("categories", "id");
-/// let rules = Rules::new().field("category_id", [Rule::Required, category.into()]);
-/// ```
+/// The table and column that a [`Rule::exists`](super::Rule::exists) rule checks.
 #[derive(Clone, Debug)]
 pub struct Exists(Lookup);
 
@@ -64,13 +48,9 @@ enum Ignored {
 }
 
 impl Unique {
-    /// Check `column` of `table`. Either name may include a schema, as in `"app.users"`.
-    pub fn new<T>(table: impl Into<String>, column: impl Into<String>) -> Self
-    where
-        T: DeserializeOwned + Into<db::Value<'static>>,
-    {
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
         Self {
-            lookup: Lookup::new::<T>(table.into(), column.into()),
+            lookup: Lookup::new::<T>(table, column),
             ignore: None,
             ignore_column: "id".to_owned(),
         }
@@ -80,10 +60,10 @@ impl Unique {
     /// `None::<i64>`, skips no row.
     ///
     /// ```
-    /// use laravel::validation::Unique;
+    /// use laravel::validation::Rule;
     ///
     /// # let team_id = 7_i64;
-    /// let rule = Unique::new::<String>("teams", "name").ignore(team_id);
+    /// let rule = Rule::unique::<String>("teams", "name").ignore(team_id);
     /// ```
     #[must_use]
     pub fn ignore(mut self, id: impl Into<db::Value<'static>>) -> Self {
@@ -144,12 +124,8 @@ impl Unique {
 }
 
 impl Exists {
-    /// Check `column` of `table`. Either name may include a schema, as in `"app.categories"`.
-    pub fn new<T>(table: impl Into<String>, column: impl Into<String>) -> Self
-    where
-        T: DeserializeOwned + Into<db::Value<'static>>,
-    {
-        Self(Lookup::new::<T>(table.into(), column.into()))
+    pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
+        Self(Lookup::new::<T>(table, column))
     }
 
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
@@ -235,11 +211,5 @@ fn id_text(id: &Value) -> crate::Result<String> {
 impl From<Unique> for super::Rule {
     fn from(rule: Unique) -> Self {
         Self::Unique(rule)
-    }
-}
-
-impl From<Exists> for super::Rule {
-    fn from(rule: Exists) -> Self {
-        Self::Exists(rule)
     }
 }

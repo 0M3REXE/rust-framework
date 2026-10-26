@@ -36,7 +36,7 @@ async fn datetimes_match_classic_or_the_explicit_format_and_precision_policy() {
     let mut failures = Vec::new();
     for fixture in fixtures {
         let name = fixture["rule"].as_str().unwrap();
-        let mut field_rules = vec![Rule::Bail, Rule::DateTime];
+        let mut field_rules = vec![Rule::bail(), Rule::datetime()];
         if name != "datetime" {
             field_rules.push(comparison(name, "starts_at"));
         }
@@ -348,7 +348,11 @@ async fn comparisons_alone_preserve_nanoseconds_and_validate_the_timestamp_range
     }
     let maximum = Timestamp::MAX.to_string();
     assert_eq!(
-        errors(Rules::new().field("value", [Rule::DateTime]), json!({"value": maximum})).await,
+        errors(
+            Rules::new().field("value", [Rule::datetime()]),
+            json!({"value": maximum})
+        )
+        .await,
         json!({})
     );
     let rules = Rules::new()
@@ -375,7 +379,7 @@ async fn datetime_has_its_own_message_key_and_bail_stops_later_service_rules() {
     let rules = Rules::new()
         .field(
             "value",
-            [Rule::DateTime, Rule::custom(Probe(calls.clone())), Rule::Bail],
+            [Rule::datetime(), Rule::custom(Probe(calls.clone())), Rule::bail()],
         )
         .label("value", "appointment time")
         .message("value", "datetime", "The :attribute needs an offset.");

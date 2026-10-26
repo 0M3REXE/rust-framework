@@ -265,7 +265,7 @@ async fn labels_and_parameters_are_literal_and_custom_errors_keep_their_wording(
     }
     let rules = Rules::new()
         .label("name", "name :max")
-        .field("name", [Rule::MaxLength(1), Rule::custom(Custom)])
+        .field("name", [Rule::max_length(1), Rule::custom(Custom)])
         .message(
             "name",
             "max_length",
@@ -347,23 +347,23 @@ async fn builtin_message_overrides_and_labels_match_classic_fixtures() {
         let mut rules = match fixture["kind"].as_str().unwrap() {
             "scalar" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::Required, Rule::String, Rule::MaxLength(2)]),
-            "string" => Rules::new().nullable("value").field("value", [Rule::String]),
+                .field("value", [Rule::required(), Rule::string(), Rule::max_length(2)]),
+            "string" => Rules::new().nullable("value").field("value", [Rule::string()]),
             "if" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::required_if("other", "ship")]),
             "with" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::required_with(["other", "second"])]),
-            "min" => Rules::new().nullable("tags").field("tags", [Rule::MinItems(2)]),
+            "min" => Rules::new().nullable("tags").field("tags", [Rule::min_items(2)]),
             "prohibited" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::prohibited_if("other", "ship")]),
-            "confirmed" => Rules::new().nullable("value").field("value", [Rule::Confirmed]),
+            "confirmed" => Rules::new().nullable("value").field("value", [Rule::confirmed()]),
             "list" => Rules::new()
                 .nullable("tags")
-                .field("tags", [Rule::MaxItems(1)])
-                .each_value("tags", [Rule::Required, Rule::String, Rule::MaxLength(2)])
+                .field("tags", [Rule::max_items(1)])
+                .each_value("tags", [Rule::required(), Rule::string(), Rule::max_length(2)])
                 .nullable_items("tags"),
             _ => unreachable!(),
         };
