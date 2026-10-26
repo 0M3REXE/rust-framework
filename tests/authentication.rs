@@ -2,8 +2,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::auth::{
-    Auth, Authenticatable, Authenticate, Authenticated, RedirectIfAuthenticated, RequestGuard, UserProvider,
+    Auth, Authenticatable, Authenticate, Authenticated, Passwords, RedirectIfAuthenticated, RequestGuard, UserProvider,
 };
+use laravel::cache::{CacheManager, MemoryStore};
+use laravel::crypt::{Cipher, Encrypter};
+use laravel::foundation::ApplicationBuilder;
 use laravel::hash::{self, Password, PasswordHash};
 use laravel::prelude::*;
 use laravel::testing::{MakesHttpRequests, TestResponse};
@@ -110,6 +113,83 @@ struct UpdatePassword {
     current_password: Password,
     #[validate(required, min_length = 8)]
     password: Password,
+}
+
+#[derive(Deserialize, Validate)]
+struct ForgotPassword {
+    #[validate(required, email)]
+    email: String,
+}
+
+#[derive(Deserialize, Validate)]
+struct ResetPassword {
+    #[validate(required)]
+    token: String,
+    #[validate(required, email)]
+    email: String,
+    #[validate(required, min_length = 8)]
+    password: Password,
+}
+
+/// The reset links the application has emailed.
+#[derive(Default)]
+struct Mailbox(Mutex<Vec<String>>);
+
+impl Mailbox {
+    fn links(&self) -> Vec<String> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+async fn send_reset_link(
+    passwords: Passwords<User>,
+    mailbox: Inject<Mailbox>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
+    passwords
+        .send_reset_link(&form.email, async |_, token| {
+            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
+            mailbox.0.lock().unwrap_or_else(PoisonError::into_inner).push(url);
+            Ok(())
+        })
+        .await?;
+
+    Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+}
+
+async fn send_reset_link_while_mail_is_down(
+    passwords: Passwords<User>,
+    Valid(form): Valid<ForgotPassword>,
+) -> laravel::Result<Redirect> {
+    passwords
+        .send_reset_link(&form.email, async |_, _| {
+            Err(laravel::abort_with(503, "The mail server is down."))
+        })
+        .await?;
+
+    Ok(Redirect::back())
+}
+
+/// Shows the token and the email from a reset link, as a reset form would fill them in.
+async fn show_reset_password(Params(token): Params<String>, request: Request) -> String {
+    format!("{token} {}", request.query("email").unwrap_or_default())
+}
+
+async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<ResetPassword>) -> laravel::Result<Redirect> {
+    passwords.reset(&form.email, &form.token, &form.password).await?;
+
+    Ok(Redirect::route(show_login, ()))
+}
+
+async fn reset_password_and_log_in(
+    passwords: Passwords<User>,
+    auth: Auth<User>,
+    Valid(form): Valid<ResetPassword>,
+) -> laravel::Result<Redirect> {
+    let user = passwords.reset(&form.email, &form.token, &form.password).await?;
+    auth.login(&user).await?;
+
+    Ok(Redirect::route(dashboard, ()))
 }
 
 async fn show_login() -> &'static str {
@@ -224,12 +304,17 @@ impl RequestGuard for EmailTokens {
 }
 
 fn app(users: &Arc<Users>) -> Application {
+    configure(users).create()
+}
+
+fn configure(users: &Arc<Users>) -> ApplicationBuilder {
     let users = Arc::clone(users);
 
     Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_services(move |app| {
             app.instance_as(users);
+            app.instance(Mailbox::default());
             app.singleton(|app| async move {
                 Ok(EmailTokens {
                     users: app.resolve::<Users>().await?,
@@ -267,6 +352,16 @@ fn app(users: &Arc<Users>) -> Application {
                     });
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
+                route.middleware(RedirectIfAuthenticated).group(|route| {
+                    route.post("/forgot-password", send_reset_link);
+                    route.post(
+                        "/forgot-password-while-mail-is-down",
+                        send_reset_link_while_mail_is_down,
+                    );
+                    route.get("/reset-password/{token}", show_reset_password);
+                    route.post("/reset-password", reset_password);
+                    route.post("/reset-password-and-log-in", reset_password_and_log_in);
+                });
             });
             routing.api(|route| {
                 route.middleware(Authenticate::via::<EmailTokens>()).group(|route| {
@@ -275,7 +370,6 @@ fn app(users: &Arc<Users>) -> Application {
                 });
             });
         })
-        .create()
 }
 
 /// An application with Taylor's account, whose password is `secret-password`.
@@ -675,4 +769,248 @@ async fn session_methods_fail_for_users_from_a_request_guard() {
         .await
         .assert_server_error()
         .assert_see("needs a session guard");
+}
+
+/// Ask for a reset link for `email`, open it, and return the token and the email its page shows.
+/// `None` when no link was sent.
+async fn reset_link(app: &Application, email: &str) -> Option<(String, String)> {
+    let mailbox = app.resolve::<Mailbox>().await;
+    let sent = mailbox.links().len();
+
+    app.post("/forgot-password")
+        .form(json!({ "email": email }))
+        .await
+        .assert_redirect()
+        .assert_session_missing("errors");
+
+    let link = mailbox.links().get(sent)?.clone();
+    let path = link
+        .strip_prefix("http://localhost")
+        .expect("the link is the application's");
+    let page = app.get(path).await.text();
+    let (token, email) = page.split_once(' ').expect("the page shows a token and an email");
+
+    Some((token.to_owned(), email.to_owned()))
+}
+
+async fn reset(app: &Application, token: &str, email: &str, password: &str) -> TestResponse {
+    app.post("/reset-password")
+        .form(json!({ "token": token, "email": email, "password": password }))
+        .await
+}
+
+/// The error a failed reset gives the `email` field, or `None` when the reset worked.
+fn reset_error(response: &TestResponse) -> Option<String> {
+    let error = response.session("errors")?.pointer("/default/email/0")?;
+
+    Some(error.as_str().expect("the error is a message").to_owned())
+}
+
+const INVALID_TOKEN: &str = "This password reset token is invalid.";
+
+#[tokio::test]
+async fn reset_links_reset_the_password_once() {
+    let (app, _) = with_taylor().await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    assert_eq!(email, "taylor@example.com");
+
+    let response = reset(&app, &token, &email, "new-password").await;
+    response.assert_redirect_to("http://localhost/login");
+    assert_eq!(reset_error(&response), None);
+    log_in(&app, "secret-password", false)
+        .await
+        .assert_session_has_errors(&["email"]);
+    log_in(&app, "new-password", false)
+        .await
+        .assert_redirect_to("http://localhost/dashboard");
+
+    let reused = reset(&app, &token, &email, "another-password").await;
+    assert_eq!(reset_error(&reused).as_deref(), Some(INVALID_TOKEN));
+    log_in(&app, "new-password", false)
+        .await
+        .assert_redirect_to("http://localhost/dashboard");
+}
+
+#[tokio::test]
+async fn reset_links_carry_emails_with_plus_signs() {
+    let (app, users) = with_taylor().await;
+    users.add("jess+reset@example.com", None);
+
+    let (token, email) = reset_link(&app, "jess+reset@example.com")
+        .await
+        .expect("a link is sent");
+    assert_eq!(email, "jess+reset@example.com");
+
+    assert_eq!(reset_error(&reset(&app, &token, &email, "new-password").await), None);
+    assert!(
+        users.get("jess+reset@example.com").password.is_some(),
+        "the user has a password now"
+    );
+}
+
+#[tokio::test]
+async fn unknown_emails_get_the_same_response_and_no_link() {
+    let (app, _) = with_taylor().await;
+    let mailbox = app.resolve::<Mailbox>().await;
+
+    let known = app
+        .post("/forgot-password")
+        .form(json!({ "email": "taylor@example.com" }))
+        .await;
+    let unknown = app
+        .post("/forgot-password")
+        .form(json!({ "email": "nobody@example.com" }))
+        .await;
+
+    assert_eq!(mailbox.links().len(), 1);
+    for response in [&known, &unknown] {
+        response.assert_redirect().assert_session_missing("errors");
+    }
+    assert_eq!(known.header("location"), unknown.header("location"));
+    for response in [&known, &unknown] {
+        assert_eq!(
+            response.session("status"),
+            Some(&json!("If that email has an account, we've sent it a reset link."))
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_new_link_waits_a_minute_and_replaces_the_old_one() {
+    let (app, _) = with_taylor().await;
+    let (first, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+
+    app.travel(59.seconds());
+    assert_eq!(
+        reset_link(&app, "taylor@example.com").await,
+        None,
+        "no link within a minute"
+    );
+
+    app.travel(2.seconds());
+    let (second, _) = reset_link(&app, "taylor@example.com")
+        .await
+        .expect("a new link is sent");
+
+    let old = reset(&app, &first, &email, "new-password").await;
+    assert_eq!(reset_error(&old).as_deref(), Some(INVALID_TOKEN));
+    assert_eq!(reset_error(&reset(&app, &second, &email, "new-password").await), None);
+}
+
+#[tokio::test]
+async fn reset_links_expire_after_an_hour() {
+    let (app, _) = with_taylor().await;
+
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    app.travel(59.minutes());
+    assert_eq!(reset_error(&reset(&app, &token, &email, "new-password").await), None);
+
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    app.travel(61.minutes());
+    let expired = reset(&app, &token, &email, "newer-password").await;
+    assert_eq!(reset_error(&expired).as_deref(), Some(INVALID_TOKEN));
+}
+
+#[tokio::test]
+async fn a_token_works_only_with_its_own_email_and_wrong_tokens_dont_spend_it() {
+    let (app, users) = with_taylor().await;
+    users.add("jess@example.com", None);
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    reset_link(&app, "jess@example.com").await.expect("a link is sent");
+
+    let someone_else = reset(&app, &token, "jess@example.com", "new-password").await;
+    assert_eq!(reset_error(&someone_else).as_deref(), Some(INVALID_TOKEN));
+    let wrong = reset(&app, "not-the-token", &email, "new-password").await;
+    assert_eq!(reset_error(&wrong).as_deref(), Some(INVALID_TOKEN));
+    assert!(users.get("jess@example.com").password.is_none());
+
+    assert_eq!(reset_error(&reset(&app, &token, &email, "new-password").await), None);
+}
+
+#[tokio::test]
+async fn a_link_stops_working_once_the_user_changes_their_email() {
+    let (app, users) = with_taylor().await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+    let taylor = users.get("taylor@example.com");
+    users.update(taylor.id, |user| user.email = "otwell@example.com".to_owned());
+
+    for email in [email.as_str(), "otwell@example.com"] {
+        let response = reset(&app, &token, email, "new-password").await;
+        assert_eq!(reset_error(&response).as_deref(), Some(INVALID_TOKEN), "with {email}");
+    }
+}
+
+#[tokio::test]
+async fn a_link_that_fails_to_send_can_be_sent_again_right_away() {
+    let (app, _) = with_taylor().await;
+
+    app.post("/forgot-password-while-mail-is-down")
+        .form(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_status(503);
+
+    reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+}
+
+#[tokio::test]
+async fn resetting_a_password_logs_out_every_session_and_remember_cookie() {
+    let (app, _) = with_taylor().await;
+    let laptop = log_in(&app, "secret-password", true).await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+
+    let reset = app
+        .post("/reset-password-and-log-in")
+        .form(json!({ "token": token, "email": email, "password": "new-password" }))
+        .await;
+    reset.assert_redirect_to("http://localhost/dashboard");
+
+    app.get("/dashboard").with_cookies_from(&reset).await.assert_ok();
+    app.get("/dashboard")
+        .with_cookies_from(&laptop)
+        .await
+        .assert_redirect_to("http://localhost/login");
+    app.get("/dashboard")
+        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .await
+        .assert_redirect_to("http://localhost/login");
+}
+
+#[tokio::test]
+async fn reset_links_keep_working_after_rotating_the_application_key() {
+    let users = Arc::new(Users::default());
+    let cache = MemoryStore::default();
+    let with_keys = |key: String, previous_keys: Vec<String>| {
+        let cache = cache.clone();
+        configure(&users)
+            .with_config(move |config, _| {
+                config.app.key = Some(key);
+                config.app.previous_keys = previous_keys;
+            })
+            .booted(|app| async move {
+                app.resolve::<CacheManager>().await?.add_store("memory", cache);
+                laravel::Result::Ok(())
+            })
+            .create()
+    };
+    let old_key = Encrypter::generate_key(Cipher::Aes256Cbc);
+    let before = with_keys(old_key.clone(), Vec::new());
+    users.add("taylor@example.com", None);
+    let (token, email) = reset_link(&before, "taylor@example.com").await.expect("a link is sent");
+
+    let after = with_keys(Encrypter::generate_key(Cipher::Aes256Cbc), vec![old_key]);
+    assert_eq!(reset_error(&reset(&after, &token, &email, "new-password").await), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_token_resets_once_when_requests_race() {
+    let (app, _) = with_taylor().await;
+    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
+
+    let (first, second) = tokio::join!(
+        reset(&app, &token, &email, "first-password"),
+        reset(&app, &token, &email, "second-password"),
+    );
+
+    let errors = [reset_error(&first), reset_error(&second)];
+    assert_eq!(errors.iter().filter(|error| error.is_none()).count(), 1, "{errors:?}");
 }

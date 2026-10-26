@@ -5,10 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::body::Body;
 use axum::extract::FromRequestParts;
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use http::request::Parts;
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use super::{
@@ -33,15 +31,17 @@ const FAILED: &str = "These credentials do not match our records.";
 
 /// A guard's options and provider, for one user type.
 pub(crate) struct Definition<U: Authenticatable> {
-    session_key: String,
+    pub(super) name: String,
+    pub(super) session_key: String,
     cookie: String,
     redirects: Redirects,
-    provider: ResolveProvider<U>,
+    pub(super) provider: ResolveProvider<U>,
 }
 
 impl<U: Authenticatable> Definition<U> {
     pub(crate) fn new(name: &str, redirects: Redirects, provider: ResolveProvider<U>) -> Self {
         Self {
+            name: name.to_owned(),
             session_key: super::session_key(name),
             cookie: format!("remember_{name}"),
             redirects,
@@ -547,9 +547,10 @@ impl<U: Authenticatable> Auth<U> {
         };
 
         self.start_session(state, &user)?;
-        state
-            .session
-            .destroy_other_sessions(&super::user_id_key(&state.definition.session_key));
+        state.session.destroy_other_sessions(
+            &super::user_id_key(&state.definition.session_key),
+            serde_json::to_value(user.auth_id())?,
+        );
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }
@@ -712,17 +713,15 @@ impl<U: Authenticatable> Auth<U> {
 
 /// A keyed hash of the user's password hash, which changes whenever the password does.
 fn fingerprint<U: Authenticatable>(user: &U, key: &[u8]) -> String {
-    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
-    mac.update(user.auth_password().map_or("", |hash| hash.as_str()).as_bytes());
-
-    hex::encode(mac.finalize().into_bytes())
+    super::sign(key, password_hash(user))
 }
 
 fn fingerprint_matches<U: Authenticatable>(state: &Stateful<U>, user: &U, fingerprint: &str) -> bool {
-    state
-        .encrypter
-        .keys()
-        .any(|key| bool::from(self::fingerprint(user, key).as_bytes().ct_eq(fingerprint.as_bytes())))
+    super::signed(&state.encrypter, password_hash(user), fingerprint)
+}
+
+fn password_hash<U: Authenticatable>(user: &U) -> &[u8] {
+    user.auth_password().map_or("", |hash| hash.as_str()).as_bytes()
 }
 
 fn unauthenticated() -> Error {

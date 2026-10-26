@@ -92,8 +92,12 @@ impl Middleware for StartSession {
             session.reflash();
         }
 
-        let saved = session.save();
-        let destroy_others = saved.destroy_others.is_some() && saved.destroy_others == user_key;
+        let mut saved = session.save();
+        let destroy_others = saved
+            .destroy_others
+            .take()
+            .filter(|(key, _)| user_key.as_ref() == Some(key))
+            .map(|(_, user_id)| user_id);
         identity.user_id = user_key
             .and_then(|key| super::lookup(&saved.attributes, &key).cloned())
             .filter(|id| !id.is_null());
@@ -155,7 +159,7 @@ impl Backend {
         config: &SessionConfig,
         encrypter: Option<&Encrypter>,
         identity: &Identity,
-        destroy_others: bool,
+        destroy_others: Option<serde_json::Value>,
     ) -> Result<String> {
         match self {
             Self::Store(store) => {
@@ -176,8 +180,7 @@ impl Backend {
 
                 // The password fingerprint already logs the other sessions out, so a failure here leaves them
                 // stored but unusable...
-                if destroy_others
-                    && let Some(user_id) = identity.user_id()
+                if let Some(user_id) = &destroy_others
                     && let Err(error) = store.destroy_others(user_id, &saved.id).await
                 {
                     tracing::warn!(%error, "destroying the user's other sessions failed");

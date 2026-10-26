@@ -1,0 +1,280 @@
+use std::fmt;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use axum::extract::FromRequestParts;
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use http::request::Parts;
+use serde::{Deserialize, Serialize};
+
+use super::guard::Definition;
+use super::{Authenticatable, Provider, Registry};
+use crate::cache::{CacheManager, Repository};
+use crate::container::Services;
+use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::error::{Error, Result};
+use crate::hash::{self, Password};
+use crate::session::Session;
+use crate::validation::InvalidInput;
+
+/// How long a reset link works.
+const LIFETIME: Duration = Duration::from_secs(60 * 60);
+
+/// How long after sending a link another request for one does nothing.
+const RESEND_WINDOW: Duration = Duration::from_secs(60);
+
+/// The number of random bytes in a token.
+const TOKEN_BYTES: usize = 32;
+
+/// The message a failed [`Passwords::reset`] gives the `email` field.
+const INVALID: &str = "This password reset token is invalid.";
+
+/// Password resets for users of type `U`: sending reset links, and resetting passwords with the
+/// tokens in them.
+///
+/// Take it as a handler argument, on routes in the `web` group. It uses the
+/// [`UserProvider`](super::UserProvider) of the session guard for `U`, which
+/// [`with_auth`](crate::foundation::ApplicationBuilder::with_auth) registers:
+///
+/// ```no_run
+/// # mod app {
+/// # use laravel::auth::Authenticatable;
+/// # use laravel::hash::PasswordHash;
+/// # #[derive(Clone)] pub struct User { pub email: String }
+/// # impl Authenticatable for User {
+/// #     type Id = u64;
+/// #     fn auth_id(&self) -> u64 { 1 }
+/// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
+/// #     fn remember_token(&self) -> Option<&str> { None }
+/// # }
+/// # pub async fn send(_: &str, _: String) -> laravel::Result<()> { Ok(()) }
+/// # pub async fn show_reset_password() {}
+/// # }
+/// # use app::*;
+/// use laravel::auth::Passwords;
+/// use laravel::prelude::*;
+///
+/// async fn send_reset_link(passwords: Passwords<User>, request: Request) -> laravel::Result<Redirect> {
+///     let email = request.string("email").unwrap_or_default();
+///
+///     passwords
+///         .send_reset_link(&email, async |user, token| {
+///             let url = laravel::url::route(show_reset_password, [("token", token.as_str()), ("email", email)])?;
+///
+///             send(&user.email, url).await
+///         })
+///         .await?;
+///
+///     Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
+/// }
+/// ```
+///
+/// The cache's default store keeps the tokens, as keyed hashes. A link works for 60 minutes and
+/// only once, and a new link replaces the old one. Every server must share the store, so tokens
+/// can't use the `memory` store behind a load balancer, or the `discard` store at all.
+pub struct Passwords<U: Authenticatable> {
+    definition: Arc<Definition<U>>,
+    provider: Arc<dyn Provider<U>>,
+    cache: Repository,
+    encrypter: Encrypter,
+    session: Option<Session>,
+}
+
+/// A token's cache entry, which expires after [`LIFETIME`].
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    /// The token's HMAC, keyed with the application key, in hex.
+    hash: String,
+    /// When the token was made, in seconds since the Unix epoch, for the resend window.
+    created: u64,
+}
+
+impl<U: Authenticatable> fmt::Debug for Passwords<U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Passwords").finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
+        let services = parts
+            .extensions
+            .get::<Services>()
+            .cloned()
+            .ok_or_else(|| crate::abort_with(500, "`Passwords` needs the application's services"))?;
+        let definition = services.resolve::<Registry>().await?.definition::<U>()?;
+        let provider = (definition.provider)(services.clone()).await?;
+        let cache = services.resolve::<CacheManager>().await?.default_store()?;
+        let encrypter = parts
+            .extensions
+            .get::<AppEncrypter>()
+            .ok_or(KeyError::Missing)?
+            .get()?
+            .clone();
+
+        Ok(Self {
+            definition,
+            provider,
+            cache,
+            encrypter,
+            session: parts.extensions.get::<Session>().cloned(),
+        })
+    }
+}
+
+impl<U: Authenticatable> Passwords<U> {
+    /// Make a reset token for the user who logs in as `email`, and pass the user and the token to
+    /// `send`, which emails the user a link with the token and `email` in it.
+    ///
+    /// The token works only with this `email`, so put `email` in the link as it was given here.
+    /// A link stops working when the user's email changes.
+    ///
+    /// It does nothing when the provider's [`find_for_login`](super::UserProvider::find_for_login)
+    /// doesn't find the user, or when it sent the user a link in the last 60 seconds. It returns
+    /// the same result either way, so a form can't reveal who has an account. A new token
+    /// replaces the user's previous one, so only the newest link works.
+    ///
+    /// The token is the secret that resets the password. Don't put it in a queued job, because the
+    /// queue stores payloads unencrypted. To keep the email's sending time out of the response
+    /// time, send it in [`laravel::task::spawn`](crate::task::spawn).
+    ///
+    /// # Errors
+    ///
+    /// Fails when the provider or the cache fails, or with `send`'s error. When `send` fails, the
+    /// token is deleted, so the user can ask for a link again right away.
+    pub async fn send_reset_link<F, Fut>(&self, email: &str, send: F) -> Result<()>
+    where
+        F: FnOnce(U, String) -> Fut + Send,
+        Fut: Future<Output = Result<()>> + Send,
+    {
+        let Some(user) = self.provider.find_for_login(email).await? else {
+            return Ok(());
+        };
+        let key = self.key(&user)?;
+        let now = now();
+
+        if let Some(entry) = self.cache.get::<Entry>(&key).await?
+            && now.saturating_sub(entry.created) < RESEND_WINDOW.as_secs()
+        {
+            return Ok(());
+        }
+
+        let token = token()?;
+        let entry = Entry {
+            hash: super::sign(self.encrypter.key(), &signed_value(&token, email)),
+            created: now,
+        };
+        self.cache.put(&key, entry, LIFETIME).await?;
+
+        if let Err(error) = send(user, token).await {
+            if let Err(forget) = self.cache.forget(&key).await {
+                tracing::warn!(error = %forget, "deleting the unsent password reset token failed");
+            }
+            return Err(error);
+        }
+
+        Ok(())
+    }
+
+    /// The user who logs in as `email`, if `token` is their live reset token and was sent for
+    /// `email`. `None` when the provider doesn't find the user, or the token is wrong, used,
+    /// replaced, older than 60 minutes, or was sent for another email.
+    ///
+    /// It doesn't use the token up. Use it to decide yourself what a failed reset does, such as
+    /// showing an expired link's page before the user types a new password.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the provider or the cache fails.
+    pub async fn validate(&self, email: &str, token: &str) -> Result<Option<U>> {
+        let Some(user) = self.provider.find_for_login(email).await? else {
+            return Ok(None);
+        };
+        let Some(entry) = self.cache.get::<Entry>(&self.key(&user)?).await? else {
+            return Ok(None);
+        };
+
+        Ok(super::signed(&self.encrypter, &signed_value(token, email), &entry.hash).then_some(user))
+    }
+
+    /// Reset the password of the user who logs in as `email`, if `token` is their live reset
+    /// token, as [`validate`](Self::validate) checks it, and return the user.
+    ///
+    /// It hashes the password, deletes the token, so the link works once, and stores the hash with
+    /// the provider's [`update_password`](super::UserProvider::update_password). The new hash logs
+    /// out the user's sessions and remember cookies everywhere. With the `database` and `memory`
+    /// session drivers, the stored sessions of the default guard's users are deleted too.
+    ///
+    /// It doesn't log the user in. To do that, pass the user it returns to
+    /// [`Auth::login`](super::Auth::login).
+    ///
+    /// # Errors
+    ///
+    /// When the token doesn't check out, fails like a failed validation, with "This password reset
+    /// token is invalid." on the `email` field. A browser form goes back with the error and its
+    /// input, and a JSON client gets a `422`. Fails when the password can't be hashed, such as one
+    /// over [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), or the provider or the cache
+    /// fails.
+    pub async fn reset(&self, email: &str, token: &str, password: &Password) -> Result<U> {
+        let Some(user) = self.validate(email, token).await? else {
+            return Err(invalid());
+        };
+        let hash = hash::make(password).await?;
+
+        // Of the requests that checked the token, only the one that deletes it goes on...
+        if !self.cache.forget(&self.key(&user)?).await? {
+            return Err(invalid());
+        }
+
+        self.provider.update_password(&user, &hash).await?;
+        let user = self.provider.find(&user.auth_id()).await?.ok_or_else(invalid)?;
+
+        if let Some(session) = &self.session {
+            session.destroy_other_sessions(
+                &super::user_id_key(&self.definition.session_key),
+                serde_json::to_value(user.auth_id())?,
+            );
+        }
+
+        Ok(user)
+    }
+
+    /// The cache key of the user's reset token.
+    fn key(&self, user: &U) -> Result<String> {
+        let id = match serde_json::to_value(user.auth_id())? {
+            serde_json::Value::String(id) => id,
+            id => id.to_string(),
+        };
+
+        Ok(format!("password_reset:{}:{id}", self.definition.name))
+    }
+}
+
+/// What a token's HMAC covers: the token and the email it was sent for, so a link stops working
+/// once the user's email changes. Tokens are URL-safe Base64, so the newline can't be part of one.
+fn signed_value(token: &str, email: &str) -> Vec<u8> {
+    format!("{token}\n{email}").into_bytes()
+}
+
+/// A new reset token: random bytes, as URL-safe Base64.
+fn token() -> Result<String> {
+    let mut bytes = [0; TOKEN_BYTES];
+    getrandom::fill(&mut bytes)?;
+
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+fn now() -> u64 {
+    crate::clock::system_now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+fn invalid() -> Error {
+    InvalidInput::new().with("email", INVALID).into()
+}
