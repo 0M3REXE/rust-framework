@@ -13,7 +13,7 @@
 //! Its traits add methods to existing types, such as `or_abort` on options and results,
 //! `snake` on strings, `is_past` on dates and `with_cookie` on responses.
 //! Those methods only work while the trait is in scope.
-//! Its types are the ones most handlers and route files use. Import everything else
+//! Its types and helpers are the ones most handlers and route files use. Import everything else
 //! from its module, such as `laravel::foundation::ServiceProvider`, so the module's
 //! name appears at the top of the file.
 //!
@@ -32,3 +32,4 @@ pub use crate::routing::{Params, Router};
 pub use crate::session::Session;
 pub use crate::str::Str;
 pub use crate::time::{Dates, ToSpan};
+pub use crate::view::{data, view};
