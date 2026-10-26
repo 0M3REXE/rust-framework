@@ -787,13 +787,12 @@ where
     }
 }
 
-/// The input fields that hold secrets, which are never flashed or shown: passwords, and the
-/// password reset form's token.
-pub(crate) const SECRET_FIELDS: [&str; 4] = ["password", "password_confirmation", "current_password", "token"];
+/// The input fields that hold passwords, which are never flashed or shown.
+pub(crate) const PASSWORD_FIELDS: [&str; 3] = ["password", "password_confirmation", "current_password"];
 
 pub(crate) fn old_input(input: &Map<String, Value>) -> Map<String, Value> {
     let mut input = input.clone();
-    for name in SECRET_FIELDS {
+    for name in PASSWORD_FIELDS {
         input.remove(name);
     }
     input

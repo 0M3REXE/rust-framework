@@ -941,23 +941,6 @@ async fn a_link_stops_working_once_the_user_changes_their_email() {
 }
 
 #[tokio::test]
-async fn failed_resets_keep_the_email_but_not_the_token_in_old_input() {
-    let (app, _) = with_taylor().await;
-    let (token, email) = reset_link(&app, "taylor@example.com").await.expect("a link is sent");
-
-    for response in [
-        reset(&app, &token, &email, "short").await,
-        reset(&app, "not-the-token", &email, "new-password").await,
-    ] {
-        response.assert_session_has_errors(&[]);
-        assert_eq!(
-            response.session("_old_input"),
-            Some(&json!({ "email": "taylor@example.com" }))
-        );
-    }
-}
-
-#[tokio::test]
 async fn a_link_that_fails_to_send_can_be_sent_again_right_away() {
     let (app, _) = with_taylor().await;
 

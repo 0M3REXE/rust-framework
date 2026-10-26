@@ -80,7 +80,7 @@ The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `
 When validation fails, Laravel Omega responds based on the kind of request:
 
 - JSON requests and routes in the `api` group receive a `422` with `message` and `errors`.
-- Browser forms in the `web` group redirect back with errors and old input in the session. Laravel Omega never flashes password fields or a password reset token.
+- Browser forms in the `web` group redirect back with errors and old input in the session. Laravel Omega never flashes password fields.
 - Inertia forms get the same redirect, and the next page receives the `errors` prop. Redirects after `PUT`, `PATCH`, and `DELETE` become `303`s, and errors survive an asset-version reload.
 - Browser requests to routes without a session can't carry errors through a redirect, so they receive the `422` error page instead.
 
@@ -956,7 +956,7 @@ MiniJinja templates read old input with `old`, optionally with a default:
 
 In Rust, `request.old("name")` returns `Option<serde_json::Value>` and understands dotted paths. Other view engines can read it through `template.session()` and `session.old("name")`. Both return `None` when the field was absent or there's no session, and reading doesn't consume the value. Old input and errors are available for the next request.
 
-Laravel Omega never flashes the top-level `password`, `password_confirmation`, `current_password`, and `token` fields, and uploaded files aren't part of old input. The `token` field is the [password reset](authentication.md#resetting-the-password) form's token.
+Laravel Omega never flashes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of old input.
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms

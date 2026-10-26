@@ -785,7 +785,6 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers it from `Option<T>`. Manual rules use `.nullable("field")` |
-| Old input leaves out `password`, `password_confirmation`, and `current_password` | Old input also leaves out `token`, so a failed password reset doesn't store the reset token in the session |
 | `min` and `max` measure strings, numbers, arrays, and files | `min_length` and `max_length` count a string's characters, `min_items` and `max_items` count a collection's entries, and `min_value`, `max_value`, and `between` compare numbers |
 | `decimal` counts places after converting numeric input to PHP text | `decimal` counts places in the submitted numeric string or the original JSON number, including trailing zeroes, so JSON `12.00` passes `decimal(2)`. `multiple_of` uses exact decimal digits within Laravel Omega's finite numeric range, and a zero or nonfinite divisor fails |
 | `gt`, `gte`, `lt`, and `lte` compare numbers, string lengths, collection counts, or file sizes, and accept literal numeric bounds | They compare numbers against another field, relative to the declaring object. A missing, null, or nonnumeric field fails, and the message uses its label. For literal bounds, use `min_value`, `max_value`, or `between` |
