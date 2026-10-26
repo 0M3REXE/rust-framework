@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::middleware::Backend;
-use super::{Identity, SessionStore};
+use super::{Identity, SessionStore, Write};
 use crate::container::Registrar;
 use crate::error::Result;
 use crate::redis::{Commands, Connection, RedisManager, milliseconds};
@@ -54,7 +54,7 @@ impl SessionStore for RedisStore {
         payload: String,
         lifetime: Duration,
         _identity: &Identity,
-        _exists: bool,
+        _write: Write,
     ) -> Result<()> {
         Ok(self
             .connection()?

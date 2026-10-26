@@ -527,6 +527,13 @@ impl Request {
         Ok(encrypter.get()?)
     }
 
+    /// The application's encrypter, as a handle that outlives the request's borrow.
+    pub(crate) fn shared_encrypter(&self) -> Result<Arc<Encrypter>> {
+        let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
+
+        Ok(encrypter.shared()?)
+    }
+
     /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.
     pub fn ajax(&self) -> bool {
         self.header("x-requested-with") == Some("XMLHttpRequest")
@@ -803,12 +810,12 @@ impl Request {
         let bytes = match &self.loaded {
             Some(Loaded::Bytes(bytes)) => bytes,
             Some(Loaded::Multipart { .. }) => {
-                return Err(Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON"));
+                return Err(Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON."));
             }
             None => {
                 return Err(Error::msg(
                     StatusCode::INTERNAL_SERVER_ERROR,
-                    "The body hasn't been read: call `load_input` first in a middleware",
+                    "the body hasn't been read: call `load_input` first in a middleware",
                 ));
             }
         };
@@ -1116,7 +1123,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
         Value::Null => Ok(Map::new()),
         other => Err(Error::msg(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Input must be a JSON object, not `{other}`"),
+            format!("input must be a JSON object, not `{other}`"),
         )),
     }
 }

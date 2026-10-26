@@ -19,6 +19,7 @@ use super::{Field, Number, RuleError, ValidationRule};
 ///     .field("delivery", [Rule::one_of(["ship", "pickup"])]);
 /// ```
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Rule {
     /// Stop this field and its children after its first validation failure.
     /// Its position in the rule list does not affect when it takes effect.
@@ -357,7 +358,7 @@ impl Rule {
     /// ```
     /// use laravel::validation::{Rule, Rules};
     /// let rules = Rules::new().field("code", [Rule::regex(r"\A[A-Z]{3}-[0-9]{4}\z")?]);
-    /// # Ok::<(), regex::Error>(())
+    /// # Ok::<(), laravel::validation::regex::Error>(())
     /// ```
     ///
     /// Invalid derive patterns fail compilation:
@@ -382,7 +383,7 @@ impl Rule {
     /// ```
     /// use laravel::validation::Rule;
     /// let rule = Rule::not_regex(r"(?i)admin|root")?;
-    /// # Ok::<(), regex::Error>(())
+    /// # Ok::<(), laravel::validation::regex::Error>(())
     /// ```
     ///
     /// # Errors
@@ -397,12 +398,14 @@ impl Rule {
     /// accept input that the request decoder can read as that scalar type.
     ///
     /// ```
-    /// # async fn example() {
+    /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules};
     /// use serde_json::json;
     /// let rules = Rules::new().nullable("address")
     ///     .field("address", [Rule::required_if("delivery", "ship")]);
-    /// assert!(rules.validate(json!({"delivery":"ship"}).as_object().unwrap()).await.is_err());
+    /// let input = serde_json::from_value(json!({"delivery":"ship"}))?;
+    /// assert!(rules.validate(&input).await.is_err());
+    /// # Ok(())
     /// # }
     /// ```
     pub fn required_if(field: impl Into<String>, value: impl Into<Value>) -> Self {

@@ -241,6 +241,13 @@ fn named<K: AsRef<str>, V: RouteParam>(pairs: impl IntoIterator<Item = (K, V)>) 
 }
 
 pub fn encode_segment(segment: &str) -> String {
+    // Clients resolve `.` and `..` segments away, so they'd leave the route...
+    match segment {
+        "." => return "%2E".to_owned(),
+        ".." => return "%2E%2E".to_owned(),
+        _ => {}
+    }
+
     let mut encoded = String::with_capacity(segment.len());
 
     for byte in segment.bytes() {

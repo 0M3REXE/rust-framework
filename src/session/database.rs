@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::middleware::Backend;
-use super::{Identity, SessionStore};
+use super::{Identity, SessionStore, Write};
 use crate::container::Registrar;
 use crate::db::template::{is_identifier_path, prepare};
 use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver, Value};
@@ -20,7 +20,7 @@ pub(super) fn register(app: &mut Registrar) -> Result<()> {
     if !is_identifier_path(&table) {
         return Err(Error::msg(
             500,
-            format!("The session table `{table}` must be letters, digits and underscores, optionally schema-qualified"),
+            format!("the session table `{table}` must be letters, digits and underscores, optionally schema-qualified"),
         ));
     }
 
@@ -90,24 +90,24 @@ impl SessionStore for DatabaseStore {
         payload: String,
         _lifetime: Duration,
         identity: &Identity,
-        exists: bool,
+        write: Write,
     ) -> Result<()> {
         let connection = self.connection()?;
 
         // Only update a session that was read, so a request in flight during a logout can't store it again...
-        let template = match (exists, connection.driver()) {
-            (true, _) => {
+        let template = match (write, connection.driver()) {
+            (Write::Existing, _) => {
                 "UPDATE {table} SET {user_id} = {user_id_value}, {ip_address} = ?, {user_agent} = ?, {payload} = ?, \
                  {last_activity} = ? WHERE {id} = ?"
             }
-            (false, Driver::MySql) => {
+            (Write::New, Driver::MySql) => {
                 "INSERT INTO {table} ({user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}, {id}) \
                  VALUES ({user_id_value}, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE {user_id} = VALUES({user_id}), \
                  {ip_address} = VALUES({ip_address}), \
                  {user_agent} = VALUES({user_agent}), {payload} = VALUES({payload}), \
                  {last_activity} = VALUES({last_activity})"
             }
-            (false, _) => {
+            (Write::New, _) => {
                 "INSERT INTO {table} ({user_id}, {ip_address}, {user_agent}, {payload}, {last_activity}, {id}) \
                  VALUES ({user_id_value}, ?, ?, ?, ?, ?) ON CONFLICT ({id}) DO UPDATE SET {user_id} = excluded.{user_id}, \
                  {ip_address} = excluded.{ip_address}, \

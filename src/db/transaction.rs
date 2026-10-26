@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,7 +69,7 @@ where
     F: AsyncFnOnce(&mut Tx) -> Result<T> + Clone,
 {
     if attempts == 0 {
-        return Err(Error::msg(500, "Transaction attempts must be positive"));
+        return Err(Error::msg(500, "transaction attempts must be positive"));
     }
     for attempt in 1..=attempts {
         match run_once(begin(), callback.clone()).await {
@@ -101,6 +102,14 @@ pub struct Transaction<'c, DB: Backend> {
     inner: Physical<'c, DB>,
     active: ActiveTransaction,
     callbacks: Callbacks,
+}
+
+impl<DB: Backend> fmt::Debug for Transaction<'_, DB> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Transaction")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'c, DB: Backend> Transaction<'c, DB> {
@@ -314,13 +323,13 @@ pub(super) fn ensure_usable(invalidated: &Invalidation, failed: &AtomicBool) -> 
     if invalidated.is_set() {
         return Err(Error::msg(
             500,
-            "This physical transaction is no longer usable; discard it before continuing",
+            "this physical transaction is no longer usable; discard it before continuing",
         ));
     }
     if failed.load(Ordering::Acquire) {
         return Err(Error::msg(
             500,
-            "This transaction scope failed; roll it back before continuing",
+            "this transaction scope failed; roll it back before continuing",
         ));
     }
     Ok(())

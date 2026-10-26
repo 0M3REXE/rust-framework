@@ -29,7 +29,7 @@ fn parse_uri(uri: &str) -> http::Uri {
         _ => format!("/{uri}").parse::<http::Uri>(),
     };
 
-    parsed.unwrap_or_else(|error| panic!("The test request URI `{uri}` is invalid: {error}"))
+    parsed.unwrap_or_else(|error| panic!("the test request URI `{uri}` is invalid: {error}"))
 }
 
 fn host(uri: &http::Uri, app_url: &str) -> HeaderValue {
@@ -96,8 +96,10 @@ impl TestRequest {
     /// Panics when the name or value isn't a valid header.
     #[track_caller]
     pub fn header(mut self, name: &str, value: &str) -> Self {
-        let name = HeaderName::try_from(name).expect("a valid header name");
-        let value = HeaderValue::try_from(value).expect("a valid header value");
+        let name = HeaderName::try_from(name)
+            .unwrap_or_else(|error| panic!("the test request header name `{name}` is invalid: {error}"));
+        let value = HeaderValue::try_from(value)
+            .unwrap_or_else(|error| panic!("the test request header `{name}` value `{value}` is invalid: {error}"));
         self.headers.insert(name, value);
         self
     }
@@ -347,7 +349,7 @@ impl TestRequest {
         } else {
             assert!(
                 self.body.is_empty(),
-                "Files can't be attached to a JSON or raw body: give the other fields to `form` instead\n\nat {}",
+                "files can't be attached to a JSON or raw body: give the other fields to `form` instead\n\nat {}",
                 self.location
             );
             Vec::new()
@@ -369,7 +371,7 @@ impl TestRequest {
                     match tokio::fs::read(&path).await {
                         Ok(contents) => Bytes::from(contents),
                         Err(error) => panic!(
-                            "The attachment `{}` can't be read: {error}\n\nat {}",
+                            "the attachment `{}` can't be read: {error}\n\nat {}",
                             path.display(),
                             self.location
                         ),
@@ -408,7 +410,7 @@ impl TestRequest {
     /// follows more than ten redirects.
     pub async fn send(mut self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
-            panic!("The application failed to boot: {error}\n\nat {}", self.location);
+            panic!("the application failed to boot: {error}\n\nat {}", self.location);
         }
 
         if !self.attachments.is_empty() {
@@ -422,7 +424,7 @@ impl TestRequest {
             redirects += 1;
             if redirects > MAX_REDIRECTS {
                 panic!(
-                    "Followed {MAX_REDIRECTS} redirects without arriving at a page, which is likely a redirect loop.\n\n{}\n\nat {}",
+                    "followed {MAX_REDIRECTS} redirects without arriving at a page, which is likely a redirect loop\n\n{}\n\nat {}",
                     response.summary(),
                     self.location
                 );

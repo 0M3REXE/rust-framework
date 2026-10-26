@@ -29,8 +29,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use http::{HeaderMap, HeaderValue, header};
 use sha1::Sha1;
 
-pub use self::builder::Cookie;
-pub use crate::config::session::SameSite;
+pub use self::builder::{Cookie, Removal, SameSite};
 use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::http::middleware::{Middleware, Next};
@@ -192,7 +191,7 @@ impl EncryptCookies {
             let encrypted = to_header(&cookie).ok_or_else(|| {
                 Error::msg(
                     http::StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("The encrypted `{}` cookie isn't a valid header", cookie.name()),
+                    format!("the encrypted `{}` cookie isn't a valid header", cookie.name()),
                 )
             })?;
 
@@ -205,7 +204,7 @@ impl EncryptCookies {
 
 impl Middleware for EncryptCookies {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        let encrypter = request.encrypter()?.clone();
+        let encrypter = request.shared_encrypter()?;
 
         self.decrypt(&mut request, &encrypter);
         request.extensions_mut().insert(CookiesDecrypted {
@@ -238,7 +237,7 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     }
 
     let Some(value) = to_header(&cookie) else {
-        target.fail(format!("The `{}` cookie isn't a valid header", cookie.name()));
+        target.fail(format!("the `{}` cookie isn't a valid header", cookie.name()));
         return;
     };
 
@@ -341,6 +340,11 @@ mod tests {
 
     fn encrypter() -> Encrypter {
         Encrypter::new(&[1; 32], Cipher::Aes256Cbc).unwrap()
+    }
+
+    #[test]
+    fn same_site_parses() {
+        assert_eq!("strict".parse::<SameSite>(), Ok(SameSite::Strict));
     }
 
     #[test]

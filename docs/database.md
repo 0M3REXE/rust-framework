@@ -323,7 +323,7 @@ transaction.commit().await?;
 
 Looking up a connection never opens one. Resolve connections when you run a query rather than at startup, so that [scoped defaults](#scoped-default-connections) apply. The connection-free form uses `?` on lookup errors, so it needs a function that returns a `Result`. Handlers and services can also inject `Inject<laravel::db::DatabaseManager>` and call `database.default_connection()`, `database.connection("reporting")`, or `database.connect(config)`. Code that holds the application, such as a `booted` hook, uses `app.resolve::<DatabaseManager>().await`.
 
-Connections are driver-neutral. They return Laravel Omega's `AnyConnection`, `AnyQuery`, `AnyRow`, and `AnyQueryResult` types, which dispatch to the concrete driver. Laravel Omega doesn't translate SQL between databases, so use `connection.driver()` when you need dialect-specific SQL.
+Connections are driver-neutral. They return Laravel Omega's `AnyConnection`, `AnyQuery`, `AnyRow`, and `AnyQueryResult` types, which dispatch to the concrete driver. Laravel Omega doesn't translate SQL between databases, so use `connection.driver()` when you need dialect-specific SQL. These types have one variant for each enabled driver feature. A dependency can enable another driver, so a `match` on them needs a `_` arm.
 
 Driver-neutral queries bind and decode these types:
 

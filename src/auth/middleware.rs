@@ -150,5 +150,5 @@ async fn default_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
 fn services(request: &Request) -> Result<&Services> {
     request
         .extension::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "Authentication needs the application's services"))
+        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
 }

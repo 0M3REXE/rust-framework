@@ -21,6 +21,8 @@ use super::AnyQuery;
 /// }).await?;
 /// # Ok(()) }
 /// ```
+#[derive(Debug)]
+#[non_exhaustive]
 pub enum AnyTransaction<'c> {
     /// A managed PostgreSQL transaction.
     #[cfg(feature = "database-postgres")]

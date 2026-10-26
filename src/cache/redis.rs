@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use futures_util::future::try_join_all;
 
-use super::store::Store;
+use super::store::{LockStore, Store};
 use crate::config::cache::RedisStore as RedisStoreConfig;
 use crate::error::Result;
 use crate::redis::client::{ExistenceCheck, Script, SetExpiry, SetOptions};
@@ -131,6 +131,12 @@ impl Store for RedisStore {
         Ok(())
     }
 
+    fn locks(&self) -> Option<&impl LockStore> {
+        Some(self)
+    }
+}
+
+impl LockStore for RedisStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         let acquired = self.lock_connection()?.set_options(name, owner, only_new(ttl)).await?;
 

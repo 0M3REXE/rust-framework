@@ -82,7 +82,9 @@ impl AuthCache {
 
     /// Forget the `Auth` for `U`, so the next one sees a user that a request guard found.
     pub(crate) fn forget<U: Authenticatable>(&self) {
-        self.lock().remove::<Auth<U>>();
+        let removed = self.lock().remove::<Auth<U>>();
+        // Drop the `Auth` after the lock, since it can hold the last copy of a loaded user...
+        drop(removed);
     }
 }
 
@@ -135,7 +137,7 @@ struct Stateful<U: Authenticatable> {
     definition: Arc<Definition<U>>,
     provider: Arc<dyn Provider<U>>,
     session: Session,
-    encrypter: Encrypter,
+    encrypter: Arc<Encrypter>,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
 }
@@ -147,16 +149,18 @@ struct Current<U> {
     remember_token: Option<String>,
 }
 
-/// Whether the request has loaded its user yet.
+/// Whether the request has loaded its user yet. Holding the user in an `Arc` lets `Auth` clone it
+/// after releasing the lock.
+#[derive(Clone)]
 enum Loaded<U> {
     NotYet,
     Guest,
-    User(U),
+    User(Arc<U>),
 }
 
 impl<U> Loaded<U> {
     fn of(user: Option<U>) -> Self {
-        user.map_or(Self::Guest, Self::User)
+        user.map_or(Self::Guest, |user| Self::User(Arc::new(user)))
     }
 }
 
@@ -308,15 +312,11 @@ impl<U: Authenticatable> Auth<U> {
                 let session = session.cloned().ok_or_else(|| {
                     crate::abort_with(
                         500,
-                        "Can't authenticate the user: this route has no request guard and no session. Add \
+                        "can't authenticate the user: this route has no request guard and no session; add \
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions
-                    .get::<AppEncrypter>()
-                    .ok_or(KeyError::Missing)?
-                    .get()?
-                    .clone();
+                let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<CookiesDecrypted>()
@@ -338,7 +338,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(Self(Arc::new(State {
             session,
             current: Mutex::new(Current {
-                user: preset.map_or(Loaded::NotYet, Loaded::User),
+                user: preset.map_or(Loaded::NotYet, |user| Loaded::User(Arc::new(user))),
                 remember_token: None,
             }),
         })))
@@ -351,14 +351,16 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the [`UserProvider`](super::UserProvider) can't find the user, or the session
     /// can't be regenerated after a remember cookie logs the user in.
     pub async fn user(&self) -> Result<Option<U>> {
-        match &self.current().user {
+        // Clone the user after the lock, since the user type's `Clone` is application code...
+        let loaded = self.current().user.clone();
+        match loaded {
             Loaded::NotYet => {}
             Loaded::Guest => return Ok(None),
-            Loaded::User(user) => return Ok(Some(user.clone())),
+            Loaded::User(user) => return Ok(Some(U::clone(&user))),
         }
 
         let user = self.load().await?;
-        self.current().user = Loaded::of(user.clone());
+        self.set_user(Loaded::of(user.clone()));
 
         Ok(user)
     }
@@ -397,20 +399,20 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails when the provider fails, or the new hash can't be made or stored.
     pub async fn validate(&self, login: &str, password: &Password) -> Result<Option<U>> {
         let provider = &self.stateful("validate")?.provider;
-        let user = provider.find_for_login(login).await?;
-        let Some((user, hash)) = user.and_then(|user| {
-            let hash = user.auth_password()?.clone();
-            Some((user, hash))
-        }) else {
+        let Some(user) = provider.find_for_login(login).await? else {
+            hash::waste_time(password.as_str()).await;
+            return Ok(None);
+        };
+        let Some(hash) = user.auth_password() else {
             hash::waste_time(password.as_str()).await;
             return Ok(None);
         };
 
-        if !hash::check(password, &hash).await {
+        if !hash::check(password, hash).await {
             return Ok(None);
         }
 
-        if hash::needs_rehash(&hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
+        if hash::needs_rehash(hash) && password.as_str().len() <= MAX_PASSWORD_BYTES {
             let rehashed = hash::make(password).await?;
             provider.update_password(&user, &rehashed).await?;
 
@@ -488,10 +490,15 @@ impl<U: Authenticatable> Auth<U> {
 
         self.forget_remember_cookie(state);
         state.session.invalidate()?;
-        *self.current() = Current {
-            user: Loaded::Guest,
-            remember_token: None,
-        };
+        let replaced = std::mem::replace(
+            &mut *self.current(),
+            Current {
+                user: Loaded::Guest,
+                remember_token: None,
+            },
+        );
+        // Drop the logged-out user after the lock, since the user type's `Drop` is application code...
+        drop(replaced);
 
         Ok(())
     }
@@ -547,7 +554,7 @@ impl<U: Authenticatable> Auth<U> {
         if let Some(token) = self.remember_token(state, &user) {
             self.queue_remember_cookie(state, &user, token)?;
         }
-        self.current().user = Loaded::User(user);
+        self.set_user(Loaded::User(Arc::new(user)));
 
         Ok(())
     }
@@ -569,7 +576,7 @@ impl<U: Authenticatable> Auth<U> {
             self.queue_remember_cookie(state, user, token)?;
         }
 
-        self.current().user = Loaded::User(user.clone());
+        self.set_user(Loaded::User(Arc::new(user.clone())));
 
         Ok(())
     }
@@ -657,7 +664,7 @@ impl<U: Authenticatable> Auth<U> {
         let cookies = state.cookies.as_ref().ok_or_else(|| {
             crate::abort_with(
                 500,
-                "Remember cookies need the EncryptCookies middleware, as in the `web` group",
+                "remember cookies need the EncryptCookies middleware, as in the `web` group",
             )
         })?;
 
@@ -695,6 +702,12 @@ impl<U: Authenticatable> Auth<U> {
 
     fn current(&self) -> MutexGuard<'_, Current<U>> {
         self.0.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_user(&self, user: Loaded<U>) {
+        let replaced = std::mem::replace(&mut self.current().user, user);
+        // Drop the replaced user after the lock, since the user type's `Drop` is application code...
+        drop(replaced);
     }
 }
 

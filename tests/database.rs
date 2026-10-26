@@ -147,7 +147,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     assert_eq!(row.try_get::<i64, _>("value")?, 17);
     let missing_line = line!() + 1;
     let missing = manager.connection_for::<Sqlite>("missing").unwrap_err();
-    assert_eq!(missing.to_string(), "Database connection `missing` is not defined");
+    assert_eq!(missing.to_string(), "database connection `missing` isn't defined");
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), missing_line);
     manager.set_default_connection("missing-default");
@@ -155,7 +155,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     let missing = manager.default_connection_for::<Sqlite>().unwrap_err();
     assert_eq!(
         missing.to_string(),
-        "Database connection `missing-default` is not defined"
+        "database connection `missing-default` isn't defined"
     );
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), default_line);
@@ -1336,8 +1336,7 @@ async fn assert_rejects_nested_begin() -> laravel::Result<()> {
     let error = tokio::time::timeout(Duration::from_secs(5), connection.begin())
         .await
         .expect("a nested begin on the same connection must not wait for its pool")
-        .err()
-        .expect("a nested begin on the same connection fails");
+        .expect_err("a nested begin on the same connection fails");
     assert!(error.to_string().contains("already has a transaction open"));
     Ok(())
 }
@@ -1558,6 +1557,14 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
         .await
         .unwrap_err();
     assert!(error.is::<db::AfterCommitError>());
+    let messages: Vec<_> = error.chain().map(ToString::to_string).take(2).collect();
+    assert_eq!(
+        messages,
+        [
+            "database transaction committed, but an after-commit callback failed",
+            "Deferred work failed"
+        ]
+    );
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
     assert_eq!(*records.lock().unwrap(), [1]);
     assert_eq!(connection.query("SELECT value FROM records").select().await?.len(), 1);
