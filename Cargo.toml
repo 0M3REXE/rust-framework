@@ -98,6 +98,7 @@ inventory = "0.3"
 ipnet = "2"
 jiff = { version = "0.2.37", features = ["serde", "tzdb-bundle-always"] }
 # The version Axum's router uses, so route conflicts are detected exactly as Axum would.
+log = "0.4"
 matchit = "=0.8.4"
 md-5 = "0.11"
 mime_guess = "2"
@@ -132,6 +133,7 @@ tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["cors", "fs"] }
 tracing = "0.1"
 tracing-appender = "0.2"
+tracing-log = "0.2"
 tracing-opentelemetry = { version = "0.34", optional = true, default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 url = "2"
