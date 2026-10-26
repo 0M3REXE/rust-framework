@@ -24,7 +24,7 @@ use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
 use crate::session::Session;
 use crate::str::resembles;
 use crate::url::InvalidSignature;
-use crate::validation::PASSWORD_FIELDS;
+use crate::validation::SECRET_FIELDS;
 
 static DEFAULT_CONFIG: LazyLock<Arc<Config>> = LazyLock::new(Arc::default);
 
@@ -65,8 +65,8 @@ pub struct Request {
 }
 
 /// Shows the request without its credentials. It redacts the `Cookie`, `Authorization` and
-/// `Proxy-Authorization` headers and password fields, and shows the query string only as
-/// input.
+/// `Proxy-Authorization` headers, password fields, and the `token` field, and shows the query
+/// string only as input.
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Request")
@@ -98,7 +98,7 @@ struct RedactedInput<'a>(&'a Map<String, Value>);
 impl fmt::Debug for RedactedInput<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let input = self.0.iter().map(|(name, value)| {
-            let value: &dyn fmt::Debug = if PASSWORD_FIELDS.contains(&name.as_str()) {
+            let value: &dyn fmt::Debug = if SECRET_FIELDS.contains(&name.as_str()) {
                 &REDACTED
             } else {
                 value
