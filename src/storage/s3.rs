@@ -34,10 +34,12 @@ impl S3 {
             return Ok(url.clone());
         }
         let Some(endpoint) = &self.config.endpoint else {
-            return Ok(format!(
-                "https://{}.s3.{}.amazonaws.com",
-                self.config.bucket, self.config.region
-            ));
+            let (bucket, region) = (&self.config.bucket, &self.config.region);
+            return Ok(if self.config.path_style {
+                format!("https://s3.{region}.amazonaws.com/{bucket}")
+            } else {
+                format!("https://{bucket}.s3.{region}.amazonaws.com")
+            });
         };
         if self.config.path_style {
             return Ok(format!("{}/{}", endpoint.trim_end_matches('/'), self.config.bucket));
