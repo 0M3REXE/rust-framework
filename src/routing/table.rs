@@ -61,6 +61,7 @@ impl CurrentRoute {
     }
 
     /// Whether the route is handled by the given handler: `route.is(users::show)`.
+    #[must_use]
     pub fn is<H, T>(&self, handler: H) -> bool
     where
         H: RouteHandler<T>,
