@@ -56,7 +56,7 @@ pub struct MiniJinja {
     environments: RwLock<Vec<Cached>>,
 }
 
-type Cached = (Weak<ViewFinder>, String, Arc<Prepared>);
+type Cached = (Weak<ViewFinder>, String, bool, Arc<Prepared>);
 
 struct Prepared {
     environment: Environment<'static>,
@@ -89,8 +89,12 @@ impl MiniJinja {
         let find = |environments: &[Cached]| {
             environments
                 .iter()
-                .find(|(app, kind, _)| std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder)) && kind == extension)
-                .map(|(_, _, prepared)| Arc::clone(prepared))
+                .find(|(app, kind, plain_text, _)| {
+                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder))
+                        && kind == extension
+                        && *plain_text == template.is_plain_text()
+                })
+                .map(|(_, _, _, prepared)| Arc::clone(prepared))
         };
 
         if let Some(prepared) = find(&self.environments.read().unwrap_or_else(PoisonError::into_inner)) {
@@ -105,9 +109,14 @@ impl MiniJinja {
             return prepared;
         }
         let gone: Vec<Cached> = environments
-            .extract_if(.., |(app, _, _)| app.strong_count() == 0)
+            .extract_if(.., |(app, _, _, _)| app.strong_count() == 0)
             .collect();
-        environments.push((Arc::downgrade(finder), extension.to_owned(), Arc::clone(&prepared)));
+        environments.push((
+            Arc::downgrade(finder),
+            extension.to_owned(),
+            template.is_plain_text(),
+            Arc::clone(&prepared),
+        ));
         drop(environments);
         // Drop the environments of finished applications after the lock, since they hold application filters...
         drop(gone);
@@ -123,7 +132,12 @@ impl MiniJinja {
         let extension = template.extension().to_owned();
         environment.set_loader(move |name| load(&finder, &extension, name));
 
-        environment.set_auto_escape_callback(|_| AutoEscape::Html);
+        let escape = if template.is_plain_text() {
+            AutoEscape::None
+        } else {
+            AutoEscape::Html
+        };
+        environment.set_auto_escape_callback(move |_| escape);
         environment.set_formatter(format);
 
         environment.set_undefined_behavior(UndefinedBehavior::SemiStrict);

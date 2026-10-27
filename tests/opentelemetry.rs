@@ -121,6 +121,9 @@ async fn charge() -> laravel::Result<String> {
             .connect_for::<db::sqlx::Sqlite>(ConnectionConfig::new("sqlite::memory:"))?;
         db::query!(connection, "select 1").select().await?;
     }
+    laravel::mail::to("taylor@laravel.com")
+        .send(laravel::mail::Message::new().subject("Receipt").text("Paid"))
+        .await?;
     let http = client::fake();
     client::post("https://payments.test/charges?token=secret").await?;
 
@@ -208,6 +211,17 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
     let cache = find(&spans, "cache.put");
     assert_eq!(cache.parent_span_id, request.span_context.span_id());
     assert_eq!(attributes_of(cache)["cache.key"], Value::from("order:7"));
+
+    let render = find(&spans, "mail.render");
+    let send = find(&spans, "mail.send");
+    assert_eq!(render.parent_span_id, request.span_context.span_id());
+    assert_eq!(send.parent_span_id, request.span_context.span_id());
+    let (rendered, sent) = (attributes_of(render), attributes_of(send));
+    assert_eq!(rendered["mail.message.id"], sent["mail.message.id"]);
+    assert_eq!(sent["mail.mailer"], Value::from("log"));
+    assert_eq!(sent["mail.transport"], Value::from("log"));
+    assert_eq!(sent["mail.recipients"], Value::I64(1));
+    assert_eq!(send.status, Status::Unset);
 
     let in_process = find(&spans, <RecordCharge as Job>::NAME);
     assert_eq!(in_process.parent_span_id, request.span_context.span_id());

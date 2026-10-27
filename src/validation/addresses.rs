@@ -3,7 +3,7 @@ use std::cell::Cell;
 use email_address::EmailAddress;
 use url::{SyntaxViolation, Url};
 
-pub(super) fn valid_email(value: &str) -> bool {
+pub(crate) fn valid_email(value: &str) -> bool {
     if value.chars().any(char::is_control) {
         return false;
     }

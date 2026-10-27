@@ -266,6 +266,8 @@ async fn fakes_record_jobs_with_where_they_were_sent() {
         assert_eq!(pushed[0].id(), id);
         assert_eq!(pushed[0].connection(), "database");
         assert_eq!(pushed[0].delay(), std::time::Duration::from_secs(300));
+        assert_eq!(pushed[0].delay(), 5.minutes());
+        assert_ne!(pushed[0].delay(), 4.minutes());
         assert_eq!(queue.pushed::<Ping>()[0].queue(), "default");
     })
     .await;

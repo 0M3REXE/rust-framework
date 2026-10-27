@@ -42,6 +42,7 @@ pub mod hashing;
 #[cfg(feature = "inertia")]
 pub mod inertia;
 pub mod logging;
+pub mod mail;
 #[cfg(feature = "opentelemetry")]
 pub mod opentelemetry;
 pub mod queue;
@@ -179,6 +180,8 @@ pub struct Config {
     pub inertia: Inertia,
     /// Logging.
     pub logging: Logging,
+    /// Named mailers and the default sender.
+    pub mail: mail::Mail,
     /// Exporting traces to OpenTelemetry.
     #[cfg(feature = "opentelemetry")]
     pub opentelemetry: OpenTelemetry,
@@ -213,6 +216,7 @@ impl Config {
             #[cfg(feature = "inertia")]
             inertia: Inertia::from_env(env),
             logging: Logging::from_env(env),
+            mail: mail::Mail::from_env(env),
             #[cfg(feature = "opentelemetry")]
             opentelemetry: OpenTelemetry::from_env(env),
             queue: Queue::from_env(env),

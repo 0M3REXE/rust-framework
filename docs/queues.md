@@ -1533,7 +1533,7 @@ async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
 }
 ```
 
-The predicate receives a `Pushed<T>`, which dereferences to your job, so you can read its fields directly, and also has the job's `id()`, `connection()`, `queue()`, and `delay()`. To inspect jobs yourself, `queue.pushed::<ProcessPodcast>()` returns them in dispatch order. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
+The predicate receives a `Pushed<T>`, which dereferences to your job, so you can read its fields directly, and also has the job's `id()`, `connection()`, `queue()`, and `delay()`. `delay()` compares equal to a span or a duration, as in `job.delay() == 5.minutes()`. To inspect jobs yourself, `queue.pushed::<ProcessPodcast>()` returns them in dispatch order. The fake also has `assert_not_pushed::<T>()`, `assert_not_pushed_where`, and `assert_nothing_pushed()`.
 
 The fake decodes each job from the data it would have stored, so a job that doesn't survive serialization fails the test. It records `dispatch_sync` too, on the `sync` connection, and records jobs dispatched inside a transaction when it commits.
 

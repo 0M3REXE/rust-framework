@@ -1,0 +1,624 @@
+# Mail
+
+- [Introduction](#introduction)
+- [Configuration](#configuration)
+    - [Mailers](#mailers)
+    - [Resend](#resend)
+    - [Amazon SES](#amazon-ses)
+    - [Failing over](#failing-over)
+- [Writing mailables](#writing-mailables)
+    - [Message fields](#message-fields)
+    - [Mail views](#mail-views)
+- [Sending mail](#sending-mail)
+    - [Recipients](#recipients)
+    - [Queueing mail](#queueing-mail)
+    - [Sending in the background](#sending-in-the-background)
+    - [Choosing a mailer](#choosing-a-mailer)
+- [Attachments](#attachments)
+    - [Inline images](#inline-images)
+- [Transport options](#transport-options)
+- [Previewing mail](#previewing-mail)
+- [Testing](#testing)
+- [Tracing and logging](#tracing-and-logging)
+- [Writing a transport](#writing-a-transport)
+- [Current scope](#current-scope)
+
+<a name="introduction"></a>
+## Introduction
+
+`laravel::mail` sends email through Resend, Amazon SES, or a transport of your own. You describe each email as a mailable, a struct that builds a message, and send it to recipients:
+
+```rust
+use laravel::mail;
+
+mail::to(&user).send(OrderShipped { order }).await?;
+```
+
+An email's body is a [view](views.md), so mail needs no second template language.
+
+<a name="configuration"></a>
+## Configuration
+
+`config.mail` names the default mailer, the default sender, and the mailers themselves:
+
+| Field | Variable | Default |
+| --- | --- | --- |
+| `default` | `MAIL_MAILER` | `log` |
+| `from` | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `hello@example.com`, named after `APP_NAME` |
+| `queue_connection` | `MAIL_QUEUE_CONNECTION` | The default queue connection |
+| `queue` | `MAIL_QUEUE` | The connection's default queue |
+| `mailers["resend"]` | `RESEND_KEY` | No key |
+| `mailers["ses"]` | `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_SESV2`, `SES_CONFIGURATION_SET`, and the AWS credentials | The AWS SDK's region and credentials |
+
+The skeleton defines its mailers in `src/config/mail.rs`, where you can add your own:
+
+```rust
+use laravel::config::Env;
+use laravel::config::mail::{Mail, MailerConfig, Resend, Ses};
+
+pub fn config(env: &Env) -> Mail {
+    let mut mail = Mail::from_env(env);
+
+    mail.add_mailer("resend", Resend::from_env(env));
+    mail.add_mailer("ses", Ses::from_env(env));
+    mail.add_mailer("log", MailerConfig::Log);
+    mail.add_mailer("failover", MailerConfig::failover(["resend", "ses"]));
+
+    mail
+}
+```
+
+`add_mailer` replaces any mailer with the same name. Several mailers can use one transport with different settings, such as two Resend mailers with different API keys.
+
+> [!NOTE]
+> The default mailer must exist when the application boots, and so must every mailer that a failover mailer names. Laravel Omega checks this at startup without contacting any provider. A missing Resend key fails when you send, not at startup, so commands such as `route:list` run without production secrets.
+
+<a name="mailers"></a>
+### Mailers
+
+| Transport | Sends email |
+| --- | --- |
+| `resend` | Through [Resend's API](#resend). |
+| `ses` | Through [Amazon SES](#amazon-ses). Needs the `ses` feature. |
+| `log` | Nowhere. It writes each email to the log. |
+| `failover` | Through the first of several other mailers that works. See [Failing over](#failing-over). |
+
+The `log` mailer is the default, so a new application can send mail without a provider account. It logs the sender, recipients, subject, and email ID at `info`, and the bodies at `debug`, so bodies don't reach production logs unless you raise the level.
+
+<a name="resend"></a>
+### Resend
+
+Set `RESEND_KEY` to your API key and select the mailer:
+
+```dotenv
+MAIL_MAILER=resend
+RESEND_KEY=re_123
+```
+
+`Resend::new(key)` builds the mailer in code. Its `endpoint` method sends requests to another origin, such as a proxy. Each request has a ten-second timeout.
+
+The `resend` transport uses Laravel Omega's [HTTP client](http-client.md), so the [HTTP fake](http-client.md#testing) can stand in for Resend in your tests. Each request sends the email's ID as its `Idempotency-Key`. If a request times out after Resend accepted the email, the retry doesn't send the email twice.
+
+When an email has no `text` body, Resend generates one from the HTML.
+
+<a name="amazon-ses"></a>
+### Amazon SES
+
+Enable Laravel Omega's `ses` feature in your `Cargo.toml`:
+
+```toml
+laravel-omega = { path = "../omega-framework", features = ["ses"] }
+```
+
+The `ses` mailer finds its region and credentials as the [`sqs` queue driver](queues.md#amazon-sqs) does. It reads `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. Without them, it uses the AWS SDK's defaults, such as an instance's role. `SES_CONFIGURATION_SET` sends every email with that configuration set. In code, build the mailer with `Ses::new()` and its `region`, `endpoint`, `credentials`, and `configuration_set` methods.
+
+The transport sends raw MIME, so attachments, inline images, and custom headers all reach SES. Tags become SES message tags. SES needs an `html` or `text` body, and it sends only the bodies you give it.
+
+SES has no idempotency key. If a request times out after SES accepted the email, a retry can send it twice.
+
+<a name="failing-over"></a>
+### Failing over
+
+`MailerConfig::failover(["resend", "ses"])` defines a mailer that tries each mailer in order. When a mailer returns an error, the failover mailer logs a warning with that mailer's name and the error, and tries the next one. It returns the last error if every mailer fails.
+
+A provider can accept an email and then time out before it responds. The next mailer then sends the same email again. The idempotency key prevents duplicates within Resend, not across providers.
+
+<a name="writing-mailables"></a>
+## Writing mailables
+
+A mailable is a struct that implements `Mailable`. Its `build` method returns the `Message` to send:
+
+```rust
+use laravel::mail::{Mailable, Message};
+use laravel::view::{data, view};
+
+pub struct OrderShipped {
+    pub order: Order,
+}
+
+impl Mailable for OrderShipped {
+    fn build(self) -> laravel::Result<Message> {
+        let url = laravel::url::route(orders::show, [("order", self.order.id)])?;
+
+        Ok(Message::new()
+            .subject(format!("Order #{} has shipped", self.order.id))
+            .html(view("mail.order-shipped", data! { order => self.order, url })))
+    }
+}
+```
+
+`build` takes `self`, because sending consumes the mailable. It returns a `Result` because steps such as building a URL can fail. A mailable doesn't derive Serde traits, and you don't register it anywhere.
+
+`Message` implements `Mailable` too, so an email that needs no struct of its own can be a message:
+
+```rust
+mail::to("ops@example.com")
+    .send(Message::new().subject("Deploy finished").text(format!("Deployed {sha}.")))
+    .await?;
+```
+
+<a name="message-fields"></a>
+### Message fields
+
+`Message` is a builder, and none of its methods can fail:
+
+| Method | Sets |
+| --- | --- |
+| `from` | The sender. It replaces `MAIL_FROM_ADDRESS` for this email. |
+| `reply_to` | Addresses that replies go to. It accepts recipients in the same forms as `to`. |
+| `to`, `cc`, `bcc` | Recipients, added to the recipients the send names. |
+| `subject` | The subject. |
+| `html`, `text` | The HTML and plain text bodies. Each accepts a `View`, a `String`, or a `&str`. |
+| `attach` | An [attachment](#attachments). |
+| `embed` | An [inline image](#inline-images). |
+| `header` | A custom header, such as `List-Unsubscribe`. |
+| `tag` | A name and a value that the provider stores with the email, for filtering and webhooks. |
+| `with` | A [transport option](#transport-options). |
+
+Laravel Omega checks the message when it renders the email, before any transport runs:
+
+- Every address must be valid. A domain such as `bücher.de` reaches the transport in its ASCII form, `xn--bcher-kva.de`.
+- The subject, display names, attachment names, and header values can't contain line breaks, so a value from user input can't add a header.
+- Header names must be printable ASCII without spaces or colons. Headers that the message sets from its own fields, such as `From`, `To`, `Subject`, and `Message-ID`, are rejected.
+- Tag names and values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each. Resend and SES both accept these characters.
+- Each inline image needs a content ID of its own.
+
+A send also fails without at least one recipient. Laravel Omega doesn't require a body, because a [Resend template](#transport-options) can supply one.
+
+<a name="mail-views"></a>
+### Mail views
+
+A mail view is an ordinary view in `resources/views`. A layout keeps every email's frame in one place:
+
+```html
+<!-- resources/views/mail/order-shipped.html -->
+{% extends "mail.layout" %}
+
+{% block content %}
+    <p>Your order #{{ order.id }} is on its way.</p>
+    <a href="{{ url }}">Track your order</a>
+{% endblock %}
+```
+
+Mail views render without the current request. They don't receive data that `laravel::view::share` added for the request, the session, or a form's validation errors. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies.
+
+Laravel Omega doesn't inline CSS or generate a plain text body. To send a plain text version, pass a second view or a string to `text`. A view passed to `text` displays its data as it is, without escaping HTML, so `Q&A` stays `Q&A`.
+
+<a name="sending-mail"></a>
+## Sending mail
+
+`mail::to` names the recipients. `send` renders the mailable and waits for the provider:
+
+```rust
+use laravel::mail;
+
+let sent = mail::to(&user).send(OrderShipped { order }).await?;
+```
+
+Sending takes ownership of the mailable. To keep using a value after you send it, pass the mailable a clone:
+
+```rust
+mail::to(&user).queue(OrderShipped { order: order.clone() }).await?;
+
+Ok(Redirect::route(orders::show, [("order", order.id)]))
+```
+
+`send` returns a `SentMessage`. Its `id` is the provider's message ID, such as Resend's email ID, when the provider returns one. `send` doesn't wait for a database transaction to commit.
+
+Each way of sending renders the email before it returns. A view that fails to render, an invalid address, or an undefined mailer is the caller's error, and no transport runs. Dropping an unawaited `send` or `queue` sends nothing.
+
+| Method | The caller waits for | Retries | Survives a crash |
+| --- | --- | --- | --- |
+| `send` | Rendering and the provider | No | No |
+| `send_background` | Rendering | No | No |
+| `queue` | Rendering and the queue | Yes | Yes |
+
+A mailable that sets its own recipients can skip `to`, with `mail::send`, `mail::send_background`, or `mail::queue`:
+
+```rust
+mail::queue(WeeklyReport::for_admins()).await?;
+```
+
+<a name="recipients"></a>
+### Recipients
+
+`to`, `cc`, and `bcc` accept a `&str`, a `String`, an `(email, name)` pair, an `Address`, or an array, `Vec`, or slice of them. Implement `From<&User> for Address` once, and you can send to your users directly:
+
+```rust
+use laravel::mail::Address;
+
+impl From<&User> for Address {
+    fn from(user: &User) -> Self {
+        Address::new(&user.email).with_name(&user.name)
+    }
+}
+
+mail::to(&user);
+mail::to(("taylor@laravel.com", "Taylor Otwell"));
+mail::to(["taylor@laravel.com", "james@laravel.com"]);
+mail::to(&team.members).cc(&manager).bcc("audit@example.com");
+```
+
+The recipients a send names are added to any the mailable's message sets.
+
+<a name="queueing-mail"></a>
+### Queueing mail
+
+`queue` sends the email from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails:
+
+```rust
+use laravel::time::ToSpan;
+
+mail::to(&user).queue(OrderShipped { order }).await?;
+```
+
+Before you await it, you can delay the email and choose where its job goes:
+
+```rust
+mail::to(&user)
+    .queue(OrderShipped { order })
+    .delay(10.minutes())
+    .on_connection("redis")
+    .on_queue("mail")
+    .await?;
+```
+
+`queue` renders the email in the code that sends it, so URLs, configuration, and context values come from that code, not from the worker. It then dispatches a delivery job that holds the rendered email. The job holds the email encrypted with the application key, so secrets such as password reset links and sign-in codes can go through the queue. A worker decrypts the email with the current key or a previous key. Anyone who reads the queue's storage or the failed jobs table without the key can't read the email.
+
+Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts: ten seconds and then a minute apart. If Resend or SES rejects the email with a `4xx` status other than `408`, `409`, or `429`, the job fails without another attempt, because the same email would fail again. So does an email whose attachments have grown past the size limit since it was queued.
+
+`MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` choose where delivery jobs go. Without them, delivery jobs use the default queue connection and its default queue.
+
+The email's content is fixed when you queue it. A delayed email shows the order as it was then, not as it is when the worker sends it. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `mail::to(..).send(..)` in its `handle`:
+
+```rust
+#[job]
+impl SendDeliveryUpdate {
+    async fn handle(self, orders: Inject<Orders>) -> laravel::Result<()> {
+        let order = orders.find(self.order_id).await?;
+
+        mail::to(&order.customer).send(OrderStatus { order }).await?;
+        Ok(())
+    }
+}
+```
+
+<a name="sending-in-the-background"></a>
+### Sending in the background
+
+`send_background` sends the email without a queue, and without making the caller wait for the provider:
+
+```rust
+mail::to(&user).send_background(OrderShipped { order })?;
+```
+
+There's no `.await`, as with an event's [`dispatch_background`](events.md#background-dispatch). The email renders before `send_background` returns. The transport then runs as [managed background work](tasks.md#managed-background-work), with the caller's context and tracing span, and the application's exception handler reports its errors. Inside a database transaction, the send waits for the commit, and a rollback discards it.
+
+During graceful shutdown, the server and console commands wait for background sends up to their deadline, then cancel the rest. Once shutdown begins, `send_background` returns an error. A background send isn't retried and doesn't survive a crash. Use `queue` for email that must arrive.
+
+<a name="choosing-a-mailer"></a>
+### Choosing a mailer
+
+To send through a mailer other than the default, start with `mail::mailer`:
+
+```rust
+mail::mailer("ses").to(&user).send(Invoice { invoice }).await?;
+```
+
+<a name="attachments"></a>
+## Attachments
+
+Attach bytes you already have, an upload, a file on a [storage disk](filesystem.md), a file that ships with the application, or a URL:
+
+```rust
+use laravel::mail::Attachment;
+
+let pdf: Vec<u8> = invoices.render_pdf(&invoice)?;
+let screenshot = Attachment::from_upload(request.file("screenshot").or_abort(422)?).await?;
+
+Message::new()
+    .attach(Attachment::from_bytes(pdf, "Invoice.pdf"))
+    .attach(screenshot)
+    .attach(Attachment::from_storage("exports/orders.csv").disk("s3"))
+    .attach(Attachment::from_path("resources/terms.pdf"))
+    .attach(Attachment::from_url("https://cdn.example.com/brochure.pdf"))
+```
+
+`name` and `content_type` set the file name and content type that the recipient sees, as they do on a [download response](filesystem.md#urls-and-http-responses). The name defaults to the last segment of the path or URL. The content type defaults to a guess from the name.
+
+| Constructor | Reads the file | A queued email holds |
+| --- | --- | --- |
+| `from_bytes(contents, name)` | Already in memory | The bytes |
+| `from_upload(&file)` | When you await it | The bytes |
+| `from_storage(path)` | When the email is sent, through the disk | The disk name and path |
+| `from_path(path)` | When the email is sent | The path |
+| `from_url(url)` | When the email is sent. Resend downloads the file itself | The URL |
+
+`from_bytes` takes anything that converts into `Bytes`, such as a `Vec<u8>` or a `String`. Use it for files the application generates, such as a rendered PDF.
+
+`from_upload` reads an [uploaded file](requests.md) right away, because Laravel Omega deletes the upload's temporary file when the request finishes. The name is the upload's `client_name`. The content type is the type that the upload's bytes show, then a guess from the name. Laravel Omega never uses the content type that the browser claimed.
+
+`from_storage` takes a path relative to the disk's root, and uses the default disk unless `disk` names another. It reads through the disk, so it works with local, S3, and read-through disks, and with `storage::fake`. A queued email reads the file in the worker. The file must still exist then, and the worker must be able to reach the disk. A local disk on a web server doesn't work with a worker on another server.
+
+`from_path` resolves a relative path against the application's base path, on the web server and on the worker. Use it for files that ship with the application. A file that the application wrote to a temporary directory might not exist when a worker sends the email. Pass its bytes to `from_bytes`, or write it to a disk and use `from_storage`.
+
+`from_url` needs an HTTPS URL without credentials. Resend downloads the file itself. SES and other transports download it with the HTTP client while they send. For a private file on a disk, use `from_storage` rather than a temporary URL.
+
+An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Resend and SES both reject emails over 40 MB, and Base64 encoding adds a third to an attachment's size. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent, and a download stops as soon as it passes the limit. A larger upload fails before Laravel Omega reads it, so validate the upload's size in the request to show the user a validation error.
+
+A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. Small files, such as a receipt PDF of a few kilobytes, are fine as bytes. For larger files, write the file to a disk and attach it with `from_storage`, so the job holds only its path:
+
+```rust
+let path = request.file("contract").or_abort(422)?.store("mail-attachments").disk("s3").await?;
+
+mail::to(&user)
+    .queue(ContractReceived {
+        contract: Attachment::from_storage(path).disk("s3").name("Contract.pdf"),
+    })
+    .await?;
+```
+
+`store` generates a file name, so set `name` to the name the recipient sees. Before you queue a stored file, check these points:
+
+- The worker must reach the disk. A `local` disk works only when the worker runs on the same server as the web server.
+- The file must still exist when the email sends, including retries a minute or more later. Laravel Omega doesn't delete it. Remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
+- The queue encrypts the job, not the file. A stored file is as private as its disk, so keep sensitive files on a private disk, or keep small ones as bytes.
+
+An SQS message holds at most 1 MiB, so a job with large bytes fails to dispatch unless the connection has [overflow](queues.md#amazon-sqs) enabled.
+
+<a name="inline-images"></a>
+### Inline images
+
+`embed` attaches an image under a content ID, and the HTML shows it with `cid:`:
+
+```rust
+Message::new()
+    .embed("logo", Attachment::from_path("resources/images/logo.png"))
+    .html(view("mail.welcome", data! { user }))
+```
+
+```html
+<img src="cid:logo" alt="Acme">
+```
+
+Content IDs use the same characters as tags. An email without an `html` body sends its inline images as ordinary attachments. Mail clients show an inline image without downloading it, so the image appears even when the client blocks remote images.
+
+<a name="transport-options"></a>
+## Transport options
+
+Some features exist in only one provider, such as Resend's hosted templates and topics. `with` adds a typed option that only the matching transport reads:
+
+```rust
+use laravel::mail::resend;
+
+Message::new()
+    .subject("Welcome to Acme")
+    .with(resend::Template::new("welcome").variable("CTA_LINK", url));
+
+Message::new()
+    .subject("What's new in October")
+    .html(view("mail.changelog", data! { entries }))
+    .with(resend::Topic::new("product-updates"));
+```
+
+A Resend template supplies the body, so the first message has no `html` or `text`. The `resend` transport rejects an email that sets both a template and a body. The sender is the message's `from` or `MAIL_FROM_ADDRESS`, not the template's. Other transports ignore Resend's options, so a template email fails on SES, which has no body to send.
+
+A package defines options for its own transport by implementing `TransportOption`. The email stores each option as JSON under the type's `NAME`, so options survive the queue:
+
+```rust
+use laravel::mail::TransportOption;
+
+#[derive(Serialize, Deserialize)]
+pub struct MessageStream(pub String);
+
+impl TransportOption for MessageStream {
+    const NAME: &'static str = "postmark.message_stream";
+}
+```
+
+The transport reads it back with `email.option::<MessageStream>()?`, which returns `None` when the message didn't set it.
+
+<a name="previewing-mail"></a>
+## Previewing mail
+
+`mail::render` returns the `Email` that a transport would receive, without sending it. A development route can return its HTML, and a test can check a mailable on its own:
+
+```rust
+let email = mail::render(OrderShipped { order })?;
+
+assert_eq!(email.subject(), "Order #42 has shipped");
+assert!(email.html().unwrap().contains("Track your order"));
+```
+
+An email without recipients renders. The `Email` has read-only accessors for every field.
+
+<a name="testing"></a>
+## Testing
+
+`mail::fake()` records email instead of sending it:
+
+```rust
+let mail = laravel::mail::fake();
+
+app.post("/orders/42/ship").await.assert_ok();
+
+mail.assert_queued_where::<OrderShipped>(|email| {
+    email.has_to("taylor@laravel.com") && email.html().unwrap().contains("TRACK-123")
+});
+```
+
+The fake records the rendered email, so your assertions cover the views, and a template error fails the test. `send` and `send_background` count as sent, and `queue` counts as queued.
+
+| Method | Asserts or returns |
+| --- | --- |
+| `assert_sent::<T>()`, `assert_queued::<T>()` | A mailable of type `T` was sent, or queued, at least once |
+| `assert_sent_where::<T>(predicate)`, `assert_queued_where::<T>(predicate)` | A sent, or queued, email of type `T` matches the predicate |
+| `assert_sent_times::<T>(count)`, `assert_queued_times::<T>(count)` | A mailable of type `T` was sent, or queued, exactly `count` times |
+| `assert_not_sent::<T>()` | No mailable of type `T` was sent or queued |
+| `assert_nothing_sent()` | No email was sent or queued |
+| `sent::<T>()` | Each sent `Email` of type `T`, in order |
+| `queued::<T>()` | Each queued email of type `T`, in order, as a `QueuedEmail` |
+
+`Email` has `has_to`, `has_cc`, and `has_bcc` for predicates. They compare addresses without regard to case, and match a domain such as `bücher.de` in either form.
+
+A `QueuedEmail` dereferences to its `Email`, and adds where its delivery job would go: `connection()`, `queue()`, and `delay()`. `delay()` compares equal to a span or a duration, such as `10.minutes()`. The connection and queue are the ones the job would use after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults apply. `assert_queued_where` passes a `QueuedEmail` to the predicate:
+
+```rust
+use laravel::time::ToSpan;
+
+mail.assert_queued_where::<OrderShipped>(|email| {
+    email.has_to("taylor@laravel.com") && email.queue() == "mail" && email.delay() == 10.minutes()
+});
+```
+
+The fake records queued email when the current transaction commits, and background email when the send would start. Keep the handle alive while you exercise the application. Dropping it restores the enclosing fake. Requests and scopes within one application share the fake. Separate applications don't.
+
+To test a transport against its provider's API, use the [HTTP fake](http-client.md#testing) with the real `send` path.
+
+<a name="tracing-and-logging"></a>
+## Tracing and logging
+
+Laravel Omega [traces](tracing.md) mail without any code from you or the transport's author:
+
+| Span | Attributes |
+| --- | --- |
+| `mail.render`, for each `send`, `send_background`, `queue`, and `render` | `mail.mailable`, the mailable's type name, and `mail.message.id` |
+| `mail.send`, for each transport call | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id` when the provider returns one. An error marks the span as failed |
+
+Spans carry IDs and counts, not addresses, subjects, or bodies. To find an email in the provider's dashboard, search for its provider message ID.
+
+A queued email's delivery job continues the trace of the code that queued it, as every [queued job](tracing.md#traces-across-services) does, so each attempt's `mail.send` appears in that trace. The Resend request is the HTTP client's span, inside `mail.send`. A failover mailer adds a `mail.send` span for each mailer it tries.
+
+Each successful send also writes a `debug` line under the `laravel::mail` target, with the mailer, the email's ID, and the provider's message ID. See [Framework log lines](logging.md#framework-log-lines).
+
+<a name="writing-a-transport"></a>
+## Writing a transport
+
+A transport implements `laravel::mail::Transport`, which has one async method. This Postmark transport uses Laravel Omega's HTTP client, so the HTTP fake can test it:
+
+```rust
+use laravel::http::client;
+use laravel::mail::{Email, SentMessage, Transport};
+use serde::Deserialize;
+use serde_json::json;
+
+pub struct PostmarkTransport {
+    token: String,
+}
+
+#[derive(Deserialize)]
+struct Accepted {
+    #[serde(rename = "MessageID")]
+    id: String,
+}
+
+impl Transport for PostmarkTransport {
+    async fn send(&self, email: &Email) -> laravel::Result<SentMessage> {
+        let to: Vec<String> = email.to().iter().map(ToString::to_string).collect();
+        let accepted: Accepted = client::post("https://api.postmarkapp.com/email")
+            .header("X-Postmark-Server-Token", &self.token)
+            .json(json!({
+                "From": email.from().to_string(),
+                "To": to.join(","),
+                "Subject": email.subject(),
+                "HtmlBody": email.html(),
+                "TextBody": email.text(),
+            }))
+            .ensure_successful()
+            .await?
+            .json()?;
+
+        Ok(SentMessage::new(accepted.id))
+    }
+}
+```
+
+The transport receives an `Email` that Laravel Omega has already rendered and checked, so it doesn't repeat those checks. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
+
+Return the provider's errors from `send`. If the error comes from `ensure_successful`, a `4xx` other than `408`, `409`, or `429` fails a queued email's job without another attempt. The `resend` transport works the same way.
+
+A package registers the driver from its service provider, as [cache drivers](cache.md#custom-drivers) do:
+
+```rust
+use laravel::config::{Config, Env};
+use laravel::container::Registrar;
+use laravel::foundation::ServiceProvider;
+
+pub struct PostmarkConfig {
+    pub token: String,
+}
+
+pub struct PostmarkProvider;
+
+impl ServiceProvider for PostmarkProvider {
+    fn config(&self, config: &mut Config, env: &Env) {
+        config.set(PostmarkConfig {
+            token: env.get("POSTMARK_TOKEN").unwrap_or_default(),
+        });
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.mail().extend("postmark", async |app, _definition| {
+            let token = app.config().section::<PostmarkConfig>().token.clone();
+
+            Ok(PostmarkTransport { token })
+        });
+    }
+}
+```
+
+The application adds the provider, defines a mailer that uses the driver, and selects it:
+
+```rust
+mail.add_mailer("postmark", MailerConfig::custom("postmark"));
+```
+
+```dotenv
+MAIL_MAILER=postmark
+```
+
+A driver's factory runs once for each mailer, on that mailer's first send. Like a service's factory, it runs in a context of its own. If the factory fails or panics, that send fails, and the next send calls the factory again. Driver names are case-insensitive. Later registrations replace earlier ones, including the built-in transports. `Application::configure().with_mail(...)` registers drivers from the application, after every provider's `register`. If a mailer's driver isn't registered, the application doesn't start.
+
+To use one driver differently in several mailers, give each mailer settings of a type the driver defines, and read them with `MailerDefinition::settings`:
+
+```rust
+#[derive(Debug)]
+pub struct PostmarkSettings {
+    pub stream: String,
+}
+
+mail.add_mailer("receipts", MailerConfig::custom("postmark").settings(PostmarkSettings { stream: "outbound".into() }));
+mail.add_mailer("newsletter", MailerConfig::custom("postmark").settings(PostmarkSettings { stream: "broadcast".into() }));
+
+app.mail().extend("postmark", async |app, definition| {
+    let stream = definition.settings::<PostmarkSettings>()?.stream.clone();
+    let token = app.config().section::<PostmarkConfig>().token.clone();
+
+    Ok(PostmarkTransport { token, stream })
+});
+```
+
+<a name="current-scope"></a>
+## Current scope
+
+Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail components, mail events, batch sending, notifications, or webhooks for bounces and complaints.

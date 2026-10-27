@@ -1,0 +1,275 @@
+use std::future::Future;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, Shared};
+use tracing::Instrument;
+
+use super::drivers::{Factory, MailerDefinition};
+use super::{Email, SentMessage};
+use crate::Result;
+use crate::container::{self, Resolver};
+use crate::context::Context;
+use crate::foundation::logging::MAIL_TARGET;
+
+/// Sends rendered email through a provider: the contract behind every mailer.
+///
+/// Laravel Omega has Resend, SES, log, and failover transports. A package adds another by
+/// implementing this trait and registering a named factory with
+/// [`Drivers::extend`](super::Drivers::extend):
+///
+/// ```
+/// use laravel::mail::{Email, SentMessage, Transport};
+///
+/// struct PostmarkTransport { token: String }
+///
+/// impl Transport for PostmarkTransport {
+///     async fn send(&self, email: &Email) -> laravel::Result<SentMessage> {
+///         // POST https://api.postmarkapp.com/email...
+///         # let _ = (&self.token, email);
+///         Ok(SentMessage::new("b7bc2f4a-e38e-4336-af7d-e6c392c2f817"))
+///     }
+/// }
+/// ```
+///
+/// The email arrives rendered and checked, with its storage and local attachments already read.
+/// Laravel Omega wraps each call in a `mail.send` span, so a transport needs no tracing of its own.
+/// An error with an HTTP client response of 4xx, other than 408, 409, and 429, fails a queued
+/// email without retrying it.
+pub trait Transport: Send + Sync + 'static {
+    /// Send the email.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the provider can't be reached or doesn't accept the email.
+    fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send;
+}
+
+impl<T: Transport> Transport for Arc<T> {
+    fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send {
+        T::send(self, email)
+    }
+}
+
+pub(super) trait ErasedTransport: Send + Sync + 'static {
+    fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>>;
+}
+
+impl<T: Transport> ErasedTransport for T {
+    fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>> {
+        Box::pin(Transport::send(self, email))
+    }
+}
+
+/// A mailer by name, with the transport that sends its email.
+#[derive(Clone)]
+pub(super) struct Mailer {
+    pub(super) name: Arc<str>,
+    pub(super) driver: Arc<str>,
+    pub(super) transport: Arc<dyn ErasedTransport>,
+}
+
+impl Mailer {
+    /// Read the email's storage and local attachments, then send it...
+    pub(super) async fn deliver(&self, mut email: Email) -> Result<SentMessage> {
+        let span = self.span(&email);
+        let sent = async {
+            let mut remaining = super::attachment::LIMIT;
+            for attachment in &mut email.attachments {
+                attachment.load(&mut remaining).await?;
+            }
+
+            self.transport.send(&email).await
+        }
+        .instrument(span.clone())
+        .await;
+        finish(&span, &sent);
+        if let Ok(sent) = &sent {
+            tracing::debug!(
+                target: MAIL_TARGET,
+                mailer = %self.name,
+                id = email.id(),
+                provider_id = sent.id(),
+                "Mail sent",
+            );
+        }
+
+        sent
+    }
+
+    /// Send an email whose attachments are already read, as a failover mailer does...
+    pub(super) async fn send(&self, email: &Email) -> Result<SentMessage> {
+        let span = self.span(email);
+        let sent = self.transport.send(email).instrument(span.clone()).await;
+        finish(&span, &sent);
+
+        sent
+    }
+
+    fn span(&self, email: &Email) -> tracing::Span {
+        tracing::debug_span!(
+            target: MAIL_TARGET,
+            "mail",
+            otel.name = "mail.send",
+            otel.status_code = tracing::field::Empty,
+            mail.mailer = %self.name,
+            mail.transport = %self.driver,
+            mail.message.id = %email.id(),
+            mail.recipients = email.recipient_count(),
+            mail.provider.message_id = tracing::field::Empty,
+        )
+    }
+}
+
+fn finish(span: &tracing::Span, sent: &Result<SentMessage>) {
+    match sent {
+        Ok(sent) => {
+            if let Some(id) = sent.id() {
+                span.record("mail.provider.message_id", id);
+            }
+        }
+        Err(_) => {
+            span.record("otel.status_code", "error");
+        }
+    }
+}
+
+/// Writes each email to the log instead of sending it.
+pub(super) struct LogTransport;
+
+impl Transport for LogTransport {
+    async fn send(&self, email: &Email) -> Result<SentMessage> {
+        let recipients =
+            |addresses: &[super::Address]| addresses.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ");
+        tracing::info!(
+            target: MAIL_TARGET,
+            id = email.id(),
+            from = %email.from(),
+            to = recipients(email.to()),
+            cc = recipients(email.cc()),
+            bcc = recipients(email.bcc()),
+            subject = email.subject(),
+            attachments = email.attachments().len(),
+            "Mail logged",
+        );
+        tracing::debug!(
+            target: MAIL_TARGET,
+            id = email.id(),
+            html = email.html(),
+            text = email.text(),
+            "Mail logged bodies",
+        );
+
+        Ok(SentMessage::default())
+    }
+}
+
+/// Tries each mailer in order and returns the first success, or the last error.
+pub(super) struct FailoverTransport {
+    name: String,
+    mailers: Vec<Mailer>,
+}
+
+impl FailoverTransport {
+    pub(super) fn new(name: &str, mailers: Vec<Mailer>) -> Self {
+        Self {
+            name: name.to_owned(),
+            mailers,
+        }
+    }
+}
+
+impl Transport for FailoverTransport {
+    async fn send(&self, email: &Email) -> Result<SentMessage> {
+        let mut failure = None;
+        for mailer in &self.mailers {
+            match mailer.send(email).await {
+                Ok(sent) => return Ok(sent),
+                Err(error) => {
+                    tracing::warn!(
+                        target: MAIL_TARGET,
+                        failover = %self.name,
+                        mailer = %mailer.name,
+                        error = %error,
+                        "Mailer failed, trying the next one",
+                    );
+                    failure = Some(error);
+                }
+            }
+        }
+
+        Err(failure.expect("a failover mailer has at least one mailer"))
+    }
+}
+
+/// A custom transport, created by its driver's factory on the mailer's first send. A failed
+/// factory runs again on the next send.
+pub(super) struct LazyTransport {
+    definition: MailerDefinition,
+    factory: Factory,
+    services: Resolver,
+    work: Arc<str>,
+    creation: Mutex<Option<Creation>>,
+}
+
+type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedTransport>>>>;
+
+impl LazyTransport {
+    pub(super) fn new(definition: MailerDefinition, factory: Factory, services: Resolver) -> Self {
+        Self {
+            work: format!("the mailer `{}`", definition.name()).into(),
+            definition,
+            factory,
+            services,
+            creation: Mutex::new(None),
+        }
+    }
+
+    async fn transport(&self) -> Result<Arc<dyn ErasedTransport>> {
+        if let Some(Ok(transport)) = self.creation().as_ref().and_then(Shared::peek) {
+            return Ok(Arc::clone(transport));
+        }
+
+        let _waiting = container::wait_for_work(&Context::expect("laravel::mail"), &self.work)?;
+        let (creation, failed) = {
+            let mut creation = self.creation();
+            match &*creation {
+                Some(attempt) if !matches!(attempt.peek(), Some(Err(_))) => (attempt.clone(), None),
+                _ => {
+                    let attempt = self.create();
+                    (attempt.clone(), creation.replace(attempt))
+                }
+            }
+        };
+        // Drop a failed attempt after the lock, since its error can wrap an application error...
+        drop(failed);
+
+        creation.await
+    }
+
+    fn create(&self) -> Creation {
+        let (factory, definition) = (Arc::clone(&self.factory), self.definition.clone());
+        let name = definition.name().to_owned();
+        let create = self
+            .services
+            .build_work(&self.work, move |services| factory(services, definition));
+
+        async move {
+            create
+                .await
+                .map_err(|error| error.for_boot(format!("failed to create mailer `{name}`")))
+        }
+        .boxed()
+        .shared()
+    }
+
+    fn creation(&self) -> MutexGuard<'_, Option<Creation>> {
+        self.creation.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ErasedTransport for LazyTransport {
+    fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>> {
+        Box::pin(async move { self.transport().await?.send(email).await })
+    }
+}

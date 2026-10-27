@@ -54,6 +54,8 @@ database-mysql = ["database", "sqlx/mysql"]
 redis = ["dep:redis"]
 ## Queue connections on Amazon SQS and Laravel Cloud's managed queues: the `sqs` and `cloud` queue drivers.
 sqs = ["dep:aws-config", "dep:aws-sdk-sqs", "dep:aws-smithy-http-client"]
+## Sending email through Amazon SES: the `ses` mail transport.
+ses = ["dep:aws-config", "dep:aws-sdk-sesv2", "dep:aws-smithy-http-client"]
 ## Export traces to OpenTelemetry over OTLP, configured by the standard `OTEL_*` variables.
 opentelemetry = ["dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-otlp", "dep:tracing-opentelemetry"]
 
@@ -64,6 +66,7 @@ anyhow = "1"
 async-stream = { version = "0.3" }
 aws-config = { version = "1.13", optional = true, default-features = false, features = ["rt-tokio", "credentials-process", "sso"] }
 aws-sdk-s3 = { version = "1", optional = true, default-features = false, features = ["sigv4a", "http-1x", "rt-tokio"] }
+aws-sdk-sesv2 = { version = "1.143", optional = true, default-features = false, features = ["rt-tokio"] }
 aws-sdk-sqs = { version = "1.115", optional = true, default-features = false, features = ["rt-tokio"] }
 aws-smithy-http-client = { version = "1.5", optional = true, default-features = false, features = ["rustls-ring"] }
 cap-std = "4"
@@ -97,8 +100,9 @@ inertia-omega = { path = "../inertia-omega", default-features = false, features 
 inventory = "0.3"
 ipnet = "2"
 jiff = { version = "0.2.37", features = ["serde", "tzdb-bundle-always"] }
-# The version Axum's router uses, so route conflicts are detected exactly as Axum would.
 log = "0.4"
+mail-builder = { version = "2", default-features = false }
+# The version Axum's router uses, so route conflicts are detected exactly as Axum would.
 matchit = "=0.8.4"
 md-5 = "0.11"
 mime_guess = "2"

@@ -514,6 +514,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 
 ```rust
 use laravel::auth::Passwords;
+use laravel::mail;
 use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
@@ -527,18 +528,13 @@ pub struct ForgotPassword {
 
 pub async fn send_reset_link(
     passwords: Passwords<User>,
-    mailer: Inject<Mailer>,
     Valid(form): Valid<ForgotPassword>,
 ) -> laravel::Result<Redirect> {
     passwords
         .send_reset_link(&form.email, async |user, token| {
             let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
 
-            laravel::task::spawn(async move {
-                if let Err(error) = mailer.send(ResetPasswordMail { to: user.email, url }).await {
-                    laravel::report(error);
-                }
-            });
+            mail::to(&user).queue(ResetPassword { url }).await?;
 
             Ok(())
         })
@@ -548,15 +544,13 @@ pub async fn send_reset_link(
 }
 ```
 
-Laravel Omega doesn't send email yet, so `Mailer` and `ResetPasswordMail` stand for your own mail service.
+`ResetPassword` is a [mailable](mail.md#writing-mailables) that puts the link in its view. `mail::to(&user)` needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows.
 
 Put the email in the link exactly as you passed it to `send_reset_link`. The token works only with that email, so a link stops working once the user changes their email.
 
-The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so the form doesn't reveal who has an account. The closure sends the email in a [task](tasks.md), so the response doesn't wait for your mail server.
+The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so the form doesn't reveal who has an account. The closure [queues](mail.md#queueing-mail) the email, so the response doesn't wait for the mail provider. The queue holds queued email encrypted, so the token in the link stays secret.
 
 A new link replaces the user's previous one, so only the newest link works. If the closure returns an error, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
-
-Don't send the email from a [queued job](queues.md). The job's payload would hold the token, and the queue stores payloads unencrypted.
 
 <a name="resetting-the-password"></a>
 ### Resetting the password
