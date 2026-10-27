@@ -516,7 +516,7 @@ let updated = console.progress_each("Updating users", users, async |user, mut pr
 }).await?;
 ```
 
-The callback returns `laravel::Result<T>`, and `progress_each` returns a `Vec<T>` in input order. The total comes from the input's `ExactSizeIterator`, so vectors, arrays, slices, and ranges work directly. For streams or iterators of unknown length, use a spinner or a manual progress bar.
+The callback returns `laravel::Result<T>`, and `progress_each` returns a `Vec<T>` in input order. Collect results by returning them, because the callback can't change a variable outside it. The total comes from the input's `ExactSizeIterator`, so vectors, arrays, slices, and ranges work directly. For streams or iterators of unknown length, use a spinner or a manual progress bar.
 
 The `progress` argument updates the display's message and hint. Name it `_progress` if you don't need it. The first error stops iteration, and `progress_each` returns that error unchanged.
 

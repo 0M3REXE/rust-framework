@@ -654,6 +654,8 @@ for result in results {
 }
 ```
 
+An `each` callback can read your variables and call services, but it can't change a variable outside it, such as pushing to a `Vec`. To collect rows or keep a running total, loop over a `cursor` instead, as above.
+
 `scalar` reads the first column of the first row, which must be the only column. If there's no row, it returns `None`. SQL NULL needs an optional type and returns `Some(None)`.
 
 A cursor streams rows without collecting them and holds its connection until it finishes or you drop it. `each` awaits a callback for each row in turn and stops at the first error. The connection stays checked out while your callback runs, so avoid slow external work there when pool capacity matters. Use `cursor` directly when you need to `break` early or transform the stream.
