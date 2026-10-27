@@ -28,7 +28,6 @@ pub use task::Task;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde::Serialize;
@@ -37,6 +36,7 @@ use crate::Result;
 use crate::console::Commands;
 use crate::container::{self, Callback, CallbackResult};
 use crate::event::Event;
+use crate::time::ExactDuration;
 
 type Call = container::BoxedCall;
 type Filter = Box<dyn Fn() -> BoxFuture<'static, Result<bool>> + Send + Sync>;
@@ -187,7 +187,7 @@ pub struct TaskResult {
     /// Check what failed with [`Error::is`](crate::Error::is).
     pub error: Option<crate::Error>,
     /// The time spent in before hooks and task execution, excluding completion hooks.
-    pub duration: Duration,
+    pub duration: ExactDuration,
     /// The output file, resolved against the application base path.
     pub output: Option<PathBuf>,
 }

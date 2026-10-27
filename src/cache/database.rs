@@ -44,23 +44,27 @@ impl DatabaseStore {
             table: config.table.clone(),
             lock_connection: config.lock_connection.clone(),
             lock_table: config.lock_table.clone(),
-            prune_every: config.prune_every,
+            prune_every: config.prune_every.map(Duration::from),
             next_prune_check: AtomicI64::new(0),
             this: this.clone(),
         }))
     }
 
     fn connection(&self) -> Result<AnyConnection> {
-        self.connection.as_ref().map_or_else(
-            || self.database.default_connection(),
-            |name| self.database.connection(name),
-        )
+        self.connection
+            .as_ref()
+            .map_or_else(
+                || self.database.default_connection(),
+                |name| self.database.connection(name),
+            )
+            .map(AnyConnection::detached)
     }
 
     fn lock_connection(&self) -> Result<AnyConnection> {
-        self.lock_connection
-            .as_ref()
-            .map_or_else(|| self.connection(), |name| self.database.connection(name))
+        self.lock_connection.as_ref().map_or_else(
+            || self.connection(),
+            |name| self.database.connection(name).map(AnyConnection::detached),
+        )
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {

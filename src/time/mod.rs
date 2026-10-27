@@ -11,5 +11,7 @@ pub use jiff::{
 };
 
 mod dates;
+mod exact;
 
 pub use self::dates::{Dates, today};
+pub use self::exact::ExactDuration;

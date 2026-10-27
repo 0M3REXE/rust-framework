@@ -161,8 +161,8 @@ impl Disk {
     ///
     /// # Errors
     /// Returns path or backend failures.
-    pub async fn put(&self, path: &str, contents: impl Into<Bytes>) -> Result<()> {
-        let contents = contents.into();
+    pub async fn put(&self, path: &str, contents: impl Contents) -> Result<()> {
+        let contents = contents.into_bytes();
         self.write_stream(path, Box::pin(futures_util::stream::once(async { Ok(contents) })))
             .await
     }
@@ -658,4 +658,41 @@ pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
         return Err(Error::invalid_path(path, "an object path is required"));
     }
     Ok(parts.join("/"))
+}
+
+/// What [`Disk::put`] writes: owned bytes or text, which it takes without copying, or a borrowed
+/// `&str`, `&String`, `&[u8]` or `&Vec<u8>`, which it copies.
+pub trait Contents {
+    /// The bytes to write.
+    fn into_bytes(self) -> Bytes;
+}
+
+macro_rules! owned_contents {
+    ($($type:ty),*) => {$(
+        impl Contents for $type {
+            fn into_bytes(self) -> Bytes {
+                Bytes::from(self)
+            }
+        }
+    )*};
+}
+
+owned_contents!(Bytes, Vec<u8>, String, Box<[u8]>);
+
+macro_rules! borrowed_contents {
+    ($($type:ty),*) => {$(
+        impl Contents for &$type {
+            fn into_bytes(self) -> Bytes {
+                Bytes::copy_from_slice(AsRef::<[u8]>::as_ref(self))
+            }
+        }
+    )*};
+}
+
+borrowed_contents!(str, String, [u8], Vec<u8>, Bytes);
+
+impl<const N: usize> Contents for &[u8; N] {
+    fn into_bytes(self) -> Bytes {
+        Bytes::copy_from_slice(self)
+    }
 }

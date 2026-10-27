@@ -121,7 +121,7 @@ fn app(root: &Path) -> Application {
 
 async fn render(root: &Path, view: laravel::view::View) -> laravel::Result<String> {
     app(root)
-        .scope(async move { view.render().map(Html::into_string) })
+        .scope(async move || view.render().map(Html::into_string))
         .await
 }
 
@@ -244,7 +244,7 @@ async fn views_can_be_checked_for() {
     let root = root("exists", &[("resources/views/notes.txt", "Notes")]);
 
     let (notes, missing) = app(&root)
-        .scope(async { (laravel::view::exists("notes"), laravel::view::exists("missing")) })
+        .scope(async || (laravel::view::exists("notes"), laravel::view::exists("missing")))
         .await;
 
     assert!(notes);
@@ -260,7 +260,7 @@ async fn data_that_cant_be_serialized_fails_the_render_not_the_request() {
         .await
         .unwrap_err();
     let shared = app(&root)
-        .scope(async move {
+        .scope(async move || {
             laravel::view::share("b", tuple_keys);
             view("notes", ()).render().unwrap_err()
         })
@@ -291,7 +291,7 @@ async fn without_an_engine_views_say_how_to_get_one() {
     let error = Application::configure()
         .replace_env(Env::default())
         .create()
-        .scope(async { view("app", ()).render().unwrap_err() })
+        .scope(async || view("app", ()).render().unwrap_err())
         .await;
 
     assert!(

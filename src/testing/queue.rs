@@ -109,7 +109,7 @@ impl<J: Job> TestJob<J> {
         } = self;
 
         application
-            .scope(async move {
+            .scope(async move || {
                 let context = Context::expect("laravel::testing::RunsJobs::job()");
                 let connection = crate::queue::manager().default_connection().to_owned();
                 let queue = J::options().queue.unwrap_or("default");
@@ -427,7 +427,7 @@ impl<C: Callback> TestCallback<C> {
         let total = batch.total.unwrap_or(1).max(pending).max(failed);
 
         let result = application
-            .scope(async move {
+            .scope(async move || {
                 let now = jiff::Timestamp::try_from(crate::clock::system_now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
                 let batch = Batch::new(
                     BatchId::generate()?,

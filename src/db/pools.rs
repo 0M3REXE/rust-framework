@@ -272,9 +272,9 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>) -> Result
             Ok(PoolOptions::<DB>::new()
                 .max_connections(config.max_connections)
                 .min_connections(0)
-                .acquire_timeout(config.acquire_timeout)
-                .idle_timeout(config.idle_timeout)
-                .max_lifetime(config.max_lifetime)
+                .acquire_timeout(*config.acquire_timeout)
+                .idle_timeout(config.idle_timeout.map(std::time::Duration::from))
+                .max_lifetime(config.max_lifetime.map(std::time::Duration::from))
                 .after_connect(move |connection, _| {
                     let statements = statements.clone();
                     Box::pin(async move { DB::initialize(connection, &statements).await })

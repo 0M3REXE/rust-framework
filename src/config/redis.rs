@@ -5,6 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use super::Env;
+use crate::time::ExactDuration;
 
 /// Redis: any number of named connections, each to one server or a cluster.
 ///
@@ -108,11 +109,11 @@ fn selects_database(url: &str) -> bool {
 /// Debug output redacts the source, which may contain credentials.
 ///
 /// ```
-/// use std::time::Duration;
 /// use laravel::config::redis::ConnectionConfig;
+/// use laravel::time::ToSpan;
 ///
 /// let mut connection = ConnectionConfig::new("rediss://app:secret@redis.internal:6380").database(2);
-/// connection.response_timeout = Some(Duration::from_secs(10));
+/// connection.response_timeout = Some(10.seconds().into());
 /// ```
 #[derive(Clone)]
 pub struct ConnectionConfig {
@@ -121,12 +122,12 @@ pub struct ConnectionConfig {
     /// The database to select, instead of the URL's. Clusters have only database 0.
     pub database: Option<u32>,
     /// How long opening a connection may take. Defaults to 1 second.
-    pub connect_timeout: Duration,
+    pub connect_timeout: ExactDuration,
     /// How long a command may wait for its response, or `None` to wait indefinitely. Defaults to 5 seconds.
     ///
     /// It doesn't apply to [dedicated connections](crate::redis::Connection::dedicated), which
     /// blocking commands use.
-    pub response_timeout: Option<Duration>,
+    pub response_timeout: Option<ExactDuration>,
 }
 
 impl ConnectionConfig {
@@ -154,8 +155,8 @@ impl ConnectionConfig {
         Self {
             source,
             database: None,
-            connect_timeout: Duration::from_secs(1),
-            response_timeout: Some(Duration::from_secs(5)),
+            connect_timeout: ExactDuration::new(Duration::from_secs(1)),
+            response_timeout: Some(ExactDuration::new(Duration::from_secs(5))),
         }
     }
 

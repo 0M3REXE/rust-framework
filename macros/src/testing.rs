@@ -72,7 +72,7 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
             .map_or_else(|| quote! { ::app::testing::create }, |path| quote! { #path });
         quote! {
             let application: ::laravel::Application = #factory();
-            application.scope(async { #name(application.clone()) #await_test }).await
+            application.scope(async || #name(application.clone()) #await_test).await
         }
     } else {
         quote! { #name().await }

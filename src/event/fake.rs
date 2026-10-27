@@ -24,7 +24,7 @@ use crate::context::Context;
 /// let app = Application::configure()
 ///     .replace_env(laravel::config::Env::default())
 ///     .create();
-/// laravel::testing::__run(app.scope(async {
+/// laravel::testing::__run(app.scope(async || {
 ///     let events = event::fake();
 ///     event::dispatch(OrderPlaced { id: 42 }).await.unwrap();
 ///     events.assert_dispatched::<OrderPlaced>();
@@ -56,7 +56,7 @@ pub fn fake() -> EventFake {
 /// The handle is not cloneable, because its lifetime determines when the fake is active.
 /// The fake keeps dispatched events until this handle and any event snapshots are dropped.
 /// Event payloads need no `Clone`, `Debug` or serialization implementation.
-#[must_use = "Keep the event fake alive while exercising the application; dropping it restores dispatch."]
+#[must_use = "bind the event fake to a name, as in `let events = event::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct EventFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,
@@ -73,7 +73,7 @@ impl EventFake {
     /// # struct OrderPlaced;
     /// # struct OrderCancelled;
     /// # let app = Application::configure().replace_env(laravel::config::Env::default()).create();
-    /// # laravel::testing::__run(app.scope(async {
+    /// # laravel::testing::__run(app.scope(async || {
     /// let events = event::fake()
     ///     .only::<OrderPlaced>()
     ///     .only::<OrderCancelled>();
@@ -100,7 +100,7 @@ impl EventFake {
     /// # struct OrderPlaced;
     /// # struct OrderShipped;
     /// # let app = Application::configure().replace_env(laravel::config::Env::default()).create();
-    /// # laravel::testing::__run(app.scope(async {
+    /// # laravel::testing::__run(app.scope(async || {
     /// let events = event::fake().except::<OrderShipped>();
     /// # event::dispatch(OrderPlaced).await.unwrap();
     /// # events.assert_dispatched::<OrderPlaced>();

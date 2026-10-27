@@ -13,7 +13,7 @@ use jiff::{Span, Timestamp, Unit, Zoned};
 ///
 /// # laravel::testing::__run(async {
 /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
-/// # app.scope(async {
+/// # app.scope(async || {
 /// let now = laravel::now().timestamp();
 /// let expires_at = now.plus(7.days());
 ///
@@ -128,7 +128,7 @@ pub trait Dates: Sized {
 /// ```
 /// # laravel::testing::__run(async {
 /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
-/// # app.scope(async {
+/// # app.scope(async || {
 /// let today = laravel::time::today();
 ///
 /// assert_eq!(today, laravel::now().date());

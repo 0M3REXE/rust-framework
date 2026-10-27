@@ -5,11 +5,12 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time::Duration;
 
+use jiff::ZonedArithmetic;
 use serde::Deserialize;
 
 use super::{DriverSettings, Env};
+use crate::time::ExactDuration;
 
 /// The queue: any number of named connections, each using a driver.
 ///
@@ -320,11 +321,10 @@ impl Default for DatabaseQueue {
 /// the `redis` feature.
 ///
 /// ```
-/// use std::time::Duration;
-///
 /// use laravel::config::queue::RedisQueue;
+/// use laravel::time::ToSpan;
 ///
-/// let queue = RedisQueue::new().connection("queues").queue("emails").block_for(Duration::from_secs(5));
+/// let queue = RedisQueue::new().connection("queues").queue("emails").block_for(5.seconds());
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RedisQueue {
@@ -334,7 +334,7 @@ pub struct RedisQueue {
     pub queue: String,
     /// How long a worker waits for a job to be pushed when none is available, or `None` to return
     /// straight away. Waiting needs a connection to one server, not a cluster.
-    pub block_for: Option<Duration>,
+    pub block_for: Option<ExactDuration>,
 }
 
 impl RedisQueue {
@@ -376,8 +376,8 @@ impl RedisQueue {
     /// Have a worker wait up to `block_for` for a job to be pushed when none is available, so it
     /// takes the job as soon as it's pushed. A zero duration doesn't wait.
     #[must_use]
-    pub const fn block_for(mut self, block_for: Duration) -> Self {
-        self.block_for = Some(block_for);
+    pub fn block_for(mut self, block_for: impl Into<ZonedArithmetic>) -> Self {
+        self.block_for = Some(crate::clock::exact_duration(block_for).into());
         self
     }
 }

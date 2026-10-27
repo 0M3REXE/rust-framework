@@ -1319,7 +1319,7 @@ The application's [test client](testing.md) has assertions for validation errors
 
 ```rust
 app.post("/users")
-    .json(&json!({ "name": "" }))
+    .json(json!({ "name": "" }))
     .await
     .assert_status(422)
     .assert_invalid(&["name"])

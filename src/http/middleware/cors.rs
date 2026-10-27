@@ -94,7 +94,7 @@ fn layer(config: &Cors) -> CorsLayer {
         .allow_credentials(config.credentials);
 
     match config.max_age {
-        Some(max_age) => layer.max_age(max_age),
+        Some(max_age) => layer.max_age(*max_age),
         None => layer,
     }
 }

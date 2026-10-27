@@ -238,7 +238,7 @@ impl Application {
 
         let deadline = async move {
             if stopped.await.is_ok() {
-                tokio::time::sleep(grace).await;
+                tokio::time::sleep(*grace).await;
             } else {
                 std::future::pending::<()>().await;
             }
@@ -298,7 +298,7 @@ async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
     }
     shared.shutdown.begin();
 
-    let grace = shared.config.server.shutdown_timeout;
+    let grace = *shared.config.server.shutdown_timeout;
     let mut deadline = tokio::time::Instant::now() + grace;
     let finished = tokio::select! {
         biased;
@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(code, 0);
         assert_eq!(finished.load(Ordering::SeqCst), 1);
         let error = app
-            .scope(async { crate::task::background(async { Ok(()) }) })
+            .scope(async || crate::task::background(async { Ok(()) }))
             .await
             .unwrap_err();
         assert!(error.to_string().contains("shutting down"));
@@ -502,9 +502,9 @@ mod tests {
             })
             .with_config(move |config, _| {
                 config.server.shutdown_timeout = if interrupt {
-                    Duration::from_secs(60)
+                    Duration::from_secs(60).into()
                 } else {
-                    Duration::from_millis(200)
+                    Duration::from_millis(200).into()
                 };
             })
             .create();
@@ -532,7 +532,7 @@ mod tests {
     async fn commands_without_background_work_finish_immediately() {
         let app = Application::configure()
             .replace_env(crate::config::Env::default())
-            .with_config(|config, _| config.server.shutdown_timeout = Duration::from_secs(60))
+            .with_config(|config, _| config.server.shutdown_timeout = Duration::from_secs(60).into())
             .with_routing(|routing, _| {
                 routing.web(|route| {
                     route.get("/", || async { "Home" });
@@ -713,7 +713,7 @@ mod tests {
             let app = Application::configure()
                 .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
-                    config.server.shutdown_timeout = Duration::from_millis(200);
+                    config.server.shutdown_timeout = Duration::from_millis(200).into();
                     config
                         .database
                         .connections
@@ -732,7 +732,7 @@ mod tests {
                 let entered = Arc::clone(&entered);
                 let release = Arc::clone(&release);
                 let finished = Arc::clone(&finished);
-                async move {
+                async move || {
                     crate::task::background(async move {
                         let mut tx = connection.begin().await?;
                         entered.notify_one();
@@ -863,7 +863,7 @@ mod tests {
             let app = Application::configure()
                 .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
-                    config.server.shutdown_timeout = Duration::from_millis(200);
+                    config.server.shutdown_timeout = Duration::from_millis(200).into();
                 })
                 .with_events({
                     let entered = Arc::clone(&entered);
@@ -881,7 +881,7 @@ mod tests {
                     }
                 })
                 .create();
-            app.scope(async {
+            app.scope(async || {
                 let payload = Payload(Arc::clone(&dropped));
                 if event {
                     event::dispatch_background(payload).unwrap();
@@ -915,7 +915,7 @@ mod tests {
                 .await
                 .unwrap();
             let error = observer
-                .scope(async { crate::task::background(async { Ok(()) }) })
+                .scope(async || crate::task::background(async { Ok(()) }))
                 .await
                 .unwrap_err();
             assert!(error.to_string().contains("shutting down"));
@@ -1050,7 +1050,7 @@ mod tests {
             })
             .create();
         let buffer = app.resolve::<Buffer>().await;
-        app.scope(async {
+        app.scope(async || {
             crate::task::background(async {
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 crate::resolve::<Buffer>().await?.0.fetch_add(1, Ordering::SeqCst);
@@ -1083,7 +1083,7 @@ mod tests {
             let app = Application::configure()
                 .replace_env(crate::config::Env::default())
                 .with_config(|config, _| {
-                    config.server.shutdown_timeout = Duration::from_millis(200);
+                    config.server.shutdown_timeout = Duration::from_millis(200).into();
                 })
                 .with_ticks({
                     let (entered, release, events) = (Arc::clone(&entered), Arc::clone(&release), Arc::clone(&events));

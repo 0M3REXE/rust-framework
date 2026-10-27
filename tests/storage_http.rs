@@ -76,7 +76,7 @@ async fn default_disk_helpers_use_the_configured_disk() {
         .create();
 
     let (url, signed, upload) = app
-        .scope(async {
+        .scope(async || {
             storage::disk("local")
                 .unwrap()
                 .put("report.txt", "wrong disk")
@@ -140,7 +140,7 @@ async fn default_disk_helpers_use_the_configured_disk() {
         .json(serde_json::json!("uploaded"))
         .await
         .assert_no_content();
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(storage::get("new.txt").await.unwrap(), "\"uploaded\"");
         assert!(storage::disk("local").unwrap().missing("new.txt").await.unwrap());
     })
@@ -152,7 +152,7 @@ async fn mounts_serve_public_files_and_protect_nested_private_files() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
     let (public, private) = app
-        .scope(async {
+        .scope(async || {
             let public = storage::disk("public").unwrap();
             public.put("hello world.txt", "public contents").await.unwrap();
             public.put("private/invoice.txt", "public shadow").await.unwrap();
@@ -187,7 +187,7 @@ async fn mounts_serve_public_files_and_protect_nested_private_files() {
 async fn parent_mount_cannot_issue_urls_for_a_nested_disk() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
-    app.scope(async {
+    app.scope(async || {
         let public = storage::disk("public").unwrap();
         let private = storage::disk("local").unwrap();
         private.put("invoice.txt", "private contents").await.unwrap();
@@ -220,7 +220,7 @@ async fn signed_uploads_are_operation_bound_and_persist_before_success() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
     let (upload, download) = app
-        .scope(async {
+        .scope(async || {
             let disk = storage::disk("local").unwrap();
             let upload = disk
                 .temporary_upload_url("new.json", Duration::from_secs(60))
@@ -257,7 +257,7 @@ async fn signed_uploads_stream_past_the_body_limit_up_to_the_upload_limit() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
     let upload = app
-        .scope(async {
+        .scope(async || {
             storage::disk("local")
                 .unwrap()
                 .temporary_upload_url("large.json", Duration::from_secs(60))
@@ -273,7 +273,7 @@ async fn signed_uploads_stream_past_the_body_limit_up_to_the_upload_limit() {
         .await
         .assert_status(413);
 
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             storage::disk("local")
                 .unwrap()
@@ -290,7 +290,7 @@ async fn signed_uploads_stream_past_the_body_limit_up_to_the_upload_limit() {
 async fn downloads_and_mounts_handle_head_ranges_and_missing_files() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
-    app.scope(async {
+    app.scope(async || {
         storage::disk("local")
             .unwrap()
             .put("invoice.txt", "0123456789")
@@ -325,13 +325,13 @@ async fn downloads_and_mounts_handle_head_ranges_and_missing_files() {
     let head = app.request(laravel::http::Method::HEAD, "/download").await;
     head.assert_ok().assert_header("content-length", "10");
     assert_eq!(head.text(), "");
-    app.scope(async {
+    app.scope(async || {
         storage::disk("local").unwrap().delete("invoice.txt").await.unwrap();
     })
     .await;
     app.get("/download").await.assert_not_found();
     app.get("/media/private/").await.assert_not_found();
-    app.scope(async {
+    app.scope(async || {
         storage::disk("public").unwrap().make_directory("folder").await.unwrap();
     })
     .await;
@@ -366,7 +366,7 @@ async fn read_through_ranges_still_promote_the_complete_file() {
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         storage::disk("fallback")
             .unwrap()
             .put("file.txt", "0123456789")
@@ -380,7 +380,7 @@ async fn read_through_ranges_still_promote_the_complete_file() {
             .assert_status(206)
             .assert_header("content-range", "bytes 4-6/10");
         assert_eq!(response.text(), "456");
-        app.scope(async {
+        app.scope(async || {
             assert_eq!(
                 storage::disk("primary").unwrap().get("file.txt").await.unwrap(),
                 "0123456789"
@@ -404,7 +404,7 @@ async fn uploaded_files_are_persisted_after_request_cleanup() {
     assert!(key.starts_with("avatars/"));
     assert!(key.ends_with(".png"));
     assert!(!key.contains("untrusted"));
-    app.scope(async {
+    app.scope(async || {
         let disk = storage::disk("public").unwrap();
         assert_eq!(disk.get(&key).await.unwrap().as_ref(), png);
         assert_eq!(disk.get("avatars/chosen.png").await.unwrap().as_ref(), png);
@@ -431,7 +431,7 @@ async fn encoded_traversal_cannot_escape_a_public_mount() {
 async fn on_demand_local_disks_cannot_issue_urls_for_another_root() {
     let root = tempfile::tempdir().unwrap();
     let app = app(root.path());
-    app.scope(async {
+    app.scope(async || {
         let disk = storage::build(LocalDisk::new("unregistered").mount("/media").public()).unwrap();
         assert!(disk.url("file.txt").await.is_err());
         assert!(disk.temporary_url("file.txt", Duration::from_secs(60)).await.is_err());

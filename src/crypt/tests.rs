@@ -129,7 +129,7 @@ async fn application_encryption_accepts_owned_and_borrowed_values() {
         .with_config(|config, _| config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc)))
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         let values = vec!["Taylor".to_owned(), "Abigail".to_owned()];
         let borrowed = encrypt(&values).unwrap();
         let owned = encrypt(values).unwrap();

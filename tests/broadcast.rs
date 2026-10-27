@@ -135,7 +135,7 @@ async fn one_off_channels_preserve_payloads_and_wire_names_without_a_local_event
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         let payload = json!({"id": 73, "nested": {"ready": true}, "items": [1, null, "two"]});
         {
@@ -206,7 +206,7 @@ impl serde::Serialize for OneOffPayload<'_> {
 #[tokio::test]
 async fn one_off_builders_are_lazy_and_invalid_messages_never_reach_delivery() {
     let app = publishing().create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         let http = client::fake().prevent_stray_requests();
         let serializations = AtomicUsize::new(0);
@@ -317,7 +317,7 @@ async fn one_off_http_delivery_uses_connection_and_socket_metadata_and_rejects_m
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("*", 200).prevent_stray_requests();
         app.post("/one-off").header("X-Socket-ID", "123.456").await.assert_ok();
         app.post("/one-off").await.assert_ok();
@@ -387,7 +387,7 @@ async fn log_and_discard_deliver_without_reverb_and_preserve_local_listeners() {
                 });
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             assert_eq!(laravel::config().broadcast.default, driver);
             let http = client::fake();
             broadcast::event(shipped()).except_socket("17.93").await.unwrap();
@@ -429,7 +429,7 @@ async fn log_and_discard_deliver_without_reverb_and_preserve_local_listeners() {
 #[tokio::test]
 async fn shorthand_only_exposes_unrestricted_public_fields_and_interpolates_all_channels() {
     let app = configure().create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         shipped().dispatch().await.unwrap();
         Updated { id: 8 }.dispatch().await.unwrap();
@@ -476,7 +476,7 @@ async fn manual_broadcast_defaults_and_custom_conditions_preserve_local_listener
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         Manual {
             id: 6,
@@ -527,7 +527,7 @@ async fn manual_broadcast_defaults_and_custom_conditions_preserve_local_listener
 async fn nested_fakes_restore_the_enclosing_recording_and_do_not_cross_applications() {
     let app = configure().create();
     let other = configure().create();
-    app.scope(async {
+    app.scope(async || {
         let outer = broadcast::fake();
         Updated { id: 1 }.dispatch().await.unwrap();
         {
@@ -536,10 +536,10 @@ async fn nested_fakes_restore_the_enclosing_recording_and_do_not_cross_applicati
             inner.assert_broadcasted_times::<Updated>(1);
             assert_eq!(inner.broadcasted::<Updated>()[0].payload, json!({"id": 2}));
             outer.assert_broadcasted_times::<Updated>(1);
-            other.scope(Updated { id: 30 }.dispatch()).await.unwrap();
+            other.scope(async || Updated { id: 30 }.dispatch().await).await.unwrap();
             inner.assert_broadcasted_times::<Updated>(1);
             other
-                .scope(async {
+                .scope(async || {
                     let isolated = broadcast::fake();
                     Updated { id: 3 }.dispatch().await.unwrap();
                     isolated.assert_broadcasted_times::<Updated>(1);
@@ -581,7 +581,7 @@ async fn event_fake_suppresses_broadcasts_and_listeners_but_broadcast_fake_only_
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         {
             let events = event::fake();
@@ -600,7 +600,7 @@ async fn event_fake_suppresses_broadcasts_and_listeners_but_broadcast_fake_only_
 #[tokio::test]
 async fn dropping_the_last_broadcast_fake_restores_delivery() {
     let app = publishing().create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("*", 200).prevent_stray_requests();
         {
             let broadcasts = broadcast::fake();
@@ -637,7 +637,7 @@ async fn request_socket_and_connection_override_are_metadata_not_payload_and_bui
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         drop(broadcast::event(Updated { id: 99 }).to_others().via("secondary"));
         broadcasts.assert_nothing_broadcasted();
@@ -678,7 +678,7 @@ async fn publishes_signed_reverb_http_with_string_data_and_socket_outside_the_pa
     use sha2::Sha256;
 
     let app = publishing().create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("*", 200).prevent_stray_requests();
         broadcast::event(shipped())
             .except_socket("1.2")
@@ -742,7 +742,7 @@ async fn provider_failure_prevents_listeners_but_listener_failure_does_not_retra
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("*", client::sequence().push(503).push(200));
         assert!(Updated { id: 1 }.dispatch().await.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -782,7 +782,7 @@ async fn background_dispatch_keeps_the_application_fake_and_finishes_without_blo
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let broadcasts = broadcast::fake();
         Updated { id: 12 }.dispatch_background().unwrap();
         tokio::time::timeout(Duration::from_secs(5), entered.notified())
@@ -842,7 +842,7 @@ mod transactions {
     async fn one_off_queued_messages_follow_commit_and_savepoints_but_immediate_messages_survive_rollback()
     -> laravel::Result<()> {
         let app = database(configure()).create();
-        app.scope(async {
+        app.scope(async || {
             let broadcasts = broadcast::fake();
             let connection = db::default_connection_for::<Sqlite>()?;
             let serializations = AtomicUsize::new(0);
@@ -937,7 +937,7 @@ mod transactions {
                 }
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let broadcasts = broadcast::fake();
             let connection = db::default_connection_for::<Sqlite>()?;
             let rollback: laravel::Result<()> = connection
@@ -988,7 +988,7 @@ mod transactions {
                 }
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let broadcasts = broadcast::fake();
             let connection = db::default_connection_for::<Sqlite>()?;
             connection
@@ -1064,7 +1064,7 @@ mod transactions {
         let value = Arc::new(AtomicUsize::new(7));
         let early_calls = Arc::new(AtomicUsize::new(0));
         let held_calls = Arc::new(AtomicUsize::new(0));
-        app.scope(async {
+        app.scope(async || {
             let broadcasts = broadcast::fake();
             db::default_connection_for::<Sqlite>()?
                 .transaction(async |_| {
@@ -1139,7 +1139,7 @@ mod transactions {
         app.travel_to(Timestamp::from_second(1_800_000_000).unwrap());
         let value = Arc::new(AtomicUsize::new(13));
         let calls = Arc::new(AtomicUsize::new(0));
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection()?;
             connection
                 .query(crate::queue::database::create_table(connection.driver()))

@@ -120,7 +120,7 @@ fn application() -> Application {
 async fn requests_send_their_json_bodies_query_and_headers() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let response = client::base_url(format!("{url}/api/"))
             .token("secret")
             .accept_json()
@@ -149,7 +149,7 @@ async fn requests_send_their_json_bodies_query_and_headers() {
 async fn requests_send_forms_raw_bodies_and_basic_credentials() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let form: Value = client::put(format!("{url}/form"))
             .basic_auth("taylor@laravel.com", "secret")
             .user_agent("Acme/1.0")
@@ -188,7 +188,7 @@ struct Search {
 #[tokio::test]
 async fn queries_and_forms_encode_pairs_structs_and_maps() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
         let url = "https://example.com/search?existing=1";
         let search = || Search {
@@ -251,7 +251,7 @@ async fn queries_and_forms_encode_pairs_structs_and_maps() {
 async fn error_statuses_are_responses_unless_the_request_ensures_success() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let response = client::get(format!("{url}/missing")).await.unwrap();
         assert_eq!(response.status(), 404);
         assert!(response.failed() && response.client_error() && !response.server_error());
@@ -295,7 +295,7 @@ async fn error_statuses_are_responses_unless_the_request_ensures_success() {
 async fn decoding_the_wrong_type_names_the_status_and_body() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let response = client::get(format!("{url}/missing")).await.unwrap();
         let error = response.json::<Vec<u64>>().unwrap_err();
 
@@ -319,7 +319,7 @@ async fn decoding_the_wrong_type_names_the_status_and_body() {
 async fn timeouts_and_refused_connections_are_connection_errors() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let error = client::get(format!("{url}/slow"))
             .timeout(100.milliseconds())
             .await
@@ -346,7 +346,7 @@ async fn timeouts_and_refused_connections_are_connection_errors() {
 async fn https_requests_use_the_installed_crypto_provider() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         // The server speaks plain HTTP, so the TLS handshake fails instead of the transport panicking...
         let error = client::get(url.replace("http://", "https://")).await.unwrap_err();
         assert!(matches!(error, Error::Connection(_)), "{error:?}");
@@ -358,7 +358,7 @@ async fn https_requests_use_the_installed_crypto_provider() {
 async fn retries_wait_between_attempts_until_one_succeeds() {
     let (url, hits) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let response = client::get(format!("{url}/flaky"))
             .retry(3, 10.milliseconds())
             .await
@@ -375,7 +375,7 @@ async fn exhausted_retries_return_the_last_error() {
     for times in [0, 1, 2] {
         let (url, hits) = server().await;
         let app = application();
-        app.scope(async {
+        app.scope(async || {
             let error = client::get(format!("{url}/flaky"))
                 .retry(times, Backoff::exponential(1.millisecond()))
                 .await
@@ -395,7 +395,7 @@ async fn exhausted_retries_return_the_last_error() {
 async fn retry_when_decides_which_failures_are_retried() {
     let (url, hits) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&attempts);
         let error = client::get(format!("{url}/flaky"))
@@ -434,7 +434,7 @@ async fn the_applications_client_sets_defaults_and_hooks() {
             );
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let echoed: Value = client::get(format!("{url}/hooks")).await.unwrap().json().unwrap();
         assert_eq!(echoed["user_agent"], "Acme/1.0");
         assert_eq!(echoed["tenant"], "acme");
@@ -473,7 +473,7 @@ async fn transport_configuration_controls_redirects_without_bypassing_fakes() {
             );
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let response = client::get(format!("{url}/redirect")).await.unwrap();
         assert_eq!(response.status(), 307);
         assert_eq!(response.header("location"), Some("/destination"));
@@ -496,7 +496,7 @@ async fn transport_configuration_controls_redirects_without_bypassing_fakes() {
     .await;
 
     application()
-        .scope(async {
+        .scope(async || {
             let response = client::get(format!("{url}/redirect")).await.unwrap();
             assert_eq!(response.status(), 200);
             assert_eq!(response.text(), "arrived");
@@ -525,7 +525,7 @@ async fn transport_overrides_keep_request_options_and_the_selected_clients_hooks
         .retry(2, Duration::ZERO)
         .ensure_successful()
         .configure_transport(|transport| transport.redirect(reqwest::redirect::Policy::none()));
-    app.scope(async {
+    app.scope(async || {
         let response = template
             .post("/users/{user}")
             .query([("page", 3)])
@@ -607,7 +607,7 @@ async fn explicit_clients_share_connections_and_detach_changed_transport_setting
     let client = Client::new();
     let cloned = client.clone();
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let first = cloned.get(format!("{url}/connection")).await.unwrap();
         let second = client.get(format!("{url}/connection")).await.unwrap();
         assert_eq!(
@@ -682,7 +682,7 @@ async fn explicit_clients_use_the_current_applications_fakes() {
     let pending = client.get("https://example.com");
     for body in ["first application", "second application"] {
         let app = application();
-        app.scope(async {
+        app.scope(async || {
             let http = client::fake().with("*", body);
             assert_eq!(pending.clone().await.unwrap().text(), body);
             assert_eq!(
@@ -723,7 +723,7 @@ async fn hooks_can_scope_credentials_and_sign_the_buffered_request() {
             }));
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
         let request = client::base_url("https://{host}/v1")
             .url_parameters([("host", "api.example.com"), ("user", "Taylor Otwell")])
@@ -779,7 +779,7 @@ async fn hooks_can_scope_credentials_and_sign_the_buffered_request() {
 #[tokio::test]
 async fn invalid_requests_fail_when_sent_without_panicking() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let error = client::get("https://example.com")
             .header("bad header", "value")
             .await
@@ -861,7 +861,7 @@ async fn factories_and_boot_hooks_send_requests() {
 
     app.boot().await.unwrap();
     assert_eq!(booted.load(Ordering::SeqCst), 1);
-    let settings = app.scope(async { laravel::resolve::<Settings>().await }).await.unwrap();
+    let settings = app.scope(async || laravel::resolve::<Settings>().await).await.unwrap();
     assert_eq!(settings.0["path"], "/settings");
 }
 
@@ -869,7 +869,7 @@ async fn factories_and_boot_hooks_send_requests() {
 async fn a_swapped_client_sends_from_then_on_and_fakes_survive_it() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("*/faked", "faked");
         app.swap(Client::new().user_agent("Swapped/1.0"));
 
@@ -896,7 +896,7 @@ async fn a_client_built_by_a_factory_names_the_registration_to_use() {
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         let _http = client::fake();
         let _ = client::get("https://example.com").await;
     })
@@ -932,7 +932,7 @@ fn github_application() -> Application {
 #[tokio::test]
 async fn fakes_answer_the_applications_requests_and_record_them() {
     let app = github_application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with(
             "api.github.com/users/*",
             json!({ "login": "taylor", "name": "Taylor Otwell" }),
@@ -957,7 +957,7 @@ async fn fakes_answer_the_applications_requests_and_record_them() {
 #[tokio::test]
 async fn failures_from_fakes_reach_the_exception_handler() {
     let app = github_application();
-    app.scope(async {
+    app.scope(async || {
         let _http = client::fake().with("api.github.com/*", client::response().status(500).body("down"));
 
         app.get("/profile")
@@ -971,7 +971,7 @@ async fn failures_from_fakes_reach_the_exception_handler() {
 #[tokio::test]
 async fn an_empty_fake_answers_everything_with_an_empty_ok() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
         http.assert_nothing_sent();
 
@@ -990,7 +990,7 @@ async fn an_empty_fake_answers_everything_with_an_empty_ok() {
 #[tokio::test]
 async fn unmatched_requests_get_an_empty_ok_by_default() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("github.com/*", "ok");
 
         assert_eq!(client::get("https://github.com/laravel").await.unwrap().text(), "ok");
@@ -1007,7 +1007,7 @@ async fn unmatched_requests_get_an_empty_ok_by_default() {
 async fn prevented_stray_requests_are_refused_unless_allowed() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake()
             .with("github.com/*", "ok")
             .prevent_stray_requests()
@@ -1033,7 +1033,7 @@ async fn prevented_stray_requests_are_refused_unless_allowed() {
 #[tokio::test]
 async fn fakes_give_sequences_callbacks_and_failed_connections() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake()
             .with(
                 "example.com/sequence",
@@ -1113,7 +1113,7 @@ fn replacing_a_sequences_fallback_drops_it_outside_the_lock() {
 #[tokio::test]
 async fn faked_retries_run_without_waiting() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with(
             "example.com/*",
             client::sequence()
@@ -1140,7 +1140,7 @@ async fn faked_retries_run_without_waiting() {
 async fn nested_fakes_restore_the_enclosing_one_and_dropping_restores_the_network() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let outer = client::fake().with("*", "outer");
         {
             let inner = client::fake().with("*", "inner");
@@ -1164,11 +1164,11 @@ async fn fakes_belong_to_one_application() {
     let other = application();
 
     faked
-        .scope(async {
+        .scope(async || {
             let http = client::fake().with("*", "faked");
 
             let echoed: Value = other
-                .scope(client::get(format!("{url}/other")).send())
+                .scope(async || client::get(format!("{url}/other")).send().await)
                 .await
                 .unwrap()
                 .json()
@@ -1185,7 +1185,7 @@ async fn fakes_belong_to_one_application() {
 async fn url_parameters_fill_placeholders_with_encoded_segments() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let echoed: Value = client::get(format!("{url}/users/{{login}}/posts"))
             .url_parameters([("login", "../admin?x=1")])
             .await
@@ -1238,7 +1238,7 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
 async fn streamed_bodies_arrive_in_chunks_with_a_timeout_for_each_wait() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let started = std::time::Instant::now();
         let response = client::get(format!("{url}/trickle"))
             .timeout(250.milliseconds())
@@ -1282,7 +1282,7 @@ async fn streamed_bodies_arrive_in_chunks_with_a_timeout_for_each_wait() {
 async fn server_sent_events_are_parsed_as_they_arrive() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let mut events = client::post(format!("{url}/completions"))
             .json(json!({ "stream": true }))
             .ensure_successful()
@@ -1309,7 +1309,7 @@ async fn server_sent_events_are_parsed_as_they_arrive() {
 async fn failed_streams_read_their_body_for_errors() {
     let (url, _) = server().await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let error = client::get(format!("{url}/missing"))
             .ensure_successful()
             .stream()
@@ -1365,7 +1365,7 @@ async fn streamed_error_statuses_survive_stalled_broken_and_large_bodies() {
     )
     .await;
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let response = client::get(format!("{url}/stalls"))
             .timeout(100.milliseconds())
             .stream()
@@ -1458,7 +1458,7 @@ async fn faked_streams_relay_through_the_application() {
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with(
             "api.openai.com/*",
             client::sequence()
@@ -1486,7 +1486,7 @@ async fn faked_streams_relay_through_the_application() {
 #[tokio::test]
 async fn streams_retry_before_their_body() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with(
             "example.com/*",
             client::sequence()

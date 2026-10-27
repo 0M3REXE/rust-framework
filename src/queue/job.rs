@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{Attempt, MiddlewareGroup};
+use crate::time::ExactDuration;
 use crate::{Error, Result};
 
 /// A unit of work the queue keeps and runs later: a serializable struct with a handler.
@@ -70,17 +71,17 @@ pub struct JobOptions {
     /// besides `tries`.
     pub max_errors: Option<u32>,
     /// How long to wait before each retry, in order: the last repeats once the list runs out.
-    pub backoff: Vec<Duration>,
+    pub backoff: Vec<ExactDuration>,
     /// How long one attempt may run, or `None` for the worker's default.
-    pub timeout: Option<Duration>,
+    pub timeout: Option<ExactDuration>,
     /// How long after dispatch the job may keep being retried, or `None` for no limit.
-    pub retry_for: Option<Duration>,
+    pub retry_for: Option<ExactDuration>,
     /// How long each dispatch waits before it may run, of which only the latest with the same
     /// [debounce ID](Job::debounce_id) runs. `None` doesn't debounce the job.
-    pub debounce_for: Option<Duration>,
+    pub debounce_for: Option<ExactDuration>,
     /// How long the first of a debounced job's waiting dispatches may wait before a dispatch runs
     /// without waiting, or `None` for no limit. Ignored without `debounce_for`.
-    pub max_wait: Option<Duration>,
+    pub max_wait: Option<ExactDuration>,
 }
 
 impl JobOptions {
@@ -114,35 +115,38 @@ impl JobOptions {
     /// Wait this long before each retry, in order.
     #[must_use]
     pub fn backoff(mut self, delays: impl IntoIterator<Item = impl Into<ZonedArithmetic>>) -> Self {
-        self.backoff = delays.into_iter().map(crate::clock::exact_duration).collect();
+        self.backoff = delays
+            .into_iter()
+            .map(|delay| crate::clock::exact_duration(delay).into())
+            .collect();
         self
     }
 
     /// Let one attempt run at most this long.
     #[must_use]
     pub fn timeout(mut self, timeout: impl Into<ZonedArithmetic>) -> Self {
-        self.timeout = Some(crate::clock::exact_duration(timeout));
+        self.timeout = Some(crate::clock::exact_duration(timeout).into());
         self
     }
 
     /// Keep retrying for at most this long after dispatch, however many runs that takes.
     #[must_use]
     pub fn retry_for(mut self, lifetime: impl Into<ZonedArithmetic>) -> Self {
-        self.retry_for = Some(crate::clock::exact_duration(lifetime));
+        self.retry_for = Some(crate::clock::exact_duration(lifetime).into());
         self
     }
 
     /// Hold each dispatch this long, and run only the latest with the same debounce ID.
     #[must_use]
     pub fn debounce_for(mut self, delay: impl Into<ZonedArithmetic>) -> Self {
-        self.debounce_for = Some(crate::clock::exact_duration(delay));
+        self.debounce_for = Some(crate::clock::exact_duration(delay).into());
         self
     }
 
     /// Run a dispatch without waiting once the first waiting dispatch has waited this long.
     #[must_use]
     pub fn max_wait(mut self, wait: impl Into<ZonedArithmetic>) -> Self {
-        self.max_wait = Some(crate::clock::exact_duration(wait));
+        self.max_wait = Some(crate::clock::exact_duration(wait).into());
         self
     }
 }
@@ -215,8 +219,8 @@ impl JobTimedOut {
 
     /// How long the attempt was allowed to run.
     #[must_use]
-    pub const fn after(&self) -> Duration {
-        self.after
+    pub fn after(&self) -> ExactDuration {
+        self.after.into()
     }
 }
 

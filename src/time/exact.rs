@@ -1,0 +1,211 @@
+use std::cmp::Ordering;
+use std::fmt;
+use std::iter::Sum;
+use std::ops::{Add, AddAssign, Deref, Sub, SubAssign};
+use std::time::Duration;
+
+use jiff::{SignedDuration, Span, ZonedArithmetic};
+use serde::{Deserialize, Serialize};
+
+/// An exact length of time that the framework reports back, such as a queued job's delay or a
+/// process's timeout, or holds in config, such as a session's lifetime. It compares and orders
+/// with spans, such as `5.minutes()`, counting calendar units from `laravel::now()` in UTC, and
+/// with `std::time::Duration`s. It dereferences to a `Duration`, and converts from either.
+///
+/// It adds and subtracts like a `Duration`, with another `ExactDuration` or a `Duration`, and
+/// panics the same way on overflow. It serializes as a `Duration` does.
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use laravel::time::{ExactDuration, ToSpan};
+///
+/// let timeout = ExactDuration::from(Duration::from_secs(300));
+///
+/// assert_eq!(timeout, 5.minutes());
+/// assert!(timeout > 100.seconds());
+/// assert_eq!(timeout.as_secs(), 300);
+/// assert_eq!(Some(timeout), Some(5.minutes().into()));
+///
+/// let mut total = Duration::ZERO;
+/// total += timeout;
+/// assert_eq!(timeout + Duration::from_secs(60), 6.minutes());
+/// assert_eq!([timeout, timeout].into_iter().sum::<ExactDuration>(), 10.minutes());
+///
+/// let json = serde_json::to_string(&timeout).unwrap();
+/// assert_eq!(json, serde_json::to_string(&Duration::from_secs(300)).unwrap());
+/// assert_eq!(serde_json::from_str::<ExactDuration>(&json).unwrap(), timeout);
+/// ```
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ExactDuration(Duration);
+
+impl ExactDuration {
+    pub(crate) const fn new(duration: Duration) -> Self {
+        Self(duration)
+    }
+}
+
+impl Deref for ExactDuration {
+    type Target = Duration;
+
+    fn deref(&self) -> &Duration {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ExactDuration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl From<Duration> for ExactDuration {
+    fn from(duration: Duration) -> Self {
+        Self(duration)
+    }
+}
+
+impl From<Span> for ExactDuration {
+    fn from(span: Span) -> Self {
+        Self(crate::clock::exact_duration(span))
+    }
+}
+
+impl From<SignedDuration> for ExactDuration {
+    fn from(duration: SignedDuration) -> Self {
+        Self(Duration::try_from(duration).unwrap_or(Duration::ZERO))
+    }
+}
+
+impl From<ExactDuration> for Duration {
+    fn from(duration: ExactDuration) -> Self {
+        duration.0
+    }
+}
+
+impl From<ExactDuration> for ZonedArithmetic {
+    fn from(duration: ExactDuration) -> Self {
+        duration.0.into()
+    }
+}
+
+impl PartialEq<Duration> for ExactDuration {
+    fn eq(&self, duration: &Duration) -> bool {
+        self.0 == *duration
+    }
+}
+
+impl PartialEq<Span> for ExactDuration {
+    fn eq(&self, span: &Span) -> bool {
+        *self == Self::from(*span)
+    }
+}
+
+impl PartialEq<SignedDuration> for ExactDuration {
+    fn eq(&self, duration: &SignedDuration) -> bool {
+        SignedDuration::try_from(self.0).is_ok_and(|exact| exact == *duration)
+    }
+}
+
+impl PartialOrd<Duration> for ExactDuration {
+    fn partial_cmp(&self, duration: &Duration) -> Option<Ordering> {
+        self.0.partial_cmp(duration)
+    }
+}
+
+impl PartialOrd<Span> for ExactDuration {
+    fn partial_cmp(&self, span: &Span) -> Option<Ordering> {
+        self.partial_cmp(&Self::from(*span))
+    }
+}
+
+impl Add for ExactDuration {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
+impl Add<Duration> for ExactDuration {
+    type Output = Self;
+
+    fn add(self, other: Duration) -> Self {
+        Self(self.0 + other)
+    }
+}
+
+impl Add<ExactDuration> for Duration {
+    type Output = Self;
+
+    fn add(self, other: ExactDuration) -> Self {
+        self + other.0
+    }
+}
+
+impl Sub for ExactDuration {
+    type Output = Self;
+
+    fn sub(self, other: Self) -> Self {
+        Self(self.0 - other.0)
+    }
+}
+
+impl Sub<Duration> for ExactDuration {
+    type Output = Self;
+
+    fn sub(self, other: Duration) -> Self {
+        Self(self.0 - other)
+    }
+}
+
+impl Sub<ExactDuration> for Duration {
+    type Output = Self;
+
+    fn sub(self, other: ExactDuration) -> Self {
+        self - other.0
+    }
+}
+
+impl AddAssign for ExactDuration {
+    fn add_assign(&mut self, other: Self) {
+        self.0 += other.0;
+    }
+}
+
+impl AddAssign<Duration> for ExactDuration {
+    fn add_assign(&mut self, other: Duration) {
+        self.0 += other;
+    }
+}
+
+impl AddAssign<ExactDuration> for Duration {
+    fn add_assign(&mut self, other: ExactDuration) {
+        *self += other.0;
+    }
+}
+
+impl SubAssign for ExactDuration {
+    fn sub_assign(&mut self, other: Self) {
+        self.0 -= other.0;
+    }
+}
+
+impl SubAssign<Duration> for ExactDuration {
+    fn sub_assign(&mut self, other: Duration) {
+        self.0 -= other;
+    }
+}
+
+impl SubAssign<ExactDuration> for Duration {
+    fn sub_assign(&mut self, other: ExactDuration) {
+        *self -= other.0;
+    }
+}
+
+impl Sum for ExactDuration {
+    fn sum<I: Iterator<Item = Self>>(durations: I) -> Self {
+        Self(durations.map(|duration| duration.0).sum())
+    }
+}

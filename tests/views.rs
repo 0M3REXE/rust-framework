@@ -40,7 +40,7 @@ fn app(root: &Path, debug: bool) -> Application {
 
 async fn render(root: &Path, view: View) -> laravel::Result<String> {
     app(root, false)
-        .scope(async move { view.render().map(Html::into_string) })
+        .scope(async move || view.render().map(Html::into_string))
         .await
 }
 
@@ -209,7 +209,7 @@ async fn fragments_render_their_block_alone_with_the_templates_imports_and_varia
         .create();
 
     let html = app
-        .scope(async { view("orders", ()).fragment("list").render().map(Html::into_string) })
+        .scope(async || view("orders", ()).fragment("list").render().map(Html::into_string))
         .await
         .unwrap();
 
@@ -366,7 +366,7 @@ async fn render_with_routes(root: &Path, view: View) -> laravel::Result<String> 
             });
         })
         .create()
-        .scope(async move { view.render().map(Html::into_string) })
+        .scope(async move || view.render().map(Html::into_string))
         .await
 }
 
@@ -504,7 +504,7 @@ async fn pages_reload_once_the_server_restarts_while_vite_runs_in_debug() {
     let hot = root("vite-reload", &vite_files(true));
     let built = root("vite-reload-built", &vite_files(false));
     let head = |app: Application| async move {
-        app.scope(async { view("head", ()).render().unwrap().into_string() })
+        app.scope(async || view("head", ()).render().unwrap().into_string())
             .await
     };
 
@@ -574,7 +574,7 @@ async fn templates_reload_in_debug_mode_only() {
     for (debug, expected) in [(true, "After"), (false, "Before")] {
         let root = root(&format!("reload-{debug}"), &[("resources/views/page.html", "Before")]);
         let app = app(&root, debug);
-        let render = || app.scope(async { view("page", ()).render().unwrap().into_string() });
+        let render = || app.scope(async || view("page", ()).render().unwrap().into_string());
 
         assert_eq!(render().await, "Before");
         std::fs::write(root.join("resources/views/page.html"), "After").unwrap();
@@ -888,7 +888,7 @@ async fn minijinja_renders_whichever_extension_its_registered_for() {
         .create();
 
     let html = app
-        .scope(async { view("greeting", data! { name => "Taylor" }).render().unwrap() })
+        .scope(async || view("greeting", data! { name => "Taylor" }).render().unwrap())
         .await;
 
     assert_eq!(html.as_str(), "-- Hi Taylor");
@@ -932,7 +932,7 @@ async fn packages_and_the_application_configure_minijinja_together() {
         .create();
 
     let (greeting, note) = app
-        .scope(async {
+        .scope(async || {
             (
                 view("greeting", data! { name => "Taylor", cents => 1999 })
                     .render()
@@ -984,6 +984,8 @@ async fn tests_see_which_view_rendered_with_what() {
         .await
         .assert_view_is("users.index")
         .assert_view_has("users", ["Taylor", "Abigail"])
+        .assert_view_has("users.1", "Abigail")
+        .assert_view_missing("users.2")
         .assert_view_missing("title");
 }
 
@@ -1039,7 +1041,7 @@ async fn templates_have_react_refresh_while_vite_runs() {
     std::fs::create_dir_all(root.join("public")).unwrap();
     std::fs::write(root.join("public/hot"), "http://localhost:5173").unwrap();
     let hot = app(&root, true)
-        .scope(async { view("head", ()).render().unwrap().into_string() })
+        .scope(async || view("head", ()).render().unwrap().into_string())
         .await;
 
     assert_eq!(built, "");
@@ -1063,7 +1065,7 @@ async fn the_views_data_takes_the_place_of_shared_data() {
         .create();
 
     let html = app
-        .scope(async {
+        .scope(async || {
             laravel::view::share("user", "Taylor");
             laravel::view::share("role", "member");
             view("who", data! { role => "admin" }).render().unwrap()
@@ -1210,7 +1212,7 @@ async fn one_engine_serves_each_application_its_own_templates() {
             .create();
         async move {
             let html = app
-                .scope(async { view("hello", ()).render().unwrap().into_string() })
+                .scope(async || view("hello", ()).render().unwrap().into_string())
                 .await;
             drop(root);
             html
@@ -1244,7 +1246,7 @@ async fn one_engine_finds_each_extensions_own_templates() {
                 .engine("jinja", engine);
         })
         .create();
-    let render = |name: &'static str| app.scope(async move { view(name, ()).render().map(Html::into_string) });
+    let render = |name: &'static str| app.scope(async move || view(name, ()).render().map(Html::into_string));
 
     assert_eq!(render("page").await.unwrap(), "HTML");
     assert_eq!(render("note").await.unwrap(), "Jinja");
@@ -1475,7 +1477,7 @@ fn shared_data_can_share_data_as_its_serialized() {
 
         let html = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(app(&root, false).scope(async {
+            .block_on(app(&root, false).scope(async || {
                 laravel::view::share("outer", SharesMore);
                 view("shared", ()).render().map(Html::into_string)
             }));
@@ -1514,7 +1516,7 @@ fn configuring_the_engine_can_render_views() {
 
         let html = tokio::runtime::Runtime::new()
             .unwrap()
-            .block_on(app.scope(async { view("page", ()).render().map(Html::into_string) }));
+            .block_on(app.scope(async || view("page", ()).render().map(Html::into_string)));
 
         assert_eq!(html.unwrap(), "Page");
         assert_eq!(FOOTER.lock().unwrap().as_deref(), Some("Footer"));
@@ -1635,7 +1637,7 @@ fn dated(timezone: &str) -> (Application, TempDir) {
 
 async fn render_date(app: &Application, name: &str, when: serde_json::Value) -> laravel::Result<String> {
     let name = name.to_owned();
-    app.scope(async move { view(name.as_str(), data! { when }).render().map(Html::into_string) })
+    app.scope(async move || view(name.as_str(), data! { when }).render().map(Html::into_string))
         .await
 }
 

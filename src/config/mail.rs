@@ -7,6 +7,7 @@ use std::time::Duration;
 use super::queue::AwsCredentials;
 use super::{App, DriverSettings, Env};
 use crate::mail::Address;
+use crate::time::ExactDuration;
 
 /// Mail: the default sender and any number of named mailers, each using a transport.
 ///
@@ -184,7 +185,7 @@ pub struct Resend {
     /// The API's origin, `https://api.resend.com` unless a test or proxy needs another.
     pub endpoint: String,
     /// How long one request may take, ten seconds by default.
-    pub timeout: Duration,
+    pub timeout: ExactDuration,
 }
 
 impl Resend {
@@ -193,7 +194,7 @@ impl Resend {
         Self {
             key: key.into(),
             endpoint: "https://api.resend.com".into(),
-            timeout: Duration::from_secs(10),
+            timeout: ExactDuration::new(Duration::from_secs(10)),
         }
     }
 

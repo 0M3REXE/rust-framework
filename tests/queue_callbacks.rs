@@ -1,5 +1,3 @@
-use std::future::IntoFuture;
-
 use laravel::Application;
 use laravel::config::{Env, Section};
 use laravel::container::Inject;
@@ -76,14 +74,14 @@ async fn function_callbacks_capture_only_owned_arguments_and_use_the_attached_li
     let url = format!("sqlite://{}?mode=rwc", directory.join("callbacks.sqlite").display());
     let app = crate::queue_batches::application(url, "sync").await;
 
-    app.scope(
+    app.scope(async || {
         queue::batch([Work(false)])
             .name("imports")
             .then(callbacks::record("then".into(), 9))
             .finally(callbacks::record("finally".into(), 10))
             .finally(finished())
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
 
@@ -100,14 +98,14 @@ async fn error_callbacks_receive_the_failed_batch() {
     let url = format!("sqlite://{}?mode=rwc", directory.join("callbacks.sqlite").display());
     let app = crate::queue_batches::application(url, "sync").await;
 
-    app.scope(
+    app.scope(async || {
         queue::batch([Work(true)])
             .name("imports")
             .then(callbacks::record("not called".into(), 1))
             .catch(batch_failed("catch".into()))
             .finally(finished())
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
 
@@ -133,11 +131,7 @@ async fn error_callbacks_without_a_batch_can_catch_chain_failures_and_resolve_se
         .create();
 
     let error = app
-        .scope(
-            queue::chain(Work(true))
-                .catch(chain_failed("catch".into(), 12))
-                .into_future(),
-        )
+        .scope(async || queue::chain(Work(true)).catch(chain_failed("catch".into(), 12)).await)
         .await
         .unwrap_err();
 

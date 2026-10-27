@@ -5,6 +5,7 @@ use laravel::config::{Config, Env, Section};
 use laravel::container::{Inject, singleton};
 use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
 use laravel::testing::MakesHttpRequests;
+use laravel::time::{ExactDuration, ToSpan};
 
 #[derive(Debug, Clone, PartialEq, Section)]
 pub struct Services {
@@ -15,7 +16,7 @@ pub struct Services {
     #[env("SERVICES_TIMEOUT", seconds, default = 10)]
     pub timeout: Duration,
     #[env("SERVICES_CACHE_FOR", minutes)]
-    pub cache_for: Option<Duration>,
+    pub cache_for: Option<ExactDuration>,
     #[env("SERVICES_LOG_LEVEL", "LOG_LEVEL", default = "info")]
     pub log_level: String,
     #[env("WEBHOOK_SOURCES", separator = ",", default = vec!["stripe".to_owned()])]
@@ -71,7 +72,7 @@ fn derived_sections_read_each_variable_over_its_default() {
             stripe_key: "sk_test".to_owned(),
             mailgun_domain: Some("mg.example.com".to_owned()),
             timeout: Duration::from_secs(30),
-            cache_for: Some(Duration::from_secs(300)),
+            cache_for: Some(5.minutes().into()),
             log_level: "debug".to_owned(),
             webhook_sources: vec!["stripe".to_owned(), "github".to_owned()],
             webhook_tags: vec!["a".to_owned(), "b".to_owned()],

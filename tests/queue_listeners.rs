@@ -84,7 +84,7 @@ async fn queued_listeners_push_their_event_with_their_options() {
     assert_eq!(Queued::<send_receipt>::options().tries, Some(3));
 
     let app = configure().create();
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         OrderPlaced {
             order_id: 1,
@@ -120,13 +120,14 @@ async fn queued_listeners_push_their_event_with_their_options() {
 #[tokio::test]
 async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
     let app = configure().create();
-    app.scope(
+    app.scope(async || {
         OrderPlaced {
             order_id: 42,
             total: 100,
         }
-        .dispatch(),
-    )
+        .dispatch()
+        .await
+    })
     .await
     .unwrap();
     assert_eq!(
@@ -135,13 +136,14 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
     );
 
     let error = app
-        .scope(
+        .scope(async || {
             OrderPlaced {
                 order_id: 0,
                 total: 100,
             }
-            .dispatch(),
-        )
+            .dispatch()
+            .await
+        })
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "the order has no ID");
@@ -157,7 +159,7 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
 #[tokio::test]
 async fn faked_events_queue_no_listeners() {
     let app = configure().create();
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         let events = laravel::event::fake();
         OrderPlaced {
@@ -197,7 +199,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
                 .insert("primary".into(), ConnectionConfig::new(url));
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         connection.query(create_table(connection.driver())).statement().await?;
         connection
@@ -281,7 +283,7 @@ async fn debounced_listeners_run_only_the_latest_event_per_id() {
                 .insert("primary".into(), ConnectionConfig::new(url));
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         connection.query(create_table(connection.driver())).statement().await?;
         connection

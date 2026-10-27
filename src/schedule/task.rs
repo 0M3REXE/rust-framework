@@ -499,7 +499,7 @@ impl Task {
             task: self.info(),
             exit_code: None,
             error: None,
-            duration: started.elapsed(),
+            duration: started.elapsed().into(),
             output: self
                 .output
                 .as_ref()

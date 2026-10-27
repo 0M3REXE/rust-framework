@@ -370,7 +370,7 @@ async fn named_session_drivers_can_be_registered_by_packages(#[case] override_pa
         .replace_env(Env::from_iter([("SESSION_DRIVER", "PACKAGE")]))
         .with_config(|config, _| {
             config.app.key = Some(key());
-            config.session.lifetime = Duration::from_secs(90);
+            config.session.lifetime = Duration::from_secs(90).into();
         })
         .with_providers(|providers| {
             providers.add(SessionProvider(package.clone()));

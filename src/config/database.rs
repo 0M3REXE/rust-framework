@@ -5,6 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use super::Env;
+use crate::time::ExactDuration;
 
 /// The database: any number of named connections, each to SQLite, PostgreSQL or MySQL.
 ///
@@ -91,11 +92,11 @@ pub struct ConnectionConfig {
     /// The most physical connections each host's pool opens. Defaults to 5. Use 1 for in-memory SQLite.
     pub max_connections: u32,
     /// How long acquiring a connection from each host's pool may take, including opening it. Defaults to 30 seconds.
-    pub acquire_timeout: Duration,
+    pub acquire_timeout: ExactDuration,
     /// How long an unused physical connection stays open. Defaults to 10 minutes.
-    pub idle_timeout: Option<Duration>,
+    pub idle_timeout: Option<ExactDuration>,
     /// How long the pool uses a physical connection before replacing it. Defaults to 30 minutes.
-    pub max_lifetime: Option<Duration>,
+    pub max_lifetime: Option<ExactDuration>,
     /// Where writes go, instead of the connection's source.
     pub write: Option<Endpoint>,
     /// Where reads go. Without a reader, reads use the writer.
@@ -163,9 +164,9 @@ impl ConnectionConfig {
             source,
             init_sql: Vec::new(),
             max_connections: 5,
-            acquire_timeout: Duration::from_secs(30),
-            idle_timeout: Some(Duration::from_secs(600)),
-            max_lifetime: Some(Duration::from_mins(30)),
+            acquire_timeout: ExactDuration::new(Duration::from_secs(30)),
+            idle_timeout: Some(ExactDuration::new(Duration::from_secs(600))),
+            max_lifetime: Some(ExactDuration::new(Duration::from_mins(30))),
             write: None,
             read: None,
             sticky: false,

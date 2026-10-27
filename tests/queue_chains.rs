@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::future::IntoFuture;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -182,12 +181,12 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
     let app = configure("sync").create();
 
     let start = app
-        .scope(
+        .scope(async || {
             queue::chain(["a"].into_iter().map(step))
                 .then(["skip", "b"].into_iter().filter(|name| *name != "skip").map(step))
                 .then(Publish("c".into()))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap();
     assert!(matches!(start, queue::ChainDispatched::Job(_)));
@@ -197,13 +196,13 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
     );
 
     clear(&app).await;
-    app.scope(queue::chain(step_then("a", "delete")).then(step("b")).into_future())
+    app.scope(async || queue::chain(step_then("a", "delete")).then(step("b")).await)
         .await
         .unwrap();
     assert_eq!(records(&app).await, ["a on sync/default", "b on sync/default"]);
 
     clear(&app).await;
-    app.scope(queue::chain(step_then("a", "release")).then(step("b")).into_future())
+    app.scope(async || queue::chain(step_then("a", "release")).then(step("b")).await)
         .await
         .unwrap();
     assert_eq!(
@@ -214,14 +213,14 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
 
     clear(&app).await;
     let error = app
-        .scope(
+        .scope(async || {
             queue::chain(step("a"))
                 .then(step_then("b", "fail"))
                 .then(step("c"))
                 .catch(Alert("x".into()))
                 .catch(Alert("y".into()))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap_err();
     assert_eq!(
@@ -246,7 +245,7 @@ async fn sync_chains_continue_after_success_or_delete_and_stop_at_a_release_or_f
 async fn each_job_in_a_chain_sees_the_context_values_the_jobs_before_it_added() {
     let app = configure("sync").create();
 
-    let error = app.scope(trail_chain("c!").into_future()).await.unwrap_err();
+    let error = app.scope(async || trail_chain("c!").await).await.unwrap_err();
     assert!(error.is::<Broke>(), "{error}");
     assert_eq!(records(&app).await, TRAIL_RECORDS);
 }
@@ -255,12 +254,12 @@ async fn each_job_in_a_chain_sees_the_context_values_the_jobs_before_it_added() 
 async fn chains_take_tuples_of_mixed_jobs_and_lists_of_one_type() {
     let app = configure("sync").create();
 
-    app.scope(
+    app.scope(async || {
         queue::chain((step("a"), Publish("b".into())))
             .then([step("c"), step("d")])
             .then(vec![Publish("e".into())])
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
     assert_eq!(
@@ -275,16 +274,12 @@ async fn chains_take_tuples_of_mixed_jobs_and_lists_of_one_type() {
     );
 
     let error = app
-        .scope(
-            queue::chain(Vec::<Step>::new())
-                .then(Vec::<Publish>::new())
-                .into_future(),
-        )
+        .scope(async || queue::chain(Vec::<Step>::new()).then(Vec::<Publish>::new()).await)
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "the chain has no jobs to dispatch");
 
-    app.scope(async {
+    app.scope(async || {
         let fake = queue::fake();
         queue::chain((step("a"), Publish("b".into()), step("c")))
             .catch(Alert("x".into()))
@@ -302,15 +297,15 @@ async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() 
     let app = configure("sync").create();
 
     let error = app
-        .scope(
+        .scope(async || {
             queue::chain(step("a"))
                 .then(Publish("b".into()))
                 .on_connection("other")
                 .on_queue("shows")
                 .catch(Alert("x".into()))
                 .then(step_then("c", "fail"))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap_err();
     assert_eq!(error.to_string(), "c broke");
@@ -326,12 +321,12 @@ async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() 
     );
 
     clear(&app).await;
-    app.scope(
+    app.scope(async || {
         queue::chain(step("a"))
             .then(Publish("b".into()))
             .on_connection("other")
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
     assert_eq!(
@@ -344,14 +339,10 @@ async fn a_chain_goes_to_its_connection_and_queue_and_otherwise_each_jobs_own() 
 async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
     let app = configure("sync").create();
 
-    app.scope(
-        queue::chain(step_then("a", "prepend:x,w"))
-            .then(step("b"))
-            .into_future(),
-    )
-    .await
-    .unwrap();
-    app.scope(queue::chain(step_then("c", "append:y")).then(step("d")).into_future())
+    app.scope(async || queue::chain(step_then("a", "prepend:x,w")).then(step("b")).await)
+        .await
+        .unwrap();
+    app.scope(async || queue::chain(step_then("c", "append:y")).then(step("d")).await)
         .await
         .unwrap();
     assert_eq!(
@@ -368,11 +359,13 @@ async fn running_jobs_add_to_their_chain_and_dispatch_sync_continues_it() {
     );
 
     clear(&app).await;
-    app.scope(step_then("a", "append:b").dispatch_sync()).await.unwrap();
+    app.scope(async || step_then("a", "append:b").dispatch_sync().await)
+        .await
+        .unwrap();
     assert_eq!(records(&app).await, ["a on sync/default", "b on sync/default"]);
 
     clear(&app).await;
-    app.scope(ReleaseAfter(step_then("a", "append:b")).dispatch_sync())
+    app.scope(async || ReleaseAfter(step_then("a", "append:b")).dispatch_sync().await)
         .await
         .unwrap();
     assert_eq!(
@@ -406,7 +399,7 @@ impl ReleaseAfter {
 async fn the_fake_records_the_first_job_with_the_rest_of_its_chain() {
     let app = configure("sync").create();
 
-    app.scope(async {
+    app.scope(async || {
         let fake = queue::fake();
         let start = queue::chain(step("a"))
             .then(step("b"))
@@ -458,7 +451,7 @@ async fn the_fake_records_the_first_job_with_the_rest_of_its_chain() {
     assert!(records(&app).await.is_empty());
 
     let error = app
-        .scope(async {
+        .scope(async || {
             let fake = queue::fake();
             let error = queue::chain(step("a"))
                 .then(std::iter::once(unencodable()))
@@ -528,7 +521,7 @@ mod database {
                     .add_connection("broken", DatabaseQueue::new().table("missing_jobs"));
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection()?;
             connection.query(create_table(connection.driver())).statement().await?;
             connection
@@ -554,7 +547,7 @@ mod database {
     }
 
     async fn count(app: &Application, table: &str) -> i64 {
-        app.scope(async {
+        app.scope(async || {
             db::default_connection()?
                 .query(db::sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
                 .scalar::<i64>()
@@ -570,12 +563,12 @@ mod database {
         let directory = crate::support::TempDir::new("queue-chains-worker");
         let app = application(&directory, "database").await;
 
-        app.scope(
+        app.scope(async || {
             queue::chain(step_then("a", "append:z"))
                 .then(Publish("b".into()))
                 .then(step("c"))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap();
         assert_eq!(count(&app, "jobs").await, 1, "only the first job is queued");
@@ -593,13 +586,13 @@ mod database {
         );
 
         clear(&app).await;
-        app.scope(
+        app.scope(async || {
             queue::chain(step("a"))
                 .then(step_then("b", "fail"))
                 .then(step("c"))
                 .catch(Alert("x".into()))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap();
         work(&app, "database")
@@ -635,7 +628,7 @@ mod database {
         let directory = crate::support::TempDir::new("queue-chains-context");
         let app = application(&directory, "database").await;
 
-        app.scope(trail_chain("c!").into_future()).await.unwrap();
+        app.scope(async || trail_chain("c!").await).await.unwrap();
         work(&app, "database").await.assert_successful();
         assert_eq!(records(&app).await, TRAIL_RECORDS);
     }
@@ -646,20 +639,15 @@ mod database {
         let app = application(&directory, "broken").await;
 
         let error = app
-            .scope(queue::chain(step("a")).then(step("b")).into_future())
+            .scope(async || queue::chain(step("a")).then(step("b")).await)
             .await
             .unwrap_err();
         assert!(error.to_string().contains("missing_jobs"), "{error}");
         assert!(records(&app).await.is_empty());
 
-        app.scope(
-            step_then("a", "append:b")
-                .dispatch()
-                .on_connection("database")
-                .into_future(),
-        )
-        .await
-        .unwrap();
+        app.scope(async || step_then("a", "append:b").dispatch().on_connection("database").await)
+            .await
+            .unwrap();
         work(&app, "database")
             .await
             .assert_successful()
@@ -678,7 +666,7 @@ mod database {
         let app = application(&directory, "database").await;
 
         let during = app
-            .scope(async {
+            .scope(async || {
                 let connection = db::default_connection().unwrap();
                 let rolled_back = connection
                     .transaction(async |_| {

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use super::{Email, MailManager, Mailable};
 use crate::context::Context;
-use crate::queue::Delay;
+use crate::time::ExactDuration;
 
 /// Record email instead of sending it, for tests.
 ///
@@ -49,7 +49,7 @@ pub fn fake() -> MailFake {
 }
 
 /// Recorded email, with assertions by mailable type. [`fake`] returns one.
-#[must_use = "keep the fake alive while exercising the application"]
+#[must_use = "bind the mail fake to a name, as in `let mail = mail::fake();`, because dropping it restores sending, and `let _ = ..` drops it straight away"]
 pub struct MailFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,
@@ -271,8 +271,8 @@ impl QueuedEmail {
     /// How long the delivery job waits before sending, from when it was queued. Compare it with a
     /// span or a duration, as in `email.delay() == 5.minutes()`.
     #[must_use]
-    pub fn delay(&self) -> Delay {
-        Delay::from(self.delay)
+    pub fn delay(&self) -> ExactDuration {
+        self.delay.into()
     }
 }
 

@@ -231,11 +231,12 @@ impl Session {
         store.update_flash("old", Vec::clear);
     }
 
-    /// Keep some of the current flash data for another request.
-    pub fn keep(&self, keep: &[&str]) {
+    /// Keep some of the current flash data for another request, such as `session.keep(["status"])`.
+    pub fn keep(&self, keep: impl IntoIterator<Item = impl AsRef<str>>) {
+        let keep: Vec<String> = keep.into_iter().map(|key| key.as_ref().to_owned()).collect();
         let mut store = self.store();
         store.update_flash("new", |keys| keep.iter().for_each(|key| push_unique(keys, key)));
-        store.update_flash("old", |keys| keys.retain(|key| !keep.contains(&key.as_str())));
+        store.update_flash("old", |keys| keys.retain(|key| !keep.contains(key)));
     }
 
     /// The CSRF token.
@@ -382,7 +383,7 @@ pub(crate) fn session_cookie(app: &Config, name: &str, value: String) -> CookieB
         .same_site(config.same_site.into());
 
     if !config.expire_on_close {
-        cookie = cookie.max_age(config.lifetime.try_into().unwrap_or(cookie::time::Duration::MAX));
+        cookie = cookie.max_age((*config.lifetime).try_into().unwrap_or(cookie::time::Duration::MAX));
     }
 
     if let Some(domain) = &config.domain {
@@ -633,7 +634,7 @@ mod tests {
         session.flash("status", "Saved");
         session.flash("other", "Gone");
         let next = next_request(&session);
-        next.keep(&["status"]);
+        next.keep(["status"]);
         let after = next_request(&next);
 
         assert!(after.has("status"));

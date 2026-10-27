@@ -101,7 +101,7 @@ async fn record_order(event: Event<OrderPlaced>, audit: Inject<AuditLog>) {
 }
 ```
 
-Laravel Omega discovers tagged functions in your application's library, the crate named `app` by `[lib] name = "app"` in the skeleton's `Cargo.toml`. Put them in any module, such as `src/listeners/`, as long as you declare the module with `mod` so it's compiled. Listeners must be async, and can't be generic or unsafe.
+Laravel Omega discovers tagged functions in your application's library, the crate named `app` by `[lib] name = "app"` in the skeleton's `Cargo.toml`. Put them in any module, such as `src/listeners/`, as long as you declare the module with `mod` so it's compiled. The skeleton declares `pub mod listeners` and its listeners `pub`, so your tests can name a queued listener. Listeners must be async, and can't be generic or unsafe.
 
 If your application's library has a different name, enable discovery for it:
 
@@ -142,7 +142,7 @@ if let Err(error) = order_placed.dispatch().await {
 Outside a request or command, dispatch inside an application scope:
 
 ```rust
-app.scope(order_placed.dispatch()).await?;
+app.scope(async || order_placed.dispatch().await).await?;
 ```
 
 The `dispatch` and `dispatch_background` methods come from `#[derive(Event)]`. Types without the derive dispatch through the functions of the same name, such as `laravel::event::dispatch(order_placed)`, which is useful for types from other crates.
@@ -379,7 +379,7 @@ async fn placing_an_order_dispatches_an_event(app: Application) {
     let events = event::fake();
 
     app.post("/orders")
-        .json(&serde_json::json!({ "product_id": 123 }))
+        .json(serde_json::json!({ "product_id": 123 }))
         .await
         .assert_created();
 
@@ -428,6 +428,6 @@ The fake stays active while its handle is alive. Dropping it restores normal dis
 another_order_placed.dispatch().await?;
 ```
 
-Fakes belong to the application, so they cover its requests, commands, and scopes, and separate test applications never share one. Nested fakes keep separate recordings, and the newest one is in control until you drop it. `#[laravel::test]` provides the application context for you. With an application you create yourself, install and use the fake inside `app.scope(async { ... })`.
+Fakes belong to the application, so they cover its requests, commands, and scopes, and separate test applications never share one. Nested fakes keep separate recordings, and the newest one is in control until you drop it. `#[laravel::test]` provides the application context for you. With an application you create yourself, install and use the fake inside `app.scope(async || { ... })`.
 
 A faked `dispatch_background` records the event before returning and doesn't run listeners. Dispatches rejected at shutdown aren't recorded. Inside a transaction, the fake records [`#[event(after_commit)]`](#dispatching-events-after-commit) events when the transaction commits, and not at all if it rolls back.

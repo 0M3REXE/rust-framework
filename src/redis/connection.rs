@@ -470,8 +470,8 @@ impl Server {
 
         Ok(Self {
             client: Client::open(info)?,
-            connect_timeout: config.connect_timeout,
-            response_timeout: config.response_timeout,
+            connect_timeout: *config.connect_timeout,
+            response_timeout: config.response_timeout.map(Duration::from),
             shared: Mutex::new(None),
         })
     }
@@ -515,9 +515,9 @@ struct Cluster {
 
 impl Cluster {
     fn new(nodes: &[String], config: &ConnectionConfig) -> RedisResult<Self> {
-        let mut builder = ClusterClient::builder(nodes.to_vec()).connection_timeout(config.connect_timeout);
+        let mut builder = ClusterClient::builder(nodes.to_vec()).connection_timeout(*config.connect_timeout);
         if let Some(timeout) = config.response_timeout {
-            builder = builder.response_timeout(timeout);
+            builder = builder.response_timeout(*timeout);
         }
 
         Ok(Self {

@@ -320,11 +320,10 @@ Keep jobs in a different Redis database from your cache store, because clearing 
 In code, build a connection with `RedisQueue::new()` and its `connection`, `queue`, and `block_for` methods:
 
 ```rust
-use std::time::Duration;
-
 use laravel::config::queue::RedisQueue;
+use laravel::time::ToSpan;
 
-queue.add_connection("redis", RedisQueue::from_env(env).block_for(Duration::from_secs(5)));
+queue.add_connection("redis", RedisQueue::from_env(env).block_for(5.seconds()));
 ```
 
 Without `block_for`, a worker that finds no job sleeps for `--sleep` seconds before it checks again. With `block_for`, the worker waits up to that long for a job to be pushed, and takes the job as soon as it arrives. Each worker waits on a Redis connection of its own, so `block_for` doesn't work with a Redis Cluster. With `--stop-when-empty`, the worker waits up to `block_for` one last time before it stops.
@@ -1525,7 +1524,7 @@ use laravel::testing::MakesHttpRequests;
 async fn uploading_a_podcast_queues_it_for_processing(app: Application) {
     let queue = queue::fake();
 
-    app.post("/podcasts").json(&serde_json::json!({ "title": "Episode 1" })).await.assert_created();
+    app.post("/podcasts").json(serde_json::json!({ "title": "Episode 1" })).await.assert_created();
 
     queue.assert_pushed::<ProcessPodcast>();
     queue.assert_pushed_where::<ProcessPodcast>(|job| job.podcast_id == 1 && job.queue() == "podcasts");

@@ -51,6 +51,7 @@ use tokio::sync::mpsc;
 
 use crate::Result;
 use crate::context::Context;
+use crate::time::ExactDuration;
 use driver::Sink;
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
@@ -424,10 +425,10 @@ impl fmt::Debug for Process {
 ///
 /// ```
 /// use laravel::process::Invocation;
-/// use std::time::Duration;
+/// use laravel::time::ToSpan;
 ///
 /// fn is_import(process: &Invocation) -> bool {
-///     process.command() == "bash import.sh" && process.timeout() == Some(Duration::from_secs(60))
+///     process.command() == "bash import.sh" && process.timeout() == Some(1.minutes().into())
 /// }
 /// ```
 #[derive(Clone)]
@@ -491,13 +492,13 @@ impl Invocation {
     }
 
     /// The timeout, or `None` for a process that runs [forever](Process::forever).
-    pub fn timeout(&self) -> Option<Duration> {
-        self.timeout
+    pub fn timeout(&self) -> Option<ExactDuration> {
+        self.timeout.map(ExactDuration::from)
     }
 
     /// The idle timeout, if one was set.
-    pub fn idle_timeout(&self) -> Option<Duration> {
-        self.idle_timeout
+    pub fn idle_timeout(&self) -> Option<ExactDuration> {
+        self.idle_timeout.map(ExactDuration::from)
     }
 
     /// The value set for an environment variable with [`Process::env`], if any.

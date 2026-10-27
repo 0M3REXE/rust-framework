@@ -34,7 +34,8 @@ impl Store {
             connection: match &config.connection {
                 Some(name) => database.connection(name)?,
                 None => database.default_connection()?,
-            },
+            }
+            .detached(),
             table: config.table.clone(),
             jobs_table: config.jobs_table.clone(),
         })

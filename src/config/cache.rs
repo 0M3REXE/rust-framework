@@ -7,6 +7,7 @@ use std::time::Duration;
 use jiff::ZonedArithmetic;
 
 use super::{App, DriverSettings, Env};
+use crate::time::ExactDuration;
 
 /// The cache: any number of named stores, each using a built-in or registered driver.
 ///
@@ -224,7 +225,7 @@ pub struct DatabaseStore {
     pub lock_table: String,
     /// How often the store deletes expired values and locks in the background, or `None` to
     /// never delete them automatically. Defaults to an hour.
-    pub prune_every: Option<Duration>,
+    pub prune_every: Option<ExactDuration>,
 }
 
 impl DatabaseStore {
@@ -236,7 +237,7 @@ impl DatabaseStore {
             table: "cache".into(),
             lock_connection: None,
             lock_table: "cache_locks".into(),
-            prune_every: Some(Duration::from_hours(1)),
+            prune_every: Some(Duration::from_hours(1).into()),
         }
     }
 
@@ -295,7 +296,8 @@ impl DatabaseStore {
     /// ```
     #[must_use]
     pub fn prune_every(mut self, interval: impl Into<ZonedArithmetic>) -> Self {
-        self.prune_every = Some(crate::clock::exact_duration(interval)).filter(|interval| !interval.is_zero());
+        self.prune_every =
+            Some(ExactDuration::from(crate::clock::exact_duration(interval))).filter(|interval| !interval.is_zero());
         self
     }
 
@@ -444,10 +446,10 @@ mod tests {
     fn database_stores_prune_hourly_unless_told_otherwise() {
         use crate::time::ToSpan;
 
-        assert_eq!(DatabaseStore::new().prune_every, Some(Duration::from_hours(1)));
+        assert_eq!(DatabaseStore::new().prune_every, Some(1.hours().into()));
         assert_eq!(
             DatabaseStore::new().prune_every(30.minutes()).prune_every,
-            Some(Duration::from_mins(30))
+            Some(30.minutes().into())
         );
         assert_eq!(DatabaseStore::new().prune_every(Duration::ZERO).prune_every, None);
         assert_eq!(DatabaseStore::new().without_pruning().prune_every, None);

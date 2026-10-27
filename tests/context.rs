@@ -134,7 +134,7 @@ fn scoped_app() -> Application {
 #[tokio::test]
 async fn helpers_work_in_an_application_scope() {
     let (team, url) = scoped_app()
-        .scope(async { (current_team().await, laravel::url::route(teams, ()).expect("a route")) })
+        .scope(async || (current_team().await, laravel::url::route(teams, ()).expect("a route")))
         .await;
 
     assert_eq!(team, "Team 1");
@@ -146,7 +146,7 @@ async fn once_computes_a_value_once_per_scope() {
     let app = scoped_app();
 
     let saved = app
-        .scope(async {
+        .scope(async || {
             let before = lookups().await;
             let (first, second) = tokio::join!(current_team(), current_team());
             assert_eq!((first.as_str(), second.as_str()), ("Team 1", "Team 1"));
@@ -155,7 +155,7 @@ async fn once_computes_a_value_once_per_scope() {
             lookups().await - before
         })
         .await;
-    let next = app.scope(async { (current_team().await, lookups().await) }).await;
+    let next = app.scope(async || (current_team().await, lookups().await)).await;
 
     assert_eq!(saved, 1);
     assert_eq!(next, ("Team 1".to_owned(), 2));
@@ -174,7 +174,7 @@ async fn urls_pass_through_and_lose_trailing_slashes() {
         .create();
 
     let urls = app
-        .scope(async {
+        .scope(async || {
             [
                 laravel::url::to("/"),
                 laravel::url::to("/users/"),

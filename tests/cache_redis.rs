@@ -52,7 +52,7 @@ async fn values_are_kept_on_the_cache_connection_under_the_prefix() -> laravel::
     let prefix = key("cache");
     let app = application(&prefix);
 
-    app.scope(values_contract(&app, &prefix)).await
+    app.scope(async || values_contract(&app, &prefix).await).await
 }
 
 async fn values_contract(app: &Application, prefix: &str) -> laravel::Result<()> {
@@ -131,7 +131,7 @@ async fn locks_are_kept_on_the_lock_connection_under_the_prefix() -> laravel::Re
     let prefix = key("cache");
     let app = application(&prefix);
 
-    app.scope(locks_contract(&app, &prefix)).await
+    app.scope(async || locks_contract(&app, &prefix).await).await
 }
 
 async fn locks_contract(app: &Application, prefix: &str) -> laravel::Result<()> {
@@ -192,7 +192,7 @@ async fn values_spread_across_the_nodes_of_a_cluster() -> laravel::Result<()> {
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         let cache = app.resolve::<CacheManager>().await.default_store()?;
         let keys: Vec<String> = (0..20).map(|i| format!("key:{i}")).collect();
 

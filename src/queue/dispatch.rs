@@ -299,21 +299,8 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
 /// How long a dispatched job waits before it may run: for a while, or until a time.
 ///
 /// Spans such as `10.minutes()`, durations and timestamps convert into one. The queue and mail
-/// fakes report the delay a job was pushed with as a `Delay`, which compares equal to the span or
-/// duration it lasts:
-///
-/// ```
-/// use std::time::Duration;
-///
-/// use laravel::queue::Delay;
-/// use laravel::time::ToSpan;
-///
-/// let delay = Delay::from(Duration::from_secs(300));
-///
-/// assert_eq!(delay, 5.minutes());
-/// assert_eq!(delay, Duration::from_secs(300));
-/// assert_ne!(delay, 4.minutes());
-/// ```
+/// fakes report the delay a job was pushed with as an
+/// [`ExactDuration`](crate::time::ExactDuration), which compares with spans.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Delay(Kind);
 
@@ -333,19 +320,6 @@ impl Delay {
                 Duration::try_from(time.duration_since(now)).unwrap_or(Duration::ZERO)
             }
         }
-    }
-}
-
-/// Compares the time a delay lasts, so `5.minutes()` equals `300.seconds()`.
-impl PartialEq<Span> for Delay {
-    fn eq(&self, span: &Span) -> bool {
-        *self == Self::from(*span)
-    }
-}
-
-impl PartialEq<Duration> for Delay {
-    fn eq(&self, duration: &Duration) -> bool {
-        *self == Self::from(*duration)
     }
 }
 

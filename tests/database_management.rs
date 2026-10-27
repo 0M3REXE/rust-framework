@@ -135,7 +135,7 @@ async fn shutdown_closes_all_generations_and_native_handles_without_opening_unus
     });
     manager.add_connection("split", split);
     let reader = app
-        .scope(async { manager.connection_for::<Sqlite>("split")?.read_pool().await })
+        .scope(async || manager.connection_for::<Sqlite>("split")?.read_pool().await)
         .await?;
     manager.add_connection("unused", ConnectionConfig::new("not a database URL"));
 
@@ -273,7 +273,7 @@ async fn context_snapshots_inherit_defaults_but_fresh_scopes_and_raw_tasks_do_no
     let app = application();
     let manager = app.resolve::<DatabaseManager>().await;
     let captured = app
-        .scope(async {
+        .scope(async || {
             manager
                 .using_connection("reporting", async {
                     assert_eq!(db::default_connection_for::<Sqlite>()?.name(), "reporting");
@@ -290,7 +290,7 @@ async fn context_snapshots_inherit_defaults_but_fresh_scopes_and_raw_tasks_do_no
                         tokio::spawn(async move { raw_manager.default_connection_name() }).await?,
                         "primary"
                     );
-                    app.scope(async {
+                    app.scope(async || {
                         assert_eq!(db::manager().default_connection_name(), "primary");
                     })
                     .await;

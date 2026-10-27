@@ -550,7 +550,7 @@ async fn every_resolution_path_shares_the_same_service() {
         .await
         .unwrap();
 
-    let scoped = app.scope(async { laravel::resolve::<Visits>().await.unwrap() }).await;
+    let scoped = app.scope(async || laravel::resolve::<Visits>().await.unwrap()).await;
     assert_eq!(scoped.0.fetch_add(1, Ordering::SeqCst), 12);
 
     app.get("/visits").await.assert_ok().assert_see("14");
@@ -590,7 +590,7 @@ async fn factories_keep_the_same_non_clone_service_with_final_configuration() {
         mailer.database.as_ref(),
         &*app.resolve::<Database>().await
     ));
-    let scoped = app.scope(async { laravel::resolve::<Checkout>().await.unwrap() }).await;
+    let scoped = app.scope(async || laravel::resolve::<Checkout>().await.unwrap()).await;
     assert!(Arc::ptr_eq(&checkout.0, &scoped.0));
     app.get("/mailer")
         .await
@@ -775,7 +775,7 @@ async fn shared_trait_instances_are_injected_into_commands_listeners_and_schedul
         .await
         .assert_successful()
         .assert_output_contains("0");
-    app.scope(event::dispatch(Advanced)).await.unwrap();
+    app.scope(async || event::dispatch(Advanced).await).await.unwrap();
     app.command("schedule:run").await.assert_successful();
     app.command("sequence:next")
         .await
@@ -908,7 +908,7 @@ impl ServiceProvider for NeedsDatabase {
 }
 
 async fn resolve_error<T: ?Sized + Send + Sync + 'static>(app: &Application) -> laravel::Error {
-    app.scope(async { laravel::resolve::<T>().await.map(drop) })
+    app.scope(async || laravel::resolve::<T>().await.map(drop))
         .await
         .expect_err("resolving should fail")
 }
@@ -1254,7 +1254,7 @@ async fn tasks_a_factory_awaits_resolve_built_services() {
         })
         .create();
 
-    let resolved = app.scope(async { laravel::resolve::<Exports>().await.map(drop) }).await;
+    let resolved = app.scope(async || laravel::resolve::<Exports>().await.map(drop)).await;
 
     resolved.expect("the factory's task resolves the instance");
 }
@@ -1289,7 +1289,7 @@ async fn resolve_can_be_scoped_directly() {
         })
         .create();
 
-    let resolved = app.scope(laravel::resolve::<Pool>()).await;
+    let resolved = app.scope(async || laravel::resolve::<Pool>().await).await;
 
     assert!(resolved.is_ok());
 }
@@ -1562,7 +1562,7 @@ async fn factories_resolve_services_from_the_context() {
         })
         .create();
 
-    let resolved = app.scope(async { laravel::resolve::<Pool>().await.map(drop) }).await;
+    let resolved = app.scope(async || laravel::resolve::<Pool>().await.map(drop)).await;
 
     resolved.expect("the factory resolves the instance");
 }

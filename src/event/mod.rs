@@ -18,7 +18,7 @@
 //!     .with_events(|events, _| { events.listen(record_order); })
 //!     .create();
 //! laravel::testing::__run(async {
-//!     app.scope(OrderPlaced { id: 42 }.dispatch()).await.unwrap();
+//!     app.scope(async || OrderPlaced { id: 42 }.dispatch().await).await.unwrap();
 //! });
 //! ```
 
@@ -401,7 +401,7 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
     event: E,
     options: crate::broadcast::Options,
 ) -> impl Future<Output = Result<()>> + Send {
-    // Resolve on first poll so `app.scope(event::dispatch(...))` works...
+    // Resolve on first poll so `event::dispatch(...)` created outside a scope works when awaited in one...
     let caller = std::panic::Location::caller();
     async move {
         let context = Context::expect_for("laravel::event::dispatch()", caller);
@@ -689,7 +689,7 @@ mod tests {
                     events.discover("app").discover("app");
                 })
                 .create();
-            app.scope(dispatch(ApplicationEvent)).await.unwrap();
+            app.scope(async || dispatch(ApplicationEvent).await).await.unwrap();
             assert_eq!(
                 *app.resolve::<Registrations>().await.0.lock().unwrap(),
                 ["provider", "discovered app", "builder hook"]
@@ -719,7 +719,7 @@ mod tests {
                     }
                 })
                 .create();
-            app.scope(dispatch(DependencyEvent)).await.unwrap();
+            app.scope(async || dispatch(DependencyEvent).await).await.unwrap();
             assert_eq!(
                 app.resolve::<Counter>().await.calls.load(Ordering::SeqCst),
                 usize::from(enabled)
@@ -748,12 +748,12 @@ mod tests {
                 }
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             dispatch_background(()).unwrap();
         })
         .await;
         app.begin_shutdown();
-        let error = app.scope(async { dispatch_background(()) }).await.unwrap_err();
+        let error = app.scope(async || dispatch_background(())).await.unwrap_err();
         assert!(error.to_string().contains("shutting down"));
         release.notify_one();
         tokio::time::timeout(Duration::from_secs(5), finished.notified())
@@ -789,7 +789,7 @@ mod tests {
                 }
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             dispatch_background(Payload(Arc::clone(&count), Arc::clone(&dropped))).unwrap();
         })
         .await;
@@ -810,7 +810,7 @@ mod tests {
         let app = crate::Application::configure()
             .replace_env(crate::config::Env::default())
             .create();
-        app.scope(async {
+        app.scope(async || {
             let context = Context::current().unwrap();
             std::thread::spawn(move || {
                 context

@@ -934,6 +934,11 @@ enum Refund {
 }
 
 #[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
+#[error("The booking service is unavailable")]
+#[status(503)]
+struct BookingsUnavailable(#[source] BookingConflict);
+
+#[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
 enum Ledger {
     #[error("The ledger is locked")]
     #[status(423)]
@@ -1030,6 +1035,10 @@ fn bookings() -> Application {
                     Ok::<_, laravel::Error>(())
                 });
                 route.post("/paid", || async { "paid" });
+                route.post("/unavailable", || async {
+                    Err::<(), _>(BookingsUnavailable(BookingConflict))?;
+                    Ok::<_, laravel::Error>(())
+                });
             });
         })
         .create()
@@ -1046,6 +1055,11 @@ async fn tests_assert_the_type_and_fields_of_a_response_error() {
     app.post("/refunds")
         .await
         .assert_error_where(|error: &Refund| matches!(error, Refund::Declined { reason: "expired" }));
+    app.post("/unavailable")
+        .await
+        .assert_status(503)
+        .assert_error::<BookingsUnavailable>()
+        .assert_error::<BookingConflict>();
 }
 
 #[tokio::test]

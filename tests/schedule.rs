@@ -197,10 +197,10 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
     at(&apps[1], "2026-10-05T12:01:00Z");
     let repository = apps[0].resolve::<CacheManager>().await.default_store()?;
     apps[0]
-        .scope(async { cache::put("user", "Taylor", Duration::from_secs(86_400)).await })
+        .scope(async || cache::put("user", "Taylor", Duration::from_secs(86_400)).await)
         .await?;
     let unrelated = repository.lock("unrelated", Duration::from_secs(86_400));
-    assert!(apps[0].scope(unrelated.acquire()).await?);
+    assert!(apps[0].scope(async || unrelated.acquire().await).await?);
     let first = tokio::spawn({
         let app = apps[0].clone();
         async move { app.command("schedule:run").await }
@@ -250,9 +250,9 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
         ["body"],
         "clearing overlap locks must retain election claims"
     );
-    let user = apps[0].scope(repository.get::<String>("user")).await?;
+    let user = apps[0].scope(async || repository.get::<String>("user").await).await?;
     assert_eq!(user.as_deref(), Some("Taylor"));
-    assert!(apps[0].scope(unrelated.is_owned()).await?);
+    assert!(apps[0].scope(async || unrelated.is_owned().await).await?);
     Ok(())
 }
 

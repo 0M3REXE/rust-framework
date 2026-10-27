@@ -100,7 +100,7 @@ See [Adding context](logging.md#adding-context) in the logging docs for more, in
 <a name="working-outside-a-request"></a>
 ## Working outside a request
 
-`app.scope(..)` runs a future inside the application without a request, and boots the application first if needed. [Application tests](testing.md#unit-and-application-tests) create this scope for you:
+`app.scope(..)` runs an async closure inside the application without a request, and boots the application first if needed. [Application tests](testing.md#unit-and-application-tests) create this scope for you:
 
 ```rust
 #[laravel::test]

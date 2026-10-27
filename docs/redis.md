@@ -108,7 +108,7 @@ let name = redis::default_connection()?.get("name").await?;
 let names = redis::default_connection()?.lrange("names", 5, 10).await?;
 ```
 
-Each method returns a fixed Rust type: `get` returns `Option<String>`, `lrange` returns `Vec<String>`, `incr` returns `isize`, `exists` returns `bool`, and `hgetall` returns a `HashMap<String, String>`. A missing key is `None` or an empty collection, not an error. Commands that take a lifetime have their own methods, such as `set_ex(key, value, seconds)` and `expire(key, seconds)`.
+Each method returns a fixed Rust type: `get` returns `Option<String>`, `lrange` returns `Vec<String>`, `incr` returns `isize`, `exists` returns `bool`, and `hgetall` returns a `HashMap<String, String>`. A missing key is `None` or an empty collection, not an error. Commands that take a lifetime have their own methods, such as `set_ex(key, value, seconds)` and `expire(key, seconds)`. They take whole seconds, as the Redis commands do, rather than a span such as `5.minutes()`.
 
 Redis stores strings, so serialize structured values yourself, for example as JSON:
 

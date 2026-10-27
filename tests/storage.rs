@@ -49,8 +49,9 @@ async fn local_files_metadata_json_limits_and_directories(_app: laravel::Applica
     let (root, manager) = fixture();
     let disk = manager.disk("primary").unwrap();
     disk.put("reports/one.json", r#"{"count":2}"#).await.unwrap();
-    disk.put("hello.txt", "hello").await.unwrap();
-    assert_eq!(disk.get("hello.txt").await.unwrap(), "hello");
+    let greeting = String::from("hello");
+    disk.put("hello.txt", &greeting).await.unwrap();
+    assert_eq!(disk.get("hello.txt").await.unwrap(), greeting);
     assert_eq!(disk.size("hello.txt").await.unwrap(), 5);
     assert_eq!(
         disk.mime_type("hello.txt").await.unwrap().as_deref(),
@@ -162,13 +163,15 @@ fn cancelling_at_write_await_boundaries_never_publishes_partial_contents() {
             let mut completed = false;
             let mut staged = false;
             for polls in 1..32 {
-                app.scope(disk.put("file.txt", "original")).await.unwrap();
+                app.scope(async || disk.put("file.txt", "original").await)
+                    .await
+                    .unwrap();
                 let chunks = futures_util::stream::iter([
                     Ok(Bytes::from_static(b"first-")),
                     Ok(Bytes::from_static(b"second-")),
                     Ok(Bytes::from_static(b"last")),
                 ]);
-                let mut write = Box::pin(app.scope(disk.write_stream("file.txt", Box::pin(chunks))));
+                let mut write = Box::pin(app.scope(async || disk.write_stream("file.txt", Box::pin(chunks)).await));
                 for poll in 0..polls {
                     if let std::task::Poll::Ready(result) = futures_util::poll!(&mut write) {
                         result.unwrap();
@@ -195,7 +198,10 @@ fn cancelling_at_write_await_boundaries_never_publishes_partial_contents() {
                 .await
                 .unwrap();
                 if completed {
-                    assert_eq!(app.scope(disk.get("file.txt")).await.unwrap(), "first-second-last");
+                    assert_eq!(
+                        app.scope(async || disk.get("file.txt").await).await.unwrap(),
+                        "first-second-last"
+                    );
                     break;
                 }
             }
@@ -214,7 +220,9 @@ async fn a_blocked_file_open_does_not_block_the_request_worker() {
     let app = application();
     let (root, manager) = fixture();
     let disk = manager.disk("primary").unwrap();
-    app.scope(disk.put("file.txt", "original")).await.unwrap();
+    app.scope(async || disk.put("file.txt", "original").await)
+        .await
+        .unwrap();
     let pipe = root.path().join("primary/pipe");
     let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
@@ -224,7 +232,7 @@ async fn a_blocked_file_open_does_not_block_the_request_worker() {
         let _writer = std::fs::OpenOptions::new().write(true).open(pipe).unwrap();
         responsive
     });
-    app.scope(async move {
+    app.scope(async move || {
         let read = laravel::task::spawn(async move { disk.read_stream("pipe").await });
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         let _ = release.send(());
@@ -342,7 +350,7 @@ async fn optional_promotion_failures_are_reported() {
     let (_root, manager) = fixture();
 
     let contents = app
-        .scope(async {
+        .scope(async || {
             manager
                 .disk("primary")
                 .unwrap()
@@ -571,7 +579,7 @@ async fn application_helpers_share_fakes_only_with_their_application() {
     let first = Application::configure().replace_env(Env::default()).create();
     let second = Application::configure().replace_env(Env::default()).create();
     first
-        .scope(async {
+        .scope(async || {
             let fake = storage::fake("local").unwrap();
             storage::default_disk().unwrap().put("file", "first").await.unwrap();
             fake.assert_contents("file", "first").await;
@@ -579,7 +587,7 @@ async fn application_helpers_share_fakes_only_with_their_application() {
         })
         .await;
     second
-        .scope(async {
+        .scope(async || {
             let fake = storage::fake("local").unwrap();
             fake.assert_missing("file").await;
         })

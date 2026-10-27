@@ -32,7 +32,7 @@ use serde_json::json;
 #[laravel::test]
 async fn users_can_be_created(app: Application) {
     app.post("/users")
-        .json(&json!({ "name": "Taylor" }))
+        .json(json!({ "name": "Taylor" }))
         .await
         .assert_redirect_to_route(home, ());
 }

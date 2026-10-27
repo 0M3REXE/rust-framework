@@ -183,6 +183,32 @@ async fn exact_json_has_nothing_more_or_less() {
 }
 
 #[tokio::test]
+async fn json_counts_items_at_the_top_or_a_path() {
+    let response = app().get("/api/list").await;
+
+    response
+        .assert_json_count(2)
+        .assert_json_count_at("items", 2)
+        .assert_json_count_at("tags", 1);
+    let wrong_count = failure(|| {
+        response.assert_json_count_at("tags", 2);
+    });
+    let missing = failure(|| {
+        response.assert_json_count_at("users", 0);
+    });
+    let scalar = failure(|| {
+        response.assert_json_count_at("items.0", 1);
+    });
+
+    assert!(
+        wrong_count.contains("expected `tags` of the JSON response to have 2 items, but it has 1"),
+        "{wrong_count}"
+    );
+    assert!(missing.contains("but it's missing"), "{missing}");
+    assert!(scalar.contains("but it's 2"), "{scalar}");
+}
+
+#[tokio::test]
 async fn similar_json_has_lists_in_any_order() {
     let response = app().get("/api/list").await;
 

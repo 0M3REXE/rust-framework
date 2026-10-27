@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 use std::str::FromStr;
-use std::time::Duration;
 
 use super::{App, Env, Section, UnknownValue};
 use crate::cookie::SameSite;
+use crate::time::ExactDuration;
 
 /// Sessions, read from the environment by [`Session::from_env`].
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
@@ -15,7 +15,7 @@ pub struct Session {
     pub driver: Driver,
     /// How long an idle session lasts.
     #[env("SESSION_LIFETIME", minutes, default = 120)]
-    pub lifetime: Duration,
+    pub lifetime: ExactDuration,
     /// Whether the session ends when the browser closes.
     #[env("SESSION_EXPIRE_ON_CLOSE", default = false)]
     pub expire_on_close: bool,

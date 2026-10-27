@@ -99,7 +99,7 @@ fn resend_body(request: &Request) -> Value {
 async fn the_fake_records_rendered_email_with_merged_recipients_and_the_configured_sender() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let mail = mail::fake();
         let user = User {
             email: "taylor@laravel.com".into(),
@@ -144,7 +144,7 @@ async fn the_fake_records_where_queued_email_goes() {
     let app = configure(&root)
         .with_config(|config, _| config.mail.queue = Some("mail".into()))
         .create();
-    app.scope(async {
+    app.scope(async || {
         let mail = mail::fake();
 
         mail::queue(Welcome).await.unwrap();
@@ -172,7 +172,7 @@ async fn the_fake_records_where_queued_email_goes() {
 async fn recipient_assertions_match_international_domains_in_either_form() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let mail = mail::fake();
 
         mail::to("user@bücher.de")
@@ -191,7 +191,7 @@ async fn recipient_assertions_match_international_domains_in_either_form() {
 async fn text_bodies_render_their_views_without_escaping_html() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let topic = "Q&A: <script> isn't \"code\"";
         let message = || {
             Message::new()
@@ -216,7 +216,7 @@ async fn text_bodies_render_their_views_without_escaping_html() {
 async fn invalid_messages_fail_before_any_transport_runs() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().prevent_stray_requests();
         let send = |message: Message| async move { mail::to("taylor@laravel.com").send(message).await };
 
@@ -283,7 +283,7 @@ async fn resend_receives_every_field_with_the_email_id_as_its_idempotency_key() 
     let root = views();
     root.write("resources/logo.png", "logo bytes");
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let disk = laravel::storage::fake("local").unwrap();
         disk.put("invoices/42.pdf", "pdf bytes").await.unwrap();
         let http = client::fake().with("api.resend.com/emails", resend_accepts("re_email_1"));
@@ -355,7 +355,7 @@ async fn resend_receives_every_field_with_the_email_id_as_its_idempotency_key() 
 async fn resend_templates_and_topics_are_typed_options_other_transports_ignore() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("api.resend.com/emails", resend_accepts("re_email_2"));
         let template = || {
             Message::new()
@@ -400,7 +400,7 @@ async fn resend_templates_and_topics_are_typed_options_other_transports_ignore()
 async fn resend_rejections_report_the_providers_message() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let _http = client::fake().with(
             "api.resend.com/emails",
             client::response()
@@ -432,7 +432,7 @@ async fn a_missing_resend_key_fails_the_send_not_the_startup() {
             config.mail.add_mailer("resend", Resend::new(""));
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
 
         let error = mail::to("taylor@laravel.com")
@@ -454,7 +454,7 @@ async fn queued_email_is_rendered_by_the_sender_and_delivered_by_the_worker() {
             config.mail.queue_connection = Some("sync".into());
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("api.resend.com/emails", resend_accepts("re_queued"));
 
         mail::to("taylor@laravel.com")
@@ -473,7 +473,7 @@ async fn queued_email_is_rendered_by_the_sender_and_delivered_by_the_worker() {
 async fn background_email_is_sent_after_the_caller_returns() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake().with("api.resend.com/emails", resend_accepts("re_background"));
 
         mail::to("taylor@laravel.com")
@@ -512,7 +512,7 @@ async fn failover_mailers_try_each_mailer_in_order() {
             config.mail.default = "resilient".into();
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake()
             .with("api.resend.com/*", 503)
             .with("backup.acme.test/*", resend_accepts("re_backup_1"));
@@ -588,7 +588,7 @@ async fn custom_drivers_create_transports_lazily_with_each_mailers_settings() {
         .create();
     assert_eq!(created.load(Ordering::SeqCst), 0);
 
-    app.scope(async {
+    app.scope(async || {
         let disk = laravel::storage::fake("local").unwrap();
         disk.put("notes.txt", "from storage").await.unwrap();
         for _ in 0..2 {
@@ -664,7 +664,7 @@ async fn uploads_attach_their_detected_content_type_and_client_name() {
             });
         })
         .create();
-    let mail = app.scope(async { mail::fake() }).await;
+    let mail = app.scope(async || mail::fake()).await;
 
     app.post("/api/feedback")
         .attach(
@@ -680,14 +680,14 @@ async fn uploads_attach_their_detected_content_type_and_client_name() {
         (attachment.file_name(), attachment.mime_type()),
         ("screen.jpg", "image/png")
     );
-    assert_eq!(app.scope(async { attachment.bytes().await.unwrap() }).await, png);
+    assert_eq!(app.scope(async || { attachment.bytes().await.unwrap() }).await, png);
 }
 
 #[tokio::test]
 async fn mime_messages_relate_inline_images_and_leave_out_bcc() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let email = mail::render(
             Message::new()
                 .to("taylor@laravel.com")
@@ -726,7 +726,7 @@ async fn mime_messages_relate_inline_images_and_leave_out_bcc() {
 async fn attachments_over_25_mib_fail_the_send() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let disk = laravel::storage::fake("local").unwrap();
         disk.put("big.bin", vec![0_u8; 20 * 1024 * 1024]).await.unwrap();
         let http = client::fake();
@@ -750,7 +750,7 @@ async fn attachments_over_25_mib_fail_the_send() {
 async fn oversized_in_memory_attachments_fail_the_caller_of_queue_and_send_background() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let _queue = laravel::queue::fake();
         let message = || {
             Message::new()
@@ -771,7 +771,7 @@ async fn oversized_in_memory_attachments_fail_the_caller_of_queue_and_send_backg
 async fn text_only_mime_messages_keep_inline_images_as_attachments() {
     let root = views();
     let app = configure(&root).create();
-    app.scope(async {
+    app.scope(async || {
         let email = mail::render(
             Message::new()
                 .to("taylor@laravel.com")
@@ -823,7 +823,7 @@ async fn ses_sends_raw_mime_with_every_recipient_in_the_envelope() {
         })
         .create();
     let sent = app
-        .scope(async {
+        .scope(async || {
             mail::to("taylor@laravel.com")
                 .cc("ops@acme.test")
                 .bcc("audit@acme.test")

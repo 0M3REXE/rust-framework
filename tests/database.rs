@@ -356,7 +356,7 @@ async fn read_write_application(sticky: bool) -> laravel::Result<(Application, t
     sqlx::raw_sql("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO records VALUES (1, 41)")
         .execute(&connection.pool().await?)
         .await?;
-    app.scope(async {
+    app.scope(async || {
         sqlx::raw_sql(
             "CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO records VALUES (1, 7)",
         )
@@ -386,7 +386,7 @@ async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantic
         .default_connection_for::<Sqlite>()?;
     let prepared_before_scope = connection.query("SELECT value FROM records WHERE id = 1");
     assert_eq!(value(&connection).await?, 41);
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             prepared_before_scope
                 .select_one()
@@ -476,7 +476,7 @@ async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantic
         Ok::<_, laravel::Error>(())
     })
     .await?;
-    app.scope(async {
+    app.scope(async || {
         assert!(!connection.has_modified_records());
         assert_eq!(value(&connection).await?, 7);
         Ok::<_, laravel::Error>(())
@@ -484,7 +484,7 @@ async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantic
     .await?;
 
     let (app, _directory) = read_write_application(false).await?;
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection_for::<Sqlite>()?;
         connection
             .query("UPDATE records SET value = 80 WHERE id = 1")
@@ -501,7 +501,7 @@ async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantic
 #[tokio::test]
 async fn transactions_pin_the_writer_and_savepoints_do_not_commit_the_outer_transaction() -> laravel::Result<()> {
     let (app, _directory) = read_write_application(true).await?;
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection_for::<Sqlite>()?;
         let mut transaction = connection.begin().await?;
         assert_eq!(
@@ -578,7 +578,7 @@ async fn transactions_pin_the_writer_and_savepoints_do_not_commit_the_outer_tran
 #[tokio::test]
 async fn returning_inserts_use_the_writer_and_activate_sticky_reads() -> laravel::Result<()> {
     let (app, _directory) = read_write_application(true).await?;
-    app.scope(async {
+    app.scope(async || {
         let typed = db::default_connection_for::<Sqlite>()?;
         assert_eq!(value(&typed).await?, 7);
         assert!(!typed.has_modified_records());
@@ -712,7 +712,7 @@ async fn routing_is_isolated_between_concurrent_scopes_and_shared_with_inherited
     let (app, _directory) = read_write_application(true).await?;
     let barrier = tokio::sync::Barrier::new(2);
     let (writer, reader) = tokio::join!(
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection_for::<Sqlite>()?;
             connection.use_write_connection_when_reading(true);
             barrier.wait().await;
@@ -721,7 +721,7 @@ async fn routing_is_isolated_between_concurrent_scopes_and_shared_with_inherited
             assert_eq!(inherited.await??, 41);
             Ok::<_, laravel::Error>(())
         }),
-        app.scope(async {
+        app.scope(async || {
             barrier.wait().await;
             assert_eq!(value(&db::default_connection_for::<Sqlite>()?).await?, 7);
             Ok::<_, laravel::Error>(())
@@ -736,7 +736,7 @@ async fn routing_is_isolated_between_concurrent_scopes_and_shared_with_inherited
 async fn disconnect_refreshes_both_pools_without_invalidating_active_transactions_or_losing_routing_state()
 -> laravel::Result<()> {
     let (app, _directory) = read_write_application(true).await?;
-    app.scope(async {
+    app.scope(async || {
         let manager = db::manager();
         let connection = db::default_connection_for::<Sqlite>()?;
         let reader = connection.read_pool().await?;
@@ -799,7 +799,7 @@ async fn configured_reader_failures_do_not_fall_back_to_the_writer_and_unused_si
         })
         .create();
     app.command("route:list --json").await.assert_successful();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection_for::<Sqlite>()?;
         assert_eq!(connection.pool().await?.size(), 0);
         assert_eq!(connection.read_pool().await?.size(), 0);
@@ -981,7 +981,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
 #[tokio::test]
 async fn ambient_callbacks_are_isolated_between_joined_transactions_and_inherited_by_tasks() -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let primary = db::default_connection_for::<Sqlite>()?;
         let reporting = db::connection_for::<Sqlite>("reporting")?;
         let mut first = primary.begin().await?;
@@ -1255,7 +1255,7 @@ async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callba
 async fn released_savepoint_contexts_forward_to_the_parent_and_other_connections_finish_on_their_own()
 -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let records = Arc::new(Mutex::new(Vec::new()));
         let connection = db::default_connection_for::<Sqlite>()?;
         let child = connection
@@ -1297,7 +1297,7 @@ async fn released_savepoint_contexts_forward_to_the_parent_and_other_connections
 #[tokio::test]
 async fn background_work_begins_its_own_transaction_after_the_one_it_started_in() -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         db::default_connection_for::<Sqlite>()?
             .transaction(async move |_| {
@@ -1335,7 +1335,7 @@ async fn background_work_begins_its_own_transaction_after_the_one_it_started_in(
 async fn a_query_beside_a_transaction_that_holds_the_only_connection_fails_straight_away() -> laravel::Result<()> {
     let app = application();
 
-    app.scope(async {
+    app.scope(async || {
         db::transaction(async |tx| {
             tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
             let error = tokio::time::timeout(
@@ -1373,7 +1373,7 @@ async fn assert_rejects_nested_begin() -> laravel::Result<()> {
 #[tokio::test]
 async fn transactions_begun_inside_another_transactions_closure_keep_their_own_callbacks() -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let records = Arc::new(Mutex::new(Vec::new()));
         let reporting = db::connection_for::<Sqlite>("reporting")?;
         let result: laravel::Result<()> = db::default_connection_for::<Sqlite>()?
@@ -1426,7 +1426,7 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
     let tx = app
         .scope({
             let records = Arc::clone(&records);
-            async move {
+            async move || {
                 let tx = db::default_connection_for::<Sqlite>()?.begin().await?;
                 tx.after_commit(move || {
                     assert!(laravel::context::Context::current().is_some());
@@ -1795,7 +1795,7 @@ async fn module_helpers_run_transactions_and_listen_on_the_default_connection() 
     app.scope({
         let queries = Arc::clone(&queries);
         let records = Arc::clone(&records);
-        async move {
+        async move || {
             db::listen({
                 let queries = Arc::clone(&queries);
                 move |query| queries.lock().unwrap().push(query.sql.clone())
@@ -1877,7 +1877,7 @@ async fn default_connection_queries_return_their_errors_where_they_run() {
     let app = application();
 
     let (one, missing) = app
-        .scope(async {
+        .scope(async || {
             // A spawned task that returns nothing, as a background job often is...
             let (sender, receiver) = tokio::sync::oneshot::channel();
             laravel::task::spawn(async move {

@@ -23,6 +23,8 @@ let contents = storage::get("reports/monthly.csv").await?;
 let disk = storage::disk("documents")?;
 ```
 
+`put` takes bytes or text, owned or borrowed, such as a `String` you built or `&csv` when you still need it afterwards. It copies borrowed contents.
+
 URL, download, and directory helpers also use `config.filesystems.default`. For example, `storage::temporary_url(...)` uses the same disk as `storage::get(...)`. `storage::disk("name")?` still selects a disk explicitly.
 
 Operations return `Result`. Reading a missing file returns an error. `exists` returns `false` for a missing file, but returns an error for permission or connection failures.
@@ -202,11 +204,9 @@ For the default public disk, this returns an application URL such as `https://ex
 Private files use temporary URLs:
 
 ```rust
-use std::time::Duration;
-
 let disk = storage::disk("local")?;
-let url = disk.temporary_url("invoice.pdf", Duration::from_secs(300)).await?;
-let upload = disk.temporary_upload_url("incoming/file.bin", Duration::from_secs(300)).await?;
+let url = disk.temporary_url("invoice.pdf", 5.minutes()).await?;
+let upload = disk.temporary_upload_url("incoming/file.bin", 5.minutes()).await?;
 ```
 
 Local temporary URLs contain an expiry time, an operation, and a signature made with the application key. A download URL cannot be used to upload a file, or the reverse.

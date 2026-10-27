@@ -189,7 +189,7 @@ impl Invocation {
         let task = &self.schedule.tasks[index];
         let span = tracing::info_span!(target: crate::foundation::logging::SCHEDULE_TARGET, "scheduled_task", task = %task.description, otel.name = %task.description);
         self.app
-            .scope(async {
+            .scope(async || {
                 crate::context::add("scheduled_task", &task.description);
                 let overlap = match catch(self.admit(index)).await {
                     Ok(Admission::Admitted(overlap)) => overlap,
@@ -199,7 +199,7 @@ impl Invocation {
                             task: task.info(),
                             exit_code: None,
                             error: Some(error.clone()),
-                            duration: Duration::ZERO,
+                            duration: crate::time::ExactDuration::default(),
                             output: None,
                         };
                         Context::expect("scheduled filter failure").report(error);

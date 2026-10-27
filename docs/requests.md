@@ -180,6 +180,8 @@ To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStrin
 let page = request.query("page");          // Option<String>
 ```
 
+`query` returns the text as it arrived. For a number, a boolean, or an enum, use [`get`](#typed-input-values), which parses the value and responds with a validation error when it doesn't fit, such as `let limit: i64 = request.get("limit")?.unwrap_or(20);`.
+
 <a name="old-input"></a>
 ### Old input
 

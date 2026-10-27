@@ -2,7 +2,7 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use futures_util::TryStreamExt;
 use futures_util::future::BoxFuture;
@@ -207,7 +207,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
             sql: self.sql.as_str().to_owned(),
             bindings: self.bindings.clone(),
             read,
-            elapsed: Duration::ZERO,
+            elapsed: crate::time::ExactDuration::default(),
         }
     }
 
@@ -301,7 +301,7 @@ where
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
     /// # async fn example(connection: laravel::db::Connection<laravel::db::sqlx::Sqlite>) -> laravel::Result<()> {
-    /// let count = connection.query("SELECT COUNT(*) FROM users").scalar::<i64>().await?;
+    /// let count = connection.query("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
     /// # Ok(()) }
     /// ```
     ///
@@ -603,7 +603,7 @@ where
 
         let started = Instant::now();
         let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
-        info.elapsed = started.elapsed();
+        info.elapsed = started.elapsed().into();
         let result = session.finish(result, &info);
         drop(session);
 
@@ -693,7 +693,7 @@ where
                 match rows.try_next().await {
                     Ok(row) => {
                         if !observed {
-                            info.elapsed = started.elapsed();
+                            info.elapsed = started.elapsed().into();
                             entry.record_query(&info);
                             observed = true;
                         }
@@ -708,7 +708,7 @@ where
             drop(rows);
 
             if let Some(error) = error {
-                info.elapsed = started.elapsed();
+                info.elapsed = started.elapsed().into();
                 session.finish::<()>(Err(error), &info)?;
             }
         };

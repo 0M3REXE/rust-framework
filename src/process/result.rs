@@ -3,6 +3,8 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::time::Duration;
 
+use crate::time::ExactDuration;
+
 const MESSAGE_OUTPUT_LIMIT: usize = 2_000;
 
 /// What a finished process wrote, and how it exited.
@@ -155,8 +157,8 @@ impl ProcessTimedOut {
     }
 
     /// The timeout the process exceeded.
-    pub fn timeout(&self) -> Duration {
-        self.timeout
+    pub fn timeout(&self) -> ExactDuration {
+        self.timeout.into()
     }
 
     /// Whether the process exceeded the idle timeout by going too long without output.

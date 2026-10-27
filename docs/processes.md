@@ -402,13 +402,15 @@ processes
     .assert_not_ran("git push")
     .assert_ran_in_order(["git pull", "bash import.sh"])
     .assert_ran_where(|process| {
-        process.command() == "bash import.sh" && process.timeout() == Some(Duration::from_secs(300))
+        process.command() == "bash import.sh" && process.timeout() == Some(5.minutes().into())
     });
 
 processes.assert_nothing_ran();
 ```
 
 The `Invocation` that `assert_ran_where` receives has the process's `command`, `program`, `arguments`, `path`, `timeout`, `idle_timeout`, `env` variables, `inherits_env`, and `input`. `ran()` returns every invocation, in order.
+
+`timeout` and `idle_timeout` return an `Option<ExactDuration>`, which compares with the span you set. An `Option` only compares with another `Option` of the same type, so convert the span with `into`, as above.
 
 `assert_ran` compares the command line, which quotes an argument that contains spaces, as in `convert 'my photo.png' out.png`. To check the arguments exactly as your code passed them, compare `program` and `arguments` instead:
 

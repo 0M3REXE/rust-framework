@@ -26,7 +26,7 @@ use crate::str::resembles;
 /// let app = Application::configure()
 ///     .replace_env(laravel::config::Env::default())
 ///     .create();
-/// laravel::testing::__run(app.scope(async {
+/// laravel::testing::__run(app.scope(async || {
 ///     let processes = process::fake().with("git *", "main\n");
 ///
 ///     let branch = process::run(["git", "branch", "--show-current"]).await.unwrap();
@@ -84,7 +84,7 @@ where
 /// An active process fake, with assertions about the processes that ran.
 ///
 /// The handle is not cloneable, because its lifetime determines when the fake is active.
-#[must_use = "Keep the process fake alive while exercising the application; dropping it lets processes run."]
+#[must_use = "bind the process fake to a name, as in `let processes = process::fake();`, because dropping it lets processes run, and `let _ = ..` drops it straight away"]
 pub struct ProcessFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,
@@ -105,7 +105,7 @@ impl ProcessFake {
     /// ```
     /// use laravel::process::{self, Invocation};
     /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
-    /// # laravel::testing::__run(app.scope(async {
+    /// # laravel::testing::__run(app.scope(async || {
     /// let processes = process::fake()
     ///     .with("git rev-parse *", "a1b2c3\n")
     ///     .with("bash import.sh", process::result().exit_code(1))
@@ -157,7 +157,7 @@ impl ProcessFake {
     /// ```
     /// # use laravel::process;
     /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
-    /// # laravel::testing::__run(app.scope(async {
+    /// # laravel::testing::__run(app.scope(async || {
     /// # let processes = process::fake();
     /// # process::Process::new(["bash", "import.sh"]).path("scripts").run().await.unwrap();
     /// processes.assert_ran_where(|process| {

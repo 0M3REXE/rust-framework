@@ -32,7 +32,7 @@ fn keys(lines: &Lines, message: &str) -> Vec<String> {
 async fn reads_log_hits_and_misses_without_values() -> laravel::Result<()> {
     let (lines, _guard) = Lines::capture();
     app()
-        .scope(async {
+        .scope(async || {
             cache::get::<String>("user").await?;
             cache::put("user", "Taylor", MINUTE).await?;
             cache::get::<String>("user").await?;
@@ -58,7 +58,7 @@ async fn reads_log_hits_and_misses_without_values() -> laravel::Result<()> {
 async fn writes_log_each_key_written() -> laravel::Result<()> {
     let (lines, _guard) = Lines::capture();
     app()
-        .scope(async {
+        .scope(async || {
             cache::put("user", "Taylor", MINUTE).await?;
             cache::put_many([("a", 1), ("b", 2)], MINUTE).await?;
             assert!(cache::add("claim", true, MINUTE).await?);
@@ -83,7 +83,7 @@ async fn writes_log_each_key_written() -> laravel::Result<()> {
 async fn removals_and_flushes_are_logged() -> laravel::Result<()> {
     let (lines, _guard) = Lines::capture();
     app()
-        .scope(async {
+        .scope(async || {
             cache::put("a", 1, MINUTE).await?;
             cache::forget("a").await?;
             cache::forget("missing").await?;
@@ -105,7 +105,7 @@ async fn removals_and_flushes_are_logged() -> laravel::Result<()> {
 async fn remember_and_flexible_log_only_the_applications_keys() -> laravel::Result<()> {
     let (lines, _guard) = Lines::capture();
     app()
-        .scope(async {
+        .scope(async || {
             cache::remember("users", MINUTE, || async { Ok(vec!["Taylor".to_owned()]) }).await?;
             cache::remember("users", MINUTE, || async { Ok(vec!["Abigail".to_owned()]) }).await?;
             cache::flexible("stats", MINUTE, MINUTE * 2, || async { Ok(1) }).await?;
@@ -128,7 +128,7 @@ async fn writes_through_a_store_are_logged() -> laravel::Result<()> {
     let app = app();
     let store = app.resolve::<CacheManager>().await.default_store()?;
 
-    app.scope(store.put("user", "Abigail", MINUTE)).await?;
+    app.scope(async || store.put("user", "Abigail", MINUTE).await).await?;
 
     assert_eq!(keys(&lines, "Cache key written"), ["user"]);
     Ok(())

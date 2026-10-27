@@ -80,7 +80,7 @@ async fn typed_options_select_their_driver() -> laravel::Result<()> {
 #[tokio::test]
 async fn failed_initialization_never_leases_a_connection() -> laravel::Result<()> {
     let mut config = ConnectionConfig::new("sqlite::memory:").initialize("SELECT * FROM missing_session_table");
-    config.acquire_timeout = Duration::from_millis(100);
+    config.acquire_timeout = Duration::from_millis(100).into();
     let connection = manager().connect_for::<Sqlite>(config)?;
     let pool = connection.pool().await?;
     assert_eq!(pool.size(), 0);
@@ -154,7 +154,7 @@ async fn every_sqlx_url_scheme_selects_its_driver() -> laravel::Result<()> {
         ]))
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(db::default_connection()?.driver(), Driver::MySql);
         assert_eq!(db::default_connection_for::<MySql>()?.pool().await?.size(), 0);
         Ok(())

@@ -474,7 +474,7 @@ fn traps_require_a_command_invocation() {
 #[should_panic(expected = "Command::trap()")]
 async fn application_scopes_do_not_allow_command_traps() {
     application("Scope")
-        .scope(async {
+        .scope(async || {
             Reentrant.trap(Signal::Interrupt, |_| {}).unwrap();
         })
         .await;

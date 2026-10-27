@@ -270,7 +270,7 @@ public function test_users_can_be_created(): void
 #[laravel::test]
 async fn users_can_be_created(app: laravel::Application) {
     app.post("/users")
-        .json(&json!({ "name": "Taylor", "email": "taylor@laravel.com" }))
+        .json(json!({ "name": "Taylor", "email": "taylor@laravel.com" }))
         .await
         .assert_redirect_to_route(users::show, 1);
 }
@@ -446,6 +446,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$this->publishes([... => public_path('vendor/courier')])` | `routing.assets("courier", laravel::embed!("public"))`, which serves the files from the binary, so there's nothing to publish |
 | `$this->get('/')->assertOk()` | `app.get("/").await.assert_ok()` |
 | `assertViewIs`, `assertViewHas`, `assertViewMissing` | `assert_view_is`, `assert_view_has`, `assert_view_missing` |
+| `assertJsonCount(3)`, `assertJsonCount(3, 'data')` | `assert_json_count(3)`, `assert_json_count_at("data", 3)` |
 | `assertInvalid(['name' => 'required'])` | `assert_invalid_messages(&[("name", "required")])` |
 | `$this->withServerVariables(['REMOTE_ADDR' => '10.0.0.1'])` | `.with_ip([10, 0, 0, 1])` |
 | `now()` | `laravel::now()`, which returns a `laravel::time::Zoned`. See [Dates and time](time.md) |
@@ -563,7 +564,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | --- | --- |
 | New applications default to SQLite, and every bundled driver is available | New applications default to PostgreSQL. Each driver is a Cargo feature, and none is on by default, so a build skips the drivers an application doesn't use. The skeleton enables `database-postgres`. Add `database-sqlite` or `database-mysql` for the other drivers |
 | Sticky and forced-write flags live on a mutable connection object | They're scoped to one request, command, or application scope, per logical connection, so shared pools never leak them between requests |
-| Queries through a connection join its active transaction automatically | A query joins a transaction by borrowing its `Transaction`. Other pool queries never join it, though their reads go to the writer while a transaction is active in their scope |
+| Queries through a connection join its active transaction automatically | A query joins a transaction by borrowing its `Transaction`. Any other query on that connection in the same scope, including one in a service you call, returns an error instead of running outside the transaction |
 | `statement` marks the connection modified after PDO prepares and binds, before execution | SQLx prepares and executes in one step, so Laravel Omega marks the connection after acquiring it and encoding values. A server preparation failure can enable sticky reads too |
 | Lost-connection handling may replay a query, including a write | Acquiring a connection can fail over, and `.retry_on_lost_connection()` allows one replay of an idempotent, non-streaming query outside transactions. Beginning a root transaction can reconnect once. An ambiguous commit is never replayed |
 | `purge` disconnects the cached connection object | `purge` gives future lookups a new identity, while handles and transactions already held stay usable. The old pools close once those are dropped. Disconnecting and reconnecting retire the identity's pools without canceling checked-out transactions |

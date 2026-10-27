@@ -1,9 +1,10 @@
 //! The `cors` configuration section.
 
 use std::fmt;
-use std::time::Duration;
 
 use http::{HeaderName, HeaderValue, Method};
+
+use crate::time::ExactDuration;
 
 /// Cross-origin resource sharing: which other origins' browsers may call
 /// the application, such as a single-page app on another domain calling
@@ -46,7 +47,7 @@ pub struct Cors {
     /// The response headers that allowed origins' JavaScript may read.
     pub exposed_headers: Vec<HeaderName>,
     /// How long browsers may cache the answer to a preflight request.
-    pub max_age: Option<Duration>,
+    pub max_age: Option<ExactDuration>,
     /// Whether requests may carry cookies and credentials.
     pub credentials: bool,
 }

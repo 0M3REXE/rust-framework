@@ -141,7 +141,7 @@ async fn every_action_gets_its_conventional_route() {
         .assert_ok()
         .assert_see("blog_posts.show 3");
 
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             laravel::url::route(photos::show, 7).unwrap(),
             "http://localhost/photos/7"

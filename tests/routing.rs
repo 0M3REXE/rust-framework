@@ -297,7 +297,7 @@ async fn root_route_urls_match_url_to() {
         route.get("/", home);
     })
     .create();
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(laravel::url::route(home, ()).unwrap(), laravel::url::to("/"));
         assert_eq!(
             laravel::url::route(home, [("page", 2)]).unwrap(),
@@ -468,7 +468,7 @@ async fn domains_and_optional_parameters_work_together_with_links_and_redirects(
     app.get("/redirect")
         .await
         .assert_redirect_to_route(page, [("account", "acme")]);
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             laravel::url::route(page, [("account", "acme")]).unwrap(),
             "http://acme.example.com:8000/posts"
@@ -498,7 +498,7 @@ async fn optional_routes_generate_unambiguous_urls() {
         route.get("/archive/{year?}/{month?}", archive);
     })
     .create();
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             laravel::url::route(archive, ()).unwrap(),
             "http://example.com:8000/archive"
@@ -528,7 +528,7 @@ async fn urls_given_more_parameters_than_the_route_has_fail() {
         });
     })
     .create();
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             laravel::url::route(comment, (1, 2)).unwrap_err().to_string(),
             "unused parameter `2` for `integration::routing::comment` (/comments/{comment})"
@@ -545,7 +545,7 @@ async fn empty_values_dont_fill_required_parameters() {
         route.get("/comments/{comment}", comment);
     })
     .create();
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(
             laravel::url::route(comment, "").unwrap_err().to_string(),
             "missing parameter `comment` for `integration::routing::comment` (/comments/{comment})"
@@ -698,7 +698,7 @@ async fn signed_urls_cover_the_generated_domain() {
     })
     .create();
     let url = app
-        .scope(async { laravel::url::signed_route(page, [("account", "acme")]).unwrap() })
+        .scope(async || laravel::url::signed_route(page, [("account", "acme")]).unwrap())
         .await;
     let path = url.strip_prefix("http://acme.example.com:8000").unwrap();
     app.get(path).header("host", "acme.example.com:8000").await.assert_ok();
@@ -732,7 +732,7 @@ async fn static_route_text_matches_and_links_in_its_percent_encoded_form() {
     app.get("/@team:a+b").await.assert_ok();
 
     let (cafe_url, braces_url, signed) = app
-        .scope(async {
+        .scope(async || {
             (
                 laravel::url::route(cafe, ()).unwrap(),
                 laravel::url::route(literal_braces, 1).unwrap(),
@@ -965,7 +965,7 @@ async fn handlers_on_different_domains_require_distinct_identities() {
         }
     })
     .create();
-    let error = app.scope(async { laravel::url::route(page, ()).unwrap_err() }).await;
+    let error = app.scope(async || laravel::url::route(page, ()).unwrap_err()).await;
     assert!(error.to_string().contains("more than one route"), "{error}");
 }
 

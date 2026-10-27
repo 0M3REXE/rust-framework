@@ -157,12 +157,12 @@ async fn jobs_list_their_middleware_by_type_in_order() {
 async fn middleware_wrap_handle_in_order_on_the_sync_connection_dispatch_sync_and_test_attempts() {
     let app = application("sync");
 
-    app.scope(async { Guarded::new(Decision::Run).dispatch().await })
+    app.scope(async || Guarded::new(Decision::Run).dispatch().await)
         .await
         .unwrap();
     assert_eq!(take(&app).await, WRAPPED, "the sync connection");
 
-    app.scope(async { Guarded::new(Decision::Run).dispatch_sync().await })
+    app.scope(async || Guarded::new(Decision::Run).dispatch_sync().await)
         .await
         .unwrap();
     assert_eq!(take(&app).await, WRAPPED, "dispatch_sync");
@@ -241,10 +241,10 @@ async fn middleware_decide_how_an_attempt_ends() {
 async fn the_sync_connection_applies_middleware_decisions_once() {
     let app = application("sync");
 
-    app.scope(async { Guarded::new(Decision::Release).dispatch().await })
+    app.scope(async || Guarded::new(Decision::Release).dispatch().await)
         .await
         .unwrap();
-    app.scope(async { Guarded::new(Decision::Delete).dispatch_sync().await })
+    app.scope(async || Guarded::new(Decision::Delete).dispatch_sync().await)
         .await
         .unwrap();
     assert_eq!(
@@ -253,7 +253,7 @@ async fn the_sync_connection_applies_middleware_decisions_once() {
     );
 
     let error = app
-        .scope(async { Guarded::new(Decision::Fail).dispatch().await })
+        .scope(async || Guarded::new(Decision::Fail).dispatch().await)
         .await
         .unwrap_err();
     assert!(error.is::<Refused>(), "{error}");
@@ -319,7 +319,7 @@ async fn a_panic_choosing_middleware_fails_the_job() {
     }
 
     let app = application("sync");
-    let error = app.scope(async { Unchosen.dispatch().await }).await.unwrap_err();
+    let error = app.scope(async || Unchosen.dispatch().await).await.unwrap_err();
     assert!(error.to_string().contains("no middleware for you"), "{error}");
     let records = take(&app).await;
     assert!(

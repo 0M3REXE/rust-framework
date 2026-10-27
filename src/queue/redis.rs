@@ -174,7 +174,10 @@ impl RedisDriver {
         Self {
             redis,
             connection: config.connection.clone(),
-            block_for: config.block_for.filter(|block_for| !block_for.is_zero()),
+            block_for: config
+                .block_for
+                .map(Duration::from)
+                .filter(|block_for| !block_for.is_zero()),
             blocking: Mutex::new(None),
         }
     }

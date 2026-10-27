@@ -425,6 +425,7 @@ fn failed_job(row: &AnyRow) -> Result<FailedJob> {
 
 fn connection(database: &DatabaseManager, name: Option<&str>) -> Result<AnyConnection> {
     name.map_or_else(|| database.default_connection(), |name| database.connection(name))
+        .map(AnyConnection::detached)
 }
 
 pub(super) fn is_valid_table(table: &str) -> bool {

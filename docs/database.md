@@ -161,7 +161,7 @@ Routing follows the query method you call, because Laravel Omega never parses yo
 | `unprepared` | Writer | After success |
 | Queries through a transaction | Its writer | Same as above |
 
-Reads use the writer instead while a transaction is active on that connection in the current scope, when you force it, or when the connection is `sticky` and the current scope has modified records. Each HTTP request, console command, and `Application::scope` starts with fresh state. Rolling back a transaction doesn't clear the modified state. Outside an application context, reads always use the writer.
+Reads use the writer instead when you force it, or when the connection is `sticky` and the current scope has modified records. While a [transaction](#transactions) is open on the connection in the current scope, reads go through the transaction. Each HTTP request, console command, and `Application::scope` starts with fresh state. Rolling back a transaction doesn't clear the modified state. Outside an application context, reads always use the writer.
 
 With multiple hosts, Laravel Omega picks one at random and tries another host if one fails to connect. A configured reader that's unavailable returns an error rather than quietly falling back to the writer. `max_connections` and `acquire_timeout` apply to each host's pool separately.
 
@@ -630,8 +630,8 @@ connection.query("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
 ### Scalars, streaming, and multiple results
 
 ```rust
-let count = connection.query("SELECT COUNT(*) FROM users").scalar::<i64>().await?;
-let nullable = connection.query("SELECT NULL").scalar::<Option<String>>().await?;
+let count = connection.query("SELECT COUNT(*) FROM users").scalar::<i64>().await?.unwrap_or(0);
+let nullable: Option<Option<String>> = connection.query("SELECT NULL").scalar().await?;
 
 use laravel::stream::TryStreamExt;
 let mut cursor = connection.query("SELECT * FROM users ORDER BY id").cursor();
@@ -656,7 +656,7 @@ for result in results {
 
 An `each` callback can read your variables and call services, but it can't change a variable outside it, such as pushing to a `Vec`. To collect rows or keep a running total, loop over a `cursor` instead, as above.
 
-`scalar` reads the first column of the first row, which must be the only column. If there's no row, it returns `None`. SQL NULL needs an optional type and returns `Some(None)`.
+`scalar::<T>` reads the first column of the first row, which must be the only column, and returns an `Option<T>`: `None` when there's no row. A `COUNT(*)` always returns a row, so `unwrap_or(0)` only satisfies the type. SQL NULL needs an optional type and returns `Some(None)`.
 
 A cursor streams rows without collecting them and holds its connection until it finishes or you drop it. `each` awaits a callback for each row in turn and stops at the first error. The connection stays checked out while your callback runs, so avoid slow external work there when pool capacity matters. Use `cursor` directly when you need to `break` early or transform the stream.
 
@@ -698,7 +698,7 @@ Laravel Omega doesn't replay a query after a lost connection unless you opt in:
 
 ```rust
 let count = connection.query("SELECT COUNT(*) FROM users")
-    .retry_on_lost_connection().scalar::<i64>().await?;
+    .retry_on_lost_connection().scalar::<i64>().await?.unwrap_or(0);
 ```
 
 This replays the query once after reconnecting. Use it only for idempotent queries, because even a `SELECT` can call a function with side effects. Laravel Omega never replays transactions, cursors, or commits.
@@ -722,7 +722,7 @@ db::transaction(async |tx| {
 The closure is an async closure, so it can borrow the transaction and your local variables across awaits. It can also return a value. To run a transaction on another connection, call `transaction` on that connection, such as `db::connection("reporting")?.transaction(..)`.
 
 > [!WARNING]
-> Queries join the transaction only when they run through it, using `tx.query(...)` or `db::query!(tx, ...)`. A query through the connection, or a connection-free `db::query!`, runs on a separate pooled connection, outside the transaction. When the pool has only one connection, as in-memory SQLite in tests does, that query fails straight away, because the transaction holds the connection. A service that should take part in a transaction needs the transaction passed to it, such as `orders.close(tx, id)` taking `&mut AnyTransaction<'_>`. Likewise, calling `transaction` or `begin` on another connection inside the closure starts a separate transaction. On the same connection it returns an error straight away, because a second writer would wait for the transaction around it. Use `tx.begin()` to nest.
+> Queries join the transaction only when they run through it, using `tx.query(...)` or `db::query!(tx, ...)`. A query on the same connection that doesn't go through the transaction, such as a connection-free `db::query!` or one in a service you call, would run on a separate pooled connection, outside the transaction. So it returns an error straight away instead. Queries on other connections run normally, and so do the database cache, session, and queue stores, which keep their own state apart from your data. A service that should take part in a transaction needs the transaction passed to it, such as `orders.close(tx, id)` taking `&mut AnyTransaction<'_>`. Likewise, calling `transaction` or `begin` on another connection inside the closure starts a separate transaction. On the same connection it returns an error straight away, because a second writer would wait for the transaction around it. Use `tx.begin()` to nest.
 
 To manage a transaction yourself, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 

@@ -90,7 +90,7 @@ impl Worker {
         options: &JobOptions,
         started: Instant,
     ) -> Result<Processed> {
-        let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let timeout = options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from);
         let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
 
         let (outcome, context) = match exhausted(job, payload, options, errors.as_ref()).await {
@@ -149,7 +149,7 @@ impl Worker {
                 emit(JobProcessed {
                     job: info(payload, place),
                     outcome,
-                    duration,
+                    duration: duration.into(),
                 })
                 .await;
             })
@@ -212,7 +212,7 @@ impl Worker {
                         None => false,
                     };
                 if done {
-                    let timeout = options.timeout.unwrap_or(DEFAULT_TIMEOUT);
+                    let timeout = options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from);
                     self.fail(job, payload, place, timeout, error, context).await?
                 } else {
                     payload.report(error).await;
@@ -473,14 +473,13 @@ fn cache_failed(error: &Error) {
     tracing::warn!(target: "laravel::queue", %error, "A job's errors couldn't be counted in the cache");
 }
 
-fn backoff(delays: &[Duration], attempt: u32) -> Duration {
+fn backoff(delays: &[crate::time::ExactDuration], attempt: u32) -> Duration {
     let index = usize::try_from(attempt.saturating_sub(1)).unwrap_or(usize::MAX);
 
     delays
         .get(index)
         .or_else(|| delays.last())
-        .copied()
-        .unwrap_or(Duration::ZERO)
+        .map_or(Duration::ZERO, |delay| **delay)
 }
 
 fn info(payload: &Payload, place: Place<'_>) -> JobInfo {
@@ -505,7 +504,7 @@ mod tests {
 
     #[test]
     fn backoff_follows_the_delays_and_repeats_the_last() {
-        let delays = [Duration::from_secs(10), Duration::from_secs(60)];
+        let delays = [Duration::from_secs(10).into(), Duration::from_secs(60).into()];
 
         assert_eq!(backoff(&delays, 1), Duration::from_secs(10));
         assert_eq!(backoff(&delays, 2), Duration::from_secs(60));

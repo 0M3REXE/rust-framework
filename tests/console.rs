@@ -109,7 +109,7 @@ async fn command_introspection_is_scoped_and_returns_detached_complete_metadata(
         .assert_output_contains("mail:send")
         .assert_output_contains("route:list")
         .assert_output_contains("inspect:commands");
-    app.scope(async {
+    app.scope(async || {
         let definition = laravel::console::commands();
         assert_eq!(definition.get_name(), "app");
         assert!(definition.find_subcommand("email:send").is_some());
@@ -126,7 +126,7 @@ async fn concurrent_applications_have_separate_command_definitions() {
         .create();
     let second = Application::configure().replace_env(Env::default()).create();
     tokio::join!(
-        first.scope(async {
+        first.scope(async || {
             tokio::task::yield_now().await;
             assert!(
                 laravel::console::commands()
@@ -135,7 +135,7 @@ async fn concurrent_applications_have_separate_command_definitions() {
             );
             first.command("inspect:commands").await.assert_successful();
         }),
-        second.scope(async {
+        second.scope(async || {
             tokio::task::yield_now().await;
             assert!(
                 laravel::console::commands()

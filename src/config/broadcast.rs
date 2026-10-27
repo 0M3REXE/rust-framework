@@ -5,6 +5,7 @@ use std::fmt;
 use std::time::Duration;
 
 use super::Env;
+use crate::time::ExactDuration;
 
 /// Broadcasting connections, using the discard connection by default.
 #[derive(Clone, Debug)]
@@ -99,7 +100,7 @@ pub struct Reverb {
     /// The server's HTTP or HTTPS origin, without a path, query, or credentials.
     pub endpoint: String,
     /// The nonzero deadline for each outgoing request, ten seconds by default.
-    pub timeout: Duration,
+    pub timeout: ExactDuration,
 }
 
 impl Default for Reverb {
@@ -128,7 +129,7 @@ impl Reverb {
             key: key.into(),
             secret: secret.into(),
             endpoint: "http://localhost:8080".into(),
-            timeout: Duration::from_secs(10),
+            timeout: Duration::from_secs(10).into(),
         }
     }
 
@@ -192,7 +193,7 @@ pub(crate) fn validate(settings: &Reverb) -> Result<(), String> {
         );
     }
 
-    if settings.timeout.is_zero() || std::time::Instant::now().checked_add(settings.timeout).is_none() {
+    if settings.timeout.is_zero() || std::time::Instant::now().checked_add(*settings.timeout).is_none() {
         return Err("Reverb requires a finite, nonzero request timeout".into());
     }
 
@@ -250,7 +251,7 @@ mod tests {
         }
 
         let mut settings = Reverb::new("app", "key", "secret");
-        settings.timeout = Duration::ZERO;
+        settings.timeout = Duration::ZERO.into();
         assert!(validate(&settings).is_err());
     }
 

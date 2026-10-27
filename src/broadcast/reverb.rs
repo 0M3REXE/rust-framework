@@ -41,7 +41,7 @@ pub(super) async fn publish(settings: &Reverb, message: &super::Message) -> crat
             .post(&endpoint)
             .query(query)
             .body(body, "application/json")
-            .timeout(settings.timeout)
+            .timeout(*settings.timeout)
             .stream()
             .await
             .map_err(|error| transport_error(&error))?;

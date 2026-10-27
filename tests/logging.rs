@@ -201,7 +201,7 @@ async fn the_logger_writes_to_every_channel_and_layer() {
     {
         use tracing::Instrument;
 
-        app.scope(
+        app.scope(async || {
             async {
                 laravel::context::add("task_tenant", "acme");
                 laravel::task::spawn(async { tracing::warn!("async task log") })
@@ -222,8 +222,9 @@ async fn the_logger_writes_to_every_channel_and_layer() {
                     .unwrap()
                     .unwrap();
             }
-            .instrument(tracing::info_span!("task_parent")),
-        )
+            .instrument(tracing::info_span!("task_parent"))
+            .await
+        })
         .await;
     }
     drop(guard);
@@ -590,7 +591,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
                 assert_eq!(result.error_output(), "cache store `missing-store` isn't defined\n");
                 assert!(result.output().is_empty());
             }
-            app.scope(async { laravel::report(std::io::Error::other("separate reported failure")) })
+            app.scope(async || laravel::report(std::io::Error::other("separate reported failure")))
                 .await;
         });
         assert_eq!(reports.load(Ordering::Relaxed), 4);

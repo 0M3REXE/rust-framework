@@ -133,6 +133,11 @@ impl AnyConnection {
         ))
     }
 
+    /// A handle whose queries run on the pool even inside a transaction of this connection.
+    pub(crate) fn detached(self) -> Self {
+        dispatch!(self, AnyConnection, connection => connection.detached().into())
+    }
+
     /// The logical connection name, without opening the database.
     #[must_use]
     pub fn name(&self) -> &str {

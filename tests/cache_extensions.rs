@@ -96,7 +96,7 @@ async fn stores_use_drivers_registered_by_name() -> laravel::Result<()> {
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         cache::put("user", "Taylor", MINUTE).await?;
         assert_eq!(cache::get::<String>("user").await?.as_deref(), Some("Taylor"));
         assert_eq!(
@@ -151,7 +151,7 @@ async fn first_use_error(store: CustomStore) -> String {
         .create();
 
     app.boot().await.unwrap();
-    app.scope(async { cache::store("stub")?.get::<i64>("key").await })
+    app.scope(async || cache::store("stub")?.get::<i64>("key").await)
         .await
         .unwrap_err()
         .to_string()
@@ -202,7 +202,7 @@ async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel:
         "booting creates no store"
     );
 
-    app.scope(async {
+    app.scope(async || {
         let store = cache::store("flaky")?;
         let error = store.put("key", 1, MINUTE).await.unwrap_err();
         assert!(error.is::<std::io::Error>(), "{error}");
@@ -257,7 +257,7 @@ async fn panicking_drivers_fail_their_operations_and_are_tried_again() -> larave
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         let error = cache::put("key", 1, MINUTE).await.unwrap_err().to_string();
         assert!(error.contains("failed to create cache store `stub`"), "{error}");
         assert!(error.contains("panic at tests/cache_extensions.rs:"), "{error}");
@@ -288,7 +288,7 @@ async fn an_operation_that_stops_waiting_doesnt_cancel_its_stores_creation() -> 
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         let abandoned = tokio::time::timeout(Duration::from_millis(20), cache::put("key", 1, MINUTE)).await;
         assert!(
             abandoned.is_err(),
@@ -329,7 +329,7 @@ async fn a_driver_and_transient_service_cycle_fails_rather_than_hangs() {
 
     let error = tokio::time::timeout(
         Duration::from_secs(5),
-        app.scope(async { laravel::resolve::<Warmed>().await.map(drop) }),
+        app.scope(async || laravel::resolve::<Warmed>().await.map(drop)),
     )
     .await
     .expect("the cycle through the shared store must fail rather than hang")
@@ -357,7 +357,7 @@ async fn a_driver_needing_a_service_that_uses_its_store_fails_rather_than_hangs(
     let cycle = "`integration::cache_extensions::Warmed` depends on itself: integration::cache_extensions::Warmed \
                  → the cache store `stub` → integration::cache_extensions::Warmed";
 
-    let from_the_service = app.scope(async { laravel::resolve::<Warmed>().await.map(drop) });
+    let from_the_service = app.scope(async || laravel::resolve::<Warmed>().await.map(drop));
     let error = tokio::time::timeout(Duration::from_secs(5), from_the_service)
         .await
         .expect("the cycle is found when the service's factory creates the store")
@@ -365,7 +365,7 @@ async fn a_driver_needing_a_service_that_uses_its_store_fails_rather_than_hangs(
         .to_string();
     assert!(error.contains(cycle), "{error}");
 
-    let from_the_store = app.scope(cache::get::<i64>("key"));
+    let from_the_store = app.scope(async || cache::get::<i64>("key").await);
     let error = tokio::time::timeout(Duration::from_secs(5), from_the_store)
         .await
         .expect("the cycle is found when the store's creation builds the service")
@@ -395,7 +395,7 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
         })
         .create();
     let store = packaged.resolve::<StubStore>().await;
-    packaged.scope(cache::get::<i64>("key")).await?;
+    packaged.scope(async || cache::get::<i64>("key").await).await?;
     assert_eq!(
         store.reads(),
         ["laravel_cache_key"],
@@ -415,7 +415,7 @@ async fn packages_register_drivers_and_the_application_replaces_them() -> larave
         })
         .create();
     let store = replaced.resolve::<StubStore>().await;
-    replaced.scope(cache::get::<i64>("key")).await?;
+    replaced.scope(async || cache::get::<i64>("key").await).await?;
     assert!(store.reads().is_empty(), "the application's registration won");
     Ok(())
 }
@@ -444,9 +444,9 @@ async fn memo_app() -> laravel::Result<(Application, StubStore)> {
 #[tokio::test]
 async fn memoized_reads_reach_the_store_once_per_scope() -> laravel::Result<()> {
     let (app, stub) = memo_app().await?;
-    app.scope(cache::put("user", "Taylor", MINUTE)).await?;
+    app.scope(async || cache::put("user", "Taylor", MINUTE).await).await?;
 
-    app.scope(async {
+    app.scope(async || {
         let memo = cache::memo()?;
         assert_eq!(memo.get::<String>("user").await?.as_deref(), Some("Taylor"));
         assert_eq!(memo.get::<String>("user").await?.as_deref(), Some("Taylor"));
@@ -458,7 +458,7 @@ async fn memoized_reads_reach_the_store_once_per_scope() -> laravel::Result<()> 
     .await?;
     assert_eq!(stub.reads(), ["laravel_cache_user", "laravel_cache_missing"]);
 
-    app.scope(async { cache::memo()?.get::<String>("user").await }).await?;
+    app.scope(async || cache::memo()?.get::<String>("user").await).await?;
     assert_eq!(stub.reads().len(), 3, "another scope reads the store again");
     Ok(())
 }
@@ -467,7 +467,7 @@ async fn memoized_reads_reach_the_store_once_per_scope() -> laravel::Result<()> 
 async fn writes_through_any_repository_forget_memoized_values() -> laravel::Result<()> {
     let (app, stub) = memo_app().await?;
 
-    app.scope(async {
+    app.scope(async || {
         let memo = cache::memo()?;
         assert_eq!(memo.get::<i64>("count").await?, None);
 
@@ -496,7 +496,7 @@ async fn writes_through_any_repository_forget_memoized_values() -> laravel::Resu
 async fn memoized_many_reads_only_what_it_hasnt_seen() -> laravel::Result<()> {
     let (app, stub) = memo_app().await?;
 
-    app.scope(async {
+    app.scope(async || {
         cache::put_many([("a", 1), ("b", 2)], MINUTE).await?;
         let memo = cache::memo()?;
         memo.get::<i64>("a").await?;
@@ -516,7 +516,7 @@ async fn memoized_values_are_logged_when_read_from_the_store() -> laravel::Resul
     let (app, _stub) = memo_app().await?;
     let (lines, _guard) = crate::logging::Lines::capture();
 
-    app.scope(async {
+    app.scope(async || {
         cache::put("user", "Taylor", MINUTE).await?;
         let memo = cache::memo()?;
 

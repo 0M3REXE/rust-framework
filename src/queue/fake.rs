@@ -11,6 +11,7 @@ use super::chain::Link;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::context::Context;
+use crate::time::ExactDuration;
 
 /// Record this application's dispatched jobs without pushing or running them.
 ///
@@ -40,7 +41,7 @@ use crate::context::Context;
 /// let app = Application::configure()
 ///     .replace_env(laravel::config::Env::default())
 ///     .create();
-/// laravel::testing::__run(app.scope(async {
+/// laravel::testing::__run(app.scope(async || {
 ///     let queue = queue::fake();
 ///     ProcessPodcast { podcast_id: 42 }.dispatch().on_queue("podcasts").await.unwrap();
 ///     queue.assert_pushed::<ProcessPodcast>();
@@ -68,7 +69,7 @@ pub fn fake() -> QueueFake {
 /// An active queue fake and its typed assertions.
 ///
 /// The handle is not cloneable: its lifetime determines when the fake is active.
-#[must_use = "Keep the queue fake alive while exercising the application; dropping it restores dispatch."]
+#[must_use = "bind the queue fake to a name, as in `let queue = queue::fake();`, because dropping it restores dispatch, and `let _ = ..` drops it straight away"]
 pub struct QueueFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,
@@ -419,10 +420,10 @@ impl<J> Pushed<J> {
         &self.queue
     }
 
-    /// How long it was delayed, from when it was pushed. Compare it with a span or a duration, as
-    /// in `job.delay() == 5.minutes()`.
-    pub fn delay(&self) -> super::Delay {
-        super::Delay::from(self.delay)
+    /// How long it was delayed, from when it was pushed. It compares with the span or
+    /// duration you dispatched it with, as in `job.delay() == 5.minutes()`.
+    pub fn delay(&self) -> ExactDuration {
+        self.delay.into()
     }
 
     /// The jobs chained after it, in the order they'll run.

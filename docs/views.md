@@ -213,11 +213,11 @@ In your [HTTP tests](testing.md), you may assert on which view a response render
 app.get("/users")
     .await
     .assert_view_is("users.index")
-    .assert_view_has("users", ["Taylor", "Abigail"])
+    .assert_view_has("users.0.name", "Taylor")
     .assert_view_missing("errors");
 ```
 
-`assert_view_has` compares the view's own serialized data, not data [shared](#sharing-data-with-all-views) with every view.
+`assert_view_has` takes a dot-notation key, such as `users.0.name`, and compares the view's own serialized data, not data [shared](#sharing-data-with-all-views) with every view.
 
 <a name="other-template-engines"></a>
 ## Other template engines

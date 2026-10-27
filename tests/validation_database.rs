@@ -172,7 +172,7 @@ fn application(connection: ConnectionConfig) -> Application {
 }
 
 async fn seed(app: &Application) -> laravel::Result<()> {
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         for sql in [
             "DROP TABLE IF EXISTS users",
@@ -324,7 +324,7 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
     );
     assert!(
         matches!(
-            app.scope(rules.validate(&input)).await,
+            app.scope(async || rules.validate(&input).await).await,
             Err(ValidationError::Invalid(_))
         ),
         "a null ID skips no row"
@@ -358,7 +358,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         ),
     ] {
         let rules = Rules::new().field("email", [rule]);
-        let Err(ValidationError::Failed(error)) = app.scope(rules.validate(&input)).await else {
+        let Err(ValidationError::Failed(error)) = app.scope(async || rules.validate(&input).await).await else {
             panic!("validation should fail");
         };
         assert_eq!(error.status(), 500);
@@ -370,7 +370,7 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         (Rules::new().field("email", [rule]), built),
         (<MissingTable as Validate>::declared_rules(), MISSING_TABLE_RULE),
     ] {
-        let Err(ValidationError::Failed(error)) = app.scope(rules.validate(&input)).await else {
+        let Err(ValidationError::Failed(error)) = app.scope(async || rules.validate(&input).await).await else {
             panic!("validation should fail");
         };
         let location = error.location().map(|location| (location.file(), location.line()));

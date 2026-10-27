@@ -47,7 +47,7 @@ pub fn fake() -> BroadcastFake {
 }
 
 /// An active broadcast recording with assertions by event type or exact wire name.
-#[must_use = "keep the fake alive while exercising the application"]
+#[must_use = "bind the broadcast fake to a name, as in `let broadcasts = broadcast::fake();`, because dropping it restores broadcasting, and `let _ = ..` drops it straight away"]
 pub struct BroadcastFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,

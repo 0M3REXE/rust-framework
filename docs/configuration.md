@@ -165,9 +165,8 @@ Your application can have config sections of its own. A section is an ordinary R
 
 ```rust
 // src/config/services.rs
-use std::time::Duration;
-
 use laravel::config::Section;
+use laravel::time::ExactDuration;
 
 #[derive(Clone, Section)]
 pub struct Services {
@@ -181,7 +180,7 @@ pub struct Services {
 
     /// How long to wait for a third-party API before giving up.
     #[env("SERVICES_TIMEOUT", seconds, default = 10)]
-    pub timeout: Duration,
+    pub timeout: ExactDuration,
 }
 ```
 
@@ -195,7 +194,7 @@ Each field's `#[env(..)]` takes the variable's name, followed by any of these op
 | --- | --- |
 | `"NAME", "FALLBACK"` | The first of several variables that's set, such as `#[env("RUST_LOG", "LOG_LEVEL")]` |
 | `required` | One variable the application can't start without |
-| `seconds`, `minutes` | A whole number, as a `Duration` |
+| `seconds`, `minutes` | A whole number, as an [`ExactDuration`](time.md#lengths-of-time) or a `std::time::Duration` |
 | `separator = ","` | A list of strings, each trimmed, leaving out empty items |
 | `with = function` | The value a `fn(&Env) -> Option<T>` returns, such as one combined from several variables |
 | `default = ..` | The field's default, such as `8000`. A string literal converts into the field's type, as `"127.0.0.1"` does for a `String` or a `PathBuf` |

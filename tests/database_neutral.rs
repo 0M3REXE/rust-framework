@@ -1686,7 +1686,7 @@ async fn default_macros_share_typed_pools_capture_identity_and_isolate_scoped_de
         typed.query("SELECT value FROM records").scalar::<i64>().await?,
         Some(17)
     );
-    app.scope(async {
+    app.scope(async || {
         let captured = db::query!("SELECT value FROM records");
         db::using_connection("reporting", async {
             assert_eq!(captured.scalar::<i64>().await?, Some(17));
@@ -1727,7 +1727,7 @@ async fn default_macros_share_typed_pools_capture_identity_and_isolate_scoped_de
         Ok::<_, laravel::Error>(())
     })
     .await?;
-    app.scope(async {
+    app.scope(async || {
         assert!(!db::default_connection().unwrap().has_modified_records());
     })
     .await;

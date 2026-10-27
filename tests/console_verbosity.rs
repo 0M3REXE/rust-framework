@@ -134,7 +134,7 @@ async fn global_flags_select_thresholds_without_command_fields() {
             assert_eq!(lines.contains(&"debug detail"), details >= 3, "{command}");
             assert_eq!(
                 application
-                    .scope(async { laravel::resolve::<Work>().await.unwrap().0.load(Ordering::Relaxed) })
+                    .scope(async || { laravel::resolve::<Work>().await.unwrap().0.load(Ordering::Relaxed) })
                     .await,
                 4
             );
@@ -163,7 +163,7 @@ async fn quiet_suppresses_all_ordinary_output_and_progress_but_keeps_errors_and_
         );
         assert_eq!(
             application
-                .scope(async { laravel::resolve::<Work>().await.unwrap().0.load(Ordering::Relaxed) })
+                .scope(async || { laravel::resolve::<Work>().await.unwrap().0.load(Ordering::Relaxed) })
                 .await,
             4
         );

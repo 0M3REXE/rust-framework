@@ -1,4 +1,3 @@
-use std::future::IntoFuture;
 use std::sync::Mutex;
 
 use laravel::Application;
@@ -129,19 +128,16 @@ async fn jobs_are_named_by_their_path_unless_they_choose_a_name() {
     let options = ProcessPodcast::options();
     assert_eq!(options.queue, Some("podcasts"));
     assert_eq!(options.tries, Some(3));
-    assert_eq!(
-        options.backoff,
-        [std::time::Duration::from_secs(10), std::time::Duration::from_secs(60)]
-    );
-    assert_eq!(options.timeout, Some(std::time::Duration::from_secs(120)));
-    assert_eq!(options.retry_for, Some(std::time::Duration::from_secs(3600)));
+    assert_eq!(options.backoff, [10.seconds(), 1.minutes()]);
+    assert_eq!(options.timeout, Some(2.minutes().into()));
+    assert_eq!(options.retry_for, Some(1.hours().into()));
     assert_eq!(Ping::options(), queue::JobOptions::new());
 }
 
 #[tokio::test]
 async fn the_sync_connection_runs_jobs_in_a_fresh_context_with_the_dispatching_contexts_values() {
     let app = configure("sync").create();
-    app.scope(async {
+    app.scope(async || {
         laravel::context::add("tenant", "acme");
 
         ProcessPodcast::new(42).dispatch().await.unwrap();
@@ -162,7 +158,7 @@ async fn the_sync_connection_runs_jobs_in_a_fresh_context_with_the_dispatching_c
 async fn sync_failures_run_the_failed_hook_once_and_return_the_error() {
     let app = configure("sync").create();
     let errors = app
-        .scope(async {
+        .scope(async || {
             let returned = ProcessPodcast::new(1).then("error").dispatch().await.unwrap_err();
             let failed = ProcessPodcast::new(2).then("fail").dispatch().await.unwrap_err();
             let panicked = ProcessPodcast::new(3).then("panic").dispatch().await.unwrap_err();
@@ -190,7 +186,7 @@ async fn sync_failures_run_the_failed_hook_once_and_return_the_error() {
 #[tokio::test]
 async fn dispatch_sync_runs_jobs_now_whatever_the_default_connection() {
     let app = configure("discard").create();
-    app.scope(async {
+    app.scope(async || {
         Ping.dispatch().await.unwrap();
         assert!(records(&app).await.is_empty(), "the discard connection discards jobs");
 
@@ -216,13 +212,13 @@ async fn dispatch_sync_runs_jobs_now_whatever_the_default_connection() {
 async fn dispatching_to_an_undefined_connection_fails() {
     let app = configure("sync").create();
     let error = app
-        .scope(Ping.dispatch().on_connection("beanstalkd").into_future())
+        .scope(async || Ping.dispatch().on_connection("beanstalkd").await)
         .await
         .unwrap_err();
 
     assert_eq!(error.to_string(), "queue connection `beanstalkd` isn't defined");
     assert_eq!(
-        app.scope(async { queue::manager().connection_names() }).await,
+        app.scope(async || { queue::manager().connection_names() }).await,
         ["database", "discard", "redis", "sqs", "sync"],
     );
 }
@@ -242,7 +238,7 @@ async fn the_application_refuses_to_start_with_an_undefined_default_connection()
 #[tokio::test]
 async fn fakes_record_jobs_with_where_they_were_sent() {
     let app = configure("sync").create();
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         let id = ProcessPodcast::new(42)
             .dispatch()
@@ -265,9 +261,11 @@ async fn fakes_record_jobs_with_where_they_were_sent() {
         let pushed = queue.pushed::<ProcessPodcast>();
         assert_eq!(pushed[0].id(), id);
         assert_eq!(pushed[0].connection(), "database");
-        assert_eq!(pushed[0].delay(), std::time::Duration::from_secs(300));
         assert_eq!(pushed[0].delay(), 5.minutes());
+        assert_eq!(pushed[0].delay(), std::time::Duration::from_secs(300));
         assert_ne!(pushed[0].delay(), 4.minutes());
+        assert_ne!(pushed[0].delay(), 300.milliseconds());
+        assert_eq!(pushed[1].delay(), std::time::Duration::ZERO);
         assert_eq!(queue.pushed::<Ping>()[0].queue(), "default");
     })
     .await;
@@ -278,7 +276,7 @@ async fn fakes_record_jobs_with_where_they_were_sent() {
 #[tokio::test]
 async fn bulk_dispatches_push_each_job_where_it_goes_in_order() {
     let app = configure("sync").create();
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         let ids = queue::bulk((ProcessPodcast::new(1), Ping, ProcessPodcast::new(2)))
             .on_connection("database")
@@ -324,14 +322,14 @@ async fn bulk_dispatches_push_each_job_where_it_goes_in_order() {
 async fn bulk_dispatches_on_sync_run_in_order_and_stop_at_the_first_error() {
     let app = configure("sync").create();
     let error = app
-        .scope(
+        .scope(async || {
             queue::bulk([
                 ProcessPodcast::new(1),
                 ProcessPodcast::new(2).then("error"),
                 ProcessPodcast::new(3),
             ])
-            .into_future(),
-        )
+            .await
+        })
         .await
         .unwrap_err();
 
@@ -349,7 +347,7 @@ async fn bulk_dispatches_on_sync_run_in_order_and_stop_at_the_first_error() {
 #[tokio::test]
 async fn selective_fakes_let_other_jobs_run_and_dropping_a_fake_restores_dispatch() {
     let app = configure("sync").create();
-    app.scope(async {
+    app.scope(async || {
         {
             let queue = queue::fake().only::<Ping>();
             Ping.dispatch().await.unwrap();
@@ -379,7 +377,7 @@ async fn selective_fakes_let_other_jobs_run_and_dropping_a_fake_restores_dispatc
 )]
 async fn failed_fake_assertions_name_the_recorded_jobs() {
     let app = configure("sync").create();
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         Renamed.dispatch().await.unwrap();
         queue.assert_pushed::<Ping>();
@@ -401,7 +399,7 @@ async fn handlers_dispatch_jobs() {
             });
         })
         .create();
-    let queue = app.scope(async { queue::fake() }).await;
+    let queue = app.scope(async || queue::fake()).await;
 
     app.post("/podcasts").await.assert_ok().assert_see("queued");
     queue.assert_pushed_where::<ProcessPodcast>(|job| job.podcast_id == 42);
@@ -544,7 +542,7 @@ pub(crate) mod database {
                 config.database.connections.insert("primary".into(), connection);
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection()?;
             connection.query("DROP TABLE IF EXISTS jobs").statement().await?;
             connection.query(create_table(connection.driver())).statement().await
@@ -634,7 +632,7 @@ pub(crate) mod database {
         let now = now.as_second();
 
         let (first, rows) = app
-            .scope(async {
+            .scope(async || {
                 laravel::context::add("tenant", "acme");
                 laravel::context::add_hidden("token", "secret");
                 let first = ProcessPodcast::new(42).dispatch().await.unwrap();
@@ -676,7 +674,7 @@ pub(crate) mod database {
 
     pub(crate) async fn transaction_contract(app: &Application) {
         let (during, after) = app
-            .scope(async {
+            .scope(async || {
                 db::default_connection()?.query("DELETE FROM jobs").statement().await?;
                 let connection = db::default_connection().unwrap();
                 let during = connection
@@ -709,7 +707,7 @@ pub(crate) mod database {
 
     pub(crate) async fn bulk_contract(app: &Application) {
         let (ids, during, after) = app
-            .scope(async {
+            .scope(async || {
                 db::default_connection()?.query("DELETE FROM jobs").statement().await?;
                 let connection = db::default_connection().unwrap();
                 let (ids, during) = connection
@@ -774,7 +772,7 @@ pub(crate) mod database {
             })
             .create();
         let during = app
-            .scope(async {
+            .scope(async || {
                 db::default_connection()
                     .unwrap()
                     .transaction(async |_| {

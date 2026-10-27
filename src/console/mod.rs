@@ -221,7 +221,7 @@ pub trait Command: clap::Parser + Send + 'static {
 ///
 /// ```
 /// # let app = laravel::Application::configure().replace_env(laravel::config::Env::default()).create();
-/// # laravel::testing::__run(app.scope(async {
+/// # laravel::testing::__run(app.scope(async || {
 /// let definition = laravel::console::commands();
 /// assert!(definition.find_subcommand("route:list").is_some());
 /// # }));

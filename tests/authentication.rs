@@ -426,7 +426,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
 async fn with_taylor() -> (Application, Arc<Users>) {
     let users = Arc::new(Users::default());
     let app = app(&users);
-    let password = app.scope(hash::make("secret-password")).await.unwrap();
+    let password = app.scope(async || hash::make("secret-password").await).await.unwrap();
     users.add("taylor@example.com", Some(password));
 
     (app, users)
@@ -689,7 +689,7 @@ async fn a_password_changed_elsewhere_logs_the_session_out() {
     let response = log_in(&app, "secret-password", false).await;
 
     let taylor = users.get("taylor@example.com");
-    let rehashed = app.scope(hash::make("secret-password")).await.unwrap();
+    let rehashed = app.scope(async || hash::make("secret-password").await).await.unwrap();
     users.update(taylor.id, |user| user.password = Some(rehashed));
 
     app.get("/dashboard")
@@ -766,7 +766,7 @@ async fn hashes_with_other_rounds_are_upgraded_when_users_log_in() {
         .for_testing(env!("CARGO_MANIFEST_DIR"))
         .with_env("BCRYPT_ROUNDS", "5")
         .create();
-    let password = older.scope(hash::make("secret-password")).await.unwrap();
+    let password = older.scope(async || hash::make("secret-password").await).await.unwrap();
     users.add("taylor@example.com", Some(password));
 
     let response = log_in(&app, "secret-password", false).await;

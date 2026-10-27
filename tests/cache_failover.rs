@@ -123,7 +123,7 @@ fn configure() -> (ApplicationBuilder, FlakyStore, FlakyStore) {
 async fn the_first_store_that_works_is_used() -> laravel::Result<()> {
     let (app, primary, _backup) = app();
 
-    app.scope(async {
+    app.scope(async || {
         cache::put("user", "Taylor", MINUTE).await?;
         assert_eq!(
             cache::store("primary")?.get::<String>("user").await?.as_deref(),
@@ -162,7 +162,7 @@ async fn a_store_that_starts_failing_is_logged_once() -> laravel::Result<()> {
             .collect::<Vec<_>>()
     };
 
-    app.scope(async {
+    app.scope(async || {
         primary.set_down(true);
         cache::put("a", 1, MINUTE).await?;
         cache::get::<i64>("a").await?;
@@ -183,7 +183,7 @@ async fn a_store_that_starts_failing_is_logged_once() -> laravel::Result<()> {
         "failover"
     );
 
-    app.scope(async {
+    app.scope(async || {
         primary.set_down(false);
         cache::get::<i64>("a").await?;
         primary.set_down(true);
@@ -204,7 +204,7 @@ async fn when_every_store_fails_the_last_error_is_returned() -> laravel::Result<
     primary.set_down(true);
     backup.set_down(true);
 
-    app.scope(async {
+    app.scope(async || {
         let error = cache::get::<i64>("a").await.unwrap_err();
         assert_eq!(error.status(), 503);
         assert!(error.to_string().contains("The flaky store is down"));
@@ -218,7 +218,7 @@ async fn locks_always_use_the_first_store() -> laravel::Result<()> {
     let (app, primary, _backup) = app();
     primary.set_down(true);
 
-    app.scope(async {
+    app.scope(async || {
         let lock = cache::lock("reports", MINUTE)?;
         let error = lock.acquire().await.unwrap_err();
         assert_eq!(error.status(), 503);
@@ -242,7 +242,7 @@ async fn the_default_failover_store_falls_back_to_memory() -> laravel::Result<()
         .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         cache::put("user", "Taylor", MINUTE).await?;
         assert_eq!(cache::get::<String>("user").await?.as_deref(), Some("Taylor"));
         assert_eq!(

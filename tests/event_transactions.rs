@@ -141,7 +141,7 @@ async fn marked_events_dispatch_after_commit_and_are_discarded_on_rollback() {
 #[tokio::test]
 async fn marked_events_dispatch_immediately_without_a_transaction() -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         create_orders().await?;
         OrderPlaced { id: 3 }.dispatch().await
     })
@@ -171,7 +171,7 @@ async fn events_held_by_another_connections_transaction_dispatch_when_it_commits
         })
         .create();
     let result: laravel::Result<()> = app
-        .scope(async {
+        .scope(async || {
             db::default_connection_for::<Sqlite>()?
                 .transaction(async |_| {
                     db::connection_for::<Sqlite>("reporting")?
@@ -192,7 +192,7 @@ async fn events_held_by_another_connections_transaction_dispatch_when_it_commits
 async fn savepoint_events_wait_for_the_root_and_rolled_back_savepoints_discard_theirs() -> laravel::Result<()> {
     let app = application();
     let records = app.resolve::<Records>().await;
-    app.scope(async {
+    app.scope(async || {
         create_orders().await?;
         db::default_connection_for::<Sqlite>()?
             .transaction(async |tx| {
@@ -234,7 +234,7 @@ async fn listener_failures_after_commit_keep_committed_data() -> laravel::Result
             events.listen(|_: Event<Rejected>| async { Err(laravel::Error::msg(500, "Listener failed")) });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         create_orders().await?;
         let connection = db::default_connection_for::<Sqlite>()?;
         let error = connection
@@ -256,7 +256,7 @@ async fn listener_failures_after_commit_keep_committed_data() -> laravel::Result
 async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() -> laravel::Result<()> {
     let app = application();
     let records = app.resolve::<Records>().await;
-    app.scope(async {
+    app.scope(async || {
         create_orders().await?;
         let connection = db::default_connection_for::<Sqlite>()?;
         let rejected: laravel::Result<()> = connection
@@ -288,7 +288,7 @@ async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() 
 #[tokio::test]
 async fn fakes_record_marked_events_when_the_transaction_commits() -> laravel::Result<()> {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         create_orders().await?;
         let events = Arc::new(event::fake());
         let connection = db::default_connection_for::<Sqlite>()?;
@@ -371,7 +371,7 @@ async fn after_commit_listeners_wait_while_the_others_run_immediately() -> larav
         events.listen(record_shipment);
     });
     let records = app.resolve::<Records>().await;
-    app.scope(async {
+    app.scope(async || {
         assert!(
             ship(1, Err(laravel::Error::msg(409, "Shipment rejected")))
                 .await
@@ -409,7 +409,7 @@ async fn tagged_after_commit_listeners_are_discovered_and_failures_follow_the_co
             Err(laravel::Error::msg(500, "Notification failed"))
         });
     });
-    let error = app.scope(ship(4, Ok(()))).await.unwrap_err();
+    let error = app.scope(async || ship(4, Ok(())).await).await.unwrap_err();
     assert!(error.is::<db::AfterCommitError>());
     assert_eq!(app.resolve::<Records>().await.all(), ["notified 4"]);
     Ok(())
@@ -432,7 +432,7 @@ async fn background_after_commit_listeners_are_scheduled_separately_at_commit() 
             }
         }
     };
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection_for::<Sqlite>()?;
         let shipped = wait_for(1);
         let rejected: laravel::Result<()> = connection

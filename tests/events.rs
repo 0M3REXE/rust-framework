@@ -85,7 +85,7 @@ async fn derived_generic_events_dispatch_themselves() {
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         Imported(7_u64).dispatch().await.unwrap();
         Imported("unheard").dispatch().await.unwrap();
     })
@@ -127,7 +127,7 @@ async fn providers_and_builder_hooks_see_final_config_and_preserve_order() {
             });
         })
         .create();
-    app.scope(event::dispatch(Empty)).await.unwrap();
+    app.scope(async || event::dispatch(Empty).await).await.unwrap();
     assert_eq!(
         app.resolve::<Records>().await.all(),
         [
@@ -171,9 +171,12 @@ async fn one_owned_non_clone_payload_is_shared_and_released() {
             }
         })
         .create();
-    app.scope(event::dispatch(Payload {
-        drops: Arc::clone(&drops),
-    }))
+    app.scope(async || {
+        event::dispatch(Payload {
+            drops: Arc::clone(&drops),
+        })
+        .await
+    })
     .await
     .unwrap();
     let addresses = addresses.lock().unwrap();
@@ -189,9 +192,11 @@ async fn dispatch_without_listeners_succeeds_and_exact_types_are_used() {
             events.listen(record);
         })
         .create();
-    app.scope(event::dispatch(Empty)).await.unwrap();
+    app.scope(async || event::dispatch(Empty).await).await.unwrap();
     assert!(app.resolve::<Records>().await.all().is_empty());
-    app.scope(event::dispatch(OrderPlaced { id: 7 })).await.unwrap();
+    app.scope(async || event::dispatch(OrderPlaced { id: 7 }).await)
+        .await
+        .unwrap();
     assert_eq!(app.resolve::<Records>().await.all(), ["7"]);
 }
 
@@ -209,7 +214,9 @@ async fn returning_early_only_skips_that_listeners_work() {
                 .listen(record);
         })
         .create();
-    app.scope(event::dispatch(OrderPlaced { id: 0 })).await.unwrap();
+    app.scope(async || event::dispatch(OrderPlaced { id: 0 }).await)
+        .await
+        .unwrap();
     assert_eq!(app.resolve::<Records>().await.all(), ["0"]);
 }
 
@@ -229,7 +236,10 @@ async fn errors_preserve_their_type_stop_later_listeners_and_reach_http_reportin
             });
         })
         .create();
-    let error = app.scope(event::dispatch(OrderPlaced { id: 1 })).await.unwrap_err();
+    let error = app
+        .scope(async || event::dispatch(OrderPlaced { id: 1 }).await)
+        .await
+        .unwrap_err();
     assert!(error.is::<std::io::Error>());
     app.post("/orders")
         .await
@@ -247,7 +257,11 @@ async fn missing_injection_is_a_dispatch_error_naming_the_listener_and_service()
             events.listen(needs_missing);
         })
         .create();
-    let error = app.scope(event::dispatch(Empty)).await.unwrap_err().to_string();
+    let error = app
+        .scope(async || event::dispatch(Empty).await)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("needs_missing"), "{error}");
     assert!(error.contains("Missing"), "{error}");
     assert!(error.contains("register it"), "{error}");
@@ -270,7 +284,7 @@ fn listeners_can_dispatch_other_events_without_deadlocking() {
                         events.listen(nested).listen(record);
                     })
                     .create();
-                app.scope(event::dispatch(Empty)).await.unwrap();
+                app.scope(async || event::dispatch(Empty).await).await.unwrap();
                 sent.send(app.resolve::<Records>().await.all()).unwrap();
             });
     });
@@ -304,11 +318,11 @@ async fn concurrent_dispatches_overlap_and_keep_their_own_context() {
         .create();
     tokio::time::timeout(Duration::from_secs(5), async {
         let (first, second) = tokio::join!(
-            app.scope(async {
+            app.scope(async || {
                 laravel::context::add("order", 1u64);
                 event::dispatch(OrderPlaced { id: 1 }).await
             }),
-            app.scope(async {
+            app.scope(async || {
                 laravel::context::add("order", 2u64);
                 event::dispatch(OrderPlaced { id: 2 }).await
             }),
@@ -355,9 +369,12 @@ async fn cancelling_dispatch_drops_current_work_and_skips_remaining_listeners() 
         })
         .create();
     {
-        let future = app.scope(event::dispatch(Cancelled {
-            dropped: Arc::clone(&dropped),
-        }));
+        let future = app.scope(async || {
+            event::dispatch(Cancelled {
+                dropped: Arc::clone(&dropped),
+            })
+            .await
+        });
         tokio::pin!(future);
         tokio::time::timeout(Duration::from_secs(5), async {
             tokio::select! { _ = &mut future => panic!("listener must remain pending"), () = entered.notified() => {} }
@@ -406,7 +423,10 @@ async fn custom_crate_discovery_is_opt_in_scoped_sorted_idempotent_and_per_appli
             events.listen(record);
         })
         .create();
-    manual.scope(event::dispatch(OrderPlaced { id: 1 })).await.unwrap();
+    manual
+        .scope(async || event::dispatch(OrderPlaced { id: 1 }).await)
+        .await
+        .unwrap();
     assert_eq!(manual.resolve::<Records>().await.all(), ["1"]);
     for id in [2, 3] {
         let app = configure()
@@ -418,7 +438,9 @@ async fn custom_crate_discovery_is_opt_in_scoped_sorted_idempotent_and_per_appli
                     .discover(env!("CARGO_CRATE_NAME"));
             })
             .create();
-        app.scope(event::dispatch(OrderPlaced { id })).await.unwrap();
+        app.scope(async || event::dispatch(OrderPlaced { id }).await)
+            .await
+            .unwrap();
         assert_eq!(
             app.resolve::<Records>().await.all(),
             [
@@ -428,7 +450,7 @@ async fn custom_crate_discovery_is_opt_in_scoped_sorted_idempotent_and_per_appli
                 format!("z {id}")
             ]
         );
-        app.scope(event::dispatch(Empty)).await.unwrap();
+        app.scope(async || event::dispatch(Empty).await).await.unwrap();
         assert_eq!(app.resolve::<Records>().await.all().last().unwrap(), "conditional");
     }
 }
@@ -561,7 +583,7 @@ async fn background_failures_and_panics_are_reported_once_and_stop_later_listene
                     .listen(record);
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             event::dispatch_background(OrderPlaced { id: 1 }).unwrap();
         })
         .await;

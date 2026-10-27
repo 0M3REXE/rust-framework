@@ -83,7 +83,7 @@ async fn attachments_are_sent_as_multipart_forms_with_their_fields() {
     let url = server().await;
     let directory = TempDir::with_files("http-uploads", &[("report.pdf", "%PDF report")]);
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let received: Value = client::post(format!("{url}/upload"))
             .attach("photo", Attachment::from_data("png bytes", "taylor.png"))
             .attach("report", Attachment::from_path(directory.join("report.pdf")).named("q3.pdf"))
@@ -113,7 +113,7 @@ async fn retries_send_attached_files_again() {
     let url = server().await;
     let directory = TempDir::with_files("http-upload-retries", &[("data.csv", "a,b\n1,2\n")]);
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let received: Value = client::post(format!("{url}/flaky"))
             .attach("data", Attachment::from_path(directory.join("data.csv")))
             .retry(2, 0.seconds())
@@ -133,7 +133,7 @@ async fn files_are_sent_as_raw_bodies_with_their_length() {
     let url = server().await;
     let directory = TempDir::with_files("http-raw-body", &[("backup.zip", "zip contents")]);
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let received: Value = client::put(format!("{url}/raw"))
             .body_file(directory.join("backup.zip"), "application/zip")
             .await
@@ -156,7 +156,7 @@ async fn relative_paths_are_in_the_base_path_and_fakes_see_the_files() {
         .replace_env(Env::default())
         .with_config(move |config, _| config.app.base_path = base_path)
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
 
         client::post("https://example.com/reports")
@@ -183,7 +183,7 @@ async fn relative_paths_are_in_the_base_path_and_fakes_see_the_files() {
 #[tokio::test]
 async fn unreadable_files_and_attachments_on_raw_bodies_are_invalid() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let _http = client::fake();
 
         let error = client::post("https://example.com")
@@ -230,7 +230,7 @@ async fn received_uploads_can_be_forwarded() {
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let http = client::fake();
 
         app.post("/photos")

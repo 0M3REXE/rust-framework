@@ -19,7 +19,7 @@ mod testing;
 pub(crate) mod web;
 
 use self::disk::Backend;
-pub use self::disk::{ByteStream, Disk, EntryStream, Metadata, ReadFile, Transfer};
+pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile, Transfer};
 pub use self::error::{Error, Result};
 pub use self::testing::{FakeDisk, fake};
 pub use self::web::{FileResponse, SignedRequest};
@@ -275,7 +275,7 @@ macro_rules! default_disk_operation {
 
 default_disk_operation! {
     /// Write bytes on the default disk.
-    fn put(path: &str, contents: impl Into<bytes::Bytes>) -> Result<()>;
+    fn put(path: &str, contents: impl Contents) -> Result<()>;
     /// Read bytes from the default disk with the default buffered-read limit.
     fn get(path: &str) -> Result<bytes::Bytes>;
     /// Read bytes from the default disk with an explicit limit.

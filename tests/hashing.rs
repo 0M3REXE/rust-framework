@@ -12,7 +12,7 @@ fn app(rounds: &str) -> Application {
 #[tokio::test]
 async fn passwords_hash_as_2y_with_the_configured_rounds_and_check() {
     app("5")
-        .scope(async {
+        .scope(async || {
             let hash = hash::make("secret-password").await?;
 
             assert!(hash.as_str().starts_with("$2y$05$"), "{}", hash.as_str());
@@ -28,24 +28,27 @@ async fn passwords_hash_as_2y_with_the_configured_rounds_and_check() {
 
 #[tokio::test]
 async fn hashes_need_rehashing_unless_they_are_2y_with_the_configured_rounds() {
-    let hash = app("4").scope(hash::make("secret-password")).await.unwrap();
+    let hash = app("4")
+        .scope(async || hash::make("secret-password").await)
+        .await
+        .unwrap();
     let as_2b = hash.as_str().replacen("$2y$", "$2b$", 1);
 
     app("4")
-        .scope(async {
+        .scope(async || {
             assert!(!hash::needs_rehash(&hash));
             assert!(hash::needs_rehash(&as_2b));
             assert!(hash::needs_rehash(""));
             assert!(hash::needs_rehash("secret-password"));
         })
         .await;
-    app("5").scope(async { assert!(hash::needs_rehash(&hash)) }).await;
+    app("5").scope(async || assert!(hash::needs_rehash(&hash))).await;
 }
 
 #[tokio::test]
 async fn passwords_over_72_bytes_are_refused_rather_than_cut_short() {
     app("4")
-        .scope(async {
+        .scope(async || {
             let at_limit = "é".repeat(36);
             let hash = hash::make(&at_limit).await.unwrap();
             assert!(hash::check(&at_limit, &hash).await);
@@ -77,7 +80,10 @@ async fn rounds_set_out_of_range_in_code_fail_to_hash() {
         .with_config(|config, _| config.hashing.rounds = 40)
         .create();
 
-    let error = app.scope(hash::make("secret-password")).await.unwrap_err();
+    let error = app
+        .scope(async || hash::make("secret-password").await)
+        .await
+        .unwrap_err();
 
     assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }

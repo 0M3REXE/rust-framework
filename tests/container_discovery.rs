@@ -255,7 +255,7 @@ async fn failures_name_the_function_that_registered_the_service() {
 async fn services_are_only_discovered_for_crates_that_opt_in() {
     let app = Application::configure().replace_env(Env::default()).create();
 
-    app.scope(async {
+    app.scope(async || {
         let Err(error) = laravel::resolve::<Mailer>().await else {
             panic!("services shouldn't be discovered without opting in");
         };

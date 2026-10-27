@@ -54,12 +54,12 @@ async fn lookups(app: &Application) -> usize {
 async fn results_are_remembered_for_the_rest_of_the_context() {
     let app = app();
 
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(current_team().await.unwrap(), "team 1");
         assert_eq!(current_team().await.unwrap(), "team 1");
     })
     .await;
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(current_team().await.unwrap(), "team 2");
     })
     .await;
@@ -71,7 +71,7 @@ async fn results_are_remembered_for_the_rest_of_the_context() {
 async fn concurrent_calls_share_one_computation() {
     let app = app();
 
-    app.scope(async {
+    app.scope(async || {
         let (first, second) = tokio::join!(current_team(), current_team());
         assert_eq!(first.unwrap(), "team 1");
         assert_eq!(second.unwrap(), "team 1");
@@ -85,7 +85,7 @@ async fn concurrent_calls_share_one_computation() {
 async fn arguments_are_the_key() {
     let app = app();
 
-    app.scope(async {
+    app.scope(async || {
         let taylor = || ("Taylor".to_owned(), "Otwell".to_owned());
         assert_eq!(find_user(1, taylor()).await.unwrap(), "1: Taylor Otwell");
         assert_eq!(find_user(1, taylor()).await.unwrap(), "1: Taylor Otwell");
@@ -104,7 +104,7 @@ async fn arguments_are_the_key() {
 async fn errors_are_remembered_too() {
     let app = app();
 
-    app.scope(async {
+    app.scope(async || {
         assert_eq!(failing(0).await, Err("no".to_owned()));
         assert_eq!(failing(0).await, Err("no".to_owned()));
         assert_eq!(failing(3).await, Ok(3));

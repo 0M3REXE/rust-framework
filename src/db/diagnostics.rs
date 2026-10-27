@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use crate::Result;
 
 use super::{Backend, Connection, DatabaseManager, Entry};
+use crate::time::ExactDuration;
 
 /// A binding's Rust type and its optionally disclosed diagnostic value. Values are redacted by default.
 #[derive(Clone, Debug)]
@@ -30,7 +30,7 @@ pub struct QueryInfo {
     /// Whether this is a read-routed operation. Writer overrides and transactions still take precedence.
     pub read: bool,
     /// The time spent executing SQL, excluding pool acquisition.
-    pub elapsed: Duration,
+    pub elapsed: ExactDuration,
 }
 
 impl QueryInfo {

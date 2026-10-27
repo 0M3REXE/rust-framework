@@ -191,7 +191,7 @@ To keep flash data around for one more request, use `reflash`, or `keep` for spe
 
 ```rust
 session.reflash();
-session.keep(&["status", "error"]);
+session.keep(["status", "error"]);
 ```
 
 To store flash data for the current request only, use `now`:

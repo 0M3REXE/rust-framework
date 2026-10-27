@@ -162,7 +162,7 @@ async fn count_rows(app: &Application, table: &str) -> laravel::Result<i64> {
 }
 
 async fn count_expired(app: &Application, table: &str) -> laravel::Result<i64> {
-    let now = app.scope(async { laravel::now().timestamp().as_second() }).await;
+    let now = app.scope(async || laravel::now().timestamp().as_second()).await;
     let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
     let placeholder = if connection.driver() == Driver::Postgres {
         "$1"
@@ -367,7 +367,36 @@ async fn sqlite_stores_values_in_their_tables() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite");
     let app = application(sqlite(&directory)).await?;
 
-    app.scope(store_contract(&app)).await
+    app.scope(async || store_contract(&app).await).await
+}
+
+#[tokio::test]
+async fn the_cache_works_beside_a_transaction_on_its_connection_while_other_queries_fail() -> laravel::Result<()> {
+    let directory = TempDir::new("cache-sqlite-transaction");
+    let app = application(sqlite(&directory)).await?;
+
+    app.scope(async || {
+        db::transaction(async |tx| {
+            tx.query("SELECT 1").statement().await?;
+            cache::put("inside", 1, MINUTE).await?;
+
+            let error = db::query!("SELECT COUNT(*) FROM omega_cache")
+                .scalar::<i64>()
+                .await
+                .expect_err("a query beside the transaction would run outside it");
+            assert!(
+                error.to_string().contains("run the query through the transaction"),
+                "{error}"
+            );
+
+            Ok(())
+        })
+        .await?;
+
+        assert_eq!(cache::get::<i64>("inside").await?, Some(1));
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -375,7 +404,7 @@ async fn sqlite_counters_and_claims_are_atomic() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-concurrency");
     let app = application(sqlite(&directory)).await?;
 
-    app.scope(concurrency_contract(&app)).await
+    app.scope(async || concurrency_contract(&app).await).await
 }
 
 #[tokio::test]
@@ -385,7 +414,7 @@ async fn rows_hold_prefixed_keys_json_values_and_unix_expirations() -> laravel::
     app.travel_to("2026-10-12T12:00:00Z".parse::<laravel::time::Timestamp>()?);
 
     let cache = store(&app, "database").await?;
-    app.scope(async {
+    app.scope(async || {
         cache
             .put("user", serde_json::json!({ "name": "Taylor" }), MINUTE)
             .await?;
@@ -428,7 +457,7 @@ async fn the_connection_is_chosen_for_each_operation() -> laravel::Result<()> {
     manager.add_connection("tenant", sqlite(&tenant));
     recreate_tables(&manager.connection("tenant")?, &["omega_report_cache"]).await?;
 
-    app.scope(async {
+    app.scope(async || {
         let reports = store(&app, "reports").await?;
         reports.put("key", "default", MINUTE).await?;
         manager
@@ -455,14 +484,14 @@ async fn database_stores_open_nothing_until_used() -> laravel::Result<()> {
         .with_config(|config, _| {
             config.database.default = "unreachable".into();
             let mut unreachable = ConnectionConfig::new("postgres://omega@127.0.0.1:1/omega");
-            unreachable.acquire_timeout = Duration::from_millis(100);
+            unreachable.acquire_timeout = Duration::from_millis(100).into();
             config.database.add_connection("unreachable", unreachable);
         })
         .create();
 
     app.command("route:list --json").await.assert_successful();
 
-    assert!(app.scope(cache::get::<i64>("key")).await.is_err());
+    assert!(app.scope(async || cache::get::<i64>("key").await).await.is_err());
     Ok(())
 }
 
@@ -480,7 +509,7 @@ async fn missing_tables_and_invalid_table_names_are_errors() -> laravel::Result<
                 .add_store("invalid", DatabaseStore::new().table("cache; DROP TABLE users"));
         })
         .create();
-    assert!(app.scope(cache::get::<i64>("key")).await.is_err());
+    assert!(app.scope(async || cache::get::<i64>("key").await).await.is_err());
     let invalid = app.resolve::<CacheManager>().await.store("invalid").unwrap_err();
     assert!(invalid.to_string().contains("must be letters, digits and underscores"));
     Ok(())
@@ -493,8 +522,8 @@ async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
     let app = application(ConnectionConfig::new(url)).await?;
 
-    app.scope(store_contract(&app)).await?;
-    app.scope(concurrency_contract(&app)).await
+    app.scope(async || store_contract(&app).await).await?;
+    app.scope(async || concurrency_contract(&app).await).await
 }
 
 #[cfg(feature = "database-mysql")]
@@ -504,8 +533,8 @@ async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
     let app = application(ConnectionConfig::new(url)).await?;
 
-    app.scope(store_contract(&app)).await?;
-    app.scope(concurrency_contract(&app)).await
+    app.scope(async || store_contract(&app).await).await?;
+    app.scope(async || concurrency_contract(&app).await).await
 }
 
 fn server(directory: &TempDir, store: DatabaseStore) -> Application {
@@ -542,7 +571,7 @@ async fn cache_prune_deletes_expired_values_and_locks() -> laravel::Result<()> {
     recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
     app.freeze_time();
 
-    app.scope(async {
+    app.scope(async || {
         let cache = laravel::cache::store("database")?;
         let expiring: Vec<(String, i64)> = (0..2500).map(|n| (format!("expiring:{n}"), n)).collect();
         cache.put_many(expiring, Duration::from_secs(1)).await?;
@@ -593,8 +622,12 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
         .await?;
 
     travel(Duration::from_secs(2));
-    second.scope(laravel::cache::put("new", 1, HOUR * 2)).await?;
-    first.scope(laravel::cache::put("newer", 1, HOUR * 2)).await?;
+    second
+        .scope(async || laravel::cache::put("new", 1, HOUR * 2).await)
+        .await?;
+    first
+        .scope(async || laravel::cache::put("newer", 1, HOUR * 2).await)
+        .await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         count_expired(&first, "omega_cache").await?,
@@ -603,7 +636,9 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
     );
 
     travel(HOUR + Duration::from_secs(3));
-    first.scope(laravel::cache::put("latest", 1, HOUR)).await?;
+    first
+        .scope(async || laravel::cache::put("latest", 1, HOUR).await)
+        .await?;
     assert!(
         eventually(async || Ok(count_expired(&first, "omega_cache").await? == 0)).await?,
         "the expired value is pruned"
@@ -620,9 +655,10 @@ async fn stores_without_pruning_leave_expired_rows() -> laravel::Result<()> {
     recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
     app.freeze_time();
 
-    app.scope(laravel::cache::put("old", 1, Duration::from_secs(1))).await?;
+    app.scope(async || laravel::cache::put("old", 1, Duration::from_secs(1)).await)
+        .await?;
     app.travel(Duration::from_secs(2));
-    app.scope(laravel::cache::put("new", 1, HOUR)).await?;
+    app.scope(async || laravel::cache::put("new", 1, HOUR).await).await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
 
     assert_eq!(count_expired(&app, "omega_cache").await?, 1);

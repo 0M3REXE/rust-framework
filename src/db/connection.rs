@@ -14,6 +14,7 @@ use super::{Backend, Driver, Entry, Query, Transaction};
 /// A cheap, cloneable handle to a logical connection's lazy reader and writer pools.
 pub struct Connection<DB: Backend> {
     pub(super) entry: Arc<Entry>,
+    detached: bool,
     backend: std::marker::PhantomData<DB>,
 }
 
@@ -28,8 +29,16 @@ impl<DB: Backend> Connection<DB> {
 
         Ok(Self {
             entry,
+            detached: false,
             backend: std::marker::PhantomData,
         })
+    }
+
+    /// A handle whose queries run on the pool even inside a transaction of this connection, for the
+    /// framework's own stores, such as the database cache, which work apart from the application's data.
+    pub(crate) const fn detached(mut self) -> Self {
+        self.detached = true;
+        self
     }
 
     /// The name this handle was registered under, or `on-demand` for an unregistered connection.
@@ -92,22 +101,16 @@ impl<DB: Backend> Connection<DB> {
     ///
     /// # Errors
     /// Fails on invalid configuration, connection failure, acquisition timeout, or a closed pool. Fails
-    /// straight away inside a pending transaction of this connection when the pool's only connection is
-    /// the transaction's, since waiting for it would never end.
+    /// straight away inside a pending transaction of this connection, because the query would run beside
+    /// the transaction rather than in it.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
-        let single_writer = self
-            .entry
-            .config
-            .write
-            .as_ref()
-            .is_none_or(|write| write.hosts.len() <= 1);
-        if self.entry.config.max_connections == 1 && single_writer && super::callbacks::is_inside(self.entry.id) {
+        if !self.detached && super::callbacks::is_inside(self.entry.id) {
             return Err(Error::msg(
                 500,
                 format!(
-                    "database connection `{}` has a transaction open around this query, and the transaction \
-                     holds the pool's only connection; run the query through the transaction, with \
-                     `tx.query(..)` or `db::query!(tx, ..)`",
+                    "database connection `{}` has a transaction open around this query, which would run \
+                     outside it; run the query through the transaction, with `tx.query(..)` or \
+                     `db::query!(tx, ..)`",
                     self.entry.name
                 ),
             ));
@@ -298,6 +301,7 @@ impl<DB: Backend> Clone for Connection<DB> {
     fn clone(&self) -> Self {
         Self {
             entry: Arc::clone(&self.entry),
+            detached: self.detached,
             backend: std::marker::PhantomData,
         }
     }

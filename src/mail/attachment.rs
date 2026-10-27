@@ -498,7 +498,7 @@ mod tests {
             .replace_env(crate::config::Env::default())
             .create();
 
-        let download = app.scope(async { Attachment::from_url(url).bytes().await });
+        let download = app.scope(async || Attachment::from_url(url).bytes().await);
         let error = tokio::time::timeout(Duration::from_secs(5), download)
             .await
             .expect("the download stops at the limit")

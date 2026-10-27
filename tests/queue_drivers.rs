@@ -197,7 +197,7 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         Later.dispatch().await?;
         Flaky { id: 1, failures: 1 }.dispatch().await?;
         Flaky { id: 2, failures: 5 }.dispatch().await
@@ -228,7 +228,7 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
     assert!(memory.jobs.lock().unwrap().is_empty());
 
     let sizes = app
-        .scope(async {
+        .scope(async || {
             let manager = laravel::queue::manager();
             manager.sizes("memory", "drivers").await
         })
@@ -302,7 +302,6 @@ async fn connections_using_an_unregistered_driver_stop_the_application() {
 
 #[cfg(all(feature = "sqs", feature = "database-sqlite"))]
 mod sqs {
-    use std::future::IntoFuture;
 
     use aws_sdk_sqs::Client;
     use aws_sdk_sqs::config::{BehaviorVersion, Credentials, Region};
@@ -381,7 +380,7 @@ mod sqs {
                 services.instance(Records::default());
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection()?;
             let driver = connection.driver();
             for sql in std::iter::once(create_failed_table(driver)).chain(create_batch_tables(driver)) {
@@ -396,7 +395,7 @@ mod sqs {
     }
 
     async fn dispatch_batch(app: &Application, count: u32) {
-        app.scope(async {
+        app.scope(async || {
             laravel::queue::batch((0..count).map(|id| Flaky { id, failures: 0 }).collect::<Vec<_>>()).await
         })
         .await
@@ -404,7 +403,7 @@ mod sqs {
     }
 
     async fn sizes(app: &Application, queue: &str) -> QueueSizes {
-        app.scope(async {
+        app.scope(async || {
             let manager = laravel::queue::manager();
             manager.sizes("remote", queue).await
         })
@@ -481,7 +480,7 @@ mod sqs {
 
     async fn failed(app: &Application) -> Vec<(String, String)> {
         let rows: Vec<Failed> = app
-            .scope(async {
+            .scope(async || {
                 db::default_connection()?
                     .query("SELECT queue, error FROM failed_jobs ORDER BY id")
                     .select_as()
@@ -513,7 +512,7 @@ mod sqs {
         let directory = crate::support::TempDir::new("queue-sqs");
         let app = application(&directory, connection().queue(&name).into()).await;
 
-        app.scope(async {
+        app.scope(async || {
             Later.dispatch().await?;
             Flaky { id: 1, failures: 1 }.dispatch().await?;
             Flaky { id: 2, failures: 5 }.dispatch().await
@@ -575,7 +574,7 @@ mod sqs {
         let (name, url) = create_queue(&client, "lapsed").await;
         let directory = crate::support::TempDir::new("queue-sqs-lapsed");
         let app = application(&directory, connection().queue(&name).into()).await;
-        app.scope(async { Flaky { id: 3, failures: 0 }.dispatch().await })
+        app.scope(async || Flaky { id: 3, failures: 0 }.dispatch().await)
             .await
             .unwrap();
 
@@ -592,7 +591,7 @@ mod sqs {
         result.assert_successful().assert_output_contains("DONE");
         assert_eq!(records(&app).await, ["flaky 3 ran as attempt 2"]);
 
-        app.scope(async { Flaky { id: 4, failures: 0 }.dispatch().await })
+        app.scope(async || Flaky { id: 4, failures: 0 }.dispatch().await)
             .await
             .unwrap();
         for _ in 0..2 {
@@ -678,7 +677,7 @@ mod sqs {
         let directory = crate::support::TempDir::new("queue-sqs-fifo");
         let app = application(&directory, connection().queue(&name).into()).await;
 
-        app.scope(async {
+        app.scope(async || {
             for id in [10, 11, 12] {
                 Flaky { id, failures: 0 }.dispatch().on_group("user-1").await?;
             }
@@ -697,12 +696,7 @@ mod sqs {
         .unwrap();
 
         let error = app
-            .scope(
-                Flaky { id: 14, failures: 0 }
-                    .dispatch()
-                    .delay(2.seconds())
-                    .into_future(),
-            )
+            .scope(async || Flaky { id: 14, failures: 0 }.dispatch().delay(2.seconds()).await)
             .await
             .unwrap_err();
         assert!(error.to_string().contains("can't delay jobs"), "{error}");
@@ -775,14 +769,9 @@ mod sqs {
         .await;
         let data = "x".repeat(1024 * 1024);
 
-        app.scope(
-            Large { data: data.clone() }
-                .dispatch()
-                .on_group("exports")
-                .into_future(),
-        )
-        .await
-        .unwrap();
+        app.scope(async || Large { data: data.clone() }.dispatch().on_group("exports").await)
+            .await
+            .unwrap();
 
         let received = client
             .receive_message()
@@ -797,17 +786,23 @@ mod sqs {
         assert_eq!(envelope["cached"], true);
         let key = envelope["payload"].as_str().unwrap().to_owned();
         assert!(key.starts_with("laravel:sqs-payloads:"), "{key}");
-        let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
+        let cached = app
+            .scope(async || laravel::cache::get::<String>(&key).await)
+            .await
+            .unwrap();
         assert!(cached.unwrap().contains(&data));
 
         work(&app, "").await.assert_successful().assert_output_contains("DONE");
         assert_eq!(records(&app).await, ["large job of 1048576 bytes ran as attempt 2"]);
-        let cached = app.scope(laravel::cache::get::<String>(&key)).await.unwrap();
+        let cached = app
+            .scope(async || laravel::cache::get::<String>(&key).await)
+            .await
+            .unwrap();
         assert_eq!(cached, None);
 
         let directory = crate::support::TempDir::new("queue-sqs-too-large");
         let app = application(&directory, connection().queue(&name).into()).await;
-        let error = app.scope(Large { data }.dispatch().into_future()).await.unwrap_err();
+        let error = app.scope(async || Large { data }.dispatch().await).await.unwrap_err();
         assert!(error.to_string().contains("more than an SQS message holds"), "{error}");
     }
 
@@ -952,7 +947,7 @@ mod sqs {
         cloud.events = format!("unix://{}", events_socket.display());
         assert_eq!(cloud.queues, std::slice::from_ref(&name));
         let app = application(&directory, cloud.into()).await;
-        app.scope(async {
+        app.scope(async || {
             Later.dispatch().await?;
             Flaky { id: 7, failures: 5 }.dispatch().await
         })
@@ -1055,7 +1050,7 @@ mod sqs {
         let mut cloud: CloudQueue = config.to_string().parse().unwrap();
         cloud.connection.endpoint = Some(endpoint());
         let app = application(&directory, cloud.into()).await;
-        app.scope(async {
+        app.scope(async || {
             Flaky { id: 1, failures: 0 }.dispatch().await?;
             Flaky { id: 2, failures: 0 }.dispatch().await
         })

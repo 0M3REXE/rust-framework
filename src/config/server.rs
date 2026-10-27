@@ -1,8 +1,7 @@
 //! The `server` configuration section.
 
-use std::time::Duration;
-
 use super::Section;
+use crate::time::ExactDuration;
 
 /// Serving the application, read from the environment by [`Server::from_env`].
 #[derive(Debug, Clone, PartialEq, Eq, Section)]
@@ -18,7 +17,7 @@ pub struct Server {
     /// told to stop. Keep it under your platform's own limit, such as
     /// Kubernetes' 30 second grace period.
     #[env("SERVER_SHUTDOWN_TIMEOUT", seconds, default = 20)]
-    pub shutdown_timeout: Duration,
+    pub shutdown_timeout: ExactDuration,
     /// How many files one request may upload.
     /// The body limit caps the files' size but not their number, and each
     /// upload is written to a temporary file. A request with more is a `413`.

@@ -252,14 +252,14 @@ async fn query_listeners_and_guards_preserve_context_and_reject_queries() -> lar
             calls.fetch_add(1, Ordering::SeqCst);
         }
     });
-    app.scope(async {
+    app.scope(async || {
         connection.query("SELECT 1").select().await?;
         connection.query("SELECT 2").select().await?;
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         Ok::<_, laravel::Error>(())
     })
     .await?;
-    app.scope(async {
+    app.scope(async || {
         connection.query("SELECT 4").select().await?;
         assert_eq!(calls.load(Ordering::SeqCst), 3);
         Ok::<_, laravel::Error>(())
@@ -272,7 +272,7 @@ async fn query_listeners_and_guards_preserve_context_and_reject_queries() -> lar
             Ok(())
         }
     });
-    app.scope(async {
+    app.scope(async || {
         assert!(connection.query("SELECT 999").select().await.is_err());
     })
     .await;
@@ -381,12 +381,12 @@ async fn cursors_restore_context_and_release_leases_on_drop_and_error() -> larav
         Ok(())
     });
     let mut cursor = app
-        .scope(async { connection.query("SELECT ? UNION ALL SELECT 31").bind(17_i64).cursor() })
+        .scope(async || connection.query("SELECT ? UNION ALL SELECT 31").bind(17_i64).cursor())
         .await;
     assert!(laravel::context::Context::current().is_none());
     assert_eq!(cursor.try_next().await?.unwrap().try_get::<i64, _>(0)?, 17);
     drop(cursor);
-    app.scope(async {
+    app.scope(async || {
         let mut broken = connection.query("SELECT missing_column").cursor();
         let error = broken.try_next().await.expect_err("bad query fails");
         assert!(error.is::<sqlx::Error>());

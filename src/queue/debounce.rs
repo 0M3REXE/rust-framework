@@ -51,7 +51,7 @@ pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> cra
     let options = Registered::find(&payload.job)
         .map(|registered| registered.options())
         .unwrap_or_default();
-    let (Some(keys), Some(debounce_for)) = (Keys::of(payload), options.debounce_for) else {
+    let (Some(keys), Some(debounce_for)) = (Keys::of(payload), options.debounce_for.map(Duration::from)) else {
         return Ok((delay.unwrap_or_default(), None));
     };
     let ttl = debounce_for.saturating_mul(10).max(MIN_TTL);
@@ -59,7 +59,7 @@ pub(super) async fn claim(payload: &mut Payload, delay: Option<Duration>) -> cra
 
     store.put(&keys.latest, payload.id, ttl).await?;
     let waited = match options.max_wait {
-        Some(max_wait) => waited(&store, &keys, max_wait, ttl.max(max_wait.saturating_add(debounce_for))).await?,
+        Some(max_wait) => waited(&store, &keys, *max_wait, ttl.max(max_wait.saturating_add(debounce_for))).await?,
         None => false,
     };
     if waited {

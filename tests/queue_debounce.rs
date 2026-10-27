@@ -55,7 +55,7 @@ async fn the_sync_connection_runs_every_dispatch_straight_away() {
         })
         .create();
 
-    app.scope(async {
+    app.scope(async || {
         Reindex::new(1, "first").dispatch().await?;
         Reindex::new(1, "second").dispatch().await?;
         Reindex::new(1, "third").dispatch_sync().await
@@ -97,7 +97,7 @@ async fn fakes_record_the_debounced_delay() {
     let app = Application::configure().replace_env(Env::default()).create();
 
     let delays = app
-        .scope(async {
+        .scope(async || {
             let queue = queue::fake();
             Reindex::new(1, "first").dispatch().await?;
             Reindex::new(1, "second").dispatch().delay(5.seconds()).await?;
@@ -158,7 +158,7 @@ async fn max_wait_holds_when_it_outlasts_the_debounce_id() {
     let app = Application::configure().replace_env(Env::default()).create();
 
     let delays = app
-        .scope(async {
+        .scope(async || {
             let queue = queue::fake();
             for minute in 0..12 {
                 Resync(minute).dispatch().await?;
@@ -238,7 +238,7 @@ mod database {
                 });
             })
             .create();
-        app.scope(async {
+        app.scope(async || {
             let connection = db::default_connection()?;
             connection.query(create_table(connection.driver())).statement().await
         })
@@ -262,7 +262,7 @@ mod database {
 
     async fn available_at(app: &Application) -> Vec<i64> {
         let rows: Vec<Row> = app
-            .scope(async {
+            .scope(async || {
                 db::default_connection()?
                     .query("SELECT available_at FROM jobs ORDER BY id")
                     .select_as()
@@ -282,7 +282,7 @@ mod database {
     async fn the_worker_runs_only_the_latest_dispatch_of_each_debounce_id() {
         let directory = crate::support::TempDir::new("queue-debounce-worker");
         let app = application(&directory).await;
-        app.scope(async {
+        app.scope(async || {
             Reindex::new(1, "first").dispatch().await?;
             Reindex::new(2, "only").dispatch().await?;
             Reindex::new(1, "second").dispatch().await?;
@@ -325,7 +325,7 @@ mod database {
     async fn a_dispatch_runs_without_waiting_once_the_first_has_waited_max_wait() {
         let directory = crate::support::TempDir::new("queue-debounce-max-wait");
         let app = application(&directory).await;
-        let dispatch = |revision, hold| app.scope(async move { Recount { revision, hold }.dispatch().await.map(drop) });
+        let dispatch = |revision, hold| app.scope(async move || Recount { revision, hold }.dispatch().await.map(drop));
 
         dispatch(1, false).await.unwrap();
         app.travel(50.seconds());
@@ -364,7 +364,7 @@ mod database {
         let directory = crate::support::TempDir::new("queue-debounce-edges");
         let app = application(&directory).await;
 
-        app.scope(async {
+        app.scope(async || {
             queue::chain(Reindex::new(1, "chained"))
                 .then(Note("after the chained job".into()))
                 .await?;
@@ -382,7 +382,7 @@ mod database {
         assert_eq!(records(&app).await, ["first link", "reindexed 1 at latest"]);
         app.resolve::<Records>().await.clear();
 
-        app.scope(async {
+        app.scope(async || {
             Reindex::new(2, "committed").dispatch().await?;
             let rolled_back = db::default_connection()?
                 .transaction(async |_| {
@@ -402,7 +402,7 @@ mod database {
         assert_eq!(records(&app).await, ["reindexed 2 at committed"]);
         app.resolve::<Records>().await.clear();
 
-        app.scope(async {
+        app.scope(async || {
             Reindex::new(3, "first").dispatch().await?;
             Reindex::new(3, "second").dispatch().await?;
             cache::flush().await

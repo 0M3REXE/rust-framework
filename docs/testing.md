@@ -280,6 +280,13 @@ app.get("/api/users")
     .assert_json_path("0.name", "Taylor");
 ```
 
+To count the items in the body's top-level list, use `assert_json_count`. For a list deeper in the body, give `assert_json_count_at` its path:
+
+```rust
+app.get("/api/users").await.assert_json_count(2);
+app.get("/api/posts").await.assert_json_count_at("data", 15);
+```
+
 To assert the whole body, use `assert_exact_json`, which allows no extra keys or items and expects lists in the same order. `assert_similar_json` is the same, but allows lists in any order:
 
 ```rust
@@ -318,7 +325,7 @@ A response that rendered a [view](views.md) remembers which view it rendered and
 app.get("/users")
     .await
     .assert_view_is("users.index")
-    .assert_view_has("users", ["Taylor", "Abigail"])
+    .assert_view_has("users.0.name", "Taylor")
     .assert_view_missing("errors");
 ```
 
@@ -366,10 +373,11 @@ let html = response.text();
 | `assert_exact_json(json)` | That the JSON body is exactly the given JSON, with lists in order. |
 | `assert_similar_json(json)` | That the JSON body is the given JSON, with lists in any order. |
 | `assert_json_path(path, value)` | The value at a path of the JSON body. |
+| `assert_json_count(count)`, `assert_json_count_at(path, count)` | How many items the JSON body's top-level list or object has, or the list or object at a path. |
 | `assert_inertia()` | That the response is an Inertia page, for assertions on it. |
 | `assert_view_is(name)` | That the response rendered the view. |
-| `assert_view_has(name, value)` | That the view was given the value, compared as it serializes. |
-| `assert_view_missing(name)` | That the view wasn't given a value with the name. |
+| `assert_view_has(key, value)` | That the view was given the value at a dot-notation key, such as `user.name`, compared as it serializes. |
+| `assert_view_missing(key)` | That the view wasn't given a value at the key. |
 | `assert_fragment_is(block)` | That the view rendered only the block. |
 | `assert_invalid(&[..])` | Validation errors for the fields, in the JSON or the session. Pass `&[]` to accept errors for any field. |
 | `assert_invalid_messages(&[(field, text)])` | A validation error for each field containing its text, such as `("email", "required")`. |
@@ -378,7 +386,7 @@ let html = response.text();
 | `assert_session_missing(key)` | That the session has no value for the key. |
 | `assert_session_has_errors(&[..])` | Validation errors for the fields, in the session, for the default form. |
 | `assert_session_has_errors_in(form, &[..])` | Validation errors for the fields, in the session, for the named [form](validation.md#pages-with-several-forms). |
-| `assert_error::<E>()` | That the response was rendered for an error of the type, including one wrapped in context. |
+| `assert_error::<E>()` | That the response was rendered for an error of the type, including one wrapped in context or kept as another error's source. |
 | `assert_error_where(\|error: &E\| ..)` | That the response's error is of the type and passes the check. |
 | `assert_reported::<E>()` | That an error of the type was [reported](#testing-errors). |
 | `assert_nothing_reported()` | That no error was reported. |

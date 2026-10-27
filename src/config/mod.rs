@@ -82,8 +82,8 @@ pub use self::unknown_value::UnknownValue;
 /// documentation lists every variable:
 ///
 /// ```
-/// use std::time::Duration;
 /// use laravel::config::{Env, Section};
+/// use laravel::time::{ExactDuration, ToSpan};
 ///
 /// #[derive(Clone, Section)]
 /// pub struct Services {
@@ -95,7 +95,7 @@ pub use self::unknown_value::UnknownValue;
 ///     pub mailgun_domain: Option<String>,
 ///     /// How long to wait for a third-party API.
 ///     #[env("SERVICES_TIMEOUT", seconds, default = 10)]
-///     pub timeout: Duration,
+///     pub timeout: ExactDuration,
 ///     /// Webhook sources to accept.
 ///     #[env("WEBHOOK_SOURCES", separator = ",", default = vec!["stripe".to_owned()])]
 ///     pub webhook_sources: Vec<String>,
@@ -103,7 +103,7 @@ pub use self::unknown_value::UnknownValue;
 ///
 /// let env = Env::from_iter([("STRIPE_KEY", "sk_test"), ("SERVICES_TIMEOUT", "30")]);
 /// let services = Services::from_env(&env);
-/// assert_eq!(services.timeout, Duration::from_secs(30));
+/// assert_eq!(services.timeout, 30.seconds());
 /// assert_eq!(services.webhook_sources, ["stripe"]);
 /// ```
 ///
@@ -111,7 +111,7 @@ pub use self::unknown_value::UnknownValue;
 /// | --- | --- |
 /// | `"NAME"`, `"NAME", "FALLBACK"` | The first variable that's set, parsed as the field's type, or the `Option`'s |
 /// | `required` | One variable, which must be set. The application won't start without it |
-/// | `seconds`, `minutes` | A whole number, as a [`Duration`](std::time::Duration) |
+/// | `seconds`, `minutes` | A whole number, as an [`ExactDuration`](crate::time::ExactDuration) or a [`Duration`](std::time::Duration) |
 /// | `separator = ","` | A list of strings, each trimmed, leaving out empty items |
 /// | `with = function` | Whatever `fn(&Env) -> Option<T>` returns, for values worked out from several variables |
 /// | `default = ..` | The field's default, such as `8000`. A string literal converts into the field's type, as `"127.0.0.1"` does for a `String` |

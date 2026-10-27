@@ -19,6 +19,7 @@ use jiff::ZonedArithmetic;
 use super::{Middleware, Next};
 use crate::error::{Error, Result};
 use crate::http::{Request, Response};
+use crate::time::ExactDuration;
 
 /// How large a body read into memory may be: JSON, a URL-encoded form, or
 /// a raw body. The limit is 2 MB unless a `LimitBody` says otherwise, since
@@ -249,8 +250,8 @@ impl Timeout {
 
     /// The timeout.
     #[must_use]
-    pub const fn duration(&self) -> Option<Duration> {
-        self.0
+    pub fn duration(&self) -> Option<ExactDuration> {
+        self.0.map(ExactDuration::from)
     }
 }
 
@@ -270,8 +271,8 @@ pub struct TimedOut {
 impl TimedOut {
     /// How long the request was given.
     #[must_use]
-    pub const fn after(&self) -> Duration {
-        self.after
+    pub fn after(&self) -> ExactDuration {
+        self.after.into()
     }
 }
 
@@ -290,7 +291,7 @@ pub async fn enforce(request: HttpRequest, next: HttpNext) -> HttpResponse {
 
     let timeout = request.extensions().get().copied().unwrap_or(Timeout::DEFAULT);
 
-    match timeout.duration() {
+    match timeout.0 {
         Some(after) => tokio::time::timeout(after, next.run(request))
             .await
             .unwrap_or_else(|_| Error::new(503, TimedOut { after }).into_response()),

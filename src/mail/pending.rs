@@ -410,7 +410,7 @@ mod tests {
     #[tokio::test]
     async fn queued_email_is_encrypted_in_the_job_payload() {
         app()
-            .scope(async {
+            .scope(async || {
                 let queue = crate::queue::fake();
 
                 super::super::to("taylor@laravel.com")
@@ -435,7 +435,7 @@ mod tests {
     #[tokio::test]
     async fn only_permanent_provider_rejections_skip_retries() {
         app()
-            .scope(async {
+            .scope(async || {
                 for (status, permanent) in [(422, true), (403, true), (409, false), (429, false), (503, false)] {
                     let _http = client::fake().with("api.resend.com/*", client::response().status(status));
 
@@ -488,7 +488,7 @@ mod tests {
                 .create();
 
             let error = app
-                .scope(async {
+                .scope(async || {
                     super::super::to("taylor@laravel.com")
                         .send(Message::new().text("Hi"))
                         .await

@@ -70,12 +70,14 @@ fn application() -> Application {
 #[tokio::test]
 async fn fake_records_http_commands_and_scopes_without_running_listeners() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         events.assert_nothing_dispatched();
         app.post("/orders").await.assert_ok();
         app.command("place-order").await.assert_successful();
-        app.scope(event::dispatch(OrderPlaced { id: 13 })).await.unwrap();
+        app.scope(async || event::dispatch(OrderPlaced { id: 13 }).await)
+            .await
+            .unwrap();
         event::dispatch(OtherEvent).await.unwrap();
 
         events
@@ -100,7 +102,7 @@ async fn fake_records_http_commands_and_scopes_without_running_listeners() {
 #[tokio::test]
 async fn selection_adds_exact_types_and_does_not_record_or_suppress_other_events() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake().only::<OrderCancelled>().only::<OtherEvent>();
         app.post("/orders").await.assert_ok();
         events
@@ -119,7 +121,7 @@ async fn selection_adds_exact_types_and_does_not_record_or_suppress_other_events
 #[tokio::test]
 async fn excepted_types_run_their_listeners_while_others_are_faked() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake().except::<OrderPlaced>();
         app.post("/orders").await.assert_ok();
         event::dispatch(OrderCancelled).await.unwrap();
@@ -135,7 +137,7 @@ async fn excepted_types_run_their_listeners_while_others_are_faked() {
 #[tokio::test]
 async fn events_are_asserted_not_dispatched_by_what_they_carry() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         app.post("/orders").await.assert_ok();
 
@@ -159,7 +161,7 @@ async fn events_are_asserted_not_dispatched_by_what_they_carry() {
 #[tokio::test]
 async fn nested_fakes_have_fresh_recordings_and_restore_the_enclosing_fake() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         event::dispatch(OrderPlaced { id: 0 }).await.unwrap();
         let outer = event::fake();
         outer.assert_nothing_dispatched();
@@ -186,7 +188,7 @@ async fn nested_fakes_have_fresh_recordings_and_restore_the_enclosing_fake() {
 #[tokio::test]
 async fn dropping_guards_out_of_order_never_restores_a_finished_fake() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let outer = event::fake();
         let inner = event::fake();
         drop(outer);
@@ -202,7 +204,7 @@ async fn dropping_guards_out_of_order_never_restores_a_finished_fake() {
 #[tokio::test]
 async fn accepted_background_events_are_recorded_immediately_and_unpolled_futures_are_not() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         drop(event::dispatch(OrderPlaced { id: 0 }));
         events.assert_nothing_dispatched();
@@ -220,7 +222,7 @@ async fn accepted_background_events_are_recorded_immediately_and_unpolled_future
 #[tokio::test]
 async fn background_work_keeps_the_policy_it_was_admitted_with() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         event::dispatch_background(OrderPlaced { id: 1 }).unwrap();
         let events = event::fake();
         let receipts = app.resolve::<Receipts>().await;
@@ -238,7 +240,7 @@ async fn concurrent_applications_have_independent_fakes_and_recordings() {
     let first = application();
     let second = application();
     let barrier = Barrier::new(2);
-    let one = first.scope(async {
+    let one = first.scope(async || {
         let events = event::fake();
         barrier.wait().await;
         first.post("/orders").await.assert_ok();
@@ -246,7 +248,7 @@ async fn concurrent_applications_have_independent_fakes_and_recordings() {
         events.assert_dispatched_times::<OrderPlaced>(1);
         assert!(first.resolve::<Receipts>().await.0.lock().unwrap().is_empty());
     });
-    let two = second.scope(async {
+    let two = second.scope(async || {
         let events = event::fake().only::<OtherEvent>();
         barrier.wait().await;
         second.post("/orders").await.assert_ok();
@@ -262,7 +264,7 @@ async fn concurrent_applications_have_independent_fakes_and_recordings() {
 #[tokio::test]
 async fn unwinding_and_cancelling_a_scope_restore_dispatch() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let panic = catch_unwind(AssertUnwindSafe(|| {
             let _events = event::fake();
             panic!("test failed");
@@ -277,7 +279,7 @@ async fn unwinding_and_cancelling_a_scope_restore_dispatch() {
         let app = app.clone();
         let entered = Arc::clone(&entered);
         async move {
-            app.scope(async {
+            app.scope(async || {
                 let _events = event::fake();
                 entered.notify_one();
                 std::future::pending::<()>().await;
@@ -297,7 +299,7 @@ async fn unwinding_and_cancelling_a_scope_restore_dispatch() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn concurrent_requests_share_their_applications_recording() {
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         let mut requests = tokio::task::JoinSet::new();
         for _ in 0..32 {
@@ -330,7 +332,7 @@ async fn snapshots_share_non_clone_payloads_and_survive_the_guard() {
     let app = application();
     let drops = Arc::new(AtomicUsize::new(0));
     let snapshot = app
-        .scope(async {
+        .scope(async || {
             let events = event::fake();
             event::dispatch(Payload(Arc::clone(&drops))).await.unwrap();
             let first = events.dispatched::<Payload>();
@@ -362,7 +364,7 @@ async fn fakes_suppress_listener_errors_panics_and_dependency_resolution() {
                 .listen(|_: Event<OtherEvent>| async { Err::<(), _>(std::io::Error::other("listener failed").into()) });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         event::dispatch(OrderPlaced { id: 1 }).await.unwrap();
         event::dispatch_background(OrderPlaced { id: 2 }).unwrap();
@@ -383,7 +385,7 @@ fn predicates_and_payload_cleanup_can_reenter_without_holding_framework_locks() 
     let (finished, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let app = application();
-        laravel::testing::__run(app.scope(async {
+        laravel::testing::__run(app.scope(async || {
             let events = event::fake();
             event::dispatch(OrderPlaced { id: 42 }).await.unwrap();
             events.assert_dispatched_where::<OrderPlaced>(|event| {
@@ -413,7 +415,7 @@ async fn assertion_failures_name_the_event_and_observed_count() {
         *panic.downcast::<String>().unwrap()
     }
     let app = application();
-    app.scope(async {
+    app.scope(async || {
         let events = event::fake();
         let error = catch_unwind(AssertUnwindSafe(|| events.assert_dispatched::<OrderPlaced>())).unwrap_err();
         assert!(message(error).contains("OrderPlaced"));

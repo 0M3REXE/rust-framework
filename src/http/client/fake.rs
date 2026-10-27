@@ -33,7 +33,7 @@ use crate::str::resembles;
 /// use serde_json::{Value, json};
 ///
 /// let app = Application::configure().replace_env(Env::default()).create();
-/// laravel::testing::__run(app.scope(async {
+/// laravel::testing::__run(app.scope(async || {
 ///     let http = client::fake().with("api.github.com/*", json!({ "login": "taylor" }));
 ///
 ///     let user: Value = client::get("https://api.github.com/users/taylor")
@@ -94,7 +94,7 @@ pub fn failed_connection() -> FakeHandler {
 /// An active HTTP fake: its patterns, and the requests it answered.
 ///
 /// The handle isn't cloneable, because its lifetime determines when the fake is active.
-#[must_use = "keep the HTTP fake alive while exercising the application; dropping it restores real requests"]
+#[must_use = "bind the HTTP fake to a name, as in `let http = client::fake();`, because dropping it restores real requests, and `let _ = ..` drops it straight away"]
 pub struct HttpFake {
     fakes: Arc<Fakes>,
     recording: Arc<Recording>,
@@ -110,7 +110,7 @@ impl HttpFake {
     /// use laravel::http::client::Request;
     /// use serde_json::json;
     /// # let app = Application::configure().replace_env(Env::default()).create();
-    /// # laravel::testing::__run(app.scope(async {
+    /// # laravel::testing::__run(app.scope(async || {
     ///
     /// let http = client::fake()
     ///     .with("github.com/*", json!({ "login": "taylor" }))

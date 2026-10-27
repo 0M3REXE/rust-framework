@@ -124,12 +124,12 @@ impl Backend {
         match self {
             Self::Store(store) => {
                 let id = id_or_new(incoming)?;
-                let payload = store.read(&id, config.lifetime).await?;
+                let payload = store.read(&id, *config.lifetime).await?;
                 let stored = payload.is_some();
                 let attributes = payload.map_or_else(Map::new, |payload| decode(&payload, encrypter));
 
                 if config.lottery.draw()
-                    && let Err(error) = store.collect_garbage(config.lifetime).await
+                    && let Err(error) = store.collect_garbage(*config.lifetime).await
                 {
                     tracing::warn!(%error, "cleaning up expired sessions failed");
                 }
@@ -170,7 +170,7 @@ impl Backend {
 
                 let payload = encode(&saved.attributes, encrypter)?;
                 store
-                    .write(&saved.id, payload, config.lifetime, identity, write)
+                    .write(&saved.id, payload, *config.lifetime, identity, write)
                     .await?;
 
                 // The password fingerprint already logs the other sessions out, so a failure here leaves them

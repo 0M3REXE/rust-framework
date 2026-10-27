@@ -65,7 +65,7 @@ async fn spawned_work_shares_request_context_services_and_memos() {
 #[tokio::test]
 async fn join_macros_borrow_locals_and_keep_order_while_try_join_returns_errors() {
     let app = app().create();
-    app.scope(async {
+    app.scope(async || {
         context::add("value", 41u64);
         let text = String::from("borrowed");
         let (send, receive) = oneshot::channel();
@@ -100,7 +100,7 @@ async fn handles_return_operation_errors_and_panics_without_automatic_reporting(
             }
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let result = task::spawn(async { Err::<(), _>("operation failed") }).await.unwrap();
         assert_eq!(result, Err("operation failed"));
         assert!(
@@ -179,7 +179,7 @@ async fn background_without_a_runtime_returns_an_error() {
     use futures_util::FutureExt;
 
     let app = app().create();
-    app.scope(async {
+    app.scope(async || {
         let context = Context::current().unwrap();
         std::thread::spawn(move || {
             let error = context

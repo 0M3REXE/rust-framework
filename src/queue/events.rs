@@ -15,9 +15,9 @@
 //! ```
 
 use std::fmt;
-use std::time::Duration;
 
 use super::JobId;
+use crate::time::ExactDuration;
 
 /// Which job an event is about, and where it ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub struct JobProcessed {
     /// How the attempt ended.
     pub outcome: JobOutcome,
     /// How long the attempt took, including its `failed` hook.
-    pub duration: Duration,
+    pub duration: ExactDuration,
 }
 
 /// Dispatched when a job fails for good, after its `failed` hook.

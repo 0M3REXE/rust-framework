@@ -51,7 +51,7 @@ async fn running_returns_output_and_exit_codes_without_failing() {
     let root = TempDir::new("process-run");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let result = process::run(["sh", "-c", "echo out; echo err >&2; exit 3"])
             .await
             .unwrap();
@@ -80,7 +80,7 @@ async fn processes_start_in_the_base_path_and_resolve_relative_paths_against_it(
     let app = app(&root);
     let root = root.canonicalize().unwrap();
 
-    app.scope(async {
+    app.scope(async || {
         let base = process::run(["pwd", "-P"]).await.unwrap();
         assert_eq!(base.output().trim(), root.to_str().unwrap());
 
@@ -103,7 +103,7 @@ async fn input_larger_than_a_pipe_is_written_while_output_is_read() {
     let app = app(&root);
     let input = "a line of input\n".repeat(100_000);
 
-    app.scope(async {
+    app.scope(async || {
         let result = Process::new(["cat"]).input(input.clone()).run().await.unwrap();
         assert_eq!(result.output(), input);
 
@@ -118,7 +118,7 @@ async fn processes_inherit_the_environment_unless_told_not_to() {
     let root = TempDir::new("process-env");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let inherited = Process::new(["env"])
             .env("GREETING", "hello")
             .envs([("FIRST", "1"), ("SECOND", "2")])
@@ -149,7 +149,7 @@ async fn timeouts_kill_the_process_and_keep_its_output() {
     let root = TempDir::new("process-timeouts");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let started = Instant::now();
         let error = Process::new(["sh", "-c", "echo started; sleep 5"])
             .timeout(Duration::from_millis(300))
@@ -204,7 +204,7 @@ async fn zero_timeouts_are_recorded_as_none() {
     let root = TempDir::new("process-zero-timeouts");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake();
 
         Process::new(["import"])
@@ -224,7 +224,7 @@ async fn stopping_terminates_gracefully_then_kills() {
     let root = TempDir::new("process-stop");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let mut graceful =
             Process::shell("trap 'echo stopping; exit 0' TERM; echo ready; while true; do sleep 0.05; done")
                 .start()
@@ -258,7 +258,7 @@ async fn fakes_can_time_out_or_fail_to_start() {
     let root = TempDir::new("process-fake-failures");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake()
             .with("ffmpeg *", process::result().output("frame=1\n").timed_out())
             .with(
@@ -273,7 +273,7 @@ async fn fakes_can_time_out_or_fail_to_start() {
         let error = process::run(["ffmpeg", "-i", "in.mp4"]).await.unwrap_err();
         let timed_out = error.downcast_ref::<ProcessTimedOut>().unwrap();
         assert_eq!(timed_out.result().output(), "frame=1\n");
-        assert_eq!(timed_out.timeout(), Duration::from_secs(60));
+        assert_eq!(timed_out.timeout(), 1.minutes());
         assert!(!timed_out.is_idle());
 
         let error = process::run(["convert", "a.png"]).await.unwrap_err();
@@ -301,7 +301,7 @@ async fn output_callbacks_receive_chunks_as_they_are_read() {
     let received = Arc::new(Mutex::new(Vec::new()));
     let collected = Arc::clone(&received);
 
-    app.scope(async {
+    app.scope(async || {
         let result = Process::new([
             "sh",
             "-c",
@@ -328,7 +328,7 @@ async fn started_processes_stream_chunks_without_waiting_for_line_endings() {
     let root = TempDir::new("process-start");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let mut process = Process::new(["sh", "-c", "printf 'Password: '; sleep 0.5; echo done"])
             .start()
             .unwrap();
@@ -353,7 +353,7 @@ async fn started_processes_can_be_signalled() {
     let root = TempDir::new("process-signals");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let process = Process::new(["sleep", "5"]).start().unwrap();
         process.signal(Signal::Terminate).unwrap();
         let result = tokio::time::timeout(Duration::from_secs(3), process.wait())
@@ -372,7 +372,7 @@ async fn only_valid_signal_numbers_are_sent() {
     let root = TempDir::new("process-signal-numbers");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let process = Process::new(["sleep", "5"]).start().unwrap();
         let error = process.signal(Signal::Unix(9999)).unwrap_err();
         assert!(error.to_string().contains("can't send signal 9999"), "{error}");
@@ -392,7 +392,7 @@ async fn signalling_a_process_that_has_exited_fails() {
     let root = TempDir::new("process-signal-exited");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         // The background `sleep` keeps the output open after the shell has exited and been reaped...
         let mut process = Process::shell("sleep 1 & echo exited").start().unwrap();
         assert!(process.wait_until(|output| output.text().contains("exited")).await);
@@ -409,7 +409,7 @@ async fn dropping_a_process_kills_it() {
     let root = TempDir::new("process-drops");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let running = Process::shell("touch started; sleep 1; touch finished")
             .start()
             .unwrap();
@@ -435,7 +435,7 @@ async fn abandoning_a_wait_or_stop_kills_the_process() {
     let root = TempDir::new("process-abandoned-waits");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let waiting = Process::shell("touch waiting; sleep 1; touch waited")
             .forever()
             .start()
@@ -470,7 +470,7 @@ async fn timeouts_drops_and_stops_end_everything_the_process_started() {
     let root = TempDir::new("process-groups");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let error = Process::shell("touch timing; (sleep 1; touch timed) & wait")
             .timeout(Duration::from_millis(300))
             .run()
@@ -514,7 +514,7 @@ async fn missing_programs_fail_to_start() {
     let root = TempDir::new("process-missing");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let error = process::run(["laravel-omega-no-such-program"]).await.unwrap_err();
 
         assert!(error.is::<std::io::Error>());
@@ -538,7 +538,7 @@ async fn fakes_cover_requests_and_record_what_ran() {
     let root = TempDir::new("process-fake-requests");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake().with("git branch *", "main\n");
 
         app.get("/branch").await.assert_ok().assert_see("main");
@@ -547,7 +547,7 @@ async fn fakes_cover_requests_and_record_what_ran() {
             .assert_ran("git branch --show-current")
             .assert_ran_times("git branch --show-current", 1)
             .assert_not_ran("git status")
-            .assert_ran_where(|process| process.path() == &*root && process.timeout() == Some(Duration::from_secs(60)));
+            .assert_ran_where(|process| process.path() == &*root && process.timeout() == Some(1.minutes().into()));
 
         drop(processes);
         let real = process::run(["echo", "real"]).await.unwrap();
@@ -563,7 +563,7 @@ async fn fakes_return_results_sequences_and_callbacks() {
     let received = Arc::new(Mutex::new(Vec::new()));
     let collected = Arc::clone(&received);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake()
             .with(
                 "bash import.sh",
@@ -616,7 +616,7 @@ async fn stray_processes_fail_when_prevented() {
     let root = TempDir::new("process-fake-strays");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake().prevent_stray_processes();
 
         app.get("/branch").await.assert_server_error();
@@ -637,7 +637,7 @@ async fn started_fakes_stream_their_output() {
     let root = TempDir::new("process-fake-start");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake().with("node *", "booting\nListening on 13714\n");
 
         let mut server = Process::new(["node", "server.js"]).start().unwrap();
@@ -668,7 +668,7 @@ async fn nested_fakes_take_over_until_dropped() {
     let first = app(&root);
 
     first
-        .scope(async {
+        .scope(async || {
             let outer = process::fake().with("*", "outer");
             {
                 let inner = process::fake().with("*", "inner");
@@ -682,7 +682,7 @@ async fn nested_fakes_take_over_until_dropped() {
 
     let other = app(&root);
     other
-        .scope(async {
+        .scope(async || {
             assert_eq!(process::run(["echo", "real"]).await.unwrap().output(), "real\n");
         })
         .await;
@@ -712,7 +712,7 @@ async fn background_programs_are_not_waited_for() {
     let root = TempDir::new("process-background");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let started = Instant::now();
         let result = Process::shell("sleep 5 & echo started").run().await.unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -745,7 +745,7 @@ async fn invocations_expose_the_program_and_its_exact_arguments() {
     let root = TempDir::new("process-arguments");
     let app = app(&root);
 
-    app.scope(async {
+    app.scope(async || {
         let processes = process::fake();
 
         process::run(["convert", "my photo.png", "out.png"]).await.unwrap();
@@ -769,7 +769,7 @@ async fn debug_logs_name_the_program_but_not_its_arguments() {
     let app = app(&root);
     let (lines, _guard) = Lines::capture();
 
-    app.scope(async {
+    app.scope(async || {
         process::run(["sh", "-c", "exit 3", "--token=hunter2"]).await.unwrap();
     })
     .await;

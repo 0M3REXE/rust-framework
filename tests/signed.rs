@@ -63,7 +63,7 @@ fn path(url: &str) -> &str {
 async fn signed_urls_open_their_route() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::signed_route(unsubscribe, 1) })
+        .scope(async || laravel::url::signed_route(unsubscribe, 1))
         .await
         .unwrap();
 
@@ -75,7 +75,7 @@ async fn signed_urls_open_their_route() {
 async fn signed_urls_to_the_root_route_are_shaped_like_its_url() {
     let app = app();
     let (url, signed) = app
-        .scope(async { (laravel::url::route(home, ()), laravel::url::signed_route(home, ())) })
+        .scope(async || (laravel::url::route(home, ()), laravel::url::signed_route(home, ())))
         .await;
     let signed = signed.unwrap();
 
@@ -87,7 +87,7 @@ async fn signed_urls_to_the_root_route_are_shaped_like_its_url() {
 async fn changed_urls_are_forbidden() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::signed_route(unsubscribe, 1) })
+        .scope(async || laravel::url::signed_route(unsubscribe, 1))
         .await
         .unwrap();
 
@@ -102,7 +102,7 @@ async fn changed_urls_are_forbidden() {
 async fn temporary_urls_expire() {
     let app = app();
     let (fresh, stale) = app
-        .scope(async {
+        .scope(async || {
             (
                 laravel::url::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1).unwrap(),
                 laravel::url::temporary_signed_route(unsubscribe, SystemTime::now() - Duration::from_secs(60), 1)
@@ -123,7 +123,7 @@ async fn temporary_urls_expire() {
 async fn temporary_urls_valid_for_the_longest_duration_do_not_overflow() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::temporary_signed_route(unsubscribe, Duration::MAX, 1) })
+        .scope(async || laravel::url::temporary_signed_route(unsubscribe, Duration::MAX, 1))
         .await
         .unwrap();
 
@@ -134,7 +134,7 @@ async fn temporary_urls_valid_for_the_longest_duration_do_not_overflow() {
 async fn temporary_urls_expire_when_tests_travel_past_them() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1) })
+        .scope(async || laravel::url::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1))
         .await
         .unwrap();
 
@@ -155,7 +155,7 @@ async fn temporary_urls_expire_after_a_span_or_at_a_date() {
     let app = app();
     app.travel_to("2026-10-05T09:00:00Z".parse::<laravel::time::Timestamp>().unwrap());
     let (in_an_hour, at_midnight) = app
-        .scope(async {
+        .scope(async || {
             (
                 laravel::url::temporary_signed_route(unsubscribe, 1.hour(), 1).unwrap(),
                 laravel::url::temporary_signed_route(unsubscribe, laravel::now().end_of_day().unwrap(), 2).unwrap(),
@@ -177,7 +177,7 @@ async fn temporary_urls_expire_after_a_span_or_at_a_date() {
 async fn ignored_parameters_may_be_added() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::signed_route(unsubscribe, 1) })
+        .scope(async || laravel::url::signed_route(unsubscribe, 1))
         .await
         .unwrap();
 
@@ -193,7 +193,7 @@ async fn ignored_parameters_may_be_added() {
 async fn named_parameters_are_signed_too() {
     let app = app();
     let url = app
-        .scope(async { laravel::url::signed_route(unsubscribe, [("user", "1"), ("list", "news")]) })
+        .scope(async || laravel::url::signed_route(unsubscribe, [("user", "1"), ("list", "news")]))
         .await
         .unwrap();
 
@@ -206,10 +206,7 @@ async fn named_parameters_are_signed_too() {
 #[tokio::test]
 async fn handlers_can_check_signatures_themselves() {
     let app = app();
-    let url = app
-        .scope(async { laravel::url::signed_route(check, ()) })
-        .await
-        .unwrap();
+    let url = app.scope(async || laravel::url::signed_route(check, ())).await.unwrap();
 
     app.get(path(&url)).await.assert_see("valid");
     app.get("/check").await.assert_see("invalid");
@@ -219,7 +216,7 @@ async fn handlers_can_check_signatures_themselves() {
 async fn signatures_and_expiries_are_reserved_parameters() {
     let app = app();
     let error = app
-        .scope(async { laravel::url::signed_route(unsubscribe, [("user", "1"), ("expires", "never")]) })
+        .scope(async || laravel::url::signed_route(unsubscribe, [("user", "1"), ("expires", "never")]))
         .await
         .unwrap_err();
 
@@ -229,7 +226,7 @@ async fn signatures_and_expiries_are_reserved_parameters() {
 #[tokio::test]
 async fn urls_cant_be_signed_without_a_key() {
     let error = app_with_key(None)
-        .scope(async { laravel::url::signed_route(unsubscribe, 1) })
+        .scope(async || laravel::url::signed_route(unsubscribe, 1))
         .await
         .unwrap_err();
 

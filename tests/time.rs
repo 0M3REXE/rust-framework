@@ -9,7 +9,7 @@ fn app() -> Application {
 }
 
 async fn now(app: &Application) -> Zoned {
-    app.scope(async { laravel::now() }).await
+    app.scope(async || laravel::now()).await
 }
 
 #[tokio::test]
@@ -99,7 +99,7 @@ mod dates {
         let app = app();
         app.travel_to(at("2026-10-05T03:00:00Z"));
 
-        app.scope(async {
+        app.scope(async || {
             let evening = at("2026-10-04T23:00:00Z");
             assert!(evening.is_yesterday() && !evening.is_today());
             assert!(chicago("2026-10-04T23:00:00Z").is_today());
@@ -178,7 +178,7 @@ mod dates {
         let app = app();
         app.travel_to(at("2026-10-05T12:00:00Z"));
 
-        app.scope(async {
+        app.scope(async || {
             let now = laravel::now();
             assert_eq!(now.minus(3.minutes()).for_humans(), "3 minutes ago");
             assert_eq!(now.timestamp().plus(7.days()).for_humans(), "in 1 week");

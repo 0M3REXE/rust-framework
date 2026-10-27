@@ -4,6 +4,7 @@
 - [The current time](#the-current-time)
 - [Formatting dates](#formatting-dates)
 - [Date arithmetic](#date-arithmetic)
+    - [Lengths of time](#lengths-of-time)
     - [Comparing dates](#comparing-dates)
     - [The time between dates](#the-time-between-dates)
 - [Timezones](#timezones)
@@ -90,6 +91,27 @@ now.first_of_month()?;
 now.last_of_month()?;
 now.round(Unit::Minute)?;
 ```
+
+<a name="lengths-of-time"></a>
+### Lengths of time
+
+Anywhere Laravel Omega takes a length of time, such as a cache lifetime or a job's delay, you can pass a span like `5.minutes()` or a `std::time::Duration`. Where it holds or reports one, such as a config setting, a queued job's delay, or a query's elapsed time, it uses an `ExactDuration`. That compares and orders with spans, and dereferences to a `std::time::Duration`:
+
+```rust
+use laravel::time::ToSpan;
+
+assert_eq!(job.delay(), 5.minutes());
+
+if query.elapsed > 100.milliseconds() {
+    tracing::warn!(sql = %query.sql, "Slow query");
+}
+
+config.session.lifetime = 2.hours().into();
+```
+
+An `ExactDuration` adds and subtracts with another one or a `Duration`, so `total += query.elapsed` works, and it serializes the same way a `Duration` does. Pass it to a library that takes a `Duration`, such as Tokio's `sleep`, with `*` or `into`.
+
+To set a config field, or to compare an `Option`, convert the span with `into`. An `Option` only compares with an `Option` of the same type, so write `options.timeout == Some(2.minutes().into())`.
 
 <a name="comparing-dates"></a>
 ### Comparing dates

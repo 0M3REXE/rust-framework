@@ -107,7 +107,7 @@ async fn the_configuration_is_read_from_anywhere_in_the_application() {
         .create();
 
     app.get("/").await.assert_see("Billing in eur");
-    assert_eq!(app.scope(async { currency() }).await, "eur");
+    assert_eq!(app.scope(async || { currency() }).await, "eur");
 }
 
 #[test]

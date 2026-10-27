@@ -10,6 +10,7 @@ use jiff::ZonedArithmetic;
 use super::store::ErasedStore;
 use crate::clock::exact_duration;
 use crate::error::{Error, Result};
+use crate::time::ExactDuration;
 
 /// A named lock in a cache store, held by its owner until it's released or its duration passes.
 ///
@@ -345,8 +346,8 @@ impl LockTimeout {
 
     /// How long [`Lock::block`] waited.
     #[must_use]
-    pub const fn wait(&self) -> Duration {
-        self.wait
+    pub fn wait(&self) -> ExactDuration {
+        self.wait.into()
     }
 }
 

@@ -128,8 +128,8 @@ impl Application {
 
     /// Run work inside the application, the way it runs a request.
     /// Helpers such as [`resolve`](crate::resolve), [`url::route`](crate::url::route)
-    /// and [`once`](crate::once()) work inside the future, and `once` keeps its
-    /// results until the future ends. There's no request, so URLs start with
+    /// and [`once`](crate::once()) work inside the async closure or function, and `once` keeps
+    /// its results until it returns. There's no request, so URLs start with
     /// `APP_URL`, and request helpers such as [`laravel::cookie`](crate::cookie)
     /// can't be used.
     ///
@@ -141,7 +141,7 @@ impl Application {
     /// }
     ///
     /// # async fn test(app: laravel::Application) {
-    /// let team = app.scope(current_team()).await;
+    /// let team = app.scope(current_team).await;
     /// # }
     /// ```
     ///
@@ -151,12 +151,12 @@ impl Application {
     ///
     /// Panics when the application fails to boot. Call [`Application::boot`]
     /// first to handle the error instead.
-    pub async fn scope<F: Future>(&self, future: F) -> F::Output {
+    pub async fn scope<T>(&self, callback: impl AsyncFnOnce() -> T) -> T {
         if let Err(error) = self.boot().await {
             panic!("the application failed to boot: {error}");
         }
 
-        Context::new(Arc::clone(&self.shared), None).scope(future).await
+        Context::new(Arc::clone(&self.shared), None).scope(callback()).await
     }
 
     /// One of the application's services, resolved using its binding's lifetime,

@@ -172,7 +172,7 @@ async fn application_with(url: impl Into<String>, configure: impl FnOnce(&mut Co
             });
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         for table in ["jobs", "failed_jobs"] {
             connection
@@ -211,11 +211,11 @@ async fn work(app: &Application, options: &str) -> TestCommandResult {
 }
 
 async fn dispatch<J: laravel::queue::Job>(app: &Application, job: J) -> JobId {
-    app.scope(async { laravel::queue::dispatch(job).await }).await.unwrap()
+    app.scope(async || laravel::queue::dispatch(job).await).await.unwrap()
 }
 
 async fn statement(app: &Application, sql: &str) {
-    app.scope(async {
+    app.scope(async || {
         db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
             .statement()
@@ -234,7 +234,7 @@ struct Row {
 }
 
 async fn rows(app: &Application) -> Vec<Row> {
-    app.scope(async {
+    app.scope(async || {
         db::default_connection()?
             .query("SELECT queue, attempts, reserved_at, available_at FROM jobs ORDER BY id")
             .select_as()
@@ -253,7 +253,7 @@ struct FailedRow {
 }
 
 async fn failed(app: &Application) -> Vec<FailedRow> {
-    app.scope(async {
+    app.scope(async || {
         db::default_connection()?
             .query("SELECT job_id, connection, queue, error FROM failed_jobs ORDER BY id")
             .select_as()
@@ -436,7 +436,7 @@ async fn records_after(app: &Application, prefix: &str) -> Vec<String> {
 }
 
 async fn sizes(app: &Application) -> QueueSizes {
-    app.scope(async {
+    app.scope(async || {
         let manager = laravel::queue::manager();
         manager.sizes("database", "default").await
     })
@@ -447,7 +447,7 @@ async fn sizes(app: &Application) -> QueueSizes {
 
 async fn sizes_contract(app: &Application) {
     dispatch(app, Note("now".into())).await;
-    app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
+    app.scope(async || Note("later".into()).dispatch().delay(30.seconds()).await)
         .await
         .unwrap();
     dispatch(app, Note("running".into())).await;
@@ -540,7 +540,7 @@ mod sqlite {
             ("low 2", "low"),
             ("high 2", "high"),
         ] {
-            app.scope(async { Note(name.into()).dispatch().on_queue(queue).await })
+            app.scope(async || Note(name.into()).dispatch().on_queue(queue).await)
                 .await
                 .unwrap();
         }
@@ -721,7 +721,7 @@ mod sqlite {
             "its first run released it again"
         );
 
-        app.scope(async {
+        app.scope(async || {
             laravel::cache::put(&format!("laravel:job-running:{id}"), true, 1.hours()).await?;
             laravel::cache::put(&format!("laravel:job-errors:{id}"), 1, 1.hours()).await
         })
@@ -894,7 +894,7 @@ mod sqlite {
         let (_directory, url) = sqlite("queue-pause");
         let app = application(url).await;
         for (name, queue) in [("high", "high"), ("low", "low")] {
-            app.scope(async { Note(name.into()).dispatch().on_queue(queue).await })
+            app.scope(async || Note(name.into()).dispatch().on_queue(queue).await)
                 .await
                 .unwrap();
         }

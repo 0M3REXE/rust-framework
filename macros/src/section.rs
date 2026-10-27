@@ -127,8 +127,8 @@ impl<'a> Field<'a> {
 
         let unit = self.env.as_ref().and_then(|env| env.unit.as_ref());
         let value = match (unit, default) {
-            (Some(Unit::Seconds), _) => quote!(::std::time::Duration::from_secs(#default)),
-            (Some(Unit::Minutes), _) => quote!(::std::time::Duration::from_mins(#default)),
+            (Some(Unit::Seconds), _) => quote!(::std::convert::Into::into(::std::time::Duration::from_secs(#default))),
+            (Some(Unit::Minutes), _) => quote!(::std::convert::Into::into(::std::time::Duration::from_mins(#default))),
             (
                 None,
                 Expr::Lit(syn::ExprLit {
@@ -319,7 +319,7 @@ impl EnvAttribute {
         match (&self.unit, &self.separator) {
             (Some(unit), _) => {
                 let unit = unit.parser();
-                quote!(env.get::<#unit>(#name).map(|duration| duration.0))
+                quote!(env.get::<#unit>(#name).map(|duration| ::std::convert::Into::into(duration.0)))
             }
             (None, Some(separator)) => quote!(
                 env.get::<::std::string::String>(#name).map(|list| ::laravel::config::__split(&list, #separator))

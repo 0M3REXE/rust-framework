@@ -1,4 +1,3 @@
-use std::future::IntoFuture;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -181,7 +180,7 @@ pub(crate) async fn application(url: String, default: &'static str) -> Applicati
             services.instance(Notes::default());
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         for table in ["job_batch_jobs", "job_batches", "failed_jobs", "jobs"] {
             connection
@@ -228,18 +227,18 @@ async fn work(app: &Application, options: &str) -> TestCommandResult {
 }
 
 async fn dispatch(app: &Application, batch: queue::PendingBatch) -> BatchId {
-    app.scope(batch.into_future()).await.unwrap()
+    app.scope(async || batch.await).await.unwrap()
 }
 
 async fn find(app: &Application, id: BatchId) -> queue::Batch {
-    app.scope(queue::find_batch(id))
+    app.scope(async || queue::find_batch(id).await)
         .await
         .unwrap()
         .expect("the batch is stored")
 }
 
 async fn counts(app: &Application, id: BatchId) -> (i64, i64, i64) {
-    app.scope(async {
+    app.scope(async || {
         let row = db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(format!(
                 "SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches WHERE id = '{id}'"
@@ -337,7 +336,7 @@ async fn chains_in_batches_and_batches_in_chains_run_in_order_and_count_as_their
     let inner = queue::batch([item("bb1"), item("bb2")]).then(Note("inner then".into()));
     let outer = queue::batch((item("b1"), queue::chain(item("bc1")).then(inner).then(item("bc2"))))
         .then(Note("outer then".into()));
-    app.scope(queue::chain(item("c1")).then(outer).then(item("c2")).into_future())
+    app.scope(async || queue::chain(item("c1")).then(outer).then(item("c2")).await)
         .await
         .unwrap();
     work(&app, "").await.assert_successful();
@@ -348,7 +347,7 @@ async fn chains_in_batches_and_batches_in_chains_run_in_order_and_count_as_their
         "each batch waits for its chains, and each chain waits for its batches",
     );
     let totals: Vec<(i64, i64, i64)> = app
-        .scope(async {
+        .scope(async || {
             db::default_connection()?
                 .query("SELECT total_jobs, pending_jobs, failed_jobs FROM job_batches ORDER BY total_jobs DESC")
                 .select()
@@ -372,11 +371,11 @@ async fn a_chain_can_start_with_a_batch_and_waits_for_it_to_finish() {
     let app = sqlite(&directory, "database").await;
 
     let start = app
-        .scope(
+        .scope(async || {
             queue::chain(queue::batch(["first", "second"].into_iter().map(item)))
                 .then(item("after"))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap();
     let queue::ChainDispatched::Batch(id) = start else {
@@ -397,16 +396,16 @@ async fn an_empty_leading_batch_continues_but_a_delayed_leading_batch_is_rejecte
     let directory = crate::support::TempDir::new("queue-batches-chain-empty");
     let app = sqlite(&directory, "sync").await;
 
-    app.scope(
+    app.scope(async || {
         queue::chain(queue::batch(std::iter::empty::<Item>()))
             .then(item("after empty"))
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
     assert_eq!(records(&app).await, ["after empty"]);
 
-    app.scope(async {
+    app.scope(async || {
         let fake = queue::fake();
         let error = queue::chain(queue::batch([item("never")]))
             .delay(0.seconds())
@@ -431,7 +430,7 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     };
     let failing = || queue::batch([item("b1"), item_then("b2", "fail"), item("b3")]);
 
-    app.scope(chain(failing()).into_future()).await.unwrap();
+    app.scope(async || chain(failing()).await).await.unwrap();
     work(&app, "").await.assert_successful();
     assert_eq!(
         records(&app).await,
@@ -440,7 +439,7 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     );
 
     clear(&app).await;
-    app.scope(chain(failing().allow_failures()).into_future())
+    app.scope(async || chain(failing().allow_failures()).await)
         .await
         .unwrap();
     work(&app, "").await.assert_successful();
@@ -450,12 +449,12 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     );
 
     clear(&app).await;
-    app.scope(
+    app.scope(async || {
         queue::chain(failing().catch(Note("batch catch".into())))
             .then(item("never"))
             .catch(Note("chain catch".into()))
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
     work(&app, "").await.assert_successful();
@@ -465,13 +464,9 @@ async fn a_failing_batch_in_a_chain_stops_the_chain_unless_it_allows_failures() 
     );
 
     clear(&app).await;
-    app.scope(
-        queue::chain(failing().allow_failures())
-            .then(item("after"))
-            .into_future(),
-    )
-    .await
-    .unwrap();
+    app.scope(async || queue::chain(failing().allow_failures()).then(item("after")).await)
+        .await
+        .unwrap();
     work(&app, "").await.assert_successful();
     assert_eq!(records(&app).await, ["b1", "b2", "failed b2", "b3", "after"]);
 }
@@ -482,11 +477,11 @@ async fn a_batch_that_cant_dispatch_a_job_is_cancelled_and_stops_its_chain_once(
     let app = sqlite(&directory, "database").await;
 
     let error = app
-        .scope(
+        .scope(async || {
             queue::batch((item("a"), queue::chain(item("b")).on_connection("missing")))
                 .finally(Note("finally".into()))
-                .into_future(),
-        )
+                .await
+        })
         .await
         .unwrap_err();
     assert!(error.to_string().contains("`missing`"), "{error}");
@@ -498,12 +493,12 @@ async fn a_batch_that_cant_dispatch_a_job_is_cancelled_and_stops_its_chain_once(
     );
 
     clear(&app).await;
-    app.scope(
+    app.scope(async || {
         queue::chain(item("x"))
             .then(queue::batch([item("a")]).on_connection("missing"))
             .catch(Note("catch".into()))
-            .into_future(),
-    )
+            .await
+    })
     .await
     .unwrap();
     work(&app, "").await.assert_successful();
@@ -677,7 +672,7 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
     let app = sqlite(&directory, "database").await;
 
     let (during, committed) = app
-        .scope(async {
+        .scope(async || {
             let connection = db::default_connection().unwrap();
             let rolled_back = connection
                 .transaction(async |_| {
@@ -711,7 +706,7 @@ async fn a_leading_batch_and_its_continuation_wait_for_commit_and_are_discarded_
     let directory = crate::support::TempDir::new("queue-batches-leading-transaction");
     let app = sqlite(&directory, "sync").await;
 
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection().unwrap();
         let rollback = connection
             .transaction(async |_| {
@@ -772,7 +767,7 @@ fn fake_application() -> Application {
 async fn the_fake_records_batches_without_running_them() {
     let app = fake_application();
 
-    app.scope(async {
+    app.scope(async || {
         let queue = queue::fake();
         queue.assert_nothing_batched();
 
@@ -938,7 +933,7 @@ async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancel
         .assert_successful()
         .assert_error_output_contains(&format!("Batch `{id}` has no failed jobs."));
     let failed: Option<i64> = app
-        .scope(async {
+        .scope(async || {
             db::default_connection()?
                 .query("SELECT COUNT(*) FROM failed_jobs")
                 .scalar()
@@ -991,7 +986,7 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
 }
 
 async fn statement(app: &Application, sql: &str) {
-    app.scope(async {
+    app.scope(async || {
         db::default_connection()?
             .query(db::sqlx::AssertSqlSafe(sql.to_owned()))
             .statement()
@@ -1002,7 +997,7 @@ async fn statement(app: &Application, sql: &str) {
 }
 
 async fn stored_batches(app: &Application) -> Vec<(String, i64)> {
-    app.scope(async {
+    app.scope(async || {
         let rows = db::default_connection()?
             .query(
                 "SELECT job_batches.id, (SELECT COUNT(*) FROM job_batch_jobs WHERE batch_id = job_batches.id) \

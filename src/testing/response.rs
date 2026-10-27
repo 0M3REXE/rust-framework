@@ -1,4 +1,4 @@
-use std::fmt::{self, Write};
+use std::fmt::Write;
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -576,6 +576,69 @@ impl TestResponse {
         self
     }
 
+    /// Assert how many items the JSON body's top-level array or object has, or, with
+    /// [`assert_json_count_at`](Self::assert_json_count_at), the array or object at a path.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/api/users").await.assert_json_count(3);
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the body isn't an array or object, or has another number of items.
+    #[track_caller]
+    pub fn assert_json_count(&self, count: usize) -> &Self {
+        self.assert_json_count_at("", count)
+    }
+
+    /// Assert how many items the array or object at a dot-notation path of the JSON body has.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application) {
+    /// app.get("/api/users").await.assert_json_count_at("data", 3);
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the value at the path isn't an array or object, or has another number of items.
+    #[track_caller]
+    pub fn assert_json_count_at(&self, path: &str, count: usize) -> &Self {
+        let actual = self.json();
+        let value = if path.is_empty() {
+            Some(&actual)
+        } else {
+            descend(&actual, path.split('.'))
+        };
+        let length = value.and_then(|value| match value {
+            Value::Array(items) => Some(items.len()),
+            Value::Object(object) => Some(object.len()),
+            _ => None,
+        });
+        let target = if path.is_empty() {
+            "the JSON response".to_owned()
+        } else {
+            format!("`{path}` of the JSON response")
+        };
+
+        assert!(
+            length == Some(count),
+            "expected {target} to have {count} items, but {}:\n{}\n\n{}",
+            match (value, length) {
+                (None, _) => "it's missing".to_owned(),
+                (Some(value), None) => format!("it's {value}"),
+                (Some(_), Some(length)) => format!("it has {length}"),
+            },
+            pretty(&actual),
+            self.outline()
+        );
+        self
+    }
+
     /// Assert the value at a dot-notation path of the JSON body.
     ///
     /// # Panics
@@ -640,8 +703,8 @@ impl TestResponse {
         self
     }
 
-    /// Assert that the view was given a value. It checks the view's own data, not what's shared
-    /// with every view.
+    /// Assert a value of the view's own data, by dot-notation key, such as `ticket.subject`. It
+    /// checks the data given to this view, not what's shared with every view.
     ///
     /// # Panics
     ///
@@ -659,7 +722,7 @@ impl TestResponse {
         self
     }
 
-    /// Assert that the view wasn't given a value.
+    /// Assert that the view's own data has no value at this dot-notation key.
     ///
     /// # Panics
     ///
@@ -896,10 +959,13 @@ impl TestResponse {
         );
     }
 
-    /// A value of the view's own data, if the response is a view that
-    /// received the value.
+    /// A value of the view's own data, by dot-notation key, such as `ticket.subject` or
+    /// `tickets.0.id`, if the response is a view that received the value.
     pub fn view_data(&self, name: &str) -> Option<&serde_json::Value> {
-        self.view.as_ref()?.data.get(name)
+        let mut segments = name.split('.');
+        let first = self.view.as_ref()?.data.get(segments.next()?)?;
+
+        descend(first, segments)
     }
 
     /// The error the application handled while responding, if any. This is
@@ -918,7 +984,7 @@ impl TestResponse {
     }
 
     /// Assert that the response was rendered for an error of the given type,
-    /// including one wrapped in context.
+    /// including one wrapped in context or kept as another error's `#[source]`.
     ///
     /// ```no_run
     /// # use laravel::testing::MakesHttpRequests;
@@ -938,7 +1004,7 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_error<E>(&self) -> &Self
     where
-        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+        E: std::error::Error + Send + Sync + 'static,
     {
         self.assert_error_where(|_: &E| true)
     }
@@ -967,11 +1033,16 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_error_where<E>(&self, check: impl FnOnce(&E) -> bool) -> &Self
     where
-        E: fmt::Display + fmt::Debug + Send + Sync + 'static,
+        E: std::error::Error + Send + Sync + 'static,
     {
         let expected = std::any::type_name::<E>();
+        let found = self.error().map(|error| {
+            error
+                .downcast_ref::<E>()
+                .or_else(|| error.chain().find_map(|cause| cause.downcast_ref::<E>()))
+        });
 
-        match self.error().map(|error| error.downcast_ref::<E>()) {
+        match found {
             None => panic!(
                 "expected the response's error to be a `{expected}`, but it has no error\n\n{}",
                 self.summary()

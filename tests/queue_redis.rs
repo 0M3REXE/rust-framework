@@ -81,7 +81,7 @@ const NOW_MS: i64 = NOW * 1000;
 fn configure(block_for: Option<Duration>) -> (ApplicationBuilder, String) {
     let (url, queue) = (server(), key("jobs"));
     let mut connection = RedisQueue::new().queue(&queue);
-    connection.block_for = block_for;
+    connection.block_for = block_for.map(Into::into);
     let builder = Application::configure()
         .replace_env(Env::default())
         .with_config(move |config, _| {
@@ -118,7 +118,7 @@ async fn work(app: &Application, options: &str) -> TestCommandResult {
 }
 
 async fn dispatch<J: laravel::queue::Job>(app: &Application, job: J) {
-    app.scope(async { laravel::queue::dispatch(job).await }).await.unwrap();
+    app.scope(async || laravel::queue::dispatch(job).await).await.unwrap();
 }
 
 async fn records(app: &Application) -> Vec<String> {
@@ -305,7 +305,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     let (app, queue) = application(None);
     dispatch(&app, ReleaseOnce).await;
     dispatch(&app, Note("first".into())).await;
-    app.scope(async { Note("delayed".into()).dispatch().delay(5.minutes()).await })
+    app.scope(async || Note("delayed".into()).dispatch().delay(5.minutes()).await)
         .await
         .unwrap();
 
@@ -342,7 +342,7 @@ async fn released_jobs_go_to_the_back_of_the_queue_and_delayed_jobs_wait() {
     assert_eq!(state(&app, &queue).await, empty());
 
     dispatch(&app, Note("cleared".into())).await;
-    app.scope(async { Note("cleared later".into()).dispatch().delay(1.minutes()).await })
+    app.scope(async || Note("cleared later".into()).dispatch().delay(1.minutes()).await)
         .await
         .unwrap();
     app.command("queue:clear")
@@ -488,7 +488,7 @@ async fn a_waiting_worker_takes_a_job_once_it_is_pushed_and_stopping_it_loses_no
 }
 
 async fn sizes(app: &Application, queue: &str) -> QueueSizes {
-    app.scope(async {
+    app.scope(async || {
         let manager = laravel::queue::manager();
         manager.sizes("redis", queue).await
     })
@@ -502,7 +502,7 @@ async fn sizes(app: &Application, queue: &str) -> QueueSizes {
 async fn sizes_count_due_jobs_and_lapsed_reservations_as_pending() {
     let (app, queue) = application(None);
     dispatch(&app, Note("first".into())).await;
-    app.scope(async { Note("later".into()).dispatch().delay(30.seconds()).await })
+    app.scope(async || Note("later".into()).dispatch().delay(30.seconds()).await)
         .await
         .unwrap();
     let mut redis = app.resolve::<RedisManager>().await.default_connection().unwrap();
@@ -550,7 +550,7 @@ async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
                 .insert("primary".into(), DatabaseConnection::new(url));
         })
         .create();
-    app.scope(async {
+    app.scope(async || {
         let connection = db::default_connection()?;
         for sql in crate::queue_batches::create_batch_tables(connection.driver()) {
             connection.query(sql).statement().await?;
@@ -562,7 +562,7 @@ async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
 
     let notes: Vec<_> = (0..1100).map(|note| format!("note {note:04}")).collect();
     let id = app
-        .scope(async { laravel::queue::batch(notes.iter().cloned().map(Note).collect::<Vec<_>>()).await })
+        .scope(async || laravel::queue::batch(notes.iter().cloned().map(Note).collect::<Vec<_>>()).await)
         .await
         .unwrap();
     let state = state(&app, &queue).await;
@@ -573,7 +573,7 @@ async fn batches_push_their_jobs_in_order_a_thousand_per_script() {
     let ran: Vec<_> = notes.iter().map(|note| format!("{note} as attempt 1")).collect();
     assert_eq!(records(&app).await, ran);
     let batch = app
-        .scope(async { laravel::queue::find_batch(id).await })
+        .scope(async || laravel::queue::find_batch(id).await)
         .await
         .unwrap()
         .unwrap();
@@ -601,11 +601,11 @@ async fn each_queue_keeps_its_jobs_on_one_node_of_a_cluster() {
         })
         .create();
     for queue in &queues {
-        app.scope(async { Note(queue.clone()).dispatch().on_queue(queue).await })
+        app.scope(async || Note(queue.clone()).dispatch().on_queue(queue).await)
             .await
             .unwrap();
     }
-    app.scope(async { ReleaseOnce.dispatch().on_queue(&queues[0]).await })
+    app.scope(async || ReleaseOnce.dispatch().on_queue(&queues[0]).await)
         .await
         .unwrap();
 

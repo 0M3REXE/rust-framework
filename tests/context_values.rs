@@ -117,11 +117,11 @@ async fn tasks_moved_into_the_context_share_its_values() {
 async fn work_outside_requests_has_values_of_its_own() {
     let app = app(&Reported::default());
 
-    app.scope(async {
+    app.scope(async || {
         laravel::context::add("job", "send-invoices");
         assert_eq!(laravel::context::get::<String>("job").as_deref(), Some("send-invoices"));
     })
     .await;
 
-    app.scope(async { assert!(!laravel::context::has("job")) }).await;
+    app.scope(async || assert!(!laravel::context::has("job"))).await;
 }
