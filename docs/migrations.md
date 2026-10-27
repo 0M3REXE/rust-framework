@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
 - [Writing migrations](#writing-migrations)
+    - [Creating a migration](#creating-a-migration)
     - [Running a migration without a transaction](#running-a-migration-without-a-transaction)
     - [Supporting several databases](#supporting-several-databases)
     - [Changing a migration that has run](#changing-a-migration-that-has-run)
@@ -25,7 +26,7 @@ Migrations compile into your application's binary. A deployed server runs `./app
 <a name="writing-migrations"></a>
 ## Writing migrations
 
-A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records:
+A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records. [`make:migration`](#creating-a-migration) creates the file for you:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -56,6 +57,26 @@ A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel 
 > On MySQL, a DDL statement such as `CREATE TABLE` commits everything before it and ends the transaction, so every statement after it commits as it runs. A failed migration can leave those changes behind. Only a migration without DDL rolls back as a whole.
 
 Queries join the transaction only when they run through `tx`. A connection-free `db::query!` runs outside it, as it does everywhere else.
+
+<a name="creating-a-migration"></a>
+### Creating a migration
+
+`make:migration` creates an empty migration with the current UTC time in its name:
+
+```shell
+cargo run -- make:migration create_posts_table
+```
+
+```rust
+// database/migrations/2026_10_27_143000_create_posts_table.rs
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    Ok(())
+}
+```
+
+Write the name in snake case. A name such as `CreatePostsTable` is converted to `create_posts_table`. The migration takes a transaction. To run it [without one](#running-a-migration-without-a-transaction), change its parameter.
 
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction

@@ -4,6 +4,9 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, DatabaseManager, Migrations};
 use laravel::foundation::StartupError;
 use laravel::testing::MakesConsoleRequests;
+use laravel::time::Timestamp;
+
+use crate::support::TempDir;
 
 const USERS: &str = "2026_01_01_000000_create_users_table";
 const INDEX: &str = "2026_01_02_000000_index_users_email";
@@ -79,6 +82,41 @@ fn status_line(output: &str, name: &str) -> String {
         .find(|line| line.contains(name))
         .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" "))
         .unwrap_or_default()
+}
+
+#[tokio::test]
+async fn make_migration_creates_an_empty_timestamped_migration_without_replacing_one() -> laravel::Result<()> {
+    let root = TempDir::new("make-migration");
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_BASE_PATH", root.to_str().unwrap())]))
+        .create();
+    app.travel_to("2026-10-27T14:30:05Z".parse::<Timestamp>()?);
+    let path = "database/migrations/2026_10_27_143005_create_posts_table.rs";
+    let migration = "use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    Ok(())
+}
+";
+
+    app.command("make:migration create_posts_table")
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!("Migration created `{path}`."));
+    assert_eq!(std::fs::read_to_string(root.join(path))?, migration);
+
+    root.write(path, "// edited");
+    app.command("make:migration CreatePostsTable")
+        .await
+        .assert_failed()
+        .assert_error_output_contains(&format!("failed to write `{path}`"));
+    assert_eq!(std::fs::read_to_string(root.join(path))?, "// edited");
+
+    app.command("make:migration ../posts")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("migration name `../posts` can only have letters, digits and underscores");
+    Ok(())
 }
 
 #[tokio::test]

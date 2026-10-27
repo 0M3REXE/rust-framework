@@ -437,6 +437,8 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "key:generate",
         "mail",
         "mail:send",
+        "make",
+        "make:migration",
         "migrate",
         "migrate:fresh",
         "migrate:status",
@@ -466,6 +468,8 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
     expected.retain(|name| {
         cfg!(feature = "database")
             || ![
+                "make",
+                "make:migration",
                 "migrate",
                 "migrate:fresh",
                 "migrate:status",

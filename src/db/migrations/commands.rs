@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 
 use comfy_table::Cell;
 
@@ -10,10 +12,59 @@ use crate::Result;
 use crate::console::{Commands, Console, clap};
 use crate::container::Inject;
 use crate::db::DatabaseManager;
+use crate::str::Str;
 
 pub(crate) fn register(commands: &mut Commands) {
-    commands.add::<Migrate>().add::<Fresh>().add::<Status>();
+    commands.add::<Make>().add::<Migrate>().add::<Fresh>().add::<Status>();
 }
+
+/// Create an empty migration in `database/migrations`.
+#[derive(clap::Parser)]
+#[command(name = "make:migration")]
+struct Make {
+    /// What the migration does, such as `create_posts_table`.
+    name: String,
+}
+
+#[crate::console::command]
+impl Make {
+    async fn handle(self, console: &mut Console) -> Result<()> {
+        let name = self.name.snake();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(crate::Error::msg(
+                500,
+                format!(
+                    "migration name `{}` can only have letters, digits and underscores",
+                    self.name
+                ),
+            ));
+        }
+
+        let path = format!(
+            "database/migrations/{}_{name}.rs",
+            crate::now().strftime("%Y_%m_%d_%H%M%S")
+        );
+        let file = crate::config().app.base_path.join(&path);
+        let write = || {
+            fs::create_dir_all(file.parent().expect("the path has a directory"))?;
+            OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&file)?
+                .write_all(MIGRATION.as_bytes())
+        };
+        write().map_err(|error| anyhow::Error::new(error).context(format!("failed to write `{path}`")))?;
+        console.success(format!("Migration created `{path}`."));
+        Ok(())
+    }
+}
+
+const MIGRATION: &str = "use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    Ok(())
+}
+";
 
 /// Run the pending migrations.
 #[derive(clap::Parser)]
