@@ -34,7 +34,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crate::config::database::{ConnectionConfig, Database as DatabaseConfig};
 use crate::container::{Inject, Registrar};
@@ -42,6 +42,7 @@ use crate::foundation::ServiceProvider;
 use crate::{Error, Result};
 
 use self::diagnostics::Diagnostics;
+use self::migrations::refresh::{Refresh, Testing};
 use self::pools::{Lifecycle, Pools};
 use self::routing::RoutingState;
 
@@ -226,6 +227,7 @@ struct Entry {
     diagnostics: Arc<Diagnostics>,
     global_diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
+    testing: Testing,
 }
 
 impl Entry {
@@ -235,6 +237,7 @@ impl Entry {
         base_path: PathBuf,
         global_diagnostics: Arc<Diagnostics>,
         lifecycle: Arc<Lifecycle>,
+        refresh: Arc<OnceLock<Refresh>>,
     ) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -247,7 +250,21 @@ impl Entry {
             diagnostics: Arc::default(),
             global_diagnostics,
             lifecycle,
+            testing: Testing::new(refresh),
         })
+    }
+
+    /// A connection to another database on the same server, outside the manager.
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    fn sibling(&self, config: ConnectionConfig) -> Arc<Self> {
+        Self::new(
+            "on-demand".into(),
+            config,
+            self.base_path.clone(),
+            Arc::clone(&self.global_diagnostics),
+            Arc::clone(&self.lifecycle),
+            Arc::default(),
+        )
     }
 
     fn pools(&self) -> Arc<Pools> {
@@ -286,6 +303,7 @@ pub struct DatabaseManager {
     registry: Mutex<Registry>,
     diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
+    refresh: Arc<OnceLock<Refresh>>,
 }
 
 impl DatabaseManager {
@@ -298,6 +316,7 @@ impl DatabaseManager {
             base_path: base_path.into(),
             diagnostics: Arc::default(),
             lifecycle: Arc::default(),
+            refresh: Arc::default(),
             registry: Mutex::new(Registry {
                 default: config.default.clone(),
                 connections: BTreeMap::new(),
@@ -321,6 +340,7 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
+            Arc::clone(&self.refresh),
         );
         let old = self
             .registry
@@ -494,7 +514,20 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
+            Arc::default(),
         ))
+    }
+
+    /// Refresh the database for tests: migrate the default connection's database when its
+    /// migrations changed, and run every connection's queries in a transaction that never commits.
+    pub(crate) fn refresh_database(&self, migrations: Migrations) {
+        let connection = self
+            .registry
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .default
+            .clone();
+        let _ = self.refresh.set(Refresh::new(migrations, connection));
     }
 
     /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
@@ -527,6 +560,7 @@ impl DatabaseManager {
                     entry.base_path.clone(),
                     Arc::clone(&self.diagnostics),
                     Arc::clone(&self.lifecycle),
+                    Arc::clone(&self.refresh),
                 );
                 std::mem::replace(entry, fresh)
             })

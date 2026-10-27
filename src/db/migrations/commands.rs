@@ -92,7 +92,7 @@ impl Migrate {
 
         let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
         on_database(&manager, self.database, async {
-            create_missing_database(&manager, &migrator, self.force, console).await?;
+            create_missing_database(&migrator, self.force, console).await?;
             migrate(&migrator, console).await
         })
         .await?;
@@ -126,7 +126,7 @@ impl Fresh {
 
         let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
         on_database(&manager, self.database, async {
-            create_missing_database(&manager, &migrator, self.force, console).await?;
+            create_missing_database(&migrator, self.force, console).await?;
             console.step("Dropping all tables...");
             drop_all_tables(&migrator.connection).await?;
             migrate(&migrator, console).await
@@ -193,12 +193,7 @@ impl Status {
 /// Offer to create the connection's database when it doesn't exist, as on a new machine. `--force`
 /// creates it without asking, and `--no-interaction` without `--force` leaves it missing.
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
-async fn create_missing_database(
-    manager: &DatabaseManager,
-    migrator: &Migrator<'_>,
-    force: bool,
-    console: &mut Console,
-) -> Result<()> {
+async fn create_missing_database(migrator: &Migrator<'_>, force: bool, console: &mut Console) -> Result<()> {
     let error = match migrator.table_exists().await {
         Ok(_) => return Ok(()),
         Err(error) => error,
@@ -224,7 +219,7 @@ async fn create_missing_database(
     }
 
     let name = missing.name.clone();
-    missing.create(manager).await?;
+    missing.create(&migrator.connection).await?;
     console.success(format!("Database created `{name}`."));
     Ok(())
 }
@@ -232,7 +227,7 @@ async fn create_missing_database(
 /// Only PostgreSQL and MySQL report a missing database. SQLite creates its file with `mode=rwc`.
 #[cfg(not(any(feature = "database-postgres", feature = "database-mysql")))]
 #[expect(clippy::unused_async, reason = "it matches the PostgreSQL and MySQL version")]
-async fn create_missing_database(_: &DatabaseManager, _: &Migrator<'_>, _: bool, _: &mut Console) -> Result<()> {
+async fn create_missing_database(_: &Migrator<'_>, _: bool, _: &mut Console) -> Result<()> {
     Ok(())
 }
 

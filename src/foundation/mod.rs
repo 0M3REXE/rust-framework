@@ -108,6 +108,8 @@ impl Application {
             ticks: Vec::new(),
             #[cfg(feature = "database")]
             migrations: crate::db::Migrations::default(),
+            #[cfg(feature = "database")]
+            refresh_database: false,
         }
     }
 
@@ -333,6 +335,8 @@ pub struct ApplicationBuilder {
     ticks: Vec<TicksFile>,
     #[cfg(feature = "database")]
     migrations: crate::db::Migrations,
+    #[cfg(feature = "database")]
+    refresh_database: bool,
 }
 
 impl ApplicationBuilder {
@@ -728,6 +732,34 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Give each test a database that its migrations built, and roll back what the test changed.
+    /// Use it in a test application, which runs with `APP_ENV=testing`:
+    ///
+    /// ```ignore
+    /// pub fn configure() -> ApplicationBuilder {
+    ///     crate::configure()
+    ///         .for_testing(env!("CARGO_MANIFEST_DIR"))
+    ///         .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
+    ///         .refresh_database()
+    /// }
+    /// ```
+    ///
+    /// Nothing happens until a test queries the database. The first test in each process then
+    /// migrates the default connection's database, creating it if it doesn't exist. When the
+    /// migrations changed since the database was last migrated, it drops every table first, as
+    /// `migrate:fresh` does. After that, each connection runs the test on one physical connection,
+    /// inside a transaction that's never committed. The application's own transactions are savepoints
+    /// in it, and `db::after_commit` callbacks run when they commit. An in-memory SQLite database
+    /// starts empty for each test, so each test migrates its own.
+    ///
+    /// See [Refreshing the database](https://github.com/laravel/omega-framework/blob/main/docs/testing.md#refreshing-the-database)
+    /// for what a test can't do inside the transaction.
+    #[cfg(feature = "database")]
+    pub const fn refresh_database(mut self) -> Self {
+        self.refresh_database = true;
+        self
+    }
+
     /// Build the application, then run the console command given on the
     /// command line, serving the application by default, as
     /// [`Application::run`] does. Call it from a binary's `main`:
@@ -923,6 +955,14 @@ impl ApplicationBuilder {
             let mut migrations = std::mem::take(&mut registrar.migrations);
             migrations.add(std::mem::take(&mut self.migrations));
             migrations.validate().map_err(StartupError::Migrations)?;
+            if self.refresh_database {
+                if config.app.env != crate::config::app::Environment::Testing {
+                    return Err(StartupError::RefreshDatabase(config.app.env.as_str().to_owned()));
+                }
+                if let Some(manager) = registrar.instance_of::<crate::db::DatabaseManager>() {
+                    manager.refresh_database(migrations.clone());
+                }
+            }
             registrar.instance(migrations);
         }
         registrar.register_events();
@@ -1047,6 +1087,10 @@ pub enum StartupError {
     /// Two migrations have the same name.
     #[error("the application's migrations are invalid: {0}")]
     Migrations(String),
+    /// The application refreshes the database outside the `testing` environment, where it could
+    /// drop the tables of a database that isn't a test's.
+    #[error("`refresh_database` drops tables, so it only runs when `APP_ENV` is `testing`, not `{0}`")]
+    RefreshDatabase(String),
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),

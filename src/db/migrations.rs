@@ -18,6 +18,7 @@ mod commands;
 mod database;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 mod missing_database;
+pub(super) mod refresh;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -77,6 +78,19 @@ impl Migrations {
         }
     }
 
+    /// A hash of every migration's name and contents, which changes when a migration is added,
+    /// removed or edited.
+    fn fingerprint(&self) -> u32 {
+        self.by_name().values().fold(0x811c_9dc5_u32, |hash, migration| {
+            let bytes = migration
+                .name
+                .bytes()
+                .chain([0])
+                .chain(migration.checksum.to_le_bytes());
+            bytes.fold(hash, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
+        })
+    }
+
     fn by_name(&self) -> BTreeMap<&'static str, &Migration> {
         self.migrations
             .iter()
@@ -90,14 +104,15 @@ impl Migrations {
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {
     name: &'static str,
+    checksum: u64,
     step: Step,
 }
 
 impl Migration {
     #[doc(hidden)]
     #[must_use]
-    pub const fn __new(name: &'static str, step: Step) -> Self {
-        Self { name, step }
+    pub const fn __new(name: &'static str, checksum: u64, step: Step) -> Self {
+        Self { name, checksum, step }
     }
 }
 

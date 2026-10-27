@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::config::database::{ConnectionConfig, Source};
 use crate::db::sqlx::{self, AssertSqlSafe};
-use crate::db::{AnyConnection, Backend, DatabaseManager, Driver};
+use crate::db::{AnyConnection, Backend, Driver};
 use crate::{Error, Result};
 
 /// A connection whose PostgreSQL or MySQL database doesn't exist, and the way to create it.
@@ -73,20 +73,14 @@ impl MissingDatabase {
     }
 
     /// Create the database on its server.
-    pub(super) async fn create(self, manager: &DatabaseManager) -> Result<()> {
-        match self.driver {
-            #[cfg(feature = "database-postgres")]
-            Driver::Postgres => {
-                let sql = format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\""));
-                create(manager.connect_for::<sqlx::Postgres>(self.server)?.into(), sql).await
-            }
-            #[cfg(feature = "database-mysql")]
-            Driver::MySql => {
-                let sql = format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``"));
-                create(manager.connect_for::<sqlx::MySql>(self.server)?.into(), sql).await
-            }
-            _ => unreachable!("only PostgreSQL and MySQL databases are created"),
-        }
+    /// Create the database through a connection to its server, beside `connection`.
+    pub(super) async fn create(self, connection: &AnyConnection) -> Result<()> {
+        let sql = match self.driver {
+            Driver::Postgres => format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\"")),
+            Driver::MySql => format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``")),
+            Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
+        };
+        create(connection.sibling(self.server)?, sql).await
     }
 }
 

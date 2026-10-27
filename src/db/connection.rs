@@ -67,6 +67,9 @@ impl<DB: Backend> Connection<DB> {
     /// # Errors
     /// Fails when the writer source or pool settings are invalid, or the pool is closed.
     pub async fn pool(&self) -> Result<Pool<DB>> {
+        if let Some(preparing) = super::migrations::refresh::ready(&self.entry) {
+            preparing.await?;
+        }
         self.entry
             .pools()
             .writer
@@ -94,6 +97,7 @@ impl<DB: Backend> Connection<DB> {
     pub(super) fn uses_writer(&self, state: Option<&RoutingState>, force_write: bool) -> bool {
         force_write
             || self.entry.config.read.is_none()
+            || self.entry.testing.is_enabled()
             || state.is_none_or(|state| state.uses_writer(self.entry.config.sticky))
     }
 
@@ -114,6 +118,9 @@ impl<DB: Backend> Connection<DB> {
                     self.entry.name
                 ),
             ));
+        }
+        if let Some(preparing) = super::migrations::refresh::ready(&self.entry) {
+            preparing.await?;
         }
         self.entry
             .pools()
@@ -163,6 +170,7 @@ impl<DB: Backend> Connection<DB> {
                 super::transaction::Lease::Owned(self.acquire().await?),
                 None,
                 Arc::default(),
+                None,
             )
             .await;
             match result {

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use futures_util::future::{BoxFuture, join_all};
 use sqlx::Pool;
 use sqlx::pool::{PoolConnection, PoolOptions};
+use sqlx_core::transaction::TransactionManager;
 use tokio::sync::OnceCell;
 
 use crate::config::database::{Endpoint, Source};
@@ -224,7 +225,15 @@ impl Group {
             }
         }
 
-        let context = format!("couldn't acquire a connection to database `{}`", entry.name);
+        let context = if entry.testing.is_enabled() && matches!(last_error, sqlx::Error::PoolTimedOut) {
+            format!(
+                "couldn't acquire a connection to database `{}`: a test that refreshes the database runs on \
+                 one connection, and an unfinished transaction or query is holding it",
+                entry.name
+            )
+        } else {
+            format!("couldn't acquire a connection to database `{}`", entry.name)
+        };
         Err(anyhow::Error::new(last_error).context(context).into())
     }
 
@@ -248,6 +257,8 @@ impl Group {
     }
 }
 
+const TESTING_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>) -> Result<Vec<Pool<DB>>> {
     let config = &entry.config;
     let source = match endpoint.and_then(|endpoint| endpoint.url.as_ref()) {
@@ -264,22 +275,40 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>) -> Result
         return Err(Error::msg(500, "database `max_connections` must be greater than zero"));
     }
 
+    // A test that refreshes the database runs on one physical connection that's never replaced,
+    // and doesn't wait long for it, since only an unfinished transaction or query can hold it.
+    let testing = entry.testing.is_enabled();
     shuffled_hosts(endpoint)?
         .into_iter()
         .map(|host| {
             let options = DB::options(&source, &entry.base_path, host)?;
             let statements = Arc::new(config.init_sql.clone());
-            Ok(PoolOptions::<DB>::new()
-                .max_connections(config.max_connections)
+            let pinned = Arc::clone(entry.testing.pinned());
+            let pool = PoolOptions::<DB>::new()
                 .min_connections(0)
-                .acquire_timeout(*config.acquire_timeout)
-                .idle_timeout(config.idle_timeout.map(std::time::Duration::from))
-                .max_lifetime(config.max_lifetime.map(std::time::Duration::from))
                 .after_connect(move |connection, _| {
                     let statements = statements.clone();
-                    Box::pin(async move { DB::initialize(connection, &statements).await })
-                })
-                .connect_lazy_with(options))
+                    let pinned = pinned.load(Ordering::Acquire);
+                    Box::pin(async move {
+                        DB::initialize(connection, &statements).await?;
+                        if pinned {
+                            DB::TransactionManager::begin(connection, None).await?;
+                        }
+                        Ok(())
+                    })
+                });
+            let pool = if testing {
+                pool.max_connections(1)
+                    .acquire_timeout((*config.acquire_timeout).min(TESTING_ACQUIRE_TIMEOUT))
+                    .idle_timeout(None)
+                    .max_lifetime(None)
+            } else {
+                pool.max_connections(config.max_connections)
+                    .acquire_timeout(*config.acquire_timeout)
+                    .idle_timeout(config.idle_timeout.map(std::time::Duration::from))
+                    .max_lifetime(config.max_lifetime.map(std::time::Duration::from))
+            };
+            Ok(pool.connect_lazy_with(options))
         })
         .collect()
 }

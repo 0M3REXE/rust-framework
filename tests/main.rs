@@ -83,6 +83,8 @@ mod queue_redis;
 mod queue_worker;
 #[cfg(feature = "redis")]
 mod redis;
+#[cfg(feature = "database-sqlite")]
+mod refresh_database;
 mod requests;
 mod resources;
 mod root_views;

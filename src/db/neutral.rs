@@ -133,6 +133,13 @@ impl AnyConnection {
         ))
     }
 
+    /// A connection to another database on the same server, such as the server's maintenance
+    /// database, outside the manager.
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    pub(crate) fn sibling(&self, config: ConnectionConfig) -> Result<Self> {
+        dispatch!(self, AnyConnection, connection => Self::new(connection.entry.sibling(config)))
+    }
+
     /// A handle whose queries run on the pool even inside a transaction of this connection.
     pub(crate) fn detached(self) -> Self {
         dispatch!(self, AnyConnection, connection => connection.detached().into())
@@ -325,6 +332,7 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
+            Arc::default(),
         ))
     }
 }

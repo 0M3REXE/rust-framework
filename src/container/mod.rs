@@ -170,6 +170,18 @@ impl Registrar {
         self.bindings.iter().any(|binding| binding.type_id == TypeId::of::<T>())
     }
 
+    /// The instance registered under `T`, unless `T` is unbound or built by a factory.
+    #[cfg(feature = "database")]
+    pub(crate) fn instance_of<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.type_id == TypeId::of::<T>())
+            .and_then(|binding| match &binding.source {
+                Source::Instance(service) => service.downcast_ref::<Arc<T>>().cloned(),
+                Source::Factory(..) => None,
+            })
+    }
+
     pub(crate) fn register_events(&mut self) {
         let events = std::mem::take(&mut self.events);
         self.instance(events);

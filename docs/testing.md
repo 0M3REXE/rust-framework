@@ -15,6 +15,7 @@
 - [Available assertions](#available-assertions)
 - [Testing errors](#testing-errors)
 - [Testing the database](#testing-the-database)
+    - [Refreshing the database](#refreshing-the-database)
 - [Testing events](#testing-events)
 - [Testing processes](#testing-processes)
 - [Faking HTTP requests](#faking-http-requests)
@@ -474,6 +475,39 @@ app.assert_database_count("reporting.audits", 1).connection("reporting").await;
 ```
 
 The assertions read the given columns of every row in the table, which suits the small tables that tests create.
+
+<a name="refreshing-the-database"></a>
+### Refreshing the database
+
+To give each test a database that your [migrations](migrations.md) built, call `refresh_database` in `src/testing.rs`. Point the tests at their own database, because Laravel Omega drops its tables when your migrations change:
+
+```rust
+pub fn configure() -> ApplicationBuilder {
+    crate::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_env("DATABASE_URL", "postgres://postgres@127.0.0.1/laravel_test")
+        .refresh_database()
+}
+```
+
+Nothing happens until a test queries the database. The first query in each test process then checks the default connection's database:
+
+1. If the database doesn't exist, Laravel Omega creates it, on PostgreSQL and MySQL.
+2. If your migrations changed since the database was last migrated, Laravel Omega drops every table and runs every migration, as `migrate:fresh` does. Adding, deleting, or editing a migration file counts as a change.
+3. Otherwise, the database is ready, and no migration runs.
+
+Each test then runs in a transaction that's never committed, so its changes disappear when the test ends. The application's own transactions become savepoints inside it. They commit and roll back as usual, and `db::after_commit` callbacks run when they commit.
+
+A test with an in-memory SQLite database, such as `sqlite::memory:`, gets an empty database of its own, so Laravel Omega migrates it for every test.
+
+The transaction changes a few things about how the database behaves in tests:
+
+- Each connection uses one physical connection. A query waits for it while another query or a transaction holds it, such as in a task you spawned. After 5 seconds, the query fails with an error that says so.
+- Rows that a test wrote aren't visible to other processes or other connections, such as a queue worker you started separately.
+- On MySQL, a DDL statement such as `CREATE TABLE` commits the test's transaction, so changes up to that point stay in the database. Create tables in migrations, not in tests.
+- Tests that run at the same time each have their own transaction. A test that writes the same unique value as another waits until that test ends.
+
+`refresh_database` only works when `APP_ENV` is `testing`, which `for_testing` sets. In any other environment, the application refuses to start.
 
 <a name="testing-events"></a>
 ## Testing events

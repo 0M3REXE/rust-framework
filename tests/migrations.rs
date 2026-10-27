@@ -13,11 +13,11 @@ const INDEX: &str = "2026_01_02_000000_index_users_email";
 const AUDITS: &str = "2026_01_01_120000_create_audits_table";
 const POSTS: &str = "2026_03_01_000000_create_posts_table";
 
-fn users() -> Migrations {
+pub fn users() -> Migrations {
     db::migrations!("tests/fixtures/migrations/users")
 }
 
-fn audits() -> Migrations {
+pub fn audits() -> Migrations {
     db::migrations!("tests/fixtures/migrations/audits")
 }
 

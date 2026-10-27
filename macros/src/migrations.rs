@@ -21,10 +21,8 @@ pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
             .ok_or_else(|| error(format!("`{}` isn't valid UTF-8", path.display())))?;
 
         // Once included, the compiler reports a file that doesn't parse at its real location.
-        let Some(source) = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|source| syn::parse_file(&source).ok())
-        else {
+        let text = std::fs::read_to_string(path).ok();
+        let Some(source) = text.as_deref().and_then(|text| syn::parse_file(text).ok()) else {
             unparsed = true;
             modules.push(quote! { #[path = #path] mod #module; });
             continue;
@@ -40,7 +38,8 @@ pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
                 #wrapper
             }
         });
-        migrations.push(quote! { ::laravel::db::__Migration::__new(#name, #step) });
+        let checksum = checksum(text.as_deref().unwrap_or_default());
+        migrations.push(quote! { ::laravel::db::__Migration::__new(#name, #checksum, #step) });
     }
 
     if unparsed {
@@ -54,6 +53,13 @@ pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
         #(#modules)*
         ::laravel::db::Migrations::__new(::std::vec![#(#migrations),*])
     }})
+}
+
+/// A 64-bit FNV-1a hash of the file, so tests can tell when a migration changed.
+fn checksum(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// The directory's `.rs` files, by name, in name order. Subdirectories and dotfiles are left out.

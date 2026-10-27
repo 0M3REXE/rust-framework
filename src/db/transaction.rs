@@ -100,6 +100,8 @@ where
 pub struct Transaction<'c, DB: Backend> {
     connection: Connection<DB>,
     inner: Physical<'c, DB>,
+    /// The physical depth around the root, which a test's transaction makes one.
+    base: usize,
     active: ActiveTransaction,
     callbacks: Callbacks,
 }
@@ -118,6 +120,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         lease: Lease<'c, DB>,
         parent: Option<Arc<Frame>>,
         invalidated: Arc<Invalidation>,
+        base: Option<usize>,
     ) -> Result<Self> {
         let callbacks = Callbacks::new(connection.entry.id, parent)?;
         let mut inner = Physical {
@@ -127,6 +130,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
             failed: Arc::new(AtomicBool::new(false)),
         };
         inner.ensure_valid()?;
+        let base = base.unwrap_or_else(|| DB::TransactionManager::get_transaction_depth(&inner));
 
         // An interrupted begin leaves server state uncertain, including the parent of a savepoint...
         inner.invalidated.set();
@@ -138,6 +142,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         Ok(Self {
             connection,
             inner,
+            base,
             active,
             callbacks,
         })
@@ -160,7 +165,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
     /// Current physical nesting level. A root is level one, and savepoints are level two or more.
     pub fn level(&self) -> usize {
-        DB::TransactionManager::get_transaction_depth(&self.inner)
+        DB::TransactionManager::get_transaction_depth(&self.inner) - self.base
     }
 
     /// Create a nested savepoint on this writer. Its commit releases the savepoint, not the outer transaction.
@@ -177,6 +182,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
             Lease::Borrowed(&mut *self.inner),
             Some(Arc::clone(&self.callbacks.frame)),
             invalidated,
+            Some(self.base),
         )
         .await
     }
