@@ -92,6 +92,7 @@ Providers register their listeners first, in provider order. Laravel Omega then 
 Instead of registering a listener by hand, you may mark it with the `#[listener]` attribute:
 
 ```rust
+use laravel::container::Inject;
 use laravel::event::{Event, listener};
 
 #[listener]

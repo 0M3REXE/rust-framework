@@ -84,6 +84,8 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 To share the logged-in user, call [`request.user()`](authentication.md#retrieving-the-logged-in-user). Pages receive `null` for a guest:
 
 ```rust
+use serde_json::json;
+
 async fn share(&self, request: &Request) -> laravel::Result<Props> {
     let user: Option<User> = request.user().await?;
 
@@ -204,12 +206,23 @@ inertia::render("Dashboard", props! {
 
 Sibling props resolve concurrently. See the [Inertia library's documentation](https://github.com/inertiajs/inertia-omega#props) for every option.
 
-For a prop that may fail, use `inertia::try_lazy`, whose callback returns a `laravel::Result`. Laravel Omega handles its error the same way as an error your handler returns, so `abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The response then tells Inertia's client that the prop failed.
+A callback runs after your handler returns, when Laravel Omega builds the response, so it can't borrow the handler's variables. Move what it needs into it with `async move`, cloning a value the handler still uses:
 
 ```rust
-"invoice" => inertia::try_lazy(async move || {
+let user_id = user.id;
+
+inertia::render("Users/Show", props! {
+    user,
+    posts => inertia::defer(async move || posts.for_user(user_id).await),
+})
+```
+
+A callback may return a `laravel::Result`, so it can use `?`. Laravel Omega handles its error the same way as an error your handler returns, so `abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The response then tells Inertia's client that the prop failed.
+
+```rust
+"invoice" => inertia::lazy(async move || {
     Invoice::find(id).await?.or_abort(404)
-}),
+}).rescue(),
 ```
 
 <a name="forms"></a>
@@ -283,7 +296,7 @@ Application::configure()
                 return Some((status, Json(json!({ "message": error.to_string(), "code": error.code }))).into_response());
             }
 
-            let page = request.inertia()?.render("Billing/CardDeclined", props! { code => error.code });
+            let page = request.inertia()?.render("Billing/CardDeclined", props! { code => &error.code });
 
             Some((status, page).into_response())
         });
@@ -323,7 +336,7 @@ The first visit to your application renders the root view, the HTML document you
 The root view is a view like any other. It sees the data [shared with every view](views.md#sharing-data-with-all-views), it may extend a layout, and mistakes in it show on the debug page with their file and line. You may also pass it data for a single response with `with_view_data`:
 
 ```rust
-inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark")
+Ok(inertia::render("Dashboard", props! {})?.with_view_data("theme", "dark"))
 ```
 
 <a name="rendering-the-root-view-yourself"></a>

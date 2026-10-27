@@ -202,12 +202,12 @@ Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
 
-`Valid<T>` and `Request` both read the body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` instead. It validates `T` the same way, derefs to `T`, and returns the request from `request()`:
+`Valid<T>` and `Request` both read the body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` instead. It validates `T` the same way, derefs to `T`, and returns the request from `request()`. It reads the body, so it's the last argument:
 
 ```rust
 use laravel::validation::ValidRequest;
 
-pub async fn login(login: ValidRequest<Login>, auth: Auth<User>) -> laravel::Result<Redirect> {
+pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Result<Redirect> {
     let key = login.throttle_key(login.request());
 
     // ...
@@ -222,7 +222,18 @@ impl Login {
 }
 ```
 
-`into_parts()` returns the input and the request by value. A method on `Login` can't reach the request through `self`, because the request belongs to `ValidRequest`, not `Login`. Pass the request to the method instead, as above.
+Because `ValidRequest<Login>` only derefs to `Login`, you can read its fields but not move them out. To take ownership of the input, such as to pass its fields to a service, split it with `into_parts()`, which returns the input and the request by value:
+
+```rust
+pub async fn store(tickets: Inject<Tickets>, input: ValidRequest<StoreTicket>) -> laravel::Result<Redirect> {
+    let (input, request) = input.into_parts();
+    let ticket = tickets.open(input.subject, input.body, request.ip()).await?;
+
+    Ok(Redirect::route(show, [("ticket", ticket.id)]))
+}
+```
+
+A method on `Login` can't reach the request through `self`, because the request belongs to `ValidRequest`, not `Login`. Pass the request to the method instead, as `throttle_key` does above.
 
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
@@ -664,6 +675,8 @@ struct Contact {
 | --- | --- | --- |
 | `regex = r"\A[A-Z]+\z"` | `Rule::regex(r"\A[A-Z]+\z")?` | Submitted string or numeric text matches the pattern |
 | `not_regex = r"(?i)admin|root"` | `Rule::not_regex(r"(?i)admin|root")?` | Submitted string or numeric text does not match the pattern |
+
+The builders return an error for a pattern that doesn't compile. `declared_rules` can't return an error, so for a pattern written in your code, use `Rule::regex(r"\A[A-Z]+\z").expect("a valid pattern")` there. A test that validates the type then catches a broken pattern.
 
 ```rust
 use laravel::validation::Validate;

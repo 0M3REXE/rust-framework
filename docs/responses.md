@@ -406,7 +406,7 @@ A handler that can fail returns `laravel::Result`. Errors become responses too, 
 
 ```rust
 pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Json<User>> {
-    let user = users.find(id).await.or_abort(404)?;
+    let user = users.find(id).await?.or_abort(404)?;
 
     Ok(Json(user))
 }

@@ -63,7 +63,9 @@ Each call generates a new random salt, so two hashes of the same password differ
 `check` verifies a plain-text password against a stored hash:
 
 ```rust
-if hash::check("plain-text", &user.password).await {
+if let Some(stored) = &user.password
+    && hash::check("plain-text", stored).await
+{
     // The passwords match...
 }
 ```
@@ -76,8 +78,10 @@ For an empty hash, a malformed hash, or a hash from another algorithm, `check` r
 `needs_rehash` returns `true` when a hash uses different rounds from your configuration, or isn't a `$2y$` hash. In that case, hash the password again right after `check` accepts it, while you still have the plain-text password, and store the new hash. If you raise `BCRYPT_ROUNDS`, each user's hash then upgrades the next time they log in:
 
 ```rust
-if hash::check(&input.password, &user.password).await {
-    if hash::needs_rehash(&user.password) {
+if let Some(stored) = &user.password
+    && hash::check(&input.password, stored).await
+{
+    if hash::needs_rehash(stored) {
         let password = hash::make(&input.password).await?;
         // Store the new hash...
     }
@@ -97,6 +101,7 @@ To show users a validation message instead of that error, declare the form's pas
 use laravel::hash::Password;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct NewPassword {
     #[validate(required, min_length = 8, confirmed)]
     password: Password,

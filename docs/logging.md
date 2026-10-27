@@ -189,7 +189,8 @@ use laravel::http::{Next, Request, Response, middleware};
 #[middleware]
 pub async fn identify_tenant(request: Request, next: Next) -> Response {
     // `acme.example.com` is the `acme` tenant.
-    let tenant = request.host().split('.').next().unwrap_or_default();
+    let host = request.host();
+    let tenant = host.split('.').next().unwrap_or_default();
     laravel::context::add("tenant", tenant);
 
     next.run(request).await

@@ -710,6 +710,8 @@ A faked error status, sequence, or failed connection works the same as it does f
 The fake records every request sent while it's active, including each retry, so you can check that your application sent what you expect:
 
 ```rust
+use laravel::http::Method;
+
 http.assert_sent(|request| {
     request.method() == Method::POST
         && request.url() == "https://example.com/users"

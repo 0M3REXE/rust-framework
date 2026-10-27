@@ -217,8 +217,9 @@ async fn checkout(services: Section<Services>) -> laravel::Result<Redirect> {
     Ok(Redirect::back())
 }
 
-let stripe_key = &laravel::config().section::<Services>().stripe_key;  // panics if it was never set
-let services = laravel::config().get::<Services>().cloned();          // an Option
+let config = laravel::config();
+let stripe_key = &config.section::<Services>().stripe_key;  // panics if it was never set
+let services = config.get::<Services>().cloned();          // an Option
 ```
 
 To change a single setting in a section, such as a package's, use `section_mut` in a config file. The section must implement `Clone`:
