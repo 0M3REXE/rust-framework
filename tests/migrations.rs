@@ -10,12 +10,12 @@ const INDEX: &str = "2026_01_02_000000_index_users_email";
 const AUDITS: &str = "2026_01_01_120000_create_audits_table";
 const POSTS: &str = "2026_03_01_000000_create_posts_table";
 
-fn reversible() -> Migrations {
-    db::migrations!("tests/fixtures/migrations/reversible")
+fn users() -> Migrations {
+    db::migrations!("tests/fixtures/migrations/users")
 }
 
-fn irreversible() -> Migrations {
-    db::migrations!("tests/fixtures/migrations/irreversible")
+fn audits() -> Migrations {
+    db::migrations!("tests/fixtures/migrations/audits")
 }
 
 fn failing() -> Migrations {
@@ -83,7 +83,7 @@ fn status_line(output: &str, name: &str) -> String {
 
 #[tokio::test]
 async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
+    let app = application("testing", [users()]);
 
     let migrate = app.command("migrate").await;
     migrate.assert_successful();
@@ -109,52 +109,8 @@ async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel
 }
 
 #[tokio::test]
-async fn rollback_undoes_the_latest_batch_or_the_given_steps_and_batch() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
-    app.command("migrate --step").await.assert_successful();
-    assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 2)]));
-
-    app.command("migrate:rollback")
-        .await
-        .assert_successful()
-        .assert_error_output_contains("Rolled back 1 migration.");
-    assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1)]));
-    assert_eq!(schema(&app, "primary").await?, ["migrations", "users"]);
-
-    app.command("migrate:rollback --batch 1").await.assert_successful();
-    assert_eq!(recorded(&app, "primary").await?, ran(&[]));
-    assert_eq!(schema(&app, "primary").await?, ["migrations"]);
-    app.command("migrate:rollback")
-        .await
-        .assert_successful()
-        .assert_error_output_contains("Nothing to roll back.");
-
-    app.command("migrate --step").await.assert_successful();
-    app.command("migrate:rollback --step 2")
-        .await
-        .assert_successful()
-        .assert_error_output_contains("Rolled back 2 migrations.");
-    assert_eq!(recorded(&app, "primary").await?, ran(&[]));
-    Ok(())
-}
-
-#[tokio::test]
-async fn reset_and_refresh_roll_back_every_batch() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
-    app.command("migrate --step").await.assert_successful();
-
-    app.command("migrate:refresh").await.assert_successful();
-    assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 1)]));
-
-    app.command("migrate:reset").await.assert_successful();
-    assert_eq!(recorded(&app, "primary").await?, ran(&[]));
-    assert_eq!(schema(&app, "primary").await?, ["migrations"]);
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_failed_migration_keeps_neither_its_changes_nor_its_record() -> laravel::Result<()> {
-    let app = application("testing", [reversible(), failing()]);
+    let app = application("testing", [users(), failing()]);
 
     let migrate = app.command("migrate").await;
     migrate.assert_failed();
@@ -181,40 +137,19 @@ async fn a_failed_migration_keeps_neither_its_changes_nor_its_record() -> larave
 async fn a_failed_migration_without_a_transaction_keeps_its_changes_but_not_its_record() -> laravel::Result<()> {
     let app = application("testing", [failing_connection()]);
 
-    app.command("migrate").await.assert_failed();
+    app.command("migrate")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("migration `2026_03_02_000000_create_comments_table` failed: ");
     assert_eq!(recorded(&app, "primary").await?, ran(&[]));
     assert_eq!(schema(&app, "primary").await?, ["comments", "migrations"]);
     Ok(())
 }
 
 #[tokio::test]
-async fn rollback_refuses_a_batch_with_a_missing_down_before_running_any() -> laravel::Result<()> {
-    let app = application("testing", [reversible(), irreversible()]);
-    app.command("migrate").await.assert_successful();
-
-    for command in ["migrate:rollback", "migrate:reset", "migrate:refresh"] {
-        app.command(command)
-            .await
-            .assert_failed()
-            .assert_error_output_contains(&format!(
-                "migration `{AUDITS}` has no `down`, so it can't be rolled back"
-            ));
-    }
-    assert_eq!(
-        recorded(&app, "primary").await?,
-        ran(&[(USERS, 1), (AUDITS, 1), (INDEX, 1)])
-    );
-    assert_eq!(
-        schema(&app, "primary").await?,
-        ["audits", "migrations", "users", "users_email_index"]
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration() -> laravel::Result<()> {
-    let app = application("testing", [reversible(), irreversible()]);
-    app.command("migrate --step").await.assert_successful();
+    let app = application("testing", [users(), audits()]);
+    app.command("migrate").await.assert_successful();
     let connection = app.resolve::<DatabaseManager>().await.connection("primary")?;
     connection
         .query(
@@ -244,14 +179,16 @@ async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration(
 }
 
 #[tokio::test]
-async fn status_flags_unregistered_and_out_of_order_migrations() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
+async fn status_flags_unregistered_and_out_of_order_migrations_and_migrate_runs_them_in_a_new_batch()
+-> laravel::Result<()> {
+    let app = application("testing", [users()]);
     app.command("migrate").await.assert_successful();
     let connection = app.resolve::<DatabaseManager>().await.connection("primary")?;
     let removed = "2099_01_01_000000_removed";
     db::query!(connection, "DELETE FROM migrations WHERE migration = {INDEX}")
         .delete()
         .await?;
+    connection.query("DROP INDEX users_email_index").statement().await?;
     db::query!(
         connection,
         "INSERT INTO migrations (migration, batch) VALUES ({removed}, 1)"
@@ -271,19 +208,17 @@ async fn status_flags_unregistered_and_out_of_order_migrations() -> laravel::Res
         format!("{removed} 1, not registered")
     );
 
-    app.command("migrate:rollback")
-        .await
-        .assert_failed()
-        .assert_error_output_contains(&format!(
-            "migration `{removed}` isn't registered, so it can't be rolled back"
-        ));
-    assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (removed, 1)]));
+    app.command("migrate").await.assert_successful();
+    assert_eq!(
+        recorded(&app, "primary").await?,
+        ran(&[(USERS, 1), (removed, 1), (INDEX, 2)])
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn status_without_a_migrations_table_lists_every_migration_as_pending() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
+    let app = application("testing", [users()]);
 
     let status = app.command("migrate:status").await;
     status.assert_successful();
@@ -294,22 +229,17 @@ async fn status_without_a_migrations_table_lists_every_migration_as_pending() ->
 
 #[tokio::test]
 async fn the_database_option_migrates_another_connection() -> laravel::Result<()> {
-    let app = application("testing", [reversible()]);
+    let app = application("testing", [users()]);
 
     app.command("migrate --database reporting").await.assert_successful();
     assert_eq!(recorded(&app, "reporting").await?, ran(&[(USERS, 1), (INDEX, 1)]));
     assert_eq!(schema(&app, "primary").await?, Vec::<String>::new());
-
-    app.command("migrate:rollback --database reporting")
-        .await
-        .assert_successful();
-    assert_eq!(recorded(&app, "reporting").await?, ran(&[]));
     Ok(())
 }
 
 #[tokio::test]
 async fn production_asks_for_confirmation_unless_forced() -> laravel::Result<()> {
-    let app = application("production", [reversible()]);
+    let app = application("production", [users()]);
 
     app.command("migrate")
         .expects_confirmation("Are you sure you want to run this command?", false)
@@ -326,8 +256,8 @@ async fn production_asks_for_confirmation_unless_forced() -> laravel::Result<()>
 fn two_migrations_with_the_same_name_stop_the_application() {
     let error = Application::configure()
         .replace_env(Env::default())
-        .with_migrations(reversible())
-        .with_migrations(reversible())
+        .with_migrations(users())
+        .with_migrations(users())
         .try_create()
         .expect_err("duplicate migrations should be a startup error");
 
@@ -350,7 +280,7 @@ async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside
             ("DB_CONNECTION", "postgres"),
             ("DATABASE_URL", url.as_str()),
         ]))
-        .with_migrations(reversible())
+        .with_migrations(users())
         .with_migrations(failing())
         .create();
     let connection = app.resolve::<DatabaseManager>().await.connection("postgres")?;
@@ -369,8 +299,7 @@ async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside
         .scalar::<i64>()
         .await?;
 
-    app.command("migrate:reset").await.assert_successful();
-    connection.query("DROP TABLE migrations").statement().await?;
+    connection.query("DROP TABLE users, migrations").statement().await?;
     assert_eq!((tables, indexes), (Some(1), Some(1)));
     Ok(())
 }
@@ -397,7 +326,7 @@ fn on_server(connection: &'static str, url: &str) -> Application {
                 connection.max_connections = 1;
             }
         })
-        .with_migrations(reversible())
+        .with_migrations(users())
         .create()
 }
 

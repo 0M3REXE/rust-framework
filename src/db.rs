@@ -116,8 +116,9 @@ pub use laravel_omega_macros::Json;
 /// its subdirectories, is a migration named after the file, such as
 /// `2026_10_27_143000_create_posts_table`. Migrations run in name order.
 ///
-/// A migration has a public `up` function and, to support rollbacks, a `down` function. Each takes
-/// one parameter, which decides how it runs:
+/// A migration has one public `migrate` function. Migrations only run forward, so a file that
+/// defines `up` or `down` is a compile error. To change or undo a migration that has run, add a new
+/// one. `migrate` takes one parameter, which decides how it runs:
 ///
 /// - `&mut AnyTransaction<'_>` runs it in a transaction, which also records it in the
 ///   `migrations` table. If it fails, neither its changes nor the record are kept. On MySQL, a DDL
@@ -130,13 +131,8 @@ pub use laravel_omega_macros::Json;
 /// // database/migrations/2026_10_27_143000_create_posts_table.rs
 /// use laravel::db::AnyTransaction;
 ///
-/// pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+/// pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 ///     tx.query("CREATE TABLE posts (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL)").statement().await?;
-///     Ok(())
-/// }
-///
-/// pub async fn down(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-///     tx.query("DROP TABLE posts").statement().await?;
 ///     Ok(())
 /// }
 /// ```

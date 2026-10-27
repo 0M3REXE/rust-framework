@@ -1,6 +1,6 @@
 use laravel::db::{AnyTransaction, Driver};
 
-pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     let id = match tx.driver() {
         Driver::Postgres => "id BIGSERIAL PRIMARY KEY",
         _ => "id INTEGER PRIMARY KEY",
@@ -10,10 +10,5 @@ pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     )))
     .statement()
     .await?;
-    Ok(())
-}
-
-pub async fn down(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query("DROP TABLE users").statement().await?;
     Ok(())
 }

@@ -4,12 +4,12 @@
 - [Writing migrations](#writing-migrations)
     - [Running a migration without a transaction](#running-a-migration-without-a-transaction)
     - [Supporting several databases](#supporting-several-databases)
+    - [Changing a migration that has run](#changing-a-migration-that-has-run)
 - [Registering migrations](#registering-migrations)
     - [Rebuilding after adding a migration](#rebuilding-after-adding-a-migration)
     - [Package migrations](#package-migrations)
 - [Running migrations](#running-migrations)
     - [Creating a missing database](#creating-a-missing-database)
-    - [Rolling back migrations](#rolling-back-migrations)
     - [Dropping all tables](#dropping-all-tables)
     - [Checking which migrations have run](#checking-which-migrations-have-run)
     - [Choosing a connection](#choosing-a-connection)
@@ -18,20 +18,20 @@
 <a name="introduction"></a>
 ## Introduction
 
-Migrations are like version control for your database. Each migration is a Rust file that changes your schema with SQL, and every copy of your application applies the same changes in the same order. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` only runs the ones a database hasn't seen.
+Migrations are like version control for your database. Each migration is a Rust file that changes your schema with SQL, and every copy of your application applies the same changes in the same order. Laravel Omega records each migration it runs in a `migrations` table, so `migrate` only runs the ones a database hasn't seen. Migrations only run forward. To undo a change, you add a new migration.
 
 Migrations compile into your application's binary. A deployed server runs `./app migrate --force` without your source files.
 
 <a name="writing-migrations"></a>
 ## Writing migrations
 
-A migration is a file in `database/migrations` with a public `up` function and, usually, a `down` function that reverses it. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records:
+A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
 use laravel::db::AnyTransaction;
 
-pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     tx.query(r"
         CREATE TABLE posts (
             id BIGSERIAL PRIMARY KEY,
@@ -46,15 +46,9 @@ pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 
     Ok(())
 }
-
-pub async fn down(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-    tx.query("DROP TABLE posts").statement().await?;
-
-    Ok(())
-}
 ```
 
-Migrations use the same [query API](database.md#running-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `up` and `down` run inside your application, so `config()` and the container work too.
+Migrations use the same [query API](database.md#running-queries) as the rest of your application. `unprepared` runs several statements in one call, and `db::query!` binds values when a migration fills in data. `migrate` runs inside your application, so `config()` and the container work too.
 
 A migration that takes `&mut AnyTransaction<'_>` runs in a transaction. Laravel Omega writes the migration's row in the `migrations` table in the same transaction. If any statement fails, PostgreSQL and SQLite keep neither the schema changes nor the row, so you can fix the migration and run it again.
 
@@ -72,24 +66,16 @@ Some statements can't run in a transaction, such as PostgreSQL's `CREATE INDEX C
 // database/migrations/2026_10_27_160000_index_posts_slug.rs
 use laravel::db::AnyConnection;
 
-pub async fn up(db: &AnyConnection) -> laravel::Result<()> {
+pub async fn migrate(db: &AnyConnection) -> laravel::Result<()> {
     // A failed concurrent build leaves an invalid index behind, so drop it before trying again.
     db.query("DROP INDEX CONCURRENTLY IF EXISTS posts_slug_index").statement().await?;
     db.query("CREATE UNIQUE INDEX CONCURRENTLY posts_slug_index ON posts (slug)").statement().await?;
 
     Ok(())
 }
-
-pub async fn down(db: &AnyConnection) -> laravel::Result<()> {
-    db.query("DROP INDEX CONCURRENTLY IF EXISTS posts_slug_index").statement().await?;
-
-    Ok(())
-}
 ```
 
-Each statement commits on its own, and Laravel Omega records the migration once `up` returns `Ok`. If `up` fails partway, the statements that already ran stay, and the next `migrate` runs the whole migration again. Write these migrations so they're safe to run twice, as the `IF EXISTS` above does.
-
-`up` and `down` choose independently, so a migration can add something without a transaction and remove it in one.
+Each statement commits on its own, and Laravel Omega records the migration once `migrate` returns `Ok`. If `migrate` fails partway, the statements that already ran stay, and the next `migrate` command runs the whole migration again. Write these migrations so they're safe to run twice, as the `IF EXISTS` above does.
 
 <a name="supporting-several-databases"></a>
 ### Supporting several databases
@@ -99,7 +85,7 @@ Laravel Omega doesn't translate SQL between databases. If your application runs 
 ```rust
 use laravel::db::{AnyTransaction, Driver};
 
-pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     let sql = match tx.driver() {
         Driver::Postgres => "CREATE TABLE tags (id BIGSERIAL PRIMARY KEY, name TEXT NOT NULL)",
         Driver::MySql => "CREATE TABLE tags (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, name TEXT NOT NULL)",
@@ -111,6 +97,26 @@ pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
+<a name="changing-a-migration-that-has-run"></a>
+### Changing a migration that has run
+
+Migrations only run forward. There's no `down` function and no command that rolls a migration back. To change or undo what a migration did, add a new migration. For example, to remove a column that an earlier migration added, write a migration that drops it:
+
+```rust
+// database/migrations/2026_11_02_090000_drop_posts_published_at.rs
+use laravel::db::AnyTransaction;
+
+pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+    tx.query("ALTER TABLE posts DROP COLUMN published_at").statement().await?;
+
+    Ok(())
+}
+```
+
+Don't edit a migration after another database, such as production, has run it. Laravel Omega records migrations by name, so that database never runs the edited version.
+
+If only your development database has run the migration, you can edit it. Then rebuild the database with [`migrate:fresh`](#dropping-all-tables).
+
 <a name="registering-migrations"></a>
 ## Registering migrations
 
@@ -121,7 +127,7 @@ Application::configure()
     .with_migrations(laravel::db::migrations!("database/migrations"))
 ```
 
-`migrations!` reads the directory when your application compiles and includes each `.rs` file in it. Subdirectories are left out. It checks each migration's `up` and `down`, so a missing `up` or a parameter of the wrong type is a compile error. Two migrations with the same name stop the application from starting.
+`migrations!` reads the directory when your application compiles and includes each `.rs` file in it. Subdirectories are left out. It checks each migration's `migrate` function, so a missing `migrate` or a parameter of the wrong type is a compile error. A file that defines `up` or `down` is a compile error too, and the error says to rename `up` to `migrate` and delete `down`. Two migrations with the same name stop the application from starting.
 
 <a name="rebuilding-after-adding-a-migration"></a>
 ### Rebuilding after adding a migration
@@ -159,7 +165,7 @@ To run every migration that hasn't run yet, use the `migrate` command:
 cargo run -- migrate
 ```
 
-`migrate` creates the `migrations` table the first time, then runs pending migrations in name order as one batch. To give each migration its own batch, so that `migrate:rollback` undoes them one at a time, pass `--step`.
+`migrate` creates the `migrations` table the first time, then runs pending migrations in name order. It records each one with the same batch number, one higher than the previous run's, so `migrate:status` shows which run applied each migration.
 
 If a migration fails, `migrate` stops and prints the database's error, along with the SQL that caused it. The migrations before it stay applied.
 
@@ -174,25 +180,10 @@ If your PostgreSQL or MySQL connection names a database that doesn't exist yet, 
 
 Laravel Omega creates the database with the connection's credentials, so its user needs permission to create databases. `--force` creates it without asking. With `--no-interaction` and without `--force`, `migrate` leaves the database missing and fails. For SQLite, add `?mode=rwc` to the connection URL, and the database file is created on first use.
 
-<a name="rolling-back-migrations"></a>
-### Rolling back migrations
-
-`migrate:rollback` undoes the latest batch, running each migration's `down` in reverse order:
-
-```shell
-cargo run -- migrate:rollback
-cargo run -- migrate:rollback --step 3     # the last three migrations
-cargo run -- migrate:rollback --batch 2    # every migration in batch 2
-```
-
-`migrate:reset` rolls back every migration, and `migrate:refresh` rolls back every migration and then runs them all again.
-
-Before running any `down`, these commands check every migration they're about to roll back. If one has no `down`, or isn't registered in your application anymore, the command stops without changing anything.
-
 <a name="dropping-all-tables"></a>
 ### Dropping all tables
 
-`migrate:fresh` drops every table in the database, then runs every migration. It doesn't run any `down`, so it works when a migration has none:
+`migrate:fresh` drops every table in the database, then runs every migration. Use it to rebuild a development database, such as after you edit a migration:
 
 ```shell
 cargo run -- migrate:fresh
@@ -233,7 +224,7 @@ While the command runs, the connection you name is also the default, so a connec
 <a name="running-migrations-in-production"></a>
 ### Running migrations in production
 
-In production, every migration command except `migrate:status` asks for confirmation. To run without the prompt, such as in a deploy script, pass `--force`:
+In production, `migrate` and `migrate:fresh` ask for confirmation. To run without the prompt, such as in a deploy script, pass `--force`:
 
 ```shell
 ./app migrate --force

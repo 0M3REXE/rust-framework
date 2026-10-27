@@ -4,8 +4,8 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{FnArg, Ident, Item, ItemFn, LitStr, Type};
 
-/// Include each `.rs` file in the directory as a module, and wrap its `up` and `down`
-/// in a step whose kind follows the function's parameter.
+/// Include each `.rs` file in the directory as a module, and wrap its `migrate` in a step whose
+/// kind follows the function's parameter.
 pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
     let error = |message: String| syn::Error::new(literal.span(), message);
     let manifest = std::env::var("CARGO_MANIFEST_DIR").map_err(|_| error("`CARGO_MANIFEST_DIR` isn't set".into()))?;
@@ -30,26 +30,17 @@ pub(crate) fn expand(literal: &LitStr) -> syn::Result<TokenStream> {
             continue;
         };
 
-        let up = function(&source.items, "up")
-            .ok_or_else(|| error(format!("migration `{name}` has no top-level `pub async fn up`")))?;
-        let (up_step, up_wrapper) = step(name, up, &module)?;
-        let (down_step, down_wrapper) = match function(&source.items, "down") {
-            Some(down) => {
-                let (step, wrapper) = step(name, down, &module)?;
-                (quote! { ::core::option::Option::Some(#step) }, wrapper)
-            }
-            None => (quote! { ::core::option::Option::None }, TokenStream::new()),
-        };
+        let migrate = migrate(name, &source.items).map_err(error)?;
+        let (step, wrapper) = step(name, migrate, &module)?;
 
         modules.push(quote! {
             mod #module {
                 #[path = #path]
                 mod source;
-                #up_wrapper
-                #down_wrapper
+                #wrapper
             }
         });
-        migrations.push(quote! { ::laravel::db::__Migration::__new(#name, #up_step, #down_step) });
+        migrations.push(quote! { ::laravel::db::__Migration::__new(#name, #step) });
     }
 
     if unparsed {
@@ -91,6 +82,21 @@ fn files(directory: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     Ok(files)
 }
 
+/// The migration's `migrate` function. A file written with `up` and `down` gets the fix in its error.
+fn migrate<'a>(name: &str, items: &'a [Item]) -> Result<&'a ItemFn, String> {
+    let fix = match (function(items, "up").is_some(), function(items, "down").is_some()) {
+        (true, true) => Some("rename `up` to `migrate` and delete `down`"),
+        (true, false) => Some("rename `up` to `migrate`"),
+        (false, true) => Some("delete `down`"),
+        (false, false) => None,
+    };
+    if let Some(fix) = fix {
+        return Err(format!("migrations only run forward, so {fix} in migration `{name}`"));
+    }
+
+    function(items, "migrate").ok_or_else(|| format!("migration `{name}` has no top-level `pub async fn migrate`"))
+}
+
 fn function<'a>(items: &'a [Item], name: &str) -> Option<&'a ItemFn> {
     items.iter().find_map(|item| match item {
         Item::Fn(function) if function.sig.ident == name => Some(function),
@@ -98,7 +104,7 @@ fn function<'a>(items: &'a [Item], name: &str) -> Option<&'a ItemFn> {
     })
 }
 
-/// The step for `up` or `down`, and the wrapper function that boxes its future.
+/// The step for `migrate`, and the wrapper function that boxes its future.
 /// `&mut AnyTransaction<'_>` runs it in a transaction, and `&AnyConnection` runs it without one.
 fn step(name: &str, function: &ItemFn, module: &Ident) -> syn::Result<(TokenStream, TokenStream)> {
     let ident = &function.sig.ident;

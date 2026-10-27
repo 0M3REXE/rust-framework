@@ -1,19 +1,15 @@
 //! Migrations: SQL files that evolve the schema, run in order and recorded in a `migrations` table.
 //!
-//! A migration is a Rust file with an `up` function and, optionally, a `down` function.
-//! [`migrations!`](crate::db::migrations!) compiles a directory of them into the binary:
+//! A migration is a Rust file with a `migrate` function. Migrations only run forward, so to undo a
+//! change, add a new migration. [`migrations!`](crate::db::migrations!) compiles a directory of them
+//! into the binary:
 //!
 //! ```ignore
 //! // database/migrations/2026_10_27_143000_create_posts_table.rs
 //! use laravel::db::AnyTransaction;
 //!
-//! pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+//! pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 //!     tx.query("CREATE TABLE posts (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL)").statement().await?;
-//!     Ok(())
-//! }
-//!
-//! pub async fn down(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
-//!     tx.query("DROP TABLE posts").statement().await?;
 //!     Ok(())
 //! }
 //! ```
@@ -28,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use super::{AnyConnection, AnyTransaction, Driver};
-use crate::{Error, Result};
+use crate::Result;
 
 pub(crate) use commands::register as register_commands;
 
@@ -94,22 +90,21 @@ impl Migrations {
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {
     name: &'static str,
-    up: Step,
-    down: Option<Step>,
+    step: Step,
 }
 
 impl Migration {
     #[doc(hidden)]
     #[must_use]
-    pub const fn __new(name: &'static str, up: Step, down: Option<Step>) -> Self {
-        Self { name, up, down }
+    pub const fn __new(name: &'static str, step: Step) -> Self {
+        Self { name, step }
     }
 }
 
 #[doc(hidden)]
 pub type StepFuture<'a> = Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>>;
 
-/// How `up` or `down` runs, chosen by its first parameter.
+/// How `migrate` runs, chosen by its parameter.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub enum Step {
@@ -214,78 +209,35 @@ impl<'m> Migrator<'m> {
             .collect()
     }
 
-    /// Check that every migration to roll back is registered and has a `down`, before any runs.
-    fn reversible(&self, ran: Vec<Ran>) -> Result<Vec<(&'static str, Step)>> {
-        let registered = self.migrations.by_name();
-        ran.into_iter()
-            .map(|ran| match registered.get(ran.name.as_str()) {
-                Some(Migration {
-                    name, down: Some(down), ..
-                }) => Ok((*name, *down)),
-                Some(_) => Err(Error::msg(
-                    500,
-                    format!("migration `{}` has no `down`, so it can't be rolled back", ran.name),
-                )),
-                None => Err(Error::msg(
-                    500,
-                    format!("migration `{}` isn't registered, so it can't be rolled back", ran.name),
-                )),
-            })
-            .collect()
-    }
-
-    async fn up(&self, migration: &Migration, batch: i64) -> Result<()> {
+    /// Run a migration, then record it in `batch`. In a transaction step, both commit together.
+    async fn run(&self, migration: &Migration, batch: i64) -> Result<()> {
         let name = migration.name;
-        self.run(migration.up, Record::Ran { name, batch })
-            .await
+        let run = async {
+            match migration.step {
+                Step::Transaction(step) => {
+                    self.connection
+                        .transaction(async |tx| {
+                            step(tx).await?;
+                            record(tx, name, batch).await
+                        })
+                        .await
+                }
+                Step::Connection(step) => {
+                    step(&self.connection).await?;
+                    self.connection
+                        .transaction(async |tx| record(tx, name, batch).await)
+                        .await
+                }
+            }
+        };
+        run.await
             .map_err(|error| error.for_boot(format!("migration `{name}` failed")))
     }
-
-    async fn down(&self, name: &str, down: Step) -> Result<()> {
-        self.run(down, Record::RolledBack { name })
-            .await
-            .map_err(|error| error.for_boot(format!("rolling back migration `{name}` failed")))
-    }
-
-    /// Run a step, then record it. In a transaction step, both commit together.
-    async fn run(&self, step: Step, record: Record<'_>) -> Result<()> {
-        match step {
-            Step::Transaction(step) => {
-                self.connection
-                    .transaction(async |tx| {
-                        step(tx).await?;
-                        record.write(tx).await
-                    })
-                    .await
-            }
-            Step::Connection(step) => {
-                step(&self.connection).await?;
-                self.connection.transaction(async |tx| record.write(tx).await).await
-            }
-        }
-    }
 }
 
-/// The change to the `migrations` table that follows a step.
-enum Record<'a> {
-    Ran { name: &'a str, batch: i64 },
-    RolledBack { name: &'a str },
-}
-
-impl Record<'_> {
-    async fn write(&self, tx: &mut AnyTransaction<'_>) -> Result<()> {
-        match *self {
-            Self::Ran { name, batch } => {
-                crate::db::query!(tx, "INSERT INTO migrations (migration, batch) VALUES ({name}, {batch})")
-                    .insert()
-                    .await?;
-            }
-            Self::RolledBack { name } => {
-                crate::db::query!(tx, "DELETE FROM migrations WHERE migration = {name}")
-                    .delete()
-                    .await?;
-            }
-        }
-        Ok(())
-    }
+async fn record(tx: &mut AnyTransaction<'_>, name: &str, batch: i64) -> Result<()> {
+    crate::db::query!(tx, "INSERT INTO migrations (migration, batch) VALUES ({name}, {batch})")
+        .insert()
+        .await?;
+    Ok(())
 }
