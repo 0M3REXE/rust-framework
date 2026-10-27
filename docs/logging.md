@@ -257,10 +257,11 @@ LOG_LEVEL=info,laravel::cache=debug,sqlx::query=debug
 | `laravel::http::client` | `debug` | Each [outgoing request](http-client.md) as it finishes, with its `status` or `error` and `duration_ms`, inside an `http_client` span |
 | `laravel::cache` | `debug` | Each key the [cache](cache.md#logging) reads, writes, or removes, with the `store`, `key`, and `duration_ms` |
 | `laravel::redis` | `debug` | Each [Redis](redis.md) command and pipeline, with the `connection`, `command` name, `commands` count, `duration_ms`, and any `error`. Arguments aren't logged |
+| `laravel::mail` | `debug` | Each email that a [mailer](mail.md#tracing-and-logging) sends, with the `mailer`, the email's `id`, and the `provider_id`. A failover mailer logs each failed mailer at `warn`, and the `log` mailer writes emails at `info` |
 | `laravel::view` | `debug` | Each [view](views.md) rendered, with its `view` name and `duration_ms` |
 | `sqlx::query` | `debug` | Each [database](database.md) statement, from SQLx. Statements slower than a second log at `warn` |
 
-Every line written while handling a request carries the request span, and every line written by a command carries the command span, so their queries, cache lookups, and outgoing requests are grouped with them. Queries, cache operations, and Redis commands also run in `debug` spans of their own, for [tracing](tracing.md). Your channels leave those spans out, so a query's line shows only the request or command span. Use these targets for debugging tools and metrics: a [layer](#sending-logs-elsewhere) filtered to the targets you care about receives each line with its fields. Field names are stable. Message wording may change.
+Every line written while handling a request carries the request span, and every line written by a command carries the command span, so their queries, cache lookups, and outgoing requests are grouped with them. Queries, cache operations, Redis commands, and mail also run in `debug` spans of their own, for [tracing](tracing.md). Your channels leave those spans out, so a query's line shows only the request or command span. Use these targets for debugging tools and metrics: a [layer](#sending-logs-elsewhere) filtered to the targets you care about receives each line with its fields. Field names are stable. Message wording may change.
 
 With `APP_ENV=local`, text console channels show request completions as `GET /users 200 12ms`. Daily files, JSON, and added layers retain the full request fields. Other log messages and level filters are unchanged.
 

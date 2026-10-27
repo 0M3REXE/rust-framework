@@ -225,13 +225,27 @@ impl View {
     /// Panics outside of the application, such as in a plain unit test.
     #[track_caller]
     pub fn render(&self) -> Result<Html> {
-        let context = Context::expect("laravel::view()");
+        self.render_in(&Context::expect("laravel::view()"), true)
+    }
+
+    /// Render the view without the current request's shared data, session, and form errors, as
+    /// an email is rendered...
+    #[track_caller]
+    pub(crate) fn render_without_request(&self) -> Result<Html> {
+        self.render_in(&Context::expect("laravel::view()"), false)
+    }
+
+    fn render_in(&self, context: &Context, with_request: bool) -> Result<Html> {
         let views = context.views();
-        let session = context.session();
+        let session = if with_request { context.session() } else { None };
 
         let data = self.data.values()?;
         let shared_with_request = context.view_data();
-        let mut request = Cow::Borrowed(shared_with_request.values()?);
+        let mut request = if with_request {
+            Cow::Borrowed(shared_with_request.values()?)
+        } else {
+            Cow::Owned(Map::new())
+        };
         if !request.contains_key("form_errors")
             && let Some(forms) = session.as_ref().and_then(|session| session.get::<Value>("errors"))
         {

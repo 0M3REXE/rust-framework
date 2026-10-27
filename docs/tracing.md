@@ -89,6 +89,7 @@ Each span follows OpenTelemetry's semantic conventions, so your tracing tool can
 | Each [database](database.md) query | The statement, such as `SELECT` | `db.system.name`, `db.operation.name`, and `db.query.text`. The query text has its placeholders, not the bound values |
 | Each [cache](cache.md) operation | `cache.get`, `cache.put`, `cache.remove`, `cache.increment`, or `cache.flush` | `cache.store`, `cache.key`, and `cache.hit` for a read |
 | Each [Redis](redis.md) command or pipeline | The command, such as `GET`, or `PIPELINE` | `db.system.name` and `db.operation.name`. The exporter doesn't send the arguments |
+| Each [mail](mail.md#tracing-and-logging) render and transport call | `mail.render` or `mail.send` | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id`. Addresses, subjects, and bodies aren't recorded |
 
 A queue worker sends no spans for its upkeep: reserving the next job, checking for `queue:restart`, and renewing the reservation of the job it runs. So an idle worker sends nothing, and a long job's trace shows only the job's own work.
 

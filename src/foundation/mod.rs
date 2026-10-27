@@ -102,6 +102,7 @@ impl Application {
             auth: Vec::new(),
             sessions: Vec::new(),
             cache: Vec::new(),
+            mail: Vec::new(),
             queue: Vec::new(),
             schedule: Vec::new(),
             ticks: Vec::new(),
@@ -298,6 +299,7 @@ type EventsFile = Box<dyn FnOnce(&mut Dispatcher, &Config)>;
 type AuthFile = Box<dyn FnOnce(&mut crate::auth::AuthConfig, &Config)>;
 type SessionsFile = Box<dyn FnOnce(&mut Drivers, &Config)>;
 type CacheFile = Box<dyn FnOnce(&mut crate::cache::Drivers, &Config)>;
+type MailFile = Box<dyn FnOnce(&mut crate::mail::Drivers, &Config)>;
 type QueueFile = Box<dyn FnOnce(&mut crate::queue::Drivers, &Config)>;
 type CommandsFile = Box<dyn FnOnce(&mut Commands, &Config)>;
 type ScheduleFile = Box<dyn FnOnce(&mut Schedule, &Config)>;
@@ -323,6 +325,7 @@ pub struct ApplicationBuilder {
     auth: Vec<AuthFile>,
     sessions: Vec<SessionsFile>,
     cache: Vec<CacheFile>,
+    mail: Vec<MailFile>,
     queue: Vec<QueueFile>,
     schedule: Vec<ScheduleFile>,
     ticks: Vec<TicksFile>,
@@ -533,6 +536,14 @@ impl ApplicationBuilder {
     /// ```
     pub fn with_cache(mut self, configure: impl FnOnce(&mut crate::cache::Drivers, &Config) + 'static) -> Self {
         self.cache.push(Box::new(configure));
+        self
+    }
+
+    /// Register mail transports after every provider's registrations.
+    /// Application registrations replace package defaults of the same name.
+    /// See [`Drivers`](crate::mail::Drivers) for an example.
+    pub fn with_mail(mut self, configure: impl FnOnce(&mut crate::mail::Drivers, &Config) + 'static) -> Self {
+        self.mail.push(Box::new(configure));
         self
     }
 
@@ -848,6 +859,12 @@ impl ApplicationBuilder {
             .map_err(StartupError::Queue)?;
         crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
         crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
+        for configure in std::mem::take(&mut self.mail) {
+            configure(&mut registrar.mail, config);
+        }
+        let mail_drivers = std::mem::take(&mut registrar.mail)
+            .register(config)
+            .map_err(StartupError::Mail)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -891,6 +908,7 @@ impl ApplicationBuilder {
             registrar,
             RegisteredDrivers {
                 cache: cache_drivers,
+                mail: mail_drivers,
                 queue: queue_drivers,
             },
         ))
@@ -948,6 +966,8 @@ impl ApplicationBuilder {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
             shared.services.insert(Arc::new(manager));
         }
+        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.resolver());
+        shared.services.insert(Arc::new(mail));
         if !queue_bound {
             let manager =
                 crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.resolver());
@@ -974,6 +994,7 @@ impl ApplicationBuilder {
 
 struct RegisteredDrivers {
     cache: Option<crate::cache::Factories>,
+    mail: crate::mail::Factories,
     queue: crate::queue::Factories,
 }
 
@@ -1003,6 +1024,10 @@ pub enum StartupError {
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),
+    /// The default mailer isn't defined, a mailer uses a driver that isn't registered, a failover
+    /// mailer's list is invalid, or the mail queue connection isn't defined.
+    #[error("the application's mailers are invalid: {0}")]
+    Mail(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),

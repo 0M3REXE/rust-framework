@@ -67,6 +67,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Events](events.md)
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
+- [Mail](mail.md)
 - [Processes](processes.md)
 - [Queues](queues.md)
 - [Console](console.md)

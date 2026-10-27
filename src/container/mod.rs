@@ -112,6 +112,7 @@ pub struct Registrar {
     pub(crate) events: Dispatcher,
     pub(crate) sessions: Drivers,
     pub(crate) cache: crate::cache::Drivers,
+    pub(crate) mail: crate::mail::Drivers,
     pub(crate) queue: crate::queue::Drivers,
     pub(crate) routing: Routing,
     pub(crate) middleware: MiddlewareConfig,
@@ -141,6 +142,7 @@ impl Registrar {
             events: Dispatcher::default(),
             sessions: Drivers::default(),
             cache: crate::cache::Drivers::default(),
+            mail: crate::mail::Drivers::default(),
             queue: crate::queue::Drivers::default(),
             routing: Routing::default(),
             middleware: MiddlewareConfig::default(),
@@ -199,6 +201,34 @@ impl Registrar {
     /// ```
     pub const fn cache(&mut self) -> &mut crate::cache::Drivers {
         &mut self.cache
+    }
+
+    /// Register named mail transports. A driver's factory creates the transport of each mailer
+    /// that uses the driver on the mailer's first send.
+    ///
+    /// ```
+    /// use laravel::container::Registrar;
+    /// use laravel::foundation::ServiceProvider;
+    /// use laravel::mail::{Email, SentMessage, Transport};
+    ///
+    /// struct Postmark;
+    ///
+    /// impl Transport for Postmark {
+    ///     async fn send(&self, _email: &Email) -> laravel::Result<SentMessage> {
+    ///         Ok(SentMessage::default())
+    ///     }
+    /// }
+    ///
+    /// struct PostmarkProvider;
+    ///
+    /// impl ServiceProvider for PostmarkProvider {
+    ///     fn register(&self, app: &mut Registrar) {
+    ///         app.mail().extend("postmark", |_app, _definition| async { Ok(Postmark) });
+    ///     }
+    /// }
+    /// ```
+    pub const fn mail(&mut self) -> &mut crate::mail::Drivers {
+        &mut self.mail
     }
 
     /// Register named queue drivers. A driver's factory creates the driver of each connection

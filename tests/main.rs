@@ -56,6 +56,7 @@ mod http_client;
 mod http_client_uploads;
 mod inertia;
 mod logging;
+mod mail;
 mod middleware_functions;
 mod once_attribute;
 #[cfg(all(feature = "database-sqlite", feature = "database-postgres"))]

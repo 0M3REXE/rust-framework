@@ -38,6 +38,7 @@
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
     - [Broadcasting](#differs-broadcasting)
+    - [Mail](#differs-mail)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
 - [What isn't here yet](#what-isnt-here-yet)
@@ -1006,6 +1007,26 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Authorization accepts GET and POST, without CSRF checks | `routing.channels` installs POST only, with the web group's CSRF protection. Both preserve session flash data |
 | One channel registry. Null callback results may fall through | Private and presence channels have separate registrations. The first matching handler decides access. `false` and `None` deny without trying later registrations |
 | Channel patterns support parameter captures within literal text | Captures occupy whole dot-separated segments, with exact case-sensitive matching and no regex or wildcard syntax |
+
+<a name="differs-mail"></a>
+### Mail
+
+[Mail](mail.md) sends through Resend, Amazon SES, the log, or a transport that a package registers.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| SMTP, Sendmail, Mailgun, Postmark, Resend, SES, and other transports | Resend, SES with the `ses` feature, `log`, and `failover`. A package can add SMTP or another provider with `app.mail().extend(...)` |
+| A mailable defines `envelope`, `content`, `attachments`, and `headers` | A mailable implements `Mailable`, whose one `build` method returns a `Message` |
+| `Mail::to($user)->send(new OrderShipped($order))` | `mail::to(&user).send(OrderShipped { order }).await?`, with `From<&User> for Address` |
+| `ShouldQueue` on a mailable, or `Mail::to(...)->queue(...)` | `mail::to(...).queue(...).await?`. Whether to queue is the caller's choice, not the mailable's |
+| A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key |
+| Sending after the response uses a queued or after-response job | `send_background` renders the email, then sends it as managed background work, without retries |
+| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage(path).disk(..)`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
+| `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
+| `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
+| `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |
+| Markdown mailables and mail components | Mail views are ordinary views. Laravel Omega doesn't inline CSS or generate a text body |
+| `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet

@@ -1,0 +1,411 @@
+use std::collections::{BTreeMap, HashSet};
+use std::fmt;
+
+use serde_json::Value;
+
+use super::{Address, Attachment, Email, Recipients, TransportOption};
+use crate::view::{Html, View};
+use crate::{Error, Result};
+
+/// An email the application sends: a struct that builds a [`Message`].
+///
+/// ```
+/// use laravel::mail::{Mailable, Message};
+/// use laravel::view::{data, view};
+///
+/// pub struct OrderShipped {
+///     pub order_id: u64,
+///     pub tracking_url: String,
+/// }
+///
+/// impl Mailable for OrderShipped {
+///     fn build(self) -> laravel::Result<Message> {
+///         Ok(Message::new()
+///             .subject(format!("Order #{} has shipped", self.order_id))
+///             .html(view("mail.order-shipped", data! {
+///                 order_id => self.order_id,
+///                 tracking_url => self.tracking_url,
+///             })))
+///     }
+/// }
+/// ```
+///
+/// `build` runs once, when the email is sent or queued, in the context of the code that sent it.
+/// [`Message`] implements `Mailable` too, for email that needs no struct of its own.
+pub trait Mailable: Send + 'static {
+    /// The message to send.
+    ///
+    /// # Errors
+    ///
+    /// Return any error that keeps the message from being built, such as a route that can't be
+    /// found. The send fails with it.
+    fn build(self) -> Result<Message>;
+}
+
+impl Mailable for Message {
+    fn build(self) -> Result<Message> {
+        Ok(self)
+    }
+}
+
+/// An email's sender, recipients, subject, bodies, and attachments, before Laravel Omega renders
+/// and checks it.
+///
+/// Every method is infallible. Rendering checks the addresses and headers, and renders the views,
+/// when the email is sent or queued.
+///
+/// ```
+/// use laravel::mail::{Attachment, Message};
+/// use laravel::view::{data, view};
+///
+/// let message = Message::new()
+///     .subject("Your invoice")
+///     .reply_to("billing@example.com")
+///     .html(view("mail.invoice", data! { total => "$42.00" }))
+///     .text("Your invoice is attached.")
+///     .attach(Attachment::from_storage("invoices/42.pdf"))
+///     .tag("category", "invoice");
+/// ```
+#[derive(Default)]
+#[must_use = "a message does nothing until it's sent"]
+pub struct Message {
+    from: Option<Address>,
+    reply_to: Vec<Address>,
+    to: Vec<Address>,
+    cc: Vec<Address>,
+    bcc: Vec<Address>,
+    subject: Option<String>,
+    html: Option<Body>,
+    text: Option<Body>,
+    attachments: Vec<Attachment>,
+    headers: Vec<(String, String)>,
+    tags: Vec<(String, String)>,
+    options: Vec<(&'static str, serde_json::Result<Value>)>,
+}
+
+/// The recipients a send adds to a message, from `mail::to`, `cc`, and `bcc`.
+#[derive(Debug, Default)]
+pub(super) struct Envelope {
+    pub(super) to: Vec<Address>,
+    pub(super) cc: Vec<Address>,
+    pub(super) bcc: Vec<Address>,
+}
+
+impl Message {
+    /// An empty message.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The sender. Replaces the configured `MAIL_FROM_ADDRESS` for this email.
+    pub fn from(mut self, address: impl Into<Address>) -> Self {
+        self.from = Some(address.into());
+        self
+    }
+
+    /// Add addresses that replies go to.
+    pub fn reply_to(mut self, recipients: impl Recipients) -> Self {
+        self.reply_to.extend(recipients.into_addresses());
+        self
+    }
+
+    /// Add recipients, alongside any given to `mail::to`.
+    pub fn to(mut self, recipients: impl Recipients) -> Self {
+        self.to.extend(recipients.into_addresses());
+        self
+    }
+
+    /// Add carbon copy recipients.
+    pub fn cc(mut self, recipients: impl Recipients) -> Self {
+        self.cc.extend(recipients.into_addresses());
+        self
+    }
+
+    /// Add blind carbon copy recipients, whom the other recipients don't see.
+    pub fn bcc(mut self, recipients: impl Recipients) -> Self {
+        self.bcc.extend(recipients.into_addresses());
+        self
+    }
+
+    /// The subject.
+    pub fn subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = Some(subject.into());
+        self
+    }
+
+    /// The HTML body: a [`View`], or markup as a string.
+    pub fn html(mut self, body: impl Into<Body>) -> Self {
+        self.html = Some(body.into());
+        self
+    }
+
+    /// The plain text body: a string, or a [`View`].
+    pub fn text(mut self, body: impl Into<Body>) -> Self {
+        self.text = Some(body.into());
+        self
+    }
+
+    /// Attach a file.
+    pub fn attach(mut self, attachment: Attachment) -> Self {
+        self.attachments.push(attachment);
+        self
+    }
+
+    /// Attach an image the HTML shows inline, as `<img src="cid:logo">`.
+    ///
+    /// ```
+    /// use laravel::mail::{Attachment, Message};
+    ///
+    /// let message = Message::new()
+    ///     .embed("logo", Attachment::from_path("resources/images/logo.png"))
+    ///     .html(r#"<img src="cid:logo" alt="Acme">"#);
+    /// ```
+    pub fn embed(mut self, content_id: impl Into<String>, image: Attachment) -> Self {
+        self.attachments.push(image.inline(content_id.into()));
+        self
+    }
+
+    /// Add a header, such as `List-Unsubscribe`. Headers that the message sets itself, such as
+    /// `From` and `Subject`, are rejected when the email renders.
+    pub fn header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.headers.push((name.into(), value.into()));
+        self
+    }
+
+    /// Add a tag that the provider stores with the email, for filtering and webhooks. Names and
+    /// values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each.
+    pub fn tag(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
+        self.tags.push((name.into(), value.into()));
+        self
+    }
+
+    /// Add an option that one transport reads, such as a Resend template. Other transports
+    /// ignore it.
+    ///
+    /// ```
+    /// use laravel::mail::{Message, resend};
+    ///
+    /// let message = Message::new().with(resend::Topic::new("product-updates"));
+    /// ```
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "options are builder arguments, as in `.with(resend::Topic::new(..))`"
+    )]
+    pub fn with<T: TransportOption>(mut self, option: T) -> Self {
+        self.options.push((T::NAME, serde_json::to_value(&option)));
+        self
+    }
+
+    /// Render the bodies and check every field, producing the email transports receive.
+    pub(super) fn render(self, envelope: Envelope, id: String, default_from: &Address) -> Result<Email> {
+        let Self {
+            from,
+            reply_to,
+            mut to,
+            mut cc,
+            mut bcc,
+            subject,
+            html,
+            text,
+            attachments,
+            headers,
+            tags,
+            options,
+        } = self;
+        to.extend(envelope.to);
+        cc.extend(envelope.cc);
+        bcc.extend(envelope.bcc);
+        let from = from.unwrap_or_else(|| default_from.clone());
+        let subject = subject.unwrap_or_default();
+
+        check_addresses(&from, &reply_to, &to, &cc, &bcc)?;
+        let ascii = |addresses: Vec<Address>| addresses.into_iter().map(Address::into_ascii).collect::<Vec<_>>();
+        let (from, reply_to, to, cc, bcc) = (from.into_ascii(), ascii(reply_to), ascii(to), ascii(cc), ascii(bcc));
+        super::check_line(&subject, "the subject")?;
+        check_headers(&headers)?;
+        check_tags(&tags)?;
+        check_attachments(&attachments)?;
+        let options = options
+            .into_iter()
+            .map(|(name, value)| {
+                let value = value.map_err(|error| {
+                    Error::new(
+                        500,
+                        anyhow::Error::new(error).context(format!("couldn't serialize the transport option `{name}`")),
+                    )
+                })?;
+                Ok((name.to_owned(), value))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+
+        Ok(Email {
+            id,
+            from,
+            reply_to,
+            to,
+            cc,
+            bcc,
+            subject,
+            html: html.map(Body::render).transpose()?,
+            text: text.map(Body::render).transpose()?,
+            attachments,
+            headers,
+            tags,
+            options,
+        })
+    }
+}
+
+impl fmt::Debug for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Message")
+            .field("from", &self.from)
+            .field("to", &self.to)
+            .field("cc", &self.cc)
+            .field("bcc", &self.bcc)
+            .field("subject", &self.subject)
+            .field("attachments", &self.attachments)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An email body: a view rendered when the email renders, or text as it is.
+///
+/// `View`, `Html`, `String`, and `&str` convert into a body.
+pub struct Body(BodyKind);
+
+enum BodyKind {
+    View(Box<View>),
+    Text(String),
+}
+
+impl Body {
+    fn render(self) -> Result<String> {
+        match self.0 {
+            BodyKind::View(view) => Ok(view.render_without_request()?.into_string()),
+            BodyKind::Text(text) => Ok(text),
+        }
+    }
+}
+
+impl fmt::Debug for Body {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            BodyKind::View(view) => f.debug_tuple("Body").field(&view.name()).finish(),
+            BodyKind::Text(text) => f.debug_tuple("Body").field(&text.len()).finish(),
+        }
+    }
+}
+
+impl From<View> for Body {
+    fn from(view: View) -> Self {
+        Self(BodyKind::View(Box::new(view)))
+    }
+}
+
+impl From<Html> for Body {
+    fn from(html: Html) -> Self {
+        Self(BodyKind::Text(html.into_string()))
+    }
+}
+
+impl From<String> for Body {
+    fn from(text: String) -> Self {
+        Self(BodyKind::Text(text))
+    }
+}
+
+impl From<&str> for Body {
+    fn from(text: &str) -> Self {
+        Self(BodyKind::Text(text.to_owned()))
+    }
+}
+
+fn check_addresses(
+    from: &Address,
+    reply_to: &[Address],
+    to: &[Address],
+    cc: &[Address],
+    bcc: &[Address],
+) -> Result<()> {
+    from.check("sender")?;
+    for address in reply_to {
+        address.check("reply-to")?;
+    }
+    for address in to.iter().chain(cc).chain(bcc) {
+        address.check("recipient")?;
+    }
+
+    Ok(())
+}
+
+/// Headers that rendering or the transport sets from the email's own fields...
+const RESERVED_HEADERS: [&str; 12] = [
+    "bcc",
+    "cc",
+    "content-transfer-encoding",
+    "content-type",
+    "date",
+    "from",
+    "message-id",
+    "mime-version",
+    "reply-to",
+    "sender",
+    "subject",
+    "to",
+];
+
+fn check_headers(headers: &[(String, String)]) -> Result<()> {
+    for (name, value) in headers {
+        let valid_name = !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_graphic() && byte != b':');
+        if !valid_name {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "the header name `{}` must be printable ASCII without spaces or colons",
+                    name.escape_debug()
+                ),
+            ));
+        }
+        if RESERVED_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+            return Err(Error::msg(
+                500,
+                format!("the `{name}` header comes from the message's own fields, so it can't be set as a header"),
+            ));
+        }
+        super::check_line(value, &format!("the `{name}` header"))?;
+    }
+
+    Ok(())
+}
+
+fn check_tags(tags: &[(String, String)]) -> Result<()> {
+    for (name, value) in tags {
+        super::check_token(name, "a tag name")?;
+        super::check_token(value, &format!("the `{name}` tag's value"))?;
+    }
+
+    Ok(())
+}
+
+fn check_attachments(attachments: &[Attachment]) -> Result<()> {
+    let mut content_ids = HashSet::new();
+    let mut held = 0;
+    for attachment in attachments {
+        attachment.check()?;
+        held += attachment.held_size();
+        if held > super::attachment::LIMIT {
+            return Err(super::attachment::too_large(attachment.file_name()));
+        }
+        if let Some(content_id) = attachment.content_id()
+            && !content_ids.insert(content_id)
+        {
+            return Err(Error::msg(
+                500,
+                format!("the content ID `{content_id}` is used by more than one inline image"),
+            ));
+        }
+    }
+
+    Ok(())
+}
