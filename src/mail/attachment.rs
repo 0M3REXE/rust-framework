@@ -28,8 +28,18 @@ pub(super) const LIMIT: u64 = 25 * 1024 * 1024;
 ///
 /// Bytes and uploads are read when you create the attachment. Storage files, local paths, and
 /// URLs are read when the email is sent, so a queued email carries only their location.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct Attachment {
+    source: Source,
+    name: Option<String>,
+    content_type: Option<String>,
+    content_id: Option<String>,
+}
+
+/// How a queued email stores an attachment. See [`list`].
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Attachment")]
+struct Wire {
     source: Source,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     name: Option<String>,
@@ -37,6 +47,34 @@ pub struct Attachment {
     content_type: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     content_id: Option<String>,
+}
+
+/// Serializes an email's attachments for its queued delivery job, without making `Attachment`
+/// itself serializable.
+pub(super) mod list {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{Attachment, Wire};
+
+    pub(in super::super) fn serialize<S: Serializer>(
+        attachments: &[Attachment],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        struct Item<'a>(#[serde(serialize_with = "Wire::serialize")] &'a Attachment);
+
+        serializer.collect_seq(attachments.iter().map(Item))
+    }
+
+    pub(in super::super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<Attachment>, D::Error> {
+        #[derive(Deserialize)]
+        struct Item(#[serde(with = "Wire")] Attachment);
+
+        let items = Vec::<Item>::deserialize(deserializer)?;
+        Ok(items.into_iter().map(|item| item.0).collect())
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -439,7 +477,8 @@ mod tests {
     #[test]
     fn bytes_survive_serialization() {
         let attachment = Attachment::from_bytes(vec![0, 159, 146, 150], "data.bin");
-        let decoded: Attachment = serde_json::from_value(serde_json::to_value(&attachment).unwrap()).unwrap();
+        let encoded = list::serialize(&[attachment], serde_json::value::Serializer).unwrap();
+        let decoded = list::deserialize(encoded).unwrap().remove(0);
 
         let Source::Bytes { data } = decoded.source else {
             panic!("bytes stay bytes");

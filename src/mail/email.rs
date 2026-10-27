@@ -19,7 +19,7 @@ use crate::{Error, Result};
 /// Laravel Omega makes an `Email` from a [`Message`](super::Message) when the email is sent or
 /// queued. Its addresses are valid, and its subject, names, and headers have no line breaks, so a
 /// transport sends it without repeating those checks. A transport can't change it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct Email {
     pub(super) id: String,
     pub(super) from: Address,
@@ -36,7 +36,44 @@ pub struct Email {
     pub(super) options: BTreeMap<String, Value>,
 }
 
+/// How a queued delivery job stores an email, kept private so the format isn't public API and
+/// nothing outside rendering can build an `Email`.
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Email")]
+struct Wire {
+    id: String,
+    from: Address,
+    reply_to: Vec<Address>,
+    to: Vec<Address>,
+    cc: Vec<Address>,
+    bcc: Vec<Address>,
+    subject: String,
+    html: Option<String>,
+    text: Option<String>,
+    #[serde(with = "super::attachment::list")]
+    attachments: Vec<Attachment>,
+    headers: Vec<(String, String)>,
+    tags: Vec<(String, String)>,
+    options: BTreeMap<String, Value>,
+}
+
 impl Email {
+    /// Encrypt the email with the application key, for a queued delivery job.
+    pub(super) fn encrypt(&self) -> Result<String> {
+        #[derive(Serialize)]
+        struct Sealed<'a>(#[serde(serialize_with = "Wire::serialize")] &'a Email);
+
+        crate::crypt::encrypt(Sealed(self))
+    }
+
+    /// Decrypt an email that [`encrypt`](Self::encrypt) sealed, with the current or a previous key.
+    pub(super) fn decrypt(payload: &str) -> Result<Self> {
+        #[derive(Deserialize)]
+        struct Sealed(#[serde(with = "Wire")] Email);
+
+        crate::crypt::decrypt::<Sealed>(payload).map(|sealed| sealed.0)
+    }
+
     /// The email's ID, a time-ordered UUID that stays the same across a queued email's retries.
     /// Transports can send it as an idempotency key.
     #[must_use]
@@ -129,19 +166,22 @@ impl Email {
         })
     }
 
-    /// Whether this address is among the recipients, ignoring case.
+    /// Whether this address is among the recipients, ignoring case. A domain such as
+    /// `bücher.de` matches in either form, as `xn--bcher-kva.de` too.
     #[must_use]
     pub fn has_to(&self, email: &str) -> bool {
         contains(&self.to, email)
     }
 
-    /// Whether this address is among the carbon copy recipients, ignoring case.
+    /// Whether this address is among the carbon copy recipients, ignoring case. A domain such as
+    /// `bücher.de` matches in either form, as `xn--bcher-kva.de` too.
     #[must_use]
     pub fn has_cc(&self, email: &str) -> bool {
         contains(&self.cc, email)
     }
 
-    /// Whether this address is among the blind carbon copy recipients, ignoring case.
+    /// Whether this address is among the blind carbon copy recipients, ignoring case. A domain such as
+    /// `bücher.de` matches in either form, as `xn--bcher-kva.de` too.
     #[must_use]
     pub fn has_bcc(&self, email: &str) -> bool {
         contains(&self.bcc, email)
@@ -239,9 +279,11 @@ impl Email {
 }
 
 fn contains(addresses: &[Address], email: &str) -> bool {
+    let wanted = Address::new(email).into_ascii();
+
     addresses
         .iter()
-        .any(|address| address.email().eq_ignore_ascii_case(email))
+        .any(|address| address.email().eq_ignore_ascii_case(wanted.email()))
 }
 
 fn mime_address(address: &Address) -> MimeAddress<'_> {

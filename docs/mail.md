@@ -289,6 +289,20 @@ Like other jobs, the delivery job waits for the current database transaction to 
 
 `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` choose where delivery jobs go. Without them, delivery jobs use the default queue connection and its default queue.
 
+The email's content is fixed when you queue it. A delayed email shows the order as it was then, not as it is when the worker sends it. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `mail::to(..).send(..)` in its `handle`:
+
+```rust
+#[job]
+impl SendDeliveryUpdate {
+    async fn handle(self, orders: Inject<Orders>) -> laravel::Result<()> {
+        let order = orders.find(self.order_id).await?;
+
+        mail::to(&order.customer).send(OrderStatus { order }).await?;
+        Ok(())
+    }
+}
+```
+
 <a name="sending-in-the-background"></a>
 ### Sending in the background
 
@@ -352,7 +366,25 @@ Message::new()
 
 An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Resend and SES both reject emails over 40 MB, and Base64 encoding adds a third to an attachment's size. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent, and a download stops as soon as it passes the limit. A larger upload fails before Laravel Omega reads it, so validate the upload's size in the request to show the user a validation error.
 
-A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. SQS limits a message to 1 MiB, so queue large files with `from_storage` instead.
+A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. Small files, such as a receipt PDF of a few kilobytes, are fine as bytes. For larger files, write the file to a disk and attach it with `from_storage`, so the job holds only its path:
+
+```rust
+let path = request.file("contract").or_abort(422)?.store("mail-attachments").disk("s3").await?;
+
+mail::to(&user)
+    .queue(ContractReceived {
+        contract: Attachment::from_storage(path).disk("s3").name("Contract.pdf"),
+    })
+    .await?;
+```
+
+`store` generates a file name, so set `name` to the name the recipient sees. Before you queue a stored file, check these points:
+
+- The worker must reach the disk. A `local` disk works only when the worker runs on the same server as the web server.
+- The file must still exist when the email sends, including retries a minute or more later. Laravel Omega doesn't delete it. Remove old files with a storage lifecycle rule or a [scheduled task](scheduling.md).
+- The queue encrypts the job, not the file. A stored file is as private as its disk, so keep sensitive files on a private disk, or keep small ones as bytes.
+
+An SQS message holds at most 1 MiB, so a job with large bytes fails to dispatch unless the connection has [overflow](queues.md#amazon-sqs) enabled.
 
 <a name="inline-images"></a>
 ### Inline images
@@ -444,9 +476,20 @@ The fake records the rendered email, so your assertions cover the views, and a t
 | `assert_sent_times::<T>(count)`, `assert_queued_times::<T>(count)` | A mailable of type `T` was sent, or queued, exactly `count` times |
 | `assert_not_sent::<T>()` | No mailable of type `T` was sent or queued |
 | `assert_nothing_sent()` | No email was sent or queued |
-| `sent::<T>()`, `queued::<T>()` | Each recorded `Email` of type `T`, in order |
+| `sent::<T>()` | Each sent `Email` of type `T`, in order |
+| `queued::<T>()` | Each queued email of type `T`, in order, as a `QueuedEmail` |
 
-`Email` has `has_to`, `has_cc`, and `has_bcc` for predicates. They compare addresses without regard to case.
+`Email` has `has_to`, `has_cc`, and `has_bcc` for predicates. They compare addresses without regard to case, and match a domain such as `bücher.de` in either form.
+
+A `QueuedEmail` dereferences to its `Email`, and adds where its delivery job would go: `connection()`, `queue()`, and `delay()`. The connection and queue are the ones the job would use after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults apply. `assert_queued_where` passes a `QueuedEmail` to the predicate:
+
+```rust
+use std::time::Duration;
+
+mail.assert_queued_where::<OrderShipped>(|email| {
+    email.has_to("taylor@laravel.com") && email.queue() == "mail" && email.delay() == Duration::from_secs(600)
+});
+```
 
 The fake records queued email when the current transaction commits, and background email when the send would start. Keep the handle alive while you exercise the application. Dropping it restores the enclosing fake. Requests and scopes within one application share the fake. Separate applications don't.
 

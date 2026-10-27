@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
-use super::fake::Delivery;
+use super::fake::{Delivery, QueuedEmail};
 use super::message::Envelope;
 use super::{Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
@@ -150,7 +150,7 @@ impl PendingMail {
                 )
             })?;
             if let Some(recording) = manager.fakes.active() {
-                recording.record::<M>(name, Delivery::Sent, email);
+                recording.record::<M>(name, Delivery::Sent(email));
                 return Ok(());
             }
 
@@ -210,7 +210,7 @@ impl<M: Mailable> IntoFuture for PendingSend<M> {
             let email = prepare(&context, self.mailable, self.mail.envelope)?;
 
             if let Some(recording) = manager.fakes.active() {
-                recording.record::<M>(name, Delivery::Sent, email);
+                recording.record::<M>(name, Delivery::Sent(email));
                 return Ok(SentMessage::default());
             }
 
@@ -274,9 +274,19 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
             manager.mailer(&mailer)?;
             let email = prepare(&context, self.mailable, self.mail.envelope)?;
 
+            let config = &context.config().mail;
+            let queues = crate::queue::QueueManager::of(context.services());
+            let connection = self
+                .connection
+                .or_else(|| config.queue_connection.clone())
+                .unwrap_or_else(|| queues.default_connection().to_owned());
+            let queue = queues.default_queue(self.queue.as_deref().or(config.queue.as_deref()), &connection)?;
+
             if let Some(recording) = manager.fakes.active() {
+                let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
                 let record = move || async move {
-                    recording.record::<M>(mailer, Delivery::Queued, email);
+                    let queued = QueuedEmail::new(email, connection, queue, delay);
+                    recording.record::<M>(mailer, Delivery::Queued(queued));
                     Ok(())
                 };
                 #[cfg(feature = "database")]
@@ -285,18 +295,11 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
                 return record().await;
             }
 
-            let config = &context.config().mail;
             let job = Deliver {
                 mailer,
-                email: crate::crypt::encrypt(&email)?,
+                email: email.encrypt()?,
             };
-            let mut dispatch = crate::queue::dispatch(job);
-            if let Some(connection) = self.connection.or_else(|| config.queue_connection.clone()) {
-                dispatch = dispatch.on_connection(connection);
-            }
-            if let Some(queue) = self.queue.or_else(|| config.queue.clone()) {
-                dispatch = dispatch.on_queue(queue);
-            }
+            let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
             if let Some(delay) = self.delay {
                 dispatch = dispatch.delay(delay);
             }
@@ -356,7 +359,7 @@ impl Job for Deliver {
     }
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
-        let email: Email = crate::crypt::decrypt(&self.email)?;
+        let email = Email::decrypt(&self.email)?;
         let manager = MailManager::of(&Context::expect("laravel::mail delivery"));
 
         match manager.mailer(&self.mailer)?.deliver(email).await {
@@ -420,7 +423,7 @@ mod tests {
                 assert_eq!((pushed.len(), pushed[0].queue()), (1, "mail"));
                 let job = pushed[0].job();
                 assert!(!serde_json::to_string(job).unwrap().contains("913642"));
-                let email: Email = crate::crypt::decrypt(&job.email).unwrap();
+                let email = Email::decrypt(&job.email).unwrap();
                 assert_eq!(
                     (job.mailer.as_str(), email.subject()),
                     ("resend", "Your sign-in code is 913642")

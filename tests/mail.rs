@@ -137,6 +137,58 @@ async fn the_fake_records_rendered_email_with_merged_recipients_and_the_configur
 }
 
 #[tokio::test]
+async fn the_fake_records_where_queued_email_goes() {
+    use laravel::time::ToSpan;
+
+    let root = views();
+    let app = configure(&root)
+        .with_config(|config, _| config.mail.queue = Some("mail".into()))
+        .create();
+    app.scope(async {
+        let mail = mail::fake();
+
+        mail::queue(Welcome).await.unwrap();
+        mail::queue(Welcome)
+            .on_connection("sync")
+            .on_queue("priority")
+            .delay(10.minutes())
+            .await
+            .unwrap();
+
+        let queued = mail.queued::<Welcome>();
+        assert_eq!(
+            (queued[0].connection(), queued[0].queue(), queued[0].delay()),
+            ("database", "mail", Duration::ZERO)
+        );
+        assert_eq!(
+            (queued[1].connection(), queued[1].queue(), queued[1].delay()),
+            ("sync", "priority", Duration::from_secs(600))
+        );
+        mail.assert_queued_where::<Welcome>(|email| email.has_to("admin@example.com") && email.queue() == "priority");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn recipient_assertions_match_international_domains_in_either_form() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async {
+        let mail = mail::fake();
+
+        mail::to("user@bücher.de")
+            .send(Message::new().text("Hi"))
+            .await
+            .unwrap();
+
+        mail.assert_sent_where::<Message>(|email| {
+            email.has_to("user@bücher.de") && email.has_to("USER@xn--bcher-kva.de")
+        });
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn text_bodies_render_their_views_without_escaping_html() {
     let root = views();
     let app = configure(&root).create();

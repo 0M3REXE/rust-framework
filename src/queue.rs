@@ -320,7 +320,7 @@ impl QueueManager {
         }
     }
 
-    fn of(services: &Services) -> Inject<Self> {
+    pub(crate) fn of(services: &Services) -> Inject<Self> {
         Inject::new(
             services
                 .built()
@@ -346,7 +346,7 @@ impl QueueManager {
             .ok_or_else(|| Error::msg(500, format!("queue connection `{name}` isn't defined")))
     }
 
-    fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
+    pub(crate) fn default_queue(&self, own: Option<&str>, connection: &str) -> Result<String> {
         let connection = self.connection(connection)?;
 
         Ok(own.unwrap_or_else(|| connection.queue()).to_owned())

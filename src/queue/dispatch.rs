@@ -309,7 +309,7 @@ enum Kind {
 }
 
 impl Delay {
-    pub(super) fn remaining(&self) -> Duration {
+    pub(crate) fn remaining(&self) -> Duration {
         match &self.0 {
             Kind::For(duration) => *duration,
             Kind::Until(time) => {

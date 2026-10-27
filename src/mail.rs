@@ -54,7 +54,7 @@ pub use self::attachment::Attachment;
 pub(crate) use self::drivers::Factories;
 pub use self::drivers::{Drivers, MailerDefinition};
 pub use self::email::{Email, SentMessage, TransportOption};
-pub use self::fake::{MailFake, fake};
+pub use self::fake::{MailFake, QueuedEmail, fake};
 pub use self::message::{Body, Mailable, Message};
 pub use self::pending::{PendingMail, PendingQueue, PendingSend};
 pub use self::transport::Transport;

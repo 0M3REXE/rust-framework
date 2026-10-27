@@ -1019,14 +1019,14 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | A mailable defines `envelope`, `content`, `attachments`, and `headers` | A mailable implements `Mailable`, whose one `build` method returns a `Message` |
 | `Mail::to($user)->send(new OrderShipped($order))` | `mail::to(&user).send(OrderShipped { order }).await?`, with `From<&User> for Address` |
 | `ShouldQueue` on a mailable, or `Mail::to(...)->queue(...)` | `mail::to(...).queue(...).await?`. Whether to queue is the caller's choice, not the mailable's |
-| A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key |
+| A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key. A delayed email shows data as it was when queued. The worker doesn't reload models |
 | Sending after the response uses a queued or after-response job | `send_background` renders the email, then sends it as managed background work, without retries |
 | `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage(path).disk(..)`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
 | `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
 | `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
 | `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |
 | Markdown mailables and mail components | Mail views are ordinary views. Laravel Omega doesn't inline CSS or generate a text body |
-| `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable |
+| `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable. `assert_queued_where` predicates also read the job's `queue()`, `connection()`, and `delay()` |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
