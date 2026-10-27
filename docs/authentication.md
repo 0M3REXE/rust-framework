@@ -269,7 +269,7 @@ use laravel::auth::Authenticated;
 use laravel::inertia::{self, Response, props};
 
 pub async fn show(user: Authenticated<User>) -> laravel::Result<Response> {
-    inertia::render("Dashboard", props! { "name" => user.name.clone() })
+    inertia::render("Dashboard", props! { "name" => &user.name })
 }
 ```
 
