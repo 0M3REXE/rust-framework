@@ -27,7 +27,7 @@ fn failing_connection() -> Migrations {
 }
 
 fn memory() -> ConnectionConfig {
-    let mut config = ConnectionConfig::new("sqlite::memory:");
+    let mut config = ConnectionConfig::new("sqlite::memory:").initialize("PRAGMA foreign_keys = ON");
     config.max_connections = 1;
     config
 }
@@ -212,6 +212,38 @@ async fn rollback_refuses_a_batch_with_a_missing_down_before_running_any() -> la
 }
 
 #[tokio::test]
+async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration() -> laravel::Result<()> {
+    let app = application("testing", [reversible(), irreversible()]);
+    app.command("migrate --step").await.assert_successful();
+    let connection = app.resolve::<DatabaseManager>().await.connection("primary")?;
+    connection
+        .query(
+            "CREATE TABLE a_teams (id INTEGER PRIMARY KEY); \
+             CREATE TABLE z_members (team_id INTEGER NOT NULL REFERENCES a_teams (id)); \
+             INSERT INTO a_teams (id) VALUES (1); \
+             INSERT INTO z_members (team_id) VALUES (1);",
+        )
+        .unprepared()
+        .await?;
+
+    let fresh = app.command("migrate:fresh").await;
+    fresh.assert_successful();
+    fresh.assert_error_output_contains("Dropping all tables...");
+    fresh.assert_error_output_contains("Ran 3 migrations.");
+    assert_eq!(
+        recorded(&app, "primary").await?,
+        ran(&[(USERS, 1), (AUDITS, 1), (INDEX, 1)])
+    );
+    assert_eq!(
+        schema(&app, "primary").await?,
+        ["audits", "migrations", "users", "users_email_index"]
+    );
+    let enforced = connection.query("PRAGMA foreign_keys").scalar::<i64>().await?;
+    assert_eq!(enforced, Some(1), "fresh should restore foreign key enforcement");
+    Ok(())
+}
+
+#[tokio::test]
 async fn status_flags_unregistered_and_out_of_order_migrations() -> laravel::Result<()> {
     let app = application("testing", [reversible()]);
     app.command("migrate").await.assert_successful();
@@ -340,5 +372,165 @@ async fn postgres_runs_transaction_steps_atomically_and_connection_steps_outside
     app.command("migrate:reset").await.assert_successful();
     connection.query("DROP TABLE migrations").statement().await?;
     assert_eq!((tables, indexes), (Some(1), Some(1)));
+    Ok(())
+}
+
+/// A URL for a database that doesn't exist yet, on the same server as `url`.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+fn missing_database(url: &str, prefix: &str) -> (String, String) {
+    let name = format!("{prefix}_{}", std::process::id());
+    let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
+    (format!("{server}/{name}"), name)
+}
+
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+fn on_server(connection: &'static str, url: &str) -> Application {
+    Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_ENV", "testing"),
+            ("DB_CONNECTION", connection),
+            ("DATABASE_URL", url),
+        ]))
+        // One physical connection, so a session setting left behind by a command is visible.
+        .with_config(move |config, _| {
+            if let Some(connection) = config.database.connections.get_mut(connection) {
+                connection.max_connections = 1;
+            }
+        })
+        .with_migrations(reversible())
+        .create()
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_its_tables() -> laravel::Result<()> {
+    use laravel::db::sqlx::Postgres;
+
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let (missing, name) = missing_database(&url, "omega_missing");
+    let app = on_server("postgres", &missing);
+    let observer = app
+        .resolve::<DatabaseManager>()
+        .await
+        .connect_for::<Postgres>(ConnectionConfig::new(url))?;
+    let exists = async || {
+        observer
+            .query("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
+            .bind(name.as_str())
+            .scalar::<i64>()
+            .await
+    };
+    observer
+        .query(laravel::db::sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS {name} WITH (FORCE)"
+        )))
+        .statement()
+        .await?;
+
+    app.command("migrate -n").await.assert_failed();
+    app.command("migrate")
+        .expects_confirmation("Would you like to create it?", false)
+        .await
+        .assert_failed()
+        .assert_error_output_contains(&format!("database `{name}` wasn't created"));
+    assert_eq!(exists().await?, Some(0));
+
+    app.command("migrate")
+        .expects_confirmation("Would you like to create it?", true)
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!(
+            "The database `{name}` doesn't exist on the `postgres` connection."
+        ))
+        .assert_error_output_contains(&format!("Database created `{name}`."));
+    assert_eq!(exists().await?, Some(1));
+    assert_eq!(recorded(&app, "postgres").await?, ran(&[(USERS, 1), (INDEX, 1)]));
+
+    let connection = app.resolve::<DatabaseManager>().await.connection("postgres")?;
+    connection
+        .query(
+            "CREATE TABLE teams (id BIGINT PRIMARY KEY); \
+             CREATE TABLE members (team_id BIGINT NOT NULL REFERENCES teams (id)); \
+             CREATE VIEW team_ids AS SELECT id FROM teams; \
+             INSERT INTO teams (id) VALUES (1); \
+             INSERT INTO members (team_id) VALUES (1);",
+        )
+        .unprepared()
+        .await?;
+    app.command("migrate:fresh").await.assert_successful();
+    let tables = connection
+        .query("SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_tables WHERE schemaname = 'public'")
+        .scalar::<String>()
+        .await?;
+
+    connection.close().await;
+    observer
+        .query(laravel::db::sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE {name} WITH (FORCE)"
+        )))
+        .statement()
+        .await?;
+    assert_eq!(tables, Some("migrations,users".to_owned()));
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tables() -> laravel::Result<()> {
+    use laravel::db::sqlx::MySql;
+
+    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+    let (missing, name) = missing_database(&url, "omega_missing");
+    let app = on_server("mysql", &missing);
+    let observer = app
+        .resolve::<DatabaseManager>()
+        .await
+        .connect_for::<MySql>(ConnectionConfig::new(url))?;
+    observer
+        .query(laravel::db::sqlx::AssertSqlSafe(format!(
+            "DROP DATABASE IF EXISTS `{name}`"
+        )))
+        .statement()
+        .await?;
+
+    app.command("migrate --force")
+        .await
+        .assert_successful()
+        .assert_error_output_contains(&format!("Database created `{name}`."));
+    assert_eq!(recorded(&app, "mysql").await?, ran(&[(USERS, 1), (INDEX, 1)]));
+
+    let connection = app.resolve::<DatabaseManager>().await.connection("mysql")?;
+    connection
+        .query("CREATE TABLE a_teams (id BIGINT PRIMARY KEY) ENGINE = InnoDB")
+        .statement()
+        .await?;
+    connection
+        .query("CREATE TABLE z_members (team_id BIGINT NOT NULL, FOREIGN KEY (team_id) REFERENCES a_teams (id)) ENGINE = InnoDB")
+        .statement()
+        .await?;
+    connection.query("INSERT INTO a_teams (id) VALUES (1)").insert().await?;
+    connection
+        .query("INSERT INTO z_members (team_id) VALUES (1)")
+        .insert()
+        .await?;
+    app.command("migrate:fresh").await.assert_successful();
+    let tables = connection
+        .query(
+            "SELECT GROUP_CONCAT(table_name ORDER BY table_name) FROM information_schema.tables \
+             WHERE table_schema = DATABASE()",
+        )
+        .scalar::<String>()
+        .await?;
+    let checks = connection.query("SELECT @@FOREIGN_KEY_CHECKS").scalar::<i64>().await?;
+
+    connection.close().await;
+    observer
+        .query(laravel::db::sqlx::AssertSqlSafe(format!("DROP DATABASE `{name}`")))
+        .statement()
+        .await?;
+    assert_eq!(tables, Some("migrations,users".to_owned()));
+    assert_eq!(checks, Some(1), "fresh should turn foreign key checks back on");
     Ok(())
 }

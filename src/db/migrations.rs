@@ -19,6 +19,9 @@
 //! ```
 
 mod commands;
+mod database;
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+mod missing_database;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;

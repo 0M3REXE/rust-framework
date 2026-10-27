@@ -594,7 +594,9 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 | Rolling back a migration without `down` deletes its record and leaves its changes | The rollback commands refuse to start when any migration they'd roll back has no `down` or isn't registered anymore |
 | `migrate:status` shows whether each migration ran, and its batch | It also flags pending migrations older than one that has run, and recorded migrations the application no longer includes |
 | A migration's `$connection` property picks its connection | `--database` picks the connection for a whole run, and makes it the default while migrations run |
-| `make:migration`, `migrate:install`, `migrate:fresh`, `schema:dump`, `--pretend`, `--seed`, `--path`, `--isolated`, and `migrate:refresh --step` | None of these exist. Create migration files yourself. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
+| `migrate:fresh --drop-views --drop-types` drops views and PostgreSQL types too | `migrate:fresh` drops tables, and on PostgreSQL the views that depend on them. It has no `--drop-views` or `--drop-types` |
+| `migrate` offers to create a missing SQLite file | Add `?mode=rwc` to a SQLite URL, and the file is created on first use. `migrate` offers to create missing PostgreSQL and MySQL databases, as Laravel Classic does |
+| `make:migration`, `migrate:install`, `schema:dump`, `--pretend`, `--seed`, `--path`, `--isolated`, and `migrate:refresh --step` | None of these exist. Create migration files yourself. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
 | `DB::prohibitDestructiveCommands()` blocks commands in production | Every migration command except `migrate:status` asks for confirmation in production, and `--force` skips the question |
 
 <a name="differs-cache"></a>

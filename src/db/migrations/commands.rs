@@ -3,6 +3,9 @@ use std::num::NonZeroUsize;
 
 use comfy_table::Cell;
 
+use super::database::drop_all_tables;
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator, Ran};
 use crate::Result;
 use crate::console::{Commands, Console, clap};
@@ -15,6 +18,7 @@ pub(crate) fn register(commands: &mut Commands) {
         .add::<Rollback>()
         .add::<Reset>()
         .add::<Refresh>()
+        .add::<Fresh>()
         .add::<Status>();
 }
 
@@ -46,7 +50,11 @@ impl Migrate {
         }
 
         let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
-        on_database(&manager, self.database, migrate(&migrator, self.step, console)).await?;
+        on_database(&manager, self.database, async {
+            create_missing_database(&manager, &migrator, self.force, console).await?;
+            migrate(&migrator, self.step, console).await
+        })
+        .await?;
         Ok(0)
     }
 }
@@ -162,6 +170,45 @@ impl Refresh {
     }
 }
 
+/// Drop every table, then run every migration.
+#[derive(clap::Parser)]
+#[command(name = "migrate:fresh")]
+struct Fresh {
+    /// The database connection to use.
+    #[arg(long)]
+    database: Option<String>,
+    /// Give each migration its own batch, so they roll back one at a time.
+    #[arg(long)]
+    step: bool,
+    /// Run without asking for confirmation in production.
+    #[arg(long)]
+    force: bool,
+}
+
+#[crate::console::command]
+impl Fresh {
+    async fn handle(
+        self,
+        manager: Inject<DatabaseManager>,
+        migrations: Inject<Migrations>,
+        console: &mut Console,
+    ) -> Result<u8> {
+        if !confirmed(self.force, console).await? {
+            return Ok(1);
+        }
+
+        let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
+        on_database(&manager, self.database, async {
+            create_missing_database(&manager, &migrator, self.force, console).await?;
+            console.step("Dropping all tables...");
+            drop_all_tables(&migrator.connection).await?;
+            migrate(&migrator, self.step, console).await
+        })
+        .await?;
+        Ok(0)
+    }
+}
+
 /// List the migrations and whether each has run.
 #[derive(clap::Parser)]
 #[command(name = "migrate:status")]
@@ -214,6 +261,52 @@ impl Status {
         );
         Ok(())
     }
+}
+
+/// Offer to create the connection's database when it doesn't exist, as on a new machine. `--force`
+/// creates it without asking, and `--no-interaction` without `--force` leaves it missing.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+async fn create_missing_database(
+    manager: &DatabaseManager,
+    migrator: &Migrator<'_>,
+    force: bool,
+    console: &mut Console,
+) -> Result<()> {
+    let error = match migrator.table_exists().await {
+        Ok(_) => return Ok(()),
+        Err(error) => error,
+    };
+    let Some(missing) = MissingDatabase::from_error(&migrator.connection, &error)? else {
+        return Err(error);
+    };
+    if !force {
+        if console.no_interaction {
+            return Err(error);
+        }
+        console.warn(format!(
+            "The database `{}` doesn't exist on the `{}` connection.",
+            missing.name,
+            migrator.connection.name()
+        ));
+        if !console.confirm("Would you like to create it?").default(true).await? {
+            return Err(crate::Error::msg(
+                500,
+                format!("database `{}` wasn't created", missing.name),
+            ));
+        }
+    }
+
+    let name = missing.name.clone();
+    missing.create(manager).await?;
+    console.success(format!("Database created `{name}`."));
+    Ok(())
+}
+
+/// Only PostgreSQL and MySQL report a missing database. SQLite creates its file with `mode=rwc`.
+#[cfg(not(any(feature = "database-postgres", feature = "database-mysql")))]
+#[expect(clippy::unused_async, reason = "it matches the PostgreSQL and MySQL version")]
+async fn create_missing_database(_: &DatabaseManager, _: &Migrator<'_>, _: bool, _: &mut Console) -> Result<()> {
+    Ok(())
 }
 
 async fn migrate(migrator: &Migrator<'_>, step: bool, console: &mut Console) -> Result<()> {

@@ -8,7 +8,9 @@
     - [Rebuilding after adding a migration](#rebuilding-after-adding-a-migration)
     - [Package migrations](#package-migrations)
 - [Running migrations](#running-migrations)
+    - [Creating a missing database](#creating-a-missing-database)
     - [Rolling back migrations](#rolling-back-migrations)
+    - [Dropping all tables](#dropping-all-tables)
     - [Checking which migrations have run](#checking-which-migrations-have-run)
     - [Choosing a connection](#choosing-a-connection)
     - [Running migrations in production](#running-migrations-in-production)
@@ -161,6 +163,17 @@ cargo run -- migrate
 
 If a migration fails, `migrate` stops and prints the database's error, along with the SQL that caused it. The migrations before it stay applied.
 
+<a name="creating-a-missing-database"></a>
+### Creating a missing database
+
+If your PostgreSQL or MySQL connection names a database that doesn't exist yet, as on a new machine, `migrate` warns you and asks whether to create it. The answer defaults to **Yes**:
+
+```text
+▲ The database `laravel` doesn't exist on the `postgres` connection.
+```
+
+Laravel Omega creates the database with the connection's credentials, so its user needs permission to create databases. `--force` creates it without asking. With `--no-interaction` and without `--force`, `migrate` leaves the database missing and fails. For SQLite, add `?mode=rwc` to the connection URL, and the database file is created on first use.
+
 <a name="rolling-back-migrations"></a>
 ### Rolling back migrations
 
@@ -175,6 +188,20 @@ cargo run -- migrate:rollback --batch 2    # every migration in batch 2
 `migrate:reset` rolls back every migration, and `migrate:refresh` rolls back every migration and then runs them all again.
 
 Before running any `down`, these commands check every migration they're about to roll back. If one has no `down`, or isn't registered in your application anymore, the command stops without changing anything.
+
+<a name="dropping-all-tables"></a>
+### Dropping all tables
+
+`migrate:fresh` drops every table in the database, then runs every migration. It doesn't run any `down`, so it works when a migration has none:
+
+```shell
+cargo run -- migrate:fresh
+```
+
+It drops tables that no migration created too, and foreign keys between tables don't stop it. On PostgreSQL, it drops the tables in every schema on the search path, along with views that depend on them. It leaves other views, sequences that no table owns, and types such as enums in place. Like `migrate`, it offers to create a missing database.
+
+> [!WARNING]
+> `migrate:fresh` deletes all of the database's data, not only the data your migrations manage.
 
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run
