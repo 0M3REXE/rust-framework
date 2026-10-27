@@ -8,7 +8,7 @@ use std::sync::{Arc, PoisonError, RwLock, Weak};
 use minijinja::value::{Kwargs, Rest, ValueKind, merge_maps};
 use minijinja::{AutoEscape, Environment, ErrorKind, Output, State, UndefinedBehavior, Value};
 
-use super::{Engine, Html, Template, TemplateError, ViewFinder};
+use super::{Engine, Format, Html, Template, TemplateError, ViewFinder};
 use crate::context::Context;
 use crate::error::Result;
 use crate::html::escape_into;
@@ -56,7 +56,7 @@ pub struct MiniJinja {
     environments: RwLock<Vec<Cached>>,
 }
 
-type Cached = (Weak<ViewFinder>, String, bool, Arc<Prepared>);
+type Cached = (Weak<ViewFinder>, String, Format, Arc<Prepared>);
 
 struct Prepared {
     environment: Environment<'static>,
@@ -89,10 +89,8 @@ impl MiniJinja {
         let find = |environments: &[Cached]| {
             environments
                 .iter()
-                .find(|(app, kind, plain_text, _)| {
-                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder))
-                        && kind == extension
-                        && *plain_text == template.is_plain_text()
+                .find(|(app, kind, format, _)| {
+                    std::ptr::eq(app.as_ptr(), Arc::as_ptr(finder)) && kind == extension && *format == template.format()
                 })
                 .map(|(_, _, _, prepared)| Arc::clone(prepared))
         };
@@ -114,7 +112,7 @@ impl MiniJinja {
         environments.push((
             Arc::downgrade(finder),
             extension.to_owned(),
-            template.is_plain_text(),
+            template.format(),
             Arc::clone(&prepared),
         ));
         drop(environments);
@@ -141,6 +139,10 @@ impl MiniJinja {
         environment.set_formatter(format);
 
         environment.set_undefined_behavior(UndefinedBehavior::SemiStrict);
+
+        environment.add_global("app_name", template.config().app.name.clone());
+        environment.add_global("app_url", template.config().app.url.clone());
+        environment.add_global("mail_text", template.format() == Format::TextVersion);
 
         environment.add_filter("date", dates::date);
         environment.add_filter("for_humans", dates::for_humans);

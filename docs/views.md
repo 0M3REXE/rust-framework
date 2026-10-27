@@ -112,7 +112,7 @@ Sometimes every view your application renders needs the same data. Share it in `
 ```rust
 Application::configure()
     .with_views(|views, config| {
-        views.share("app_name", &config.app.name);
+        views.share("support_email", config.mail.from.email());
     })
 ```
 

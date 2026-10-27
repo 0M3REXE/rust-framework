@@ -13,7 +13,7 @@
 //!     fn build(self) -> laravel::Result<Message> {
 //!         Ok(Message::new()
 //!             .subject(format!("Order #{} has shipped", self.order_id))
-//!             .html(view("mail.order-shipped", data! { order_id => self.order_id })))
+//!             .view(view("mail.order-shipped", data! { order_id => self.order_id })))
 //!     }
 //! }
 //!
@@ -38,6 +38,7 @@ mod pending;
 pub mod resend;
 #[cfg(feature = "ses")]
 mod ses;
+mod text;
 mod transport;
 
 use std::collections::BTreeMap;

@@ -1,0 +1,57 @@
+{#-
+    Laravel Omega's mail components. Import them with
+    `{% import "laravel::mail.components" as mail %}`.
+
+    Each email renders twice: once as its HTML body, and once as markup that becomes its plain text
+    body. `mail_text` is true in the second render, so a component can give simpler markup there.
+-#}
+
+{% macro button(label, url, color="primary", align="center") -%}
+{%- if mail_text -%}
+<p><a href="{{ url }}">{{ label }}</a></p>
+{%- else -%}
+<table class="action" align="{{ align }}" width="100%" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td align="{{ align }}">
+<a href="{{ url }}" class="button button-{{ color }}" target="_blank" rel="noopener">{{ label }}</a>
+</td>
+</tr>
+</table>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro panel() -%}
+{%- if mail_text -%}
+<blockquote>{{ caller() }}</blockquote>
+{%- else -%}
+<table class="panel" width="100%" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td class="panel-content">{{ caller() }}</td>
+</tr>
+</table>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro table() -%}
+<div class="table">{{ caller() }}</div>
+{%- endmacro %}
+
+{% macro subcopy() -%}
+<table class="subcopy" width="100%" cellpadding="0" cellspacing="0" role="presentation">
+<tr>
+<td>{{ caller() }}</td>
+</tr>
+</table>
+{%- endmacro %}
+
+{% macro header(name, url) -%}
+<tr>
+<td class="header"><a href="{{ url }}">{{ name }}</a></td>
+</tr>
+{%- endmacro %}
+
+{% macro footer() -%}
+<tr>
+<td class="footer">{{ caller() }}</td>
+</tr>
+{%- endmacro %}
