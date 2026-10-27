@@ -726,7 +726,7 @@ struct NewPost {
 }
 ```
 
-The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. You can qualify a name with a schema, as in `"app.posts"`. The derive checks the names at compile time.
+The first argument names the table, and the second names the column. Without a column, the rule uses the field's Rust name, so `slug` above checks the `posts.slug` column. A serde rename changes only the input name, so a `camelCase` API's `emailAddress` field still checks the `email_address` column. You can qualify a name with a schema, as in `"app.posts"`. The derive checks the names at compile time.
 
 Each rule checks one value. For a list, such as `tag_ids` above, check each item with `each(exists(..))`. The derive rejects `exists` or `unique` directly on a `Vec` field.
 

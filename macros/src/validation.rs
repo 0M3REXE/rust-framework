@@ -78,7 +78,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 "`Validate` doesn't support literal dotted input names",
             ));
         }
-        if let Some(lookup) = ["unique", "exists"].into_iter().find(|rule| parsed.builtins.contains(*rule))
+        if let Some(lookup) = ["unique", "exists"]
+            .into_iter()
+            .find(|rule| parsed.builtins.contains(*rule))
             && list_item(option_inner(ty).unwrap_or(ty)).is_some()
         {
             return Err(syn::Error::new_spanned(
@@ -86,7 +88,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 format!("`{lookup}` checks one value; check each item of a list with `each({lookup}(..))`"),
             ));
         }
-        parsed.bind_field(ty, &field_name);
+        parsed.bind_field(ty, &original, ident)?;
         parsed.infer_string(ty);
         if parsed.nested && parsed.each.is_some() {
             return Err(syn::Error::new_spanned(
@@ -116,7 +118,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                             "use a validated item struct for nested `each` rules",
                         ));
                     }
-                    entries.bind_field(item, &field_name);
+                    entries.bind_field(item, &original, ident)?;
                     entries.infer_string(item);
                     let presentation = entries.presentation(&field_name, true);
                     let rules = entries.rules;
@@ -553,7 +555,7 @@ impl Arguments {
                 if !content.is_empty() {
                     return Err(usage(span));
                 }
-                let column = column.unwrap_or_else(|| quote!(__laravel_field_name));
+                let column = column.unwrap_or_else(|| quote!(__laravel_field_column));
                 let ty = quote!(__laravel_field_type);
                 match self {
                     Self::UniqueLookup => {
@@ -654,15 +656,15 @@ fn check_identifier(name: &LitStr) -> syn::Result<()> {
     Ok(())
 }
 
-/// Replace the field placeholders in database rules with the field's type and input name.
-fn bind_field(tokens: TokenStream, ty: &Type, name: &str) -> TokenStream {
+/// Replace the field placeholders in database rules with the field's type and default column.
+fn bind_field(tokens: TokenStream, ty: &Type, column: &str) -> TokenStream {
     tokens
         .into_iter()
         .map(|token| match token {
             proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_type" => quote!(#ty),
-            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_name" => quote!(#name),
+            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_column" => quote!(#column),
             proc_macro2::TokenTree::Group(group) => {
-                let mut bound = proc_macro2::Group::new(group.delimiter(), bind_field(group.stream(), ty, name));
+                let mut bound = proc_macro2::Group::new(group.delimiter(), bind_field(group.stream(), ty, column));
                 bound.set_span(group.span());
                 quote!(#bound)
             }
@@ -913,10 +915,24 @@ impl ParsedRules {
         Ok(())
     }
 
-    fn bind_field(&mut self, ty: &Type, name: &str) {
-        for rule in &mut self.rules {
-            *rule = bind_field(std::mem::take(rule), ty, name);
+    /// Bind database rules to the field's type, and default their column to the field's Rust name.
+    fn bind_field(&mut self, ty: &Type, column: &str, field: &syn::Ident) -> syn::Result<()> {
+        if self
+            .rules
+            .iter()
+            .any(|rule| rule.to_string().contains("__laravel_field_column"))
+        {
+            check_identifier(&LitStr::new(column, field.span())).map_err(|_| {
+                syn::Error::new(
+                    field.span(),
+                    format!("`{column}` isn't a column name; name the column, as in `unique(\"table\", \"column\")`"),
+                )
+            })?;
         }
+        for rule in &mut self.rules {
+            *rule = bind_field(std::mem::take(rule), ty, column);
+        }
+        Ok(())
     }
 
     fn infer_string(&mut self, ty: &Type) {
@@ -1144,7 +1160,7 @@ mod tests {
     }
 
     #[test]
-    fn database_rules_bind_the_field_type_and_default_to_the_input_name() {
+    fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         let result = expand(syn::parse_quote!(
             #[serde(rename_all = "camelCase")]
             struct Input {
@@ -1163,7 +1179,7 @@ mod tests {
         .unwrap()
         .to_string();
         for expected in [
-            "Rule :: unique :: < String > (\"users\" , \"emailAddress\") . ignore_user ()",
+            "Rule :: unique :: < String > (\"users\" , \"email_address\") . ignore_user ()",
             "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
             "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
             "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
@@ -1171,6 +1187,33 @@ mod tests {
         ] {
             assert!(result.contains(expected), "{expected} in {result}");
         }
+    }
+
+    #[test]
+    fn database_rules_need_a_column_name_the_database_accepts() {
+        let error = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(unique("cafes"))]
+                café: String,
+            }
+        ))
+        .err()
+        .map(|error| error.to_string());
+
+        assert_eq!(
+            error.as_deref(),
+            Some("`café` isn't a column name; name the column, as in `unique(\"table\", \"column\")`")
+        );
+        assert!(
+            expand(syn::parse_quote!(
+                struct Input {
+                    #[validate(unique("cafes", "name"))]
+                    café: String,
+                }
+            ))
+            .is_ok(),
+            "an explicit column doesn't need the field's name"
+        );
     }
 
     #[test]
