@@ -154,6 +154,21 @@ If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`
 
 `authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it, as in `UpdateTeam` above. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
+To tell the user why they were denied, abort with your own message instead of returning `false`:
+
+```rust
+async fn authorize(request: &Request) -> laravel::Result<bool> {
+    let user: Option<User> = request.user().await?;
+    if !user.is_some_and(|user| user.is_admin) {
+        laravel::abort!(403, "Only team admins can rename a team.");
+    }
+
+    Ok(true)
+}
+```
+
+The client receives a `403` with that message, as with any [HTTP error](errors.md#http-errors). Other statuses work too, such as a `404` that hides a record from users who may not see it.
+
 For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`:
 
 ```rust
