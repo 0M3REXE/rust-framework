@@ -730,6 +730,13 @@ The first argument names the table, and the second names the column. Without a c
 
 Each rule checks one value. For a list, such as `tag_ids` above, check each item with `each(exists(..))`. The derive rejects `exists` or `unique` directly on a `Vec` field.
 
+`each(exists(..))` and `each(unique(..))` run one query per item, so limit the list with `max_items`, and add `bail` so that a list over the limit stops before its items are looked up:
+
+```rust
+#[validate(bail, max_items = 100, each(exists("tags", "id")))]
+tag_ids: Vec<i64>,
+```
+
 | Attribute | Builder | Behavior |
 | --- | --- | --- |
 | `unique("users", "email")` | `Rule::unique::<String>("users", "email")` | No row has the value in the column |
