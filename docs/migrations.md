@@ -26,7 +26,7 @@ Migrations compile into your application's binary. A deployed server runs `./app
 <a name="writing-migrations"></a>
 ## Writing migrations
 
-A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records. [`make:migration`](#creating-a-migration) creates the file for you:
+A migration is a file in `database/migrations` with a public `migrate` function. Start the file name with a UTC timestamp, such as `2026_10_27_143000_create_posts_table.rs`. [`make:migration`](#creating-a-migration) adds the timestamp for you. Migrations run in file name order, and the name without `.rs` is the name Laravel Omega records:
 
 ```rust
 // database/migrations/2026_10_27_143000_create_posts_table.rs
@@ -76,7 +76,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
 }
 ```
 
-Write the name in snake case. A name such as `CreatePostsTable` is converted to `create_posts_table`. The migration takes a transaction. To run it [without one](#running-a-migration-without-a-transaction), change its parameter.
+`make:migration` converts the name to snake case, so `CreatePostsTable` also creates a file ending in `_create_posts_table.rs`. It never replaces an existing file. The new migration runs in a transaction. To run it [without one](#running-a-migration-without-a-transaction), change its parameter to `db: &AnyConnection`.
 
 <a name="running-a-migration-without-a-transaction"></a>
 ### Running a migration without a transaction

@@ -597,7 +597,7 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 | A migration's `$connection` property picks its connection | `--database` picks the connection for a whole run, and makes it the default while migrations run |
 | `migrate:fresh --drop-views --drop-types` drops views and PostgreSQL types too | `migrate:fresh` drops tables, and on PostgreSQL the views that depend on them. It has no `--drop-views` or `--drop-types` |
 | `migrate` offers to create a missing SQLite file | Add `?mode=rwc` to a SQLite URL, and the file is created on first use. `migrate` offers to create missing PostgreSQL and MySQL databases, as Laravel Classic does |
-| `make:migration --create` and `--table` fill in a table's skeleton | `make:migration` always creates an empty migration |
+| `make:migration --create` and `--table` start the migration with a `Schema::create` or `Schema::table` call | `make:migration` always creates an empty migration |
 | `migrate:install`, `schema:dump`, `--pretend`, `--seed`, `--path`, and `--isolated` | None of these exist. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
 | `DB::prohibitDestructiveCommands()` blocks commands in production | `migrate` and `migrate:fresh` ask for confirmation in production, and `--force` skips the question |
 
