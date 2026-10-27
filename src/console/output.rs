@@ -17,7 +17,7 @@ use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, Passwo
 pub struct Console {
     output: Output,
     pub(super) interaction: Interaction,
-    pub(super) no_interaction: bool,
+    pub(crate) no_interaction: bool,
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
     pub(crate) signals: super::signals::ScriptedSignals,

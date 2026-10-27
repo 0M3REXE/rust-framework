@@ -51,6 +51,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Logging](logging.md)
 - [Tracing](tracing.md)
 - [Database](database.md)
+- [Migrations](migrations.md)
 - [Redis](redis.md)
 
 ## Frontend

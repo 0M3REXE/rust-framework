@@ -33,7 +33,7 @@
 
 Almost every web application talks to a database. Laravel Omega gives you named connections built on [SQLx](https://github.com/launchbadge/sqlx). You write plain SQL with the `db::query!` macro, which binds your variables as query parameters. You can also split reads and writes across replicas, wrap work in transactions, retry deadlocks, and defer work until a transaction commits.
 
-There's no query builder, ORM, or migration runner yet. For now, you write SQL yourself and map rows into plain Rust structs.
+There's no query builder or ORM yet. For now, you write SQL yourself and map rows into plain Rust structs. To create and change tables, write [migrations](migrations.md).
 
 <a name="drivers"></a>
 ### Drivers
@@ -891,4 +891,4 @@ When you need something Laravel Omega doesn't wrap, such as `query_as`, `raw_sql
 
 Native queries bypass Laravel Omega's modification tracking, diagnostics, retries, and host failover. Call `set_record_modification_state(true)` after a native write if you rely on sticky reads. Inside a transaction, propagate native errors rather than catching them and continuing, and use Laravel Omega's transactions and savepoints rather than SQL `BEGIN` statements when you need after-commit callbacks.
 
-You don't need SQLx's compile-time query macros. If you use them, enable SQLx's `macros` feature and manage your schema and offline metadata yourself. Laravel Omega doesn't integrate migrations yet.
+You don't need SQLx's compile-time query macros. If you use them, enable SQLx's `macros` feature and manage their offline metadata yourself.

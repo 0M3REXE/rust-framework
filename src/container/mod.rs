@@ -122,6 +122,8 @@ pub struct Registrar {
     pub(crate) commands: Commands,
     pub(crate) schedule: Schedule,
     pub(crate) ticks: Ticks,
+    #[cfg(feature = "database")]
+    pub(crate) migrations: crate::db::Migrations,
     /// The crates whose services have been discovered.
     discovered_crates: HashSet<String>,
     /// The discovered registration running now, to attribute its bindings to.
@@ -151,6 +153,8 @@ impl Registrar {
             commands: Commands::default(),
             schedule: Schedule::default(),
             ticks: Ticks::default(),
+            #[cfg(feature = "database")]
+            migrations: crate::db::Migrations::default(),
             discovered_crates: HashSet::new(),
             discovering: None,
             discovered: HashMap::new(),
@@ -313,6 +317,19 @@ impl Registrar {
     /// ```
     pub const fn ticks(&mut self) -> &mut Ticks {
         &mut self.ticks
+    }
+
+    /// Register a package's migrations, which run with the application's in name order. Build them
+    /// with [`migrations!`](crate::db::migrations!), which embeds them in the binary:
+    ///
+    /// ```ignore
+    /// fn register(&self, app: &mut Registrar) {
+    ///     app.migrations().add(laravel::db::migrations!("database/migrations"));
+    /// }
+    /// ```
+    #[cfg(feature = "database")]
+    pub const fn migrations(&mut self) -> &mut crate::db::Migrations {
+        &mut self.migrations
     }
 
     /// Register a service that's already built.

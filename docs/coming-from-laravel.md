@@ -20,6 +20,7 @@
 - [Behavior that differs](#behavior-that-differs)
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
+    - [Migrations](#differs-migrations)
     - [Cache](#differs-cache)
     - [Redis](#differs-redis)
     - [File storage](#differs-storage)
@@ -580,6 +581,27 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLite foreign keys stay off unless you enable them |
 | Connections keep query logs and a cumulative duration, with threshold handlers | Listeners see each query's metadata and timing. Your own tooling keeps history and totals. Bindings are redacted unless disclosed with `bind_visible` |
 | `DB::afterRollBack` registers callbacks that run when a transaction rolls back | There are no rollback callbacks. Clean up where the transaction returns its error, and give locks and claims an expiry |
+
+<a name="differs-migrations"></a>
+### Migrations
+
+Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. An application ported with the same migration names can take over an existing database. The [migrations guide](migrations.md) explains the API. These differences come from compiling migrations into the binary and from running migrations only forward:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A migration is a class with `up` and `down` methods, loaded from `database/migrations` when it runs | A migration is a Rust file with one `migrate` function. `migrations!` compiles the directory into the binary, and the skeleton's `build.rs` rebuilds it when you add a file |
+| `down` methods, `migrate:rollback`, `migrate:reset`, and `migrate:refresh` undo migrations | Migrations only run forward. To undo a change, add a new migration. To rebuild a development database, run `migrate:fresh`. A file that defines `up` or `down` is a compile error that names the fix |
+| `migrate --step` gives each migration its own batch, so rollbacks undo them one at a time | There's no `--step`. Each `migrate` run records its migrations in one new batch, which `migrate:status` shows |
+| `$withinTransaction = false` opts a migration out of its transaction | The function's parameter decides. `&mut AnyTransaction<'_>` runs in a transaction and `&AnyConnection` runs without one |
+| The migrator records a migration after its transaction commits | The record is written in the migration's transaction, so they commit or roll back together |
+| Migrations on MySQL don't run in a transaction | They do, so a migration without DDL rolls back as a whole. A DDL statement still commits the transaction, as it does in Laravel Classic |
+| `migrate:status` shows whether each migration ran, and its batch | It also flags pending migrations older than one that has run, and recorded migrations the application no longer includes |
+| A migration's `$connection` property picks its connection | `--database` picks the connection for a whole run, and makes it the default while migrations run |
+| `migrate:fresh --drop-views --drop-types` drops views and PostgreSQL types too | `migrate:fresh` drops tables, and on PostgreSQL the views that depend on them. It has no `--drop-views` or `--drop-types` |
+| `migrate` offers to create a missing SQLite file | Add `?mode=rwc` to a SQLite URL, and the file is created on first use. `migrate` offers to create missing PostgreSQL and MySQL databases, as Laravel Classic does |
+| `make:migration --create` and `--table` start the migration with a `Schema::create` or `Schema::table` call | `make:migration` always creates an empty migration |
+| `migrate:install`, `schema:dump`, `--pretend`, `--seed`, `--path`, and `--isolated` | None of these exist. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
+| `DB::prohibitDestructiveCommands()` blocks commands in production | `migrate` and `migrate:fresh` ask for confirmation in production, and `--force` skips the question |
 
 <a name="differs-cache"></a>
 ### Cache

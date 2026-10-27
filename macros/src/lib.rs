@@ -23,6 +23,7 @@ mod job_middleware;
 mod json;
 mod listener;
 mod middleware;
+mod migrations;
 mod once;
 mod query;
 mod queue_callback;
@@ -254,6 +255,15 @@ pub fn test(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as testing::Args);
     let function = parse_macro_input!(input as syn::ItemFn);
     testing::expand(args, function)
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Compile a directory of migrations into the binary: `laravel::db::migrations!("database/migrations")`.
+#[proc_macro]
+pub fn migrations(input: TokenStream) -> TokenStream {
+    let literal = parse_macro_input!(input as LitStr);
+    migrations::expand(&literal)
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

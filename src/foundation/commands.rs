@@ -23,6 +23,8 @@ impl ServiceProvider for ConsoleServiceProvider {
         commands.add::<Help>();
         crate::schedule::commands::register(commands);
         crate::queue::commands::register(commands);
+        #[cfg(feature = "database")]
+        crate::db::migrations::register_commands(commands);
     }
 }
 

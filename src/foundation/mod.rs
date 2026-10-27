@@ -106,6 +106,8 @@ impl Application {
             queue: Vec::new(),
             schedule: Vec::new(),
             ticks: Vec::new(),
+            #[cfg(feature = "database")]
+            migrations: crate::db::Migrations::default(),
         }
     }
 
@@ -329,6 +331,8 @@ pub struct ApplicationBuilder {
     queue: Vec<QueueFile>,
     schedule: Vec<ScheduleFile>,
     ticks: Vec<TicksFile>,
+    #[cfg(feature = "database")]
+    migrations: crate::db::Migrations,
 }
 
 impl ApplicationBuilder {
@@ -712,6 +716,18 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Register the application's migrations. The `migrate` commands run them, and every
+    /// package's, in name order.
+    ///
+    /// ```ignore
+    /// laravel::Application::configure().with_migrations(laravel::db::migrations!("database/migrations"));
+    /// ```
+    #[cfg(feature = "database")]
+    pub fn with_migrations(mut self, migrations: crate::db::Migrations) -> Self {
+        self.migrations.add(migrations);
+        self
+    }
+
     /// Build the application, then run the console command given on the
     /// command line, serving the application by default, as
     /// [`Application::run`] does. Call it from a binary's `main`:
@@ -902,6 +918,13 @@ impl ApplicationBuilder {
         registrar.ticks.validate().map_err(StartupError::Ticks)?;
         let ticks = std::mem::take(&mut registrar.ticks);
         registrar.instance(ticks);
+        #[cfg(feature = "database")]
+        {
+            let mut migrations = std::mem::take(&mut registrar.migrations);
+            migrations.add(std::mem::take(&mut self.migrations));
+            migrations.validate().map_err(StartupError::Migrations)?;
+            registrar.instance(migrations);
+        }
         registrar.register_events();
 
         Ok((
@@ -1021,6 +1044,9 @@ pub enum StartupError {
     /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
     #[error("the application's queue is invalid: {0}")]
     Queue(String),
+    /// Two migrations have the same name.
+    #[error("the application's migrations are invalid: {0}")]
+    Migrations(String),
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),
