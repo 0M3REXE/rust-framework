@@ -169,7 +169,7 @@ impl Application {
         }
 
         self.shared.exceptions.report_for_console(error);
-        console.error(error.to_string());
+        console.error(chain(error));
         1
     }
 
@@ -371,6 +371,23 @@ pub async fn shutdown_signal() {
         () = interrupt => {}
         () = terminate => {}
     }
+}
+
+/// The error and its causes, joined with `: `. A cause that ends the message already, as a
+/// wrapper that repeats its source's text does, is printed once.
+fn chain(error: &crate::Error) -> String {
+    let mut message = String::new();
+    for cause in error.chain() {
+        let cause = cause.to_string();
+        if message.ends_with(&cause) {
+            continue;
+        }
+        if !message.is_empty() {
+            message.push_str(": ");
+        }
+        message.push_str(&cause);
+    }
+    message
 }
 
 #[cfg(test)]
