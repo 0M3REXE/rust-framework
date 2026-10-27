@@ -144,30 +144,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 ::laravel::validation::Rules::new() #(#declarations)*
             }
 
-            // The type's own `authorize` and `rules` functions win over the hook defaults, because
-            // Rust resolves inherent functions before trait functions.
-            fn authorize_request(
-                request: &::laravel::http::Request,
-            ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
-                #[allow(unused_imports)]
-                use ::laravel::validation::__ValidateHooks as _;
-                let authorized = Self::authorize(request);
-                async move { ::laravel::validation::__IntoAuthorization::into_authorization(authorized.await) }
-            }
-
-            fn request_rules(
-                request: &::laravel::http::Request,
-            ) -> impl ::core::future::Future<Output = ::laravel::Result<::laravel::validation::Rules>>
-                   + ::core::marker::Send {
-                #[allow(unused_imports)]
-                use ::laravel::validation::__ValidateHooks as _;
-                let rules = Self::rules(request, <Self as ::laravel::validation::Validate>::declared_rules());
-                async move { ::laravel::validation::__IntoRules::into_rules(rules.await) }
-            }
             #form
         }
-
-        impl #impl_generics ::laravel::validation::__ValidateHooks for #name #ty_generics #where_clause {}
     })
 }
 

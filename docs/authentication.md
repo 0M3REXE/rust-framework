@@ -177,7 +177,7 @@ To give some users more access, such as administrators, store a role on your `Us
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -190,9 +190,9 @@ pub struct Login {
     remember: bool,
 }
 
-impl Login {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for Login {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -459,7 +459,7 @@ To change the logged-in user's password, use `update_password`. It hashes the pa
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -470,9 +470,9 @@ pub struct UpdatePassword {
     password: Password,
 }
 
-impl UpdatePassword {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for UpdatePassword {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -520,7 +520,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 ```rust
 use laravel::auth::Passwords;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -529,9 +529,9 @@ pub struct ForgotPassword {
     email: String,
 }
 
-impl ForgotPassword {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for ForgotPassword {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -578,7 +578,7 @@ use laravel::auth::Passwords;
 use laravel::hash::Password;
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -591,9 +591,9 @@ pub struct ResetPassword {
     password: Password,
 }
 
-impl ResetPassword {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for ResetPassword {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

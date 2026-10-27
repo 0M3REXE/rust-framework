@@ -7,7 +7,7 @@ use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -78,9 +78,9 @@ struct Appointment {
     slots: Vec<Option<Timestamp>>,
 }
 
-impl Appointment {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Appointment {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -93,9 +93,9 @@ struct Schedule {
     appointments: Vec<Appointment>,
 }
 
-impl Schedule {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Schedule {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -103,12 +103,6 @@ impl Schedule {
 struct Deadline {
     #[validate(datetime, label = "booking deadline")]
     at: Timestamp,
-}
-
-impl Deadline {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -120,9 +114,9 @@ struct Offer {
     ends_at: Timestamp,
 }
 
-impl Offer {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Offer {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -132,9 +126,9 @@ struct Raw {
     at: String,
 }
 
-impl Raw {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Raw {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

@@ -11,7 +11,7 @@ use laravel::hash::{self, Password, PasswordHash};
 use laravel::http::NoContent;
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate};
+use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate, ValidatesRequest};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -108,9 +108,9 @@ struct Login {
     remember: bool,
 }
 
-impl Login {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Login {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -122,9 +122,9 @@ struct UpdatePassword {
     password: Password,
 }
 
-impl UpdatePassword {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for UpdatePassword {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -134,9 +134,9 @@ struct ForgotPassword {
     email: String,
 }
 
-impl ForgotPassword {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for ForgotPassword {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -150,9 +150,9 @@ struct ResetPassword {
     password: Password,
 }
 
-impl ResetPassword {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for ResetPassword {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -284,29 +284,18 @@ struct RenameTeam {
     name: String,
 }
 
-impl RenameTeam {
+impl ValidatesRequest for RenameTeam {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
         let user: Option<User> = request.user().await?;
 
         Ok(user.is_some_and(|user| user.email == "taylor@example.com"))
     }
 
-    async fn rules(request: &Request, rules: Rules) -> Rules {
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
         let slug = request.route("team").unwrap_or_default().to_owned();
 
-        rules.field("name", [Rule::not_one_of([slug])])
+        Ok(rules.field("name", [Rule::not_one_of([slug])]))
     }
-}
-
-/// Forgets to define `authorize`, so it rejects every request.
-#[derive(Deserialize, Validate)]
-struct Unguarded {
-    #[validate(required)]
-    name: String,
-}
-
-async fn unguarded(Valid(input): Valid<Unguarded>) -> String {
-    input.name
 }
 
 async fn rename_team(team: ValidRequest<RenameTeam>) -> String {
@@ -413,7 +402,6 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
                 route.put("/teams/{team}", rename_team);
-                route.post("/unguarded", unguarded);
                 route.middleware(RedirectIfAuthenticated).group(|route| {
                     route.post("/forgot-password", send_reset_link);
                     route.post(
@@ -768,12 +756,6 @@ async fn form_types_authorize_the_request_and_add_rules_from_it() {
         .await
         .assert_ok()
         .assert_see("omega is now Omega Labs");
-
-    app.post("/unguarded")
-        .acting_as(&taylor)
-        .json(json!({ "name": "Omega" }))
-        .await
-        .assert_forbidden();
 }
 
 #[tokio::test]

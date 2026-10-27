@@ -4,7 +4,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -20,12 +20,6 @@ struct Address {
     postal_code: Option<String>,
 }
 
-impl Address {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Shipment {
     delivery: String,
@@ -36,12 +30,6 @@ struct Shipment {
     address: Option<Address>,
     #[validate(prohibited_if("delivery", "pickup"))]
     instructions: Option<String>,
-}
-
-impl Shipment {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
@@ -57,9 +45,9 @@ struct Checkout {
     password: Option<String>,
 }
 
-impl Checkout {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Checkout {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -182,9 +170,9 @@ struct Generic<T> {
     value: T,
 }
 
-impl<T> Generic<T> {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl<T: laravel::validation::Validate> laravel::validation::ValidatesRequest for Generic<T> {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -195,12 +183,6 @@ struct Recursive {
     name: String,
     #[validate]
     child: Option<Box<Recursive>>,
-}
-
-impl Recursive {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
 }
 
 #[tokio::test]
@@ -249,9 +231,9 @@ struct BareProfile {
     previous_addresses: Option<Vec<Option<Address>>>,
 }
 
-impl BareProfile {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for BareProfile {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -310,9 +292,9 @@ struct RequiredNested {
     address: Option<Address>,
 }
 
-impl RequiredNested {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for RequiredNested {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -349,9 +331,9 @@ struct ConditionalScalars {
     explanation: Option<String>,
 }
 
-impl ConditionalScalars {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for ConditionalScalars {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -406,11 +388,6 @@ struct Siblings {
     actual: String,
 }
 
-impl Siblings {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Scoped {
@@ -420,9 +397,9 @@ struct Scoped {
     items: Vec<Siblings>,
 }
 
-impl Scoped {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Scoped {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

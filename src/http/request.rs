@@ -1024,16 +1024,17 @@ impl Request {
 
     /// Decode and validate input with the rules declared on `T`.
     ///
-    /// First, `T`'s `authorize` function runs. A type without one rejects the request. Then
-    /// validation uses the rules that `T`'s `rules` function returns, or the declared rules. Both rule and decoding errors
-    /// are collected, even when another field prevents the type from being constructed. Catch the
-    /// errors to render a form with `422`, or use `?` for the normal validation response.
+    /// First, `T`'s [`authorize`](crate::validation::ValidatesRequest::authorize) runs. Then validation
+    /// uses the rules that `T`'s [`rules`](crate::validation::ValidatesRequest::rules) returns. Both rule
+    /// and decoding errors are collected, even when another field prevents the type from being
+    /// constructed. Catch the errors to render a form with `422`, or use `?` for the normal
+    /// validation response.
     ///
     /// # Errors
     ///
     /// JSON and API requests receive `422`. Browser requests with a session
     /// redirect back with errors and old input. Passwords aren't flashed.
-    /// When `authorize` returns `false`, or `T` has no `authorize`, validation fails with a `403`.
+    /// When `authorize` returns `false`, validation fails with a `403`.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -1042,11 +1043,14 @@ impl Request {
     /// # async fn store(request: laravel::http::Request) -> laravel::Result<()> {
     /// #[derive(serde::Deserialize, laravel::validation::Validate)]
     /// struct Input { #[validate(bail, required)] name: String }
+    /// impl laravel::validation::ValidatesRequest for Input {
+    ///     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> { Ok(true) }
+    /// }
     /// let input: Input = request.validate().await?;
     /// # Ok(())
     /// # }
     /// ```
-    pub fn validate<T: DeserializeOwned + crate::validation::Validate>(
+    pub fn validate<T: DeserializeOwned + crate::validation::ValidatesRequest>(
         &self,
     ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + '_ {
         self.validate_with(|rules| rules)
@@ -1063,12 +1067,18 @@ impl Request {
     /// ```no_run
     /// # #[cfg(feature = "database")]
     /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
-    /// use laravel::validation::{Rule, Validate};
+    /// use laravel::validation::{Rule, Validate, ValidatesRequest};
     ///
     /// #[derive(serde::Deserialize, Validate)]
     /// struct UpdateTeam {
     ///     #[validate(required, max_length = 255)]
     ///     name: String,
+    /// }
+    ///
+    /// impl ValidatesRequest for UpdateTeam {
+    ///     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+    ///         Ok(true)
+    ///     }
     /// }
     ///
     /// let team: UpdateTeam = request
@@ -1079,7 +1089,7 @@ impl Request {
     /// # Ok(())
     /// # }
     /// ```
-    pub fn validate_with<'a, T: DeserializeOwned + crate::validation::Validate>(
+    pub fn validate_with<'a, T: DeserializeOwned + crate::validation::ValidatesRequest>(
         &'a self,
         rules: impl FnOnce(crate::validation::Rules) -> crate::validation::Rules + Send + 'a,
     ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + 'a {
@@ -1087,13 +1097,17 @@ impl Request {
 
         let input = &self.input;
         async move {
-            if !T::authorize_request(self).await.map_err(ValidationError::Failed)? {
+            if !T::authorize(self).await.map_err(ValidationError::Failed)? {
                 return Err(ValidationError::Failed(crate::abort_with(
                     403,
                     "This action is unauthorized.",
                 )));
             }
-            let rules = rules(T::request_rules(self).await.map_err(ValidationError::Failed)?);
+            let rules = rules(
+                T::rules(self, T::declared_rules())
+                    .await
+                    .map_err(ValidationError::Failed)?,
+            );
             let mut validation = rules
                 .validate_input(input, Some(self))
                 .await

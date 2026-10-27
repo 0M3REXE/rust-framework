@@ -7,7 +7,7 @@ use laravel::http::StatusCode;
 use laravel::http::{Json, Redirect, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate, ValidationError, invalid};
+use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -22,9 +22,9 @@ struct NewUser {
     nickname: Option<String>,
 }
 
-impl NewUser {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for NewUser {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -35,9 +35,9 @@ struct Address {
     country: String,
 }
 
-impl Address {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Address {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -322,9 +322,9 @@ struct Renamed {
     defaulted: String,
 }
 
-impl Renamed {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Renamed {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -365,7 +365,9 @@ impl Validate for Nested {
     fn declared_rules() -> Rules {
         Rules::new().field("items.0.name", [Rule::required(), Rule::string(), Rule::max_length(2)])
     }
-    async fn authorize_request(_: &laravel::http::Request) -> laravel::Result<bool> {
+}
+impl ValidatesRequest for Nested {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
         Ok(true)
     }
 }
@@ -523,9 +525,9 @@ struct Login {
 }
 
 #[cfg(any(feature = "minijinja", feature = "inertia"))]
-impl Login {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Login {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

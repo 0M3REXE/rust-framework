@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Number, Rule, Rules, Valid, Validate, ValidationError};
+use laravel::validation::{Number, Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -71,9 +71,9 @@ struct Order {
     measurements: Vec<Option<f64>>,
 }
 
-impl Order {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Order {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -85,9 +85,9 @@ struct Extremes {
     unsigned: u128,
 }
 
-impl Extremes {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Extremes {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

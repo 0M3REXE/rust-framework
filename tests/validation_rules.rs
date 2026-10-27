@@ -6,7 +6,9 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
+use laravel::validation::{
+    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -65,12 +67,6 @@ struct Item {
     quantity: u32,
 }
 
-impl Item {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Order {
     #[serde(alias = "products")]
@@ -82,9 +78,9 @@ struct Order {
     reference: String,
 }
 
-impl Order {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Order {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -175,9 +171,9 @@ struct Optional {
     tags: Option<Vec<Option<String>>>,
 }
 
-impl Optional {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Optional {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -222,12 +218,6 @@ struct Node {
     children: Vec<Node>,
 }
 
-impl Node {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Batch<T> {
@@ -235,9 +225,9 @@ struct Batch<T> {
     entries: Vec<T>,
 }
 
-impl<T> Batch<T> {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl<T: laravel::validation::Validate> laravel::validation::ValidatesRequest for Batch<T> {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -322,12 +312,6 @@ struct MatchingItem {
     name: String,
 }
 
-impl MatchingItem {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct MatchingBatch {
@@ -335,9 +319,9 @@ struct MatchingBatch {
     items: Vec<MatchingItem>,
 }
 
-impl MatchingBatch {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for MatchingBatch {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

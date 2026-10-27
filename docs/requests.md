@@ -35,7 +35,7 @@ Most forms and API endpoints know exactly what input they expect. Describe that 
 
 ```rust
 use laravel::http::Request;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -44,9 +44,9 @@ struct NewUser {
     name: String,
 }
 
-impl NewUser {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for NewUser {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -56,7 +56,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 }
 ```
 
-Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself.
+Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function from `ValidatesRequest` allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself.
 
 For untyped input, files, or headers, take a `Request` instead, as described below.
 

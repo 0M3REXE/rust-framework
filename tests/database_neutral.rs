@@ -13,7 +13,7 @@ use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
 use laravel::time::civil::{Date, DateTime, Time};
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -784,9 +784,9 @@ struct NewPayment {
     optional_quantity: Option<u64>,
 }
 
-impl NewPayment {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for NewPayment {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -933,9 +933,9 @@ struct NewContact {
     optional_ip: Option<std::net::IpAddr>,
 }
 
-impl NewContact {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for NewContact {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
