@@ -481,13 +481,13 @@ The fake records the rendered email, so your assertions cover the views, and a t
 
 `Email` has `has_to`, `has_cc`, and `has_bcc` for predicates. They compare addresses without regard to case, and match a domain such as `bücher.de` in either form.
 
-A `QueuedEmail` dereferences to its `Email`, and adds where its delivery job would go: `connection()`, `queue()`, and `delay()`. The connection and queue are the ones the job would use after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults apply. `assert_queued_where` passes a `QueuedEmail` to the predicate:
+A `QueuedEmail` dereferences to its `Email`, and adds where its delivery job would go: `connection()`, `queue()`, and `delay()`. `delay()` compares equal to a span or a duration, such as `10.minutes()`. The connection and queue are the ones the job would use after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults apply. `assert_queued_where` passes a `QueuedEmail` to the predicate:
 
 ```rust
-use std::time::Duration;
+use laravel::time::ToSpan;
 
 mail.assert_queued_where::<OrderShipped>(|email| {
-    email.has_to("taylor@laravel.com") && email.queue() == "mail" && email.delay() == Duration::from_secs(600)
+    email.has_to("taylor@laravel.com") && email.queue() == "mail" && email.delay() == 10.minutes()
 });
 ```
 

@@ -419,9 +419,10 @@ impl<J> Pushed<J> {
         &self.queue
     }
 
-    /// How long it was delayed, from when it was pushed.
-    pub const fn delay(&self) -> Duration {
-        self.delay
+    /// How long it was delayed, from when it was pushed. Compare it with a span or a duration, as
+    /// in `job.delay() == 5.minutes()`.
+    pub fn delay(&self) -> super::Delay {
+        super::Delay::from(self.delay)
     }
 
     /// The jobs chained after it, in the order they'll run.

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use super::{Email, MailManager, Mailable};
 use crate::context::Context;
+use crate::queue::Delay;
 
 /// Record email instead of sending it, for tests.
 ///
@@ -267,10 +268,11 @@ impl QueuedEmail {
         &self.queue
     }
 
-    /// How long the delivery job waits before sending, from when it was queued.
+    /// How long the delivery job waits before sending, from when it was queued. Compare it with a
+    /// span or a duration, as in `email.delay() == 5.minutes()`.
     #[must_use]
-    pub const fn delay(&self) -> Duration {
-        self.delay
+    pub fn delay(&self) -> Delay {
+        Delay::from(self.delay)
     }
 }
 

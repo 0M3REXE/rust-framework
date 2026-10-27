@@ -156,15 +156,14 @@ async fn the_fake_records_where_queued_email_goes() {
             .unwrap();
 
         let queued = mail.queued::<Welcome>();
-        assert_eq!(
-            (queued[0].connection(), queued[0].queue(), queued[0].delay()),
-            ("database", "mail", Duration::ZERO)
-        );
-        assert_eq!(
-            (queued[1].connection(), queued[1].queue(), queued[1].delay()),
-            ("sync", "priority", Duration::from_secs(600))
-        );
-        mail.assert_queued_where::<Welcome>(|email| email.has_to("admin@example.com") && email.queue() == "priority");
+        assert_eq!((queued[0].connection(), queued[0].queue()), ("database", "mail"));
+        assert_eq!(queued[0].delay(), Duration::ZERO);
+        assert_eq!((queued[1].connection(), queued[1].queue()), ("sync", "priority"));
+        assert_eq!(queued[1].delay(), 10.minutes());
+        assert_ne!(queued[1].delay(), 9.minutes());
+        mail.assert_queued_where::<Welcome>(|email| {
+            email.has_to("admin@example.com") && email.queue() == "priority" && email.delay() == 600.seconds()
+        });
     })
     .await;
 }
