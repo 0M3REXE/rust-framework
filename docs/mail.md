@@ -147,7 +147,7 @@ impl Mailable for OrderShipped {
 }
 ```
 
-`build` takes `self`, so it can move fields into the view's data without cloning them. It returns a `Result` because steps such as building a URL can fail. A mailable doesn't derive Serde traits, and you don't register it anywhere.
+`build` takes `self`, because sending consumes the mailable. It returns a `Result` because steps such as building a URL can fail. A mailable doesn't derive Serde traits, and you don't register it anywhere.
 
 `Message` implements `Mailable` too, so an email that needs no struct of its own can be a message:
 
@@ -213,6 +213,14 @@ Laravel Omega doesn't inline CSS or generate a plain text body. To send a plain 
 use laravel::mail;
 
 let sent = mail::to(&user).send(OrderShipped { order }).await?;
+```
+
+Sending takes ownership of the mailable. To keep using a value after you send it, pass the mailable a clone:
+
+```rust
+mail::to(&user).queue(OrderShipped { order: order.clone() }).await?;
+
+Ok(Redirect::route(orders::show, [("order", order.id)]))
 ```
 
 `send` returns a `SentMessage`. Its `id` is the provider's message ID, such as Resend's email ID, when the provider returns one. `send` doesn't wait for a database transaction to commit.
@@ -523,7 +531,7 @@ impl ServiceProvider for PostmarkProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.mail().extend("postmark", |app, _definition| async move {
+        app.mail().extend("postmark", async |app, _definition| {
             let token = app.config().section::<PostmarkConfig>().token.clone();
 
             Ok(PostmarkTransport { token })
@@ -555,7 +563,7 @@ pub struct PostmarkSettings {
 mail.add_mailer("receipts", MailerConfig::custom("postmark").settings(PostmarkSettings { stream: "outbound".into() }));
 mail.add_mailer("newsletter", MailerConfig::custom("postmark").settings(PostmarkSettings { stream: "broadcast".into() }));
 
-app.mail().extend("postmark", |app, definition| async move {
+app.mail().extend("postmark", async |app, definition| {
     let stream = definition.settings::<PostmarkSettings>()?.stream.clone();
     let token = app.config().section::<PostmarkConfig>().token.clone();
 
