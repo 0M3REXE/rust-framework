@@ -16,7 +16,7 @@ pub(crate) mod table;
 pub(crate) mod url;
 
 pub(crate) use self::handler::HandlerId;
-pub use self::handler::RouteHandler;
+pub use self::handler::{__debug, Handler, RouteHandler};
 pub use self::params::Params;
 pub(crate) use self::params::{CapturedParams, parse as parse_params};
 #[doc(hidden)]
@@ -69,3 +69,34 @@ pub(crate) use self::table::{Group, RouteFiles};
 /// }
 /// ```
 pub use laravel_omega_macros::resource;
+
+/// Check a handler's arguments, return type and future one at a time, so that when a function
+/// can't handle requests, the compiler points at the part that's wrong. The checks are only
+/// compiled, never run, so the attribute costs nothing at runtime.
+///
+/// ```
+/// use laravel::routing::debug_handler;
+/// use laravel::session::Session;
+///
+/// #[debug_handler]
+/// async fn show(session: Session) -> String {
+///     session.get::<String>("name").unwrap_or_default()
+/// }
+/// ```
+///
+/// An argument that reads the request body must come last, so this handler doesn't compile, and
+/// the error points at `Valid<NewPost>`:
+///
+/// ```compile_fail
+/// # use laravel::routing::debug_handler;
+/// # use laravel::session::Session;
+/// # use laravel::validation::Valid;
+/// # #[derive(serde::Deserialize, laravel::validation::Validate)]
+/// # #[validate(public)]
+/// # struct NewPost { #[validate(required)] title: String }
+/// #[debug_handler]
+/// async fn store(Valid(post): Valid<NewPost>, session: Session) -> String {
+///     post.title
+/// }
+/// ```
+pub use laravel_omega_macros::debug_handler;

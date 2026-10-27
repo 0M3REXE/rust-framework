@@ -84,3 +84,16 @@ A handler asks for what it needs through its arguments, which are extractors. Th
 | `Json<T>` | A JSON body, deserialized into `T`. |
 
 Any Axum extractor works too, as does any type of your own that implements Axum's `FromRequestParts` or `FromRequest`.
+
+When a function can't handle requests, registering its route fails to compile with "this function can't handle requests". To find the argument that's wrong, add `#[debug_handler]` to the handler:
+
+```rust
+use laravel::routing::debug_handler;
+
+#[debug_handler]
+pub async fn store(Valid(post): Valid<NewPost>, session: Session) -> Redirect {
+    // ...
+}
+```
+
+The compiler then points at `Valid<NewPost>` and says it can't come before the last argument. `#[debug_handler]` also checks the return type, and that the handler's future can move between threads. Its checks are only compiled, so you can leave it on.

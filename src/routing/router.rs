@@ -1,8 +1,8 @@
 use std::any::{TypeId, type_name};
 use std::panic::Location;
 
+use super::handler::Handler;
 use axum::Extension;
-use axum::handler::Handler;
 use axum::routing::{MethodFilter, MethodRouter};
 use http::{Method, StatusCode};
 
@@ -56,7 +56,7 @@ impl Router {
     #[track_caller]
     pub fn get<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::GET], uri, handler)
@@ -66,7 +66,7 @@ impl Router {
     #[track_caller]
     pub fn post<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::POST], uri, handler)
@@ -76,7 +76,7 @@ impl Router {
     #[track_caller]
     pub fn put<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::PUT], uri, handler)
@@ -86,7 +86,7 @@ impl Router {
     #[track_caller]
     pub fn patch<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::PATCH], uri, handler)
@@ -96,7 +96,7 @@ impl Router {
     #[track_caller]
     pub fn delete<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::DELETE], uri, handler)
@@ -106,7 +106,7 @@ impl Router {
     #[track_caller]
     pub fn options<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(&[Method::OPTIONS], uri, handler)
@@ -116,7 +116,7 @@ impl Router {
     #[track_caller]
     pub fn any<H, T>(&mut self, uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(ANY, uri, handler)
@@ -130,7 +130,7 @@ impl Router {
     #[track_caller]
     pub fn on<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         let handler =
@@ -169,7 +169,7 @@ impl Router {
     #[track_caller]
     pub(super) fn on_index<H, T>(&mut self, methods: &[Method], uri: &str, handler: H) -> usize
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.on(methods, uri, handler);
@@ -299,7 +299,7 @@ impl Router {
     #[track_caller]
     pub fn fallback<H, T>(&mut self, handler: H) -> &mut Route
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         // Use explicit methods because route layers can't wrap Axum's method fallback...

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::panic::Location;
 
-use axum::handler::Handler;
+use super::handler::Handler;
 use http::Method;
 
 use super::router::{Router, join};
@@ -112,7 +112,7 @@ macro_rules! actions {
             #[track_caller]
             pub fn $name<H, T>(self, handler: H) -> Self
             where
-                H: Handler<T, ()>,
+                H: Handler<T>,
                 T: 'static,
             {
                 self.action(Action::$action, handler)
@@ -130,7 +130,7 @@ impl Resource {
     #[track_caller]
     fn action<H, T>(mut self, action: Action, handler: H) -> Self
     where
-        H: Handler<T, ()>,
+        H: Handler<T>,
         T: 'static,
     {
         self.handlers.retain(|(existing, _)| *existing != action);
@@ -192,7 +192,7 @@ pub trait __AddAction<T> {
 
 impl<H, T> __AddAction<T> for &__Probe<H>
 where
-    H: Handler<T, ()>,
+    H: Handler<T>,
     T: 'static,
 {
     #[track_caller]

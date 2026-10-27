@@ -15,6 +15,7 @@
 
 mod command;
 mod database_enum;
+mod debug_handler;
 mod event;
 mod from_row;
 mod job;
@@ -122,6 +123,20 @@ pub fn status(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn resource(input: TokenStream) -> TokenStream {
     resource::expand(parse_macro_input!(input as syn::UseTree))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Check a route handler's arguments, return type and future one at a time, so a mistake points
+/// at the part that's wrong. Use through `laravel::routing::debug_handler`.
+#[proc_macro_attribute]
+pub fn debug_handler(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`debug_handler` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    debug_handler::expand(parse_macro_input!(input as syn::ItemFn))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
