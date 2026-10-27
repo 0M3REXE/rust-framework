@@ -225,17 +225,26 @@ impl View {
     /// Panics outside of the application, such as in a plain unit test.
     #[track_caller]
     pub fn render(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), true)
+        self.render_in(&Context::expect("laravel::view()"), true, false)
     }
 
     /// Render the view without the current request's shared data, session, and form errors, as
     /// an email is rendered...
     #[track_caller]
     pub(crate) fn render_without_request(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), false)
+        self.render_in(&Context::expect("laravel::view()"), false, false)
     }
 
-    fn render_in(&self, context: &Context, with_request: bool) -> Result<Html> {
+    /// Render the view as plain text without the current request, as an email's text body is
+    /// rendered, so values aren't escaped as HTML.
+    #[track_caller]
+    pub(crate) fn render_text_without_request(&self) -> Result<String> {
+        Ok(self
+            .render_in(&Context::expect("laravel::view()"), false, true)?
+            .into_string())
+    }
+
+    fn render_in(&self, context: &Context, with_request: bool, plain_text: bool) -> Result<Html> {
         let views = context.views();
         let session = if with_request { context.session() } else { None };
 
@@ -281,6 +290,7 @@ impl View {
             data,
             markup: &self.markup,
             block: self.block.as_deref(),
+            plain_text,
             finder: &views.finder,
             session: session.as_ref(),
             config: context.config(),

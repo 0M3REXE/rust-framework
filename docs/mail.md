@@ -202,7 +202,7 @@ A mail view is an ordinary view in `resources/views`. A layout keeps every email
 
 Mail views render without the current request. They don't receive data that `laravel::view::share` added for the request, the session, or a form's validation errors. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies.
 
-Laravel Omega doesn't inline CSS or generate a plain text body. To send a plain text version, pass a second view or a string to `text`.
+Laravel Omega doesn't inline CSS or generate a plain text body. To send a plain text version, pass a second view or a string to `text`. A view passed to `text` displays its data as it is, without escaping HTML, so `Q&A` stays `Q&A`.
 
 <a name="sending-mail"></a>
 ## Sending mail
@@ -270,7 +270,11 @@ The recipients a send names are added to any the mailable's message sets.
 use laravel::time::ToSpan;
 
 mail::to(&user).queue(OrderShipped { order }).await?;
+```
 
+Before you await it, you can delay the email and choose where its job goes:
+
+```rust
 mail::to(&user)
     .queue(OrderShipped { order })
     .delay(10.minutes())

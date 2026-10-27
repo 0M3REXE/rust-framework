@@ -247,7 +247,7 @@ impl Message {
             bcc,
             subject,
             html: html.map(Body::render).transpose()?,
-            text: text.map(Body::render).transpose()?,
+            text: text.map(Body::render_text).transpose()?,
             attachments,
             headers,
             tags,
@@ -283,6 +283,13 @@ impl Body {
     fn render(self) -> Result<String> {
         match self.0 {
             BodyKind::View(view) => Ok(view.render_without_request()?.into_string()),
+            BodyKind::Text(text) => Ok(text),
+        }
+    }
+
+    fn render_text(self) -> Result<String> {
+        match self.0 {
+            BodyKind::View(view) => view.render_text_without_request(),
             BodyKind::Text(text) => Ok(text),
         }
     }

@@ -79,6 +79,7 @@ pub struct Template<'a> {
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
     pub(super) block: Option<&'a str>,
+    pub(super) plain_text: bool,
     pub(super) finder: &'a Arc<ViewFinder>,
     pub(super) session: Option<&'a Session>,
     pub(super) config: &'a Config,
@@ -161,6 +162,13 @@ impl Template<'_> {
     #[must_use]
     pub const fn block(&self) -> Option<&str> {
         self.block
+    }
+
+    /// Whether the view renders plain text, such as an email's text body. An engine that
+    /// escapes HTML must display values as they are then.
+    #[must_use]
+    pub const fn is_plain_text(&self) -> bool {
+        self.plain_text
     }
 
     /// The finder for the templates this one refers to, such as its layout.

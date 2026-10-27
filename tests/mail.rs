@@ -55,10 +55,21 @@ impl From<&User> for Address {
 fn views() -> TempDir {
     TempDir::with_files(
         "mail-views",
-        &[(
-            "resources/views/mail/shipped.html",
-            "<p>Order #{{ order_id }} is on its way.{% if errors %} Errors: {{ errors }}{% endif %}</p>",
-        )],
+        &[
+            (
+                "resources/views/mail/shipped.html",
+                "<p>Order #{{ order_id }} is on its way.{% if errors %} Errors: {{ errors }}{% endif %}</p>",
+            ),
+            ("resources/views/mail/topic.html", "<p>{{ topic }}</p>"),
+            (
+                "resources/views/mail/topic-text.html",
+                "{% extends \"mail.layout-text\" %}{% block body %}{{ topic }}{% endblock %}",
+            ),
+            (
+                "resources/views/mail/layout-text.html",
+                "Acme & Co: {% block body %}{% endblock %}",
+            ),
+        ],
     )
 }
 
@@ -121,6 +132,31 @@ async fn the_fake_records_rendered_email_with_merged_recipients_and_the_configur
         assert!(mail.sent::<Welcome>().is_empty());
         assert!(mail.queued::<Welcome>()[0].has_to("admin@example.com"));
         mail.assert_not_sent::<Message>();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn text_bodies_render_their_views_without_escaping_html() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async {
+        let topic = "Q&A: <script> isn't \"code\"";
+        let message = || {
+            Message::new()
+                .html(view("mail.topic", data! { topic }))
+                .text(view("mail.topic-text", data! { topic }))
+        };
+
+        for _ in 0..2 {
+            let email = mail::render(message()).unwrap();
+
+            assert_eq!(email.text(), Some("Acme & Co: Q&A: <script> isn't \"code\""));
+            assert_eq!(
+                email.html(),
+                Some("<p>Q&amp;A: &lt;script&gt; isn&#039;t &quot;code&quot;</p>")
+            );
+        }
     })
     .await;
 }
