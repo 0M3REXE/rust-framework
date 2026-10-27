@@ -1,0 +1,350 @@
+use laravel::auth::{Authenticatable, UserProvider};
+use laravel::config::database::ConnectionConfig;
+use laravel::db::{self, sqlx::AssertSqlSafe};
+use laravel::hash::PasswordHash;
+use laravel::http::{Json, Request};
+use laravel::routing::Params;
+use laravel::testing::prelude::*;
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Clone, db::FromRow)]
+struct User {
+    id: i64,
+}
+
+impl Authenticatable for User {
+    type Id = i64;
+
+    fn auth_id(&self) -> i64 {
+        self.id
+    }
+
+    fn auth_password(&self) -> Option<&PasswordHash> {
+        None
+    }
+
+    fn remember_token(&self) -> Option<&str> {
+        None
+    }
+}
+
+struct Users;
+
+impl UserProvider for Users {
+    type User = User;
+
+    async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
+        db::query!("SELECT id FROM users WHERE id = {id}").select_one_as().await
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<User>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct Registration {
+    #[validate(required, email, unique("users"))]
+    email: String,
+    #[validate(required, exists("teams", "id"))]
+    team_id: i64,
+    #[validate(each(exists("tags", "id")))]
+    tag_ids: Vec<i64>,
+}
+
+impl Registration {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct Profile {
+    #[validate(required, unique("users", ignore = user))]
+    email: String,
+}
+
+impl Profile {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct EditUser {
+    #[validate(required, unique("users", "email", ignore = route("user")))]
+    email: String,
+}
+
+impl EditUser {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct EditTeam {
+    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    name: String,
+}
+
+impl EditTeam {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
+#[derive(Deserialize, Validate)]
+struct RenameTeam {
+    #[validate(required, max_length = 10)]
+    name: String,
+}
+
+impl RenameTeam {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
+async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {
+    Json(json!({ "email": registration.email, "team_id": registration.team_id, "tag_ids": registration.tag_ids }))
+}
+
+async fn update_profile(Valid(profile): Valid<Profile>) -> String {
+    profile.email
+}
+
+async fn update_user(Params(user): Params<i64>, Valid(form): Valid<EditUser>) -> String {
+    format!("{user}: {}", form.email)
+}
+
+async fn update_team(Valid(form): Valid<EditTeam>) -> String {
+    form.name
+}
+
+async fn rename_team(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: RenameTeam = request
+        .validate_with(|rules| rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        .await?;
+
+    Ok(form.name)
+}
+
+fn application(connection: ConnectionConfig) -> Application {
+    Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config.database.add_connection("primary", connection);
+        })
+        .with_services(|app| {
+            app.instance(Users);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/register", register);
+                route.put("/profile", update_profile);
+                route.put("/users/{user}", update_user);
+                route.put("/teams/{team}", update_team);
+                route.put("/teams/{team}/name", rename_team);
+            });
+        })
+        .create()
+}
+
+async fn seed(app: &Application) -> laravel::Result<()> {
+    app.scope(async {
+        let connection = db::default_connection()?;
+        for sql in [
+            "DROP TABLE IF EXISTS users",
+            "DROP TABLE IF EXISTS teams",
+            "DROP TABLE IF EXISTS tags",
+            "CREATE TABLE users (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL)",
+            "CREATE TABLE teams (id BIGINT PRIMARY KEY, name VARCHAR(255), slug VARCHAR(255))",
+            "CREATE TABLE tags (id BIGINT PRIMARY KEY)",
+            "INSERT INTO users (id, email) VALUES (1, 'taylor@example.com'), (2, 'jess@example.com')",
+            "INSERT INTO teams (id, name, slug) VALUES (2, 'Omega', 'omega'), (3, 'Classic', 'classic')",
+            "INSERT INTO tags (id) VALUES (1), (3)",
+        ] {
+            connection.query(AssertSqlSafe(sql)).statement().await?;
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn check_database_rules(app: Application) -> laravel::Result<()> {
+    seed(&app).await?;
+
+    let response = app
+        .post("/register")
+        .form(json!({ "email": "taylor@example.com", "team_id": "7", "tag_ids[0]": "1", "tag_ids[1]": "9" }))
+        .header("accept", "application/json")
+        .await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({
+            "email": ["The email has already been taken."],
+            "team_id": ["The selected team id is invalid."],
+            "tag_ids.1": ["The selected tag ids.1 is invalid."],
+        })
+    );
+
+    app.post("/register")
+        .form(json!({ "email": "dayle@example.com", "team_id": "2", "tag_ids[0]": "3", "tag_ids[1]": "1" }))
+        .await
+        .assert_ok()
+        .assert_exact_json(json!({ "email": "dayle@example.com", "team_id": 2, "tag_ids": [3, 1] }));
+
+    let response = app
+        .post("/register")
+        .json(json!({ "email": "dayle@example.com", "team_id": "two", "tag_ids": [] }))
+        .await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "team_id": ["The team id field must be an integer."] }),
+        "a value that doesn't decode as the field's type isn't looked up"
+    );
+
+    let taylor = User { id: 1 };
+    app.put("/profile")
+        .acting_as(&taylor)
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_ok();
+    app.put("/profile")
+        .acting_as(&taylor)
+        .json(json!({ "email": "jess@example.com" }))
+        .await
+        .assert_status(422)
+        .assert_invalid_messages(&[("email", "The email has already been taken.")]);
+    app.put("/profile")
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["email"]);
+
+    app.put("/users/1")
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_ok()
+        .assert_see("1: taylor@example.com");
+    app.put("/users/2")
+        .json(json!({ "email": "taylor@example.com" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["email"]);
+
+    app.put("/teams/omega")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok();
+    app.put("/teams/classic")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["name"]);
+
+    app.put("/teams/2/name")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_ok()
+        .assert_see("Omega");
+    let response = app.put("/teams/3/name").json(json!({ "name": "Omega" })).await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "name": ["The name has already been taken."] })
+    );
+    let response = app
+        .put("/teams/2/name")
+        .json(json!({ "name": "Omega Labs Incorporated" }))
+        .await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({ "name": ["The name field must not be greater than 10 characters."] }),
+        "the type's declared rules still run"
+    );
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel::Result<()> {
+    let mut connection = ConnectionConfig::new("sqlite::memory:");
+    connection.max_connections = 1;
+    connection.idle_timeout = None;
+    connection.max_lifetime = None;
+
+    let app = application(connection);
+    check_database_rules(app.clone()).await?;
+
+    let input = serde_json::from_value(json!({ "name": "Omega" }))?;
+    let rules = Rules::new().field(
+        "name",
+        [
+            Rule::required(),
+            Rule::unique::<String>("teams", "name").ignore(None::<i64>).into(),
+        ],
+    );
+    assert!(
+        matches!(
+            app.scope(rules.validate(&input)).await,
+            Err(ValidationError::Invalid(_))
+        ),
+        "a null ID skips no row"
+    );
+
+    Ok(())
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn database_rules_bind_form_text_as_the_fields_type_on_postgres() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL").expect("OMEGA_TEST_POSTGRES_URL");
+
+    check_database_rules(application(ConnectionConfig::new(url))).await
+}
+
+#[tokio::test]
+async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input() -> laravel::Result<()> {
+    let app = application(ConnectionConfig::new("sqlite::memory:"));
+    let input = serde_json::from_value(json!({ "email": "taylor@example.com" }))?;
+
+    for (rule, expected) in [
+        (
+            Rule::unique::<String>("users", "email").ignore_user(),
+            "the `unique` rule needs the request: validate with `Valid` or `request.validate()`",
+        ),
+        (
+            Rule::unique::<String>("users; DROP TABLE users", "email"),
+            "`users; DROP TABLE users` isn't a table or column name for a database validation rule",
+        ),
+    ] {
+        let rules = Rules::new().field("email", [rule]);
+        let Err(ValidationError::Failed(error)) = app.scope(rules.validate(&input)).await else {
+            panic!("validation should fail");
+        };
+        assert_eq!(error.status(), 500);
+        assert_eq!(error.to_string(), expected);
+    }
+
+    Ok(())
+}

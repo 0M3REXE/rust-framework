@@ -31,6 +31,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         ));
     };
     let mut declarations = Vec::new();
+    let mut validated_only = Vec::new();
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
         let (nullable, ty) = option_inner(&field.ty).map_or((false, &field.ty), |ty| (true, ty));
@@ -63,6 +64,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             continue;
         }
         let ident = field.ident.as_ref().expect("named field");
+        if parsed.builtins.contains("current_password") {
+            validated_only.push(ident);
+        }
         let original = ident.to_string().trim_start_matches("r#").to_owned();
         let field_name = match names_field.rename {
             Some(name) => name,
@@ -74,6 +78,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 "`Validate` doesn't support literal dotted input names",
             ));
         }
+        parsed.bind_field(ty, &field_name);
         parsed.infer_string(ty);
         if parsed.nested && parsed.each.is_some() {
             return Err(syn::Error::new_spanned(
@@ -103,10 +108,12 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                             "use a validated item struct for nested `each` rules",
                         ));
                     }
+                    entries.bind_field(item, &field_name);
                     entries.infer_string(item);
                     let presentation = entries.presentation(&field_name, true);
                     let rules = entries.rules;
-                    quote!(.each_value(#field_name, [#(#rules),*]) #presentation)
+                    let rules = rule_list(&rules);
+                    quote!(.each_value(#field_name, #rules) #presentation)
                 }
             };
             let nullable_item = nullable_item.then(|| quote!(.nullable_items(#field_name)));
@@ -115,26 +122,63 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             quote!()
         };
         let presentation = parsed.presentation(&field_name, false);
-        let rules = parsed.rules;
+        let rules = rule_list(&parsed.rules);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
         let aliases = names_field
             .aliases
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
         declarations.push(quote! {
-            .field(#field_name, [#(#rules),*]) #nullable #(#aliases)* #nested #each #presentation
+            .field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation
         });
     }
+    // A current password field is often only validated, so validating it counts as reading it.
+    let reads =
+        (!validated_only.is_empty()).then(|| quote!(let _ = |input: &Self| { #(let _ = &input.#validated_only;)* };));
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     Ok(quote! {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
-            fn rules() -> ::laravel::validation::Rules {
+            fn declared_rules() -> ::laravel::validation::Rules {
+                #reads
                 ::laravel::validation::Rules::new() #(#declarations)*
+            }
+
+            // The type's own `authorize` and `rules` functions win over the hook defaults, because
+            // Rust resolves inherent functions before trait functions.
+            fn authorize_request(
+                request: &::laravel::http::Request,
+            ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
+                #[allow(unused_imports)]
+                use ::laravel::validation::__ValidateHooks as _;
+                let authorized = Self::authorize(request);
+                async move { ::laravel::validation::__IntoAuthorization::into_authorization(authorized.await) }
+            }
+
+            fn request_rules(
+                request: &::laravel::http::Request,
+            ) -> impl ::core::future::Future<Output = ::laravel::Result<::laravel::validation::Rules>>
+                   + ::core::marker::Send {
+                #[allow(unused_imports)]
+                use ::laravel::validation::__ValidateHooks as _;
+                let rules = Self::rules(request, <Self as ::laravel::validation::Validate>::declared_rules());
+                async move { ::laravel::validation::__IntoRules::into_rules(rules.await) }
             }
             #form
         }
+
+        impl #impl_generics ::laravel::validation::__ValidateHooks for #name #ty_generics #where_clause {}
     })
+}
+
+/// A field's rules as a list `Rules::field` accepts. An empty list names its type, which Rust
+/// can't infer from no elements.
+fn rule_list(rules: &[TokenStream]) -> TokenStream {
+    if rules.is_empty() {
+        quote!(::std::iter::empty::<::laravel::validation::Rule>())
+    } else {
+        quote!([#(#rules),*])
+    }
 }
 
 fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
@@ -297,7 +341,6 @@ fn rule_alternative(name: &str) -> Option<&'static str> {
         "integer" | "numeric" => "declare the field with a numeric type, such as `u32` or `f64`",
         "boolean" => "declare the field as `bool`",
         "array" => "declare the field as a `Vec` or map",
-        "unique" | "exists" => "check the database in a custom `ValidationRule`",
         _ => return None,
     })
 }
@@ -368,6 +411,8 @@ enum Arguments {
     Number,
     Bounds,
     Places,
+    Lookup,
+    UniqueLookup,
 }
 
 impl Arguments {
@@ -387,6 +432,10 @@ impl Arguments {
             Self::Schemes => format!("expected `{name}` or `{name}(\"https\", ...)`"),
             Self::Bounds => format!("expected `{name}(1, 10)`"),
             Self::Places => format!("expected `{name}(2)` or `{name}(2, 4)`"),
+            Self::Lookup => format!("expected `{name}(\"table\")` or `{name}(\"table\", \"column\")`"),
+            Self::UniqueLookup => format!(
+                "expected `{name}(\"table\")`, `{name}(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`"
+            ),
         }
     }
 
@@ -499,6 +548,34 @@ impl Arguments {
                 let values = values.iter();
                 quote!(#rule::#variant(::std::vec![#((#values).into()),*]))
             }
+            Self::Lookup | Self::UniqueLookup => {
+                let table: LitStr = content.parse().map_err(|_| usage(span))?;
+                check_identifier(&table)?;
+                let mut column = None;
+                let mut ignore = quote!();
+                while content.parse::<Option<Token![,]>>()?.is_some() && !content.is_empty() {
+                    if column.is_none() && ignore.is_empty() && content.peek(LitStr) {
+                        let name: LitStr = content.parse()?;
+                        check_identifier(&name)?;
+                        column = Some(quote!(#name));
+                    } else if matches!(self, Self::UniqueLookup) && ignore.is_empty() {
+                        ignore = parse_ignore(&content).map_err(|_| usage(span))?;
+                    } else {
+                        return Err(usage(span));
+                    }
+                }
+                if !content.is_empty() {
+                    return Err(usage(span));
+                }
+                let column = column.unwrap_or_else(|| quote!(__laravel_field_name));
+                let ty = quote!(__laravel_field_type);
+                match self {
+                    Self::UniqueLookup => {
+                        quote!(#rule::Unique(#rule::unique::<#ty>(#table, #column) #ignore))
+                    }
+                    _ => quote!(#rule::exists::<#ty>(#table, #column)),
+                }
+            }
             Self::Bounds => {
                 let bounds: Vec<Expr> = content
                     .parse_terminated(numeric_literal, Token![,])?
@@ -533,6 +610,79 @@ impl Arguments {
             }
         })
     }
+}
+
+/// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`, or
+/// `ignore = route("parameter", "column")` into `Unique` builder calls.
+fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
+    let keyword = input.call(syn::Ident::parse_any)?;
+    if keyword != "ignore" {
+        return Err(syn::Error::new(keyword.span(), "expected `ignore`"));
+    }
+    input.parse::<Token![=]>()?;
+    let source = input.call(syn::Ident::parse_any)?;
+    let mut arguments = Vec::new();
+    if input.peek(syn::token::Paren) {
+        let content;
+        syn::parenthesized!(content in input);
+        arguments = content
+            .parse_terminated(|input| input.parse::<LitStr>(), Token![,])?
+            .into_iter()
+            .collect();
+    }
+    let (ignore, column) = match (source.to_string().as_str(), arguments.as_slice()) {
+        ("user", []) => (quote!(.ignore_user()), None),
+        ("user", [column]) => (quote!(.ignore_user()), Some(column)),
+        ("route", [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
+            (quote!(.ignore_route(#parameter)), rest.first())
+        }
+        _ => {
+            return Err(syn::Error::new(
+                source.span(),
+                "expected `user` or `route(\"parameter\")`",
+            ));
+        }
+    };
+    let column = column
+        .map(|column| {
+            check_identifier(column)?;
+            Ok::<_, syn::Error>(quote!(.ignore_column(#column)))
+        })
+        .transpose()?;
+    Ok(quote!(#ignore #column))
+}
+
+/// Check a table or column name, optionally qualified, as the framework does before querying.
+fn check_identifier(name: &LitStr) -> syn::Result<()> {
+    let value = name.value();
+    let is_identifier = |part: &str| {
+        part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    if value.split('.').count() > 2 || !value.split('.').all(is_identifier) {
+        return Err(syn::Error::new_spanned(
+            name,
+            "expected a table or column name, optionally qualified, such as `users` or `app.users`",
+        ));
+    }
+    Ok(())
+}
+
+/// Replace the field placeholders in database rules with the field's type and input name.
+fn bind_field(tokens: TokenStream, ty: &Type, name: &str) -> TokenStream {
+    tokens
+        .into_iter()
+        .map(|token| match token {
+            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_type" => quote!(#ty),
+            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_name" => quote!(#name),
+            proc_macro2::TokenTree::Group(group) => {
+                let mut bound = proc_macro2::Group::new(group.delimiter(), bind_field(group.stream(), ty, name));
+                bound.set_span(group.span());
+                quote!(#bound)
+            }
+            token => quote!(#token),
+        })
+        .collect()
 }
 
 fn check_scheme(scheme: &LitStr) -> syn::Result<()> {
@@ -591,6 +741,9 @@ const BUILTINS: &[(&str, &str, Arguments, bool)] = {
         ("doesnt_contain", "DoesntContain", Values, false),
         ("distinct", "Distinct", Bare, false),
         ("confirmed", "Confirmed", Bare, false),
+        ("current_password", "CurrentPassword", Bare, false),
+        ("unique", "Unique", UniqueLookup, false),
+        ("exists", "Exists", Lookup, false),
         ("required_if", "RequiredIf", Conditional, true),
         ("prohibited_if", "ProhibitedIf", Conditional, false),
         ("required_with", "RequiredWith", References, true),
@@ -772,6 +925,12 @@ impl ParsedRules {
             }
         }
         Ok(())
+    }
+
+    fn bind_field(&mut self, ty: &Type, name: &str) {
+        for rule in &mut self.rules {
+            *rule = bind_field(std::mem::take(rule), ty, name);
+        }
     }
 
     fn infer_string(&mut self, ty: &Type) {
@@ -980,7 +1139,7 @@ mod tests {
     fn custom_rules_are_paths_and_expressions_including_names_starting_with_builtins() {
         let result = expand(syn::parse_quote!(
             struct Input {
-                #[validate(ascii::Identifier, Slug, slug(50), rules::slug, Slug::new().max_length(5), unique("users"))]
+                #[validate(ascii::Identifier, Slug, slug(50), rules::slug, Slug::new().max_length(5), unique_slug("users"))]
                 name: String,
             }
         ))
@@ -992,9 +1151,39 @@ mod tests {
             "Rule :: custom (slug (50))",
             "Rule :: custom (rules :: slug)",
             "Rule :: custom (Slug :: new () . max_length (5))",
-            "Rule :: custom (unique (\"users\"))",
+            "Rule :: custom (unique_slug (\"users\"))",
         ] {
             assert!(result.contains(expected), "{expected}");
+        }
+    }
+
+    #[test]
+    fn database_rules_bind_the_field_type_and_default_to_the_input_name() {
+        let result = expand(syn::parse_quote!(
+            #[serde(rename_all = "camelCase")]
+            struct Input {
+                #[validate(unique("users", ignore = user))]
+                email_address: Option<String>,
+                #[validate(unique("teams", "name", ignore = route("team")))]
+                name: String,
+                #[validate(unique("teams", "slug", ignore = route("team", "slug")))]
+                slug: String,
+                #[validate(unique("users", "handle", ignore = user("uuid")))]
+                handle: String,
+                #[validate(each(exists("app.tags", "id")))]
+                tag_ids: Vec<Option<i64>>,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        for expected in [
+            "Rule :: unique :: < String > (\"users\" , \"emailAddress\") . ignore_user ()",
+            "Rule :: unique :: < String > (\"teams\" , \"name\") . ignore_route (\"team\")",
+            "Rule :: exists :: < i64 > (\"app.tags\" , \"id\")",
+            "Rule :: unique :: < String > (\"teams\" , \"slug\") . ignore_route (\"team\") . ignore_column (\"slug\")",
+            "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
+        ] {
+            assert!(result.contains(expected), "{expected} in {result}");
         }
     }
 
@@ -1048,7 +1237,19 @@ mod tests {
             ),
             (
                 quote!(#[validate(unique)]),
-                "unknown validation rule `unique`; check the database in a custom `ValidationRule`",
+                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
+            ),
+            (
+                quote!(#[validate(exists("users", ignore = user))]),
+                "expected `exists(\"table\")` or `exists(\"table\", \"column\")`",
+            ),
+            (
+                quote!(#[validate(unique("users; DROP TABLE users"))]),
+                "expected a table or column name, optionally qualified, such as `users` or `app.users`",
+            ),
+            (
+                quote!(#[validate(unique("users", ignore = request))]),
+                "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
             ),
             (
                 quote!(#[validate(foo)]),

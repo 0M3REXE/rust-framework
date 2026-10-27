@@ -65,6 +65,12 @@ struct Item {
     quantity: u32,
 }
 
+impl Item {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Order {
     #[serde(alias = "products")]
@@ -74,6 +80,12 @@ struct Order {
     tags: Vec<String>,
     #[validate(package::StartsWith::new().prefix("order-"))]
     reference: String,
+}
+
+impl Order {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn store(Valid(order): Valid<Order>) -> Json<Order> {
@@ -163,6 +175,12 @@ struct Optional {
     tags: Option<Vec<Option<String>>>,
 }
 
+impl Optional {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn nullable_lists_and_entries_preserve_required_semantics() {
     let app = Application::configure()
@@ -204,11 +222,23 @@ struct Node {
     children: Vec<Node>,
 }
 
+impl Node {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Batch<T> {
     #[validate]
     entries: Vec<T>,
+}
+
+impl<T> Batch<T> {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -292,11 +322,23 @@ struct MatchingItem {
     name: String,
 }
 
+impl MatchingItem {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct MatchingBatch {
     #[validate(each)]
     items: Vec<MatchingItem>,
+}
+
+impl MatchingBatch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -330,7 +372,7 @@ async fn custom_rule_execution_and_list_paths_match_classic_fixtures() {
                 rules = rules.nullable("value");
             }
             if fixture["required"] == true {
-                rules = rules.field("value", [Rule::Required]);
+                rules = rules.field("value", [Rule::required()]);
             }
             rules = rules.field(
                 "value",

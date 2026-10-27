@@ -34,7 +34,7 @@ async fn calendar_rules_match_classic_or_the_explicit_date_policy() {
     for fixture in fixtures {
         let name = fixture["rule"].as_str().unwrap();
         let rule = if name == "date" {
-            Rule::Date
+            Rule::date()
         } else {
             comparison(name, "starts_on")
         };
@@ -80,6 +80,12 @@ struct Booking {
     visits: Vec<Option<Date>>,
 }
 
+impl Booking {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Itinerary {
     starts_on: Date,
@@ -89,10 +95,22 @@ struct Itinerary {
     bookings: Vec<Booking>,
 }
 
+impl Itinerary {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Limits {
     #[validate(date, label = "booking deadline")]
     deadline: Date,
+}
+
+impl Limits {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -107,12 +125,24 @@ struct Offer {
     ends_on: Date,
 }
 
+impl Offer {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct DefaultDates {
     #[serde(default)]
     starts_on: Date,
     #[validate(after_or_equal("starts_on"))]
     ends_on: Date,
+}
+
+impl DefaultDates {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -295,10 +325,10 @@ async fn dotted_references_resolve_parent_aliases_and_labels_and_primary_names_w
         json!({"ends_on": ["Meet booking deadline (booking deadline)."]})
     );
     let input = json!({"starts_on": "2024-02-28", "arrival": "2024-03-01", "ends_on": "2024-02-29"});
-    assert_eq!(errors(Booking::rules(), input).await, json!({}));
+    assert_eq!(errors(Booking::declared_rules(), input).await, json!({}));
     let input = json!({"limits": {"deadline": "2024-03-01"}, "policy": {"deadline": "2024-02-28"},
         "ends_on": "2024-02-29"});
-    assert_eq!(errors(Offer::rules(), input).await, json!({}));
+    assert_eq!(errors(Offer::declared_rules(), input).await, json!({}));
 }
 
 #[tokio::test]

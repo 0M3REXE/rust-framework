@@ -141,7 +141,7 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
-async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
+pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
     Ok(Arc::clone(services(request)?.resolve::<Registry>().await?.guard()?))
 }
 

@@ -32,6 +32,12 @@ struct Appointment {
     reminder: Option<String>,
 }
 
+impl Appointment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Schedule {
     #[validate]
@@ -40,6 +46,12 @@ struct Schedule {
     zones: Vec<String>,
     #[validate(each(date_format("%Y-%m-%d")))]
     dates: Vec<String>,
+}
+
+impl Schedule {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -135,7 +147,7 @@ async fn timezone_uses_the_iana_database_and_accepts_aliases() {
         (json!("EST5EDT,M3.2.0,M11.1.0"), false),
         (json!(123), false),
     ] {
-        let actual = errors(Rules::new().field("zone", [Rule::Timezone]), json!({"zone": value})).await;
+        let actual = errors(Rules::new().field("zone", [Rule::timezone()]), json!({"zone": value})).await;
         assert_eq!(actual == json!({}), valid, "{value}: {actual}");
     }
 }

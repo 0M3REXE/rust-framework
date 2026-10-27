@@ -36,7 +36,7 @@ async fn datetimes_match_classic_or_the_explicit_format_and_precision_policy() {
     let mut failures = Vec::new();
     for fixture in fixtures {
         let name = fixture["rule"].as_str().unwrap();
-        let mut field_rules = vec![Rule::Bail, Rule::DateTime];
+        let mut field_rules = vec![Rule::bail(), Rule::datetime()];
         if name != "datetime" {
             field_rules.push(comparison(name, "starts_at"));
         }
@@ -78,6 +78,12 @@ struct Appointment {
     slots: Vec<Option<Timestamp>>,
 }
 
+impl Appointment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Schedule {
     starts_at: Timestamp,
@@ -87,10 +93,22 @@ struct Schedule {
     appointments: Vec<Appointment>,
 }
 
+impl Schedule {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Deadline {
     #[validate(datetime, label = "booking deadline")]
     at: Timestamp,
+}
+
+impl Deadline {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -102,10 +120,22 @@ struct Offer {
     ends_at: Timestamp,
 }
 
+impl Offer {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Raw {
     #[validate(datetime)]
     at: String,
+}
+
+impl Raw {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -302,7 +332,7 @@ async fn nested_and_sparse_entries_compare_local_instants_with_aliases_and_label
     );
     assert_eq!(
         errors(
-            Appointment::rules(),
+            Appointment::declared_rules(),
             json!({"starts_at": "2024-02-29T00:00:00Z",
         "start": "2025-01-01T00:00:00Z", "ends_at": "2024-02-29T00:00:01Z"})
         )
@@ -348,7 +378,11 @@ async fn comparisons_alone_preserve_nanoseconds_and_validate_the_timestamp_range
     }
     let maximum = Timestamp::MAX.to_string();
     assert_eq!(
-        errors(Rules::new().field("value", [Rule::DateTime]), json!({"value": maximum})).await,
+        errors(
+            Rules::new().field("value", [Rule::datetime()]),
+            json!({"value": maximum})
+        )
+        .await,
         json!({})
     );
     let rules = Rules::new()
@@ -375,7 +409,7 @@ async fn datetime_has_its_own_message_key_and_bail_stops_later_service_rules() {
     let rules = Rules::new()
         .field(
             "value",
-            [Rule::DateTime, Rule::custom(Probe(calls.clone())), Rule::Bail],
+            [Rule::datetime(), Rule::custom(Probe(calls.clone())), Rule::bail()],
         )
         .label("value", "appointment time")
         .message("value", "datetime", "The :attribute needs an offset.");

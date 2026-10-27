@@ -51,6 +51,12 @@ struct Input {
     contact: Option<String>,
 }
 
+impl Input {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Child {
     #[serde(alias = "nickname")]
@@ -71,6 +77,12 @@ struct Child {
     tags: Option<Vec<String>>,
 }
 
+impl Child {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Parent {
     #[serde(alias = "members")]
@@ -79,6 +91,12 @@ struct Parent {
     #[serde(alias = "home")]
     #[validate]
     child: Option<Child>,
+}
+
+impl Parent {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -230,6 +248,12 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
         #[validate(each(label = "score", messages(integer = ":Attribute #:position must be whole.")))]
         scores: Vec<u32>,
     }
+
+    impl Decode {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
+    }
     let mut request = Request::from_http(
         http::Request::post("/")
             .header("content-type", "application/json")
@@ -265,7 +289,7 @@ async fn labels_and_parameters_are_literal_and_custom_errors_keep_their_wording(
     }
     let rules = Rules::new()
         .label("name", "name :max")
-        .field("name", [Rule::MaxLength(1), Rule::custom(Custom)])
+        .field("name", [Rule::max_length(1), Rule::custom(Custom)])
         .message(
             "name",
             "max_length",
@@ -311,7 +335,13 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
         )]
         tags: Option<Vec<Option<String>>>,
     }
-    let rules = Tags::rules();
+
+    impl Tags {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
+    }
+    let rules = Tags::declared_rules();
     assert_eq!(
         rules
             .validate(json!({"tags": []}).as_object().unwrap())
@@ -333,7 +363,7 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
         json!({"tags.0": ["Fill tag #1."]})
     );
     assert!(
-        Input::rules()
+        Input::declared_rules()
             .validate(json!({"name": "ok", "tags": null}).as_object().unwrap())
             .await
             .is_ok()
@@ -347,23 +377,23 @@ async fn builtin_message_overrides_and_labels_match_classic_fixtures() {
         let mut rules = match fixture["kind"].as_str().unwrap() {
             "scalar" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::Required, Rule::String, Rule::MaxLength(2)]),
-            "string" => Rules::new().nullable("value").field("value", [Rule::String]),
+                .field("value", [Rule::required(), Rule::string(), Rule::max_length(2)]),
+            "string" => Rules::new().nullable("value").field("value", [Rule::string()]),
             "if" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::required_if("other", "ship")]),
             "with" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::required_with(["other", "second"])]),
-            "min" => Rules::new().nullable("tags").field("tags", [Rule::MinItems(2)]),
+            "min" => Rules::new().nullable("tags").field("tags", [Rule::min_items(2)]),
             "prohibited" => Rules::new()
                 .nullable("value")
                 .field("value", [Rule::prohibited_if("other", "ship")]),
-            "confirmed" => Rules::new().nullable("value").field("value", [Rule::Confirmed]),
+            "confirmed" => Rules::new().nullable("value").field("value", [Rule::confirmed()]),
             "list" => Rules::new()
                 .nullable("tags")
-                .field("tags", [Rule::MaxItems(1)])
-                .each_value("tags", [Rule::Required, Rule::String, Rule::MaxLength(2)])
+                .field("tags", [Rule::max_items(1)])
+                .each_value("tags", [Rule::required(), Rule::string(), Rule::max_length(2)])
                 .nullable_items("tags"),
             _ => unreachable!(),
         };
@@ -429,6 +459,12 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         nonzero: std::num::NonZeroU32,
         #[validate(messages(required = "Pick something."))]
         enabled: bool,
+    }
+
+    impl Decode {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
     }
     let mut request = Request::from_http(
         http::Request::post("/")

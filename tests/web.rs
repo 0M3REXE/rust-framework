@@ -35,6 +35,12 @@ struct Remember {
     name: String,
 }
 
+impl Remember {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 async fn remember(session: Session, Valid(input): Valid<Remember>) -> Redirect {
     session.put("name", input.name);
     session.flash("status", "Saved!");

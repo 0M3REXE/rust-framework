@@ -163,6 +163,28 @@ async fn optional_parameters_are_absent_or_typed_and_keep_the_logical_route() {
 struct ArchiveDate(u16, Option<u8>);
 
 #[tokio::test]
+async fn requests_parse_one_route_parameter_like_params() {
+    let app = configure(|route| {
+        route.get("/teams/{team}/{month?}", |request: Request| async move {
+            let team: u64 = request.route_as("team")?;
+            let month: Option<u8> = request.route_as("month")?;
+
+            Ok::<_, laravel::Error>(Json(json!([team, month])))
+        });
+        route.get("/missing/{team}", |request: Request| async move {
+            request.route_as::<u64>("tema").map(Json)
+        });
+    })
+    .create();
+
+    app.get("/teams/42").await.assert_ok().assert_json(json!([42, null]));
+    app.get("/teams/42/10").await.assert_ok().assert_json(json!([42, 10]));
+    app.get("/teams/omega").await.assert_not_found();
+    app.get("/teams/42/13x").await.assert_not_found();
+    app.get("/missing/42").await.assert_server_error();
+}
+
+#[tokio::test]
 async fn absent_optional_parameters_are_none_in_tuples() {
     let app = configure(|route| {
         route.get(

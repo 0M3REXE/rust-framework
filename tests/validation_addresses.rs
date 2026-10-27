@@ -16,8 +16,8 @@ async fn address_rules_match_classic_or_the_documented_policy() {
     for fixture in fixtures {
         let name = fixture["rule"].as_str().unwrap();
         let rule = match name {
-            "email" => Rule::Email,
-            "url" if fixture["schemes"].as_array().unwrap().is_empty() => Rule::Url,
+            "email" => Rule::email(),
+            "url" if fixture["schemes"].as_array().unwrap().is_empty() => Rule::url(["http", "https"]),
             "url" => Rule::url(
                 fixture["schemes"]
                     .as_array()
@@ -66,6 +66,12 @@ struct Contact {
     #[serde(default)]
     #[validate(each(url("https", "wss"), messages(url = "Endpoint :position is invalid.")))]
     endpoints: Vec<Option<String>>,
+}
+
+impl Contact {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

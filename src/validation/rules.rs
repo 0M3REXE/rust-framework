@@ -9,11 +9,14 @@ use super::{Field, Number, RuleError, ValidationRule};
 
 /// A built-in or custom input validation rule.
 ///
+/// Build rules with the constructors, such as [`Rule::required`] and [`Rule::max_length`]. Match on
+/// the variants to inspect a rule.
+///
 /// ```
 /// use laravel::validation::{Rule, Rules};
 /// let rules = Rules::new()
-///     .field("username", [Rule::Required, Rule::Ascii, Rule::AlphaDash, Rule::MinLength(3)])
-///     .field("terms", [Rule::Accepted])
+///     .field("username", [Rule::required(), Rule::ascii(), Rule::alpha_dash(), Rule::min_length(3)])
+///     .field("terms", [Rule::accepted()])
 ///     .nullable("address")
 ///     .field("address", [Rule::required_unless("delivery", "pickup")])
 ///     .field("delivery", [Rule::one_of(["ship", "pickup"])]);
@@ -42,16 +45,10 @@ pub enum Rule {
         max: Number,
     },
     /// Require exactly this many written decimal places in a numeric value.
-    ///
-    /// Prefer [`Rule::decimal`] to construct this rule.
     Decimal(usize),
     /// Require a number of written decimal places in this inclusive range.
-    ///
-    /// Prefer [`Rule::decimal_between`] to construct this rule.
     DecimalBetween(usize, usize),
     /// Require an exact multiple of this number. Zero and nonfinite divisors fail validation.
-    ///
-    /// Prefer [`Rule::multiple_of`] to construct this rule.
     MultipleOf(Number),
     /// Require a number greater than another field, relative to the current object.
     Gt(String),
@@ -62,46 +59,16 @@ pub enum Rule {
     /// Require a number less than or equal to another field, relative to the current object.
     Lte(String),
     /// Require a real calendar date in `YYYY-MM-DD`, with a year from 0001 through 9999.
-    ///
-    /// The rule checks submitted text. Serde can then decode it into a Jiff date.
-    ///
-    /// ```
-    /// use laravel::validation::Validate;
-    /// #[derive(serde::Deserialize, Validate)]
-    /// struct Booking {
-    ///     #[validate(required, date)]
-    ///     starts_on: laravel::time::civil::Date,
-    /// }
-    /// ```
     Date,
     /// Require an RFC 3339 timestamp with seconds and an explicit UTC offset.
-    ///
-    /// The rule accepts four-digit years and up to nine fractional second digits, within Jiff's timestamp range.
-    /// Leap seconds are rejected. Serde can decode the text into a Jiff timestamp.
-    ///
-    /// ```
-    /// use laravel::validation::Validate;
-    /// #[derive(serde::Deserialize, Validate)]
-    /// struct Appointment {
-    ///     #[validate(required, datetime)]
-    ///     starts_at: laravel::time::Timestamp,
-    /// }
-    /// ```
     DateTime,
-    /// Require an IANA timezone name in Jiff's database. That's the system's database, or the bundled
-    /// copy when the system has none. The rule accepts aliases and `UTC`. Numeric offsets and POSIX
-    /// timezone expressions fail.
-    ///
-    /// ```
-    /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("timezone", [Rule::Required, Rule::Timezone]);
-    /// ```
+    /// Require an IANA timezone name in Jiff's database.
     Timezone,
     /// Require a date or timestamp equal to another field of the same kind.
     /// Timestamps compare instants at nanosecond precision, regardless of their written offsets.
     DateEquals(String),
     /// Require text matching one of these Jiff strftime formats exactly.
-    /// Prefer [`Rule::date_format`] to check the formats before use.
+    /// [`Rule::date_format`] checks the formats before use. This variant doesn't.
     DateFormat(Vec<String>),
     /// Require a date or timestamp after another field of the same kind, relative to the current object.
     After(String),
@@ -116,22 +83,11 @@ pub enum Rule {
     /// Allow at most this many entries in an array or object.
     MaxItems(usize),
     /// Require a collection with consecutive keys starting at zero, in submitted order.
-    /// Arrays and empty objects pass. Numeric object keys must use canonical decimal text.
-    ///
-    /// ```
-    /// use laravel::validation::Validate;
-    /// #[derive(serde::Deserialize, Validate)]
-    /// struct Tags {
-    ///     #[validate(list, each(required))]
-    ///     tags: Vec<String>,
-    /// }
-    /// ```
     List,
     /// Allow only the configured literal collection keys.
     /// Object keys are compared exactly. Array indices use decimal strings.
     AllowedKeys(Vec<String>),
     /// Require every configured literal collection key to exist, regardless of its value.
-    /// The rule doesn't require the field itself to be present. Combine it with [`Rule::Required`].
     RequiredKeys(Vec<String>),
     /// Require every configured value to appear in an array or object's values.
     /// The rule compares submitted JSON strictly and ignores object key order.
@@ -160,6 +116,14 @@ pub enum Rule {
     },
     /// Require the same submitted value in `<name>_confirmation`.
     Confirmed,
+    /// Require the logged-in user's password. Guests fail.
+    CurrentPassword,
+    /// Require a value that no row of a table has yet.
+    #[cfg(feature = "database")]
+    Unique(super::Unique),
+    /// Require a value that a row of a table has.
+    #[cfg(feature = "database")]
+    Exists(super::Exists),
     /// Require a nonempty value if this field is submitted.
     Filled,
     /// Require this field to be submitted, including null or empty values.
@@ -185,16 +149,10 @@ pub enum Rule {
     /// Require an uppercase string.
     Uppercase,
     /// Require a single email address, including international local parts and domains.
-    ///
-    /// Display names, comments, domain literals and control characters are rejected.
-    /// The local part permits 64 UTF-8 bytes. The full address permits 254 bytes
-    /// after the rule converts its domain to ASCII for checking. The rule doesn't change the input.
     Email,
     /// Require an absolute HTTP or HTTPS URL with an explicit scheme and host.
     Url,
     /// Require an absolute URL with one of these schemes and a host.
-    ///
-    /// Prefer [`Rule::url`] to configure the schemes.
     UrlSchemes(Vec<String>),
     /// Require a hexadecimal color with 3, 4, 6, or 8 digits after the hash.
     HexColor,
@@ -211,15 +169,12 @@ pub enum Rule {
     /// Require a canonical UUID, including nil and max UUIDs.
     Uuid,
     /// Require a canonical UUID of this version, from 1 through 8, or 0 for nil.
-    /// Invalid version numbers fail validation. Prefer [`Rule::uuid`].
     UuidVersion(u8),
     /// Require a canonical ULID, case-insensitively.
     Ulid,
     /// Require a string or number whose text matches a compiled Rust regex.
-    /// Prefer [`Rule::regex`] to compile a pattern.
     Regex(regex::Regex),
     /// Require a string or number whose text does not match a compiled Rust regex.
-    /// Prefer [`Rule::not_regex`] to compile a pattern.
     NotRegex(regex::Regex),
     /// Require a string in canonical padded Base64 encoding.
     Base64,
@@ -329,26 +284,250 @@ pub enum Rule {
     },
     /// Require an inclusive range of ASCII digit counts.
     DigitsBetween(usize, usize),
-    /// A rule supplied by an application or package. Use [`Rule::custom`].
+    /// A rule supplied by an application or package.
     Custom(CustomRule),
 }
 
 impl Rule {
-    /// Require a canonical UUID of this version, from 1 through 8, or 0 for nil.
-    /// Other version numbers fail validation without panicking.
+    /// Stop this field and its children after its first validation failure.
+    /// Its position in the rule list doesn't affect when it takes effect.
+    #[must_use]
+    pub const fn bail() -> Self {
+        Self::Bail
+    }
+
+    /// Require a present, non-null, nonempty value. Zero and false pass.
     ///
     /// ```
-    /// use laravel::validation::{Rule, Validate};
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("name", [Rule::required(), Rule::string(), Rule::max_length(100)]);
+    /// ```
+    #[must_use]
+    pub const fn required() -> Self {
+        Self::Required
+    }
+
+    /// Require a nonempty value if this field is submitted. Absence passes.
+    #[must_use]
+    pub const fn filled() -> Self {
+        Self::Filled
+    }
+
+    /// Require this field to be submitted, including null or empty values.
+    #[must_use]
+    pub const fn present() -> Self {
+        Self::Present
+    }
+
+    /// Require this field to be absent. Even a submitted null fails.
+    #[must_use]
+    pub const fn missing() -> Self {
+        Self::Missing
+    }
+
+    /// Require an absent or empty value.
+    #[must_use]
+    pub const fn prohibited() -> Self {
+        Self::Prohibited
+    }
+
+    /// Require `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"`.
+    #[must_use]
+    pub const fn accepted() -> Self {
+        Self::Accepted
+    }
+
+    /// Require `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"`.
+    #[must_use]
+    pub const fn declined() -> Self {
+        Self::Declined
+    }
+
+    /// Require the same submitted value in `<name>_confirmation`.
+    #[must_use]
+    pub const fn confirmed() -> Self {
+        Self::Confirmed
+    }
+
+    /// Require the logged-in user's password, such as on a form that changes it. Guests fail.
+    ///
+    /// The rule checks the session guard's user, so it reads the request. Validate it with
+    /// [`Valid`](super::Valid), [`Request::validate`](crate::http::Request::validate), or
+    /// [`Request::validate_with`](crate::http::Request::validate_with).
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("current_password", [Rule::required(), Rule::current_password()]);
+    /// ```
+    #[must_use]
+    pub const fn current_password() -> Self {
+        Self::CurrentPassword
+    }
+
+    /// Require a string without converting numbers or booleans to text.
+    #[must_use]
+    pub const fn string() -> Self {
+        Self::String
+    }
+
+    /// Require at least this many Unicode scalar values in a string.
+    #[must_use]
+    pub const fn min_length(min: usize) -> Self {
+        Self::MinLength(min)
+    }
+
+    /// Allow at most this many Unicode scalar values in a string.
+    #[must_use]
+    pub const fn max_length(max: usize) -> Self {
+        Self::MaxLength(max)
+    }
+
+    /// Require a string containing only ASCII characters, including control characters.
+    #[must_use]
+    pub const fn ascii() -> Self {
+        Self::Ascii
+    }
+
+    /// Require a string containing only Unicode letters and combining marks.
+    #[must_use]
+    pub const fn alpha() -> Self {
+        Self::Alpha
+    }
+
+    /// Require Unicode letters, marks, numbers, dashes, or underscores.
+    #[must_use]
+    pub const fn alpha_dash() -> Self {
+        Self::AlphaDash
+    }
+
+    /// Require Unicode letters, marks, or numbers.
+    #[must_use]
+    pub const fn alpha_num() -> Self {
+        Self::AlphaNum
+    }
+
+    /// Require a string that Unicode lowercasing leaves unchanged.
+    #[must_use]
+    pub const fn lowercase() -> Self {
+        Self::Lowercase
+    }
+
+    /// Require a string that Unicode uppercasing leaves unchanged.
+    #[must_use]
+    pub const fn uppercase() -> Self {
+        Self::Uppercase
+    }
+
+    /// Require exactly this many ASCII digits.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("pin", [Rule::digits(4)]);
+    /// ```
+    #[must_use]
+    pub const fn digits(count: usize) -> Self {
+        Self::Digits(count)
+    }
+
+    /// Require an inclusive range of ASCII digit counts. Reversed ranges fail validation.
+    #[must_use]
+    pub const fn digits_between(min: usize, max: usize) -> Self {
+        Self::DigitsBetween(min, max)
+    }
+
+    /// Require at least this many ASCII digits.
+    #[must_use]
+    pub const fn min_digits(min: usize) -> Self {
+        Self::MinDigits(min)
+    }
+
+    /// Allow at most this many ASCII digits.
+    #[must_use]
+    pub const fn max_digits(max: usize) -> Self {
+        Self::MaxDigits(max)
+    }
+
+    /// Require a single email address, including international local parts and domains.
+    ///
+    /// Display names, comments, domain literals and control characters are rejected.
+    /// The local part permits 64 UTF-8 bytes. The full address permits 254 bytes
+    /// after the rule converts its domain to ASCII for checking. The rule doesn't change the input.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("email", [Rule::required(), Rule::email()]);
+    /// ```
+    #[must_use]
+    pub const fn email() -> Self {
+        Self::Email
+    }
+
+    /// Require a `#` followed by 3, 4, 6, or 8 hexadecimal digits.
+    #[must_use]
+    pub const fn hex_color() -> Self {
+        Self::HexColor
+    }
+
+    /// Require an IPv4 or IPv6 address.
+    #[must_use]
+    pub const fn ip() -> Self {
+        Self::Ip
+    }
+
+    /// Require an IPv4 address.
+    #[must_use]
+    pub const fn ipv4() -> Self {
+        Self::Ipv4
+    }
+
+    /// Require an IPv6 address.
+    #[must_use]
+    pub const fn ipv6() -> Self {
+        Self::Ipv6
+    }
+
+    /// Require a MAC address with colon, hyphen, or dotted group separators.
+    #[must_use]
+    pub const fn mac_address() -> Self {
+        Self::MacAddress
+    }
+
+    /// Require valid JSON text, including scalar JSON such as `null` or `12`.
+    #[must_use]
+    pub const fn json() -> Self {
+        Self::Json
+    }
+
+    /// Require a canonical ULID, case-insensitively.
+    #[must_use]
+    pub const fn ulid() -> Self {
+        Self::Ulid
+    }
+
+    /// Require a string in canonical padded Base64 encoding.
+    #[must_use]
+    pub const fn base64() -> Self {
+        Self::Base64
+    }
+
+    /// Require a canonical UUID of this version, from 1 through 8, or 0 for nil. `None` accepts any
+    /// version, including the nil and max UUIDs. Other version numbers fail validation without
+    /// panicking.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules, Validate};
     /// #[derive(serde::Deserialize, Validate)]
     /// struct Account {
     ///     #[validate(required, uuid = 7)]
     ///     id: uuid::Uuid,
     /// }
-    /// let rule = Rule::uuid(7);
+    /// let rules = Rules::new()
+    ///     .field("id", [Rule::required(), Rule::uuid(7)])
+    ///     .field("parent_id", [Rule::uuid(None)]);
     /// ```
     #[must_use]
-    pub const fn uuid(version: u8) -> Self {
-        Self::UuidVersion(version)
+    pub fn uuid(version: impl Into<Option<u8>>) -> Self {
+        version.into().map_or(Self::Uuid, Self::UuidVersion)
     }
 
     /// Compile a Rust regex that must match submitted string or numeric text.
@@ -682,10 +861,60 @@ impl Rule {
         Self::Lte(field.into())
     }
 
+    /// Require a real calendar date in `YYYY-MM-DD`, with a year from 0001 through 9999.
+    ///
+    /// The rule checks submitted text. Serde can then decode it into a Jiff date.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules, Validate};
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Booking {
+    ///     #[validate(required, date)]
+    ///     starts_on: laravel::time::civil::Date,
+    /// }
+    /// let rules = Rules::new().field("starts_on", [Rule::required(), Rule::date()]);
+    /// ```
+    #[must_use]
+    pub const fn date() -> Self {
+        Self::Date
+    }
+
+    /// Require an RFC 3339 timestamp with seconds and an explicit UTC offset.
+    ///
+    /// The rule accepts four-digit years and up to nine fractional second digits, within Jiff's timestamp range.
+    /// Leap seconds are rejected. Serde can decode the text into a Jiff timestamp.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules, Validate};
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Appointment {
+    ///     #[validate(required, datetime)]
+    ///     starts_at: laravel::time::Timestamp,
+    /// }
+    /// let rules = Rules::new().field("starts_at", [Rule::required(), Rule::datetime()]);
+    /// ```
+    #[must_use]
+    pub const fn datetime() -> Self {
+        Self::DateTime
+    }
+
+    /// Require an IANA timezone name in Jiff's database. That's the system's database, or the bundled
+    /// copy when the system has none. The rule accepts aliases and `UTC`. Numeric offsets and POSIX
+    /// timezone expressions fail.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("timezone", [Rule::required(), Rule::timezone()]);
+    /// ```
+    #[must_use]
+    pub const fn timezone() -> Self {
+        Self::Timezone
+    }
+
     /// Require a date or timestamp after another submitted field of the same kind.
     ///
-    /// Both values must be calendar dates accepted by [`Rule::Date`] or timestamps
-    /// accepted by [`Rule::DateTime`]. Timestamps compare instants at nanosecond precision.
+    /// Both values must be calendar dates accepted by [`Rule::date`] or timestamps
+    /// accepted by [`Rule::datetime`]. Timestamps compare instants at nanosecond precision.
     /// Calendar dates and timestamps cannot be mixed.
     /// References are relative to the current object. Missing, null or malformed
     /// references fail the comparison. Arguments always name fields, never literal dates.
@@ -784,12 +1013,52 @@ impl Rule {
     /// ```
     /// use laravel::validation::{Rule, Rules};
     /// let rules = Rules::new()
-    ///     .field("email", [Rule::Email])
-    ///     .field("website", [Rule::Url])
+    ///     .field("website", [Rule::url(["http", "https"])])
     ///     .field("callback", [Rule::url(["https"])]);
     /// ```
     pub fn url(schemes: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::UrlSchemes(schemes.into_iter().map(Into::into).collect())
+    }
+
+    /// Require at least this many entries in an array or object.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("tags", [Rule::min_items(1), Rule::max_items(10)]);
+    /// ```
+    #[must_use]
+    pub const fn min_items(min: usize) -> Self {
+        Self::MinItems(min)
+    }
+
+    /// Allow at most this many entries in an array or object.
+    #[must_use]
+    pub const fn max_items(max: usize) -> Self {
+        Self::MaxItems(max)
+    }
+
+    /// Require a collection with consecutive keys starting at zero, in submitted order.
+    /// Arrays and empty objects pass. Numeric object keys must use canonical decimal text.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules, Validate};
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct Tags {
+    ///     #[validate(list, each(required))]
+    ///     tags: Vec<String>,
+    /// }
+    /// let rules = Rules::new().field("tags", [Rule::list()]).each_value("tags", [Rule::required()]);
+    /// ```
+    #[must_use]
+    pub const fn list() -> Self {
+        Self::List
+    }
+
+    /// Require strictly distinct submitted values in a collection.
+    /// Comparison is case-sensitive and does not coerce strings or numbers.
+    #[must_use]
+    pub const fn distinct() -> Self {
+        Self::Distinct
     }
 
     /// Allow only these literal keys in a submitted object or array.
@@ -810,11 +1079,11 @@ impl Rule {
     ///
     /// Null and blank values still count as present keys. Comparison follows
     /// [`Rule::allowed_keys`]. An empty requirement list accepts any collection.
-    /// This ordinary rule skips missing fields. Use [`Rule::Required`] to require the field.
+    /// This ordinary rule skips missing fields. Use [`Rule::required`] to require the field.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
-    /// let rules = Rules::new().field("preferences", [Rule::Required, Rule::required_keys(["theme"])]);
+    /// let rules = Rules::new().field("preferences", [Rule::required(), Rule::required_keys(["theme"])]);
     /// ```
     pub fn required_keys(keys: impl IntoIterator<Item = impl Into<String>>) -> Self {
         Self::RequiredKeys(keys.into_iter().map(Into::into).collect())
@@ -896,10 +1165,52 @@ impl Rule {
     /// impl ValidationRule for Available {
     ///     async fn validate(&self, _: &Field<'_>) -> Result<(), RuleError> { Ok(()) }
     /// }
-    /// let rules = Rules::new().field("name", [Rule::Bail, Rule::String, Rule::custom(Available)]);
+    /// let rules = Rules::new().field("name", [Rule::bail(), Rule::string(), Rule::custom(Available)]);
     /// ```
     pub fn custom(rule: impl ValidationRule + 'static) -> Self {
         Self::Custom(CustomRule(Arc::new(rule)))
+    }
+
+    /// Require a value that no row of `table` has in `column`, such as an email address that no
+    /// other user has. Either name may include a schema, as in `"app.users"`.
+    ///
+    /// `T` is the field's Rust type. The rule decodes the submitted value as `T` and binds it, so
+    /// form text like `"42"` matches an integer column. If the value doesn't decode, the rule
+    /// passes, and the field reports its type error.
+    ///
+    /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
+    /// skip. A list of rules has one element type, so convert the builder with `.into()` to list
+    /// it with other rules.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field(
+    ///     "email",
+    ///     [Rule::required(), Rule::email(), Rule::unique::<String>("users", "email").ignore_user().into()],
+    /// );
+    /// ```
+    #[cfg(feature = "database")]
+    pub fn unique<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
+    where
+        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        super::Unique::new::<T>(table.into(), column.into())
+    }
+
+    /// Require a value that a row of `table` has in `column`, such as the ID of a category that
+    /// exists. Either name may include a schema, as in `"app.categories"`. `T` is the field's Rust
+    /// type, as for [`Rule::unique`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("category_id", [Rule::required(), Rule::exists::<i64>("categories", "id")]);
+    /// ```
+    #[cfg(feature = "database")]
+    pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> Self
+    where
+        T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
+    {
+        Self::Exists(super::Exists::new::<T>(table.into(), column.into()))
     }
 
     pub(super) fn stops_on_failure(&self) -> bool {
@@ -1019,6 +1330,12 @@ impl ValidationRule for Rule {
             Self::Same(other) => text::same(field, other),
             Self::Different(other) => text::different(field, other),
             Self::Confirmed => text::confirmed(field),
+            // Boxed, so the auth and database futures don't nest inside every validation future.
+            Self::CurrentPassword => Box::pin(super::passwords::current_password(field)).await?,
+            #[cfg(feature = "database")]
+            Self::Unique(rule) => Box::pin(rule.check(field)).await?,
+            #[cfg(feature = "database")]
+            Self::Exists(rule) => Box::pin(rule.check(field)).await?,
 
             Self::MinValue(min) => numeric::min_value(field, min),
             Self::MaxValue(max) => numeric::max_value(field, max),
@@ -1088,6 +1405,7 @@ impl ValidationRule for Rule {
             | Self::ProhibitedIfDeclined(_)
             | Self::Prohibits(_)
             | Self::Confirmed
+            | Self::CurrentPassword
             | Self::String
             | Self::MinLength(_)
             | Self::MaxLength(_)
@@ -1151,6 +1469,8 @@ impl ValidationRule for Rule {
             | Self::Contains(_)
             | Self::DoesntContain(_)
             | Self::Distinct => false,
+            #[cfg(feature = "database")]
+            Self::Unique(_) | Self::Exists(_) => false,
         }
     }
 }

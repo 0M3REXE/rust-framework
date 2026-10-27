@@ -30,7 +30,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
     let mut failures = Vec::new();
     for fixture in fixtures {
         let rule = match fixture["rule"].as_str().unwrap() {
-            "uuid" if fixture["argument"].is_null() => Rule::Uuid,
+            "uuid" if fixture["argument"].is_null() => Rule::uuid(None),
             "uuid" => Rule::uuid(fixture["argument"].as_u64().unwrap() as u8),
             "regex" => Rule::regex(fixture["argument"].as_str().unwrap()).unwrap(),
             "not_regex" => Rule::not_regex(fixture["argument"].as_str().unwrap()).unwrap(),
@@ -68,6 +68,12 @@ struct Endpoint {
     ids: Vec<Option<Uuid>>,
 }
 
+impl Endpoint {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct PatternInput {
     #[serde(alias = "product_code")]
@@ -88,12 +94,24 @@ struct PatternInput {
     tags: Vec<Option<String>>,
 }
 
+impl PatternInput {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Batch {
     #[validate]
     endpoints: Vec<Endpoint>,
     #[validate]
     products: Vec<PatternInput>,
+}
+
+impl Batch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -105,11 +123,23 @@ struct DecodedItem {
     ids: Vec<Ulid>,
 }
 
+impl DecodedItem {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
     #[validate]
     items: Vec<DecodedItem>,
+}
+
+impl DecodedBatch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -316,7 +346,7 @@ async fn uuid_restrictions_cover_all_versions_variants_nil_and_invalid_configura
             json!({"id": ["The id field must be a valid UUID."]})
         );
     }
-    let rules = Rules::new().field("id", [Rule::Uuid]);
+    let rules = Rules::new().field("id", [Rule::uuid(None)]);
     for id in [
         Uuid::nil().to_string(),
         Uuid::max().to_string(),

@@ -56,6 +56,12 @@ struct User {
     age: u32,
 }
 
+impl User {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Batch {
     #[validate]
@@ -63,6 +69,12 @@ struct Batch {
     #[serde(alias = "people")]
     #[validate]
     users: Vec<User>,
+}
+
+impl Batch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app(unavailable: bool) -> (Application, Calls) {
@@ -243,6 +255,12 @@ struct BailUser {
     other: String,
 }
 
+impl BailUser {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn bail_applies_before_its_position_and_only_stops_its_own_field() {
     let (app, calls) = app(false);
@@ -275,6 +293,12 @@ struct BailLists {
     users: Vec<User>,
     #[validate(each(max_length = 5, Available, bail))]
     names: Vec<String>,
+}
+
+impl BailLists {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -335,7 +359,7 @@ async fn implicit_async_rules_run_on_empty_input_and_bail_stops_later_implicit_r
                 calls: calls.clone(),
                 implicit: true,
             }),
-            Rule::Bail,
+            Rule::bail(),
         ],
     );
     for input in [json!({}), json!({"name":null}), json!({"name":""})] {
@@ -355,11 +379,11 @@ async fn bail_semantics_match_classic_generated_cases() {
             let entries: Vec<_> = specification
                 .split('|')
                 .filter_map(|rule| match rule {
-                    "bail" => Some(Rule::Bail),
-                    "required" => Some(Rule::Required),
-                    "string" => Some(Rule::String),
-                    "max:2" => Some(Rule::MaxLength(2)),
-                    "confirmed" => Some(Rule::Confirmed),
+                    "bail" => Some(Rule::bail()),
+                    "required" => Some(Rule::required()),
+                    "string" => Some(Rule::string()),
+                    "max:2" => Some(Rule::max_length(2)),
+                    "confirmed" => Some(Rule::confirmed()),
                     "nullable" | "array" => None,
                     _ => unreachable!("fixture rule"),
                 })

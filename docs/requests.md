@@ -34,6 +34,7 @@ Laravel Omega's `Request` gives you everything the client sent: its input, heade
 Most forms and API endpoints know exactly what input they expect. Describe that input as a type, and take a `Valid<T>` argument:
 
 ```rust
+use laravel::http::Request;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
@@ -43,13 +44,19 @@ struct NewUser {
     name: String,
 }
 
+impl NewUser {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
     // Store the user...
     Redirect::route(users::index, ())
 }
 ```
 
-Your handler runs only once the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself.
+Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself.
 
 For untyped input, files, or headers, take a `Request` instead, as described below.
 
@@ -95,7 +102,14 @@ if *request.method() == Method::POST {
 }
 ```
 
-Read domain and path parameters with `request.route("user")`, and inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`.
+Read domain and path parameters with `request.route("user")`, which returns the raw text. To parse one into a type, use `route_as`. A value that doesn't parse returns a `404`, as it does for the [`Params` extractor](routing.md#route-parameters):
+
+```rust
+let user: u64 = request.route_as("user")?;
+let page: Option<u32> = request.route_as("page")?; // None when the optional segment is absent
+```
+
+Inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`.
 
 `request.ip()` returns the client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself.
 

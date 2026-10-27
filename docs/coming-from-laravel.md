@@ -377,7 +377,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$request->getContent()` | `request.content()` |
 | `$request->json()->all()` | `request.json::<T>()?` |
 | `$request->file('avatar')`, `hasFile`, `allFiles` | `request.file("avatar")`, `has_file`, `all_files`, and `files("photos")` for a list |
-| `FormRequest` | An input struct that implements `Deserialize` and `Validate`, extracted with `Valid<T>`. Authorization stays in handlers or middleware |
+| `FormRequest` | An input struct that implements `Deserialize` and `Validate`, extracted with `Valid<T>`. Its `authorize` and `rules` functions take the request, and [`ValidRequest<T>`](validation.md#reading-the-request-with-the-input) gives the handler the request too |
 | `$request->validate([...])` | `request.validate::<T>().await?` |
 | `redirect()->back()->withErrors(..)` | `Redirect::back().with_errors(errors)` |
 | `old('name')` | `request.old("name")`, or `old('name', default)` in a template |
@@ -810,6 +810,9 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | `same` and `different` compare PHP arrays strictly | They compare submitted JSON strictly, including object key order, and arrays never equal objects |
 | Conditional rule parameters compare loosely | Strings match exactly. Booleans and numbers use the request decoder's conversions. Field references are relative to the current object |
 | Custom messages and attribute names | `messages(...)` and `label` on each field, with their own settings inside scalar `each(...)`. Typed children keep their own. Error keys keep the submitted names and indices |
+| `unique` and `exists` take a connection-prefixed table, extra `where` clauses, and `ignore($id, $column)` | `unique` and `exists` take a table and a column on the default connection. They bind the value as the field's Rust type. The `unique` attribute can skip the logged-in user's row or a route parameter's row, by `id` or another column. For any other ID, add `Rule::unique::<T>(..).ignore(id)` in the type's [`rules` function](validation.md#adding-rules-from-the-request) or with [`request.validate_with`](validation.md#adding-rules-in-the-handler). For other conditions, write an [async rule](validation.md#async-rules) |
+| A `FormRequest` without `authorize()` allows every request, and `rules()` is synchronous | Every validated type defines `authorize`, and a type without it rejects every request with a `403`. `rules` is async, and either function may return a `laravel::Result` |
+| `current_password` can name a guard | `current_password` checks the application's one session guard |
 | A large rule catalog and translations | Built-in shape, text, format, collection, presence, and conditional rules, plus your own and packages' `ValidationRule`s. There are no translation catalogs or application-wide message overrides yet |
 
 <a name="differs-views"></a>

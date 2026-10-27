@@ -20,6 +20,12 @@ struct Address {
     postal_code: Option<String>,
 }
 
+impl Address {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Shipment {
     delivery: String,
@@ -30,6 +36,12 @@ struct Shipment {
     address: Option<Address>,
     #[validate(prohibited_if("delivery", "pickup"))]
     instructions: Option<String>,
+}
+
+impl Shipment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
@@ -43,6 +55,12 @@ struct Checkout {
     contact_code: Option<String>,
     #[validate(confirmed)]
     password: Option<String>,
+}
+
+impl Checkout {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn store(Valid(input): Valid<Checkout>) -> Json<Checkout> {
@@ -164,6 +182,12 @@ struct Generic<T> {
     value: T,
 }
 
+impl<T> Generic<T> {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Recursive {
@@ -171,6 +195,12 @@ struct Recursive {
     name: String,
     #[validate]
     child: Option<Box<Recursive>>,
+}
+
+impl Recursive {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -217,6 +247,12 @@ struct BareProfile {
     #[validate]
     #[validate(max_items = 2)]
     previous_addresses: Option<Vec<Option<Address>>>,
+}
+
+impl BareProfile {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -274,6 +310,12 @@ struct RequiredNested {
     address: Option<Address>,
 }
 
+impl RequiredNested {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn required_nested_empty_object_stops_child_rules() {
     let app = Application::configure()
@@ -305,6 +347,12 @@ struct ConditionalScalars {
     label: Option<String>,
     #[validate(required_if("count", 2))]
     explanation: Option<String>,
+}
+
+impl ConditionalScalars {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -357,6 +405,12 @@ struct Siblings {
     #[validate(SameAsSibling)]
     actual: String,
 }
+
+impl Siblings {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Scoped {
@@ -364,6 +418,12 @@ struct Scoped {
     object: Siblings,
     #[validate(each)]
     items: Vec<Siblings>,
+}
+
+impl Scoped {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -385,7 +445,7 @@ async fn custom_rule_sibling_access_uses_the_current_object_scope() {
 
 #[tokio::test]
 async fn distinct_compares_original_json_values_strictly_and_ignores_object_key_order() {
-    let rules = Rules::new().field("items", [Rule::Distinct]);
+    let rules = Rules::new().field("items", [Rule::distinct()]);
     for values in [
         json!(["a", "a"]),
         json!([{"a":1,"b":2},{"b":2,"a":1}]),
@@ -437,41 +497,44 @@ async fn collection_and_conditional_semantics_match_classic_fixtures() {
     for fixture in fixtures {
         let kind = fixture["kind"].as_str().unwrap();
         let rules = match kind {
-            "min_items" => Rules::new().field("value", [Rule::MinItems(1)]),
-            "max_items" => Rules::new().field("value", [Rule::MaxItems(2)]),
-            "distinct" => Rules::new().field("value", [Rule::Distinct]),
+            "min_items" => Rules::new().field("value", [Rule::min_items(1)]),
+            "max_items" => Rules::new().field("value", [Rule::max_items(2)]),
+            "distinct" => Rules::new().field("value", [Rule::distinct()]),
             "required_if" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::required_if("delivery", "ship"), Rule::String]),
+                .field("value", [Rule::required_if("delivery", "ship"), Rule::string()]),
             "required_if_number" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::required_if("count", 2), Rule::String]),
+                .field("value", [Rule::required_if("count", 2), Rule::string()]),
             "required_if_zero" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::required_if("count", 0), Rule::String]),
+                .field("value", [Rule::required_if("count", 0), Rule::string()]),
             "required_if_bool" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::required_if("enabled", true), Rule::String]),
+                .field("value", [Rule::required_if("enabled", true), Rule::string()]),
             "required_if_false" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::required_if("enabled", false), Rule::String]),
+                .field("value", [Rule::required_if("enabled", false), Rule::string()]),
             "required_if_null" => Rules::new().nullable("value").field(
                 "value",
-                [Rule::required_if("delivery", serde_json::Value::Null), Rule::String],
+                [Rule::required_if("delivery", serde_json::Value::Null), Rule::string()],
             ),
             "prohibited_if_null" => Rules::new().nullable("value").field(
                 "value",
-                [Rule::prohibited_if("delivery", serde_json::Value::Null), Rule::String],
+                [Rule::prohibited_if("delivery", serde_json::Value::Null), Rule::string()],
             ),
-            "required_with" => Rules::new()
-                .nullable("value")
-                .field("value", [Rule::required_with(["phone", "contact_name"]), Rule::String]),
-            "required_with_not_nullable" => Rules::new().field("value", [Rule::required_with(["phone"]), Rule::String]),
+            "required_with" => Rules::new().nullable("value").field(
+                "value",
+                [Rule::required_with(["phone", "contact_name"]), Rule::string()],
+            ),
+            "required_with_not_nullable" => {
+                Rules::new().field("value", [Rule::required_with(["phone"]), Rule::string()])
+            }
             "prohibited_if" => Rules::new()
                 .nullable("value")
-                .field("value", [Rule::prohibited_if("delivery", "pickup"), Rule::String]),
+                .field("value", [Rule::prohibited_if("delivery", "pickup"), Rule::string()]),
             "prohibited_if_only" => Rules::new().field("value", [Rule::prohibited_if("delivery", "pickup")]),
-            "confirmed" => Rules::new().field("value", [Rule::Confirmed]),
+            "confirmed" => Rules::new().field("value", [Rule::confirmed()]),
             _ => unreachable!("fixture kind"),
         };
         let result = rules.validate(fixture["input"].as_object().unwrap()).await;
@@ -516,7 +579,7 @@ async fn a_later_nested_or_each_replaces_the_earlier_one() {
 #[tokio::test]
 async fn list_entry_settings_without_list_rules_fail_validation() {
     for rules in [
-        Rules::new().field("tags", [Rule::Required]).item_label("tags", "tag"),
+        Rules::new().field("tags", [Rule::required()]).item_label("tags", "tag"),
         Rules::new().nested::<Address>("tags").nullable_items("tags"),
     ] {
         let input = json!({"tags": ["rust"]});

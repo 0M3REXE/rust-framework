@@ -23,10 +23,22 @@ struct Member {
     children: Option<Vec<Member>>,
 }
 
+impl Member {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Members {
     #[validate(each)]
     members: Option<Vec<Member>>,
+}
+
+impl Members {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -36,11 +48,23 @@ struct Collection {
     values: Vec<String>,
 }
 
+impl Collection {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Collections {
     #[validate(each)]
     groups: Vec<Collection>,
+}
+
+impl Collections {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

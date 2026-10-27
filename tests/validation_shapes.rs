@@ -31,7 +31,7 @@ async fn collection_shapes_match_classic_error_maps_and_unexpected_key_messages(
             .iter()
             .map(|key| key.as_str().unwrap());
         let rule = match name {
-            "list" => Rule::List,
+            "list" => Rule::list(),
             "allowed_keys" => Rule::allowed_keys(keys),
             "required_keys" => Rule::required_keys(keys),
             _ => unreachable!(),
@@ -59,6 +59,12 @@ struct Preferences {
     preferences: BTreeMap<String, Value>,
 }
 
+impl Preferences {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Tags {
     #[serde(alias = "labels")]
@@ -76,10 +82,22 @@ struct Tags {
     sparse: Vec<String>,
 }
 
+impl Tags {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct LiteralKeys {
     #[validate(allowed_keys("a.b", "*", ""), required_keys("a.b", "*"))]
     values: BTreeMap<String, Value>,
+}
+
+impl LiteralKeys {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -97,10 +115,22 @@ struct Group {
     preferences: Option<BTreeMap<String, Value>>,
 }
 
+impl Group {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
+}
+
+impl Groups {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -109,16 +139,34 @@ struct Buckets {
     buckets: Vec<Vec<Option<String>>>,
 }
 
+impl Buckets {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct User {
     #[validate(required)]
     name: String,
 }
 
+impl User {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct UserInput {
     #[validate(allowed_keys("name"), required_keys("name"), nested)]
     user: User,
+}
+
+impl UserInput {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -331,7 +379,7 @@ async fn empty_manual_parameters_and_numeric_keys_preserve_literal_key_semantics
     );
     assert_eq!(errors(&keys, &json!({"value": [null, ""]})).await, json!({}));
     assert_ne!(errors(&keys, &json!({"value": {"0": "a", "01": "b"}})).await, json!({}));
-    let list = Rules::new().field("value", [Rule::List]);
+    let list = Rules::new().field("value", [Rule::list()]);
     assert_eq!(errors(&list, &json!({"value": {}})).await, json!({}));
     let dense: Value = serde_json::from_str(
         r#"{"value":{"0":0,"1":1,"2":2,"3":3,"4":4,"5":5,"6":6,"7":7,"8":8,"9":9,"10":10,"11":11}}"#,
@@ -352,14 +400,14 @@ impl ValidationRule for Probe {
 #[tokio::test]
 async fn shape_rules_are_ordinary_and_bail_stops_children_without_stopping_other_fields() {
     for (rule, value) in [
-        (Rule::List, json!({"7": "value"})),
+        (Rule::list(), json!({"7": "value"})),
         (Rule::allowed_keys(["0"]), json!(["a", "b"])),
         (Rule::required_keys(["1"]), json!(["a"])),
     ] {
         let calls = Arc::new(AtomicUsize::new(0));
         let probe = || Rule::custom(Probe(calls.clone()));
         let rules = Rules::new()
-            .field("value", [rule.clone(), probe(), Rule::Bail])
+            .field("value", [rule.clone(), probe(), Rule::bail()])
             .each_value("value", [probe()])
             .field("other", [probe()]);
         assert_ne!(
@@ -376,7 +424,7 @@ async fn shape_rules_are_ordinary_and_bail_stops_children_without_stopping_other
         for input in [json!({}), json!({"value": null}), json!({"value": ""})] {
             assert_eq!(errors(&rules, &input).await, json!({}));
         }
-        let rules = Rules::new().field("value", [Rule::Required, rule]);
+        let rules = Rules::new().field("value", [Rule::required(), rule]);
         assert_eq!(
             errors(&rules, &json!({})).await,
             json!({"value": ["The value field is required."]})

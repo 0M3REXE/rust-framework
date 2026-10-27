@@ -17,6 +17,12 @@
 //!     rating: Option<f64>,
 //! }
 //!
+//! impl NewUser {
+//!     async fn authorize(_: &laravel::http::Request) -> bool {
+//!         true
+//!     }
+//! }
+//!
 //! async fn store(Valid(user): Valid<NewUser>) -> String {
 //!     format!("Hello, {}", user.name)
 //! }
@@ -43,6 +49,11 @@ pub use validation_error::ValidationError;
 
 mod addresses;
 mod collections;
+#[cfg(feature = "database")]
+mod database;
+mod passwords;
+#[cfg(feature = "database")]
+pub use database::{Exists, Unique};
 mod dates;
 pub(crate) mod messages;
 mod numeric;
@@ -104,14 +115,43 @@ pub use laravel_omega_macros::Validate;
 ///
 /// Implement this directly for dynamic rules or field paths, or derive it.
 /// The rules inspect submitted values, never deserializer placeholders.
+///
+/// The derive also runs two associated functions that the type defines in its own `impl` block.
+/// `async fn authorize(request: &Request) -> bool` runs before validation, and `false` rejects the
+/// request with a `403`. A type without `authorize` rejects every request. The optional
+/// `async fn rules(request: &Request, rules: Rules) -> Rules` receives the declared rules and returns
+/// the rules to validate with. Either function may return a `laravel::Result` instead.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't declare validation rules",
     label = "`{Self}` doesn't implement `Validate`",
     note = "derive it with `#[derive(Deserialize, Validate)]`; scalar fields and lists use rules such as `#[validate(required)]` or `#[validate(each(required))]` instead of a bare `#[validate]`"
 )]
 pub trait Validate {
-    /// The input's rules, in declaration order.
-    fn rules() -> Rules;
+    /// The input's declared rules, in declaration order. Nested and list types use these.
+    fn declared_rules() -> Rules;
+
+    /// Whether the request may submit this input, checked before validation. `false` unless the
+    /// type defines `authorize`, so a type that forgets it rejects every request.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the check can't run, such as when the user can't be loaded.
+    fn authorize_request(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+        let _ = request;
+        missing_authorize::<Self>();
+        async { Ok(false) }
+    }
+
+    /// The rules to validate a request with: the declared rules, or what the type's `rules`
+    /// function returns for them.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the type's `rules` function fails, such as on a malformed route parameter.
+    fn request_rules(request: &Request) -> impl Future<Output = crate::Result<Rules>> + Send {
+        let _ = request;
+        async { Ok(Self::declared_rules()) }
+    }
 
     /// The form the input's errors belong to, `default` unless the derive names
     /// another with `#[validate(form = "login")]`.
@@ -122,12 +162,91 @@ pub trait Validate {
 }
 
 impl<T: Validate> Validate for Box<T> {
-    fn rules() -> Rules {
-        T::rules()
+    fn declared_rules() -> Rules {
+        T::declared_rules()
+    }
+
+    fn authorize_request(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+        T::authorize_request(request)
+    }
+
+    fn request_rules(request: &Request) -> impl Future<Output = crate::Result<Rules>> + Send {
+        T::request_rules(request)
     }
 
     fn form() -> &'static str {
         T::form()
+    }
+}
+
+/// The defaults behind a derived [`Validate`] type's optional `authorize` and `rules` functions.
+/// The type's own functions take precedence, because Rust resolves inherent functions first.
+#[doc(hidden)]
+pub trait __ValidateHooks {
+    fn authorize(request: &Request) -> impl Future<Output = bool> + Send {
+        let _ = request;
+        missing_authorize::<Self>();
+        async { false }
+    }
+
+    fn rules(request: &Request, rules: Rules) -> impl Future<Output = Rules> + Send {
+        let _ = request;
+        async { rules }
+    }
+}
+
+/// Warn that a type without `authorize` rejects every request, so the `403` isn't a mystery.
+fn missing_authorize<T: ?Sized>() {
+    tracing::warn!(
+        "`{}` has no `authorize` function, so it rejects every request with a 403; define \
+         `async fn authorize(request: &Request) -> bool` on it",
+        std::any::type_name::<T>()
+    );
+}
+
+/// What a type's `authorize` function may return: `bool` or `laravel::Result<bool>`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`authorize` returns `{Self}`",
+    label = "expected `bool` or `laravel::Result<bool>`",
+    note = "write `async fn authorize(request: &Request) -> bool`"
+)]
+pub trait __IntoAuthorization {
+    fn into_authorization(self) -> crate::Result<bool>;
+}
+
+impl __IntoAuthorization for bool {
+    fn into_authorization(self) -> crate::Result<bool> {
+        Ok(self)
+    }
+}
+
+impl __IntoAuthorization for crate::Result<bool> {
+    fn into_authorization(self) -> crate::Result<bool> {
+        self
+    }
+}
+
+/// What a type's `rules` function may return: `Rules` or `laravel::Result<Rules>`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`rules` returns `{Self}`",
+    label = "expected `Rules` or `laravel::Result<Rules>`",
+    note = "write `async fn rules(request: &Request, rules: Rules) -> Rules`"
+)]
+pub trait __IntoRules {
+    fn into_rules(self) -> crate::Result<Rules>;
+}
+
+impl __IntoRules for Rules {
+    fn into_rules(self) -> crate::Result<Rules> {
+        Ok(self)
+    }
+}
+
+impl __IntoRules for crate::Result<Rules> {
+    fn into_rules(self) -> crate::Result<Rules> {
+        self
     }
 }
 
@@ -147,6 +266,7 @@ pub struct Field<'a> {
     pub scope: &'a str,
     rules: &'a Rules,
     presentation: &'a Presentation,
+    request: Option<&'a Request>,
 }
 
 impl<'a> Field<'a> {
@@ -192,6 +312,16 @@ impl<'a> Field<'a> {
 
     fn qualify(&self, name: &str) -> String {
         child_path(self.scope, name)
+    }
+
+    /// The request being validated, for rules that read the logged-in user or the route.
+    fn request(&self, rule: &str) -> crate::Result<&'a Request> {
+        self.request.ok_or_else(|| {
+            crate::Error::msg(
+                500,
+                format!("the `{rule}` rule needs the request: validate with `Valid` or `request.validate()`"),
+            )
+        })
     }
 }
 
@@ -286,7 +416,7 @@ impl Definition {
 /// use laravel::validation::{Rule, Rules};
 /// use serde_json::json;
 ///
-/// let rules = Rules::new().field("name", [Rule::Required, Rule::String, Rule::MaxLength(100)]);
+/// let rules = Rules::new().field("name", [Rule::required(), Rule::string(), Rule::max_length(100)]);
 /// let input = serde_json::from_value(json!({ "name": "Taylor" }))?;
 /// assert!(rules.validate(&input).await.is_ok());
 /// # Ok(())
@@ -302,10 +432,15 @@ impl Rules {
         Self::default()
     }
 
-    /// Append rules for a field, preserving their order.
+    /// Append rules for a field, preserving their order. A list holds either [`Rule`]s or rule
+    /// objects such as `Unique`. To mix them in one list, convert each object with `.into()`.
     #[must_use]
-    pub fn field(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = Rule>) -> Self {
-        self.0.entry(name.into()).or_default().rules.extend(rules);
+    pub fn field(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
+        self.0
+            .entry(name.into())
+            .or_default()
+            .rules
+            .extend(rules.into_iter().map(Into::into));
         self
     }
 
@@ -315,7 +450,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().field("email", [Rule::Required])
+    /// let rules = Rules::new().field("email", [Rule::required()])
     ///     .label("email", "email address")
     ///     .message("email", "required", "Please enter your :attribute.");
     /// let input = serde_json::from_value(json!({}))?;
@@ -359,7 +494,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().each_value("tags", [Rule::Required])
+    /// let rules = Rules::new().each_value("tags", [Rule::required()])
     ///     .item_label("tags", "tag")
     ///     .item_message("tags", "required", "Tag #:position cannot be blank.");
     /// let input = serde_json::from_value(json!({"tags": [""]}))?;
@@ -423,7 +558,7 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn nested<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Nested(T::rules));
+        self.0.entry(name.into()).or_default().children = Some(Children::Nested(T::declared_rules));
         self
     }
 
@@ -452,7 +587,7 @@ impl Rules {
     /// ```
     #[must_use]
     pub fn each<T: Validate>(mut self, name: impl Into<String>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Typed(T::rules)));
+        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Typed(T::declared_rules)));
         self
     }
 
@@ -463,7 +598,7 @@ impl Rules {
     /// # async fn example() -> laravel::Result<()> {
     /// use laravel::validation::{Rule, Rules, ValidationError};
     /// use serde_json::json;
-    /// let rules = Rules::new().each_value("tags", [Rule::Required, Rule::String, Rule::MaxLength(20)]);
+    /// let rules = Rules::new().each_value("tags", [Rule::required(), Rule::string(), Rule::max_length(20)]);
     /// let input = serde_json::from_value(json!({"tags": ["rust", ""]}))?;
     /// let Err(ValidationError::Invalid(errors)) = rules.validate(&input).await else {
     ///     unreachable!();
@@ -473,9 +608,10 @@ impl Rules {
     /// # }
     /// ```
     #[must_use]
-    pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = Rule>) -> Self {
-        self.0.entry(name.into()).or_default().children =
-            Some(Children::Each(Each::Values(rules.into_iter().collect())));
+    pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
+        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Values(
+            rules.into_iter().map(Into::into).collect(),
+        )));
         self
     }
 
@@ -491,7 +627,7 @@ impl Rules {
     /// Missing fields and blank strings skip non-implicit rules.
     /// Present null values require `nullable` to skip them.
     /// A failing built-in required rule stops the remaining validation of that field.
-    /// [`Rule::Bail`] stops on any rule failure for that field, including children.
+    /// [`Rule::bail`] stops on any rule failure for that field, including children.
     ///
     /// # Errors
     ///
@@ -504,7 +640,7 @@ impl Rules {
     /// for a form redirect.
     pub async fn validate(&self, input: &Map<String, Value>) -> Result<(), ValidationError> {
         let errors = self
-            .validate_input(input)
+            .validate_input(input, None)
             .await
             .map_err(ValidationError::Failed)?
             .errors;
@@ -515,9 +651,13 @@ impl Rules {
         }
     }
 
-    pub(crate) async fn validate_input(&self, input: &Map<String, Value>) -> crate::Result<Validation> {
+    pub(crate) async fn validate_input(
+        &self,
+        input: &Map<String, Value>,
+        request: Option<&Request>,
+    ) -> crate::Result<Validation> {
         let mut validation = Validation::default();
-        self.validate_object(input, "", input, &mut validation).await?;
+        self.validate_object(input, "", input, request, &mut validation).await?;
         Ok(validation)
     }
 
@@ -526,6 +666,7 @@ impl Rules {
         object: &Map<String, Value>,
         prefix: &str,
         input: &Map<String, Value>,
+        request: Option<&Request>,
         validation: &mut Validation,
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
@@ -555,6 +696,7 @@ impl Rules {
                 scope: prefix,
                 rules: self,
                 presentation: &definition.presentation,
+                request,
             };
             if !validate_rules(&definition.rules, definition.nullable, &field, validation).await? {
                 continue;
@@ -569,7 +711,7 @@ impl Rules {
                 Some(Children::Nested(rules)) => {
                     match value {
                         Value::Object(object) => {
-                            Box::pin(rules().validate_object(object, &path, input, validation)).await?;
+                            Box::pin(rules().validate_object(object, &path, input, request, validation)).await?;
                         }
                         _ => add_error(&mut validation.errors, &path, field.message(&shape_message(value))),
                     }
@@ -591,7 +733,7 @@ impl Rules {
                         match value {
                             Value::Null if definition.nullable_items => {}
                             Value::Object(object) => {
-                                Box::pin(rules.validate_object(object, &path, input, validation)).await?;
+                                Box::pin(rules.validate_object(object, &path, input, request, validation)).await?;
                             }
                             _ => add_error(
                                 &mut validation.errors,
@@ -613,6 +755,7 @@ impl Rules {
                             scope: prefix,
                             rules: self,
                             presentation: &definition.item_presentation,
+                            request,
                         };
                         validate_rules(rules, definition.nullable_items, &item, validation).await?;
                     }
@@ -784,6 +927,72 @@ where
     async fn from_request(request: http::Request<Body>, state: &S) -> crate::Result<Self> {
         let request = Request::from_request(request, state).await?;
         Ok(Self(request.validate().await?))
+    }
+}
+
+/// Validated input together with the request it came from.
+///
+/// Like [`Valid<T>`], it validates `T` before the handler runs, and it reads the body, so take it as
+/// the handler's last argument. It derefs to `T`, and [`request`](Self::request) returns the request,
+/// for handlers that need both, such as one that reads the client's IP address.
+///
+/// ```no_run
+/// use laravel::validation::{ValidRequest, Validate};
+///
+/// #[derive(serde::Deserialize, Validate)]
+/// struct Login {
+///     #[validate(required, email)]
+///     email: String,
+/// }
+///
+/// impl Login {
+///     async fn authorize(_: &laravel::http::Request) -> bool {
+///         true
+///     }
+/// }
+///
+/// async fn login(login: ValidRequest<Login>) -> String {
+///     format!("{}|{}", login.email, login.request().ip().map(|ip| ip.to_string()).unwrap_or_default())
+/// }
+/// ```
+#[derive(Debug)]
+pub struct ValidRequest<T> {
+    input: T,
+    request: Request,
+}
+
+impl<T> ValidRequest<T> {
+    /// The request the input came from.
+    pub const fn request(&self) -> &Request {
+        &self.request
+    }
+
+    /// The validated input and the request, by value.
+    pub fn into_parts(self) -> (T, Request) {
+        (self.input, self.request)
+    }
+}
+
+impl<T> std::ops::Deref for ValidRequest<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.input
+    }
+}
+
+impl<S, T> FromRequest<S> for ValidRequest<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned + Validate,
+{
+    type Rejection = crate::Error;
+
+    async fn from_request(request: http::Request<Body>, state: &S) -> crate::Result<Self> {
+        let request = Request::from_request(request, state).await?;
+        let input = request.validate().await?;
+
+        Ok(Self { input, request })
     }
 }
 

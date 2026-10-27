@@ -756,6 +756,45 @@ impl Request {
         self.current_route()?.param(name)
     }
 
+    /// A domain or path parameter of the matched route, parsed into a type, as
+    /// [`Params`](crate::routing::Params) parses a handler's parameters.
+    ///
+    /// ```no_run
+    /// # async fn rules(request: &laravel::http::Request) -> laravel::Result<()> {
+    /// let team: i64 = request.route_as("team")?;
+    /// let month: Option<u8> = request.route_as("month")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Read an optional parameter as an `Option`, which is `None` when the parameter is absent.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a `404` when the parameter doesn't parse, such as `/teams/omega` for an `i64`,
+    /// because the URL names no such page. Fails with a `500` when no route has matched, or when
+    /// the route has no such parameter and `T` isn't an `Option`.
+    pub fn route_as<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
+        let route = self.current_route().ok_or_else(|| {
+            Error::msg(
+                500,
+                format!("can't read the `{name}` route parameter: no route has matched"),
+            )
+        })?;
+        let param: Vec<(String, String)> = route.params().iter().filter(|(key, _)| key == name).cloned().collect();
+
+        crate::routing::parse_params(&param, |error| {
+            if param.is_empty() {
+                format!("the route has no `{name}` parameter; read an optional parameter as an `Option`")
+            } else {
+                format!(
+                    "the `{name}` route parameter doesn't fit `{}`: {error}",
+                    std::any::type_name::<T>()
+                )
+            }
+        })
+    }
+
     /// A value from the request extensions, such as one added by middleware.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.parts.extensions.get()
@@ -985,14 +1024,16 @@ impl Request {
 
     /// Decode and validate input with the rules declared on `T`.
     ///
-    /// Both rule and decoding errors are collected, even when another field
-    /// prevents the type from being constructed. Catch the errors to render
-    /// a form with `422`, or use `?` for the normal validation response.
+    /// First, `T`'s `authorize` function runs. A type without one rejects the request. Then
+    /// validation uses the rules that `T`'s `rules` function returns, or the declared rules. Both rule and decoding errors
+    /// are collected, even when another field prevents the type from being constructed. Catch the
+    /// errors to render a form with `422`, or use `?` for the normal validation response.
     ///
     /// # Errors
     ///
     /// JSON and API requests receive `422`. Browser requests with a session
     /// redirect back with errors and old input. Passwords aren't flashed.
+    /// When `authorize` returns `false`, or `T` has no `authorize`, validation fails with a `403`.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -1008,12 +1049,55 @@ impl Request {
     pub fn validate<T: DeserializeOwned + crate::validation::Validate>(
         &self,
     ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + '_ {
+        self.validate_with(|rules| rules)
+    }
+
+    /// Decode and validate input with the rules declared on `T`, plus rules the handler adds. Use it
+    /// for a rule that needs a value only the handler has. The closure receives `T`'s rules and
+    /// returns them. Added rules run after the field's declared rules.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`validate`](Self::validate) does, with the same responses.
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "database")]
+    /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
+    /// use laravel::validation::{Rule, Validate};
+    ///
+    /// #[derive(serde::Deserialize, Validate)]
+    /// struct UpdateTeam {
+    ///     #[validate(required, max_length = 255)]
+    ///     name: String,
+    /// }
+    ///
+    /// let team: UpdateTeam = request
+    ///     .validate_with(|rules| {
+    ///         rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team_id)])
+    ///     })
+    ///     .await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn validate_with<'a, T: DeserializeOwned + crate::validation::Validate>(
+        &'a self,
+        rules: impl FnOnce(crate::validation::Rules) -> crate::validation::Rules + Send + 'a,
+    ) -> impl std::future::Future<Output = Result<T, crate::validation::ValidationError>> + Send + 'a {
         use crate::validation::ValidationError;
 
         let input = &self.input;
         async move {
-            let rules = T::rules();
-            let mut validation = rules.validate_input(input).await.map_err(ValidationError::Failed)?;
+            if !T::authorize_request(self).await.map_err(ValidationError::Failed)? {
+                return Err(ValidationError::Failed(crate::abort_with(
+                    403,
+                    "This action is unauthorized.",
+                )));
+            }
+            let rules = rules(T::request_rules(self).await.map_err(ValidationError::Failed)?);
+            let mut validation = rules
+                .validate_input(input, Some(self))
+                .await
+                .map_err(ValidationError::Failed)?;
             let decoded = super::typed::deserialize_input_with::<T>(input, &|path, message| {
                 validation.decoding_message(path, message)
             });

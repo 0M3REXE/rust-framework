@@ -16,7 +16,7 @@ use super::messages::Message;
 /// ```
 /// use laravel::validation::{Number, Rule, Rules};
 /// let limit: Number = u64::MAX.into();
-/// let rules = Rules::new().field("count", [Rule::MaxValue(limit)]);
+/// let rules = Rules::new().field("count", [Rule::max_value(limit)]);
 /// ```
 #[derive(Clone, Debug)]
 pub struct Number {

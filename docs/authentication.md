@@ -190,6 +190,12 @@ pub struct Login {
     remember: bool,
 }
 
+impl Login {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
     auth.attempt(&form.email, &form.password).remember(form.remember).await?;
 
@@ -453,29 +459,31 @@ To change the logged-in user's password, use `update_password`. It hashes the pa
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, invalid};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
 pub struct UpdatePassword {
-    #[validate(required)]
+    #[validate(required, current_password)]
     current_password: Password,
     #[validate(required, min_length = 8, confirmed)]
     password: Password,
 }
 
-pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
-    if !auth.check_password(&form.current_password).await? {
-        invalid!(current_password => "The password is incorrect.");
+impl UpdatePassword {
+    async fn authorize(_: &Request) -> bool {
+        true
     }
+}
 
+pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
     auth.update_password(&form.password).await?;
 
     Ok(Redirect::back().with("status", "Password updated."))
 }
 ```
 
-`check_password` checks a password against the logged-in user's, and returns `false` for a guest.
+The [`current_password`](validation.md#current-password) rule rejects the form when its field doesn't match the logged-in user's password. To check a password yourself, call `auth.check_password(&password)`. It returns whether the password matches, and `false` for a guest.
 
 With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. With the `file`, `redis`, and `cookie` drivers, those sessions last until they expire, but their old fingerprint stops them from logging the user in.
 
@@ -519,6 +527,12 @@ use serde::Deserialize;
 pub struct ForgotPassword {
     #[validate(required, email)]
     email: String,
+}
+
+impl ForgotPassword {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
 }
 
 pub async fn send_reset_link(
@@ -575,6 +589,12 @@ pub struct ResetPassword {
     email: String,
     #[validate(required, min_length = 8, confirmed)]
     password: Password,
+}
+
+impl ResetPassword {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
 }
 
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {

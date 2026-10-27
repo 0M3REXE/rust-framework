@@ -55,12 +55,24 @@ struct Roles {
     roles: Vec<String>,
 }
 
+impl Roles {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Codes {
     #[validate(contains(1), doesnt_contain(2))]
     codes: Vec<u32>,
     #[validate(contains(1), doesnt_contain(2))]
     options: Option<BTreeMap<String, u32>>,
+}
+
+impl Codes {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -79,16 +91,34 @@ struct Group {
     roles: Vec<Option<String>>,
 }
 
+impl Group {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
+impl Groups {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Mixed {
     #[validate(contains("editor", 1, -2, true, Value::Null, json!({"id": 7})), doesnt_contain(1.0))]
     values: Vec<Value>,
+}
+
+impl Mixed {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -102,6 +132,12 @@ struct Buckets {
         messages(contains = "Bucket :position needs an editor.")
     ))]
     buckets: Vec<Vec<String>>,
+}
+
+impl Buckets {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -322,7 +358,7 @@ async fn bail_stops_later_rules_and_children_after_membership_failures() {
         let calls = Arc::new(AtomicUsize::new(0));
         let probe = || Rule::custom(Probe(calls.clone()));
         let rules = Rules::new()
-            .field("value", [rule.clone(), probe(), Rule::Bail])
+            .field("value", [rule.clone(), probe(), Rule::bail()])
             .each_value("value", [probe()])
             .field("other", [probe()]);
         assert_ne!(

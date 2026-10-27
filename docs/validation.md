@@ -3,7 +3,12 @@
 - [Introduction](#introduction)
 - [Typed input](#typed-input)
 - [Validation responses](#validation-responses)
+- [Authorization and rules from the request](#request-hooks)
+    - [Authorizing the request](#authorizing-the-request)
+    - [Adding rules from the request](#adding-rules-from-the-request)
+    - [Reading the request with the input](#reading-the-request-with-the-input)
 - [Validating in a handler](#validating-in-a-handler)
+    - [Adding rules in the handler](#adding-rules-in-the-handler)
     - [Writing rules by hand](#writing-rules-by-hand)
 - [Rules](#rules)
     - [Text and choices](#text-and-choices)
@@ -17,6 +22,8 @@
     - [Formats](#formats)
     - [Regular expressions](#regular-expressions)
     - [Presence and acceptance](#presence-and-acceptance)
+    - [Database records](#database-records)
+    - [Current password](#current-password)
 - [Conditional rules](#conditional-rules)
 - [Custom messages and labels](#custom-messages-and-labels)
     - [Type errors](#type-errors)
@@ -44,6 +51,7 @@ Almost every application needs to check the data its users send. Laravel Omega l
 To get started, derive `Deserialize` and `Validate` on a struct and take `Valid<T>` as the handler's last argument:
 
 ```rust
+use laravel::http::Request;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
@@ -55,13 +63,21 @@ struct NewUser {
     nickname: Option<String>,
 }
 
+impl NewUser {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
     // Store the user...
     Redirect::route(users::index, ())
 }
 ```
 
-That's it. Your handler runs only once the input fits both the type and its rules.
+Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
+
+Every type you validate from a request defines `authorize`. A type without it rejects every request with a `403`, so a missing or misspelled `authorize` can't let a request through. `NewUser` above lets anyone submit it. The rule examples later on this page leave `authorize` out to stay short.
 
 The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -98,6 +114,95 @@ A failed JSON request receives a response like this:
 
 Each field has an array of messages, and nested fields use dotted keys such as `items.0.name`. The top-level `message` shows the first error and a count of the rest.
 
+<a name="request-hooks"></a>
+## Authorization and rules from the request
+
+An input type decides who may submit it, and it can add rules that depend on the request. Define `authorize`, and optionally `rules`, in the type's own `impl` block. The derive finds them by name, and `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all run them:
+
+```rust
+use laravel::http::Request;
+use laravel::validation::{Rule, Rules, Valid, Validate};
+
+#[derive(Deserialize, Validate)]
+pub struct UpdateTeam {
+    #[validate(required, max_length = 255)]
+    name: String,
+}
+
+impl UpdateTeam {
+    async fn authorize(request: &Request) -> laravel::Result<bool> {
+        let user: Option<User> = request.user().await?;
+
+        Ok(user.is_some_and(|user| user.is_admin))
+    }
+
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let team: i64 = request.route_as("team")?;
+
+        Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+    }
+}
+
+pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect> {
+    // Only admins get here, with a name no other team has.
+}
+```
+
+Without `authorize`, the type rejects every request with a `403`, and Laravel Omega logs a warning that names the type. Without `rules`, validation uses the declared rules. If you misspell either name, the derive doesn't find the function, and Rust warns that the function is never used.
+
+`authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules.
+
+<a name="authorizing-the-request"></a>
+### Authorizing the request
+
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and its input isn't validated.
+
+`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `bool`, or `laravel::Result<bool>` when it uses `?`, as `UpdateTeam` does above. An error from `authorize`, such as a database outage, stops the request as an operational error.
+
+For a form that anyone may submit, such as a login or contact form, return `true`:
+
+```rust
+impl Login {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+```
+
+<a name="adding-rules-from-the-request"></a>
+### Adding rules from the request
+
+`rules` is an async function. It receives the request and the type's declared rules, and returns the rules to validate with. It returns `Rules`, or `laravel::Result<Rules>` when it uses `?` for a lookup that can fail. An error stops validation as an operational error. Use it for rules that need the request, such as a [`unique`](#database-records) rule that skips the record in the route. `field` appends to a field's declared rules, so in `UpdateTeam` above, `required` and `max_length` run before `unique`.
+
+`ignore` binds the ID as its Rust type, so read the route parameter as the key column's type with [`route_as`](requests.md#request-path-host-and-method), as above. A parameter that doesn't parse, such as `/teams/omega`, returns a `404`. A `None` skips no row.
+
+The declared rules come from `Validate::declared_rules`. The type's own `rules` function takes two arguments, so `UpdateTeam::rules()` doesn't compile. To get the declared rules, write `<UpdateTeam as Validate>::declared_rules()`.
+
+<a name="reading-the-request-with-the-input"></a>
+### Reading the request with the input
+
+`Valid<T>` and `Request` both read the body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` instead. It validates `T` the same way, derefs to `T`, and returns the request from `request()`:
+
+```rust
+use laravel::validation::ValidRequest;
+
+pub async fn login(login: ValidRequest<Login>, auth: Auth<User>) -> laravel::Result<Redirect> {
+    let key = login.throttle_key(login.request());
+
+    // ...
+}
+
+impl Login {
+    fn throttle_key(&self, request: &Request) -> String {
+        let ip = request.ip().map(|ip| ip.to_string()).unwrap_or_default();
+
+        format!("{}|{ip}", self.email.to_lowercase())
+    }
+}
+```
+
+`into_parts()` returns the input and the request by value. A method on `Login` can't reach the request through `self`, because the request belongs to `ValidRequest`, not `Login`. Pass the request to the method instead, as above.
+
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
 
@@ -132,6 +237,43 @@ The template can then use the submitted `name` and `errors.name[0]`.
 
 `ValidationError::Invalid` holds the field errors. `ValidationError::Failed` holds an operational error, such as a database outage inside an [async rule](#async-rules). When you return them with `?`, field errors produce the normal JSON or redirect response, and operational errors reach the exception handler unchanged. To handle one particular operational failure, match `Failed(error)` with an `error.is::<YourError>()` guard.
 
+<a name="adding-rules-in-the-handler"></a>
+### Adding rules in the handler
+
+Some rules need a value that only the handler has, such as the ID of a record that the handler loaded. `request.validate_with` runs the type's rules plus the rules you add. When the value comes from the request, such as a route parameter, a [`rules` function](#adding-rules-from-the-request) on the type is simpler.
+
+```rust
+use laravel::http::Request;
+use laravel::routing::Params;
+use laravel::validation::{Rule, Validate};
+
+#[derive(Deserialize, Validate)]
+struct RenameTeam {
+    #[validate(required, max_length = 255)]
+    name: String,
+}
+
+async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<String> {
+    let form: RenameTeam = request
+        .validate_with(|rules| {
+            rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)])
+        })
+        .await?;
+
+    Ok(form.name)
+}
+```
+
+The closure receives the type's rules, after its `rules` function if it has one, and returns them. `field` appends to the field's rules, so `required` and `max_length` run first. If `required` fails, the added rule doesn't run. `validate_with` runs `authorize` and responds to failures as `validate` does.
+
+`Valid<T>` validates before the handler runs, so it can't use the handler's values. Take `Request` instead, as above.
+
+`Rule::unique` returns a `Unique` builder, so you can chain `ignore`. A list of rules has one element type, so convert the builder with `.into()` to list it with other rules:
+
+```rust
+rules.field("name", [Rule::max_length(100), Rule::unique::<String>("teams", "name").ignore(team).into()])
+```
+
 <a name="writing-rules-by-hand"></a>
 ### Writing rules by hand
 
@@ -141,40 +283,44 @@ When rules need to be dynamic, or the derive can't handle your type, implement `
 use laravel::validation::{Rule, Rules, Validate};
 
 impl Validate for NewUser {
-    fn rules() -> Rules {
+    fn declared_rules() -> Rules {
         Rules::new()
-            .field("name", [Rule::Required, Rule::String, Rule::MaxLength(100)])
-            .field("nickname", [Rule::String, Rule::MaxLength(100)])
+            .field("name", [Rule::required(), Rule::string(), Rule::max_length(100)])
+            .field("nickname", [Rule::string(), Rule::max_length(100)])
             .nullable("nickname")
+    }
+
+    async fn authorize_request(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 ```
 
-Field paths use dot notation, such as `address.city` and `items.0.name`. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
+Field paths use dot notation, such as `address.city` and `items.0.name`. A hand-written `Validate` implements `authorize_request`, which rejects every request by default, and can override `request_rules`. The derive implements both with the type's `authorize` and `rules` functions. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
 
 <a name="rules"></a>
 ## Rules
 
-Every rule has a derive attribute and a matching builder for manual `Rules`. Unless a rule says otherwise, it's an ordinary rule. Ordinary rules skip missing fields and blank strings, and they skip null on nullable fields. Add `required` when an empty value should fail. All rules support labels, `each(...)`, `bail`, and custom messages, with the rule's name as the message key.
+Every rule has a derive attribute and a `Rule` constructor for manual `Rules`. The constructor has the attribute's name. `Rule::url` and `Rule::uuid` always take their argument, so bare `url` is `Rule::url(["http", "https"])`, and bare `uuid` is `Rule::uuid(None)`. Unless a rule says otherwise, it's an ordinary rule. Ordinary rules skip missing fields and blank strings, and they skip null on nullable fields. Add `required` when an empty value should fail. All rules support labels, `each(...)`, `bail`, and custom messages, with the rule's name as the message key.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `bail` | `Rule::Bail` | Stop this field after its first rule failure. Other fields continue. |
-| `required` | `Rule::Required` | Present and nonempty. Missing, null, blank strings, and empty collections fail, and `0` and `false` pass |
-| `string` | `Rule::String` | A string, without converting numbers or booleans to text |
-| `max_length = 100` | `Rule::MaxLength(100)` | A string of at most 100 Unicode scalar values |
-| `min_items = 1` | `Rule::MinItems(1)` | At least this many array or object entries |
-| `max_items = 10` | `Rule::MaxItems(10)` | At most this many array or object entries |
-| `list` | `Rule::List` | Consecutive keys starting at zero, in submitted order |
+| `bail` | `Rule::bail()` | Stop this field after its first rule failure. Other fields continue. |
+| `required` | `Rule::required()` | Present and nonempty. Missing, null, blank strings, and empty collections fail, and `0` and `false` pass |
+| `string` | `Rule::string()` | A string, without converting numbers or booleans to text |
+| `max_length = 100` | `Rule::max_length(100)` | A string of at most 100 Unicode scalar values |
+| `min_items = 1` | `Rule::min_items(1)` | At least this many array or object entries |
+| `max_items = 10` | `Rule::max_items(10)` | At most this many array or object entries |
+| `list` | `Rule::list()` | Consecutive keys starting at zero, in submitted order |
 | `allowed_keys("theme", "locale")` | `Rule::allowed_keys(["theme", "locale"])` | Only the configured literal keys may appear |
 | `required_keys("theme")` | `Rule::required_keys(["theme"])` | Every configured literal key exists, regardless of its value |
 | `contains("editor", "reviewer")` | `Rule::contains(["editor", "reviewer"])` | Every configured value appears in the collection |
 | `doesnt_contain("admin", "root")` | `Rule::doesnt_contain(["admin", "root"])` | None of the configured values appear in the collection |
-| `distinct` | `Rule::Distinct` | Strictly distinct submitted values throughout a collection |
+| `distinct` | `Rule::distinct()` | Strictly distinct submitted values throughout a collection |
 | `required_if("delivery", "ship")` | `Rule::required_if("delivery", "ship")` | A nonempty value when another field matches |
 | `required_with("phone", "contact_name")` | `Rule::required_with(["phone", "contact_name"])` | A nonempty value when any named field is nonempty |
 | `prohibited_if("delivery", "pickup")` | `Rule::prohibited_if("delivery", "pickup")` | An empty or absent value when another field matches |
-| `confirmed` | `Rule::Confirmed` | The same submitted value in `<name>_confirmation` |
+| `confirmed` | `Rule::confirmed()` | The same submitted value in `<name>_confirmation` |
 
 String lengths count characters (`chars().count()`), so accented letters and emoji count as characters, not bytes. Combining characters and multi-code-point emoji may count as several. Limits are inclusive. `min_length` and `max_length` measure only strings. They report a string error for other types instead of measuring numbers, collections, or files.
 
@@ -183,13 +329,13 @@ String lengths count characters (`chars().count()`), so accented letters and emo
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `min_length = 3` | `Rule::MinLength(3)` | A string of at least 3 Unicode scalar values |
-| `ascii` | `Rule::Ascii` | ASCII characters, including control characters |
-| `alpha` | `Rule::Alpha` | Unicode letters and combining marks |
-| `alpha_num` | `Rule::AlphaNum` | Unicode letters, marks, and numbers |
-| `alpha_dash` | `Rule::AlphaDash` | Letters, marks, numbers, dashes, and underscores |
-| `lowercase` | `Rule::Lowercase` | Unchanged by Unicode lowercasing |
-| `uppercase` | `Rule::Uppercase` | Unchanged by Unicode uppercasing |
+| `min_length = 3` | `Rule::min_length(3)` | A string of at least 3 Unicode scalar values |
+| `ascii` | `Rule::ascii()` | ASCII characters, including control characters |
+| `alpha` | `Rule::alpha()` | Unicode letters and combining marks |
+| `alpha_num` | `Rule::alpha_num()` | Unicode letters, marks, and numbers |
+| `alpha_dash` | `Rule::alpha_dash()` | Letters, marks, numbers, dashes, and underscores |
+| `lowercase` | `Rule::lowercase()` | Unchanged by Unicode lowercasing |
+| `uppercase` | `Rule::uppercase()` | Unchanged by Unicode uppercasing |
 | `starts_with("pre", "alt")` | `Rule::starts_with(["pre", "alt"])` | At least one configured prefix |
 | `ends_with(".jpg", ".png")` | `Rule::ends_with([".jpg", ".png"])` | At least one configured suffix |
 | `doesnt_start_with("_")` | `Rule::doesnt_start_with(["_"])` | None of the configured prefixes |
@@ -198,10 +344,10 @@ String lengths count characters (`chars().count()`), so accented letters and emo
 | `not_one_of("admin", "root")` | `Rule::not_one_of(["admin", "root"])` | None of the configured choices |
 | `same("password")` | `Rule::same("password")` | Strictly equal to the referenced submitted value |
 | `different("username")` | `Rule::different("username")` | Different from the referenced submitted value. A missing reference passes |
-| `digits = 3` | `Rule::Digits(3)` | Exactly 3 ASCII digits |
-| `digits_between(2, 4)` | `Rule::DigitsBetween(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
-| `min_digits = 3` | `Rule::MinDigits(3)` | At least 3 ASCII digits |
-| `max_digits = 6` | `Rule::MaxDigits(6)` | At most 6 ASCII digits |
+| `digits = 3` | `Rule::digits(3)` | Exactly 3 ASCII digits |
+| `digits_between(2, 4)` | `Rule::digits_between(2, 4)` | Between 2 and 4 ASCII digits, inclusively |
+| `min_digits = 3` | `Rule::min_digits(3)` | At least 3 ASCII digits |
+| `max_digits = 6` | `Rule::max_digits(6)` | At most 6 ASCII digits |
 
 These rules have a few details worth knowing:
 
@@ -242,7 +388,7 @@ Comparisons use exact decimal arithmetic on the submitted digits, so large integ
 
 The Rust type still controls decoding, so a `u32` quantity rejects negative or fractional input even inside the bounds. Use a `String` field when you need to keep decimal text exactly.
 
-Attributes accept integer and finite float literals, including negatives and explicit suffixes. Unsuffixed integers keep full `i128` and `u128` precision. Builders accept any Rust numeric primitive through `validation::Number`, such as `Rule::MinValue(1.into())`. Reversed intervals and nonfinite builder bounds fail validation instead of panicking.
+Attributes accept integer and finite float literals, including negatives and explicit suffixes. Unsuffixed integers keep full `i128` and `u128` precision. Builders accept any Rust numeric primitive through `validation::Number`, such as `Rule::min_value(1_u8)`. Reversed intervals and nonfinite builder bounds fail validation instead of panicking.
 
 <a name="decimal-places-and-multiples"></a>
 ### Decimal places and multiples
@@ -317,7 +463,7 @@ Messages read like "The maximum price field must be greater than or equal to 10.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `date` | `Rule::Date` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
+| `date` | `Rule::date()` | A real calendar date in `YYYY-MM-DD`, with a year from `0001` through `9999` |
 | `date_equals("starts_on")` | `Rule::date_equals("starts_on")` | A calendar date equal to the referenced date, or a timestamp representing the same instant |
 | `after("starts_on")` | `Rule::after("starts_on")` | A calendar date strictly after the referenced date |
 | `after_or_equal("starts_on")` | `Rule::after_or_equal("starts_on")` | A calendar date on or after the referenced date |
@@ -353,7 +499,7 @@ Messages read like "The departure date field must be a date after or equal to ar
 <a name="date-times"></a>
 ### Date-times
 
-`datetime`, or `Rule::DateTime`, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Pair it with [`laravel::time::Timestamp`](time.md) to receive a typed instant:
+`datetime`, or `Rule::datetime()`, requires an RFC 3339 timestamp with seconds and an explicit UTC offset. Pair it with [`laravel::time::Timestamp`](time.md) to receive a typed instant:
 
 ```rust
 use laravel::time::Timestamp;
@@ -417,7 +563,7 @@ The default message is "The birthday field must match the format %d/%m/%Y, %Y-%m
 <a name="timezones"></a>
 ### Timezones
 
-`timezone`, or `Rule::Timezone`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. Jiff reads the system's copy of the database and falls back to its bundled copy. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
+`timezone`, or `Rule::timezone()`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. Jiff reads the system's copy of the database and falls back to its bundled copy. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
 
 ```rust
 #[derive(serde::Deserialize, laravel::validation::Validate)]
@@ -434,19 +580,19 @@ Pass the name to `laravel::time::tz::TimeZone::get(&preferences.timezone)` when 
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `email` | `Rule::Email` | A single email address, including international local parts and domains |
-| `url` | `Rule::Url` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
+| `email` | `Rule::email()` | A single email address, including international local parts and domains |
+| `url` | `Rule::url(["http", "https"])` | An absolute HTTP or HTTPS URL with an explicit scheme and host |
 | `url("https")` | `Rule::url(["https"])` | An absolute URL using one of the configured schemes, with a host |
-| `hex_color` | `Rule::HexColor` | A `#` followed by 3, 4, 6, or 8 hexadecimal digits |
-| `ip` | `Rule::Ip` | An IPv4 or IPv6 address |
-| `ipv4` | `Rule::Ipv4` | An IPv4 address |
-| `ipv6` | `Rule::Ipv6` | An IPv6 address |
-| `mac_address` | `Rule::MacAddress` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
-| `json` | `Rule::Json` | Valid JSON text, including scalar JSON such as `null` or `12` |
-| `uuid` | `Rule::Uuid` | A canonical hexadecimal UUID. Nil and max UUIDs also pass |
+| `hex_color` | `Rule::hex_color()` | A `#` followed by 3, 4, 6, or 8 hexadecimal digits |
+| `ip` | `Rule::ip()` | An IPv4 or IPv6 address |
+| `ipv4` | `Rule::ipv4()` | An IPv4 address |
+| `ipv6` | `Rule::ipv6()` | An IPv6 address |
+| `mac_address` | `Rule::mac_address()` | Six hexadecimal pairs separated by colons or hyphens, or three dotted groups |
+| `json` | `Rule::json()` | Valid JSON text, including scalar JSON such as `null` or `12` |
+| `uuid` | `Rule::uuid(None)` | A canonical hexadecimal UUID. Nil and max UUIDs also pass |
 | `uuid = 7` | `Rule::uuid(7)` | A canonical UUID of the specified version, from 1 through 8. Version 0 requires the nil UUID |
-| `ulid` | `Rule::Ulid` | A canonical ULID, case-insensitively |
-| `base64` | `Rule::Base64` | Canonical padded Base64, without whitespace or URL-safe substitutions |
+| `ulid` | `Rule::ulid()` | A canonical ULID, case-insensitively |
+| `base64` | `Rule::base64()` | Canonical padded Base64, without whitespace or URL-safe substitutions |
 
 Format rules check the submitted text and never rewrite it. `json` validates a string's contents but leaves it a string.
 
@@ -524,12 +670,12 @@ The derive compiles patterns at build time and reuses them across requests. Buil
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
-| `filled` | `Rule::Filled` | Nonempty if submitted. Absence passes |
-| `present` | `Rule::Present` | Submitted, even if null or empty |
-| `missing` | `Rule::Missing` | Absent. Even a submitted null fails |
-| `prohibited` | `Rule::Prohibited` | Absent or empty |
-| `accepted` | `Rule::Accepted` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
-| `declined` | `Rule::Declined` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
+| `filled` | `Rule::filled()` | Nonempty if submitted. Absence passes |
+| `present` | `Rule::present()` | Submitted, even if null or empty |
+| `missing` | `Rule::missing()` | Absent. Even a submitted null fails |
+| `prohibited` | `Rule::prohibited()` | Absent or empty |
+| `accepted` | `Rule::accepted()` | `"yes"`, `"on"`, `"1"`, `1`, `true`, or `"true"` |
+| `declined` | `Rule::declined()` | `"no"`, `"off"`, `"0"`, `0`, `false`, or `"false"` |
 | `accepted_if("delivery", "ship")` | `Rule::accepted_if("delivery", "ship")` | Accepted when the reference matches |
 | `declined_if("delivery", "ship")` | `Rule::declined_if("delivery", "ship")` | Declined when the reference matches |
 | `required_unless("delivery", "pickup")` | `Rule::required_unless("delivery", "pickup")` | Nonempty unless the reference matches |
@@ -556,6 +702,100 @@ Presence rules look at the submitted input, before serde defaults. A submitted n
 Unlike ordinary rules, presence and acceptance rules run on missing and null values. Checkboxes can use a `bool` field. JSON `true` or form `"on"` satisfies `accepted`, and `false` or `"off"` satisfies `declined`.
 
 Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
+
+<a name="database-records"></a>
+### Database records
+
+`unique` checks that no row of a table already has the submitted value, and `exists` checks that one does:
+
+```rust
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct NewPost {
+    #[validate(required, max_length = 255, unique("posts"))]
+    slug: String,
+    #[validate(required, exists("categories", "id"))]
+    category_id: i64,
+    #[validate(each(exists("tags", "id")))]
+    tag_ids: Vec<i64>,
+}
+```
+
+The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. You can qualify a name with a schema, as in `"app.posts"`. The derive checks the names at compile time.
+
+| Attribute | Builder | Behavior |
+| --- | --- | --- |
+| `unique("users", "email")` | `Rule::unique::<String>("users", "email")` | No row has the value in the column |
+| `unique("users", ignore = user)` | `Rule::unique::<String>(..).ignore_user()` | No row except the logged-in user's has the value |
+| `unique("users", ignore = route("user"))` | `Rule::unique::<String>(..).ignore_route("user")` | No row except the one that the route parameter names has the value |
+| `unique("users", ignore = user("uuid"))` | `Rule::unique::<String>(..).ignore_user().ignore_column("uuid")` | The rule finds the skipped row by the `uuid` column instead of `id` |
+| No attribute | `Rule::unique::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule in a [`rules` function](#adding-rules-from-the-request) or with [`validate_with`](#adding-rules-in-the-handler) |
+| `exists("categories", "id")` | `Rule::exists::<i64>("categories", "id")` | A row has the value in the column |
+
+The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so the value matches the column's type on every driver. For example, a form submits `category_id=3` as text, and an `i64` field binds it as the integer `3`. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
+
+If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`.
+
+Inside `each(...)`, the rule runs one query per entry. The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
+
+<a name="ignoring-a-row"></a>
+#### Ignoring a row
+
+When users update their profile, their own email address doesn't count as taken. `ignore = user` skips the row whose `id` column holds the logged-in user's ID:
+
+```rust
+#[derive(Deserialize, Validate)]
+struct UpdateProfile {
+    #[validate(required, email, unique("users", ignore = user))]
+    email: String,
+}
+```
+
+For a guest, the rule skips no row. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
+
+To find the skipped row by another column, pass the column's name. `ignore = user("uuid")` compares the user's ID with the `uuid` column. `ignore = route("team", "slug")` compares the route parameter with the `slug` column:
+
+```rust
+#[derive(Deserialize, Validate)]
+struct UpdateTeam {
+    // PUT /teams/{team}, where {team} is the team's slug.
+    #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
+    name: String,
+}
+```
+
+If the ID comes from somewhere else, build the rule with `Rule::unique(..).ignore(id)`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
+
+The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature.
+
+`ignore = user` and `ignore = route(..)` read the request. Validate them with `Valid<T>`, `request.validate()`, or `request.validate_with()`. With `Rules::validate`, they fail with a server error.
+
+<a name="current-password"></a>
+### Current password
+
+`current_password` checks that the field matches the logged-in user's password. Use it on forms that change a user's password or email address:
+
+```rust
+use laravel::hash::Password;
+use laravel::validation::Validate;
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct UpdatePassword {
+    #[validate(required, current_password)]
+    current_password: Password,
+    #[validate(required, min_length = 8, confirmed)]
+    password: Password,
+}
+```
+
+The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. A wrong password fails with "The password is incorrect." So do a guest and a user without a password.
+
+The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
+
+Handlers rarely read this field. The derive counts the `current_password` rule as a use of the field, so Rust doesn't warn that the field is never read.
 
 <a name="conditional-rules"></a>
 ## Conditional rules
@@ -682,16 +922,16 @@ Explicit rule errors take precedence over decoding errors for the same field. Th
 <a name="manual-rules"></a>
 ### Manual rules
 
-Manual `Rules` use matching builders:
+Manual `Rules` take the same rules from `Rule` constructors:
 
 ```rust
 Rules::new()
-    .field("email", [Rule::Required, Rule::String, Rule::MaxLength(100)])
+    .field("email", [Rule::required(), Rule::string(), Rule::max_length(100)])
     .label("email", "email address")
     .message("email", "required", "Please enter your :attribute.")
-    .field("tags", [Rule::MaxItems(10)])
+    .field("tags", [Rule::max_items(10)])
     .message("tags", "max_items", "Choose at most :max tags.")
-    .each_value("tags", [Rule::Required, Rule::String])
+    .each_value("tags", [Rule::required(), Rule::string()])
     .item_label("tags", "tag")
     .item_message("tags", "required", "Tag #:position cannot be blank.");
 ```
@@ -771,7 +1011,7 @@ struct NewUser {
 }
 ```
 
-Register the service through your providers or `with_services`. Built-in `unique` and `exists` rules aren't available yet.
+Register the service through your providers or `with_services`. For a lookup in one table, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
 Use `RuleError::invalid` only when the input itself fails. Service, database, and I/O errors returned with `?` become `RuleError::Failed`, which stops validation immediately. A `laravel::Result` failure keeps its status, headers, and location. A database outage therefore becomes an operational error instead of an "email taken" message. `request.validate()` returns it as `ValidationError::Failed`, which you can [handle yourself](#validating-in-a-handler).
 
@@ -842,7 +1082,7 @@ Rules outside `each(...)` apply to the list itself, so `required` rejects an emp
 
 Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`. Named object keys fail the list's shape check.
 
-`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::Required, Rule::String])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
+`Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::required(), Rule::string()])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
 
 > [!NOTE]
 > `each` traverses only `Vec` fields, which the derive recognizes by their written type. Type aliases need a manual implementation, and typed maps support collection rules like `max_items` but not per-entry rules.
@@ -1002,4 +1242,4 @@ app.post("/users")
 `assert_invalid(&[])` checks that at least one field failed, and `assert_valid(&[])` checks that there were no errors at all. Session errors are read from the default form. To check a named form, use `assert_session_has_errors_in("login", &["email"])`. `assert_invalid_messages` checks what the errors say. Each field needs an error that contains the given text. These assertions read JSON and session errors, while `assert_session_has_errors(&["name"])` checks only the session. Field names are literal dotted paths.
 
 > [!NOTE]
-> Database rules, wildcard paths, per-entry rules for maps, conditional exclusion, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.
+> Wildcard paths, per-entry rules for maps, conditional exclusion, translations, and application-wide message overrides aren't available yet. Inertia's `validator` and `garde` error conversions remain available if you validate Rust values with those crates.
