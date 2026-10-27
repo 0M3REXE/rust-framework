@@ -108,9 +108,9 @@ Redirect::route(reports::index, ())
 inertia::render("Reports/Show", props! { report })?.with_headers([("x-report-id", "1"), ("x-report-version", "2")])
 ```
 
-A header replaces any existing header of the same name, including defaults such as a file's `Content-Type`. Other responses, such as `Json`, strings, and tuples, get the same methods from `ResponseExt` in `laravel::prelude`, which turns them into a `laravel::http::Response`.
+A header replaces any existing header of the same name, including defaults such as a file's `Content-Type`. Other responses, such as `Json`, strings, and tuples, get the same methods from `IntoResponse` in `laravel::prelude`, which turns them into a `laravel::http::Response`.
 
-When a handler's branches return different kinds of responses, wrap each in a `laravel::http::Response`. It has `with_header`, `with_headers`, `with_cookie`, `without_cookie`, `with_status`, and `with` to flash data to the session:
+When a handler's branches return different kinds of responses, wrap each in a `laravel::http::Response` with `Response::new(..)` or `.into_response()`, which do the same. It has `with_header`, `with_headers`, `with_cookie`, `without_cookie`, `with_status`, and `with` to flash data to the session:
 
 ```rust
 use laravel::http::Response;
@@ -124,7 +124,7 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
 }
 ```
 
-`Response` dereferences to the `http` crate's response, so `headers_mut()`, `status()`, and its other methods work too. `into_http()` returns that underlying response, the `HttpResponse` that [`IntoResponse`](#responses-of-your-own) produces.
+`Response` dereferences to the `http` crate's response, so `headers_mut()`, `status()`, and its other methods work too. `into_http()` returns that underlying response, the `HttpResponse` that [`IntoHttpResponse`](#responses-of-your-own) produces.
 
 <a name="cookies"></a>
 ### Cookies
@@ -415,16 +415,18 @@ pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Res
 <a name="responses-of-your-own"></a>
 ## Responses of your own
 
-Any type can become a response by implementing `IntoResponse`. A response type of your own keeps handlers short when several of them build similar responses:
+Any type can become a response by implementing `IntoHttpResponse`. A response type of your own keeps handlers short when several of them build similar responses:
 
 ```rust
-use laravel::http::{HttpResponse, IntoResponse, Json, StatusCode};
+use laravel::http::{HttpResponse, IntoHttpResponse, Json, Response, StatusCode};
 
 pub struct Accepted<T>(pub T);
 
-impl<T: Serialize> IntoResponse for Accepted<T> {
+impl<T: Serialize> IntoHttpResponse for Accepted<T> {
     fn into_response(self) -> HttpResponse {
-        (StatusCode::ACCEPTED, Json(self.0)).into_response()
+        Response::new((StatusCode::ACCEPTED, Json(self.0))).into_http()
     }
 }
 ```
+
+The type then implements `IntoResponse` too, so it has `with_header`, `with_cookie`, and `into_response`. Inside the `impl`, build the response with `Response::new(..)` rather than `.into_response()`, because both traits have a method of that name there.

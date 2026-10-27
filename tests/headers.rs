@@ -1,11 +1,10 @@
 use crate::support;
 
-use axum::response::IntoResponse;
 use laravel::Application;
 use laravel::config::Env;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::sse::{Event, EventStream};
-use laravel::http::{Download, File, Json, JsonStream, Redirect, Response, ResponseExt, StatusCode, Streamed, header};
+use laravel::http::{Download, File, IntoResponse, Json, JsonStream, Redirect, Response, StatusCode, Streamed, header};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{data, view};

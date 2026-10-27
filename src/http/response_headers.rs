@@ -2,7 +2,6 @@ use std::fmt;
 use std::panic::Location;
 use std::sync::Arc;
 
-use axum::response::IntoResponse;
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
 use super::{HttpResponse, Response};
@@ -76,7 +75,7 @@ impl PendingHeaders {
 
     pub(crate) fn finish(&self, mut response: HttpResponse) -> HttpResponse {
         if let Some(error) = self.failure() {
-            return error.into_response();
+            return axum::response::IntoResponse::into_response(error);
         }
         apply(response.headers_mut(), &self.map);
         response
@@ -191,25 +190,46 @@ macro_rules! header_methods {
 
 pub(crate) use header_methods;
 
-/// Cookie and header methods for responses that aren't Laravel Omega's,
-/// such as `Json`, strings and tuples. Each method turns the response into a
-/// [`Response`], which has the rest of the methods. Laravel Omega's own
-/// responses have these methods themselves, returning their own type.
+/// Anything a handler can return: strings, `Json`, tuples with a status
+/// code or headers, views, redirects and the rest. `into_response` turns it
+/// into a [`Response`], and the cookie and header methods do the same on the
+/// way.
 ///
 /// ```
-/// use laravel::http::{Json, ResponseExt};
+/// use laravel::http::{IntoResponse, Json, Response};
 ///
-/// async fn status() -> laravel::http::Response {
+/// async fn status() -> Response {
 ///     Json(["ok"]).with_header("cache-control", "no-store")
+/// }
+///
+/// fn ok() -> Response {
+///     "OK".into_response()
 /// }
 /// ```
 ///
-/// It's in [`laravel::prelude`](crate::prelude).
-pub trait ResponseExt: IntoResponse + Sized {
+/// Every type that implements [`IntoHttpResponse`](crate::http::IntoHttpResponse)
+/// implements it. Implement that trait for a response type of your own.
+/// Laravel Omega's own responses have the cookie and header methods
+/// themselves, returning their own type. It's in
+/// [`laravel::prelude`](crate::prelude).
+pub trait IntoResponse: axum::response::IntoResponse + Sized {
+    /// Turn this into a [`Response`].
+    ///
+    /// ```
+    /// use laravel::http::{IntoResponse, StatusCode};
+    ///
+    /// let response = (StatusCode::ACCEPTED, "Queued").into_response();
+    ///
+    /// assert_eq!(response.status(), StatusCode::ACCEPTED);
+    /// ```
+    fn into_response(self) -> Response {
+        Response::new(self)
+    }
+
     /// Send a cookie with this response, replacing the same name, path and domain.
     ///
     /// ```
-    /// use laravel::http::{Json, ResponseExt};
+    /// use laravel::http::{IntoResponse, Json};
     ///
     /// let response = Json(["ok"]).with_cookie(("theme", "dark"));
     /// ```
@@ -221,7 +241,7 @@ pub trait ResponseExt: IntoResponse + Sized {
     /// with the path and domain used when setting it.
     ///
     /// ```
-    /// use laravel::http::ResponseExt;
+    /// use laravel::http::IntoResponse;
     ///
     /// let response = "Signed out".without_cookie("remember");
     /// ```
@@ -256,4 +276,4 @@ pub trait ResponseExt: IntoResponse + Sized {
     }
 }
 
-impl<T: IntoResponse> ResponseExt for T {}
+impl<T: axum::response::IntoResponse> IntoResponse for T {}

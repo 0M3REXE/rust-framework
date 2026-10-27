@@ -6,7 +6,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::{IntoResponse, Request, ResponseExt};
+use laravel::http::{IntoResponse, Request};
 use laravel::inertia::{self, HttpResponse, Inertia, Props, Response, ValidationErrors, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;

@@ -17,7 +17,7 @@ use super::Json;
 /// ```
 ///
 /// To say where the new resource lives, add a `Location` header with
-/// [`ResponseExt::with_header`](crate::http::ResponseExt::with_header).
+/// [`IntoResponse::with_header`](crate::http::IntoResponse::with_header).
 #[derive(Debug, Clone, Copy, Default)]
 #[must_use = "a response does nothing unless it is returned"]
 pub struct Created<T>(pub T);
