@@ -166,6 +166,9 @@ impl Lookup {
         }
 
         let connection = db::default_connection()?;
+        if !holds(connection.driver(), &value) {
+            return Ok(false);
+        }
         let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
         let ignored = ignored.map(|(_, ignored)| {
             let (key, id) = match (ignored, connection.driver()) {
@@ -194,6 +197,16 @@ impl Lookup {
         }
 
         Ok(query.select_one().await?.is_some())
+    }
+}
+
+/// Whether the driver can bind the value. One it can't, such as an unsigned integer above
+/// `i64::MAX` on PostgreSQL, isn't in any column, so the lookup skips the query instead of failing.
+fn holds(driver: Driver, value: &db::Value<'_>) -> bool {
+    match (value, driver) {
+        (db::Value::UnsignedInteger(Some(value)), Driver::Postgres | Driver::Sqlite) => i64::try_from(*value).is_ok(),
+        (db::Value::Text(Some(text)), Driver::Postgres) => !text.contains('\0'),
+        _ => true,
     }
 }
 

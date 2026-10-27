@@ -728,6 +728,8 @@ struct NewPost {
 
 The first argument names the table, and the second names the column. Without a column, the rule uses the field's input name, so `slug` above checks the `posts.slug` column. You can qualify a name with a schema, as in `"app.posts"`. The derive checks the names at compile time.
 
+Each rule checks one value. For a list, such as `tag_ids` above, check each item with `each(exists(..))`. The derive rejects `exists` or `unique` directly on a `Vec` field.
+
 | Attribute | Builder | Behavior |
 | --- | --- | --- |
 | `unique("users", "email")` | `Rule::unique::<String>("users", "email")` | No row has the value in the column |
@@ -739,7 +741,7 @@ The first argument names the table, and the second names the column. Without a c
 
 The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so the value matches the column's type on every driver. For example, a form submits `category_id=3` as text, and an `i64` field binds it as the integer `3`. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
 
-If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`.
+If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`. A value that the database can't store matches no row, so `exists` fails and `unique` passes without a query. Examples are a `u64` above `i64::MAX` on PostgreSQL or SQLite, and text with a NUL character on PostgreSQL.
 
 Inside `each(...)`, the rule runs one query per entry. The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
 

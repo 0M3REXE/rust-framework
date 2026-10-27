@@ -78,6 +78,14 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 "`Validate` doesn't support literal dotted input names",
             ));
         }
+        if let Some(lookup) = ["unique", "exists"].into_iter().find(|rule| parsed.builtins.contains(*rule))
+            && list_item(option_inner(ty).unwrap_or(ty)).is_some()
+        {
+            return Err(syn::Error::new_spanned(
+                field,
+                format!("`{lookup}` checks one value; check each item of a list with `each({lookup}(..))`"),
+            ));
+        }
         parsed.bind_field(ty, &field_name);
         parsed.infer_string(ty);
         if parsed.nested && parsed.each.is_some() {
@@ -1162,6 +1170,28 @@ mod tests {
             "Rule :: unique :: < String > (\"users\" , \"handle\") . ignore_user () . ignore_column (\"uuid\")",
         ] {
             assert!(result.contains(expected), "{expected} in {result}");
+        }
+    }
+
+    #[test]
+    fn database_rules_on_a_list_point_to_each() {
+        for (attribute, ty, expected) in [
+            (
+                quote!(#[validate(exists("tags", "id"))]),
+                quote!(Vec<i64>),
+                "`exists` checks one value; check each item of a list with `each(exists(..))`",
+            ),
+            (
+                quote!(#[validate(required, unique("tags", "name"))]),
+                quote!(Option<Vec<String>>),
+                "`unique` checks one value; check each item of a list with `each(unique(..))`",
+            ),
+        ] {
+            let error = expand(syn::parse2(quote!(struct Input { #attribute value: #ty })).unwrap())
+                .err()
+                .map(|error| error.to_string());
+
+            assert_eq!(error.as_deref(), Some(expected));
         }
     }
 

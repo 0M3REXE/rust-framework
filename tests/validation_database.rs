@@ -60,6 +60,12 @@ struct Registration {
     team_id: i64,
     #[validate(each(exists("tags", "id")))]
     tag_ids: Vec<i64>,
+    #[validate(exists("users", "id"))]
+    #[expect(dead_code, reason = "only validated")]
+    owner_id: Option<u64>,
+    #[validate(exists("teams", "slug"))]
+    #[expect(dead_code, reason = "only validated")]
+    team_slug: Option<String>,
 }
 
 impl ValidatesRequest for Registration {
@@ -219,6 +225,19 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         response.json()["errors"],
         json!({ "team_id": ["The team id field must be an integer."] }),
         "a value that doesn't decode as the field's type isn't looked up"
+    );
+
+    let register = |owner_id: u64, team_slug: &str| json!({ "email": "abigail@example.com", "team_id": 2, "tag_ids": [], "owner_id": owner_id, "team_slug": team_slug });
+    app.post("/register").json(register(1, "omega")).await.assert_ok();
+    let response = app.post("/register").json(register(u64::MAX, "omega\0")).await;
+    response.assert_status(422);
+    assert_eq!(
+        response.json()["errors"],
+        json!({
+            "owner_id": ["The selected owner id is invalid."],
+            "team_slug": ["The selected team slug is invalid."],
+        }),
+        "a value the database can't bind matches no row"
     );
 
     let taylor = User { id: 1 };
