@@ -1189,6 +1189,7 @@ impl Rule {
     /// );
     /// ```
     #[cfg(feature = "database")]
+    #[track_caller]
     pub fn unique<T>(table: impl Into<String>, column: impl Into<String>) -> super::Unique
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,
@@ -1205,6 +1206,7 @@ impl Rule {
     /// let rules = Rules::new().field("category_id", [Rule::required(), Rule::exists::<i64>("categories", "id")]);
     /// ```
     #[cfg(feature = "database")]
+    #[track_caller]
     pub fn exists<T>(table: impl Into<String>, column: impl Into<String>) -> Self
     where
         T: serde::de::DeserializeOwned + Into<crate::db::Value<'static>>,

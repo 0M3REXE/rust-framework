@@ -172,7 +172,10 @@ async fn requests_parse_one_route_parameter_like_params() {
             Ok::<_, laravel::Error>(Json(json!([team, month])))
         });
         route.get("/missing/{team}", |request: Request| async move {
-            request.route_as::<u64>("tema").map(Json)
+            let (error, line) = (request.route_as::<u64>("tema").unwrap_err(), line!());
+            let location = error.location().map(|location| (location.file(), location.line()));
+
+            Json(json!([error.status().as_u16(), location, [file!(), line]]))
         });
     })
     .create();
@@ -181,7 +184,9 @@ async fn requests_parse_one_route_parameter_like_params() {
     app.get("/teams/42/10").await.assert_ok().assert_json(json!([42, 10]));
     app.get("/teams/omega").await.assert_not_found();
     app.get("/teams/42/13x").await.assert_not_found();
-    app.get("/missing/42").await.assert_server_error();
+    let missing = app.get("/missing/42").await.json();
+    assert_eq!(missing[0], 500, "a missing parameter is a mistake in the code");
+    assert_eq!(missing[1], missing[2], "the error points at the `route_as` call");
 }
 
 #[tokio::test]

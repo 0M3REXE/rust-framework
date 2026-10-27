@@ -1,3 +1,5 @@
+use std::panic::Location;
+
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -30,6 +32,8 @@ struct Lookup {
     table: String,
     column: String,
     bind: fn(&Value) -> Option<db::Value<'static>>,
+    /// Where the application declared the rule, which its errors point to.
+    declared: &'static Location<'static>,
 }
 
 /// Where a [`Unique`] rule finds the ID of the row it skips.
@@ -48,6 +52,7 @@ enum Ignored {
 }
 
 impl Unique {
+    #[track_caller]
     pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
         Self {
             lookup: Lookup::new::<T>(table, column),
@@ -93,6 +98,10 @@ impl Unique {
     }
 
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
+        self.taken(field).await.map_err(|error| error.at(self.lookup.declared))
+    }
+
+    async fn taken(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         let Some(value) = self.lookup.value(field) else {
             return Ok(None);
         };
@@ -124,11 +133,16 @@ impl Unique {
 }
 
 impl Exists {
+    #[track_caller]
     pub(super) fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
         Self(Lookup::new::<T>(table, column))
     }
 
     pub(super) async fn check(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
+        self.missing(field).await.map_err(|error| error.at(self.0.declared))
+    }
+
+    async fn missing(&self, field: &Field<'_>) -> crate::Result<Option<Message>> {
         let Some(value) = self.0.value(field) else {
             return Ok(None);
         };
@@ -140,11 +154,13 @@ impl Exists {
 }
 
 impl Lookup {
+    #[track_caller]
     fn new<T: DeserializeOwned + Into<db::Value<'static>>>(table: String, column: String) -> Self {
         Self {
             table,
             column,
             bind: |value| crate::http::typed::deserialize::<T>(value, &[]).ok().map(Into::into),
+            declared: Location::caller(),
         }
     }
 

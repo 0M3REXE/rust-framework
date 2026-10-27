@@ -365,5 +365,26 @@ async fn misconfigured_database_rules_fail_validation_instead_of_rejecting_input
         assert_eq!(error.to_string(), expected);
     }
 
+    let (rule, built) = (Rule::exists::<String>("missing_table", "email"), line!());
+    for (rules, line) in [
+        (Rules::new().field("email", [rule]), built),
+        (<MissingTable as Validate>::declared_rules(), MISSING_TABLE_RULE),
+    ] {
+        let Err(ValidationError::Failed(error)) = app.scope(rules.validate(&input)).await else {
+            panic!("validation should fail");
+        };
+        let location = error.location().map(|location| (location.file(), location.line()));
+
+        assert_eq!(location, Some((file!(), line)), "a failed lookup points at the rule");
+    }
+
     Ok(())
+}
+
+const MISSING_TABLE_RULE: u32 = line!() + 4;
+#[derive(Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct MissingTable {
+    #[validate(exists("missing_table", "email"))]
+    email: String,
 }

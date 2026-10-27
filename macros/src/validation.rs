@@ -1,5 +1,5 @@
 use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
@@ -587,11 +587,15 @@ impl Arguments {
                 }
                 let column = column.unwrap_or_else(|| quote!(__laravel_field_column));
                 let ty = quote!(__laravel_field_type);
+                // The constructors record their caller, so spanning them with the rule's name points
+                // database errors at the field's attribute rather than the derive.
+                let at = ident.span();
                 match self {
                     Self::UniqueLookup => {
-                        quote!(#rule::Unique(#rule::unique::<#ty>(#table, #column) #ignore))
+                        let unique = quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column));
+                        quote!(#rule::Unique(#unique #ignore))
                     }
-                    _ => quote!(#rule::exists::<#ty>(#table, #column)),
+                    _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
                 }
             }
             Self::Bounds => {

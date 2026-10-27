@@ -774,12 +774,15 @@ impl Request {
     /// Fails with a `404` when the parameter doesn't parse, such as `/teams/omega` for an `i64`,
     /// because the URL names no such page. Fails with a `500` when no route has matched, or when
     /// the route has no such parameter and `T` isn't an `Option`.
+    #[track_caller]
     pub fn route_as<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
+        let caller = std::panic::Location::caller();
         let route = self.current_route().ok_or_else(|| {
             Error::msg(
                 500,
                 format!("can't read the `{name}` route parameter: no route has matched"),
             )
+            .at(caller)
         })?;
         let param: Vec<(String, String)> = route.params().iter().filter(|(key, _)| key == name).cloned().collect();
 

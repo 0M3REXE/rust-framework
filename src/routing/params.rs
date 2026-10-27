@@ -66,13 +66,15 @@ where
 
 /// Parse route parameters into `T`. A value that doesn't parse is a `404`. Parameters that don't
 /// fit `T` at all are a mistake in the code, so they're a `500` with `describe`'s message.
+#[track_caller]
 pub(crate) fn parse<T: DeserializeOwned>(
     params: &[(String, String)],
     describe: impl FnOnce(&dyn std::fmt::Display) -> String,
 ) -> Result<T, Error> {
+    let caller = std::panic::Location::caller();
     T::deserialize(Parameters(params)).map_err(|error| {
         if error.programmer_error {
-            Error::msg(500, describe(&error))
+            Error::msg(500, describe(&error)).at(caller)
         } else {
             abort(404)
         }
