@@ -136,10 +136,10 @@ impl UpdateTeam {
         Ok(user.is_some_and(|user| user.is_admin))
     }
 
-    async fn rules(request: &Request, rules: Rules) -> Rules {
-        let team: Option<i64> = request.route("team").and_then(|id| id.parse().ok());
+    async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
+        let team: i64 = request.route_as("team")?;
 
-        rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)])
+        Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
     }
 }
 
@@ -174,7 +174,7 @@ impl Login {
 
 `rules` is an async function. It receives the request and the type's declared rules, and returns the rules to validate with. It returns `Rules`, or `laravel::Result<Rules>` when it uses `?` for a lookup that can fail. An error stops validation as an operational error. Use it for rules that need the request, such as a [`unique`](#database-records) rule that skips the record in the route. `field` appends to a field's declared rules, so in `UpdateTeam` above, `required` and `max_length` run before `unique`.
 
-`ignore` binds the ID as its Rust type, so parse a route parameter into the type of the key column, as above. A `None` skips no row.
+`ignore` binds the ID as its Rust type, so read the route parameter as the key column's type with [`route_as`](requests.md#request-path-host-and-method), as above. A parameter that doesn't parse, such as `/teams/omega`, returns a `404`. A `None` skips no row.
 
 The declared rules come from `Validate::declared_rules`. The type's own `rules` function takes two arguments, so `UpdateTeam::rules()` doesn't compile. To get the declared rules, write `<UpdateTeam as Validate>::declared_rules()`.
 

@@ -102,7 +102,14 @@ if *request.method() == Method::POST {
 }
 ```
 
-Read domain and path parameters with `request.route("user")`, and inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`.
+Read domain and path parameters with `request.route("user")`, which returns the raw text. To parse one into a type, use `route_as`. A value that doesn't parse returns a `404`, as it does for the [`Params` extractor](routing.md#route-parameters):
+
+```rust
+let user: u64 = request.route_as("user")?;
+let page: Option<u32> = request.route_as("page")?; // None when the optional segment is absent
+```
+
+Inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`.
 
 `request.ip()` returns the client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself.
 

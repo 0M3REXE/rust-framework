@@ -756,6 +756,45 @@ impl Request {
         self.current_route()?.param(name)
     }
 
+    /// A domain or path parameter of the matched route, parsed into a type, as
+    /// [`Params`](crate::routing::Params) parses a handler's parameters.
+    ///
+    /// ```no_run
+    /// # async fn rules(request: &laravel::http::Request) -> laravel::Result<()> {
+    /// let team: i64 = request.route_as("team")?;
+    /// let month: Option<u8> = request.route_as("month")?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Read an optional parameter as an `Option`, which is `None` when the parameter is absent.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a `404` when the parameter doesn't parse, such as `/teams/omega` for an `i64`,
+    /// because the URL names no such page. Fails with a `500` when no route has matched, or when
+    /// the route has no such parameter and `T` isn't an `Option`.
+    pub fn route_as<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
+        let route = self.current_route().ok_or_else(|| {
+            Error::msg(
+                500,
+                format!("can't read the `{name}` route parameter: no route has matched"),
+            )
+        })?;
+        let param: Vec<(String, String)> = route.params().iter().filter(|(key, _)| key == name).cloned().collect();
+
+        crate::routing::parse_params(&param, |error| {
+            if param.is_empty() {
+                format!("the route has no `{name}` parameter; read an optional parameter as an `Option`")
+            } else {
+                format!(
+                    "the `{name}` route parameter doesn't fit `{}`: {error}",
+                    std::any::type_name::<T>()
+                )
+            }
+        })
+    }
+
     /// A value from the request extensions, such as one added by middleware.
     pub fn extension<T: Send + Sync + 'static>(&self) -> Option<&T> {
         self.parts.extensions.get()

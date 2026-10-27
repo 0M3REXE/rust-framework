@@ -57,17 +57,26 @@ where
             return Err(Error::msg(500, "`Params` can only be extracted for a route's handler"));
         };
 
-        T::deserialize(Parameters(params)).map(Self).map_err(|error| {
-            if error.programmer_error {
-                Error::msg(
-                    500,
-                    format!("the route's parameters don't fit the handler's `Params`: {error}"),
-                )
-            } else {
-                abort(404)
-            }
+        parse(params, |error| {
+            format!("the route's parameters don't fit the handler's `Params`: {error}")
         })
+        .map(Self)
     }
+}
+
+/// Parse route parameters into `T`. A value that doesn't parse is a `404`. Parameters that don't
+/// fit `T` at all are a mistake in the code, so they're a `500` with `describe`'s message.
+pub(crate) fn parse<T: DeserializeOwned>(
+    params: &[(String, String)],
+    describe: impl FnOnce(&dyn std::fmt::Display) -> String,
+) -> Result<T, Error> {
+    T::deserialize(Parameters(params)).map_err(|error| {
+        if error.programmer_error {
+            Error::msg(500, describe(&error))
+        } else {
+            abort(404)
+        }
+    })
 }
 
 impl<T> Deref for Params<T> {

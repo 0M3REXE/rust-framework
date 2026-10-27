@@ -199,7 +199,7 @@ A wildcard parameter, written `{*path}`, captures the rest of the URI, including
 route.get("/files/{*path}", files::show);
 ```
 
-Middleware don't have extractors, so they read parameters with `request.route("user")`.
+Middleware don't have extractors, so they read parameters with `request.route("user")`, or parse one as `Params` does with `request.route_as::<u64>("user")?`.
 
 When several routes could match a URI, the most specific one wins, whatever order you register them in. A static segment beats a parameter, which beats a wildcard, so `/users/create` reaches a `/users/create` route even if `/users/{user}` was registered first.
 
@@ -535,6 +535,8 @@ Laravel Omega spoofs only `POST` requests, and only into `PUT`, `PATCH`, or `DEL
 ## Accessing the current route
 
 Use `request.route("user")` to retrieve a domain or path parameter. It returns `None` when the parameter is absent or no route has matched.
+
+To parse a parameter into a type, use `request.route_as::<u64>("user")?`. A value that doesn't parse returns a `404`. Reading a parameter that the route doesn't have returns a `500`, so read an [optional parameter](#optional-parameters) as an `Option`.
 
 The route that matched the request is available through `current_route`, which is useful in middleware:
 
