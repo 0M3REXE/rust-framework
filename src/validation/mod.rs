@@ -51,7 +51,6 @@ mod passwords;
 pub use database::{Exists, Unique};
 mod dates;
 mod files;
-pub use files::Upload;
 pub(crate) mod messages;
 mod numeric;
 pub use numeric::Number;

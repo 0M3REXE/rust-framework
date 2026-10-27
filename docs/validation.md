@@ -844,11 +844,11 @@ Handlers rarely read this field. The derive counts the `current_password` rule a
 <a name="files"></a>
 ### Files
 
-Declare an [uploaded file](requests.md#files) as an `Upload` field, with the file's rules on it. The validated struct holds the file, and `Upload` derefs to `UploadedFile`, so the handler can store it:
+Declare an [uploaded file](requests.md#files) as an `UploadedFile` field, with the file's rules on it. The validated struct holds the file, so the handler can store it:
 
 ```rust
-use laravel::http::Redirect;
-use laravel::validation::{Upload, Valid, Validate};
+use laravel::http::{Redirect, UploadedFile};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -856,9 +856,9 @@ struct UpdateProfile {
     #[validate(required, max_length = 255)]
     name: String,
     #[validate(required, image, max_kilobytes = 2048)]
-    avatar: Upload,
+    avatar: UploadedFile,
     #[validate(mimes("pdf"), max_kilobytes = 10240)]
-    resume: Option<Upload>,
+    resume: Option<UploadedFile>,
 }
 
 pub async fn update(Valid(profile): Valid<UpdateProfile>) -> laravel::Result<Redirect> {
@@ -867,7 +867,7 @@ pub async fn update(Valid(profile): Valid<UpdateProfile>) -> laravel::Result<Red
 }
 ```
 
-An uploaded file counts as a value for `required`, so `required` fails when the file input is left empty. Use `Option<Upload>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<Upload>`, and the file rules check every file in the list.
+An uploaded file counts as a value for `required`, so `required` fails when the file input is left empty. Use `Option<UploadedFile>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<UploadedFile>`, and the file rules check every file in the list.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
@@ -883,7 +883,7 @@ An uploaded file counts as a value for `required`, so `required` fails when the 
 
 The [`LimitUploads`](middleware.md#body-size) middleware rejects an oversized form before validation reads it, so set it above your largest `max_kilobytes`.
 
-File rules read the request. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` decode `Upload` fields. `Rules::validate` checks plain input, and a file rule there fails with a `500`.
+File rules read the request. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` decode `UploadedFile` fields. `Rules::validate` checks plain input, and a file rule there fails with a `500`.
 
 <a name="conditional-rules"></a>
 ## Conditional rules

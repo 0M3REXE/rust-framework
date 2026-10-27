@@ -4,10 +4,10 @@ use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
 use laravel::http::middleware::{LimitBody, LimitUploads};
-use laravel::http::{HeaderValue, Json, Middleware, Next, Request, Response};
+use laravel::http::{HeaderValue, Json, Middleware, Next, Request, Response, UploadedFile};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Upload, Valid, Validate};
+use laravel::validation::{Valid, Validate};
 use serde_json::{Value, json};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -46,16 +46,16 @@ struct Profile {
     #[validate(required)]
     name: String,
     #[validate(required, image, max_kilobytes = 1)]
-    avatar: Upload,
+    avatar: UploadedFile,
 }
 
 #[derive(serde::Deserialize, Validate)]
 #[validate(public)]
 struct Import {
     #[validate(extensions("csv"))]
-    contacts: Option<Upload>,
+    contacts: Option<UploadedFile>,
     #[validate(required, mimes("jpg", "png"))]
-    photos: Vec<Upload>,
+    photos: Vec<UploadedFile>,
 }
 
 fn png(size: usize) -> Vec<u8> {
