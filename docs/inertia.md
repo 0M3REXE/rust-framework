@@ -147,17 +147,17 @@ inertia::render("Users/Show", props! { user, can_edit => true, "auth.permissions
 
 A key is the name as you write it, so `can_edit` stays `can_edit`. When a page expects camelCase, write `canEdit => can_edit`.
 
-Unlike `data!`, `props!` moves each value into the props. To keep using a value after you pass it, pass a reference, such as `user => &user`. Laravel Omega serializes the value straight away, so the borrow ends there.
+Like `data!`, `props!` borrows a variable named on its own and serializes it straight away, so you can keep using the variable afterward. A `name => value` pair takes the value as written. Pass `&value` to keep the value, and move a lazy prop with `stats => stats`.
 
 An `if` block adds its props only when its condition holds. `else if`, `else`, and `if let` work as they do in Rust:
 
 ```rust
 inertia::render("Users/Show", props! {
-    user => &user,
+    user,
     if user.is_admin {
         stats => inertia::defer(|| async { load_stats().await }),
     }
-    if let Some(team) = &user.team {
+    if let Some(team) = user.team {
         team,
     }
 })
