@@ -4,6 +4,7 @@ pub mod client;
 mod download;
 pub(crate) mod file;
 pub(crate) mod input;
+mod into_response;
 pub mod middleware;
 pub(crate) mod redirect;
 pub(crate) mod request;
@@ -18,23 +19,19 @@ pub(crate) mod typed;
 pub(crate) mod upload;
 
 pub use axum::Json;
-/// A response type of your own: implement this to return it from handlers.
-/// Its `into_response` returns an [`HttpResponse`]. Everything that
-/// implements it also implements [`IntoResponse`], which handlers use.
-pub use axum::response::IntoResponse as IntoHttpResponse;
-/// The `http` crate's response, which [`IntoHttpResponse`] returns, as Axum
-/// and tower use it. Laravel Omega's own response type is [`Response`].
+/// The `http` crate's response, as Axum and tower use it. Laravel Omega's
+/// own response type is [`Response`], and `into_http` returns this.
 pub use axum::response::Response as HttpResponse;
 pub use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
 pub use self::download::Download;
 pub use self::file::File;
+pub use self::into_response::IntoResponse;
 pub use self::middleware::{IntoMiddleware, Layer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, layer};
 pub use self::redirect::Redirect;
 pub use self::request::Request;
 pub use self::request_id::RequestId;
 pub use self::response::Response;
-pub use self::response_headers::IntoResponse;
 pub use self::status::IntoStatusCode;
 pub use self::streamed::{ClientGone, JsonStream, Sender, Streamed};
 pub use self::success::{Created, NoContent};

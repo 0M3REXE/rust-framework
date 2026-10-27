@@ -1,10 +1,9 @@
-use std::fmt;
 use std::panic::Location;
 use std::sync::Arc;
 
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
-use super::{HttpResponse, Response};
+use super::HttpResponse;
 use crate::error::Error;
 
 /// Send a header in `target`, replacing any of the same name, or fail the
@@ -189,91 +188,3 @@ macro_rules! header_methods {
 }
 
 pub(crate) use header_methods;
-
-/// Anything a handler can return: strings, `Json`, tuples with a status
-/// code or headers, views, redirects and the rest. `into_response` turns it
-/// into a [`Response`], and the cookie and header methods do the same on the
-/// way.
-///
-/// ```
-/// use laravel::http::{IntoResponse, Json, Response};
-///
-/// async fn status() -> Response {
-///     Json(["ok"]).with_header("cache-control", "no-store")
-/// }
-///
-/// fn ok() -> Response {
-///     "OK".into_response()
-/// }
-/// ```
-///
-/// Every type that implements [`IntoHttpResponse`](crate::http::IntoHttpResponse)
-/// implements it. Implement that trait for a response type of your own.
-/// Laravel Omega's own responses have the cookie and header methods
-/// themselves, returning their own type. It's in
-/// [`laravel::prelude`](crate::prelude).
-pub trait IntoResponse: axum::response::IntoResponse + Sized {
-    /// Turn this into a [`Response`].
-    ///
-    /// ```
-    /// use laravel::http::{IntoResponse, StatusCode};
-    ///
-    /// let response = (StatusCode::ACCEPTED, "Queued").into_response();
-    ///
-    /// assert_eq!(response.status(), StatusCode::ACCEPTED);
-    /// ```
-    fn into_response(self) -> Response {
-        Response::new(self)
-    }
-
-    /// Send a cookie with this response, replacing the same name, path and domain.
-    ///
-    /// ```
-    /// use laravel::http::{IntoResponse, Json};
-    ///
-    /// let response = Json(["ok"]).with_cookie(("theme", "dark"));
-    /// ```
-    fn with_cookie(self, cookie: impl Into<crate::cookie::Cookie>) -> Response {
-        Response::new(self).with_cookie(cookie)
-    }
-
-    /// Remove a browser cookie. Pass a name, or a [`Cookie`](crate::cookie::Cookie)
-    /// with the path and domain used when setting it.
-    ///
-    /// ```
-    /// use laravel::http::IntoResponse;
-    ///
-    /// let response = "Signed out".without_cookie("remember");
-    /// ```
-    fn without_cookie(self, cookie: impl Into<crate::cookie::Removal>) -> Response {
-        Response::new(self).without_cookie(cookie)
-    }
-
-    /// Send a header with the response. It replaces any of the same name.
-    /// A name or value that isn't a valid header makes the response a `500` error.
-    #[track_caller]
-    fn with_header<K, V>(self, name: K, value: V) -> Response
-    where
-        K: TryInto<HeaderName>,
-        K::Error: fmt::Debug,
-        V: TryInto<HeaderValue>,
-        V::Error: fmt::Debug,
-    {
-        Response::new(self).with_header(name, value)
-    }
-
-    /// Send several headers with the response.
-    /// A name or value that isn't a valid header makes the response a `500` error.
-    #[track_caller]
-    fn with_headers<K, V>(self, headers: impl IntoIterator<Item = (K, V)>) -> Response
-    where
-        K: TryInto<HeaderName>,
-        K::Error: fmt::Debug,
-        V: TryInto<HeaderValue>,
-        V::Error: fmt::Debug,
-    {
-        Response::new(self).with_headers(headers)
-    }
-}
-
-impl<T: axum::response::IntoResponse> IntoResponse for T {}

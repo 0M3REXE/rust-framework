@@ -296,6 +296,12 @@ impl Route {
     }
 }
 
+impl crate::routing::Handler<(Channels,)> for Channels {
+    fn into_method_router(self, filter: axum::routing::MethodFilter) -> axum::routing::MethodRouter {
+        axum::routing::on(filter, self)
+    }
+}
+
 impl Handler<(Channels,), ()> for Channels {
     type Future = BoxFuture<'static, Response>;
 

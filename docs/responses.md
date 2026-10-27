@@ -124,7 +124,7 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
 }
 ```
 
-`Response` dereferences to the `http` crate's response, so `headers_mut()`, `status()`, and its other methods work too. `into_http()` returns that underlying response, the `HttpResponse` that [`IntoHttpResponse`](#responses-of-your-own) produces.
+`Response` dereferences to the `http` crate's response, so `headers_mut()`, `status()`, and its other methods work too. `into_http()` returns that underlying response, which the `http` crate and tower use.
 
 <a name="cookies"></a>
 ### Cookies
@@ -415,18 +415,18 @@ pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Res
 <a name="responses-of-your-own"></a>
 ## Responses of your own
 
-Any type can become a response by implementing `IntoHttpResponse`. A response type of your own keeps handlers short when several of them build similar responses:
+Any type can become a response by implementing `IntoResponse`. A response type of your own keeps handlers short when several of them build similar responses:
 
 ```rust
-use laravel::http::{HttpResponse, IntoHttpResponse, Json, Response, StatusCode};
+use laravel::http::{IntoResponse, Json, Response, StatusCode};
 
 pub struct Accepted<T>(pub T);
 
-impl<T: Serialize> IntoHttpResponse for Accepted<T> {
-    fn into_response(self) -> HttpResponse {
-        Response::new((StatusCode::ACCEPTED, Json(self.0))).into_http()
+impl<T: Serialize> IntoResponse for Accepted<T> {
+    fn into_response(self) -> Response {
+        (StatusCode::ACCEPTED, Json(self.0)).into_response()
     }
 }
 ```
 
-The type then implements `IntoResponse` too, so it has `with_header`, `with_cookie`, and `into_response`. Inside the `impl`, build the response with `Response::new(..)` rather than `.into_response()`, because both traits have a method of that name there.
+The type then has `with_header`, `with_cookie`, and the other response methods too.
