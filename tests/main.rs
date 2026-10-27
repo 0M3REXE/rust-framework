@@ -1,6 +1,9 @@
 //! Files that need a process or crate root to themselves, such as one that
 //! sets the panic hook, are test binaries of their own, listed in `Cargo.toml`.
 
+// The queue worker's tests nest enough futures to pass the default limit of 128.
+#![recursion_limit = "256"]
+
 mod support;
 
 mod authentication;
