@@ -77,7 +77,7 @@ To memoize a value computed in the middle of a function, use the `once` and `onc
 
 ```rust
 pub async fn find_user(id: u64) -> laravel::Result<Option<User>> {
-    laravel::once_for(id, |id| async move { Ok(laravel::resolve::<Users>().await?.find(id).await) }).await
+    laravel::once_for(id, async |id| Ok(laravel::resolve::<Users>().await?.find(id).await)).await
 }
 ```
 

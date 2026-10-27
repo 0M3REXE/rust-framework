@@ -120,7 +120,7 @@ Register your package's services in `register`. A singleton's factory runs the f
 
 ```rust
 fn register(&self, app: &mut Registrar) {
-    app.singleton(|app| async move {
+    app.singleton(async |app| {
         let config = app.config().section::<InspireConfig>();
 
         Ok(Quotes::new(config.quotes.clone()))

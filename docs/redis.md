@@ -292,7 +292,7 @@ use laravel::Application;
 use laravel::config::redis::ConnectionConfig;
 use laravel::redis::RedisManager;
 
-Application::configure().booted(|app| async move {
+Application::configure().booted(async |app| {
     app.resolve::<RedisManager>().await.add_connection(
         "reports",
         ConnectionConfig::new("redis://reports.internal:6379"),

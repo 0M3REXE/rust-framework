@@ -270,7 +270,7 @@ use serde_json::json;
 pub fn routes(channel: &mut Channels) {
 	channel.private("orders.{order}", authorize_order);
 	channel.presence("rooms.{room}",
-		|Params(room): Params<u64>, rooms: Inject<Rooms>, auth: Auth<User>| async move {
+		async |Params(room): Params<u64>, rooms: Inject<Rooms>, auth: Auth<User>| {
 			let user = auth.user().await?.or_abort(403)?;
 			if !rooms.can_join(user.id, room).await? {
 				return Ok(None);
@@ -319,8 +319,8 @@ Patterns use names without the `private-` or `presence-` prefix. Matching is cas
 The first matching registration decides access. Private handlers return `bool` or `laravel::Result<bool>`. Presence handlers return `Option<Member>` or `laravel::Result<Option<Member>>`. Use a plain return when the decision cannot fail:
 
 ```rust
-channel.private("example-channel", || async { true });
-channel.private("orders.{order}", |Params(order): Params<u64>| async move {
+channel.private("example-channel", async || true);
+channel.private("orders.{order}", async |Params(order): Params<u64>| {
 	order == 42
 });
 ```

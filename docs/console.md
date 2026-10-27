@@ -507,7 +507,7 @@ A progress display borrows the console until it ends, so other output can't inte
 `progress_each` processes a collection one item at a time and advances after each successful callback:
 
 ```rust
-let updated = console.progress_each("Updating users", users, |user, mut progress| async move {
+let updated = console.progress_each("Updating users", users, async |user, mut progress| {
     progress
         .message(format!("Updating {}", user.name))
         .hint(format!("Created on {}", user.created_at));
@@ -526,7 +526,7 @@ The `progress` argument updates the display's message and hint. Name it `_progre
 `spin` runs an async closure behind a spinner and returns its result:
 
 ```rust
-let connection = console.spin("Connecting...", || async {
+let connection = console.spin("Connecting...", async || {
     service.connect().await
 }).await?;
 ```

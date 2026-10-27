@@ -42,7 +42,7 @@ impl ServiceProvider for StripeServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move {
+        app.singleton(async |app| {
             let key = &app.config().section::<StripeConfig>().key;
 
             Ok(Stripe::new(key))
@@ -246,7 +246,7 @@ Laravel Omega applications don't need an `AppServiceProvider`, because the appli
 ```rust
 Application::configure()
     .with_services(|app| {
-        app.singleton(|app| async move {
+        app.singleton(async |app| {
             Ok(Stripe::new(&app.config().section::<StripeConfig>().key))
         });
     })
@@ -258,7 +258,7 @@ Application::configure()
 Your application runs after every provider, in every phase, so it always has the last word. Its config replaces packages' defaults, its services replace theirs, and its `booted` callbacks run once every provider has booted. A `booted` callback receives the `Container` and returns a future. The future returns nothing, or a `laravel::Result` when the callback can fail:
 
 ```rust
-.booted(|app| async move {
+.booted(async |app| {
     app.resolve::<Mailer>().await?.validate()
 })
 ```

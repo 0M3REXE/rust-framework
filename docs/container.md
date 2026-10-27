@@ -180,7 +180,7 @@ Application::configure()
 Most services take some work to build, such as connecting to a database. Register those with `singleton` and an async factory. The factory runs the first time something resolves the service, and it can read the application's final configuration:
 
 ```rust
-app.singleton(|app| async move {
+app.singleton(async |app| {
     let url = &app.config().section::<DatabaseConfig>().url;
 
     Ok(Database::connect(url).await?)
@@ -209,7 +209,7 @@ A value that's ready to use doesn't need a factory. Register it with [`instance`
 Use `bind` when each consumer needs an independently initialized service, such as a report builder with its own accumulated rows:
 
 ```rust
-app.bind(|app| async move {
+app.bind(async |app| {
     let mailer = app.resolve::<Mailer>().await?;
 
     Ok(Report::new(mailer))
@@ -221,7 +221,7 @@ The factory takes the same `Resolver` and returns the same `laravel::Result<T>` 
 For a trait contract, use `bind_as` with a factory returning `Arc<dyn Trait>`:
 
 ```rust
-app.bind_as(|app| async move {
+app.bind_as(async |app| {
     let mailer = app.resolve::<Mailer>().await?;
 
     Ok(Arc::new(Report::new(mailer)) as Arc<dyn Reports>)
@@ -242,7 +242,7 @@ A [service function](#service-functions) takes the services it depends on as arg
 A factory usually resolves services through its `Resolver`. The container detects when services depend on each other in a cycle. A factory whose dependencies lead back to its own service gets an error instead of waiting forever. The container also detects the cycle when the factory calls `laravel::resolve`, or when a task the factory spawns calls it.
 
 ```rust
-app.singleton(|app| async move {
+app.singleton(async |app| {
     let database = app.resolve::<Database>().await?;
 
     Ok(Mailer::new(database))
@@ -278,7 +278,7 @@ pub trait CacheStore: Send + Sync {
 
 impl ServiceProvider for CacheProvider {
     fn register(&self, app: &mut Registrar) {
-        app.singleton_as(|_| async {
+        app.singleton_as(async |_| {
             Ok(Arc::new(FileCache::new()) as Arc<dyn CacheStore>)
         });
     }
@@ -295,10 +295,10 @@ Your application's `with_services` can then replace the binding with another imp
 
 ```rust
 .with_services(|app| {
-    app.singleton(|app| async move {
+    app.singleton(async |app| {
         Ok(RedisCache::connect(app.config()).await?)
     });
-    app.singleton_as(|app| async move {
+    app.singleton_as(async |app| {
         Ok(app.resolve::<RedisCache>().await? as Arc<dyn CacheStore>)
     });
 })
@@ -371,7 +371,7 @@ async fn greeting(cache: Inject<dyn CacheStore>) -> String {
 let app = Application::configure()
     .replace_env(Env::default())
     .with_services(|app| {
-        app.singleton_as(|_| async {
+        app.singleton_as(async |_| {
             let cache = MemoryCache(HashMap::from([
                 ("greeting".to_owned(), "Hello from the cache".to_owned()),
             ]));
@@ -418,7 +418,7 @@ pub enum Cache {
     File(FileStore),
 }
 
-app.singleton(|app| async move {
+app.singleton(async |app| {
     Ok(match app.config().section::<CacheConfig>().driver {
         CacheDriver::Redis => Cache::Redis(RedisStore::connect().await?),
         CacheDriver::File => Cache::File(FileStore::new(app.config().app.storage_path("cache"))),
@@ -432,7 +432,7 @@ app.singleton(|app| async move {
 Configure a service completely in its factory, before returning it. The configuration is already final, so the factory sees every provider's defaults and your application's overrides:
 
 ```rust
-app.singleton(|app| async move {
+app.singleton(async |app| {
     let config = app.config().section::<MailConfig>();
     let mut mailer = Mailer::new();
     mailer.set_sender(&config.sender);
@@ -445,7 +445,7 @@ When the application boots, each provider's async `boot` method receives a `&Con
 
 ```rust
 Application::configure()
-    .booted(|app| async move {
+    .booted(async |app| {
         app.resolve::<Mailer>().await?.validate()?;
 
         Ok(())
@@ -577,7 +577,7 @@ struct Checkout {
     mailer: Arc<Mailer>,
 }
 
-app.singleton(|app| async move {
+app.singleton(async |app| {
     Ok(Checkout {
         mailer: app.resolve::<Mailer>().await?,
     })

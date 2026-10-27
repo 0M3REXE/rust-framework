@@ -35,7 +35,7 @@ The most basic Laravel Omega route pairs a URI with a handler:
 use laravel::routing::Router;
 
 pub fn routes(route: &mut Router) {
-    route.get("/greeting", || async { "Hello World" });
+    route.get("/greeting", async || "Hello World");
 }
 ```
 
@@ -459,7 +459,7 @@ route.fallback(pages::not_found);
 A fallback in your web route file runs the `web` middleware group, like the file's other routes. The application skeleton uses this to render unknown pages with its Inertia [error page](errors.md#error-pages):
 
 ```rust
-route.fallback(|| async { laravel::abort(404) });
+route.fallback(async || laravel::abort(404));
 ```
 
 A fallback handles only URIs under its group's prefix and domain, so your API's fallback handles `/api/..` and your web fallback handles everything else. A fallback answers every method, not only `GET`. Fallbacks run after ordinary routes and [static files](#static-files), and `route:list` shows them at `{prefix}/{fallback}`.
@@ -470,7 +470,7 @@ Like any other route, a fallback can add [middleware](middleware.md#assigning-mi
 use laravel::http::middleware::PreventRequestForgery;
 
 route
-    .fallback(|| async { laravel::abort(404) })
+    .fallback(async || laravel::abort(404))
     .without_middleware::<PreventRequestForgery>();
 ```
 
@@ -496,7 +496,7 @@ Laravel Omega builds services the first time they're used, so a database that's 
 
 ```rust
 Application::configure()
-    .booted(|app| async move {
+    .booted(async |app| {
         app.resolve::<Database>().await?;
 
         Ok(())

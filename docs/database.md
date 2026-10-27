@@ -640,7 +640,7 @@ while let Some(row) = cursor.try_next().await? {
 }
 drop(cursor);
 
-connection.query("SELECT email FROM users").each(|row| async move {
+connection.query("SELECT email FROM users").each(async |row| {
     let email: String = row.try_get("email")?;
     println!("{email}");
     Ok(())
@@ -772,7 +772,7 @@ Sometimes you want to send an email or notify another service only once your dat
 
 ```rust
 async fn announce_order(order_id: i64) -> laravel::Result<()> {
-    laravel::db::after_commit(move || async move {
+    laravel::db::after_commit(async move || {
         tracing::info!(order_id, "Order committed");
         Ok(())
     }).await
@@ -794,7 +794,7 @@ tx.scope(async |tx| {
     announce_order(43).await?;
     Ok(())
 }).await?;
-tx.after_commit(|| async { Ok(()) }).await?;
+tx.after_commit(async || Ok(())).await?;
 tx.commit().await?;
 ```
 
@@ -835,7 +835,7 @@ You can register connections at runtime, such as from a `booted` callback:
 use laravel::{Application, db::DatabaseManager};
 use laravel::config::database::ConnectionConfig;
 
-Application::configure().booted(|app| async move {
+Application::configure().booted(async |app| {
     app.resolve::<DatabaseManager>().await?.add_connection(
         "reporting",
         ConnectionConfig::new("sqlite://storage/app/reporting.sqlite?mode=rwc"),

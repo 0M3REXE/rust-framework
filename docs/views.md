@@ -41,7 +41,7 @@ To create a view, place a file with the `.html` extension in `resources/views`. 
 ```rust
 use laravel::view::{View, data, view};
 
-route.get("/", || async {
+route.get("/", async || {
     view("greeting", data! { name => "James" })
 });
 ```

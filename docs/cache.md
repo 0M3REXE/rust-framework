@@ -297,7 +297,7 @@ Incrementing a value that isn't an integer is an error, and so is going past the
 Often you want to retrieve an item, or compute and store it when it's missing. `remember` does both. Its callback returns a `laravel::Result`, so you can use `?` inside it. If the callback returns an error, `remember` returns the error and caches nothing:
 
 ```rust
-let users: Vec<User> = cache::remember("users", 1.minute(), || async {
+let users: Vec<User> = cache::remember("users", 1.minute(), async || {
     find_active_users().await
 }).await?;
 ```
@@ -310,7 +310,7 @@ When several requests miss at the same time, each request runs the callback. If 
 With `remember`, the request that finds the value expired has to wait while the callback recomputes it. `flexible` avoids that wait. It serves a slightly stale value and refreshes it in the background. It takes how long the value stays fresh, and how long it can serve the value stale:
 
 ```rust
-let stats: Stats = cache::flexible("stats", 5.seconds(), 10.seconds(), || async {
+let stats: Stats = cache::flexible("stats", 5.seconds(), 10.seconds(), async || {
     compute_stats().await
 }).await?;
 ```
@@ -376,7 +376,7 @@ if lock.acquire().await? {
 
 ```rust
 let sent = cache::lock("invoices", 2.minutes())?
-    .get(|| async { send_invoices().await })
+    .get(async || send_invoices().await)
     .await?;
 ```
 
@@ -404,7 +404,7 @@ Call `get` on the wait to run a callback while holding the lock:
 ```rust
 let report = cache::lock("reports", 10.seconds())?
     .block(5.seconds())
-    .get(|| async { generate_report().await })
+    .get(async || generate_report().await)
     .await?;
 ```
 
@@ -562,12 +562,12 @@ impl ServiceProvider for MemcachedProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move {
+        app.singleton(async |app| {
             let server = &app.config().section::<MemcachedConfig>().server;
             Ok(MemcachedStore::connect(server).await?)
         });
 
-        app.cache().extend("memcached", |app, _definition| async move {
+        app.cache().extend("memcached", async |app, _definition| {
             app.resolve::<MemcachedStore>().await
         });
     }
@@ -592,7 +592,7 @@ Driver names are case-insensitive. Later registrations replace earlier ones, inc
 
 ```rust
 Application::configure().with_cache(|cache, _| {
-    cache.extend("memcached", |_app, _definition| async { Ok(MemoryStore::default()) });
+    cache.extend("memcached", async |_app, _definition| Ok(MemoryStore::default()));
 });
 ```
 
@@ -616,7 +616,7 @@ cache.add_store("reports", StoreConfig::custom("memcached").settings(MemcachedSe
 Laravel Omega calls the factory once for each store. Its second argument is a `StoreDefinition`, with the store's `name()`, its `config()`, and `settings::<T>()`, which returns the store's settings:
 
 ```rust
-app.cache().extend("memcached", |_app, definition| async move {
+app.cache().extend("memcached", async |_app, definition| {
     let settings = definition.settings::<MemcachedSettings>()?;
 
     Ok(MemcachedStore::connect(&settings.server).await?)

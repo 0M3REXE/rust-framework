@@ -74,7 +74,7 @@ async fn share(&self, request: &Request) -> laravel::Result<Props> {
 
     Ok(props! {
         status => session.get::<String>("status"),
-        cartCount => inertia::lazy(move || async move {
+        cartCount => inertia::lazy(async move || {
             session.get::<Vec<String>>("cart").unwrap_or_default().len()
         }),
     })
@@ -155,7 +155,7 @@ An `if` block adds its props only when its condition holds. `else if`, `else`, a
 inertia::render("Users/Show", props! {
     user,
     if user.is_admin {
-        stats => inertia::defer(|| async { load_stats().await }),
+        stats => inertia::defer(async || load_stats().await),
     }
     if let Some(team) = user.team {
         team,
@@ -186,7 +186,7 @@ Inertia's prop types control when a prop's data loads and how the client combine
 
 | Prop | Behavior |
 | --- | --- |
-| `inertia::lazy(\|\| async { .. })` | Computed only when the prop is part of the response. |
+| `inertia::lazy(async \|\| { .. })` | Computed only when the prop is part of the response. |
 | `inertia::optional(..)` | Sent only when a partial reload asks for it. |
 | `inertia::defer(..)` | Left out of the first render. The page fetches it right after. |
 | `inertia::always(value)` | Sent with every response, even partial reloads that didn't ask for it. |
@@ -197,8 +197,8 @@ Inertia's prop types control when a prop's data loads and how the client combine
 ```rust
 inertia::render("Dashboard", props! {
     user,
-    stats => inertia::defer(|| async { load_stats().await }),
-    plans => inertia::once(|| async { load_plans().await }),
+    stats => inertia::defer(async || load_stats().await),
+    plans => inertia::once(async || load_plans().await),
 })
 ```
 
@@ -207,7 +207,7 @@ Sibling props resolve concurrently. See the [Inertia library's documentation](ht
 For a prop that may fail, use `inertia::try_lazy`, whose callback returns a `laravel::Result`. Laravel Omega handles its error the same way as an error your handler returns, so `abort` works inside it too. To keep a failing prop from failing the whole page, mark it `.rescue()`. The response then tells Inertia's client that the prop failed.
 
 ```rust
-"invoice" => inertia::try_lazy(move || async move {
+"invoice" => inertia::try_lazy(async move || {
     Invoice::find(id).await?.or_abort(404)
 }),
 ```
@@ -268,7 +268,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 }
 ```
 
-The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(|| async { laravel::abort(404) })`.
+The `Error` component receives `status` and `message` props, along with your shared props. Requests that expect JSON still get JSON, and failures in [debug mode](errors.md#debug-mode) still show the debug page. To render "not found" pages with it too, add a fallback route to your web routes: `route.fallback(async || laravel::abort(404))`.
 
 <a name="rendering-an-error-as-a-page"></a>
 ### Rendering an error as a page

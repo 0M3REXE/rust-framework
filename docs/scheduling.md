@@ -128,8 +128,8 @@ schedule.command("reports:generate")
     .weekdays()
     .between("08:00", "17:00")
     .environments(["staging", "production"])
-    .when(|| async { true })
-    .skip(|| async { false });
+    .when(async || true)
+    .skip(async || false);
 ```
 
 `between` and `unless_between` take inclusive UTC times, and the window can span midnight, such as `23:00` to `04:00`. They compare the minute the scheduler started in, so a window ending at `04:00` includes the `04:00` run.
@@ -241,7 +241,7 @@ Servers recognize a task by its name, cron expression, repeat interval, kind, an
 
 ```rust
 for account in [42, 84] {
-    schedule.call(move || async move {
+    schedule.call(async move || {
         tracing::info!(account, "Checking account");
     }).name(format!("check-account-{account}")).hourly().on_one_runner();
 }
@@ -324,11 +324,11 @@ use laravel::{event::Event, schedule::TaskResult};
 schedule.command("reports:generate")
     .daily()
     .send_output_to("storage/logs/reports.log")
-    .before(|| async { tracing::info!("generating report"); })
-    .after(|result: Event<TaskResult>| async move {
+    .before(async || { tracing::info!("generating report"); })
+    .after(async |result: Event<TaskResult>| {
         tracing::info!(duration = ?result.duration, "report execution complete");
     })
-    .on_failure(|result: Event<TaskResult>| async move {
+    .on_failure(async |result: Event<TaskResult>| {
         tracing::error!(error = ?result.error, output = ?result.output, "report failed");
     });
 ```

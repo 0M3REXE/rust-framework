@@ -31,7 +31,7 @@
 Every handler returns a response to send back to the user's browser. The most basic response is a string, which Laravel Omega sends as plain text:
 
 ```rust
-route.get("/", || async { "Hello World" });
+route.get("/", async || "Hello World");
 ```
 
 To return JSON, wrap any `Serialize` value in `Json`:
@@ -149,7 +149,7 @@ To send HTML, render a [view](views.md), which escapes every value for you:
 ```rust
 use laravel::view::{data, view};
 
-route.get("/about", || async { view("about", data! { company => "Laravel" }) });
+route.get("/about", async || { view("about", data! { company => "Laravel" }) });
 ```
 
 To send markup you already have and trust, such as HTML rendered from Markdown, wrap it with `Html::raw`, which doesn't escape it:
@@ -157,7 +157,7 @@ To send markup you already have and trust, such as HTML rendered from Markdown, 
 ```rust
 use laravel::http::Html;
 
-route.get("/terms", || async { Html::raw(terms_html()) });
+route.get("/terms", async || Html::raw(terms_html()));
 ```
 
 Applications built on the default skeleton render most pages with [Inertia](inertia.md) instead.
@@ -170,7 +170,7 @@ Return a `Redirect` to send the user to another path or URL:
 ```rust
 use laravel::http::Redirect;
 
-route.get("/dashboard", || async { Redirect::to("/home/dashboard") });
+route.get("/dashboard", async || Redirect::to("/home/dashboard"));
 ```
 
 <a name="redirecting-to-routes"></a>
@@ -325,7 +325,7 @@ When it's easier to produce chunks in a loop, use `channel`. Its producer starts
 
 ```rust
 pub async fn answer(model: Inject<Model>) -> Streamed {
-    Streamed::channel(|sender| async move {
+    Streamed::channel(async |sender| {
         let mut tokens = model.complete("Write a haiku");
         while let Some(token) = tokens.next().await {
             sender.send(token?).await?;

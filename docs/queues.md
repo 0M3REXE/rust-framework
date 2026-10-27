@@ -1487,7 +1487,7 @@ use laravel::foundation::ServiceProvider;
 
 impl ServiceProvider for BeanstalkdServiceProvider {
     fn register(&self, app: &mut Registrar) {
-        app.queue().extend("beanstalkd", |_app, definition| async move {
+        app.queue().extend("beanstalkd", async |_app, definition| {
             let settings = definition.settings::<BeanstalkdSettings>()?;
             BeanstalkdDriver::connect(&settings.host).await
         });

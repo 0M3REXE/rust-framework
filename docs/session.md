@@ -319,19 +319,19 @@ impl ServiceProvider for KvSessionProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.singleton(|app| async move {
+        app.singleton(async |app| {
             let config = app.config().section::<KvSessionConfig>();
             Ok(KvClient::new(&config.namespace)?)
         });
 
-        app.singleton(|app| async move {
+        app.singleton(async |app| {
             let client = app.resolve::<KvClient>().await?;
             let config = app.config().section::<KvSessionConfig>();
 
             Ok(KvSessionStore { client, prefix: config.prefix.clone() })
         });
 
-        app.sessions().extend("cloudflare-kv", |app| async move {
+        app.sessions().extend("cloudflare-kv", async |app| {
             app.resolve::<KvSessionStore>().await
         });
     }

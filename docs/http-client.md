@@ -430,7 +430,7 @@ async fn chat() -> laravel::Result<EventStream> {
 
     let pieces = events
         .take_while(|event| std::future::ready(!matches!(event, Ok(event) if event.data() == "[DONE]")))
-        .filter_map(|event| async move {
+        .filter_map(async |event| {
             let delta: Value = event.ok()?.json().ok()?;
             delta["choices"][0]["delta"]["content"].as_str().map(str::to_owned)
         });

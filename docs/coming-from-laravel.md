@@ -344,12 +344,12 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `->withHeaders([...])` | `.with_headers([..])` |
 | `response()->download($path)->deleteFileAfterSend()` | `File::download(path).delete_after_send()` |
 | `response()->streamDownload(fn () => ..., 'users.csv')` | `Download::stream("users.csv", chunks)`, or `Download::new(name, bytes)` |
-| `response()->stream(...)` | `Streamed::new(chunks)`, or `Streamed::channel(\|sender\| async { .. })` |
+| `response()->stream(...)` | `Streamed::new(chunks)`, or `Streamed::channel(async \|sender\| { .. })` |
 | `response()->streamJson([...])` | `JsonStream::new(items).key("users")` |
 | `response()->eventStream(...)` | `laravel::http::sse::EventStream` |
 | `Cache::get('key')`, `cache('key')` | `cache::get::<T>("key").await?` |
 | `Cache::put('key', $value, 300)` | `cache::put("key", &value, 5.minutes()).await?` |
-| `Cache::remember('key', 300, fn () => ...)` | `cache::remember("key", ttl, \|\| async { .. }).await?` |
+| `Cache::remember('key', 300, fn () => ...)` | `cache::remember("key", ttl, async \|\| { .. }).await?` |
 | `Cache::store('redis')` | `cache::store("redis")?` |
 | `php artisan cache:clear` | `cargo run -- cache:clear` |
 | `Redis::get('key')` | `redis::default_connection()?.get("key").await?` |
@@ -367,7 +367,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `app(Stripe::class)`, `resolve(Stripe::class)` | `laravel::resolve::<Stripe>().await?` |
 | `app(Stripe::class)` in a test | `app.resolve::<Stripe>().await` |
 | `$this->swap(Stripe::class, $fake)` in a test | `app.swap(fake)`, or `app.swap_as(fake as Arc<dyn Billing>)` for a contract |
-| `$this->app->singleton(...)` | A [`#[singleton]`](container.md#service-functions) function, or `app.singleton(\|app\| async { .. })` |
+| `$this->app->singleton(...)` | A [`#[singleton]`](container.md#service-functions) function, or `app.singleton(async \|app\| { .. })` |
 | `$request->input('user.name')` | `request.input("user.name")` |
 | `$request->boolean('subscribe')` | `request.boolean("subscribe")` |
 | `$request->date('since')`, `enum(..)`, `float(..)` | `request.get::<T>("since")?` |
@@ -429,7 +429,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `$request->cookie(...)`, `$response->withCookie(...)`, `$response->withoutCookie(...)` | `request.cookie(..)`, `response.with_cookie(..)`, `response.without_cookie(..)` |
 | `cookie('remember', '1', 60 * 24 * 30)`, `Cookie::forever(...)` | `Cookie::new("remember", "1").max_age(30.days())`, `.forever()` |
 | `Crypt::encryptString(...)` | `laravel::crypt::encrypt_string(..)` |
-| `once(fn () => ...)` | A [`#[laravel::once]`](context.md#memoizing-with-once) function, or `laravel::once(\|\| async { .. }).await` |
+| `once(fn () => ...)` | A [`#[laravel::once]`](context.md#memoizing-with-once) function, or `laravel::once(async \|\| { .. }).await` |
 | `Inertia::render('Page', [...])`, `inertia('Page', [...])` | `inertia::render("Page", props! { .. })` |
 | `HandleInertiaRequests::share()` | `inertia::Middleware::share` |
 | `view('users.index', [...])` and Blade | `view("users.index", data! { .. })`, with Jinja templates. See [Blade templates](#translation-blade) |
@@ -603,7 +603,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | `Cache::flexible` defers its refresh until after the response | The refresh starts on a background task right away, without delaying the response |
 | `Cache::many(['a', 'b'])` returns values keyed by key | `cache::many(["a", "b"])` returns them in the keys' order |
 | `CacheHit`, `CacheMissed`, `KeyWritten`, `KeyForgotten`, and the other cache events | A `debug` [log line](cache.md#logging) for each read, write, removal, and flush, with the store, key, and duration but not the value. A failed operation returns its error |
-| `Cache::extend('mongo', fn ($app, $config) => ...)` with an array of settings | `app.cache().extend("mongo", \|app, definition\| async { .. })`, registered like session drivers. A store's own settings are the driver's type, read with `definition.settings::<T>()`, and factories run on the store's first operation |
+| `Cache::extend('mongo', fn ($app, $config) => ...)` with an array of settings | `app.cache().extend("mongo", async \|app, definition\| { .. })`, registered like session drivers. A store's own settings are the driver's type, read with `definition.settings::<T>()`, and factories run on the store's first operation |
 | `Cache::memo()` forgets a value written through the memoized repository, but not one written through `Cache::put` | Any write to the store forgets the memoized value, so a request always reads its own writes |
 | The `null` cache driver keeps nothing | The driver and its store are named `discard`, so `CACHE_STORE=discard` selects it. A `null` value counts as unset for every environment variable |
 | `CACHE_STORE` can name the `array` or `file` store | Neither store exists, so naming one stops the application from starting |
