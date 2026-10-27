@@ -50,6 +50,8 @@ mod passwords;
 #[cfg(feature = "database")]
 pub use database::{Exists, Unique};
 mod dates;
+mod files;
+pub use files::Upload;
 pub(crate) mod messages;
 mod numeric;
 pub use numeric::Number;
@@ -270,6 +272,11 @@ impl<'a> Field<'a> {
 
     fn qualify(&self, name: &str) -> String {
         child_path(self.scope, name)
+    }
+
+    /// Whether the request has a file under this field's name, which counts as a value.
+    fn has_file(&self) -> bool {
+        self.request.is_some_and(|request| request.has_file(self.name))
     }
 
     /// The request being validated, for rules that read the logged-in user or the route.
@@ -877,7 +884,7 @@ async fn validate_rules(
 ) -> crate::Result<bool> {
     let bail = rules.iter().any(|rule| matches!(rule, Rule::Bail));
     for rule in rules {
-        if !rule.implicit() && skips_ordinary_rules(field.value, nullable) {
+        if !rule.implicit() && skips_ordinary_rules(field.value, nullable) && !field.has_file() {
             continue;
         }
         match rule.validate(field).await {

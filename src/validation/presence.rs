@@ -4,7 +4,7 @@ use super::messages::Message;
 use super::{Field, blank};
 
 pub(super) fn required(field: &Field<'_>) -> Option<Message> {
-    expect(field, "required", filled)
+    (!filled(field.value) && !field.has_file()).then(|| Message::new("required"))
 }
 
 pub(super) fn filled_when_present(field: &Field<'_>) -> Option<Message> {

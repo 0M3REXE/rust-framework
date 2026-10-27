@@ -827,6 +827,13 @@ const BUILTINS: &[(&str, &str, Arguments, bool)] = {
         ("one_of", "OneOf", Choices, false),
         ("not_one_of", "NotOneOf", Choices, false),
         ("digits_between", "DigitsBetween", Range, false),
+        ("file", "File", Bare, false),
+        ("image", "Image", Bare, false),
+        ("mimes", "Mimes", Choices, false),
+        ("mime_types", "MimeTypes", Choices, false),
+        ("extensions", "Extensions", Choices, false),
+        ("min_kilobytes", "MinKilobytes", Count, false),
+        ("max_kilobytes", "MaxKilobytes", Count, false),
     ]
 };
 

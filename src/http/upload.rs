@@ -180,11 +180,11 @@ fn base_name(name: &str) -> String {
 /// A request's uploaded files, by their input path: `avatar`, or
 /// `photos.0` for the first of `photos[]`.
 #[derive(Debug, Clone, Default)]
-pub struct Files(Arc<Vec<(String, UploadedFile)>>);
+pub struct Files(Arc<Vec<(String, Arc<UploadedFile>)>>);
 
 impl Files {
     pub(crate) fn get(&self, path: &str) -> Option<&UploadedFile> {
-        self.0.iter().find(|(name, _)| name == path).map(|(_, file)| file)
+        self.0.iter().find(|(name, _)| name == path).map(|(_, file)| &**file)
     }
 
     pub(crate) fn list(&self, path: &str) -> Vec<&UploadedFile> {
@@ -197,13 +197,69 @@ impl Files {
                         .and_then(|rest| rest.strip_prefix('.'))
                         .is_some_and(|index| !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit()))
             })
-            .map(|(_, file)| file)
+            .map(|(_, file)| &**file)
             .collect()
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &UploadedFile)> {
-        self.0.iter().map(|(name, file)| (name.as_str(), file))
+        self.0.iter().map(|(name, file)| (name.as_str(), &**file))
     }
+
+    /// Decode `input` with each file in it, for [`Upload`](crate::validation::Upload) fields.
+    /// Each file's path holds a token naming it, which `Upload` exchanges for the file while
+    /// `decode` runs. A client could send a token as text, but it names only this request's files.
+    pub(crate) fn decode<T>(&self, input: &Map<String, Value>, decode: impl FnOnce(&Map<String, Value>) -> T) -> T {
+        if self.0.is_empty() {
+            return decode(input);
+        }
+
+        let mut input = input.clone();
+        for (path, _) in self.0.iter() {
+            let mut segments = path.split('.');
+            let first = segments.next().unwrap_or_default();
+            let mut target = input.entry(first).or_insert(Value::Null);
+            for segment in segments {
+                if !target.is_object() {
+                    *target = Value::Object(Map::new());
+                }
+                let Value::Object(object) = target else { unreachable!() };
+                target = object.entry(segment).or_insert(Value::Null);
+            }
+            *target = Value::String(format!("{UPLOAD_TOKEN}{path}"));
+        }
+
+        let _decoding = Decoding(DECODING.replace(Some(self.clone())));
+        decode(&input)
+    }
+}
+
+/// Restores the files that were decoding, even when decoding panics, so a later decode on this
+/// thread can't see this request's files.
+struct Decoding(Option<Files>);
+
+impl Drop for Decoding {
+    fn drop(&mut self) {
+        DECODING.set(self.0.take());
+    }
+}
+
+const UPLOAD_TOKEN: &str = "\0laravel-upload:";
+
+std::thread_local! {
+    static DECODING: std::cell::RefCell<Option<Files>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The file a token from [`Files::decode`] names, while it decodes.
+pub(crate) fn decoded(token: &str) -> Option<Arc<UploadedFile>> {
+    let path = token.strip_prefix(UPLOAD_TOKEN)?;
+    DECODING.with_borrow(|files| {
+        let files = files.as_ref()?;
+        files
+            .0
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, file)| Arc::clone(file))
+    })
 }
 
 const SNIFFED: usize = 8192;
@@ -223,7 +279,7 @@ pub async fn read(
     let mut multipart = multer::Multipart::new(stream, boundary);
 
     let mut fields = Vec::new();
-    let mut files: Vec<(String, UploadedFile)> = Vec::new();
+    let mut files: Vec<(String, Arc<UploadedFile>)> = Vec::new();
     let mut read = 0;
     let mut text_read = 0;
 
@@ -271,7 +327,7 @@ pub async fn read(
 
         let file = store(field, first_chunk, client_name).await?;
         read += file.size as usize;
-        files.push((file_path(&name, &files), file));
+        files.push((file_path(&name, &files), Arc::new(file)));
     }
 
     Ok((input::parse_pairs(fields), Files(Arc::new(files)), read))
@@ -323,7 +379,7 @@ async fn next_chunk(field: &mut multer::Field<'_>) -> Result<Option<Bytes>> {
     }
 }
 
-fn file_path(name: &str, files: &[(String, UploadedFile)]) -> String {
+fn file_path(name: &str, files: &[(String, Arc<UploadedFile>)]) -> String {
     let mut path = String::new();
 
     for segment in input::key_segments(name).unwrap_or_else(|| vec![name.to_owned()]) {

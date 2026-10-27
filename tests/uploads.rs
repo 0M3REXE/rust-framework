@@ -7,6 +7,7 @@ use laravel::http::middleware::{LimitBody, LimitUploads};
 use laravel::http::{HeaderValue, Json, Middleware, Next, Request, Response};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
+use laravel::validation::{Upload, Valid, Validate};
 use serde_json::{Value, json};
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR";
@@ -39,6 +40,28 @@ impl Middleware for SeesUploads {
     }
 }
 
+#[derive(serde::Deserialize, Validate)]
+#[validate(public)]
+struct Profile {
+    #[validate(required)]
+    name: String,
+    #[validate(required, image, max_kilobytes = 1)]
+    avatar: Upload,
+}
+
+#[derive(serde::Deserialize, Validate)]
+#[validate(public)]
+struct Import {
+    #[validate(extensions("csv"))]
+    contacts: Option<Upload>,
+    #[validate(required, mimes("jpg", "png"))]
+    photos: Vec<Upload>,
+}
+
+fn png(size: usize) -> Vec<u8> {
+    [PNG, &vec![0; size - PNG.len()]].concat()
+}
+
 fn app() -> Application {
     app_with(|_| {})
 }
@@ -53,6 +76,14 @@ fn app_with(configure: impl FnOnce(&mut laravel::config::Config) + 'static) -> A
         })
         .with_routing(|routing, _| {
             routing.web(|route: &mut Router| {
+                route.post("/profile", async |Valid(profile): Valid<Profile>| {
+                    format!("{}: {}", profile.name, profile.avatar.client_name())
+                });
+                route.post("/import", async |Valid(import): Valid<Import>| {
+                    let photos: Vec<_> = import.photos.iter().map(|photo| photo.client_name()).collect();
+                    let contacts = import.contacts.as_ref().map(|contacts| contacts.client_name());
+                    format!("{} {}", photos.join(" "), contacts.unwrap_or("no contacts"))
+                });
                 route.post("/avatar", |request: Request| async move {
                     Json(json!({
                         "avatar": describe(&request, "avatar"),
@@ -382,4 +413,60 @@ async fn file_inputs_left_empty_dont_count_toward_the_limit() {
 
     response.assert_ok();
     assert_eq!(response.json()["photos"], json!(["1.png", "2.png"]));
+}
+
+#[tokio::test]
+async fn file_rules_check_the_upload_under_the_fields_name() {
+    let app = app();
+    let profile = |avatar: Attachment| app.post("/profile").form([("name", "Taylor")]).attach("avatar", avatar);
+
+    profile(Attachment::from_data(png(1024), "me.png"))
+        .await
+        .assert_ok()
+        .assert_see("Taylor: me.png");
+    app.post("/profile")
+        .form([("name", "Taylor")])
+        .await
+        .assert_invalid_messages(&[("avatar", "The avatar field is required.")]);
+    profile(Attachment::from_data("Just text", "me.png"))
+        .await
+        .assert_invalid_messages(&[("avatar", "The avatar field must be an image.")]);
+    profile(Attachment::from_data(png(1025), "me.png"))
+        .await
+        .assert_invalid_messages(&[("avatar", "The avatar field must not be greater than 1 kilobytes.")]);
+    app.post("/profile")
+        .form([("name", "Taylor"), ("avatar", "me.png")])
+        .await
+        .assert_invalid_messages(&[("avatar", "The avatar field must be an image.")]);
+}
+
+#[tokio::test]
+async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file() {
+    let app = app();
+
+    app.post("/import")
+        .attach("photos[]", Attachment::from_data(PNG, "one.png"))
+        .attach("photos[]", Attachment::from_data(PNG, "two.png"))
+        .await
+        .assert_ok()
+        .assert_see("one.png two.png no contacts");
+    app.post("/import")
+        .attach("photos[]", Attachment::from_data(PNG, "one.png"))
+        .attach("photos[]", Attachment::from_data("Just text", "two.png"))
+        .await
+        .assert_invalid_messages(&[("photos", "The photos field must be a file of type: jpg, png.")]);
+    app.post("/import")
+        .attach("photos[]", Attachment::from_data(PNG, "one.png"))
+        .attach("contacts", Attachment::from_data("a@example.com", "list.CSV"))
+        .await
+        .assert_ok()
+        .assert_see("one.png list.CSV");
+    app.post("/import")
+        .attach("photos[]", Attachment::from_data(PNG, "one.png"))
+        .attach("contacts", Attachment::from_data("a@example.com", "list.txt"))
+        .await
+        .assert_invalid_messages(&[(
+            "contacts",
+            "The contacts field must have one of the following extensions: csv.",
+        )]);
 }

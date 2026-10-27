@@ -786,7 +786,8 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
 | `nullable` is declared in the rules | The derive infers it from `Option<T>`. Manual rules use `.nullable("field")` |
-| `min` and `max` measure strings, numbers, arrays, and files | `min_length` and `max_length` count a string's characters, `min_items` and `max_items` count a collection's entries, and `min_value`, `max_value`, and `between` compare numbers |
+| `min` and `max` measure strings, numbers, arrays, and files | `min_length` and `max_length` count a string's characters, `min_items` and `max_items` count a collection's entries, `min_value`, `max_value`, and `between` compare numbers, and `min_kilobytes` and `max_kilobytes` measure files |
+| `$request->validated('avatar')` is an `UploadedFile` | An `Upload` field holds the file, and `Vec<Upload>` replaces `photos.*` rules. `mimes` and `mime_types` detect the format from the file's bytes, and formats without a signature, such as CSV, need `extensions`. `dimensions` and the `File` rule builder don't exist yet |
 | `decimal` counts places after converting numeric input to PHP text | `decimal` counts places in the submitted numeric string or the original JSON number, including trailing zeroes, so JSON `12.00` passes `decimal(2)`. `multiple_of` uses exact decimal digits within Laravel Omega's finite numeric range, and a zero or nonfinite divisor fails |
 | `gt`, `gte`, `lt`, and `lte` compare numbers, string lengths, collection counts, or file sizes, and accept literal numeric bounds | They compare numbers against another field, relative to the declaring object. A missing, null, or nonnumeric field fails, and the message uses its label. For literal bounds, use `min_value`, `max_value`, or `between` |
 | `date` accepts many formats, and before and after rules also accept date-times, literal bounds, and relative expressions | `date` requires a real `YYYY-MM-DD` date, with a year from `0001` to `9999`. `datetime` requires an RFC 3339 timestamp with an explicit offset, without leap seconds or fractions longer than nine digits. Before and after rules compare another field of the same kind, timestamps to the nanosecond, and a missing, null, or malformed field fails. Typed values use `laravel::time::civil::Date` and `laravel::time::Timestamp` |
@@ -814,7 +815,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel 
 | `unique` and `exists` without a column use the input key, such as `emailAddress` | They use the field's Rust name, such as `email_address`, even when serde renames the input |
 | A `FormRequest` without `authorize()` allows every request, and `rules()` is synchronous | Every validated type implements `ValidatesRequest`, whose `authorize` is required, or is marked `#[validate(public)]`. A handler that validates a type with neither doesn't compile. Both functions are async and return a `laravel::Result` |
 | `current_password` can name a guard | `current_password` checks the application's one session guard |
-| A large rule catalog and translations | Built-in shape, text, format, collection, presence, and conditional rules, plus your own and packages' `ValidationRule`s. There are no translation catalogs or application-wide message overrides yet |
+| A large rule catalog and translations | Built-in shape, text, format, collection, presence, conditional, and file rules, plus your own and packages' `ValidationRule`s. There are no translation catalogs or application-wide message overrides yet |
 
 <a name="differs-views"></a>
 ### Views and templates

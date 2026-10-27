@@ -98,6 +98,20 @@ pub enum Rule {
     /// Require strictly distinct submitted values in a collection.
     /// Comparison is case-sensitive and does not coerce strings or numbers.
     Distinct,
+    /// Require an uploaded file.
+    File,
+    /// Require an uploaded JPEG, PNG, GIF, BMP or WebP image, by its content.
+    Image,
+    /// Require an uploaded file whose content is one of these formats, by extension, such as `pdf`.
+    Mimes(Vec<String>),
+    /// Require an uploaded file whose content is one of these MIME types, such as `image/*`.
+    MimeTypes(Vec<String>),
+    /// Require an uploaded file whose name on the user's computer has one of these extensions.
+    Extensions(Vec<String>),
+    /// Require an uploaded file of at least this many kilobytes.
+    MinKilobytes(usize),
+    /// Allow an uploaded file of at most this many kilobytes.
+    MaxKilobytes(usize),
     /// Require a filled value when another field matches the configured value.
     RequiredIf {
         /// Another input path, relative to the current object.
@@ -1061,6 +1075,68 @@ impl Rule {
         Self::Distinct
     }
 
+    /// Require an uploaded file. The file rules check the request's files under the field's name,
+    /// every one of them for a list such as `photos[]`, and an uploaded file counts as a value for
+    /// [`Rule::required`].
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("resume", [Rule::required(), Rule::file(), Rule::max_kilobytes(5120)]);
+    /// ```
+    #[must_use]
+    pub const fn file() -> Self {
+        Self::File
+    }
+
+    /// Require an uploaded JPEG, PNG, GIF, BMP or WebP image. The rule reads the file's content, not its
+    /// name. SVG isn't accepted, since it can carry scripts.
+    #[must_use]
+    pub const fn image() -> Self {
+        Self::Image
+    }
+
+    /// Require an uploaded file whose content is one of these formats, named by extension, such as
+    /// `pdf` or `zip`. The rule reads the file's content, not its name, so it can't recognize formats
+    /// without a signature, such as plain text or CSV. Use [`Rule::extensions`] for those.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("invoice", [Rule::required(), Rule::mimes(["pdf", "png"])]);
+    /// ```
+    pub fn mimes(extensions: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::Mimes(extensions.into_iter().map(Into::into).collect())
+    }
+
+    /// Require an uploaded file whose content is one of these MIME types, such as `application/pdf`,
+    /// or any type in a family, such as `video/*`. Like [`Rule::mimes`], it reads the file's content.
+    pub fn mime_types(types: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::MimeTypes(types.into_iter().map(Into::into).collect())
+    }
+
+    /// Require an uploaded file whose name on the user's computer has one of these extensions,
+    /// ignoring case. The name is the user's choice, so pair it with [`Rule::mimes`] when the
+    /// format has a signature.
+    ///
+    /// ```
+    /// use laravel::validation::{Rule, Rules};
+    /// let rules = Rules::new().field("contacts", [Rule::required(), Rule::extensions(["csv", "txt"])]);
+    /// ```
+    pub fn extensions(extensions: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        Self::Extensions(extensions.into_iter().map(Into::into).collect())
+    }
+
+    /// Require an uploaded file of at least this many kilobytes, of 1,024 bytes each.
+    #[must_use]
+    pub const fn min_kilobytes(min: usize) -> Self {
+        Self::MinKilobytes(min)
+    }
+
+    /// Allow an uploaded file of at most this many kilobytes, of 1,024 bytes each.
+    #[must_use]
+    pub const fn max_kilobytes(max: usize) -> Self {
+        Self::MaxKilobytes(max)
+    }
+
     /// Allow only these literal keys in a submitted object or array.
     ///
     /// Keys containing dots or asterisks are ordinary names, not paths or wildcards.
@@ -1226,7 +1302,7 @@ impl ValidationRule for Rule {
             accepted, all_empty, all_filled, all_present, any_empty, any_filled, any_present, declined, empty, filled,
             missing, present,
         };
-        use super::{collections, dates, numeric, presence, text};
+        use super::{collections, dates, files, numeric, presence, text};
         let failure = match self {
             Self::Bail => None,
             Self::Custom(rule) => return rule.0.validate(field).await,
@@ -1367,6 +1443,14 @@ impl ValidationRule for Rule {
             Self::Contains(values) => collections::contains(field, values),
             Self::DoesntContain(values) => collections::doesnt_contain(field, values),
             Self::Distinct => collections::distinct(field),
+
+            Self::File => files::file(field)?,
+            Self::Image => files::image(field)?,
+            Self::Mimes(extensions) => files::mimes(field, extensions)?,
+            Self::MimeTypes(types) => files::mime_types(field, types)?,
+            Self::Extensions(extensions) => files::extensions(field, extensions)?,
+            Self::MinKilobytes(min) => files::min_kilobytes(field, *min)?,
+            Self::MaxKilobytes(max) => files::max_kilobytes(field, *max)?,
         };
         failure.map_or(Ok(()), |failure| Err(RuleError::invalid(field.message(&failure))))
     }
@@ -1469,7 +1553,14 @@ impl ValidationRule for Rule {
             | Self::RequiredKeys(_)
             | Self::Contains(_)
             | Self::DoesntContain(_)
-            | Self::Distinct => false,
+            | Self::Distinct
+            | Self::File
+            | Self::Image
+            | Self::Mimes(_)
+            | Self::MimeTypes(_)
+            | Self::Extensions(_)
+            | Self::MinKilobytes(_)
+            | Self::MaxKilobytes(_) => false,
             #[cfg(feature = "database")]
             Self::Unique(_) | Self::Exists(_) => false,
         }

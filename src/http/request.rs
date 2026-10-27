@@ -1108,8 +1108,10 @@ impl Request {
                 .validate_input(input, Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
-            let decoded = super::typed::deserialize_input_with::<T>(input, &|path, message| {
-                validation.decoding_message(path, message)
+            let decoded = self.files.decode(input, |input| {
+                super::typed::deserialize_input_with::<T>(input, &|path, message| {
+                    validation.decoding_message(path, message)
+                })
             });
 
             let mut errors = std::mem::take(&mut validation.errors);

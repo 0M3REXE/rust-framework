@@ -336,6 +336,8 @@ for photo in request.files("photos") {
 
 `all_files` returns every uploaded file along with its name.
 
+To check a file's type and size before using it, declare it as an `Upload` field of a [validated struct](validation.md#files).
+
 A form with uploads can be up to 16 MB, so give routes that accept large files a [`LimitUploads`](middleware.md#body-size) of their own, such as `.middleware(LimitUploads::megabytes(100))`. A form can also upload at most 20 files and send at most 1,000 other fields. The `server` section's [`max_file_uploads` and `max_input_vars`](configuration.md) options change these limits. A form over any limit gets a `413` response.
 
 <a name="file-names-types-and-extensions"></a>

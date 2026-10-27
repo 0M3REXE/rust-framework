@@ -24,6 +24,7 @@
     - [Presence and acceptance](#presence-and-acceptance)
     - [Database records](#database-records)
     - [Current password](#current-password)
+    - [Files](#files)
 - [Conditional rules](#conditional-rules)
 - [Custom messages and labels](#custom-messages-and-labels)
     - [Type errors](#type-errors)
@@ -839,6 +840,50 @@ The rule checks the user of the application's [session guard](authentication.md#
 The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
 
 Handlers rarely read this field. The derive counts the `current_password` rule as a use of the field, so Rust doesn't warn that the field is never read.
+
+<a name="files"></a>
+### Files
+
+Declare an [uploaded file](requests.md#files) as an `Upload` field, with the file's rules on it. The validated struct holds the file, and `Upload` derefs to `UploadedFile`, so the handler can store it:
+
+```rust
+use laravel::http::Redirect;
+use laravel::validation::{Upload, Valid, Validate};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+struct UpdateProfile {
+    #[validate(required, max_length = 255)]
+    name: String,
+    #[validate(required, image, max_kilobytes = 2048)]
+    avatar: Upload,
+    #[validate(mimes("pdf"), max_kilobytes = 10240)]
+    resume: Option<Upload>,
+}
+
+pub async fn update(Valid(profile): Valid<UpdateProfile>) -> laravel::Result<Redirect> {
+    let path = profile.avatar.store("avatars").disk("public").await?;
+    // ...
+}
+```
+
+An uploaded file counts as a value for `required`, so `required` fails when the file input is left empty. Use `Option<Upload>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<Upload>`, and the file rules check every file in the list.
+
+| Attribute | Builder rule | Behavior |
+| --- | --- | --- |
+| `file` | `Rule::file()` | An uploaded file |
+| `image` | `Rule::image()` | A JPEG, PNG, GIF, BMP, or WebP image, judged by the file's contents. SVG fails, since it can carry scripts |
+| `mimes("pdf", "zip")` | `Rule::mimes(["pdf", "zip"])` | A file whose contents are one of these formats, named by extension |
+| `mime_types("video/*")` | `Rule::mime_types(["video/*"])` | A file whose contents are one of these MIME types. `type/*` accepts any subtype |
+| `extensions("csv")` | `Rule::extensions(["csv"])` | A file whose name on the user's computer has one of these extensions, ignoring case |
+| `min_kilobytes = 10` | `Rule::min_kilobytes(10)` | A file of at least 10 kilobytes, of 1,024 bytes each |
+| `max_kilobytes = 2048` | `Rule::max_kilobytes(2048)` | A file of at most 2,048 kilobytes |
+
+`image`, `mimes`, and `mime_types` read the file's bytes, not the name the user gave it, so a renamed text file fails `image`. Formats without a signature, such as plain text and CSV, have no detected type and fail them. Check those with `extensions`, which trusts the user's file name, and treat their contents as untrusted.
+
+The [`LimitUploads`](middleware.md#body-size) middleware rejects an oversized form before validation reads it, so set it above your largest `max_kilobytes`.
+
+File rules read the request. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` decode `Upload` fields. `Rules::validate` checks plain input, and a file rule there fails with a `500`.
 
 <a name="conditional-rules"></a>
 ## Conditional rules
