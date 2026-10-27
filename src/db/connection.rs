@@ -91,8 +91,27 @@ impl<DB: Backend> Connection<DB> {
     /// Acquire a writer connection, opening it on first use. Native queries bypass modification bookkeeping.
     ///
     /// # Errors
-    /// Fails on invalid configuration, connection failure, acquisition timeout, or a closed pool.
+    /// Fails on invalid configuration, connection failure, acquisition timeout, or a closed pool. Fails
+    /// straight away inside a pending transaction of this connection when the pool's only connection is
+    /// the transaction's, since waiting for it would never end.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
+        let single_writer = self
+            .entry
+            .config
+            .write
+            .as_ref()
+            .is_none_or(|write| write.hosts.len() <= 1);
+        if self.entry.config.max_connections == 1 && single_writer && super::callbacks::is_inside(self.entry.id) {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "database connection `{}` has a transaction open around this query, and the transaction \
+                     holds the pool's only connection; run the query through the transaction, with \
+                     `tx.query(..)` or `db::query!(tx, ..)`",
+                    self.entry.name
+                ),
+            ));
+        }
         self.entry
             .pools()
             .writer

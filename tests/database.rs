@@ -1331,6 +1331,35 @@ async fn background_work_begins_its_own_transaction_after_the_one_it_started_in(
     .await
 }
 
+#[tokio::test]
+async fn a_query_beside_a_transaction_that_holds_the_only_connection_fails_straight_away() -> laravel::Result<()> {
+    let app = application();
+
+    app.scope(async {
+        db::transaction(async |tx| {
+            tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
+            let error = tokio::time::timeout(
+                Duration::from_secs(5),
+                db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>(),
+            )
+            .await
+            .expect("a query beside the transaction must not wait for the transaction's connection")
+            .expect_err("the query can't get a connection");
+            assert!(
+                error.to_string().contains("run the query through the transaction"),
+                "{error}"
+            );
+
+            Ok(())
+        })
+        .await?;
+
+        assert_eq!(db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>().await?, Some(0));
+        Ok(())
+    })
+    .await
+}
+
 async fn assert_rejects_nested_begin() -> laravel::Result<()> {
     let connection = db::default_connection_for::<Sqlite>()?;
     let error = tokio::time::timeout(Duration::from_secs(5), connection.begin())
