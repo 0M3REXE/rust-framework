@@ -32,6 +32,12 @@ struct Appointment {
     reminder: Option<String>,
 }
 
+impl Appointment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Schedule {
     #[validate]
@@ -40,6 +46,12 @@ struct Schedule {
     zones: Vec<String>,
     #[validate(each(date_format("%Y-%m-%d")))]
     dates: Vec<String>,
+}
+
+impl Schedule {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

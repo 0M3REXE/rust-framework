@@ -108,6 +108,12 @@ struct Login {
     remember: bool,
 }
 
+impl Login {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct UpdatePassword {
     #[validate(required, current_password)]
@@ -116,10 +122,22 @@ struct UpdatePassword {
     password: Password,
 }
 
+impl UpdatePassword {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct ForgotPassword {
     #[validate(required, email)]
     email: String,
+}
+
+impl ForgotPassword {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -130,6 +148,12 @@ struct ResetPassword {
     email: String,
     #[validate(required, min_length = 8)]
     password: Password,
+}
+
+impl ResetPassword {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 /// The reset links the application has emailed.
@@ -267,11 +291,22 @@ impl RenameTeam {
         Ok(user.is_some_and(|user| user.email == "taylor@example.com"))
     }
 
-    fn rules(request: &Request, rules: Rules) -> Rules {
+    async fn rules(request: &Request, rules: Rules) -> Rules {
         let slug = request.route("team").unwrap_or_default().to_owned();
 
         rules.field("name", [Rule::not_one_of([slug])])
     }
+}
+
+/// Forgets to define `authorize`, so it rejects every request.
+#[derive(Deserialize, Validate)]
+struct Unguarded {
+    #[validate(required)]
+    name: String,
+}
+
+async fn unguarded(Valid(input): Valid<Unguarded>) -> String {
+    input.name
 }
 
 async fn rename_team(team: ValidRequest<RenameTeam>) -> String {
@@ -378,6 +413,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
                 route.put("/teams/{team}", rename_team);
+                route.post("/unguarded", unguarded);
                 route.middleware(RedirectIfAuthenticated).group(|route| {
                     route.post("/forgot-password", send_reset_link);
                     route.post(
@@ -732,6 +768,12 @@ async fn form_types_authorize_the_request_and_add_rules_from_it() {
         .await
         .assert_ok()
         .assert_see("omega is now Omega Labs");
+
+    app.post("/unguarded")
+        .acting_as(&taylor)
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_forbidden();
 }
 
 #[tokio::test]

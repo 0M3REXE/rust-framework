@@ -68,6 +68,12 @@ struct Endpoint {
     ids: Vec<Option<Uuid>>,
 }
 
+impl Endpoint {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct PatternInput {
     #[serde(alias = "product_code")]
@@ -88,12 +94,24 @@ struct PatternInput {
     tags: Vec<Option<String>>,
 }
 
+impl PatternInput {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Batch {
     #[validate]
     endpoints: Vec<Endpoint>,
     #[validate]
     products: Vec<PatternInput>,
+}
+
+impl Batch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -105,11 +123,23 @@ struct DecodedItem {
     ids: Vec<Ulid>,
 }
 
+impl DecodedItem {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
     #[validate]
     items: Vec<DecodedItem>,
+}
+
+impl DecodedBatch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

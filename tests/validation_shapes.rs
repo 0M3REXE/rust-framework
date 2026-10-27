@@ -59,6 +59,12 @@ struct Preferences {
     preferences: BTreeMap<String, Value>,
 }
 
+impl Preferences {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Tags {
     #[serde(alias = "labels")]
@@ -76,10 +82,22 @@ struct Tags {
     sparse: Vec<String>,
 }
 
+impl Tags {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct LiteralKeys {
     #[validate(allowed_keys("a.b", "*", ""), required_keys("a.b", "*"))]
     values: BTreeMap<String, Value>,
+}
+
+impl LiteralKeys {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -97,10 +115,22 @@ struct Group {
     preferences: Option<BTreeMap<String, Value>>,
 }
 
+impl Group {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
+}
+
+impl Groups {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -109,16 +139,34 @@ struct Buckets {
     buckets: Vec<Vec<Option<String>>>,
 }
 
+impl Buckets {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct User {
     #[validate(required)]
     name: String,
 }
 
+impl User {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct UserInput {
     #[validate(allowed_keys("name"), required_keys("name"), nested)]
     user: User,
+}
+
+impl UserInput {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

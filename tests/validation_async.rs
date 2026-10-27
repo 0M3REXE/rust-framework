@@ -56,6 +56,12 @@ struct User {
     age: u32,
 }
 
+impl User {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Batch {
     #[validate]
@@ -63,6 +69,12 @@ struct Batch {
     #[serde(alias = "people")]
     #[validate]
     users: Vec<User>,
+}
+
+impl Batch {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app(unavailable: bool) -> (Application, Calls) {
@@ -243,6 +255,12 @@ struct BailUser {
     other: String,
 }
 
+impl BailUser {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn bail_applies_before_its_position_and_only_stops_its_own_field() {
     let (app, calls) = app(false);
@@ -275,6 +293,12 @@ struct BailLists {
     users: Vec<User>,
     #[validate(each(max_length = 5, Available, bail))]
     names: Vec<String>,
+}
+
+impl BailLists {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]

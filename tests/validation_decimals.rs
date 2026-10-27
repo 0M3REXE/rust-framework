@@ -81,16 +81,34 @@ struct Product {
     increments: Vec<Option<f64>>,
 }
 
+impl Product {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Catalog {
     #[validate]
     products: Vec<Product>,
 }
 
+impl Catalog {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct FloatPrice {
     #[validate(required, decimal(2))]
     price: f64,
+}
+
+impl FloatPrice {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -104,6 +122,12 @@ async fn decimal_fields_preserve_numeric_json_without_binary_float_conversion() 
         #[validate(decimal(2))]
         discount: Option<Decimal>,
         parts: Vec<Decimal>,
+    }
+
+    impl Payment {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
     }
 
     let app = Application::configure()

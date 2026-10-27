@@ -784,6 +784,12 @@ struct NewPayment {
     optional_quantity: Option<u64>,
 }
 
+impl NewPayment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, PartialEq, Deserialize, Serialize, db::Enum)]
 #[serde(rename_all = "snake_case")]
 enum ContactStatus {
@@ -925,6 +931,12 @@ struct NewContact {
     #[validate(required)]
     ipv6: std::net::Ipv6Addr,
     optional_ip: Option<std::net::IpAddr>,
+}
+
+impl NewContact {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn validated_contact_contract(definition: ConnectionConfig) -> laravel::Result<()> {

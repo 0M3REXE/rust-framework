@@ -17,6 +17,12 @@
 //!     rating: Option<f64>,
 //! }
 //!
+//! impl NewUser {
+//!     async fn authorize(_: &laravel::http::Request) -> bool {
+//!         true
+//!     }
+//! }
+//!
 //! async fn store(Valid(user): Valid<NewUser>) -> String {
 //!     format!("Hello, {}", user.name)
 //! }
@@ -110,10 +116,11 @@ pub use laravel_omega_macros::Validate;
 /// Implement this directly for dynamic rules or field paths, or derive it.
 /// The rules inspect submitted values, never deserializer placeholders.
 ///
-/// The derive also runs two optional associated functions that the type defines in its own `impl`
-/// block. `async fn authorize(request: &Request) -> laravel::Result<bool>` runs before validation,
-/// and `false` rejects the request with a `403`. `fn rules(request: &Request, rules: Rules) ->
-/// Rules` receives the declared rules and returns the rules to validate with.
+/// The derive also runs two associated functions that the type defines in its own `impl` block.
+/// `async fn authorize(request: &Request) -> bool` runs before validation, and `false` rejects the
+/// request with a `403`. A type without `authorize` rejects every request. The optional
+/// `async fn rules(request: &Request, rules: Rules) -> Rules` receives the declared rules and returns
+/// the rules to validate with. Either function may return a `laravel::Result` instead.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't declare validation rules",
     label = "`{Self}` doesn't implement `Validate`",
@@ -123,23 +130,27 @@ pub trait Validate {
     /// The input's declared rules, in declaration order. Nested and list types use these.
     fn declared_rules() -> Rules;
 
-    /// Whether the request may submit this input, checked before validation. `true` unless the
-    /// type defines `authorize`.
+    /// Whether the request may submit this input, checked before validation. `false` unless the
+    /// type defines `authorize`, so a type that forgets it rejects every request.
     ///
     /// # Errors
     ///
     /// Fails when the check can't run, such as when the user can't be loaded.
     fn authorize_request(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
         let _ = request;
-        async { Ok(true) }
+        missing_authorize::<Self>();
+        async { Ok(false) }
     }
 
     /// The rules to validate a request with: the declared rules, or what the type's `rules`
     /// function returns for them.
-    #[must_use]
-    fn request_rules(request: &Request) -> Rules {
+    ///
+    /// # Errors
+    ///
+    /// Fails when the type's `rules` function fails, such as on a malformed route parameter.
+    fn request_rules(request: &Request) -> impl Future<Output = crate::Result<Rules>> + Send {
         let _ = request;
-        Self::declared_rules()
+        async { Ok(Self::declared_rules()) }
     }
 
     /// The form the input's errors belong to, `default` unless the derive names
@@ -159,7 +170,7 @@ impl<T: Validate> Validate for Box<T> {
         T::authorize_request(request)
     }
 
-    fn request_rules(request: &Request) -> Rules {
+    fn request_rules(request: &Request) -> impl Future<Output = crate::Result<Rules>> + Send {
         T::request_rules(request)
     }
 
@@ -172,14 +183,70 @@ impl<T: Validate> Validate for Box<T> {
 /// The type's own functions take precedence, because Rust resolves inherent functions first.
 #[doc(hidden)]
 pub trait __ValidateHooks {
-    fn authorize(request: &Request) -> impl Future<Output = crate::Result<bool>> + Send {
+    fn authorize(request: &Request) -> impl Future<Output = bool> + Send {
         let _ = request;
-        async { Ok(true) }
+        missing_authorize::<Self>();
+        async { false }
     }
 
-    fn rules(request: &Request, rules: Rules) -> Rules {
+    fn rules(request: &Request, rules: Rules) -> impl Future<Output = Rules> + Send {
         let _ = request;
-        rules
+        async { rules }
+    }
+}
+
+/// Warn that a type without `authorize` rejects every request, so the `403` isn't a mystery.
+fn missing_authorize<T: ?Sized>() {
+    tracing::warn!(
+        "`{}` has no `authorize` function, so it rejects every request with a 403; define \
+         `async fn authorize(request: &Request) -> bool` on it",
+        std::any::type_name::<T>()
+    );
+}
+
+/// What a type's `authorize` function may return: `bool` or `laravel::Result<bool>`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`authorize` returns `{Self}`",
+    label = "expected `bool` or `laravel::Result<bool>`",
+    note = "write `async fn authorize(request: &Request) -> bool`"
+)]
+pub trait __IntoAuthorization {
+    fn into_authorization(self) -> crate::Result<bool>;
+}
+
+impl __IntoAuthorization for bool {
+    fn into_authorization(self) -> crate::Result<bool> {
+        Ok(self)
+    }
+}
+
+impl __IntoAuthorization for crate::Result<bool> {
+    fn into_authorization(self) -> crate::Result<bool> {
+        self
+    }
+}
+
+/// What a type's `rules` function may return: `Rules` or `laravel::Result<Rules>`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`rules` returns `{Self}`",
+    label = "expected `Rules` or `laravel::Result<Rules>`",
+    note = "write `async fn rules(request: &Request, rules: Rules) -> Rules`"
+)]
+pub trait __IntoRules {
+    fn into_rules(self) -> crate::Result<Rules>;
+}
+
+impl __IntoRules for Rules {
+    fn into_rules(self) -> crate::Result<Rules> {
+        Ok(self)
+    }
+}
+
+impl __IntoRules for crate::Result<Rules> {
+    fn into_rules(self) -> crate::Result<Rules> {
+        self
     }
 }
 
@@ -876,6 +943,12 @@ where
 /// struct Login {
 ///     #[validate(required, email)]
 ///     email: String,
+/// }
+///
+/// impl Login {
+///     async fn authorize(_: &laravel::http::Request) -> bool {
+///         true
+///     }
 /// }
 ///
 /// async fn login(login: ValidRequest<Login>) -> String {

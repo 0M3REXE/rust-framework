@@ -78,6 +78,12 @@ struct Appointment {
     slots: Vec<Option<Timestamp>>,
 }
 
+impl Appointment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Schedule {
     starts_at: Timestamp,
@@ -87,10 +93,22 @@ struct Schedule {
     appointments: Vec<Appointment>,
 }
 
+impl Schedule {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Deadline {
     #[validate(datetime, label = "booking deadline")]
     at: Timestamp,
+}
+
+impl Deadline {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -102,10 +120,22 @@ struct Offer {
     ends_at: Timestamp,
 }
 
+impl Offer {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Raw {
     #[validate(datetime)]
     at: String,
+}
+
+impl Raw {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

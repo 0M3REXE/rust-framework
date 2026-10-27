@@ -51,6 +51,12 @@ struct Input {
     contact: Option<String>,
 }
 
+impl Input {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Child {
     #[serde(alias = "nickname")]
@@ -71,6 +77,12 @@ struct Child {
     tags: Option<Vec<String>>,
 }
 
+impl Child {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Parent {
     #[serde(alias = "members")]
@@ -79,6 +91,12 @@ struct Parent {
     #[serde(alias = "home")]
     #[validate]
     child: Option<Child>,
+}
+
+impl Parent {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {
@@ -230,6 +248,12 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
         #[validate(each(label = "score", messages(integer = ":Attribute #:position must be whole.")))]
         scores: Vec<u32>,
     }
+
+    impl Decode {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
+    }
     let mut request = Request::from_http(
         http::Request::post("/")
             .header("content-type", "application/json")
@@ -310,6 +334,12 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
             each(required, messages(required = "Fill tag #:position."))
         )]
         tags: Option<Vec<Option<String>>>,
+    }
+
+    impl Tags {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
     }
     let rules = Tags::declared_rules();
     assert_eq!(
@@ -429,6 +459,12 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         nonzero: std::num::NonZeroU32,
         #[validate(messages(required = "Pick something."))]
         enabled: bool,
+    }
+
+    impl Decode {
+        async fn authorize(_: &laravel::http::Request) -> bool {
+            true
+        }
     }
     let mut request = Request::from_http(
         http::Request::post("/")

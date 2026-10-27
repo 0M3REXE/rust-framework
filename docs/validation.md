@@ -51,6 +51,7 @@ Almost every application needs to check the data its users send. Laravel Omega l
 To get started, derive `Deserialize` and `Validate` on a struct and take `Valid<T>` as the handler's last argument:
 
 ```rust
+use laravel::http::Request;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
@@ -62,13 +63,21 @@ struct NewUser {
     nickname: Option<String>,
 }
 
+impl NewUser {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
     // Store the user...
     Redirect::route(users::index, ())
 }
 ```
 
-That's it. Your handler runs only once the input fits both the type and its rules.
+Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
+
+Every type you validate from a request defines `authorize`. A type without it rejects every request with a `403`, so a missing or misspelled `authorize` can't let a request through. `NewUser` above lets anyone submit it. The rule examples later on this page leave `authorize` out to stay short.
 
 The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -108,7 +117,7 @@ Each field has an array of messages, and nested fields use dotted keys such as `
 <a name="request-hooks"></a>
 ## Authorization and rules from the request
 
-An input type can also decide who may submit it and add rules that depend on the request. Define `authorize`, `rules`, or both in the type's own `impl` block. The derive finds them by name, and `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all run them:
+An input type decides who may submit it, and it can add rules that depend on the request. Define `authorize`, and optionally `rules`, in the type's own `impl` block. The derive finds them by name, and `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all run them:
 
 ```rust
 use laravel::http::Request;
@@ -127,7 +136,7 @@ impl UpdateTeam {
         Ok(user.is_some_and(|user| user.is_admin))
     }
 
-    fn rules(request: &Request, rules: Rules) -> Rules {
+    async fn rules(request: &Request, rules: Rules) -> Rules {
         let team: Option<i64> = request.route("team").and_then(|id| id.parse().ok());
 
         rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)])
@@ -139,21 +148,31 @@ pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect>
 }
 ```
 
-Both functions are optional. Without them, every request may submit the type, and validation uses its declared rules. If you misspell a function's name, the derive doesn't find it, and Rust warns that the function is never used.
+Without `authorize`, the type rejects every request with a `403`, and Laravel Omega logs a warning that names the type. Without `rules`, validation uses the declared rules. If you misspell either name, the derive doesn't find the function, and Rust warns that the function is never used.
 
 `authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules.
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and its input isn't validated. An error from `authorize`, such as a database outage, stops the request as an operational error.
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and its input isn't validated.
 
-`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services.
+`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `bool`, or `laravel::Result<bool>` when it uses `?`, as `UpdateTeam` does above. An error from `authorize`, such as a database outage, stops the request as an operational error.
+
+For a form that anyone may submit, such as a login or contact form, return `true`:
+
+```rust
+impl Login {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+```
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
 
-`rules` receives the request and the type's declared rules, and returns the rules to validate with. Use it for rules that need the request, such as a [`unique`](#database-records) rule that skips the record in the route. `field` appends to a field's declared rules, so in `UpdateTeam` above, `required` and `max_length` run before `unique`.
+`rules` is an async function. It receives the request and the type's declared rules, and returns the rules to validate with. It returns `Rules`, or `laravel::Result<Rules>` when it uses `?` for a lookup that can fail. An error stops validation as an operational error. Use it for rules that need the request, such as a [`unique`](#database-records) rule that skips the record in the route. `field` appends to a field's declared rules, so in `UpdateTeam` above, `required` and `max_length` run before `unique`.
 
 `ignore` binds the ID as its Rust type, so parse a route parameter into the type of the key column, as above. A `None` skips no row.
 
@@ -270,10 +289,14 @@ impl Validate for NewUser {
             .field("nickname", [Rule::string(), Rule::max_length(100)])
             .nullable("nickname")
     }
+
+    async fn authorize_request(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
 }
 ```
 
-Field paths use dot notation, such as `address.city` and `items.0.name`. A hand-written `Validate` can also override `authorize_request` and `request_rules`, which the derive implements with the type's `authorize` and `rules` functions. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
+Field paths use dot notation, such as `address.city` and `items.0.name`. A hand-written `Validate` implements `authorize_request`, which rejects every request by default, and can override `request_rules`. The derive implements both with the type's `authorize` and `rules` functions. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
 
 <a name="rules"></a>
 ## Rules

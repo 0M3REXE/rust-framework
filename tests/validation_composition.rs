@@ -20,6 +20,12 @@ struct Address {
     postal_code: Option<String>,
 }
 
+impl Address {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Shipment {
     delivery: String,
@@ -30,6 +36,12 @@ struct Shipment {
     address: Option<Address>,
     #[validate(prohibited_if("delivery", "pickup"))]
     instructions: Option<String>,
+}
+
+impl Shipment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
@@ -43,6 +55,12 @@ struct Checkout {
     contact_code: Option<String>,
     #[validate(confirmed)]
     password: Option<String>,
+}
+
+impl Checkout {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn store(Valid(input): Valid<Checkout>) -> Json<Checkout> {
@@ -164,6 +182,12 @@ struct Generic<T> {
     value: T,
 }
 
+impl<T> Generic<T> {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Recursive {
@@ -171,6 +195,12 @@ struct Recursive {
     name: String,
     #[validate]
     child: Option<Box<Recursive>>,
+}
+
+impl Recursive {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -217,6 +247,12 @@ struct BareProfile {
     #[validate]
     #[validate(max_items = 2)]
     previous_addresses: Option<Vec<Option<Address>>>,
+}
+
+impl BareProfile {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -274,6 +310,12 @@ struct RequiredNested {
     address: Option<Address>,
 }
 
+impl RequiredNested {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn required_nested_empty_object_stops_child_rules() {
     let app = Application::configure()
@@ -305,6 +347,12 @@ struct ConditionalScalars {
     label: Option<String>,
     #[validate(required_if("count", 2))]
     explanation: Option<String>,
+}
+
+impl ConditionalScalars {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -357,6 +405,12 @@ struct Siblings {
     #[validate(SameAsSibling)]
     actual: String,
 }
+
+impl Siblings {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Scoped {
@@ -364,6 +418,12 @@ struct Scoped {
     object: Siblings,
     #[validate(each)]
     items: Vec<Siblings>,
+}
+
+impl Scoped {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]

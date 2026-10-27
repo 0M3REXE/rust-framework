@@ -62,10 +62,22 @@ struct Registration {
     tag_ids: Vec<i64>,
 }
 
+impl Registration {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
+}
+
+impl Profile {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -74,16 +86,34 @@ struct EditUser {
     email: String,
 }
 
+impl EditUser {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct EditTeam {
     #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
     name: String,
 }
 
+impl EditTeam {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct RenameTeam {
     #[validate(required, max_length = 10)]
     name: String,
+}
+
+impl RenameTeam {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {

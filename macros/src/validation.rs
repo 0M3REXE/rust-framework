@@ -151,13 +151,18 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
                 #[allow(unused_imports)]
                 use ::laravel::validation::__ValidateHooks as _;
-                Self::authorize(request)
+                let authorized = Self::authorize(request);
+                async move { ::laravel::validation::__IntoAuthorization::into_authorization(authorized.await) }
             }
 
-            fn request_rules(request: &::laravel::http::Request) -> ::laravel::validation::Rules {
+            fn request_rules(
+                request: &::laravel::http::Request,
+            ) -> impl ::core::future::Future<Output = ::laravel::Result<::laravel::validation::Rules>>
+                   + ::core::marker::Send {
                 #[allow(unused_imports)]
                 use ::laravel::validation::__ValidateHooks as _;
-                Self::rules(request, <Self as ::laravel::validation::Validate>::declared_rules())
+                let rules = Self::rules(request, <Self as ::laravel::validation::Validate>::declared_rules());
+                async move { ::laravel::validation::__IntoRules::into_rules(rules.await) }
             }
             #form
         }

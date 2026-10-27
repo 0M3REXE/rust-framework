@@ -71,12 +71,24 @@ struct Order {
     measurements: Vec<Option<f64>>,
 }
 
+impl Order {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Validate)]
 struct Extremes {
     #[validate(between(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727))]
     signed: i128,
     #[validate(min_value = 340282366920938463463374607431768211455)]
     unsigned: u128,
+}
+
+impl Extremes {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

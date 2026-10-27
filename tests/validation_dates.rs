@@ -80,6 +80,12 @@ struct Booking {
     visits: Vec<Option<Date>>,
 }
 
+impl Booking {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Itinerary {
     starts_on: Date,
@@ -89,10 +95,22 @@ struct Itinerary {
     bookings: Vec<Booking>,
 }
 
+impl Itinerary {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Limits {
     #[validate(date, label = "booking deadline")]
     deadline: Date,
+}
+
+impl Limits {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -107,12 +125,24 @@ struct Offer {
     ends_on: Date,
 }
 
+impl Offer {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct DefaultDates {
     #[serde(default)]
     starts_on: Date,
     #[validate(after_or_equal("starts_on"))]
     ends_on: Date,
+}
+
+impl DefaultDates {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

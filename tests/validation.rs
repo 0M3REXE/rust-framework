@@ -22,11 +22,23 @@ struct NewUser {
     nickname: Option<String>,
 }
 
+impl NewUser {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Address {
     #[validate(required)]
     city: String,
     country: String,
+}
+
+impl Address {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 async fn store(Valid(user): Valid<NewUser>) -> Json<NewUser> {
@@ -310,6 +322,12 @@ struct Renamed {
     defaulted: String,
 }
 
+impl Renamed {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[tokio::test]
 async fn rules_use_serde_names_aliases_and_submitted_values_before_defaults() {
     let request = Request::from_http(
@@ -346,6 +364,9 @@ struct Item {
 impl Validate for Nested {
     fn declared_rules() -> Rules {
         Rules::new().field("items.0.name", [Rule::required(), Rule::string(), Rule::max_length(2)])
+    }
+    async fn authorize_request(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -499,6 +520,13 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
 struct Login {
     #[validate(required)]
     email: String,
+}
+
+#[cfg(any(feature = "minijinja", feature = "inertia"))]
+impl Login {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[cfg(feature = "minijinja")]

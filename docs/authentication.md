@@ -190,6 +190,12 @@ pub struct Login {
     remember: bool,
 }
 
+impl Login {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
     auth.attempt(&form.email, &form.password).remember(form.remember).await?;
 
@@ -464,6 +470,12 @@ pub struct UpdatePassword {
     password: Password,
 }
 
+impl UpdatePassword {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
+}
+
 pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> laravel::Result<Redirect> {
     auth.update_password(&form.password).await?;
 
@@ -515,6 +527,12 @@ use serde::Deserialize;
 pub struct ForgotPassword {
     #[validate(required, email)]
     email: String,
+}
+
+impl ForgotPassword {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
 }
 
 pub async fn send_reset_link(
@@ -571,6 +589,12 @@ pub struct ResetPassword {
     email: String,
     #[validate(required, min_length = 8, confirmed)]
     password: Password,
+}
+
+impl ResetPassword {
+    async fn authorize(_: &Request) -> bool {
+        true
+    }
 }
 
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {

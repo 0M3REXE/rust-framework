@@ -151,6 +151,12 @@ struct Signup {
     admin: Option<Value>,
 }
 
+impl Signup {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 fn app() -> Application {
     Application::configure()
         .replace_env(Env::default())
@@ -221,10 +227,22 @@ struct Shipment {
     repeated_address: Option<String>,
 }
 
+impl Shipment {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Shipments {
     #[validate]
     shipments: Vec<Shipment>,
+}
+
+impl Shipments {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]
@@ -369,6 +387,12 @@ struct Catalog {
     not_one_of: Option<Value>,
     #[validate(digits_between(2, 4), messages(digits_between = "Custom :attribute."))]
     digits_between: Option<Value>,
+}
+
+impl Catalog {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[tokio::test]

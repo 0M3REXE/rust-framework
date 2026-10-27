@@ -985,8 +985,8 @@ impl Request {
 
     /// Decode and validate input with the rules declared on `T`.
     ///
-    /// First, `T`'s `authorize` function runs, if it has one. Then validation uses the rules
-    /// that `T`'s `rules` function returns, or the declared rules. Both rule and decoding errors
+    /// First, `T`'s `authorize` function runs. A type without one rejects the request. Then
+    /// validation uses the rules that `T`'s `rules` function returns, or the declared rules. Both rule and decoding errors
     /// are collected, even when another field prevents the type from being constructed. Catch the
     /// errors to render a form with `422`, or use `?` for the normal validation response.
     ///
@@ -994,7 +994,7 @@ impl Request {
     ///
     /// JSON and API requests receive `422`. Browser requests with a session
     /// redirect back with errors and old input. Passwords aren't flashed.
-    /// When `authorize` returns `false`, validation fails with a `403`.
+    /// When `authorize` returns `false`, or `T` has no `authorize`, validation fails with a `403`.
     /// Operational failures in async rules abort validation and reach the normal
     /// exception handler. Match [`ValidationError::Invalid`](crate::validation::ValidationError::Invalid)
     /// to handle field errors, or use `?` to propagate either kind of failure.
@@ -1054,7 +1054,7 @@ impl Request {
                     "This action is unauthorized.",
                 )));
             }
-            let rules = rules(T::request_rules(self));
+            let rules = rules(T::request_rules(self).await.map_err(ValidationError::Failed)?);
             let mut validation = rules
                 .validate_input(input, Some(self))
                 .await

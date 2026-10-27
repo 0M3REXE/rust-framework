@@ -68,6 +68,12 @@ struct PriceRange {
     samples: Vec<Option<f64>>,
 }
 
+impl PriceRange {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Catalog {
     minimum: u64,
@@ -77,10 +83,22 @@ struct Catalog {
     ranges: Vec<PriceRange>,
 }
 
+impl Catalog {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct Limits {
     #[validate(label = "Price floor")]
     floor: u64,
+}
+
+impl Limits {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -92,12 +110,24 @@ struct Offer {
     amount: u64,
 }
 
+impl Offer {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 #[derive(Deserialize, Serialize, Validate)]
 struct DefaultRange {
     #[serde(default)]
     minimum: u64,
     #[validate(gte("minimum"))]
     maximum: u64,
+}
+
+impl DefaultRange {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
 }
 
 fn app() -> Application {

@@ -68,6 +68,12 @@ struct Contact {
     endpoints: Vec<Option<String>>,
 }
 
+impl Contact {
+    async fn authorize(_: &laravel::http::Request) -> bool {
+        true
+    }
+}
+
 fn app() -> Application {
     Application::configure()
         .replace_env(Env::default())
