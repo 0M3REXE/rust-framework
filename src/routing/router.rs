@@ -134,7 +134,7 @@ impl Router {
         T: 'static,
     {
         let handler =
-            method_filter(methods).map_or_else(MethodRouter::new, |filter| axum::routing::on(filter, handler));
+            method_filter(methods).map_or_else(MethodRouter::new, |filter| handler.into_method_router(filter));
         let mut route = self.route(methods, uri, handler, type_name::<H>());
         route.target = Target::Handler(TypeId::of::<H>());
 
@@ -303,7 +303,7 @@ impl Router {
         T: 'static,
     {
         // Use explicit methods because route layers can't wrap Axum's method fallback...
-        let handler = axum::routing::on(ANY_FILTER, handler);
+        let handler = handler.into_method_router(ANY_FILTER);
         let fallback = self.route(ANY, "{fallback}", handler, type_name::<H>());
 
         let index = self.fallbacks.len();

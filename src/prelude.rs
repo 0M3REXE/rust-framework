@@ -27,7 +27,7 @@
 pub use crate::OrAbort;
 pub use crate::container::Inject;
 pub use crate::foundation::Application;
-pub use crate::http::{IntoResponse, Json, Redirect, Request, Response, ResponseExt, StatusCode};
+pub use crate::http::{IntoResponse, Json, Redirect, Request, Response, StatusCode};
 pub use crate::routing::{Params, Router};
 pub use crate::session::Session;
 pub use crate::str::Str;

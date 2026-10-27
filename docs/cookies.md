@@ -41,10 +41,10 @@ use laravel::http::Response;
 Response::new("Saved").with_cookie(("theme", "dark"))
 ```
 
-Redirects, views, files, and streams have the same method. Other response types, such as `Json`, get it from the `ResponseExt` trait, which is in `laravel::prelude`:
+Redirects, views, files, and streams have the same method. Other response types, such as `Json`, get it from the `IntoResponse` trait, which is in `laravel::prelude`:
 
 ```rust
-use laravel::http::{Json, Redirect, ResponseExt};
+use laravel::http::{IntoResponse, Json, Redirect};
 
 let redirect = Redirect::to("/").with_cookie(("theme", "dark"));
 

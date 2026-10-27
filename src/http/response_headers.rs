@@ -1,11 +1,9 @@
-use std::fmt;
 use std::panic::Location;
 use std::sync::Arc;
 
-use axum::response::IntoResponse;
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
-use super::{HttpResponse, Response};
+use super::HttpResponse;
 use crate::error::Error;
 
 /// Send a header in `target`, replacing any of the same name, or fail the
@@ -76,7 +74,7 @@ impl PendingHeaders {
 
     pub(crate) fn finish(&self, mut response: HttpResponse) -> HttpResponse {
         if let Some(error) = self.failure() {
-            return error.into_response();
+            return axum::response::IntoResponse::into_response(error);
         }
         apply(response.headers_mut(), &self.map);
         response
@@ -190,70 +188,3 @@ macro_rules! header_methods {
 }
 
 pub(crate) use header_methods;
-
-/// Cookie and header methods for responses that aren't Laravel Omega's,
-/// such as `Json`, strings and tuples. Each method turns the response into a
-/// [`Response`], which has the rest of the methods. Laravel Omega's own
-/// responses have these methods themselves, returning their own type.
-///
-/// ```
-/// use laravel::http::{Json, ResponseExt};
-///
-/// async fn status() -> laravel::http::Response {
-///     Json(["ok"]).with_header("cache-control", "no-store")
-/// }
-/// ```
-///
-/// It's in [`laravel::prelude`](crate::prelude).
-pub trait ResponseExt: IntoResponse + Sized {
-    /// Send a cookie with this response, replacing the same name, path and domain.
-    ///
-    /// ```
-    /// use laravel::http::{Json, ResponseExt};
-    ///
-    /// let response = Json(["ok"]).with_cookie(("theme", "dark"));
-    /// ```
-    fn with_cookie(self, cookie: impl Into<crate::cookie::Cookie>) -> Response {
-        Response::new(self).with_cookie(cookie)
-    }
-
-    /// Remove a browser cookie. Pass a name, or a [`Cookie`](crate::cookie::Cookie)
-    /// with the path and domain used when setting it.
-    ///
-    /// ```
-    /// use laravel::http::ResponseExt;
-    ///
-    /// let response = "Signed out".without_cookie("remember");
-    /// ```
-    fn without_cookie(self, cookie: impl Into<crate::cookie::Removal>) -> Response {
-        Response::new(self).without_cookie(cookie)
-    }
-
-    /// Send a header with the response. It replaces any of the same name.
-    /// A name or value that isn't a valid header makes the response a `500` error.
-    #[track_caller]
-    fn with_header<K, V>(self, name: K, value: V) -> Response
-    where
-        K: TryInto<HeaderName>,
-        K::Error: fmt::Debug,
-        V: TryInto<HeaderValue>,
-        V::Error: fmt::Debug,
-    {
-        Response::new(self).with_header(name, value)
-    }
-
-    /// Send several headers with the response.
-    /// A name or value that isn't a valid header makes the response a `500` error.
-    #[track_caller]
-    fn with_headers<K, V>(self, headers: impl IntoIterator<Item = (K, V)>) -> Response
-    where
-        K: TryInto<HeaderName>,
-        K::Error: fmt::Debug,
-        V: TryInto<HeaderValue>,
-        V::Error: fmt::Debug,
-    {
-        Response::new(self).with_headers(headers)
-    }
-}
-
-impl<T: IntoResponse> ResponseExt for T {}

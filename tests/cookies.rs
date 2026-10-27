@@ -1,7 +1,7 @@
 use laravel::Application;
 use laravel::config::Env;
 use laravel::cookie::{Cookie, SameSite};
-use laravel::http::{Json, Redirect, Request, Response, ResponseExt, header};
+use laravel::http::{IntoResponse, Json, Redirect, Request, Response, header};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::ToSpan;

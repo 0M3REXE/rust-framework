@@ -719,7 +719,7 @@ async fn missing_config_sections_are_server_errors() {
 
 #[tokio::test]
 async fn created_and_no_content_respond_with_their_statuses() {
-    use laravel::http::{Created, NoContent, ResponseExt, header};
+    use laravel::http::{Created, IntoResponse, NoContent, header};
 
     let app = Application::configure()
         .replace_env(Env::default())
@@ -742,4 +742,30 @@ async fn created_and_no_content_respond_with_their_statuses() {
     let deleted = app.delete("/users/7").await;
     deleted.assert_no_content().assert_header_missing("content-type");
     assert_eq!(deleted.text(), "");
+}
+
+#[tokio::test]
+async fn into_response_returns_a_laravel_response() {
+    use laravel::http::{IntoResponse, Response};
+
+    async fn queued() -> laravel::Result<Response> {
+        Ok((StatusCode::ACCEPTED, "Queued")
+            .into_response()
+            .with_header("x-queue", "imports"))
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/imports", queued);
+            });
+        })
+        .create();
+
+    app.post("/imports")
+        .await
+        .assert_status(202)
+        .assert_header("x-queue", "imports")
+        .assert_see("Queued");
 }
