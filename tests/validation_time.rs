@@ -4,7 +4,7 @@ use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::{Timestamp, civil::Date};
-use laravel::validation::{Rule, Rules, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -32,9 +32,9 @@ struct Appointment {
     reminder: Option<String>,
 }
 
-impl Appointment {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Appointment {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -48,9 +48,9 @@ struct Schedule {
     dates: Vec<String>,
 }
 
-impl Schedule {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Schedule {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

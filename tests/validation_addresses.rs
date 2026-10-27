@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -68,9 +68,9 @@ struct Contact {
     endpoints: Vec<Option<String>>,
 }
 
-impl Contact {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Contact {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

@@ -7,7 +7,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -59,9 +59,9 @@ struct Preferences {
     preferences: BTreeMap<String, Value>,
 }
 
-impl Preferences {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Preferences {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -82,9 +82,9 @@ struct Tags {
     sparse: Vec<String>,
 }
 
-impl Tags {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Tags {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -94,9 +94,9 @@ struct LiteralKeys {
     values: BTreeMap<String, Value>,
 }
 
-impl LiteralKeys {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for LiteralKeys {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -115,21 +115,15 @@ struct Group {
     preferences: Option<BTreeMap<String, Value>>,
 }
 
-impl Group {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
 struct Groups {
     #[validate]
     groups: Vec<Group>,
 }
 
-impl Groups {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Groups {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -139,9 +133,9 @@ struct Buckets {
     buckets: Vec<Vec<Option<String>>>,
 }
 
-impl Buckets {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Buckets {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -151,21 +145,15 @@ struct User {
     name: String,
 }
 
-impl User {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
 struct UserInput {
     #[validate(allowed_keys("name"), required_keys("name"), nested)]
     user: User,
 }
 
-impl UserInput {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for UserInput {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

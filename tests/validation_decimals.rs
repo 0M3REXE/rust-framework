@@ -6,7 +6,7 @@ use laravel::config::Env;
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Number, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
+use laravel::validation::{Field, Number, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -81,9 +81,9 @@ struct Product {
     increments: Vec<Option<f64>>,
 }
 
-impl Product {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Product {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -93,9 +93,9 @@ struct Catalog {
     products: Vec<Product>,
 }
 
-impl Catalog {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Catalog {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -105,9 +105,9 @@ struct FloatPrice {
     price: f64,
 }
 
-impl FloatPrice {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for FloatPrice {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -124,9 +124,9 @@ async fn decimal_fields_preserve_numeric_json_without_binary_float_conversion() 
         parts: Vec<Decimal>,
     }
 
-    impl Payment {
-        async fn authorize(_: &laravel::http::Request) -> bool {
-            true
+    impl laravel::validation::ValidatesRequest for Payment {
+        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+            Ok(true)
         }
     }
 

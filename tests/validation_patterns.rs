@@ -5,7 +5,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ulid::Ulid;
@@ -68,9 +68,9 @@ struct Endpoint {
     ids: Vec<Option<Uuid>>,
 }
 
-impl Endpoint {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Endpoint {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -94,9 +94,9 @@ struct PatternInput {
     tags: Vec<Option<String>>,
 }
 
-impl PatternInput {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for PatternInput {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -108,9 +108,9 @@ struct Batch {
     products: Vec<PatternInput>,
 }
 
-impl Batch {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Batch {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -123,12 +123,6 @@ struct DecodedItem {
     ids: Vec<Ulid>,
 }
 
-impl DecodedItem {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Deserialize, Validate)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
@@ -136,9 +130,9 @@ struct DecodedBatch {
     items: Vec<DecodedItem>,
 }
 
-impl DecodedBatch {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for DecodedBatch {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

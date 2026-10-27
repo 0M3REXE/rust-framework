@@ -6,7 +6,9 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
+use laravel::validation::{
+    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -56,9 +58,9 @@ struct User {
     age: u32,
 }
 
-impl User {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for User {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -71,9 +73,9 @@ struct Batch {
     users: Vec<User>,
 }
 
-impl Batch {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Batch {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -255,9 +257,9 @@ struct BailUser {
     other: String,
 }
 
-impl BailUser {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for BailUser {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -295,9 +297,9 @@ struct BailLists {
     names: Vec<String>,
 }
 
-impl BailLists {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for BailLists {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

@@ -4,7 +4,9 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationError, ValidationRule};
+use laravel::validation::{
+    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,9 +53,9 @@ struct Input {
     contact: Option<String>,
 }
 
-impl Input {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Input {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -77,12 +79,6 @@ struct Child {
     tags: Option<Vec<String>>,
 }
 
-impl Child {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Parent {
     #[serde(alias = "members")]
@@ -93,9 +89,9 @@ struct Parent {
     child: Option<Child>,
 }
 
-impl Parent {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Parent {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -249,9 +245,9 @@ async fn decoding_messages_use_metadata_but_parse_keeps_its_defaults() {
         scores: Vec<u32>,
     }
 
-    impl Decode {
-        async fn authorize(_: &laravel::http::Request) -> bool {
-            true
+    impl laravel::validation::ValidatesRequest for Decode {
+        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+            Ok(true)
         }
     }
     let mut request = Request::from_http(
@@ -336,11 +332,6 @@ async fn parent_and_entry_required_overrides_do_not_leak_or_change_nullable_beha
         tags: Option<Vec<Option<String>>>,
     }
 
-    impl Tags {
-        async fn authorize(_: &laravel::http::Request) -> bool {
-            true
-        }
-    }
     let rules = Tags::declared_rules();
     assert_eq!(
         rules
@@ -461,9 +452,9 @@ async fn inferred_decoder_failures_keep_their_message_identities_on_replay() {
         enabled: bool,
     }
 
-    impl Decode {
-        async fn authorize(_: &laravel::http::Request) -> bool {
-            true
+    impl laravel::validation::ValidatesRequest for Decode {
+        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+            Ok(true)
         }
     }
     let mut request = Request::from_http(

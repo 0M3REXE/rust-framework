@@ -5,7 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -62,9 +62,9 @@ struct Registration {
     tag_ids: Vec<i64>,
 }
 
-impl Registration {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Registration {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -74,9 +74,9 @@ struct Profile {
     email: String,
 }
 
-impl Profile {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Profile {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -86,9 +86,9 @@ struct EditUser {
     email: String,
 }
 
-impl EditUser {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for EditUser {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -98,9 +98,9 @@ struct EditTeam {
     name: String,
 }
 
-impl EditTeam {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for EditTeam {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -110,9 +110,9 @@ struct RenameTeam {
     name: String,
 }
 
-impl RenameTeam {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for RenameTeam {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

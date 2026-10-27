@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -68,9 +68,9 @@ struct PriceRange {
     samples: Vec<Option<f64>>,
 }
 
-impl PriceRange {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for PriceRange {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -83,9 +83,9 @@ struct Catalog {
     ranges: Vec<PriceRange>,
 }
 
-impl Catalog {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Catalog {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -93,12 +93,6 @@ impl Catalog {
 struct Limits {
     #[validate(label = "Price floor")]
     floor: u64,
-}
-
-impl Limits {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -110,9 +104,9 @@ struct Offer {
     amount: u64,
 }
 
-impl Offer {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Offer {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -124,9 +118,9 @@ struct DefaultRange {
     maximum: u64,
 }
 
-impl DefaultRange {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for DefaultRange {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

@@ -15,7 +15,7 @@ use laravel::routing::Router;
 use laravel::session::{Identity, MemoryStore, Session, SessionStore, Write};
 use laravel::testing::MakesHttpRequests;
 use laravel::testing::{TestRequest, TestResponse};
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use rstest::rstest;
 use serde::Deserialize;
 use serde_json::json;
@@ -35,9 +35,9 @@ struct Remember {
     name: String,
 }
 
-impl Remember {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Remember {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 

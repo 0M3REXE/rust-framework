@@ -48,11 +48,11 @@ Almost every application needs to check the data its users send. Laravel Omega l
 <a name="typed-input"></a>
 ## Typed input
 
-To get started, derive `Deserialize` and `Validate` on a struct and take `Valid<T>` as the handler's last argument:
+To get started, derive `Deserialize` and `Validate` on a struct, implement `ValidatesRequest` to say who may submit it, and take `Valid<T>` as the handler's last argument:
 
 ```rust
 use laravel::http::Request;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
@@ -63,9 +63,9 @@ struct NewUser {
     nickname: Option<String>,
 }
 
-impl NewUser {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for NewUser {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -77,7 +77,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request defines `authorize`. A type without it rejects every request with a `403`, so a missing or misspelled `authorize` can't let a request through. `NewUser` above lets anyone submit it. The rule examples later on this page leave `authorize` out to stay short.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is `authorize`. A handler that validates a type without it doesn't compile, so no type can skip the authorization check by accident. `NewUser` above lets anyone submit it. The rule examples later on this page leave the `ValidatesRequest` impl out to stay short.
 
 The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -117,11 +117,11 @@ Each field has an array of messages, and nested fields use dotted keys such as `
 <a name="request-hooks"></a>
 ## Authorization and rules from the request
 
-An input type decides who may submit it, and it can add rules that depend on the request. Define `authorize`, and optionally `rules`, in the type's own `impl` block. The derive finds them by name, and `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all run them:
+An input type decides who may submit it, and it can add rules that depend on the request. Implement `ValidatesRequest` with `authorize` and, optionally, `rules`. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all require the trait and run both functions:
 
 ```rust
 use laravel::http::Request;
-use laravel::validation::{Rule, Rules, Valid, Validate};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateTeam {
@@ -129,7 +129,7 @@ pub struct UpdateTeam {
     name: String,
 }
 
-impl UpdateTeam {
+impl ValidatesRequest for UpdateTeam {
     async fn authorize(request: &Request) -> laravel::Result<bool> {
         let user: Option<User> = request.user().await?;
 
@@ -137,34 +137,35 @@ impl UpdateTeam {
     }
 
     async fn rules(request: &Request, rules: Rules) -> laravel::Result<Rules> {
-        let team: i64 = request.route_as("team")?;
+        let user: Option<User> = request.user().await?;
+        let limit = if user.is_some_and(|user| user.is_premium) { 255 } else { 50 };
 
-        Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+        Ok(rules.field("name", [Rule::max_length(limit)]))
     }
 }
 
 pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect> {
-    // Only admins get here, with a name no other team has.
+    // Only admins get here, with a name that fits their plan.
 }
 ```
 
-Without `authorize`, the type rejects every request with a `403`, and Laravel Omega logs a warning that names the type. Without `rules`, validation uses the declared rules. If you misspell either name, the derive doesn't find the function, and Rust warns that the function is never used.
+If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`, validation uses the declared rules.
 
-`authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules.
+`authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules, so they don't implement `ValidatesRequest`.
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
 `authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and its input isn't validated.
 
-`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `bool`, or `laravel::Result<bool>` when it uses `?`, as `UpdateTeam` does above. An error from `authorize`, such as a database outage, stops the request as an operational error.
+`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it, as in `UpdateTeam` above. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
 For a form that anyone may submit, such as a login or contact form, return `true`:
 
 ```rust
-impl Login {
-    async fn authorize(_: &Request) -> bool {
-        true
+impl ValidatesRequest for Login {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 ```
@@ -172,11 +173,17 @@ impl Login {
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
 
-`rules` is an async function. It receives the request and the type's declared rules, and returns the rules to validate with. It returns `Rules`, or `laravel::Result<Rules>` when it uses `?` for a lookup that can fail. An error stops validation as an operational error. Use it for rules that need the request, such as a [`unique`](#database-records) rule that skips the record in the route. `field` appends to a field's declared rules, so in `UpdateTeam` above, `required` and `max_length` run before `unique`.
+`rules` is an async function. It receives the request and the type's declared rules, and returns `laravel::Result<Rules>` with the rules to validate with. An error stops validation as an operational error. Use it for rules that depend on the request, such as the user's plan in `UpdateTeam` above.
 
-`ignore` binds the ID as its Rust type, so read the route parameter as the key column's type with [`route_as`](requests.md#request-path-host-and-method), as above. A parameter that doesn't parse, such as `/teams/omega`, returns a `404`. A `None` skips no row.
+`field` appends to a field's declared rules, so in `UpdateTeam`, `required` and `max_length = 255` run before the plan's limit. Build on the `rules` argument rather than on `Rules::new()`, which would drop the declared rules.
 
-The declared rules come from `Validate::declared_rules`. The type's own `rules` function takes two arguments, so `UpdateTeam::rules()` doesn't compile. To get the declared rules, write `<UpdateTeam as Validate>::declared_rules()`.
+To skip the record in the route for a [`unique`](#database-records) rule, the attribute's `ignore = route("team")` is shorter. When you need the ID in `rules`, read it as the key column's type with [`route_as`](requests.md#request-path-host-and-method). A parameter that doesn't parse, such as `/teams/omega`, returns a `404`:
+
+```rust
+let team: i64 = request.route_as("team")?;
+
+Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
+```
 
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
@@ -289,14 +296,10 @@ impl Validate for NewUser {
             .field("nickname", [Rule::string(), Rule::max_length(100)])
             .nullable("nickname")
     }
-
-    async fn authorize_request(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 ```
 
-Field paths use dot notation, such as `address.city` and `items.0.name`. A hand-written `Validate` implements `authorize_request`, which rejects every request by default, and can override `request_rules`. The derive implements both with the type's `authorize` and `rules` functions. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
+Field paths use dot notation, such as `address.city` and `items.0.name`. To validate a request with the type, implement `ValidatesRequest` too, as for a derived type. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
 
 <a name="rules"></a>
 ## Rules

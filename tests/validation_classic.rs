@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Valid, Validate};
+use laravel::validation::{Valid, Validate, ValidatesRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -23,21 +23,15 @@ struct Member {
     children: Option<Vec<Member>>,
 }
 
-impl Member {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
 struct Members {
     #[validate(each)]
     members: Option<Vec<Member>>,
 }
 
-impl Members {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Members {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
@@ -48,12 +42,6 @@ struct Collection {
     values: Vec<String>,
 }
 
-impl Collection {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
-    }
-}
-
 #[derive(Debug, Deserialize, Validate)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Collections {
@@ -61,9 +49,9 @@ struct Collections {
     groups: Vec<Collection>,
 }
 
-impl Collections {
-    async fn authorize(_: &laravel::http::Request) -> bool {
-        true
+impl ValidatesRequest for Collections {
+    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
+        Ok(true)
     }
 }
 
