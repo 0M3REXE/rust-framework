@@ -5,7 +5,7 @@ use crate::{Error, Result};
 use super::super::callbacks::{self, Frame};
 use super::super::transaction::ManagedTransaction;
 use super::super::{Transaction, sqlx};
-use super::AnyQuery;
+use super::{AnyQuery, Driver};
 
 /// An owned writer transaction or borrowed savepoint that dispatches to the typed transaction lifecycle.
 /// Unfinished transactions keep native rollback-on-drop and cancellation handling.
@@ -46,6 +46,19 @@ impl AnyTransaction<'_> {
     /// Prepare a query borrowing this transaction's pinned writer.
     pub fn query(&mut self, sql: impl sqlx::SqlSafeStr) -> AnyQuery<'_> {
         dispatch!(self, AnyTransaction, tx => tx.query(sql).into())
+    }
+
+    /// The transaction's dialect, for SQL that differs between databases.
+    #[must_use]
+    pub const fn driver(&self) -> Driver {
+        match self {
+            #[cfg(feature = "database-postgres")]
+            Self::Postgres(_) => Driver::Postgres,
+            #[cfg(feature = "database-mysql")]
+            Self::MySql(_) => Driver::MySql,
+            #[cfg(feature = "database-sqlite")]
+            Self::Sqlite(_) => Driver::Sqlite,
+        }
     }
 
     /// Current physical nesting level, with one for a root transaction.

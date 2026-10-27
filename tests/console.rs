@@ -427,6 +427,7 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "alpha",
         "help",
         "list",
+        "migrate",
         "serve",
         "zebra",
         "cache",
@@ -436,6 +437,11 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "key:generate",
         "mail",
         "mail:send",
+        "migrate",
+        "migrate:refresh",
+        "migrate:reset",
+        "migrate:rollback",
+        "migrate:status",
         "queue",
         "queue:clear",
         "queue:continue",
@@ -462,6 +468,11 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
     expected.retain(|name| {
         cfg!(feature = "database")
             || ![
+                "migrate",
+                "migrate:refresh",
+                "migrate:reset",
+                "migrate:rollback",
+                "migrate:status",
                 "queue:failed",
                 "queue:flush",
                 "queue:forget",

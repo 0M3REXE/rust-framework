@@ -57,6 +57,8 @@ mod http_client_uploads;
 mod inertia;
 mod logging;
 mod middleware_functions;
+#[cfg(feature = "database-sqlite")]
+mod migrations;
 mod once_attribute;
 #[cfg(all(feature = "database-sqlite", feature = "database-postgres"))]
 #[path = "fixtures/postgres_proxy.rs"]

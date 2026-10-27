@@ -20,6 +20,8 @@ pub(crate) mod defaults;
 mod diagnostics;
 mod literal;
 #[cfg(feature = "database")]
+pub(crate) mod migrations;
+#[cfg(feature = "database")]
 mod neutral;
 mod pools;
 mod query;
@@ -48,6 +50,11 @@ pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
 pub use self::literal::Literal;
+#[cfg(feature = "database")]
+pub use self::migrations::Migrations;
+#[doc(hidden)]
+#[cfg(feature = "database")]
+pub use self::migrations::{Migration as __Migration, Step as __Step, StepFuture as __StepFuture};
 #[doc(hidden)]
 #[cfg(feature = "database")]
 pub use self::neutral::Nullable as __Nullable;
@@ -103,6 +110,43 @@ pub use laravel_omega_macros::FromRow;
 /// # Ok(()) }
 /// ```
 pub use laravel_omega_macros::Json;
+/// Compile a directory of migrations into the binary, returning [`Migrations`].
+///
+/// The path is relative to the crate's `Cargo.toml`. Each `.rs` file in the directory, but not in
+/// its subdirectories, is a migration named after the file, such as
+/// `2026_10_27_143000_create_posts_table`. Migrations run in name order.
+///
+/// A migration has a public `up` function and, to support rollbacks, a `down` function. Each takes
+/// one parameter, which decides how it runs:
+///
+/// - `&mut AnyTransaction<'_>` runs it in a transaction, which also records it in the
+///   `migrations` table. If it fails, neither its changes nor the record are kept. On MySQL, a DDL
+///   statement commits everything before it and ends the transaction, so changes up to the failure
+///   can stay.
+/// - `&AnyConnection` runs it without a transaction, for statements that can't run in one, such as
+///   PostgreSQL's `CREATE INDEX CONCURRENTLY`. The record is written once it succeeds.
+///
+/// ```ignore
+/// // database/migrations/2026_10_27_143000_create_posts_table.rs
+/// use laravel::db::AnyTransaction;
+///
+/// pub async fn up(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+///     tx.query("CREATE TABLE posts (id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL)").statement().await?;
+///     Ok(())
+/// }
+///
+/// pub async fn down(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
+///     tx.query("DROP TABLE posts").statement().await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// Editing a migration rebuilds the crate. Adding or removing one doesn't, because Cargo can't
+/// watch a directory for a macro. Have the crate's `build.rs` print
+/// `cargo::rerun-if-changed=database/migrations`, as the
+/// [migrations guide](https://github.com/laravel/omega-framework/blob/main/docs/migrations.md#rebuilding-after-adding-a-migration)
+/// shows.
+pub use laravel_omega_macros::migrations;
 /// Build a raw query with borrowed captured values and driver-specific placeholders.
 ///
 /// `{value}` or `{user.id}` binds a borrowed value. `{...values}` or `{...user.roles}`

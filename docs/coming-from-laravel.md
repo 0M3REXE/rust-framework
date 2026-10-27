@@ -20,6 +20,7 @@
 - [Behavior that differs](#behavior-that-differs)
     - [Configuration and the environment](#differs-configuration)
     - [Database connections](#differs-database)
+    - [Migrations](#differs-migrations)
     - [Cache](#differs-cache)
     - [Redis](#differs-redis)
     - [File storage](#differs-storage)
@@ -578,6 +579,23 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 | Connectors apply Laravel Classic's SQL modes, isolation level, timezone, and SQLite pragmas | SQLx's defaults stand unless you configure them, with native SQLx builders and ordered `initialize` SQL that runs on each new physical connection. For example, SQLite foreign keys stay off unless you enable them |
 | Connections keep query logs and a cumulative duration, with threshold handlers | Listeners see each query's metadata and timing. Your own tooling keeps history and totals. Bindings are redacted unless disclosed with `bind_visible` |
 | `DB::afterRollBack` registers callbacks that run when a transaction rolls back | There are no rollback callbacks. Clean up where the transaction returns its error, and give locks and claims an expiry |
+
+<a name="differs-migrations"></a>
+### Migrations
+
+Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. The [migrations guide](migrations.md) explains the API. These differences come from compiling migrations into the binary:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A migration is a class with `up` and `down` methods, loaded from `database/migrations` when it runs | A migration is a Rust file with `up` and `down` functions. `migrations!` compiles the directory into the binary, and the skeleton's `build.rs` rebuilds it when you add a file |
+| `$withinTransaction = false` opts a migration out of its transaction | The function's parameter decides. `&mut AnyTransaction<'_>` runs in a transaction and `&AnyConnection` runs without one. `up` and `down` choose separately |
+| The migrator records a migration after its transaction commits | The record is written in the migration's transaction, so they commit or roll back together |
+| Migrations on MySQL don't run in a transaction | They do, so a migration without DDL rolls back as a whole. A DDL statement still commits the transaction, as it does in Laravel Classic |
+| Rolling back a migration without `down` deletes its record and leaves its changes | The rollback commands refuse to start when any migration they'd roll back has no `down` or isn't registered anymore |
+| `migrate:status` shows whether each migration ran, and its batch | It also flags pending migrations older than one that has run, and recorded migrations the application no longer includes |
+| A migration's `$connection` property picks its connection | `--database` picks the connection for a whole run, and makes it the default while migrations run |
+| `make:migration`, `migrate:install`, `migrate:fresh`, `schema:dump`, `--pretend`, `--seed`, `--path`, `--isolated`, and `migrate:refresh --step` | None of these exist. Create migration files yourself. `migrate` creates the `migrations` table. Run `migrate` from one server per deploy |
+| `DB::prohibitDestructiveCommands()` blocks commands in production | Every migration command except `migrate:status` asks for confirmation in production, and `--force` skips the question |
 
 <a name="differs-cache"></a>
 ### Cache
