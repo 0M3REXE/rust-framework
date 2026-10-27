@@ -758,7 +758,7 @@ struct UpdateProfile {
 }
 ```
 
-For a guest, the rule skips no row. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
+For a guest, the rule skips no row. The rule reads the user from the session, so on a route with neither a session nor a request guard, such as one in the `api` group, it fails with a `500` that names the fix. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
 
 To find the skipped row by another column, pass the column's name. `ignore = user("uuid")` compares the user's ID with the `uuid` column. `ignore = route("team", "slug")` compares the route parameter with the `slug` column:
 
@@ -796,7 +796,7 @@ struct UpdatePassword {
 }
 ```
 
-The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. A wrong password fails with "The password is incorrect." So do a guest and a user without a password.
+The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. A wrong password fails with "The password is incorrect." So do a guest and a user without a password. On a route with neither a session nor a request guard, such as one in the `api` group, the rule fails with a `500` that names the fix.
 
 The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
 
