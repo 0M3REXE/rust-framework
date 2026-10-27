@@ -177,10 +177,11 @@ To give some users more access, such as administrators, store a role on your `Us
 use laravel::auth::Auth;
 use laravel::hash::Password;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 pub struct Login {
     #[validate(required, email)]
     email: String,
@@ -188,12 +189,6 @@ pub struct Login {
     password: Password,
     #[serde(default)]
     remember: bool,
-}
-
-impl ValidatesRequest for Login {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Result<Redirect> {
@@ -520,19 +515,14 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 ```rust
 use laravel::auth::Passwords;
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 pub struct ForgotPassword {
     #[validate(required, email)]
     email: String,
-}
-
-impl ValidatesRequest for ForgotPassword {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 pub async fn send_reset_link(
@@ -578,10 +568,11 @@ use laravel::auth::Passwords;
 use laravel::hash::Password;
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 pub struct ResetPassword {
     #[validate(required)]
     token: String,
@@ -589,12 +580,6 @@ pub struct ResetPassword {
     email: String,
     #[validate(required, min_length = 8, confirmed)]
     password: Password,
-}
-
-impl ValidatesRequest for ResetPassword {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {

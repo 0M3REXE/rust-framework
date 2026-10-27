@@ -10,18 +10,13 @@ use super::InvalidInput;
 ///
 /// ```no_run
 /// use laravel::prelude::*;
-/// use laravel::validation::{Validate, ValidatesRequest, ValidationError};
+/// use laravel::validation::{Validate, ValidationError};
 ///
 /// #[derive(serde::Deserialize, Validate)]
+/// #[validate(public)]
 /// struct Input {
 ///     #[validate(required)]
 ///     name: String,
-/// }
-///
-/// impl ValidatesRequest for Input {
-///     async fn authorize(_: &Request) -> laravel::Result<bool> {
-///         Ok(true)
-///     }
 /// }
 ///
 /// async fn store(request: Request) -> laravel::Result<Response> {

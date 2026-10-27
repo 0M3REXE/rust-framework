@@ -1042,10 +1042,8 @@ impl Request {
     /// ```no_run
     /// # async fn store(request: laravel::http::Request) -> laravel::Result<()> {
     /// #[derive(serde::Deserialize, laravel::validation::Validate)]
+    /// #[validate(public)]
     /// struct Input { #[validate(bail, required)] name: String }
-    /// impl laravel::validation::ValidatesRequest for Input {
-    ///     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> { Ok(true) }
-    /// }
     /// let input: Input = request.validate().await?;
     /// # Ok(())
     /// # }
@@ -1067,18 +1065,13 @@ impl Request {
     /// ```no_run
     /// # #[cfg(feature = "database")]
     /// # async fn update(request: laravel::http::Request, team_id: i64) -> laravel::Result<()> {
-    /// use laravel::validation::{Rule, Validate, ValidatesRequest};
+    /// use laravel::validation::{Rule, Validate};
     ///
     /// #[derive(serde::Deserialize, Validate)]
+    /// #[validate(public)]
     /// struct UpdateTeam {
     ///     #[validate(required, max_length = 255)]
     ///     name: String,
-    /// }
-    ///
-    /// impl ValidatesRequest for UpdateTeam {
-    ///     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-    ///         Ok(true)
-    ///     }
     /// }
     ///
     /// let team: UpdateTeam = request

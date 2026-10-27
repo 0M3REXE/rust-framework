@@ -48,25 +48,19 @@ Almost every application needs to check the data its users send. Laravel Omega l
 <a name="typed-input"></a>
 ## Typed input
 
-To get started, derive `Deserialize` and `Validate` on a struct, implement `ValidatesRequest` to say who may submit it, and take `Valid<T>` as the handler's last argument:
+To get started, derive `Deserialize` and `Validate` on a struct, say who may submit it, and take `Valid<T>` as the handler's last argument:
 
 ```rust
-use laravel::http::Request;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct NewUser {
     #[validate(required, max_length = 100)]
     name: String,
     #[validate(max_length = 100)]
     nickname: Option<String>,
-}
-
-impl ValidatesRequest for NewUser {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
@@ -77,7 +71,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request implements `ValidatesRequest`, whose one required function is `authorize`. A handler that validates a type without it doesn't compile, so no type can skip the authorization check by accident. `NewUser` above lets anyone submit it. The rule examples later on this page leave the `ValidatesRequest` impl out to stay short.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile, so no type can skip the authorization check by accident. The rule examples later on this page leave this out to stay short.
 
 The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -160,15 +154,20 @@ If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`
 
 `authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it, as in `UpdateTeam` above. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
-For a form that anyone may submit, such as a login or contact form, return `true`:
+For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`:
 
 ```rust
-impl ValidatesRequest for Login {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
+#[derive(Deserialize, Validate)]
+#[validate(public)]
+struct Login {
+    #[validate(required, email)]
+    email: String,
+    #[validate(required)]
+    password: String,
 }
 ```
+
+A public type that also needs a [`rules` function](#adding-rules-from-the-request) implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
@@ -275,11 +274,13 @@ The closure receives the type's rules, after its `rules` function if it has one,
 
 `Valid<T>` validates before the handler runs, so it can't use the handler's values. Take `Request` instead, as above.
 
-`Rule::unique` returns a `Unique` builder, so you can chain `ignore`. A list of rules has one element type, so convert the builder with `.into()` to list it with other rules:
+`Rule::unique` returns a `Unique` builder, so you can chain `ignore`. An array holds one type, so to list the builder with other rules, use a tuple instead:
 
 ```rust
-rules.field("name", [Rule::max_length(100), Rule::unique::<String>("teams", "name").ignore(team).into()])
+rules.field("name", (Rule::max_length(100), Rule::unique::<String>("teams", "name").ignore(team)))
 ```
+
+`field` takes an array, a `Vec`, an iterator, or a tuple of up to 12 rules.
 
 <a name="writing-rules-by-hand"></a>
 ### Writing rules by hand

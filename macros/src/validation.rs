@@ -16,7 +16,7 @@ struct Names {
 }
 
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    let form = form(&input.attrs)?;
+    let Settings { form, public } = settings(&input.attrs)?;
     let container = names(&input.attrs)?;
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -147,6 +147,17 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         (!validated_only.is_empty()).then(|| quote!(let _ = |input: &Self| { #(let _ = &input.#validated_only;)* };));
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    let public = public.then(|| {
+        quote! {
+            impl #impl_generics ::laravel::validation::ValidatesRequest for #name #ty_generics #where_clause {
+                fn authorize(
+                    _: &::laravel::http::Request,
+                ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
+                    ::core::future::ready(::core::result::Result::Ok(true))
+                }
+            }
+        }
+    });
     Ok(quote! {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
@@ -156,6 +167,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
             #form
         }
+
+        #public
     })
 }
 
@@ -169,14 +182,30 @@ fn rule_list(rules: &[TokenStream]) -> TokenStream {
     }
 }
 
-fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
+/// The struct's own `#[validate(...)]` settings.
+struct Settings {
+    /// The `form() -> &'static str` override, from `form = "login"`.
+    form: Option<TokenStream>,
+    /// `public`: anyone may submit the input, so the derive implements `ValidatesRequest`.
+    public: bool,
+}
+
+fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
     let mut form = None;
+    let mut public = false;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
         let rules_error = || syn::Error::new_spanned(attr, "validation rules belong on input fields");
         let syn::Meta::List(list) = &attr.meta else {
             return Err(rules_error());
         };
         list.parse_nested_meta(|meta| {
+            if meta.path.is_ident("public") {
+                if public {
+                    return Err(meta.error("the input is already public"));
+                }
+                public = true;
+                return Ok(());
+            }
             if !meta.path.is_ident("form") {
                 return Err(rules_error());
             }
@@ -191,13 +220,14 @@ fn form(attrs: &[Attribute]) -> syn::Result<Option<TokenStream>> {
             Ok(())
         })?;
     }
-    Ok(form.map(|form| {
+    let form = form.map(|form| {
         quote! {
             fn form() -> &'static str {
                 #form
             }
         }
-    }))
+    });
+    Ok(Settings { form, public })
 }
 
 enum Entry {

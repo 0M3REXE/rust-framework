@@ -1179,14 +1179,13 @@ impl Rule {
     /// passes, and the field reports its type error.
     ///
     /// The constructor returns the [`Unique`](super::Unique) builder, so you can choose a row to
-    /// skip. A list of rules has one element type, so convert the builder with `.into()` to list
-    /// it with other rules.
+    /// skip. To list it with other rules, pass the rules as a tuple.
     ///
     /// ```
     /// use laravel::validation::{Rule, Rules};
     /// let rules = Rules::new().field(
     ///     "email",
-    ///     [Rule::required(), Rule::email(), Rule::unique::<String>("users", "email").ignore_user().into()],
+    ///     (Rule::required(), Rule::email(), Rule::unique::<String>("users", "email").ignore_user()),
     /// );
     /// ```
     #[cfg(feature = "database")]

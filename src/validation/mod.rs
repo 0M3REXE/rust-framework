@@ -1,10 +1,11 @@
 //! Typed request validation and rules for submitted input.
 //!
 //! ```no_run
-//! use laravel::validation::{Valid, Validate, ValidatesRequest};
+//! use laravel::validation::{Valid, Validate};
 //! use serde::Deserialize;
 //!
 //! #[derive(Deserialize, Validate)]
+//! #[validate(public)]
 //! struct NewUser {
 //!     #[validate(required, max_length = 100, label = "display name",
 //!         messages(required = "Please enter your :attribute."))]
@@ -15,12 +16,6 @@
 //!     website: Option<String>,
 //!     #[validate(between(0.0, 5.0))]
 //!     rating: Option<f64>,
-//! }
-//!
-//! impl ValidatesRequest for NewUser {
-//!     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-//!         Ok(true)
-//!     }
 //! }
 //!
 //! async fn store(Valid(user): Valid<NewUser>) -> String {
@@ -146,6 +141,7 @@ impl<T: Validate> Validate for Box<T> {
 /// An input type that a request may submit: who may submit it, and the rules to validate it with.
 ///
 /// [`Valid`], [`ValidRequest`], [`Request::validate`], and [`Request::validate_with`] require it.
+/// For an input that anyone may submit, `#[validate(public)]` on the derived type implements it.
 /// `authorize` runs first, and `false` rejects the request with a `403`. `rules` receives the
 /// declared rules and returns the rules to validate with. Without `rules`, the declared rules apply.
 ///
@@ -190,7 +186,7 @@ impl<T: Validate> Validate for Box<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't say who may submit it",
     label = "`{Self}` doesn't implement `ValidatesRequest`",
-    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`; return `Ok(true)` to let anyone submit it"
+    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(public)]` to let anyone submit it"
 )]
 pub trait ValidatesRequest: Validate {
     /// Whether the request may submit this input, checked before validation.
@@ -387,6 +383,57 @@ impl Definition {
 #[derive(Debug, Default)]
 pub struct Rules(IndexMap<String, Definition>);
 
+/// Rules for one field, as [`Rules::field`] and [`Rules::each_value`] take them: an array, `Vec`, or
+/// iterator of rules, or a tuple that mixes [`Rule`]s with rule objects such as `Unique`.
+///
+/// `M` tells the two forms apart. Rust infers it, so you never name it.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a list of validation rules",
+    label = "expected an array, `Vec`, or tuple of rules",
+    note = "write the rules as `[Rule::required(), Rule::email()]`, or as a tuple to mix rule types: `(Rule::required(), Rule::unique::<String>(..))`"
+)]
+pub trait IntoRules<M> {
+    /// The rules, in order.
+    fn into_rules(self) -> impl Iterator<Item = Rule>;
+}
+
+mod rule_list {
+    #[derive(Debug)]
+    pub enum List {}
+    #[derive(Debug)]
+    pub enum Tuple {}
+}
+
+impl<I: IntoIterator<Item = R>, R: Into<Rule>> IntoRules<(rule_list::List, R)> for I {
+    fn into_rules(self) -> impl Iterator<Item = Rule> {
+        self.into_iter().map(Into::into)
+    }
+}
+
+macro_rules! tuple_rules {
+    ($($rule:ident),+) => {
+        impl<$($rule: Into<Rule>),+> IntoRules<(rule_list::Tuple, $($rule),+)> for ($($rule,)+) {
+            fn into_rules(self) -> impl Iterator<Item = Rule> {
+                #[expect(non_snake_case, reason = "the bindings reuse the type parameters' names")]
+                let ($($rule,)+) = self;
+                [$($rule.into()),+].into_iter()
+            }
+        }
+    };
+}
+
+tuple_rules!(A, B);
+tuple_rules!(A, B, C);
+tuple_rules!(A, B, C, D);
+tuple_rules!(A, B, C, D, E);
+tuple_rules!(A, B, C, D, E, F);
+tuple_rules!(A, B, C, D, E, F, G);
+tuple_rules!(A, B, C, D, E, F, G, H);
+tuple_rules!(A, B, C, D, E, F, G, H, I);
+tuple_rules!(A, B, C, D, E, F, G, H, I, J);
+tuple_rules!(A, B, C, D, E, F, G, H, I, J, K);
+tuple_rules!(A, B, C, D, E, F, G, H, I, J, K, L);
+
 impl Rules {
     /// No rules yet.
     #[must_use]
@@ -394,15 +441,12 @@ impl Rules {
         Self::default()
     }
 
-    /// Append rules for a field, preserving their order. A list holds either [`Rule`]s or rule
-    /// objects such as `Unique`. To mix them in one list, convert each object with `.into()`.
+    /// Append rules for a field, preserving their order. Pass an array or `Vec` of [`Rule`]s, or a
+    /// tuple to mix them with rule objects such as `Unique`, as in
+    /// `(Rule::required(), Rule::unique::<String>("users", "email"))`.
     #[must_use]
-    pub fn field(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
-        self.0
-            .entry(name.into())
-            .or_default()
-            .rules
-            .extend(rules.into_iter().map(Into::into));
+    pub fn field<M>(mut self, name: impl Into<String>, rules: impl IntoRules<M>) -> Self {
+        self.0.entry(name.into()).or_default().rules.extend(rules.into_rules());
         self
     }
 
@@ -570,10 +614,9 @@ impl Rules {
     /// # }
     /// ```
     #[must_use]
-    pub fn each_value(mut self, name: impl Into<String>, rules: impl IntoIterator<Item = impl Into<Rule>>) -> Self {
-        self.0.entry(name.into()).or_default().children = Some(Children::Each(Each::Values(
-            rules.into_iter().map(Into::into).collect(),
-        )));
+    pub fn each_value<M>(mut self, name: impl Into<String>, rules: impl IntoRules<M>) -> Self {
+        self.0.entry(name.into()).or_default().children =
+            Some(Children::Each(Each::Values(rules.into_rules().collect())));
         self
     }
 
@@ -899,18 +942,13 @@ where
 /// for handlers that need both, such as one that reads the client's IP address.
 ///
 /// ```no_run
-/// use laravel::validation::{ValidRequest, Validate, ValidatesRequest};
+/// use laravel::validation::{ValidRequest, Validate};
 ///
 /// #[derive(serde::Deserialize, Validate)]
+/// #[validate(public)]
 /// struct Login {
 ///     #[validate(required, email)]
 ///     email: String,
-/// }
-///
-/// impl ValidatesRequest for Login {
-///     async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-///         Ok(true)
-///     }
 /// }
 ///
 /// async fn login(login: ValidRequest<Login>) -> String {

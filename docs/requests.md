@@ -35,19 +35,14 @@ Most forms and API endpoints know exactly what input they expect. Describe that 
 
 ```rust
 use laravel::http::Request;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct NewUser {
     #[validate(required, max_length = 100)]
     name: String,
-}
-
-impl ValidatesRequest for NewUser {
-    async fn authorize(_: &Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {

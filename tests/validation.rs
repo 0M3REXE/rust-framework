@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct NewUser {
     #[validate(required, max_length = 5)]
     name: String,
@@ -22,23 +23,12 @@ struct NewUser {
     nickname: Option<String>,
 }
 
-impl ValidatesRequest for NewUser {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Address {
     #[validate(required)]
     city: String,
     country: String,
-}
-
-impl ValidatesRequest for Address {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 async fn store(Valid(user): Valid<NewUser>) -> Json<NewUser> {

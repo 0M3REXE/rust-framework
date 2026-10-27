@@ -317,10 +317,10 @@ async fn database_rules_look_up_submitted_values_as_the_fields_type() -> laravel
     let input = serde_json::from_value(json!({ "name": "Omega" }))?;
     let rules = Rules::new().field(
         "name",
-        [
+        (
             Rule::required(),
-            Rule::unique::<String>("teams", "name").ignore(None::<i64>).into(),
-        ],
+            Rule::unique::<String>("teams", "name").ignore(None::<i64>),
+        ),
     );
     assert!(
         matches!(
