@@ -71,7 +71,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile, so no type can skip the authorization check by accident. The rule examples later on this page leave this out to stay short.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile, so no type can skip the authorization check by accident. To stay short, the rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
 
 The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -145,16 +145,16 @@ pub async fn update(Valid(team): Valid<UpdateTeam>) -> laravel::Result<Redirect>
 
 If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`, validation uses the declared rules.
 
-`authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules, so they don't implement `ValidatesRequest`.
+`authorize` and `rules` run only for the type that the handler validates. Nested and list types use their declared rules, so they don't need `ValidatesRequest`.
 
 <a name="authorizing-the-request"></a>
 ### Authorizing the request
 
-`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized.", and its input isn't validated.
+`authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized." Laravel Omega doesn't validate the input of a request that `authorize` rejects.
 
 `authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it, as in `UpdateTeam` above. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
-To tell the user why they were denied, abort with your own message instead of returning `false`:
+To tell the user why you rejected the request, abort with your own message instead of returning `false`:
 
 ```rust
 async fn authorize(request: &Request) -> laravel::Result<bool> {
@@ -640,7 +640,7 @@ UUIDs must use the 36-character hyphenated form, without braces or a `urn:` pref
 
 `url` allows HTTP and HTTPS by default, and `url("https", "wss")` replaces them with your own case-insensitive list. URLs need `scheme://` and a host, so relative paths and `mailto:` fail. Ports, localhost, IP hosts, credentials, international domains, and `%20` pass. The rule rejects whitespace, backslashes, bad percent escapes, and the wrong number of slashes instead of repairing them.
 
-Neither rule performs DNS, mailbox or HTTP checks. Use an [async custom rule](#async-rules) for those.
+Neither rule performs DNS, mailbox, or HTTP checks. Use an [async custom rule](#async-rules) for those.
 
 ```rust
 use laravel::validation::Validate;
@@ -753,7 +753,7 @@ Each rule checks one value. For a list, such as `tag_ids` above, check each item
 tag_ids: Vec<i64>,
 ```
 
-| Attribute | Builder | Behavior |
+| Attribute | Builder rule | Behavior |
 | --- | --- | --- |
 | `unique("users", "email")` | `Rule::unique::<String>("users", "email")` | No row has the value in the column |
 | `unique("users", ignore = user)` | `Rule::unique::<String>(..).ignore_user()` | No row except the logged-in user's has the value |
@@ -766,7 +766,7 @@ The rules query the default [database connection](database.md). They bind the su
 
 If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`. A value that the database can't store matches no row, so `exists` fails and `unique` passes without a query. Examples are a `u64` above `i64::MAX` on PostgreSQL or SQLite, and text with a NUL character on PostgreSQL.
 
-Inside `each(...)`, the rule runs one query per entry. The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
+The comparison follows the column's collation. A MySQL column with a case-insensitive collation matches `Taylor@example.com` to `taylor@example.com`, while PostgreSQL compares text exactly.
 
 <a name="ignoring-a-row"></a>
 #### Ignoring a row
@@ -781,7 +781,9 @@ struct UpdateProfile {
 }
 ```
 
-For a guest, the rule skips no row. The rule reads the user from the session, so on a route with neither a session nor a request guard, such as one in the `api` group, it fails with a `500` that names the fix. On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
+For a guest, the rule skips no row. The rule reads the user from the session, so on a route with neither a session nor a request guard, such as one in the `api` group, it fails with a `500` that names the fix.
+
+On a page that edits another record, such as `/users/{user}`, `ignore = route("user")` skips the row whose `id` holds the route parameter. Both forms read the ID from the request, never from the submitted input, so a client can't choose the skipped row. They compare the ID with the column as text, so integer, UUID, and text keys all work.
 
 To find the skipped row by another column, pass the column's name. `ignore = user("uuid")` compares the user's ID with the `uuid` column. `ignore = route("team", "slug")` compares the route parameter with the `slug` column:
 
@@ -796,7 +798,7 @@ struct UpdateTeam {
 
 If the ID comes from somewhere else, build the rule with `Rule::unique(..).ignore(id)`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
 
-The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The rules need a database driver feature.
+The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The error points at the rule's attribute or `Rule::unique` call, so you can tell which rule failed. The rules need a database driver feature, such as `database-postgres`.
 
 `ignore = user` and `ignore = route(..)` read the request. Validate them with `Valid<T>`, `request.validate()`, or `request.validate_with()`. With `Rules::validate`, they fail with a server error.
 
@@ -819,7 +821,7 @@ struct UpdatePassword {
 }
 ```
 
-The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. A wrong password fails with "The password is incorrect." So do a guest and a user without a password. On a route with neither a session nor a request guard, such as one in the `api` group, the rule fails with a `500` that names the fix.
+The rule checks the user of the application's [session guard](authentication.md#registering-a-guard). That includes a user of the same type that a request guard or `acting_as` authenticated. The rule fails with "The password is incorrect." for a wrong password, a guest, and a user without a password. On a route with neither a session nor a request guard, such as one in the `api` group, the rule fails with a `500` that names the fix.
 
 The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
 
@@ -1211,7 +1213,7 @@ To collect errors before deciding, build an `InvalidInput` with `add` and return
 
 To redirect somewhere else, flash them yourself: `Redirect::to("/teams").with_errors(errors).with_input(request.all())`.
 
-Views receive flashed errors as `errors`, though a view's own `with_errors` wins. Inertia receives the first message per field, following its conventions.
+Views receive flashed errors as `errors`, though a view's own `with_errors` takes precedence. Inertia receives the first message per field, following its conventions.
 
 MiniJinja templates read old input with `old`, optionally with a default:
 
