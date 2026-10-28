@@ -72,7 +72,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile. The rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above, and `#[validate(authorize(..))]` implements it with a [policy](#authorizing-with-a-policy). A handler that validates a type without any of them doesn't compile. The rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
 
 A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -171,6 +171,24 @@ async fn authorize(request: &Request) -> laravel::Result<bool> {
 The client receives a `403` with that message, as with any [HTTP error](errors.md#http-errors). Other statuses work too, such as a `404` that hides a record.
 
 For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`, as `NewUser` does [above](#typed-input). A public type that also needs a [`rules` function](#adding-rules-from-the-request) implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
+
+<a name="authorizing-with-a-policy"></a>
+#### Authorizing with a policy
+
+When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. Give each record that the method takes as `route("...")`, the route parameter that names it:
+
+```rust
+#[derive(Deserialize, Validate)]
+#[validate(authorize(PostPolicy::update, route("post")))]
+pub struct UpdatePost {
+    #[validate(required, max_length = 255)]
+    title: String,
+}
+```
+
+The derived `authorize` finds the post with [`request.model("post")`](routing.md#records-in-route-parameters) and checks the method for the current user. A denial gets the policy's response, such as a `403` with its message. The handler can take `Bound<Post>` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. [Authorizing a form](authorization.md#authorizing-a-form) has more.
+
+A type with `#[validate(authorize(..))]` can't have a `rules` function, because the derive implements `ValidatesRequest`. When it needs one, implement the trait yourself and call `request.authorize(..)` in `authorize`.
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request

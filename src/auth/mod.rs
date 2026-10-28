@@ -43,6 +43,7 @@
 mod guard;
 mod middleware;
 mod passwords;
+mod policy;
 
 use std::any::{Any, type_name};
 use std::fmt;
@@ -61,6 +62,7 @@ pub(crate) use self::guard::{AuthCache, RequestUser};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 pub use self::passwords::Passwords;
+pub use self::policy::{Ability, Access, Authorizable, Decision};
 use crate::container::Services;
 use crate::crypt::Encrypter;
 use crate::error::Result;
@@ -69,6 +71,74 @@ use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
 /// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
 pub use laravel_omega_macros::Authenticatable;
+/// Make an `impl` block's methods a policy's abilities, which
+/// [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize) check.
+///
+/// ```
+/// use laravel::auth::{Access, Authorizable, policy};
+///
+/// # #[derive(Clone)] pub struct User { pub id: i64, pub is_admin: bool }
+/// # impl Authorizable for User {}
+/// # pub struct Post { pub user_id: i64, pub published: bool }
+/// pub struct PostPolicy;
+///
+/// #[policy]
+/// impl PostPolicy {
+///     fn before(user: &User) -> Option<bool> {
+///         user.is_admin.then_some(true)
+///     }
+///
+///     pub fn view(user: Option<&User>, post: &Post) -> bool {
+///         post.published || user.is_some_and(|user| user.id == post.user_id)
+///     }
+///
+///     pub fn update(user: &User, post: &Post) -> Access {
+///         if user.id == post.user_id { Access::allow() } else { Access::deny("You do not own this post.") }
+///     }
+/// }
+/// ```
+///
+/// Each method takes the user, as `&User` or `Option<&User>`, and up to three more arguments. It
+/// returns `bool`, [`Access`], or a `laravel::Result` of either, and may be async. A method that
+/// takes `&User` denies guests without running.
+///
+/// The optional `before` method takes the user, and optionally the ability's name as a `&str`. It
+/// runs at the start of every other method when there's a user. `Some(true)` allows the action,
+/// `Some(false)` denies it, and `None` lets the method decide. The macro keeps every signature as
+/// written and checks that every method's first parameter has the same user type, and that
+/// async methods' futures are `Send`.
+///
+/// A policy checks one type, so a method that takes another doesn't compile:
+///
+/// ```compile_fail
+/// # use laravel::auth::policy;
+/// # pub struct User; pub struct Team;
+/// pub struct ProjectPolicy;
+///
+/// #[policy]
+/// impl ProjectPolicy {
+///     pub fn view(user: &User) -> bool { true }
+///     pub fn create(team: &Team) -> bool { true }
+/// }
+/// ```
+///
+/// Neither does an async method whose future isn't `Send`:
+///
+/// ```compile_fail
+/// # use laravel::auth::policy;
+/// # pub struct User { id: i64 }
+/// pub struct PostPolicy;
+///
+/// #[policy]
+/// impl PostPolicy {
+///     pub async fn create(user: &User) -> bool {
+///         let id = std::rc::Rc::new(user.id);
+///         std::future::ready(()).await;
+///         *id > 0
+///     }
+/// }
+/// ```
+pub use laravel_omega_macros::policy;
 
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";

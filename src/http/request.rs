@@ -747,6 +747,50 @@ impl Request {
         crate::auth::Auth::<U>::of(&self.parts).await?.user().await
     }
 
+    /// Whether the policy method allows the request's user the action, as
+    /// [`Authorizable::can`](crate::auth::Authorizable::can) does. A guest is denied unless the
+    /// method takes an `Option<&User>`.
+    ///
+    /// ```no_run
+    /// # use laravel::auth::{Authorizable, policy};
+    /// # #[derive(Clone, laravel::auth::Authenticatable)]
+    /// # pub struct User { id: i64, password: Option<laravel::hash::PasswordHash>, remember_token: Option<String> }
+    /// # pub struct PostPolicy;
+    /// # #[policy] impl PostPolicy { pub fn create(user: &User) -> bool { user.id > 0 } }
+    /// # async fn example(request: laravel::http::Request) -> laravel::Result<()> {
+    /// let allowed = request.can(PostPolicy::create, ()).await?;
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`user`](Self::user) does, or when the method fails.
+    pub async fn can<U: crate::auth::Authenticatable, Args: Send, M>(
+        &self,
+        ability: impl crate::auth::Ability<U, Args, M>,
+        args: Args,
+    ) -> Result<bool> {
+        crate::auth::Auth::<U>::of(&self.parts).await?.can(ability, args).await
+    }
+
+    /// `Ok` when the policy method allows the request's user the action, or else the HTTP error
+    /// for the denial, as [`Authorizable::authorize`](crate::auth::Authorizable::authorize) does.
+    /// A guest gets a `403` unless the method takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// The denial's HTTP error, or the error of [`user`](Self::user) or the method.
+    pub async fn authorize<U: crate::auth::Authenticatable, Args: Send, M>(
+        &self,
+        ability: impl crate::auth::Ability<U, Args, M>,
+        args: Args,
+    ) -> Result<()> {
+        crate::auth::Auth::<U>::of(&self.parts)
+            .await?
+            .authorize(ability, args)
+            .await
+    }
+
     pub(crate) fn shared_config(&self) -> Arc<Config> {
         Arc::clone(config_of(&self.parts.extensions))
     }
@@ -837,6 +881,39 @@ impl Request {
                 )
             }
         })
+    }
+
+    /// The record that a route parameter names, found with its
+    /// [`RouteModel`](crate::routing::RouteModel) implementation:
+    ///
+    /// ```no_run
+    /// # #[derive(Clone)] pub struct Post;
+    /// # impl laravel::routing::RouteModel for Post {
+    /// #     const PARAMETER: &'static str = "post";
+    /// #     type Key = i64;
+    /// #     async fn find(_: i64) -> laravel::Result<Option<Self>> { Ok(None) }
+    /// # }
+    /// # async fn authorize(request: &laravel::http::Request) -> laravel::Result<()> {
+    /// let post: Post = request.model("post").await?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The request finds each record once, so a later `model` call or
+    /// [`Bound`](crate::routing::Bound) argument for the same parameter gets a copy without another
+    /// lookup.
+    ///
+    /// # Errors
+    ///
+    /// Fails with a `404` when the parameter doesn't parse as the key, or no record has the key.
+    /// Fails with a `500` when the route has no such parameter, and with the lookup's error when
+    /// the record can't be looked up.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside of the application's context, as [`laravel::once`](crate::once) does.
+    pub async fn model<T: crate::routing::RouteModel>(&self, name: &str) -> Result<T> {
+        crate::routing::find_model(&self.parts, name).await
     }
 
     /// A value from the request extensions, such as one added by middleware.

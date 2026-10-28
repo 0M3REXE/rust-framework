@@ -49,19 +49,23 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let params = if let Some(captures) = parts.extensions.get::<CapturedParams>() {
-            captures.0.as_slice()
-        } else if let Some(route) = parts.extensions.get::<CurrentRoute>() {
-            route.params()
-        } else {
-            return Err(Error::msg(500, "`Params` can only be extracted for a route's handler"));
-        };
+        let params =
+            params_of(parts).ok_or_else(|| Error::msg(500, "`Params` can only be extracted for a route's handler"))?;
 
         parse(params, |error| {
             format!("the route's parameters don't fit the handler's `Params`: {error}")
         })
         .map(Self)
     }
+}
+
+/// The parameters that handlers read: a broadcast channel's captures, or else the matched route's.
+pub(crate) fn params_of(parts: &Parts) -> Option<&[(String, String)]> {
+    if let Some(captures) = parts.extensions.get::<CapturedParams>() {
+        return Some(captures.0.as_slice());
+    }
+
+    parts.extensions.get::<CurrentRoute>().map(CurrentRoute::params)
 }
 
 /// Parse route parameters into `T`. A value that doesn't parse is a `404`. Parameters that don't

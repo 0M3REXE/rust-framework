@@ -15,7 +15,6 @@
     - [Redirecting guests](#redirecting-guests)
     - [Pages for guests only](#pages-for-guests-only)
 - [Authorization](#authorization)
-    - [Sharing a check between handlers](#sharing-a-check-between-handlers)
 - [Logging out](#logging-out)
     - [Logging out other devices](#logging-out-other-devices)
 - [Authenticating requests without a session](#request-guards)
@@ -164,7 +163,7 @@ Application::configure()
 
 An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
-For roles such as administrators, store the role on your `User` and check it as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
+For roles such as administrators, store the role on your `User` and check it in a [policy](authorization.md). A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -335,66 +334,17 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 <a name="authorization"></a>
 ## Authorization
 
-Laravel Omega has no gates or policies. Write each rule as a method on your own type, and check it where you load the record. For a rule about one record, such as "only a post's author can edit it", check the rule in the handler:
+To decide what a logged-in user may do, such as whether they may edit a post, write a [policy](authorization.md) and check it in the handler:
 
 ```rust
-use laravel::auth::Authenticated;
-use laravel::inertia::{self, Response, props};
-use laravel::prelude::*;
-
-impl Post {
-    pub fn is_editable_by(&self, user: &User) -> bool {
-        self.user_id == user.id
-    }
-}
-
-pub async fn edit(user: Authenticated<User>, posts: Inject<Posts>, Params(id): Params<i64>) -> laravel::Result<Response> {
-    let post = posts.find(id).await?.or_abort(404)?;
-    laravel::abort_unless(post.is_editable_by(&user), 403)?;
+pub async fn edit(user: Authenticated<User>, Bound(post): Bound<Post>) -> laravel::Result<Response> {
+    user.authorize(PostPolicy::update, &post).await?;
 
     inertia::render("posts/Edit", props! { "post" => post })
 }
 ```
 
-`or_abort(404)` responds with a `404` when the post doesn't exist, and `abort_unless` responds with a `403` when the rule fails. To hide a post from users who may not see it, use `404` instead of `403`.
-
-A rule about the user alone works the same way, such as `laravel::abort_unless(user.is_admin, 403)?`. A form type's [`authorize`](validation.md#authorizing-the-request) also works for such rules. Don't check a record's owner in `authorize`, because it gets only the request, so the post would load twice.
-
-<a name="sharing-a-check-between-handlers"></a>
-### Sharing a check between handlers
-
-When several handlers need the same rule, such as `edit` and `update`, write an extractor that loads the record and checks the rule. Build it from `Authenticated<User>`, so a guest gets the login redirect or the `401` that [Redirecting guests](#redirecting-guests) describes:
-
-```rust
-use laravel::auth::Authenticated;
-use laravel::axum::extract::FromRequestParts;
-use laravel::axum::http::request::Parts;
-use laravel::prelude::*;
-
-/// The post in the route's `{post}` parameter, if the logged-in user may edit it.
-pub struct EditablePost(pub Post);
-
-impl<S: Send + Sync> FromRequestParts<S> for EditablePost {
-    type Rejection = laravel::Error;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
-        let user = Authenticated::<User>::from_request_parts(parts, state).await?;
-        let Params(id) = Params::<i64>::from_request_parts(parts, state).await?;
-        let post = laravel::resolve::<Posts>().await?.find(id).await?.or_abort(404)?;
-        laravel::abort_unless(post.is_editable_by(&user), 403)?;
-
-        Ok(Self(post))
-    }
-}
-```
-
-Take the extractor as a handler argument, and the handler runs only for the post's author:
-
-```rust
-pub async fn edit(EditablePost(post): EditablePost) -> laravel::Result<Response> {
-    inertia::render("posts/Edit", props! { "post" => post })
-}
-```
+For a rule about the user alone, such as an administrator role, `laravel::abort_unless(user.is_admin, 403)?` also works.
 
 <a name="logging-out"></a>
 ## Logging out
