@@ -15,8 +15,12 @@ use crate::container::Services;
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::hash::{self, Password};
+use crate::mail::{self, Address, Mailable, Message};
+use crate::routing::HandlerId;
+use crate::routing::url::route_to;
 use crate::session::Session;
 use crate::validation::InvalidInput;
+use crate::view::{data, view};
 
 /// How long a reset link works.
 const LIFETIME: Duration = Duration::from_secs(60 * 60);
@@ -41,6 +45,7 @@ const INVALID: &str = "This password reset token is invalid.";
 /// # mod app {
 /// # use laravel::auth::Authenticatable;
 /// # use laravel::hash::PasswordHash;
+/// # use laravel::mail::Address;
 /// # #[derive(Clone)] pub struct User { pub email: String }
 /// # impl Authenticatable for User {
 /// #     type Id = u64;
@@ -48,23 +53,14 @@ const INVALID: &str = "This password reset token is invalid.";
 /// #     fn auth_password(&self) -> Option<&PasswordHash> { None }
 /// #     fn remember_token(&self) -> Option<&str> { None }
 /// # }
-/// # pub async fn send(_: &str, _: String) -> laravel::Result<()> { Ok(()) }
-/// # pub async fn show_reset_password() {}
+/// # impl From<&User> for Address { fn from(user: &User) -> Self { Address::new(&user.email) } }
 /// # }
 /// # use app::*;
 /// use laravel::auth::Passwords;
 /// use laravel::prelude::*;
 ///
 /// async fn send_reset_link(passwords: Passwords<User>, request: Request) -> laravel::Result<Redirect> {
-///     let email = request.string("email").unwrap_or_default();
-///
-///     passwords
-///         .send_reset_link(&email, async |user, token| {
-///             let url = laravel::url::route(show_reset_password, [("token", token.as_str()), ("email", email)])?;
-///
-///             send(&user.email, url).await
-///         })
-///         .await?;
+///     passwords.send_reset_link(&request.string("email").unwrap_or_default()).await?;
 ///
 ///     Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
 /// }
@@ -78,6 +74,8 @@ pub struct Passwords<U: Authenticatable> {
     cache: Repository,
     encrypter: Arc<Encrypter>,
     session: Option<Session>,
+    /// The handler marked `#[auth::page(reset_password)]`, which reset links open.
+    reset_page: Option<HandlerId>,
 }
 
 /// A token's cache entry, which expires after [`LIFETIME`].
@@ -104,7 +102,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             .get::<Services>()
             .cloned()
             .ok_or_else(|| crate::abort_with(500, "`Passwords` needs the application's services"))?;
-        let definition = services.resolve::<Registry>().await?.definition::<U>()?;
+        let registry = services.resolve::<Registry>().await?;
+        let definition = registry.definition::<U>()?;
         let provider = (definition.provider)(services.clone()).await?;
         let cache = services.resolve::<CacheManager>().await?.default_store()?;
         let encrypter = parts
@@ -118,21 +117,59 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             cache,
             encrypter,
             session: parts.extensions.get::<Session>().cloned(),
+            reset_page: registry.pages.reset_password.map(|page| page.handler),
         })
     }
 }
 
 impl<U: Authenticatable> Passwords<U> {
-    /// Make a reset token for the user who logs in as `email`, and pass the user and the token to
-    /// `send`, which emails the user a link with the token and `email` in it.
+    /// Email a reset link to the user who logs in as `email`, if there is one.
     ///
-    /// The token works only with this `email`, so put `email` in the link as it was given here.
-    /// A link stops working when the user's email changes.
+    /// The link opens the handler marked [`#[auth::page(reset_password)]`](macro@super::page),
+    /// with the token as the route's `{token}` parameter and `email` in the query string. It
+    /// queues a [`ResetPasswordEmail`] to `mail::to(&user)`, so `&U` must convert into an
+    /// [`Address`]. The queue keeps the email encrypted, and the response doesn't wait for the
+    /// mail provider.
     ///
     /// It does nothing when the provider's [`find_for_login`](super::UserProvider::find_for_login)
     /// doesn't find the user, or when it sent the user a link in the last 60 seconds. It returns
-    /// the same result either way, so the response's content doesn't reveal who has an account. A
-    /// new token replaces the user's previous one, so only the newest link works.
+    /// the same result either way, so the response doesn't reveal who has an account. A new link
+    /// replaces the user's previous one, so only the newest link works.
+    ///
+    /// To build the link or the email yourself, use [`send_reset_link_with`](Self::send_reset_link_with).
+    ///
+    /// # Errors
+    ///
+    /// Fails when no handler is marked `#[auth::page(reset_password)]`, when the provider or the
+    /// cache fails, or when rendering or queueing the email fails. If the email fails, this method
+    /// deletes the token, so the user can ask for a link again right away.
+    pub async fn send_reset_link(&self, email: &str) -> Result<()>
+    where
+        for<'a> &'a U: Into<Address>,
+    {
+        let page = self.reset_page.ok_or_else(|| {
+            crate::abort_with(
+                500,
+                "reset links need a page to open: mark the reset page's handler `#[auth::page(reset_password)]`",
+            )
+        })?;
+
+        self.send_reset_link_with(email, async |user, token| {
+            let url = route_to(page, [("token", token.as_str()), ("email", email)])?;
+
+            mail::to(&user).queue(ResetPasswordEmail { url }).await
+        })
+        .await
+    }
+
+    /// Make a reset token for the user who logs in as `email`, and pass the user and the token to
+    /// `send`, which emails the user a link with the token and `email` in it. Use it instead of
+    /// [`send_reset_link`](Self::send_reset_link) to build the link yourself, or to send an email
+    /// of your own.
+    ///
+    /// The token works only with this `email`, so put `email` in the link as it was given here.
+    /// A link stops working when the user's email changes. It sends nothing in the cases
+    /// [`send_reset_link`](Self::send_reset_link) describes.
     ///
     /// The token is the secret that resets the password. Queue the email with
     /// `mail::to(&user).queue(..)`, which keeps the email encrypted in the queue and keeps the
@@ -141,9 +178,9 @@ impl<U: Authenticatable> Passwords<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the provider or the cache fails, or with `send`'s error. When `send` fails, the
-    /// token is deleted, so the user can ask for a link again right away.
-    pub async fn send_reset_link<F, Fut>(&self, email: &str, send: F) -> Result<()>
+    /// Fails when the provider or the cache fails, or with `send`'s error. If `send` fails, this
+    /// method deletes the token, so the user can ask for a link again right away.
+    pub async fn send_reset_link_with<F, Fut>(&self, email: &str, send: F) -> Result<()>
     where
         F: FnOnce(U, String) -> Fut + Send,
         Fut: Future<Output = Result<()>> + Send,
@@ -245,6 +282,29 @@ impl<U: Authenticatable> Passwords<U> {
         };
 
         Ok(format!("password_reset:web:{id}"))
+    }
+}
+
+/// The email that [`Passwords::send_reset_link`] queues. It shows a button that opens `url`, and
+/// how long the link works.
+///
+/// Its view is `laravel::auth.reset-password`. To change it, copy the framework's
+/// `resources/views/auth/reset-password.html` to
+/// `resources/views/vendor/laravel/auth/reset-password.html` and edit the copy. To send it with a
+/// link of your own, use it in [`Passwords::send_reset_link_with`].
+#[derive(Debug, Clone)]
+pub struct ResetPasswordEmail {
+    /// The link to the reset page, with the token and the email in it.
+    pub url: String,
+}
+
+impl Mailable for ResetPasswordEmail {
+    fn build(self) -> Result<Message> {
+        let minutes = LIFETIME.as_secs() / 60;
+
+        Ok(Message::new()
+            .subject("Reset your password")
+            .view(view("laravel::auth.reset-password", data! { url => self.url, minutes })))
     }
 }
 

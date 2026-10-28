@@ -375,7 +375,10 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `auth` and `guest` middleware | `Authenticate` and `RedirectIfAuthenticated` |
 | `Auth::viaRequest('api-key', fn ($request) => ...)` and `auth:api-key` | A service that implements `RequestGuard`, such as `ApiKeys`, and `Authenticate::via::<ApiKeys>()` on the routes |
 | `redirect()->intended(route('dashboard'))` | `Redirect::intended(dashboard::show, ())` |
-| `Password::sendResetLink($credentials)` | `passwords.send_reset_link(&email, async \|user, token\| { .. }).await?`, with a `Passwords<User>` argument |
+| `Password::sendResetLink($credentials)` | `passwords.send_reset_link(&email).await?`, with a `Passwords<User>` argument |
+| The `login` and `password.reset` route names, `redirectGuestsTo`, and `redirectUsersTo` | `#[auth::page(login)]`, `#[auth::page(reset_password)]`, and `#[auth::page(home)]` on the handlers of those pages |
+| The `ResetPassword` notification and `ResetPassword::toMailUsing` | `laravel::auth::ResetPasswordEmail`. To change it, copy its view to `resources/views/vendor/laravel/auth/`. To send a mailable of your own, use `passwords.send_reset_link_with(&email, async \|user, token\| { .. })` |
+| `ResetPassword::createUrlUsing(..)` | `send_reset_link_with`, with a closure that queues `ResetPasswordEmail { url }` with your URL |
 | `Password::reset($credentials, fn ($user, $password) => ...)` | `passwords.reset(&email, &token, &password).await?`, which saves the password itself |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
