@@ -364,8 +364,31 @@ async fn cache_clear_flushes_the_default_or_a_named_store() -> laravel::Result<(
     assert_eq!(cleared.error_output(), "Cache cleared `other`.\n");
     assert!(!app.scope(async || { cache::store("other")?.has("key").await }).await?);
 
-    app.command("cache:clear redis").await.assert_failed();
     Ok(())
+}
+
+#[tokio::test]
+async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.cache.add_store("unreachable", StoreConfig::custom("unreachable"));
+        })
+        .with_cache(|cache, _| {
+            cache.extend("unreachable", |_app, _definition| async {
+                Err::<MemoryStore, _>(laravel::Error::msg(503, "the cache server is down"))
+            });
+        })
+        .create();
+
+    app.command("cache:clear missing")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("cache store `missing` isn't defined");
+    app.command("cache:clear unreachable")
+        .await
+        .assert_failed()
+        .assert_error_output_contains("the cache server is down");
 }
 
 #[tokio::test]
