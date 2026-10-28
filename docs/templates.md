@@ -35,27 +35,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's [views](views.md) are templates that [MiniJinja](https://docs.rs/minijinja) renders. MiniJinja is a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. `{{ }}` displays data, `{% %}` holds control structures, pages extend layouts and fill their blocks, and every value is escaped:
+Laravel Omega's [views](views.md) are [MiniJinja](https://docs.rs/minijinja) templates, a Rust implementation of the [Jinja](https://jinja.palletsprojects.com) template language. You get layouts, loops, filters, and reusable components, and every value you display is escaped for HTML, so your pages stay safe while you focus on the markup.
 
-```html
-<!-- resources/views/users/index.html -->
-
-{% extends "layouts.app" %}
-
-{% block content %}
-    <h1>{{ title }}</h1>
-
-    <ul>
-        {% for user in users %}
-            <li>{{ user.name }}</li>
-        {% else %}
-            <li>No users yet.</li>
-        {% endfor %}
-    </ul>
-{% endblock %}
-```
-
-This page covers what you'll need day to day. For the full details, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html) and its lists of [filters](https://docs.rs/minijinja/latest/minijinja/filters/index.html), [tests](https://docs.rs/minijinja/latest/minijinja/tests/index.html), and [functions](https://docs.rs/minijinja/latest/minijinja/functions/index.html). Jinja's [template designer documentation](https://jinja.palletsprojects.com/en/stable/templates/) is also a friendly tour, though MiniJinja doesn't support [everything it describes](#what-isnt-supported).
+This page covers what you'll need day to day. For the full details, see MiniJinja's [syntax documentation](https://docs.rs/minijinja/latest/minijinja/syntax/index.html) and its lists of [filters](https://docs.rs/minijinja/latest/minijinja/filters/index.html), [tests](https://docs.rs/minijinja/latest/minijinja/tests/index.html), and [functions](https://docs.rs/minijinja/latest/minijinja/functions/index.html). MiniJinja doesn't support [everything Jinja does](#what-isnt-supported).
 
 <a name="displaying-data"></a>
 ## Displaying data
@@ -75,7 +57,7 @@ Hello, {{ name|upper }}. You have {{ orders|length }} orders.
 <a name="escaping"></a>
 ### Escaping
 
-Everything you display is escaped for HTML, so data can't inject markup into your page. A value of `None` displays nothing. Booleans display as `true` and `false`. That's handy for attributes such as `aria-expanded="{{ open }}"`.
+Everything you display is escaped for HTML. A value of `None` displays nothing. Booleans display as `true` and `false`, as in `aria-expanded="{{ open }}"`.
 
 To display a value without escaping it, use the `safe` filter:
 
@@ -84,14 +66,14 @@ To display a value without escaping it, use the `safe` filter:
 ```
 
 > [!WARNING]
-> Display only data you trust this way, since anything a user typed could inject scripts into your page. For markup your handler builds, such as HTML rendered from Markdown, prefer passing it with [`with_html`](views.md#passing-markup), which keeps the decision in Rust.
+> Display only data you trust this way, since anything a user typed could inject scripts into your page. For markup your handler builds, such as HTML rendered from Markdown, prefer passing it with [`with_html`](views.md#passing-markup).
 
 Lists and maps display in a debugging form, such as `["a", "b"]`. To display one as readable text, join it: `{{ tags|join(", ") }}`.
 
 <a name="missing-data"></a>
 ### Missing data
 
-Displaying or looping over a variable the view wasn't given is an error, not an empty string. That way, a misspelled name shows up the first time the view renders, with its file and line on the [debug page](errors.md#debug-mode). To check for data that may be missing, use `is defined`. It counts a value of `None` as defined, so add `and user is not none` to rule it out too:
+Displaying or looping over a variable the view wasn't given is an error, not an empty string, and the [debug page](errors.md#debug-mode) shows its file and line. To check for data that may be missing, use `is defined`. It counts a value of `None` as defined, so add `and user is not none` to rule it out too:
 
 ```html
 {% if user is defined %}
@@ -101,7 +83,7 @@ Displaying or looping over a variable the view wasn't given is an error, not an 
 {% endif %}
 ```
 
-A bare `{% if user %}` works too, though it's also false for an empty string, zero, or an empty list or map. Reaching into a missing variable, as in `{% if user.name %}`, is an error. To fall back to a value instead, use the `default` filter:
+A bare `{% if user %}` works too, but it's also false for an empty string, zero, or an empty list or map. Reaching into a missing variable, as in `{% if user.name %}`, is an error. To fall back to a value instead, use the `default` filter:
 
 ```html
 <title>{{ title|default("Laravel") }}</title>
@@ -122,7 +104,7 @@ Comments stay out of the rendered HTML:
 <a name="values-attributes-and-items"></a>
 ### Values, attributes, and items
 
-Expressions look much like Rust or JavaScript. Strings take either kind of quote, and you write lists and maps as in JSON:
+Strings take either kind of quote, and you write lists and maps as in JSON:
 
 ```html
 {{ "Hello" }} {{ 'world' }} {{ 42 }} {{ 3.14 }} {{ true }} {{ none }}
@@ -274,7 +256,7 @@ Paid: {{ totals.paid }}
 <a name="filters"></a>
 ## Filters
 
-Filters transform a value, and you write them after it with `|`. They can take arguments, and they chain from left to right:
+Filters transform a value. Write them after it with `|`. They can take arguments, and they chain from left to right:
 
 ```html
 {{ name|title }}
@@ -352,7 +334,7 @@ Both filters accept dates in the forms that date libraries serialize them to: a 
 <a name="custom-filters-and-functions"></a>
 ### Custom filters and functions
 
-To add your own filters and functions, configure MiniJinja with `minijinja` in `with_views`, or through `app.views().minijinja(...)` in a service provider's `register`. Each filter or function is a plain Rust function or closure:
+When the built-in filters don't cover what you need, add your own in a few lines. Configure MiniJinja with `minijinja` in `with_views`, or through `app.views().minijinja(...)` in a service provider's `register`. Each filter or function is a plain Rust function or closure:
 
 ```rust
 Application::configure()
@@ -368,7 +350,7 @@ Application::configure()
 {{ order.total|money }} &copy; {{ year() }}
 ```
 
-Packages and your application can each add filters without replacing each other's. Your application's `with_views` runs after every provider's `register`, so its filters win when names collide.
+Packages and your application can each add filters. Your application's `with_views` runs after every provider's `register`, so its filters win when names collide.
 
 Laravel Omega re-exports MiniJinja as `laravel::view::minijinja` for types such as `Value`. The [`minijinja-contrib`](https://docs.rs/minijinja-contrib) crate has many more filters you can add, such as `truncate` and `wordcount`.
 
@@ -414,7 +396,7 @@ Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_ref
 <a name="layouts"></a>
 ## Layouts
 
-Most pages share a layout. Define it once, with `block` tags that mark the parts each page fills in:
+Define a layout once, with `block` tags that mark the parts each page fills in:
 
 ```html
 <!-- resources/views/layouts/app.html -->
@@ -473,7 +455,7 @@ To include a view that may not exist, add `ignore missing`, as in `{% include "p
 <a name="components-with-macros"></a>
 ## Components with macros
 
-Macros are reusable pieces of markup that take arguments, so you can use them as components. Arguments can have defaults, and you can pass them by position or by name. Define your macros in their own view and import them where you need them:
+Macros are reusable pieces of markup that take arguments, so they work as components. Arguments can have defaults, and you can pass them by position or by name. Define your macros in their own view and import them where you need them:
 
 ```html
 <!-- resources/views/components.html -->
@@ -505,7 +487,7 @@ Macros are reusable pieces of markup that take arguments, so you can use them as
 <a name="component-attributes"></a>
 ### Component attributes
 
-Components usually accept extra HTML attributes for their element, such as a class or a data attribute. Take them as a map and display them with `attributes(..)`. Its `merge` method sets the component's defaults. A given `class` or `style` is added to the defaults, while any other attribute replaces its default:
+To let a component accept extra HTML attributes, such as a class or a data attribute, take them as a map and display them with `attributes(..)`. A macro accepts only the arguments it names, and names like `data-order` can't be arguments, so attributes go in a map. Its `merge` method sets the component's defaults. A given `class` or `style` is added to the defaults, while any other attribute replaces its default:
 
 ```html
 <!-- resources/views/components/button.html -->
@@ -537,7 +519,7 @@ Components usually accept extra HTML attributes for their element, such as a cla
 </button>
 ```
 
-You pass attributes as a map because a macro accepts only the arguments it names, and names like `data-order` or `aria-label` can't be arguments anyway. Each value displays as follows:
+Each value displays as follows:
 
 - Text and numbers are escaped. A value marked `safe` isn't, except for `"`, which would end the attribute.
 - `true` displays the bare name, as in `disabled`, while `false`, `none`, or a missing value leaves the attribute out.
@@ -554,7 +536,7 @@ To skip escaping, such as for text that already holds entities, mark individual 
 {% endcall %}
 ```
 
-Don't mark the whole map `safe`, since that turns it into a string, which `attributes(..)` doesn't accept. The output of `attributes(..)`, markup from [`with_html`](views.md#passing-markup), and markup from Laravel Omega's helpers are already safe. Most of the time, plain escaped text is simpler. `"Tom & Jerry"` displays the same as the `safe` value above.
+Don't mark the whole map `safe`, since that turns it into a string, which `attributes(..)` doesn't accept. The output of `attributes(..)`, markup from [`with_html`](views.md#passing-markup), and markup from Laravel Omega's helpers are already safe. Plain escaped text usually works too: `"Tom & Jerry"` displays the same as the `safe` value above.
 
 For defaults whose names aren't valid arguments, pass `merge` a map first, as in `.merge({"aria-label": label}, class="icon")`. Duplicate classes are skipped, and each style ends with `;`. The component's defaults come first, followed by the other attributes in the order given.
 
@@ -565,7 +547,7 @@ For defaults whose names aren't valid arguments, pass `merge` a map first, as in
 | `has(name)` | Whether there's an attribute with the name. |
 | `get(name)` | An attribute's value, or `none`. |
 
-You can pass attributes along, so a component built on another can add to its attributes and hand them over:
+A component built on another can add to its attributes and pass them along:
 
 ```html
 {% macro icon_button(icon, attrs={}) -%}
@@ -583,7 +565,7 @@ Attribute names that aren't valid HTML, such as a name with a space or a quote, 
 <a name="assets-with-vite"></a>
 ### Assets with Vite
 
-The `vite` function renders the tags for your [Vite](https://vite.dev) entry points. While the dev server runs with `npm run dev`, the tags point at it for hot reloading. Otherwise, they point at your build from `npm run build`:
+The `vite` function renders the tags for your [Vite](https://vite.dev) entry points. While `npm run dev` runs, the tags point at the dev server for hot reloading. Otherwise, they point at your build from `npm run build`:
 
 ```html
 <head>
@@ -593,7 +575,7 @@ The `vite` function renders the tags for your [Vite](https://vite.dev) entry poi
 
 `vite` also accepts a list, as in `{{ vite(["resources/css/app.css", "resources/js/app.ts"]) }}`. For React, put `{{ vite_react_refresh() }}` before it.
 
-While the dev server runs in debug mode, the page also reloads once your application restarts with new code. Before reloading, it dispatches a cancelable `laravel:restarted` event on the `document`, so a page can refresh its data its own way. An [Inertia](inertia.md) app can reload its props instead, keeping the page's state:
+While the dev server runs in debug mode, the page also reloads once your application restarts with new code. Before reloading, it dispatches a cancelable `laravel:restarted` event on the `document`. An [Inertia](inertia.md) app can cancel it and reload its props instead, keeping the page's state:
 
 ```ts
 import { router } from '@inertiajs/react';
@@ -621,7 +603,7 @@ The `url` function generates a full URL to a path in your application:
 <link rel="stylesheet" href="{{ vendor_asset("inspire", "inspire.css") }}">
 ```
 
-`route` generates the URL of one of your routes. A template can't refer to a Rust handler directly, so it names the handler's path as `route:list` prints it. The last segments are enough, as long as only one handler's path ends with them:
+`route` generates the URL of one of your routes. Name the handler's path as `route:list` prints it. The last segments are enough, as long as only one handler's path ends with them:
 
 ```html
 {# route.get("/posts/{post}", posts::show), with app::http::handlers::posts::show #}
@@ -695,7 +677,7 @@ The `session` function reads a value from the [session](session.md), such as a f
 <a name="passing-data-to-scripts"></a>
 ### Passing data to scripts
 
-To hand data to JavaScript, use the `js` filter. It always produces a `` JSON.parse(`…`) `` expression, which is safe anywhere in the page, both in scripts and in attributes such as Alpine's `x-data`:
+To hand data to JavaScript, use the `js` filter. It produces a `` JSON.parse(`…`) `` expression, which is safe anywhere in the page, both in scripts and in attributes such as Alpine's `x-data`:
 
 ```html
 <div x-data="{ points: {{ points|js }} }"></div>
@@ -717,7 +699,7 @@ To put raw JSON in an attribute for a script to parse, use the `tojson` filter, 
 <a name="whitespace-and-raw-blocks"></a>
 ## Whitespace and raw blocks
 
-A `-` inside a tag's delimiter removes the whitespace on that side, including newlines, to keep the rendered HTML tidy:
+A `-` inside a tag's delimiter removes the whitespace on that side, including newlines:
 
 ```html
 <ul>
@@ -738,11 +720,11 @@ To output template syntax as it is, such as for a JavaScript framework that uses
 <a name="what-isnt-supported"></a>
 ## What isn't supported
 
-A few things that Jinja and other template languages offer work differently here:
+A few things that Jinja and other template languages offer aren't available:
 
 - **Methods of values.** Templates can't call methods such as `name.upper()`. Use [filters](#filters), and add your own for anything missing.
 - **Filters beyond the built-in ones.** Jinja filters such as `truncate`, `wordcount`, and `striptags` aren't built in. Add them from [`minijinja-contrib`](https://docs.rs/minijinja-contrib), or write your own.
-- **Arbitrary code.** Templates can't run code of their own. They display data, and logic belongs in your handler.
+- **Arbitrary code.** Templates can't run code of their own. Put logic in your handler.
 - **Component tags.** Tags such as `<x-button>` don't work. Use [macros](#components-with-macros).
 - **Stacks.** A view can't push content into a stack that a layout displays elsewhere. Use blocks, which a page fills, or pass what a layout needs as data.
 - **Translations.** Templates have no translation helper, and Jinja's `{% trans %}` isn't available.

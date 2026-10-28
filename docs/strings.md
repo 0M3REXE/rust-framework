@@ -14,7 +14,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Applications are full of small string chores, like turning a post's title into a URL slug or a field name into a database column. Laravel Omega has helpers for these. They're methods on every string, provided by the `Str` trait, which the [prelude](README.md#the-prelude) imports for you:
+Turning a post's title into a URL slug or a field name into a column name should take one call, and with Laravel Omega it does. The string helpers are methods on every `&str` and `String`, provided by the `Str` trait, which the [prelude](README.md#the-prelude) imports for you:
 
 ```rust
 use laravel::str::Str;
@@ -26,9 +26,7 @@ let file = "app/Http/Kernel.rs".after_last("/");        // Kernel.rs
 let preview = post.body.limit(100);
 ```
 
-They work on a `String` too. You may also call them as functions, such as `Str::snake("createdAt")`. Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`.
-
-Methods that return part of the string, such as `after` and `take`, return a `&str` that borrows it. The rest return a new `String`.
+You may also call them as functions, such as `Str::snake("createdAt")`. Lengths, positions, and widths count characters, not bytes, so `"这是一段中文".take(2)` is `这是`. Methods that return part of the string, such as `after` and `take`, return a borrowed `&str`. The rest return a new `String`.
 
 <a name="available-methods"></a>
 ## Available methods
@@ -51,11 +49,11 @@ Methods that return part of the string, such as `after` and `take`, return a `&s
 | `"Hello World!".slug_with("_")` | `hello_world` |
 | `"Ünïcödé".ascii()` | `Unicode` |
 
-`snake` and `kebab` start a new word at each capital letter and at whitespace, so `"Laravel Omega Framework".snake()` is also `laravel_omega_framework`. They return a string that's already all lowercase letters unchanged. `studly` and `camel` split words at whitespace, `-`, and `_`.
+`snake` and `kebab` start a new word at each capital letter and at whitespace, so `"Laravel Omega Framework".snake()` is also `laravel_omega_framework`. They return an all-lowercase string unchanged. `studly` and `camel` split words at whitespace, `-`, and `_`.
 
 `title` capitalizes the first letter of each word and lowercases the rest. A word starts after any character that isn't a letter, a digit, or an apostrophe, so `"o'neil's first-class"` is `O'neil's First-Class`. `headline` also splits words at `-`, `_`, and, in a single word, at capitals.
 
-A slug keeps letters and digits, including accented letters, in lowercase, so `"Café".slug()` is `café`. It joins words with the separator and drops everything else. An `@` becomes `at`, so `"user@host".slug()` is `user-at-host`. To drop the accents too, call `ascii` first.
+A slug keeps letters and digits in lowercase, including accented letters, so `"Café".slug()` is `café`. It joins words with the separator, turns `@` into `at`, and drops everything else, so `"user@host".slug()` is `user-at-host`. To drop the accents too, call `ascii` first.
 
 <a name="plurals"></a>
 ### Plurals
@@ -69,7 +67,7 @@ A slug keeps letters and digits, including accented letters, in lowercase, so `"
 | `"blog_posts".singular()` | `blog_post` |
 | `"people".singular()` | `person` |
 
-`plural` and `singular` use the [`pluralizer`](https://docs.rs/pluralizer) crate's English rules, which cover irregular words such as `person` and `wolf`, and uncountable words such as `sheep` and `data`. In a name, they change the last word, after the last `-`, `_`, or capital, and keep its case, so `"CHILD".plural()` is `CHILDREN`. A word already in the form you ask for stays as it is, so `"photos".plural()` is `photos`. A word that ends in a letter outside ASCII, such as `café`, also stays as it is.
+`plural` and `singular` use English rules, including irregular words such as `person` and `wolf`, and uncountable words such as `sheep` and `data`. In a name, they change the last word, after the last `-`, `_`, or capital, and keep its case, so `"CHILD".plural()` is `CHILDREN`. A word already in the requested form stays as it is, so `"photos".plural()` is `photos`. So does a word that ends in a letter outside ASCII, such as `café`.
 
 <a name="substrings"></a>
 ### Substrings
@@ -149,7 +147,7 @@ The match is case-sensitive and covers the whole string. For anything more, use 
 <a name="random-strings-and-identifiers"></a>
 ## Random strings and identifiers
 
-The `laravel::str` module also has functions for random strings and unique IDs. They use the operating system's secure random number generator:
+The `laravel::str` module also has functions for random strings and unique IDs, drawn from the operating system's secure random number generator:
 
 ```rust
 use laravel::str;
@@ -161,6 +159,6 @@ let ordered = str::uuid7();          // a version 7 UUID, which sorts by time
 let ulid = str::ulid();              // a ULID, such as 01K7XRWX0E4CMFRGZ8F5T0XFJN
 ```
 
-`password` includes at least one letter, one digit, and one symbol when it's at least three characters long. `uuid7` and `ulid` start with the system time in milliseconds, so they sort by the millisecond they were created in, which keeps database indexes compact. IDs from the same millisecond sort in random order. They return the `Uuid` and `Ulid` types, which `laravel::str` re-exports. Laravel Omega's database layer and route parameters accept both.
+`password` includes at least one letter, one digit, and one symbol when it's at least three characters long. `uuid7` and `ulid` start with the system time in milliseconds, so they sort by creation time. IDs from the same millisecond sort in random order. They return the `Uuid` and `Ulid` types, which `laravel::str` re-exports. Laravel Omega's database layer and route parameters accept both.
 
 These functions panic if the operating system can't provide random numbers.

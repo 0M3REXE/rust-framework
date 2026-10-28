@@ -9,7 +9,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Instead of defining all of your request handling logic as closures in your route files, you can organize it into handlers. A handler is an async function that handles a request. Related handlers live together in a module, such as `users`, and the application skeleton keeps these modules in `src/http/handlers`.
+Handlers give your request handling a home of its own, so your route files stay a short list of URLs. A handler is an async function that handles a request. Related handlers live together in a module, such as `users`, and the application skeleton keeps these modules in `src/http/handlers`.
 
 <a name="writing-handlers"></a>
 ## Writing handlers
@@ -17,7 +17,7 @@ Instead of defining all of your request handling logic as closures in your route
 <a name="basic-handlers"></a>
 ### Basic handlers
 
-Let's look at a module with handlers for listing, showing, and creating users:
+Here's a module with handlers for listing, showing, and creating users:
 
 ```rust
 // src/http/handlers/users.rs
@@ -41,7 +41,7 @@ pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Re
 }
 ```
 
-Remember to declare the module in `src/http/handlers/mod.rs`:
+Declare the module in `src/http/handlers/mod.rs`:
 
 ```rust
 pub mod users;
@@ -51,7 +51,7 @@ pub mod welcome;
 <a name="handlers-and-routes"></a>
 ### Handlers and routes
 
-Once you've written a handler, point a route at it by its path:
+Point a route at a handler by its path:
 
 ```rust
 use crate::http::handlers::users;
@@ -63,14 +63,14 @@ pub fn routes(route: &mut Router) {
 }
 ```
 
-When an incoming request matches the route's URI, Laravel Omega calls the handler with the arguments it asks for. Since [routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), `users::show` is also how you link to that route: `laravel::url::route(users::show, user.id)`.
+When a request matches the route's URI, Laravel Omega calls the handler with the arguments it asks for. [Routes are identified by their handlers](routing.md#routes-are-identified-by-their-handlers), so you link to that route with `laravel::url::route(users::show, user.id)`.
 
-A module with handlers named `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy` is a resource. `resource!(users)` registers all of them at once. See [resource routes](routing.md#resource-routes).
+A module with handlers named `index`, `create`, `store`, `show`, `edit`, `update`, and `destroy` is a resource, and `resource!(users)` registers all of them. See [resource routes](routing.md#resource-routes).
 
 <a name="handler-arguments"></a>
 ## Handler arguments
 
-A handler asks for what it needs through its arguments, which are extractors. These are the ones you'll use most:
+A handler asks for what it needs through its arguments, which are extractors. These are the most common:
 
 | Argument | What it is |
 | --- | --- |
@@ -96,4 +96,4 @@ pub async fn store(Valid(post): Valid<NewPost>, session: Session) -> Redirect {
 }
 ```
 
-The compiler then points at `Valid<NewPost>` and says it can't come before the last argument. `#[debug_handler]` also checks the return type, and that the handler's future can move between threads. Its checks are only compiled, so you can leave it on.
+The compiler then points at `Valid<NewPost>` and says it can't come before the last argument. `#[debug_handler]` also checks the return type and that the handler's future can move between threads. Its checks run only at compile time, so you can leave it on.

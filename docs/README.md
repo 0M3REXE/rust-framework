@@ -7,15 +7,18 @@ If you're new here, start with [Installation](installation.md), then read [Routi
 <a name="the-prelude"></a>
 ### The prelude
 
-Most examples in these docs assume Laravel Omega's prelude, which imports the types you'll use most in one line:
+Most examples in these docs assume Laravel Omega's prelude:
 
 ```rust
 use laravel::prelude::*;
 ```
 
-The prelude brings in two kinds of item. The first is the extension traits, whose methods only work while the trait is in scope: `OrAbort` for `or_abort`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `IntoResponse` for responses. The second is the types and helpers most handlers and route files use: `Application`, `Request`, `Response`, `Redirect`, `Json`, `StatusCode`, `Router`, `Params`, `Inject`, `Session`, and the [`view` function and `data!` macro](views.md).
+The prelude imports two kinds of item:
 
-Import everything else from its module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`, so the module appears at the top of the file. Each section's first example shows these imports, and the shorter examples after it assume them. The prelude leaves out `Result` and `Error` because they would shadow the standard library's types, so write those as `laravel::Result` and `laravel::Error`.
+- Extension traits, whose methods work only while the trait is in scope: `OrAbort` for `or_abort`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `IntoResponse` for responses.
+- The types and helpers most handlers and route files use: `Application`, `Request`, `Response`, `Redirect`, `Json`, `StatusCode`, `Router`, `Params`, `Inject`, `Session`, and the [`view` function and `data!` macro](views.md).
+
+Import everything else from its module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`. Each section's first example shows these imports, and the shorter examples after it assume them. The prelude leaves out `Result` and `Error` because they would shadow the standard library's types, so write `laravel::Result` and `laravel::Error`.
 
 Tests use `laravel::testing::prelude` instead. It adds the test clients' traits to the prelude, as [Testing](testing.md) describes.
 
@@ -90,4 +93,4 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 <a name="whats-next"></a>
 ## What's next
 
-Laravel Omega is young, and some features aren't built yet: route model binding, route parameter constraints, rate limiting, a database query builder and ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.
+Some features aren't built yet: route model binding, route parameter constraints, rate limiting, a database query builder and ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.

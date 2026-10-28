@@ -14,9 +14,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-A trace shows where a request spent its time. The queries it ran, the cache keys it read, and the services it called each appear as a timed span inside the request's span. When those services trace their requests too, one trace follows the work through all of them.
+A trace shows where a request spent its time, with each query, cache read, and outgoing call as a timed span inside the request's span. Laravel Omega exports traces with [OpenTelemetry](https://opentelemetry.io) to any tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger.
 
-Laravel Omega exports traces with [OpenTelemetry](https://opentelemetry.io), so you can send them to any tracing tool that accepts OTLP, such as Sentry, Honeycomb, Grafana Tempo, or Jaeger. You don't need to instrument your application. Every request, console command, queued job, outgoing request, query, cache operation, and Redis command is already a span.
+The good news is that there's nothing to instrument. Every request, console command, queued job, outgoing request, query, cache operation, and Redis command is already a span, so you can turn on the exporter and start reading traces.
 
 <a name="exporting-traces"></a>
 ## Exporting traces
@@ -27,14 +27,14 @@ To export traces, enable Laravel Omega's `opentelemetry` feature in your `Cargo.
 laravel-omega = { version = "0.1", features = ["opentelemetry"] }
 ```
 
-Then point the exporter at your tracing tool. Set OpenTelemetry's standard environment variables in your `.env` or your process's environment:
+Then set OpenTelemetry's standard environment variables in your `.env` or your process's environment:
 
 ```ini
 OTEL_SERVICE_NAME=storefront
 OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
 ```
 
-Laravel Omega exports traces once an endpoint is set. It sends them in batches over OTLP, as HTTP with protobuf, from a background thread, so requests never wait for an export. If your tracing tool is unreachable, requests and commands still run, and the exporter logs a warning.
+Laravel Omega exports traces once an endpoint is set. It sends them in batches over OTLP, as HTTP with protobuf, without making requests wait. If your tracing tool is unreachable, requests and commands still run, and the exporter logs a warning.
 
 | Variable | What it does |
 | --- | --- |
@@ -46,21 +46,19 @@ Laravel Omega exports traces once an endpoint is set. It sends them in batches o
 | `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | Which traces to keep. See [sampling](#sampling) |
 | `OTEL_SDK_DISABLED=true`, `OTEL_TRACES_EXPORTER=none` | Stop exporting, and keep the endpoint set |
 
-The endpoint, the service name, and the variables that stop exporting are read like the rest of your configuration, so they may also come from the application builder's `with_env`. The exporter reads the headers, the sampler, and OpenTelemetry's other standard variables, such as `OTEL_EXPORTER_OTLP_TIMEOUT` and `OTEL_BSP_SCHEDULE_DELAY`, from the process's environment. `Application::run` loads your `.env` into the process's environment before it starts, so the exporter sees the variables in your `.env`.
+The endpoint, the service name, and the variables that stop exporting are read like the rest of your configuration, so they may also come from the application builder's `with_env`. The exporter reads the headers, the sampler, and OpenTelemetry's other standard variables, such as `OTEL_EXPORTER_OTLP_TIMEOUT` and `OTEL_BSP_SCHEDULE_DELAY`, only from the process's environment. `Application::run` loads your `.env` into the process's environment before it starts, so the exporter sees the variables in your `.env`.
 
 <a name="sentry"></a>
 ### Sentry
 
-[Sentry](https://sentry.io) accepts traces over OTLP. To find your Sentry project's OTLP traces endpoint and public key, open the project's settings and go to **Client Keys (DSN)**. Then set them in your `.env`:
+[Sentry](https://sentry.io) accepts traces over OTLP. Find your project's OTLP traces endpoint and public key under **Client Keys (DSN)** in the project's settings, then set them in your `.env`:
 
 ```ini
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://o123456.ingest.us.sentry.io/api/7891011/integration/otlp/v1/traces
 OTEL_EXPORTER_OTLP_TRACES_HEADERS="x-sentry-auth=sentry sentry_key=your-public-key"
 ```
 
-Each request's span arrives in Sentry named by its route, such as `GET /users/{user}`, with its queries, cache operations, and outgoing requests as child spans. Sentry's [OTLP traces documentation](https://docs.sentry.io/concepts/otlp/direct/traces/) lists what Sentry supports.
-
-To send errors to Sentry too, add Sentry's `tracing` layer, as [Logging](logging.md#sentry) shows.
+Each request's span arrives named by its route, such as `GET /users/{user}`. To send errors to Sentry too, add Sentry's `tracing` layer, as [Logging](logging.md#sentry) shows.
 
 <a name="sampling"></a>
 ### Sampling
@@ -72,12 +70,12 @@ OTEL_TRACES_SAMPLER=parentbased_traceidratio
 OTEL_TRACES_SAMPLER_ARG=0.1
 ```
 
-With these settings, Laravel Omega keeps one in ten of the traces that start in your service. For a request that continues a caller's trace, it follows the caller's decision. Spans in traces that aren't kept cost little, because the exporter never sends them.
+With these settings, Laravel Omega keeps one in ten of the traces that start in your service. For a request that continues a caller's trace, it follows the caller's decision.
 
 <a name="whats-traced"></a>
 ## What's traced
 
-Each span follows OpenTelemetry's semantic conventions, so your tracing tool can group, chart, and alert on it.
+Each span follows OpenTelemetry's semantic conventions:
 
 | Span | Name | Attributes |
 | --- | --- | --- |
@@ -91,34 +89,30 @@ Each span follows OpenTelemetry's semantic conventions, so your tracing tool can
 | Each [Redis](redis.md) command or pipeline | The command, such as `GET`, or `PIPELINE` | `db.system.name` and `db.operation.name`. The exporter doesn't send the arguments |
 | Each [mail](mail.md#tracing-and-logging) render and transport call | `mail.render` or `mail.send` | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id`. Addresses, subjects, and bodies aren't recorded |
 
-A queue worker sends no spans for its upkeep: reserving the next job, checking for `queue:restart`, and renewing the reservation of the job it runs. So an idle worker sends nothing, and a long job's trace shows only the job's own work.
+A queue worker sends no spans for its own upkeep, such as reserving the next job, so an idle worker sends nothing.
 
-Spans also keep the fields your log lines show, such as the request's `id` and `route`. A request's span ends when the server has sent the whole response, including a streamed body.
-
-Messages you log inside a span become that span's events, filtered by your [log level](logging.md#log-levels). A warning you log while handling a request appears in the request's trace.
+Spans also keep the fields your log lines show, such as the request's `id` and `route`. A request's span ends when the server has sent the whole response, including a streamed body. Messages you log inside a span become that span's events, filtered by your [log level](logging.md#log-levels).
 
 <a name="traces-across-services"></a>
 ## Traces across services
 
-A request can arrive with the W3C Trace Context headers, `traceparent` and `tracestate`. That request continues the trace the headers name, so its span appears inside the calling service's trace. A request without the headers, or with headers that aren't valid, starts a new trace.
+A request that arrives with valid W3C Trace Context headers, `traceparent` and `tracestate`, continues the trace the headers name. A request without them, or with invalid ones, starts a new trace. Each [outgoing request](http-client.md) sends the same headers, naming its own span, so the services you call can continue your trace.
 
-Each [outgoing request](http-client.md) sends the same headers, naming its own span. The services you call can then continue your trace.
-
-A [queued job](queues.md) continues the trace of the code that dispatched it. The job stores the `traceparent` and `tracestate` values of the dispatching span. Each attempt's span then appears in the dispatching request's or command's trace, even when a worker on another server runs the job. A retry continues the same trace, so every attempt appears there as its own span. The next job in a [chain](queues.md#job-chains) continues the trace of the job before it. A job dispatched outside any span has no trace to continue, so each of its attempts starts a new trace.
+A [queued job](queues.md) stores the `traceparent` and `tracestate` of the span that dispatched it. Each attempt, including retries, appears as its own span in the dispatching request's or command's trace, even when a worker on another server runs the job. The next job in a [chain](queues.md#job-chains) continues the trace of the job before it. A job dispatched outside any span starts a new trace on each attempt.
 
 Any client can send these headers, so a request to a public endpoint can join a trace that someone else started. The headers change only how your tracing tool groups the request's spans.
 
 <a name="short-commands-and-shutdown"></a>
 ## Short commands and shutdown
 
-The exporter sends spans in batches, every five seconds by default. A short console command can finish sooner. So when `Application::run` returns, it exports the spans that are still waiting, after the command and its [background work](tasks.md) finish. The server does the same when it stops. This final export waits at most five seconds, so an unreachable tracing tool can't keep the process from exiting.
+The exporter sends batches every five seconds by default, and a short console command can finish sooner. So when `Application::run` returns, it exports the waiting spans, after the command and its [background work](tasks.md) finish. The server does the same when it stops. This final export waits at most five seconds.
 
 If you [install the logger yourself](logging.md#installing-the-logger-yourself), keep its guard until your application stops. Dropping the guard exports the waiting spans. Without `Application::run`, nothing loads your `.env` into the process's environment, so set the exporter's headers and sampler variables there yourself.
 
 <a name="your-own-spans"></a>
 ## Your own spans
 
-To time your own work, run it in a `tracing` span. Your span becomes a child of the current request's or command's span. The queries and outgoing requests inside your span become its children:
+To time your own work, run it in a `tracing` span. Your span becomes a child of the current request's or command's span, and the queries and outgoing requests inside it become its children:
 
 ```rust
 use tracing::Instrument;
@@ -139,7 +133,7 @@ Your log lines show the request's fields under short names:
 INFO request{id=4bf92f3577b34da6a3ce929d0e0e4736 method=GET path=/users/1 route=/users/{user}}: app::users: Looking up the user
 ```
 
-The OpenTelemetry attributes, such as `http.request.method`, repeat these fields under their standard names. Your [channels](logging.md#channels) leave the attributes out of text and JSON lines. Your channels also leave out the query, cache, and Redis spans. Those spans are timings for your tracing tool, and each operation already writes its own `debug` [log line](logging.md#framework-log-lines). A layer you [add yourself](logging.md#sending-logs-elsewhere) receives every field.
+Your [channels](logging.md#channels) leave the OpenTelemetry attributes, such as `http.request.method`, out of text and JSON lines. They also leave out the query, cache, and Redis spans, because each of those operations writes its own `debug` [log line](logging.md#framework-log-lines). A layer you [add yourself](logging.md#sending-logs-elsewhere) receives every field.
 
 <a name="exporting-another-way"></a>
 ## Exporting another way

@@ -4,7 +4,6 @@
 - [The big ideas](#the-big-ideas)
     - [The compiler is your first test](#the-compiler-is-your-first-test)
     - [Errors are values](#errors-are-values)
-    - [Everything is async](#everything-is-async)
     - [Modules and dependencies are explicit](#nothing-is-discovered-everything-is-declared)
     - [Your application has no service providers](#your-application-has-no-service-providers)
     - [Mistakes stop the application from starting](#mistakes-stop-the-application-from-starting)
@@ -22,8 +21,8 @@
     - [Database connections](#differs-database)
     - [Migrations](#differs-migrations)
     - [Cache](#differs-cache)
-    - [Redis](#differs-redis)
     - [File storage](#differs-storage)
+    - [Redis](#differs-redis)
     - [HTTP client](#differs-http-client)
     - [Routing and URLs](#differs-routing)
     - [Requests and input](#differs-requests)
@@ -38,18 +37,18 @@
     - [The console](#differs-console)
     - [Task scheduling](#differs-scheduling)
     - [Queues](#differs-queues)
-    - [Broadcasting](#differs-broadcasting)
-    - [Mail](#differs-mail)
     - [Services, `once`, and testing](#differs-services)
     - [Strings](#differs-strings)
+    - [Broadcasting](#differs-broadcasting)
+    - [Mail](#differs-mail)
 - [What isn't here yet](#what-isnt-here-yet)
 
 <a name="introduction"></a>
 ## Introduction
 
-If you've built applications with Laravel Classic, you already know most of Laravel Omega. Service providers, the service container, middleware, sessions, flash data, `abort(404)`, `once`, and HTTP tests that read like sentences are all here, under names you'll recognize.
+Welcome! If you've built applications with Laravel Classic, you already know most of Laravel Omega. Service providers, the service container, middleware, sessions, flash data, `abort(404)`, `once`, and HTTP tests that read like sentences are all here, under names you'll recognize.
 
-The language is what's different, and Rust changes how a few familiar things work. This page walks you through those changes, translates the Laravel Classic you know, and shows familiar code side by side. It isn't a Rust tutorial, and [The Rust Programming Language](https://doc.rust-lang.org/book/) is a wonderful place to learn the language. This page covers the Rust you'll meet on your first day.
+This page maps the Laravel Classic you know to Laravel Omega and lists the behavior that differs. To learn Rust itself, read [The Rust Programming Language](https://doc.rust-lang.org/book/).
 
 <a name="the-big-ideas"></a>
 ## The big ideas
@@ -57,19 +56,17 @@ The language is what's different, and Rust changes how a few familiar things wor
 <a name="the-compiler-is-your-first-test"></a>
 ### The compiler is your first test
 
-In PHP, many mistakes wait until a line of code runs: a typo in a config key, a route name that no longer exists, a service you forgot to bind. Rust checks your program before it runs, and Laravel Omega uses types instead of strings wherever it can, so the compiler catches these mistakes for you:
+Laravel Omega uses types instead of strings wherever it can, so the compiler catches mistakes that PHP finds only when the line runs:
 
 - **Config values are fields, not dot-notation strings.** `config('app.nmae')` returns `null` without complaint, but `config.app.nmae` doesn't compile.
 - **Routes are identified by their handlers, not by names.** `route('users.show', $user)` becomes `laravel::url::route(users::show, user.id)`, so renaming `users::show` breaks the build instead of your links. Templates use the handler's path: `{{ route("users::show", user) }}`.
 - **Services are found by type.** `Inject<Stripe>` gives you a `Stripe`, never whatever was bound to a string key.
 - **Middleware parameters are typed arguments.** `'role:editor'` becomes `ensure_role(Role::Editor)`, and a typo in the role is a compile error.
 
-You'll spend a little more time getting your code to compile, and a lot less time finding out what's wrong with it later.
-
 <a name="errors-are-values"></a>
 ### Errors are values
 
-PHP throws exceptions, while Rust returns errors. A function that can fail returns a `Result`, which is either `Ok(value)` or `Err(error)`. The `?` operator passes an error up to the caller, much like an exception that bubbles up:
+A function that can fail returns a `Result`, either `Ok(value)` or `Err(error)`. The `?` operator passes an error up to the caller, like an exception that bubbles up:
 
 ```php
 public function show(int $id)
@@ -88,50 +85,37 @@ pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Res
 }
 ```
 
-You can also handle an error where it happens, with `match` or `Result`'s methods. There's no `null` either. A value that might be missing is an `Option`, either `Some(value)` or `None`, and Rust makes you decide what to do about `None` before you use the value.
-
-<a name="everything-is-async"></a>
-### Everything is async
-
-A PHP request runs from top to bottom, blocking while it waits on the database. A Laravel Omega application serves many requests at once on a few threads. Anything that waits, such as a query, an HTTP call, or reading a request's body, is `async`, and you `.await` it:
-
-```rust
-let user = users.find(id).await?;
-```
-
-Code with `.await` still reads from top to bottom, like ordinary sequential code. Your handlers are `async fn`s, and that's most of what you need to know to start.
-
 <a name="nothing-is-discovered-everything-is-declared"></a>
 ### Modules and dependencies are explicit
 
-Laravel Classic finds things for you through package discovery, reflection-based dependency injection, and controllers resolved from strings. Rust has no runtime reflection, so in Laravel Omega you declare these things instead:
+Rust has no runtime reflection, so where Laravel Classic uses package discovery, reflection-based dependency injection, and controllers resolved from strings, Laravel Omega has you declare things:
 
 - You declare your modules with `mod users;`, much like telling Composer's autoloader where a namespace lives.
 - You list your packages' service providers in `src/app.rs`.
 - Handlers take their dependencies as arguments, rather than through a constructor.
 
-It's a little more typing, and it keeps dependencies visible where they're used. Event listeners are the exception. Functions marked `#[listener]` in your `app` crate are [discovered automatically](events.md#discovering-tagged-listeners), while packages opt in explicitly.
+Event listeners are the exception. Functions marked `#[listener]` in your `app` crate are [discovered automatically](events.md#discovering-tagged-listeners), while packages opt in explicitly.
 
 <a name="your-application-has-no-service-providers"></a>
 ### Your application has no service providers
 
-Laravel Classic 11 moved most of an application's setup into `bootstrap/app.php`, but kept `AppServiceProvider` for services. Laravel Omega registers services in `src/app.rs` too, so a new application needs no providers of its own.
+Laravel Omega registers services in `src/app.rs`, alongside the rest of the setup that Laravel Classic keeps in `bootstrap/app.php`, so a new application needs no `AppServiceProvider`.
 
-Providers have three hooks: `config`, `register`, and `boot`. In `register`, the registrar gives a provider services and builders such as `app.routing()` and `app.views()`. Your application uses `with_services`, `with_routing`, `with_views`, and the other builder callbacks instead. These callbacks always run after every package's provider, so your config overrides the packages' defaults. Your `booted` callbacks run once every provider has booted, as they do in Laravel Classic. See [Your application's services](#your-applications-services) for an example.
+Providers have three hooks: `config`, `register`, and `boot`. In `register`, the registrar gives a provider services and builders such as `app.routing()` and `app.views()`. Your application uses `with_services`, `with_routing`, `with_views`, and the other builder callbacks instead. These callbacks always run after every package's provider, so your config overrides the packages' defaults. Your `booted` callbacks run once every provider has booted. See [Your application's services](#your-applications-services) for an example.
 
-Packages still plug in through service providers. When part of your application grows large, you can give it a provider of its own, such as a `BillingServiceProvider`, by moving its setup into `register` and using the registrar's builders. See [Service providers](providers.md#your-application-doesnt-need-one).
+Packages still plug in through service providers. To group a large part of your application, such as billing, give it a provider of its own, such as a `BillingServiceProvider`, and move its setup into `register`. See [Service providers](providers.md#your-application-doesnt-need-one).
 
 <a name="mistakes-stop-the-application-from-starting"></a>
 ### Mistakes stop the application from starting
 
-Laravel Classic checks most things lazily, on the request that needs them. Laravel Omega checks as much as it can at startup, and refuses to start when it finds a mistake such as one of these:
+Laravel Omega checks as much as it can at startup, and refuses to start when it finds a mistake such as one of these:
 
 - an invalid environment variable, such as `APP_DEBUG=maybe`
 - two routes for the same method and URI
 - a session driver or cache store that isn't registered
 - a service that depends on itself or on a service nobody registered
 
-Your tests create the application too, so your test suite catches these mistakes before your users ever could.
+Your tests create the application too, so your test suite catches these mistakes.
 
 <a name="a-little-rust-for-php-developers"></a>
 ## A little Rust for PHP developers
@@ -149,8 +133,6 @@ Your tests create the application too, so your test suite catches these mistakes
 | `dd($value)` | `dbg!(value)` | Prints the value, with its file and line, and keeps going. |
 | Composer | Cargo | `composer require` is `cargo add`, and `composer.json` is `Cargo.toml`. |
 | `php artisan` | `cargo run --` | Your application's binary is its [console](console.md). |
-
-Ownership is the concept that's newest to most PHP developers. Every value in Rust has one owner, and other code can *borrow* it, written `&value`, without taking it. You'll mostly see ownership as `&` in function arguments, and the occasional `.clone()` when two places each need their own copy. The compiler tells you when you need either, and its suggestions are usually right.
 
 <a name="side-by-side"></a>
 ## Side by side
@@ -187,7 +169,7 @@ pub async fn store(users: Inject<Users>, request: Request) -> laravel::Result<Re
 }
 ```
 
-A controller becomes a module of [handlers](handlers.md), plain functions that take what they need as arguments. `parse` rejects input that doesn't match `NewUser` with a `422`. It checks only the input's shape, not whether `email` is a valid address. For rules like that, and for Laravel Classic's automatic form redirects, extract [`Valid<T>`](validation.md) and declare `#[validate(required, email)]` on the field.
+A controller becomes a module of [handlers](handlers.md), functions that take what they need as arguments. `parse` rejects input that doesn't match `NewUser` with a `422`, but it checks only the input's shape, not whether `email` is a valid address. For rules like that, and for automatic form redirects, extract [`Valid<T>`](validation.md) and declare `#[validate(required, email)]` on the field.
 
 <a name="a-middleware"></a>
 ### A middleware
@@ -213,7 +195,7 @@ pub async fn ensure_user_is_admin(request: Request, next: Next) -> laravel::Resu
 }
 ```
 
-The middleware keeps its shape as a function, with `next.run(request)` in place of `$next($request)`. Parameters come after `next`, as they do after `$next` in Laravel Classic. See [Middleware parameters](middleware.md#middleware-parameters).
+`next.run(request)` replaces `$next($request)`. Parameters come after `next`, as they do after `$next`. See [Middleware parameters](middleware.md#middleware-parameters).
 
 <a name="your-applications-services"></a>
 ### Your application's services
@@ -254,7 +236,7 @@ async fn send_receipt(event: Event<PaymentSucceeded>, mailer: Inject<Mailer>) ->
 }
 ```
 
-Instead of an `AppServiceProvider` and `config/services.php`, Laravel Omega finds [config sections](configuration.md#your-own-config-sections), [service functions](container.md#service-functions), and [listeners](events.md#discovering-tagged-listeners) in your application automatically, after every package's provider. You can also register and boot services directly in `src/app.rs`, with `with_services` and `booted`. The types keep the phases apart. `with_services` can't resolve services, because nothing can be built yet. `booted` gets the container for validation and initialization, and the container builds each service it resolves. Configure services in their factories. Packages, and larger applications that want to group their setup, still write [service providers](providers.md) with `register` and `boot` hooks.
+Instead of an `AppServiceProvider` and `config/services.php`, Laravel Omega finds [config sections](configuration.md#your-own-config-sections), [service functions](container.md#service-functions), and [listeners](events.md#discovering-tagged-listeners) in your application automatically, after every package's provider. You can also register and boot services directly in `src/app.rs`, with `with_services` and `booted`. `with_services` can't resolve services, because nothing can be built yet. `booted` gets the container for validation and initialization, and the container builds each service it resolves. Configure services in their factories.
 
 <a name="a-test"></a>
 ### A test
@@ -467,7 +449,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 <a name="translation-blade"></a>
 ### Blade templates
 
-Laravel Omega's [templates](templates.md) use Jinja syntax instead of Blade's. Everything you display is escaped for HTML, as with Blade's `{{ }}`. There's no `@php` for arbitrary code, so logic belongs in your handler, and templates display the data it passes.
+Laravel Omega's [templates](templates.md) use Jinja syntax. Everything you display is escaped for HTML, as with Blade's `{{ }}`. There's no `@php`, so put logic in your handler and pass the results to the template.
 
 | Blade | Laravel Omega |
 | --- | --- |
@@ -508,9 +490,7 @@ The [translation table](#the-translation-table) covers `@vite`, `@csrf`, `@error
 <a name="translation-carbon"></a>
 ### Carbon dates
 
-Laravel Omega uses [Jiff](time.md) for dates. Like Carbon, Jiff understands timezones and daylight saving time. A `Zoned` is like a Carbon instance, a `Timestamp` is like a Unix timestamp, and a `civil::Date` is a calendar date without a time, like `Carbon::parse('2026-10-05')->startOfDay()`.
-
-Carbon's dates are mutable unless you use `CarbonImmutable`. Jiff's are always immutable, so each method returns a new date. The `Dates` trait, in the prelude, adds Carbon's everyday methods to `Zoned`, `Timestamp`, and `civil::Date`.
+Laravel Omega uses [Jiff](time.md) for dates. A `Zoned` is like a Carbon instance, a `Timestamp` is like a Unix timestamp, and a `civil::Date` is a calendar date without a time, like `Carbon::parse('2026-10-05')->startOfDay()`. Jiff's dates are always immutable, like `CarbonImmutable`, so each method returns a new date. The `Dates` trait, in the prelude, adds Carbon's everyday methods to `Zoned`, `Timestamp`, and `civil::Date`.
 
 | Carbon | Laravel Omega |
 | --- | --- |
@@ -532,7 +512,7 @@ The translation table covers `now()` and time travel in tests. Formatting and th
 <a name="behavior-that-differs"></a>
 ## Behavior that differs
 
-Laravel Omega aims to feel like Laravel Classic without copying it. Some differences are improvements that Rust makes possible, some follow Rust's way of doing things, and some are features that aren't built yet. The tables below list what to watch for when you move an application over.
+The tables below list what to watch for when you move an application over.
 
 <a name="differs-configuration"></a>
 ### Configuration and the environment
@@ -560,7 +540,7 @@ Laravel Omega aims to feel like Laravel Classic without copying it. Some differe
 <a name="differs-database"></a>
 ### Database connections
 
-Read and write routing, sticky reads, zero-row updates, and sticky state after a rollback work as they do in Laravel Classic, and the [database guide](database.md) explains the API. These differences adapt connections to an async, pooled server:
+Read and write routing, sticky reads, zero-row updates, and sticky state after a rollback work as they do in Laravel Classic, and the [database guide](database.md) explains the API. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -586,7 +566,7 @@ Read and write routing, sticky reads, zero-row updates, and sticky state after a
 <a name="differs-migrations"></a>
 ### Migrations
 
-Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. An application ported with the same migration names can take over an existing database. The [migrations guide](migrations.md) explains the API. These differences come from compiling migrations into the binary and from running migrations only forward:
+Migrations run in file name order, in batches, and record themselves in a `migrations` table with the same columns as Laravel Classic's. An application ported with the same migration names can take over an existing database. The [migrations guide](migrations.md) explains the API. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -607,7 +587,7 @@ Migrations run in file name order, in batches, and record themselves in a `migra
 <a name="differs-cache"></a>
 ### Cache
 
-The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACHE_PREFIX`, the `DB_CACHE_*` variables, and the familiar repository methods. These differences follow from Rust's types and a long-running server:
+The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACHE_PREFIX`, the `DB_CACHE_*` variables, and the familiar repository methods. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -659,7 +639,7 @@ Moving a file between buckets copies it first, then deletes the original. If del
 <a name="differs-redis"></a>
 ### Redis
 
-[Redis](redis.md) keeps Laravel Classic's named connections, its `default` and `cache` connections, and the `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` variables. After a lost connection, including a `READONLY` reply from a primary that a failover demoted, safe commands such as `GET` run once more, as they do with PhpRedis. These differences follow from the Rust client and a long-running server:
+[Redis](redis.md) keeps Laravel Classic's named connections, its `default` and `cache` connections, and the `REDIS_URL`, `REDIS_DB`, and `REDIS_CACHE_DB` variables. After a lost connection, including a `READONLY` reply from a primary that a failover demoted, safe commands such as `GET` run once more, as they do with PhpRedis. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -775,7 +755,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 <a name="differs-encryption"></a>
 ### Encryption
 
-Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`, and Laravel Omega's tests check them against payloads from Laravel Classic's own encrypter. When both applications share an `APP_KEY`, a string that one encrypts decrypts in the other.
+Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both applications share an `APP_KEY`, a string that one encrypts decrypts in the other.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -917,7 +897,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-queues"></a>
 ### Queues
 
-[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, and `sync` drivers. They differ in these ways:
+[Queues](queues.md) keep Laravel Classic's named connections, `QUEUE_CONNECTION`, the `DB_QUEUE_*`, `REDIS_QUEUE*`, and `SQS_*` variables, Laravel Cloud's managed queues, and the `database`, `redis`, `sqs`, and `sync` drivers. These differ:
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -1061,4 +1041,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-Laravel Omega is young, and some things you'll reach for aren't built yet. They include Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, password resets, and email verification. In the meantime, [database support](database.md) gives you named SQLx connections for raw SQL, opened on first use. For the rest, you can use Rust crates and integrate them through services and middleware. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and email verification. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
