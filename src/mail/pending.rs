@@ -11,6 +11,7 @@ use super::fake::{Delivery, QueuedEmail};
 use super::message::Envelope;
 use super::{Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
+use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
 use crate::queue::{Attempt, Delay, Job, JobOptions};
 use crate::{Error, Result};
@@ -140,10 +141,10 @@ impl PendingMail {
         let mailer = manager.mailer(&name)?;
         let email = prepare(&context, mailable, self.envelope)?;
 
-        let start = move || -> Result<()> {
+        let start = move |admission: fn(&Context) -> Option<Background>| -> Result<()> {
             let runtime = tokio::runtime::Handle::try_current()
                 .map_err(|error| Error::msg(500, format!("background mail requires a Tokio runtime: {error}")))?;
-            let work = context.background().ok_or_else(|| {
+            let work = admission(&context).ok_or_else(|| {
                 Error::msg(
                     503,
                     "background mail can't start while the application is shutting down",
@@ -165,9 +166,9 @@ impl PendingMail {
 
         #[cfg(feature = "database")]
         if let Some(frame) = crate::db::callbacks::current() {
-            return crate::db::callbacks::defer_sync(frame, start);
+            return crate::db::callbacks::defer_sync(frame, move || start(Context::committed_work));
         }
-        start()
+        start(Context::background)
     }
 }
 

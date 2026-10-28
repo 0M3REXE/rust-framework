@@ -545,7 +545,7 @@ connection.transaction(async |tx| {
 }).await?;
 ```
 
-Inside the transaction, `dispatch` returns as soon as it holds the job, and returns the job's ID. Held jobs follow the rules for [after-commit work](database.md#after-commit-work-from-business-logic): if pushing one fails after the commit, the transaction helper returns an `AfterCommitError`, and the data stays committed. On the `sync` connection, the job runs once the transaction commits.
+Inside the transaction, `dispatch` returns as soon as it holds the job, and returns the job's ID. Held jobs follow the rules for [after-commit work](database.md#after-commit-work-from-business-logic): if pushing one fails after the commit, the transaction helper returns an `AfterCommitError`, and the data stays committed. The push happens even if the code that committed stops waiting, such as when a client disconnects. On the `sync` connection, the job runs once the transaction commits.
 
 The queue gets the job after the commit, at most once. This holds for every driver, including the `database` driver on the transaction's own connection: the job is stored in its own statement once the data has committed, not inside the transaction. Held jobs live in memory, so if the process exits between the commit and the push, the job is lost. If the push fails, the data stays committed, and the transaction returns the error. Don't retry the transaction to recover: dispatch the job again on its own. A client that retries the failed request writes the data again, so make such writes idempotent.
 
