@@ -1,7 +1,9 @@
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
+use tracing::Instrument;
 
 use crate::context::Context;
 use crate::{Error, Result};
@@ -172,16 +174,48 @@ impl Callbacks {
             return Ok(());
         }
         let callbacks = self.frame.finish(true);
-        scope(None, async move {
-            for callback in callbacks {
-                callback()
-                    .await
-                    .map_err(|source| AfterCommitError { source: source.into() })?;
-            }
-            Ok(())
-        })
-        .await
+        if callbacks.is_empty() {
+            return Ok(());
+        }
+        run_committed(callbacks).await
     }
+}
+
+/// Run a committed transaction's callbacks in a task of their own, so a caller that stops waiting,
+/// such as a handler whose client disconnected, can't skip work for data that's already committed.
+/// Graceful shutdown waits for the task, and its deadline stops it. The future is boxed, so the
+/// context's types stay out of every committing future's type.
+fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
+    let context = Context::current();
+    let work = context.as_ref().and_then(Context::background);
+    let cut_off = context.as_ref().map(Context::cutting_off);
+    let run = AssertUnwindSafe(async move {
+        for callback in callbacks {
+            callback().await?;
+        }
+        Ok::<_, Error>(())
+    })
+    .catch_unwind()
+    .map(|result| result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic))));
+
+    let task = tokio::spawn(
+        async move {
+            let _work = work;
+            match cut_off {
+                Some(cut_off) => tokio::select! {
+                    biased;
+                    () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
+                    result = run => result,
+                },
+                None => run.await,
+            }
+        }
+        .instrument(tracing::Span::current()),
+    );
+    Box::pin(async move {
+        let result = task.await.unwrap_or_else(|error| Err(error.into()));
+        result.map_err(|source| AfterCommitError { source: source.into() }.into())
+    })
 }
 
 impl Drop for Callbacks {
@@ -229,7 +263,8 @@ pub struct AfterCommitError {
 /// open savepoint, whatever its connection. A savepoint's callbacks wait for the outermost commit of its physical transaction. A
 /// transaction begun on another connection inside that closure runs its callbacks at its own commit.
 /// Rollback and failed attempts discard their callbacks.
-/// After a confirmed commit, a callback error stops the remaining callbacks. Cancellation may also skip them.
+/// After a confirmed commit, the callbacks run in a task of their own, so they finish even if the caller
+/// stops waiting, and graceful shutdown waits for them. A callback error or panic stops the remaining callbacks.
 ///
 /// ```no_run
 /// # async fn example() -> laravel::Result<()> {

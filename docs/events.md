@@ -364,6 +364,7 @@ Held listeners run after the transaction commits and releases its connection, so
 - The transaction helper returns the first error as `laravel::db::AfterCommitError`. A background dispatch that can't be scheduled because the application is shutting down counts as an error. The data stays committed, and the transaction isn't retried.
 - Work held in a savepoint waits for the outermost commit, and Laravel Omega discards it if that savepoint rolls back.
 - Work belongs to the transaction of the current task, including tasks spawned with `task::spawn`. Manual transactions hold work only inside `tx.scope`.
+- Held listeners finish even if the code that committed stops waiting, such as when a client disconnects. Graceful shutdown waits for them, up to its deadline.
 - Held work lives in memory, so it's lost if the process exits before the listeners finish.
 
 <a name="testing-events"></a>

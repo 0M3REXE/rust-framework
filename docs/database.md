@@ -827,14 +827,16 @@ connection.transaction(async |tx| {
 }).await?;
 ```
 
-Callbacks run after the commit, once the connection has been released, so they can query the committed data or start new transactions. They must be `Send + 'static`, so capture owned values. The first callback error stops the rest and returns an `AfterCommitError`, but the data stays committed.
+Callbacks run after the commit, once the connection has been released, so they can query the committed data or start new transactions. They must be `Send + 'static`, so capture owned values. The first callback error or panic stops the rest and returns an `AfterCommitError`, but the data stays committed.
+
+The callbacks run in a task of their own, and the transaction helper or `commit` waits for them. If your code stops waiting after the commit, such as when a client disconnects and its request ends, the callbacks still run to the end. Graceful shutdown waits for them, up to its deadline.
 
 Work spawned with `task::spawn` or `task::spawn_blocking` belongs to the same transaction, but raw `tokio::spawn` tasks don't. Await any spawned work that registers callbacks before the transaction finishes. Nothing awaits `task::background` work, so it never belongs to the transaction it starts in: its callbacks run straight away, and it can begin transactions of its own on the same connection.
 
 To hold an event's listeners until commit, mark the event with [`#[event(after_commit)]`](events.md#dispatching-events-after-commit), or individual listeners with `#[listener(after_commit)]`.
 
 > [!NOTE]
-> After-commit callbacks live in memory. If the process exits before they run, they're lost.
+> After-commit callbacks live in memory. If the process exits before they finish, or the shutdown deadline passes, the rest are lost.
 
 <a name="laziness-and-dynamic-connections"></a>
 ## Laziness and dynamic connections
