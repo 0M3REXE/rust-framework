@@ -257,7 +257,7 @@ impl LazyTransport {
         async move {
             create
                 .await
-                .map_err(|error| error.for_boot(format!("failed to create mailer `{name}`")))
+                .map_err(|error| error.context(format!("failed to create mailer `{name}`")))
         }
         .boxed()
         .shared()

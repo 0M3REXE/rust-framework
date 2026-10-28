@@ -315,7 +315,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | Commands in `app/Console/Commands` are discovered | `#[command]` functions in the `app` crate are discovered, and you register command structs with `commands.add::<T>()` |
 | `Artisan::command('mail:send {user}', fn ($user) => ...)` | A `#[command("mail:send")]` function |
 | `Inspiring::quote()` | `inspiring.quote()`, with an `Inject<laravel::foundation::Inspiring>` argument |
-| `$this->info('Sent.')` | `console.info("Sent.")?` |
+| `$this->info('Sent.')` | `console.info("Sent.")` |
 | `$this->secret('Password?')` | `console.password("Password?").await?` |
 | `$this->anticipate('Language?', [...])` | `console.ask("Language?").autocomplete([...]).await?` |
 | `Process::run('ls -la')` | `process::run(["ls", "-la"]).await?` |

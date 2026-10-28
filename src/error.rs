@@ -242,7 +242,7 @@ impl Error {
     }
 
     /// Where the error originated: the `?` that converted it, or the call
-    /// to [`abort`] or [`Error::new`]. Missing views point to their creation,
+    /// to [`abort`] or [`Error::new`]. Views that fail to render point to their creation,
     /// and missing handler dependencies point to the route registration.
     /// Unlike a [backtrace](Self::backtrace), it costs nothing to keep.
     /// An error from a handler's panic has no location, since the panic
