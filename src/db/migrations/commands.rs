@@ -127,7 +127,9 @@ impl Fresh {
         let migrator = migrator(&manager, self.database.as_deref(), &migrations)?;
         on_database(&manager, self.database, async {
             create_missing_database(&manager, &migrator, self.force, console).await?;
-            fresh(&migrator, console).await
+            console.step("Dropping all tables...");
+            drop_all_tables(&migrator.connection).await?;
+            migrate(&migrator, console).await
         })
         .await?;
         Ok(0)
@@ -235,34 +237,6 @@ async fn create_missing_database(_: &DatabaseManager, _: &Migrator<'_>, _: bool,
 }
 
 async fn migrate(migrator: &Migrator<'_>, console: &mut Console) -> Result<()> {
-    let lock = lock(migrator, console).await?;
-    let migrated = run_pending(migrator, console).await;
-    lock.release().await;
-    migrated
-}
-
-async fn fresh(migrator: &Migrator<'_>, console: &mut Console) -> Result<()> {
-    let lock = lock(migrator, console).await?;
-    console.step("Dropping all tables...");
-    let fresh = async {
-        drop_all_tables(&migrator.connection).await?;
-        run_pending(migrator, console).await
-    };
-    let fresh = fresh.await;
-    lock.release().await;
-    fresh
-}
-
-/// Take the migration lock, so concurrent runs on the database take turns.
-async fn lock(migrator: &Migrator<'_>, console: &mut Console) -> Result<super::Lock> {
-    migrator
-        .lock(|| console.step("Waiting for another `migrate` to finish..."))
-        .await
-}
-
-/// Run the pending migrations. The caller holds the lock, so this reads the `migrations` table after
-/// any concurrent run has finished.
-async fn run_pending(migrator: &Migrator<'_>, console: &mut Console) -> Result<()> {
     migrator.create_table().await?;
     let ran = migrator.ran().await?;
     let pending = migrator.pending(&ran);
