@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use http::Method;
 
-use super::{AuthCache, ErasedGuard, INTENDED, Redirects, Registry, RequestGuard, RequestUser};
+use super::{AuthCache, ErasedGuard, INTENDED, Pages, Registry, RequestGuard, RequestUser};
 use crate::container::Services;
 use crate::error::{Error, Result};
 use crate::http::middleware::{Middleware, Next};
@@ -13,9 +13,9 @@ use crate::routing::url::route_to;
 
 /// Lets only users that the session guard logged in through.
 ///
-/// It sends a guest to the guard's [`redirect_guests_to`](super::SessionGuard::redirect_guests_to)
-/// route. For a `GET` request, the session remembers the page for [`Redirect::intended`]. A
-/// request that expects JSON, or a guard without that route, gets a `401` instead.
+/// It sends a guest to the handler marked [`#[auth::page(login)]`](macro@super::page). For a `GET`
+/// request, the session remembers the page for [`Redirect::intended`]. A request that expects
+/// JSON, or an application without a login page, gets a `401` instead.
 ///
 /// ```no_run
 /// # use laravel::routing::Router;
@@ -31,13 +31,13 @@ pub struct Authenticate;
 
 impl Middleware for Authenticate {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = session_guard(&request).await?;
+        let registry = registry(&request).await?;
 
-        if guard.authenticated(&request).await? {
+        if registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        Err(reject_guest(&request, guard.redirects())?)
+        Err(reject_guest(&request, registry.pages)?)
     }
 }
 
@@ -52,8 +52,8 @@ pub(crate) struct Unauthenticated {
 
 /// The error that rejects a guest: a redirect to the login route, remembering the page they
 /// wanted, or a `401`. Fails when the page can't be remembered or the route has no URL.
-pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Error> {
-    let login = redirects.guests.filter(|_| !request.expects_json());
+pub(super) fn reject_guest(request: &Request, pages: Pages) -> Result<Error> {
+    let login = pages.login.filter(|_| !request.expects_json());
     let Some(login) = login else {
         return Ok(Error::new(401, Unauthenticated { login: None }));
     };
@@ -62,7 +62,7 @@ pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Er
         request.session()?.put(INTENDED, request.full_url());
     }
 
-    let login = route_to(login, ())?;
+    let login = route_to(login.handler, ())?;
 
     Ok(Error::new(401, Unauthenticated { login: Some(login) }))
 }
@@ -130,22 +130,22 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     }
 }
 
-/// Sends users that the session guard logged in to its
-/// [`redirect_users_to`](super::SessionGuard::redirect_users_to) route, or else the home page.
-/// Use it for pages only guests need, such as the login page.
+/// Sends users that the session guard logged in to the handler marked
+/// [`#[auth::page(home)]`](macro@super::page), or else to `/`. Use it for pages only guests need,
+/// such as the login page.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RedirectIfAuthenticated;
 
 impl Middleware for RedirectIfAuthenticated {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
-        let guard = session_guard(&request).await?;
+        let registry = registry(&request).await?;
 
-        if !guard.authenticated(&request).await? {
+        if !registry.guard()?.authenticated(&request).await? {
             return Ok(next.run(request).await);
         }
 
-        let home = match guard.redirects().users {
-            Some(home) => route_to(home, ())?,
+        let home = match registry.pages.home {
+            Some(home) => route_to(home.handler, ())?,
             None => crate::url::to("/"),
         };
 
@@ -154,7 +154,11 @@ impl Middleware for RedirectIfAuthenticated {
 }
 
 pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
-    Ok(Arc::clone(services(request)?.resolve::<Registry>().await?.guard()?))
+    Ok(Arc::clone(registry(request).await?.guard()?))
+}
+
+async fn registry(request: &Request) -> Result<Arc<Registry>> {
+    services(request)?.resolve::<Registry>().await
 }
 
 fn services(request: &Request) -> Result<&Services> {

@@ -23,16 +23,15 @@
 //! #     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> { Ok(()) }
 //! #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
 //! # }
-//! # pub async fn login() {}
-//! # pub async fn dashboard() {}
 //! # }
 //! # use app::*;
 //! laravel::Application::configure().with_auth(|auth, _| {
-//!     auth.session::<Users>()
-//!         .redirect_guests_to(login)
-//!         .redirect_users_to(dashboard);
+//!     auth.session::<Users>();
 //! });
 //! ```
+//!
+//! Mark the handlers of the login page, the password reset page, and the home page of logged-in
+//! users with [`#[auth::page(..)]`](macro@page), so authentication knows where to send users.
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
@@ -42,6 +41,7 @@
 
 mod guard;
 mod middleware;
+mod pages;
 mod passwords;
 mod policy;
 
@@ -61,7 +61,10 @@ pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
-pub use self::passwords::Passwords;
+pub(crate) use self::pages::Pages;
+#[doc(hidden)]
+pub use self::pages::{__Page, __PageKind};
+pub use self::passwords::{Passwords, ResetPasswordEmail};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
 use crate::container::Services;
 use crate::crypt::Encrypter;
@@ -69,6 +72,8 @@ use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
+#[doc(hidden)]
+pub use inventory as __inventory;
 /// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
 pub use laravel_omega_macros::Authenticatable;
 /// Make an `impl` block's methods a policy's abilities, which
@@ -139,6 +144,30 @@ pub use laravel_omega_macros::Authenticatable;
 /// }
 /// ```
 pub use laravel_omega_macros::policy;
+
+/// Mark a handler as a page that authentication sends users to.
+///
+/// - `#[auth::page(login)]`: the login page, where [`Authenticate`] sends guests. Without it,
+///   guests get a `401`.
+/// - `#[auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links to. Its
+///   route needs a `{token}` parameter, and the link puts the email in the query string.
+/// - `#[auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users, usually
+///   their dashboard. Without it, they go to `/`.
+///
+/// ```
+/// use laravel::auth;
+///
+/// #[auth::page(login)]
+/// async fn show_login() -> &'static str {
+///     "Log in"
+/// }
+/// ```
+///
+/// The attribute doesn't change the function, so route it as usual. Laravel Omega finds marked
+/// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
+/// The application fails to start when two handlers are marked as the same page, when no route
+/// uses a marked handler, or when the route of the password reset page has no `{token}` parameter.
+pub use laravel_omega_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";
@@ -413,14 +442,15 @@ pub trait RequestGuard: Send + Sync + 'static {
     fn user(&self, request: &Request) -> impl Future<Output = Result<Option<Self::User>>> + Send;
 }
 
-/// The application's session guard, which [`with_auth`](crate::foundation::ApplicationBuilder::with_auth)
-/// registers.
+/// The application's session guard and its pages, which
+/// [`with_auth`](crate::foundation::ApplicationBuilder::with_auth) registers.
 ///
 /// An application logs users in with one session guard, for one user type. To authenticate requests
 /// some other way, such as by an API key, implement a [`RequestGuard`] instead.
 #[derive(Default)]
 pub struct AuthConfig {
     guard: Option<Entry>,
+    marks: pages::Marks,
 }
 
 /// Resolves a guard's provider from the container.
@@ -428,15 +458,7 @@ pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<A
 
 struct Entry {
     user_type: &'static str,
-    redirects: Redirects,
-    build: fn(Redirects) -> Arc<dyn ErasedGuard>,
-}
-
-/// Where the session guard's middleware send users, set on [`SessionGuard`].
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Redirects {
-    pub(crate) guests: Option<HandlerId>,
-    pub(crate) users: Option<HandlerId>,
+    build: fn() -> Arc<dyn ErasedGuard>,
 }
 
 impl AuthConfig {
@@ -447,7 +469,7 @@ impl AuthConfig {
     ///
     /// Panics when the application already has a session guard.
     #[track_caller]
-    pub fn session<P: UserProvider>(&mut self) -> SessionGuard<'_> {
+    pub fn session<P: UserProvider>(&mut self) -> &mut Self {
         if let Some(entry) = &self.guard {
             panic!(
                 "the session guard already logs in `{}`: an application has one session guard, so \
@@ -456,17 +478,44 @@ impl AuthConfig {
             );
         }
 
-        let entry = self.guard.insert(Entry {
+        self.guard = Some(Entry {
             user_type: type_name::<P::User>(),
-            redirects: Redirects::default(),
             build: build::<P>,
         });
-
-        SessionGuard(&mut entry.redirects)
+        self
     }
 
-    pub(crate) fn finish(self) -> Registry {
-        Registry(self.guard.map(|entry| (entry.build)(entry.redirects)))
+    /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
+    /// package. Laravel Omega adds the application's `app` crate itself. Adding a crate again does
+    /// nothing.
+    ///
+    /// ```no_run
+    /// laravel::Application::configure().with_auth(|auth, _| {
+    ///     auth.discover(env!("CARGO_CRATE_NAME"));
+    /// });
+    /// ```
+    pub fn discover(&mut self, crate_name: &str) -> &mut Self {
+        if self.marks.discover(crate_name) {
+            pages::discover(self, crate_name);
+        }
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn __page<H: RouteHandler<T>, T>(&mut self, kind: __PageKind, handler: H, location: &'static str) {
+        self.marks.mark(kind, HandlerId::of(handler), location);
+    }
+
+    /// The registry, or the pages marked more than once.
+    pub(crate) fn finish(self) -> std::result::Result<Registry, Vec<String>> {
+        if !self.marks.conflicts.is_empty() {
+            return Err(self.marks.conflicts);
+        }
+
+        Ok(Registry {
+            guard: self.guard.map(|entry| (entry.build)()),
+            pages: self.marks.pages,
+        })
     }
 }
 
@@ -474,32 +523,16 @@ impl fmt::Debug for AuthConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthConfig")
             .field("session", &self.guard.as_ref().map(|entry| entry.user_type))
+            .field("pages", &self.marks.pages)
             .finish()
     }
 }
 
-/// The session guard's options, from [`AuthConfig::session`].
-#[derive(Debug)]
-pub struct SessionGuard<'a>(&'a mut Redirects);
-
-impl SessionGuard<'_> {
-    /// The route that [`Authenticate`] sends guests to, usually the login page. Without it, guests
-    /// get a `401`.
-    pub fn redirect_guests_to<H: RouteHandler<T>, T>(&mut self, handler: H) -> &mut Self {
-        self.0.guests = Some(HandlerId::of(handler));
-        self
-    }
-
-    /// The route that [`RedirectIfAuthenticated`] sends logged-in users to, usually their
-    /// dashboard. Without it, they go to the home page.
-    pub fn redirect_users_to<H: RouteHandler<T>, T>(&mut self, handler: H) -> &mut Self {
-        self.0.users = Some(HandlerId::of(handler));
-        self
-    }
+/// The session guard, if the application has one, and the marked pages, as the container holds them.
+pub(crate) struct Registry {
+    guard: Option<Arc<dyn ErasedGuard>>,
+    pub(crate) pages: Pages,
 }
-
-/// The session guard, if the application has one, as the container holds it.
-pub(crate) struct Registry(Option<Arc<dyn ErasedGuard>>);
 
 /// The session key under which the session guard stores its logged-in user.
 pub(crate) const SESSION_KEY: &str = "_auth.web";
@@ -510,7 +543,7 @@ pub(crate) const USER_ID_KEY: &str = "_auth.web.id";
 
 impl Registry {
     fn find<U: Authenticatable>(&self) -> Option<Arc<guard::Definition<U>>> {
-        let guard = Arc::clone(self.0.as_ref()?);
+        let guard = Arc::clone(self.guard.as_ref()?);
 
         (guard as Arc<dyn Any + Send + Sync>).downcast().ok()
     }
@@ -529,7 +562,7 @@ impl Registry {
     }
 
     fn guard(&self) -> Result<&Arc<dyn ErasedGuard>> {
-        self.0
+        self.guard
             .as_ref()
             .ok_or_else(|| crate::abort_with(500, "there's no session guard: register one with `with_auth`"))
     }
@@ -540,8 +573,6 @@ impl Registry {
 pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
-
-    fn redirects(&self) -> Redirects;
 
     /// The ID of the request's user, as JSON, or `None` for a guest.
     #[cfg(feature = "database")]
@@ -571,8 +602,8 @@ pub(crate) async fn check_password(request: &Request, password: &crate::hash::Pa
         .await
 }
 
-fn build<P: UserProvider>(redirects: Redirects) -> Arc<dyn ErasedGuard> {
-    Arc::new(guard::Definition::<P::User>::new(redirects, provider::<P>))
+fn build<P: UserProvider>() -> Arc<dyn ErasedGuard> {
+    Arc::new(guard::Definition::<P::User>::new(provider::<P>))
 }
 
 fn provider<P: UserProvider>(services: Services) -> BoxFuture<'static, Result<Arc<dyn Provider<P::User>>>> {

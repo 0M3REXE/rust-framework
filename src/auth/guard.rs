@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use super::{
-    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Redirects, Registry,
-    ResolveProvider, SESSION_KEY,
+    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
+    SESSION_KEY,
 };
 use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
@@ -33,25 +33,20 @@ const FAILED: &str = "These credentials do not match our records.";
 /// The session guard's remember cookie.
 const COOKIE: &str = "remember_web";
 
-/// The session guard's options and provider, for its user type.
+/// The session guard's provider, for its user type.
 pub(crate) struct Definition<U: Authenticatable> {
-    redirects: Redirects,
     pub(super) provider: ResolveProvider<U>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(redirects: Redirects, provider: ResolveProvider<U>) -> Self {
-        Self { redirects, provider }
+    pub(crate) fn new(provider: ResolveProvider<U>) -> Self {
+        Self { provider }
     }
 }
 
 impl<U: Authenticatable> ErasedGuard for Definition<U> {
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check().await })
-    }
-
-    fn redirects(&self) -> Redirects {
-        self.redirects
     }
 
     #[cfg(feature = "database")]
@@ -204,10 +199,10 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Auth<U> {
 
 /// The logged-in user, for handlers that only logged-in users should reach. It derefs to the user.
 ///
-/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the guard's
-/// [`redirect_guests_to`](super::SessionGuard::redirect_guests_to) route, which remembers the
-/// page for [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request
-/// that expects JSON or a guard without that route. It rejects a guest with a [`laravel::Error`](Error)
+/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the
+/// [login page](macro@super::page), which remembers the page for
+/// [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request that expects
+/// JSON or an application without a login page. It rejects a guest with a [`laravel::Error`](Error)
 /// that renders as that response, so an extractor of your own can build on it with `?`.
 ///
 /// ```no_run
@@ -248,25 +243,20 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
             return Ok(Self(user));
         }
 
-        Err(guest::<U>(parts).await?)
+        Err(guest(parts).await?)
     }
 }
 
-/// The error a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
-async fn guest<U: Authenticatable>(parts: &Parts) -> Result<Error> {
+/// The error a guest gets from `Authenticated<U>`.
+async fn guest(parts: &Parts) -> Result<Error> {
     let services = parts
         .extensions
         .get::<Services>()
         .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
-    let redirects = services
-        .resolve::<Registry>()
-        .await?
-        .find::<U>()
-        .map(|definition| definition.redirects())
-        .unwrap_or_default();
+    let pages = services.resolve::<Registry>().await?.pages;
     let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
 
-    super::middleware::reject_guest(&request, redirects)
+    super::middleware::reject_guest(&request, pages)
 }
 
 impl<U: Authenticatable> Auth<U> {

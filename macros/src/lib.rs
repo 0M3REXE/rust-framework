@@ -1,7 +1,7 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them:
 //!
-//! - `laravel::auth::{Authenticatable, policy}`
+//! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, policy}`
 //! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section`
 //! - `#[laravel::console::command]`
@@ -14,6 +14,7 @@
 //! - `laravel::routing::resource!`
 //! - `laravel::validation::Validate`
 
+mod auth_page;
 mod authenticatable;
 mod command;
 mod database_enum;
@@ -49,6 +50,17 @@ use syn::{LitStr, parse_macro_input};
 #[proc_macro_derive(Authenticatable, attributes(auth))]
 pub fn authenticatable(input: TokenStream) -> TokenStream {
     authenticatable::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Mark a handler as the page that authentication sends users to: `#[auth::page(login)]`,
+/// `#[auth::page(reset_password)]` or `#[auth::page(home)]`. Use through `laravel::auth::page`.
+#[proc_macro_attribute]
+pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
+    let page = parse_macro_input!(args as syn::Ident);
+    let function = parse_macro_input!(input as syn::ItemFn);
+    auth_page::expand(&page, &function)
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
