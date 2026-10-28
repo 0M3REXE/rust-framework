@@ -78,8 +78,8 @@ impl<T: Send + Sync + 'static> Section<T> {
 }
 
 impl<T: Send + Sync + 'static> crate::container::__Dependency for Section<T> {
-    async fn resolve(resolver: &crate::container::Resolver) -> Result<Self, Error> {
-        Self::of(resolver.config())
+    async fn resolve(container: &crate::container::Container) -> Result<Self, Error> {
+        Self::of(container.config())
     }
 }
 

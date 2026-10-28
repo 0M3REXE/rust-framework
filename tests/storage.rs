@@ -1,7 +1,7 @@
 use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt};
 use laravel::config::filesystems::{Filesystems, LocalDisk, Promotion, ReadThroughDisk};
-use laravel::storage::{Disk, Error, StorageManager};
+use laravel::storage::{Disk, InvalidPath, NotFound, StorageManager, TooLarge};
 
 fn application() -> laravel::Application {
     laravel::Application::configure()
@@ -33,15 +33,14 @@ async fn lookup_is_lazy_and_validates_cycles(_app: laravel::Application) {
     manager.disk("through").unwrap();
     assert!(!root.path().join("primary").exists());
     assert!(!root.path().join("fallback").exists());
-    assert!(matches!(manager.disk("unknown"), Err(Error::UnknownDisk(name)) if name == "unknown"));
+    let unknown = manager.disk("unknown").unwrap_err();
+    assert_eq!(unknown.to_string(), "disk `unknown` isn't defined");
 
     let mut config = Filesystems::default();
     config.add_disk("a", ReadThroughDisk::new("b", "local"));
     config.add_disk("b", ReadThroughDisk::new("a", "local"));
-    assert!(matches!(
-        StorageManager::new(&config, root.path()).disk("a"),
-        Err(Error::Config { source: None, .. })
-    ));
+    let cycle = StorageManager::new(&config, root.path()).disk("a").unwrap_err();
+    assert!(cycle.to_string().contains("reads through itself"), "{cycle}");
 }
 
 #[laravel::test(app = crate::storage::application)]
@@ -62,12 +61,12 @@ async fn local_files_metadata_json_limits_and_directories(_app: laravel::Applica
         disk.json::<serde_json::Value>("reports/one.json").await.unwrap(),
         serde_json::json!({"count": 2})
     );
-    assert!(matches!(
-        disk.get_with_limit("hello.txt", 4).await,
-        Err(Error::ReadLimit(4))
-    ));
+    let too_large = disk.get_with_limit("hello.txt", 4).await.unwrap_err();
+    assert_eq!(too_large.downcast_ref::<TooLarge>().map(TooLarge::limit), Some(4));
     assert_eq!(disk.get_with_limit("hello.txt", 5).await.unwrap(), "hello");
-    assert!(disk.get("absent").await.unwrap_err().is_not_found());
+    let absent = disk.get("absent").await.unwrap_err();
+    assert_eq!(absent.status(), 500);
+    assert_eq!(absent.downcast_ref::<NotFound>().map(NotFound::path), Some("absent"));
     assert!(disk.missing("absent").await.unwrap());
     assert_eq!(disk.files("").try_collect::<Vec<_>>().await.unwrap(), ["hello.txt"]);
     assert_eq!(disk.directories("").try_collect::<Vec<_>>().await.unwrap(), ["reports"]);
@@ -522,8 +521,10 @@ async fn local_confinement_rejects_symlink_escapes_and_identity_aliases(_app: la
         "real\\file",
         "bad\0name",
     ] {
-        assert!(matches!(disk.put(path, "no").await, Err(Error::InvalidPath { path: invalid, .. }) if invalid == path));
-        assert!(matches!(disk.get(path).await, Err(Error::InvalidPath { .. })));
+        let invalid = disk.put(path, "no").await.unwrap_err();
+        assert_eq!(invalid.downcast_ref::<InvalidPath>().map(InvalidPath::path), Some(path));
+        assert_eq!(invalid.status(), 500);
+        assert!(disk.get(path).await.unwrap_err().is::<InvalidPath>());
     }
 }
 
@@ -740,7 +741,7 @@ mod s3_protocol {
         let source = server.disk(&manager, "source");
         let destination = other.disk(&manager, "target");
         assert_eq!(source.metadata("file").await.unwrap().size, 7);
-        assert!(source.get("missing").await.unwrap_err().is_not_found());
+        assert!(source.get("missing").await.unwrap_err().is::<NotFound>());
         source.move_to_disk(&destination, "file").to("file").await.unwrap();
         let files = destination.all_files("").try_collect::<Vec<_>>().await.unwrap();
         assert_eq!(files, ["first.txt", "second.txt"]);
@@ -849,8 +850,8 @@ mod s3_protocol {
             .await
             .unwrap();
         let error = manager.disk("through").unwrap().get("failure").await.unwrap_err();
-        assert!(!error.is_not_found());
-        assert!(matches!(error, Error::Backend(_)));
+        assert!(!error.is::<NotFound>());
+        assert_eq!(error.status(), 500);
         let recording = server.recording.lock().unwrap();
         assert!(
             recording

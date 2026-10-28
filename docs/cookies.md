@@ -11,7 +11,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Cookies let your application keep small pieces of data in the user's browser, such as a preferred theme. You read them from the incoming `Request` and attach them to the response you return.
+Cookies are a handy place to remember small things about a visitor, such as a preferred theme. You read cookies from the incoming `Request` and attach them to the response you return.
 
 Routes in the `web` group encrypt their cookies, so clients can't read or tamper with the values. Routes outside it, such as your API's, send cookies as they are. The `Cookie` builder and the `EncryptCookies` middleware live in `laravel::cookie`.
 
@@ -22,13 +22,9 @@ To read a cookie from the request, use `cookie`:
 
 ```rust
 let theme = request.cookie("theme"); // Option<String>
-
-if request.cookie("theme").is_some() {
-    // ...
-}
 ```
 
-In the `web` group, the values arrive already decrypted. `request.cookie` always returns what the browser sent, so cookies you set or delete on the response don't change it.
+In the `web` group, the values arrive decrypted. `request.cookie` always returns what the browser sent. Cookies you set or delete on the response don't change it.
 
 <a name="sending-cookies"></a>
 ## Sending cookies
@@ -41,20 +37,20 @@ use laravel::http::Response;
 Response::new("Saved").with_cookie(("theme", "dark"))
 ```
 
-Redirects, views, files, and streams have the same method. Other response types, such as `Json`, get it from the `ResponseExt` trait, which is in `laravel::prelude`:
+Redirects, views, files, and streams have the same method. Other response types, such as `Json`, get it from the `IntoResponse` trait, which is in `laravel::prelude`:
 
 ```rust
-use laravel::http::{Json, Redirect, ResponseExt};
+use laravel::http::{IntoResponse, Json, Redirect};
 
 let redirect = Redirect::to("/").with_cookie(("theme", "dark"));
 
 let response = Json(["saved"]).with_cookie(("theme", "dark"));
 ```
 
-Attaching a cookie with the same name, path, and domain as an earlier one replaces it. Middleware can attach cookies to the response it gets from `next.run(request)`, too.
+A cookie with the same name, path, and domain as an earlier one replaces it. Middleware can also attach cookies to the response it gets from `next.run(request)`.
 
 > [!NOTE]
-> Cookies belong to the response that carries them. If your handler returns an error or panics instead of returning that response, its cookies aren't sent.
+> If your handler returns an error or panics instead of the response, the cookies attached to that response aren't sent.
 
 <a name="cookie-attributes"></a>
 ### Cookie attributes
@@ -92,8 +88,6 @@ To remove a cookie from the browser, use `without_cookie`, which sends an expire
 
 ```rust
 let response = Response::new("Deleted").without_cookie("tour");
-
-let redirect = Redirect::to("/").without_cookie("remember");
 ```
 
 Given only a name, it uses the default path and domain. To delete a cookie you set with a custom path or domain, pass a `Cookie` with the same ones:
@@ -108,10 +102,10 @@ Deleting a cookie also replaces any cookie already attached with the same name, 
 <a name="cookies-and-encryption"></a>
 ## Cookies and encryption
 
-The `EncryptCookies` middleware, part of the `web` [middleware group](middleware.md#middleware-groups), decrypts incoming cookies and encrypts the cookies on the outgoing response. The middleware binds each value to its cookie's name, so a value copied into another cookie doesn't decrypt. `EncryptCookies` drops a value that doesn't decrypt, as if the browser hadn't sent it.
+The `EncryptCookies` middleware, part of the `web` [middleware group](middleware.md#middleware-groups), decrypts incoming cookies and encrypts the cookies on the outgoing response. It binds each value to its cookie's name, so a value copied into another cookie doesn't decrypt. It drops a value that doesn't decrypt, as if the browser hadn't sent it.
 
 > [!WARNING]
-> `EncryptCookies` encrypts only the cookies on the response as it passes back through. Middleware outside it send their cookies as they are, so place a middleware inside `EncryptCookies` if its cookies should be encrypted.
+> `EncryptCookies` encrypts only the cookies on the response as it passes back through. Middleware outside it send their cookies unencrypted. To encrypt a middleware's cookies, place that middleware inside `EncryptCookies`.
 
 <a name="excluding-cookies-from-encryption"></a>
 ### Excluding cookies from encryption

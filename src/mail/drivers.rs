@@ -9,11 +9,11 @@ use super::Transport;
 use super::transport::ErasedTransport;
 use crate::config::Config;
 use crate::config::mail::{CustomMailer, MailerConfig};
-use crate::container::Resolver;
+use crate::container::Container;
 use crate::error::{Error, Result};
 
 pub(super) type Factory =
-    Arc<dyn Fn(Resolver, MailerDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedTransport>>> + Send + Sync>;
+    Arc<dyn Fn(Container, MailerDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedTransport>>> + Send + Sync>;
 
 pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 
@@ -67,14 +67,14 @@ impl fmt::Debug for Drivers {
 impl Drivers {
     /// Register a transport factory under a case-insensitive driver name.
     ///
-    /// The factory receives the container resolver, with final configuration and asynchronous
+    /// The factory receives the container, with final configuration and asynchronous
     /// service resolution, and the definition of the mailer it creates a transport for. It runs
     /// on the mailer's first send, in a context of its own, as a service's factory does. If the
     /// factory fails or panics, that send fails, and the next send calls the factory again.
     pub fn extend<T, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         T: Transport,
-        F: Fn(Resolver, MailerDefinition) -> Fut + Send + Sync + 'static,
+        F: Fn(Container, MailerDefinition) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         self.factories.insert(

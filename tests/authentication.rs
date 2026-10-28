@@ -1,9 +1,12 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use laravel::OrAbort;
 use laravel::auth::{
     Auth, Authenticatable, Authenticate, Authenticated, Passwords, RedirectIfAuthenticated, RequestGuard, UserProvider,
 };
+use laravel::axum::extract::FromRequestParts;
+use laravel::axum::http::request::Parts;
 use laravel::cache::{CacheManager, MemoryStore};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::foundation::ApplicationBuilder;
@@ -15,28 +18,12 @@ use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate, ValidatesR
 use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Authenticatable)]
 struct User {
     id: u64,
     email: String,
     password: Option<PasswordHash>,
     remember_token: Option<String>,
-}
-
-impl Authenticatable for User {
-    type Id = u64;
-
-    fn auth_id(&self) -> u64 {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        self.password.as_ref()
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        self.remember_token.as_deref()
-    }
 }
 
 #[derive(Default)]
@@ -312,6 +299,29 @@ async fn update_password(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -
     Ok(Redirect::back())
 }
 
+/// Projects by ID, with the ID of the user who owns each.
+const PROJECTS: [(u64, u64); 2] = [(1, 1), (2, 2)];
+
+/// The project in the route's `{project}` parameter, when the logged-in user owns it.
+struct OwnedProject(u64);
+
+impl<S: Send + Sync> FromRequestParts<S> for OwnedProject {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
+        let user = Authenticated::<User>::from_request_parts(parts, state).await?;
+        let Params(project) = Params::<u64>::from_request_parts(parts, state).await?;
+        let (_, owner) = PROJECTS.into_iter().find(|(id, _)| *id == project).or_abort(404)?;
+        laravel::abort_unless(owner == user.id, 403)?;
+
+        Ok(Self(project))
+    }
+}
+
+async fn edit_project(OwnedProject(project): OwnedProject) -> String {
+    format!("Editing project {project}")
+}
+
 /// Asks for the user before a later middleware authenticates the request.
 struct AskForTheUser;
 
@@ -402,6 +412,7 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 route.post("/logout", logout);
                 route.post("/password", update_password).middleware(Authenticate);
                 route.put("/teams/{team}", rename_team);
+                route.get("/projects/{project}/edit", edit_project);
                 route.middleware(RedirectIfAuthenticated).group(|route| {
                     route.post("/forgot-password", send_reset_link);
                     route.post(
@@ -640,7 +651,7 @@ async fn logging_out_forgets_the_user_and_their_other_remember_cookies() {
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 }
@@ -662,7 +673,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
     app.get("/dashboard")
         .cookie(
             "remember_web",
-            &changed.cookie("remember_web").expect("a new remember cookie"),
+            changed.cookie("remember_web").expect("a new remember cookie"),
         )
         .await
         .assert_ok();
@@ -671,7 +682,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 
@@ -681,6 +692,26 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
     log_in(&app, "new-password", false)
         .await
         .assert_redirect_to("http://localhost/dashboard");
+}
+
+#[tokio::test]
+async fn storing_the_same_password_again_logs_out_the_other_devices() {
+    let (app, _) = with_taylor().await;
+    let laptop = log_in(&app, "secret-password", false).await;
+    let phone = log_in(&app, "secret-password", false).await;
+
+    let response = app
+        .post("/password")
+        .with_cookies_from(&laptop)
+        .form(json!({ "current_password": "secret-password", "password": "secret-password" }))
+        .await;
+    response.assert_redirect().assert_session_missing("errors");
+
+    app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
+    app.get("/dashboard")
+        .with_cookies_from(&phone)
+        .await
+        .assert_redirect_to("http://localhost/login");
 }
 
 #[tokio::test]
@@ -804,6 +835,38 @@ async fn passwords_too_long_to_hash_fail_validation_on_their_field() {
         .json(json!({ "email": "taylor@example.com", "password": 12345678 }))
         .await
         .assert_invalid_messages(&[("password", "The password field must be a string.")]);
+}
+
+#[tokio::test]
+async fn extractors_built_on_authenticated_send_guests_to_log_in_and_check_ownership() {
+    let (app, users) = with_taylor().await;
+    users.add("jess@example.com", None);
+    let taylor = users.get("taylor@example.com");
+
+    let guest = app.get("/projects/1/edit").await;
+    guest.assert_redirect_to("http://localhost/login");
+    app.get("/projects/1/edit")
+        .header("accept", "application/json")
+        .await
+        .assert_unauthorized()
+        .assert_json_path("message", "Unauthenticated.");
+
+    app.post("/login")
+        .with_cookies_from(&guest)
+        .form(json!({ "email": "taylor@example.com", "password": "secret-password" }))
+        .await
+        .assert_redirect_to("http://localhost/projects/1/edit");
+
+    app.get("/projects/1/edit")
+        .acting_as(&taylor)
+        .await
+        .assert_ok()
+        .assert_see("Editing project 1");
+    app.get("/projects/1/edit")
+        .acting_as(&users.get("jess@example.com"))
+        .await
+        .assert_forbidden();
+    app.get("/projects/3/edit").acting_as(&taylor).await.assert_not_found();
 }
 
 #[tokio::test]
@@ -1065,7 +1128,7 @@ async fn resetting_a_password_logs_out_every_session_and_remember_cookie() {
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 }
@@ -1118,4 +1181,33 @@ fn applications_have_one_session_guard() {
             auth.session::<Users>();
         })
         .create();
+}
+
+#[test]
+fn derived_users_read_the_fields_marked_with_auth() {
+    #[derive(Clone, Authenticatable)]
+    struct Member {
+        #[auth(id)]
+        handle: String,
+        #[auth(password)]
+        hash: PasswordHash,
+        #[auth(remember_token)]
+        token: String,
+        // Unmarked fields with the conventional names don't count once another field is marked...
+        id: u64,
+        password: Option<PasswordHash>,
+    }
+
+    let member = Member {
+        handle: "taylor".to_owned(),
+        hash: PasswordHash::from("$2y$04$hash"),
+        token: "token".to_owned(),
+        id: 7,
+        password: None,
+    };
+
+    assert_eq!(member.auth_id(), "taylor");
+    assert_eq!(member.auth_password().map(PasswordHash::as_str), Some("$2y$04$hash"));
+    assert_eq!(member.remember_token(), Some("token"));
+    let _ = (member.id, member.password);
 }

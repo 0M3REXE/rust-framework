@@ -643,3 +643,193 @@ async fn inertia_pages_receive_a_forms_errors_under_its_name() {
             json!({ "login": { "email": "The email field is required." } }),
         );
 }
+
+#[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
+#[expect(dead_code, reason = "only validated")]
+struct ChangePassword {
+    #[validate(required, max_length = 5)]
+    name: String,
+    #[validate(required, confirmed)]
+    new_password: laravel::hash::Password,
+    #[validate]
+    vault: Vault,
+    #[validate(each(required))]
+    pins: Vec<laravel::hash::Password>,
+    #[validate]
+    keys: Vec<Key>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Vault {
+    label: String,
+    secret: laravel::hash::Password,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Key {
+    secret: laravel::hash::Password,
+}
+
+const SECRETS: [(&str, &str); 5] = [
+    ("new_password", "hunter2-secret"),
+    ("new_password_confirmation", "hunter2-secret"),
+    ("vault[secret]", "vault-secret"),
+    ("pins[0]", "pin-secret"),
+    ("keys[0][secret]", "key-secret"),
+];
+
+fn password_app() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc));
+            config.session.driver = Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/password", |Valid(_): Valid<ChangePassword>| async {
+                    Redirect::to("/done")
+                });
+                route.post("/password/taken", name_taken);
+                route.post(
+                    "/password/debug",
+                    |input: laravel::validation::ValidRequest<ChangePassword>| async move {
+                        format!("{:?}", input.request())
+                    },
+                );
+            });
+        })
+        .create()
+}
+
+async fn name_taken(Valid(_): Valid<ChangePassword>) -> laravel::Result<Redirect> {
+    invalid!(name => "That name is taken.");
+}
+
+fn password_form(name: &str) -> Vec<(&str, &str)> {
+    [("name", name), ("vault[label]", "Home")]
+        .into_iter()
+        .chain(SECRETS)
+        .collect()
+}
+
+#[tokio::test]
+async fn password_typed_fields_are_never_flashed_whatever_their_names() {
+    let app = password_app();
+    let old_input = json!({ "name": "longer", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } });
+
+    app.post("/password")
+        .header("referer", "/form")
+        .form(password_form("longer"))
+        .await
+        .assert_session_has_errors(&["name"])
+        .assert_session_has("_old_input", &old_input);
+    app.post("/password/taken")
+        .header("referer", "/form")
+        .form(password_form("Ann"))
+        .await
+        .assert_session_has_errors(&["name"])
+        .assert_session_has(
+            "_old_input",
+            json!({ "name": "Ann", "vault": { "label": "Home" }, "pins": {}, "keys": { "0": {} } }),
+        );
+}
+
+#[tokio::test]
+async fn debug_output_of_a_validated_request_redacts_password_typed_fields() {
+    let response = password_app().post("/password/debug").form(password_form("Ann")).await;
+    let debug = response.assert_ok().text();
+
+    let leaked: Vec<_> = SECRETS.iter().filter(|(_, secret)| debug.contains(secret)).collect();
+    assert!(leaked.is_empty(), "the debug output shows {leaked:?}: {debug}");
+    assert!(debug.contains("Home"), "the debug output hides other input: {debug}");
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
+#[expect(dead_code, reason = "only validated")]
+struct NewPost {
+    #[validate(required)]
+    author: Author,
+    tags: Vec<Tag>,
+    reviewer: Option<Author>,
+    editors: Option<Vec<Option<Author>>>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+struct Author {
+    #[validate(required, max_length = 5)]
+    name: String,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Tag {
+    #[validate(max_length = 3)]
+    name: String,
+}
+
+#[tokio::test]
+async fn fields_of_validated_types_apply_their_rules_without_an_attribute() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/posts", |Valid(post): Valid<NewPost>| async move { post.author.name });
+            });
+        })
+        .create();
+
+    app.post("/api/posts")
+        .json(json!({
+            "author": { "name": "Taylor" },
+            "tags": [{ "name": "rust" }],
+            "reviewer": { "name": "Abigail" },
+            "editors": [null, { "name": "Jessica" }],
+        }))
+        .await
+        .assert_status(422)
+        .assert_json_path(
+            "errors",
+            json!({
+                "author.name": ["The author.name field must not be greater than 5 characters."],
+                "tags.0.name": ["The tags.0.name field must not be greater than 3 characters."],
+                "reviewer.name": ["The reviewer.name field must not be greater than 5 characters."],
+                "editors.1.name": ["The editors.1.name field must not be greater than 5 characters."],
+            }),
+        );
+    app.post("/api/posts")
+        .json(json!({ "author": { "name": "Ann" }, "tags": [], "reviewer": null, "editors": [null] }))
+        .await
+        .assert_ok()
+        .assert_see("Ann");
+}
+
+#[derive(Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Wrapper<T> {
+    value: T,
+}
+
+#[derive(Validate)]
+#[expect(dead_code, reason = "only validated")]
+struct Bounded<T: Validate> {
+    value: T,
+}
+
+#[tokio::test]
+async fn a_generic_field_applies_its_types_rules_only_when_the_struct_requires_validate() {
+    let input = serde_json::from_value(json!({ "value": { "name": "Abigail" } })).unwrap();
+
+    assert!(Wrapper::<Author>::declared_rules().validate(&input).await.is_ok());
+    let Err(ValidationError::Invalid(errors)) = Bounded::<Author>::declared_rules().validate(&input).await else {
+        panic!("a bounded generic field applies its type's rules");
+    };
+    assert_eq!(
+        errors.errors()["value.name"],
+        ["The value.name field must not be greater than 5 characters."]
+    );
+}

@@ -1,4 +1,6 @@
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
@@ -112,4 +114,76 @@ async fn errors_are_remembered_too() {
     .await;
 
     assert_eq!(lookups(&app).await, 2);
+}
+
+#[laravel::once]
+async fn slow_team() -> laravel::Result<String> {
+    laravel::resolve::<Lookups>().await?.0.fetch_add(1, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    Ok("team".to_owned())
+}
+
+#[tokio::test]
+async fn a_caller_that_stops_waiting_leaves_the_computation_to_the_others() {
+    let app = app();
+
+    app.scope(async || {
+        let impatient = tokio::time::timeout(Duration::from_millis(20), slow_team());
+        let patient = async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            slow_team().await
+        };
+        let (impatient, patient) = tokio::join!(impatient, patient);
+
+        assert!(impatient.is_err(), "the first caller stopped waiting");
+        assert_eq!(patient.unwrap(), "team");
+    })
+    .await;
+
+    assert_eq!(lookups(&app).await, 1);
+}
+
+struct Released(Arc<AtomicUsize>);
+
+impl Drop for Released {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[derive(Default)]
+struct Releases(Arc<AtomicUsize>);
+
+#[laravel::once]
+async fn hanging_team() -> laravel::Result<String> {
+    let held = Released(laravel::resolve::<Releases>().await?.0.clone());
+    let context = laravel::context::Context::current();
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    drop((held, context));
+
+    Ok("team".to_owned())
+}
+
+#[tokio::test]
+async fn a_computation_every_caller_stops_waiting_for_is_dropped() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services(|services| {
+            services.instance(Releases::default());
+        })
+        .create();
+    let releases = app.resolve::<Releases>().await.0.clone();
+
+    app.scope(async || {
+        let abandoned = tokio::time::timeout(Duration::from_millis(20), hanging_team()).await;
+        assert!(abandoned.is_err(), "the caller stopped waiting");
+    })
+    .await;
+
+    assert_eq!(
+        releases.load(Ordering::SeqCst),
+        1,
+        "the computation and the context it holds are dropped with their last caller"
+    );
 }

@@ -228,14 +228,14 @@ async fn transient_bindings_are_fresh_per_resolution_but_keep_shared_dependencie
             let builds = Arc::clone(&builds);
             move |services| {
                 services.instance(Counter);
-                services.bind(move |resolver| {
+                services.bind(move |container| {
                     let id = builds.fetch_add(1, Ordering::SeqCst) + 1;
                     async move {
                         tokio::task::yield_now().await;
-                        Ok(Operation(id, resolver.resolve::<Counter>().await?))
+                        Ok(Operation(id, container.resolve::<Counter>().await?))
                     }
                 });
-                services.singleton(|resolver| async move { Ok(Captured(resolver.resolve::<Operation>().await?)) });
+                services.singleton(|container| async move { Ok(Captured(container.resolve::<Operation>().await?)) });
             }
         })
         .with_routing(|routing, _| {
@@ -377,6 +377,70 @@ async fn failed_builds_are_reported_and_tried_again() {
 }
 
 #[tokio::test]
+async fn failed_builds_keep_the_errors_status_and_headers() {
+    #[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
+    #[error("the payment provider is down")]
+    #[status(503)]
+    struct ProviderDown;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the search cluster is down")]
+    struct SearchDown;
+
+    struct Payments;
+    struct Search;
+    struct Throttled;
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services(|services| {
+            services.singleton(|_| async { Err::<Payments, _>(ProviderDown.into()) });
+            services.singleton(|_| async { Err::<Search, _>(SearchDown.into()) });
+            services.singleton(|_| async { Err::<Throttled, _>(laravel::abort(503).with_header("retry-after", "30")) });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions.status::<SearchDown>(503);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/payments", |_: Inject<Payments>| async { "paid" });
+                route.get("/search", |_: Inject<Search>| async { "found" });
+                route.get("/throttled", |_: Inject<Throttled>| async { "ok" });
+                route.get("/resolved", || async {
+                    laravel::resolve::<Search>().await?;
+                    Ok::<_, laravel::Error>("found")
+                });
+            });
+        })
+        .create();
+
+    app.get("/payments").await.assert_status(503);
+    app.get("/search").await.assert_status(503);
+    app.get("/resolved").await.assert_status(503);
+    app.get("/throttled")
+        .await
+        .assert_status(503)
+        .assert_header("retry-after", "30");
+}
+
+#[tokio::test]
+async fn boot_failures_are_server_errors_whatever_the_errors_status() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .booted(|_| async { Err::<(), _>(laravel::abort(429).with_header("retry-after", "30")) })
+        .create();
+
+    assert_eq!(app.boot().await.unwrap_err().status(), 500);
+    let request = http::Request::get("/")
+        .header("host", "localhost")
+        .body(laravel::axum::body::Body::empty())
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(app.into_router(), request).await.unwrap();
+    assert_eq!(response.status(), 500);
+    assert!(response.headers().get("retry-after").is_none());
+}
+
+#[tokio::test]
 async fn swapped_services_replace_registered_ones_from_then_on() {
     let app = app(|providers| {
         providers.add(DatabaseProvider);
@@ -444,8 +508,8 @@ async fn trait_contracts_and_unregistered_services_can_be_swapped() {
 async fn services_that_keep_their_resolver_let_go_of_the_other_services() {
     use std::sync::atomic::AtomicBool;
 
-    struct KeepsResolver(
-        #[expect(dead_code, reason = "kept, as a careless service might")] laravel::container::Resolver,
+    struct KeepsContainer(
+        #[expect(dead_code, reason = "kept, as a careless service might")] laravel::container::Container,
     );
     struct Tracked(Arc<AtomicBool>);
     impl Drop for Tracked {
@@ -461,11 +525,11 @@ async fn services_that_keep_their_resolver_let_go_of_the_other_services() {
             let dropped = Arc::clone(&dropped);
             move |services| {
                 services.instance(Tracked(dropped));
-                services.singleton(|resolver| async move { Ok(KeepsResolver(resolver)) });
+                services.singleton(|container| async move { Ok(KeepsContainer(container)) });
             }
         })
         .create();
-    app.resolve::<KeepsResolver>().await;
+    app.resolve::<KeepsContainer>().await;
 
     drop(app);
 
@@ -504,8 +568,8 @@ async fn every_resolution_path_shares_the_same_service() {
         .replace_env(Env::default())
         .with_config(testing)
         .with_services(|app| {
-            app.singleton(|resolver| async move {
-                let (first, second) = tokio::join!(resolver.resolve::<Visits>(), resolver.resolve::<Visits>());
+            app.singleton(|container| async move {
+                let (first, second) = tokio::join!(container.resolve::<Visits>(), container.resolve::<Visits>());
                 let first = first?;
                 assert!(Arc::ptr_eq(&first, &second?));
                 Ok(DashboardVisits(first))
@@ -573,7 +637,7 @@ async fn factories_keep_the_same_non_clone_service_with_final_configuration() {
             });
         })
         .with_services(|services| {
-            services.singleton(|resolver| async move { Ok(Checkout(resolver.resolve::<Mailer>().await?)) });
+            services.singleton(|container| async move { Ok(Checkout(container.resolve::<Mailer>().await?)) });
         })
         .booted(|services| async move {
             let mailer = services.resolve::<Mailer>().await?;
@@ -943,12 +1007,12 @@ async fn transient_and_mixed_dependency_cycles_fail_without_hanging() {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_services(move |services| {
-                let a = |resolver: laravel::container::Resolver| async move {
-                    resolver.resolve::<B>().await?;
+                let a = |container: laravel::container::Container| async move {
+                    container.resolve::<B>().await?;
                     Ok(A)
                 };
-                let b = |resolver: laravel::container::Resolver| async move {
-                    resolver.resolve::<A>().await?;
+                let b = |container: laravel::container::Container| async move {
+                    container.resolve::<A>().await?;
                     Ok(B)
                 };
                 if a_transient {
@@ -980,17 +1044,17 @@ async fn independent_transient_builds_across_a_singleton_are_not_cycles() {
         .with_services({
             let builds = Arc::clone(&builds);
             move |services| {
-                services.bind(move |resolver| {
+                services.bind(move |container| {
                     let build = builds.fetch_add(1, Ordering::SeqCst);
                     async move {
                         if build == 0 {
-                            resolver.resolve::<B>().await?;
+                            container.resolve::<B>().await?;
                         }
                         Ok(A)
                     }
                 });
-                services.singleton(|resolver| async move {
-                    let (first, second) = tokio::try_join!(resolver.resolve::<A>(), resolver.resolve::<A>())?;
+                services.singleton(|container| async move {
+                    let (first, second) = tokio::try_join!(container.resolve::<A>(), container.resolve::<A>())?;
                     assert!(!Arc::ptr_eq(&first, &second));
                     Ok(B)
                 });
@@ -1004,12 +1068,12 @@ async fn independent_transient_builds_across_a_singleton_are_not_cycles() {
 
 #[tokio::test]
 async fn cancelled_transients_retire_their_resolvers_without_cancelling_shared_dependencies() {
-    use laravel::container::Resolver;
+    use laravel::container::Container;
     use tokio::sync::Notify;
 
     struct Pending;
     let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let escaped = Arc::new(Mutex::new(None::<Resolver>));
+    let escaped = Arc::new(Mutex::new(None::<Container>));
     let builds = Arc::new(AtomicUsize::new(0));
     let app = Application::configure()
         .replace_env(Env::default())
@@ -1021,10 +1085,10 @@ async fn cancelled_transients_retire_their_resolvers_without_cancelling_shared_d
                 Arc::clone(&escaped),
             );
             move |services| {
-                services.bind(move |resolver| {
-                    *escaped.lock().unwrap() = Some(resolver.clone());
+                services.bind(move |container| {
+                    *escaped.lock().unwrap() = Some(container.clone());
                     async move {
-                        resolver.resolve::<Pending>().await?;
+                        container.resolve::<Pending>().await?;
                         Ok(A)
                     }
                 });
@@ -1046,8 +1110,8 @@ async fn cancelled_transients_retire_their_resolvers_without_cancelling_shared_d
         () = entered.notified() => {}
     }
     release.notify_one();
-    let resolver = escaped.lock().unwrap().take().unwrap();
-    resolver.resolve::<A>().await.unwrap();
+    let container = escaped.lock().unwrap().take().unwrap();
+    container.resolve::<A>().await.unwrap();
     assert_eq!(builds.load(Ordering::SeqCst), 1);
     let another = escaped.lock().unwrap().take().unwrap();
     another.resolve::<A>().await.unwrap();
@@ -1464,8 +1528,8 @@ async fn dependent_factory_failures_keep_startup_and_anyhow_context() {
     let app = Application::configure()
         .replace_env(Env::default())
         .with_services(|services| {
-            services.singleton(|resolver| async move {
-                resolver.resolve::<Database>().await?;
+            services.singleton(|container| async move {
+                container.resolve::<Database>().await?;
                 Ok(Pool)
             });
             services.singleton(|_| async {
@@ -1508,25 +1572,25 @@ async fn a_failed_service_gives_its_error_to_everything_that_resolves_it() {
     let concurrent = Application::configure()
         .replace_env(Env::default())
         .with_services(move |services| {
-            services.singleton(|resolver| async move {
-                let (exports, notifier) = tokio::join!(resolver.resolve::<Exports>(), resolver.resolve::<Notifier>());
+            services.singleton(|container| async move {
+                let (exports, notifier) = tokio::join!(container.resolve::<Exports>(), container.resolve::<Notifier>());
                 exports?;
                 notifier?;
                 Ok(Dashboard)
             });
             services.singleton({
                 let started = Arc::clone(&started);
-                move |resolver| {
+                move |container| {
                     let started = Arc::clone(&started);
                     async move {
                         started.notified().await;
-                        resolver.resolve::<Pool>().await?;
+                        container.resolve::<Pool>().await?;
                         Ok(Exports)
                     }
                 }
             });
-            services.singleton(|resolver| async move {
-                resolver.resolve::<Pool>().await?;
+            services.singleton(|container| async move {
+                container.resolve::<Pool>().await?;
                 Ok(Notifier)
             });
             services.singleton(move |_| {

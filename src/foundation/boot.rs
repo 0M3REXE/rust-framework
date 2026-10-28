@@ -57,7 +57,7 @@ impl Pending {
             .app
             .upgrade()
             .ok_or_else(|| boot_error("the application was dropped before it booted"))?;
-        let container = Container::new(app.services.clone());
+        let container = app.services.container();
 
         Context::new(app, None).scope(self.run_hooks(container)).await
     }

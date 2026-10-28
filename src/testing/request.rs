@@ -89,19 +89,38 @@ impl TestRequest {
         }
     }
 
-    /// Add a header.
+    /// Add a header, replacing any with the same name. The value can be built in place:
+    /// `.header("x-team", format!("team-{id}"))`.
     ///
     /// # Panics
     ///
     /// Panics when the name or value isn't a valid header.
     #[track_caller]
-    pub fn header(mut self, name: &str, value: &str) -> Self {
+    pub fn header(mut self, name: &str, value: impl AsRef<str>) -> Self {
+        let value = value.as_ref();
         let name = HeaderName::try_from(name)
             .unwrap_or_else(|error| panic!("the test request header name `{name}` is invalid: {error}"));
         let value = HeaderValue::try_from(value)
             .unwrap_or_else(|error| panic!("the test request header `{name}` value `{value}` is invalid: {error}"));
         self.headers.insert(name, value);
         self
+    }
+
+    /// Authenticate with a bearer token, in the `Authorization` header, as an API client does.
+    ///
+    /// ```no_run
+    /// # use laravel::testing::MakesHttpRequests;
+    /// # async fn test(app: laravel::Application, token: String) {
+    /// app.get("/api/user").token(&token).await.assert_ok();
+    /// # }
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// Panics when the token can't be sent in a header.
+    #[track_caller]
+    pub fn token(self, token: impl AsRef<str>) -> Self {
+        self.header("authorization", format!("Bearer {}", token.as_ref()))
     }
 
     /// Send a cookie as plain text. The route reads the given value whether or
@@ -116,8 +135,8 @@ impl TestRequest {
     /// app.get("/").cookie("theme", "dark").await.assert_see("dark");
     /// # }
     /// ```
-    pub fn cookie(mut self, name: &str, value: &str) -> Self {
-        self.put_cookie(name, value, true);
+    pub fn cookie(mut self, name: &str, value: impl AsRef<str>) -> Self {
+        self.put_cookie(name, value.as_ref(), true);
         self
     }
 

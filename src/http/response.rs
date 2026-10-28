@@ -31,8 +31,8 @@ pub struct Response(http::Response<Body>);
 impl Response {
     /// A response from anything that can be one, such as a string, a
     /// `(StatusCode, body)` tuple or a view.
-    pub fn new(response: impl IntoResponse) -> Self {
-        Self(response.into_response())
+    pub fn new(response: impl super::IntoResponse) -> Self {
+        response.into_response()
     }
 
     /// Wrap a response from the `http` crate, as Axum and tower use.

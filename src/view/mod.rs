@@ -253,6 +253,12 @@ impl View {
     }
 
     fn render_in(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
+        // Point every failure at the `view()` call that made the view, not at the framework...
+        self.try_render(context, with_request, format)
+            .map_err(|error| error.at(self.location))
+    }
+
+    fn try_render(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
         let views = context.views();
         let session = if with_request { context.session() } else { None };
 
@@ -276,15 +282,12 @@ impl View {
         }
 
         if views.finder.extensions().next().is_none() {
-            return Err(Error::from(ViewError::NoEngines {
+            return Err(ViewError::NoEngines {
                 name: self.name.clone(),
-            })
-            .at(self.location));
+            }
+            .into());
         }
-        let file = views
-            .finder
-            .find(&self.name)
-            .map_err(|error| Error::from(error).at(self.location))?;
+        let file = views.finder.find(&self.name)?;
         let engine = views
             .engine(&file.extension)
             .expect("every extension the finder knows has an engine");

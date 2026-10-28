@@ -236,7 +236,7 @@ impl RunningProcess {
     /// # Panics
     ///
     /// Resumes a panic from the [`on_output`](super::Process::on_output) callback.
-    #[cfg_attr(not(unix), allow(unused_variables, reason = "Windows has no termination signal"))]
+    #[cfg_attr(not(unix), expect(unused_variables, reason = "Windows has no termination signal"))]
     pub async fn stop(self, grace: impl Into<ZonedArithmetic>) -> Result<ProcessResult> {
         let grace = crate::clock::exact_duration(grace);
         drop(self.chunks);

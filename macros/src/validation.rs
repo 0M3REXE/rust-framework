@@ -32,6 +32,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     };
     let mut declarations = Vec::new();
     let mut validated_only = Vec::new();
+    let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
         let (nullable, ty) = option_inner(&field.ty).map_or((false, &field.ty), |ty| (true, ty));
@@ -96,6 +97,20 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 "use `nested` for an object or `each` for a list, not both",
             ));
         }
+        // Without `nested` or `each`, a field whose type implements `Validate` applies its rules...
+        let children = if parsed.nested || parsed.each.is_some() {
+            quote!()
+        } else {
+            detects_children = true;
+            let children = quote!(::laravel::validation::__private::Children);
+            match list_item(ty) {
+                Some(item) => {
+                    let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
+                    quote!(let rules = (&#children::<#item>::NEW).each(rules, #field_name, #nullable_item);)
+                }
+                None => quote!(let rules = (&#children::<#ty>::NEW).nested(rules, #field_name);),
+            }
+        };
         let nested = if parsed.nested {
             add_bound(ty, &input.ident, &mut input.generics);
             quote!(.nested::<#ty>(#field_name))
@@ -139,12 +154,18 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
         declarations.push(quote! {
-            .field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation
+            let rules = rules.field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation;
+            #children
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
     let reads =
         (!validated_only.is_empty()).then(|| quote!(let _ = |input: &Self| { #(let _ = &input.#validated_only;)* };));
+    let detection = detects_children.then(|| {
+        quote!(
+            use ::laravel::validation::__private::{ValidatedChildren as _, UnvalidatedChildren as _};
+        )
+    });
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let public = public.then(|| {
@@ -162,7 +183,10 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
                 #reads
-                ::laravel::validation::Rules::new() #(#declarations)*
+                #detection
+                let rules = ::laravel::validation::Rules::new();
+                #(#declarations)*
+                rules
             }
 
             #form
@@ -246,10 +270,9 @@ impl Parse for Entry {
             && !lookahead.peek(Token![::])
         {
             let name = ident.to_string();
-            if let Some((variant, kind, implicit)) = builtin(&name) {
+            if let Some((kind, implicit)) = builtin(&name) {
                 input.call(syn::Ident::parse_any)?;
-                let variant = syn::Ident::new(variant, ident.span());
-                let tokens = kind.parse(&ident, &variant, input)?;
+                let tokens = kind.parse(&ident, input)?;
                 return Ok(Self::Builtin(ident, tokens, implicit));
             }
             if let Some(entry) = Self::parse_setting(&ident, input)? {
@@ -457,7 +480,7 @@ impl Arguments {
         }
     }
 
-    fn parse(self, ident: &syn::Ident, variant: &syn::Ident, input: ParseStream<'_>) -> syn::Result<TokenStream> {
+    fn parse(self, ident: &syn::Ident, input: ParseStream<'_>) -> syn::Result<TokenStream> {
         let rule = quote!(::laravel::validation::Rule);
         let usage = |span| syn::Error::new(span, self.usage(&ident.to_string()));
         let fix = |error: syn::Error| usage(error.span());
@@ -467,8 +490,13 @@ impl Arguments {
             .cursor()
             .group(proc_macro2::Delimiter::Parenthesis)
             .map_or_else(|| input.span(), |(_, group, _)| group.join());
-        if !assigned && !listed && matches!(self, Self::Bare | Self::Uuid | Self::Schemes) {
-            return Ok(quote!(#rule::#variant));
+        if !assigned && !listed {
+            match self {
+                Self::Bare => return Ok(quote!(#rule::#ident())),
+                Self::Uuid => return Ok(quote!(#rule::uuid(::core::option::Option::None))),
+                Self::Schemes => return Ok(quote!(#rule::url(["http", "https"]))),
+                _ => {}
+            }
         }
         if matches!(self, Self::Bare) {
             return Err(usage(span));
@@ -504,11 +532,11 @@ impl Arguments {
                 Self::Count => {
                     let count: LitInt = input.parse().map_err(fix)?;
                     let count: usize = count.base10_parse().map_err(fix)?;
-                    quote!(#rule::#variant(#count))
+                    quote!(#rule::#ident(#count))
                 }
                 _ => {
                     let value = numeric_literal(input)?;
-                    quote!(#rule::#variant((#value).into()))
+                    quote!(#rule::#ident(#value))
                 }
             });
         }
@@ -528,7 +556,13 @@ impl Arguments {
                 match self {
                     Self::DateFormats => {
                         values.iter().try_for_each(check_date_format)?;
-                        quote!(#rule::DateFormat(::std::vec![#(#values.into()),*]))
+                        quote!({
+                            static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
+                                ::std::sync::LazyLock::new(|| {
+                                    #rule::date_format([#(#values),*]).expect("date formats checked at compile time")
+                                });
+                            RULE.clone()
+                        })
                     }
                     Self::Schemes => {
                         values.iter().try_for_each(check_scheme)?;
@@ -537,13 +571,13 @@ impl Arguments {
                     Self::Reference => {
                         check_reference(&values[0])?;
                         let value = &values[0];
-                        quote!(#rule::#variant(#value.into()))
+                        quote!(#rule::#ident(#value))
                     }
                     Self::References => {
                         values.iter().try_for_each(check_reference)?;
-                        quote!(#rule::#variant(::std::vec![#(#values.into()),*]))
+                        quote!(#rule::#ident([#(#values),*]))
                     }
-                    _ => quote!(#rule::#variant(::std::vec![#(#values.into()),*])),
+                    _ => quote!(#rule::#ident([#(#values),*])),
                 }
             }
             Self::Conditional => {
@@ -556,7 +590,7 @@ impl Arguments {
                     return Err(usage(span));
                 }
                 check_reference(&other)?;
-                quote!(#rule::#variant { field: #other.into(), value: (#value).into() })
+                quote!(#rule::#ident(#other, #value))
             }
             Self::Values => {
                 let values = content.parse_terminated(Expr::parse, Token![,]).map_err(fix)?;
@@ -564,7 +598,7 @@ impl Arguments {
                     return Err(usage(span));
                 }
                 let values = values.iter();
-                quote!(#rule::#variant(::std::vec![#((#values).into()),*]))
+                quote!(#rule::#ident([#(::laravel::validation::__private::value(#values)),*]))
             }
             Self::Lookup | Self::UniqueLookup => {
                 let table: LitStr = content.parse().map_err(|_| usage(span))?;
@@ -593,7 +627,7 @@ impl Arguments {
                 match self {
                     Self::UniqueLookup => {
                         let unique = quote_spanned!(at=> ::laravel::validation::Rule::unique::<#ty>(#table, #column));
-                        quote!(#rule::Unique(#unique #ignore))
+                        quote!(#rule::from(#unique #ignore))
                     }
                     _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
                 }
@@ -623,7 +657,7 @@ impl Arguments {
                             "expected inclusive decimal bounds with min <= max",
                         ));
                     }
-                    (Self::Range, [min, max]) if min <= max => quote!(#rule::#variant(#min, #max)),
+                    (Self::Range, [min, max]) if min <= max => quote!(#rule::#ident(#min, #max)),
                     (Self::Range, [_, _]) => {
                         return Err(syn::Error::new(span, "expected inclusive digit bounds with min <= max"));
                     }
@@ -722,118 +756,120 @@ fn check_scheme(scheme: &LitStr) -> syn::Result<()> {
 
 const SETTINGS: [&str; 4] = ["nested", "each", "label", "messages"];
 
-fn builtin(name: &str) -> Option<(&'static str, Arguments, bool)> {
+fn builtin(name: &str) -> Option<(Arguments, bool)> {
     BUILTINS
         .iter()
         .find(|(builtin, ..)| *builtin == name)
-        .map(|&(_, variant, arguments, implicit)| (variant, arguments, implicit))
+        .map(|&(_, arguments, implicit)| (arguments, implicit))
 }
 
-const BUILTINS: &[(&str, &str, Arguments, bool)] = {
+/// Each built-in rule's attribute, which is also its `Rule` constructor, its arguments, and
+/// whether it's implicit.
+const BUILTINS: &[(&str, Arguments, bool)] = {
     use Arguments::*;
     &[
-        ("bail", "Bail", Bare, false),
-        ("required", "Required", Bare, true),
-        ("string", "String", Bare, false),
-        ("min_value", "MinValue", Number, false),
-        ("max_value", "MaxValue", Number, false),
-        ("between", "Between", Bounds, false),
-        ("decimal", "Decimal", Places, false),
-        ("multiple_of", "MultipleOf", Number, false),
-        ("gt", "Gt", Reference, false),
-        ("gte", "Gte", Reference, false),
-        ("lt", "Lt", Reference, false),
-        ("lte", "Lte", Reference, false),
-        ("date", "Date", Bare, false),
-        ("datetime", "DateTime", Bare, false),
-        ("timezone", "Timezone", Bare, false),
-        ("date_equals", "DateEquals", Reference, false),
-        ("date_format", "DateFormat", DateFormats, false),
-        ("after", "After", Reference, false),
-        ("after_or_equal", "AfterOrEqual", Reference, false),
-        ("before", "Before", Reference, false),
-        ("before_or_equal", "BeforeOrEqual", Reference, false),
-        ("max_length", "MaxLength", Count, false),
-        ("min_items", "MinItems", Count, false),
-        ("max_items", "MaxItems", Count, false),
-        ("list", "List", Bare, false),
-        ("allowed_keys", "AllowedKeys", Choices, false),
-        ("required_keys", "RequiredKeys", Choices, false),
-        ("contains", "Contains", Values, false),
-        ("doesnt_contain", "DoesntContain", Values, false),
-        ("distinct", "Distinct", Bare, false),
-        ("confirmed", "Confirmed", Bare, false),
-        ("current_password", "CurrentPassword", Bare, false),
-        ("unique", "Unique", UniqueLookup, false),
-        ("exists", "Exists", Lookup, false),
-        ("required_if", "RequiredIf", Conditional, true),
-        ("prohibited_if", "ProhibitedIf", Conditional, false),
-        ("required_with", "RequiredWith", References, true),
-        ("filled", "Filled", Bare, true),
-        ("present", "Present", Bare, true),
-        ("missing", "Missing", Bare, true),
-        ("prohibited", "Prohibited", Bare, false),
-        ("accepted", "Accepted", Bare, true),
-        ("declined", "Declined", Bare, true),
-        ("ascii", "Ascii", Bare, false),
-        ("alpha", "Alpha", Bare, false),
-        ("alpha_dash", "AlphaDash", Bare, false),
-        ("alpha_num", "AlphaNum", Bare, false),
-        ("lowercase", "Lowercase", Bare, false),
-        ("uppercase", "Uppercase", Bare, false),
-        ("email", "Email", Bare, false),
-        ("url", "Url", Schemes, false),
-        ("hex_color", "HexColor", Bare, false),
-        ("ip", "Ip", Bare, false),
-        ("ipv4", "Ipv4", Bare, false),
-        ("ipv6", "Ipv6", Bare, false),
-        ("mac_address", "MacAddress", Bare, false),
-        ("json", "Json", Bare, false),
-        ("uuid", "Uuid", Uuid, false),
-        ("ulid", "Ulid", Bare, false),
-        ("regex", "Regex", Pattern, false),
-        ("not_regex", "NotRegex", Pattern, false),
-        ("base64", "Base64", Bare, false),
-        ("min_length", "MinLength", Count, false),
-        ("digits", "Digits", Count, false),
-        ("min_digits", "MinDigits", Count, false),
-        ("max_digits", "MaxDigits", Count, false),
-        ("accepted_if", "AcceptedIf", Conditional, true),
-        ("declined_if", "DeclinedIf", Conditional, true),
-        ("present_if", "PresentIf", Conditional, true),
-        ("present_unless", "PresentUnless", Conditional, true),
-        ("missing_if", "MissingIf", Conditional, true),
-        ("missing_unless", "MissingUnless", Conditional, true),
-        ("required_unless", "RequiredUnless", Conditional, true),
-        ("prohibited_unless", "ProhibitedUnless", Conditional, false),
-        ("required_if_accepted", "RequiredIfAccepted", Reference, true),
-        ("required_if_declined", "RequiredIfDeclined", Reference, true),
-        ("prohibited_if_accepted", "ProhibitedIfAccepted", Reference, false),
-        ("prohibited_if_declined", "ProhibitedIfDeclined", Reference, false),
-        ("same", "Same", Reference, false),
-        ("different", "Different", Reference, false),
-        ("required_with_all", "RequiredWithAll", References, true),
-        ("required_without", "RequiredWithout", References, true),
-        ("required_without_all", "RequiredWithoutAll", References, true),
-        ("present_with", "PresentWith", References, true),
-        ("present_with_all", "PresentWithAll", References, true),
-        ("missing_with", "MissingWith", References, true),
-        ("missing_with_all", "MissingWithAll", References, true),
-        ("prohibits", "Prohibits", References, false),
-        ("starts_with", "StartsWith", Choices, false),
-        ("ends_with", "EndsWith", Choices, false),
-        ("doesnt_start_with", "DoesntStartWith", Choices, false),
-        ("doesnt_end_with", "DoesntEndWith", Choices, false),
-        ("one_of", "OneOf", Choices, false),
-        ("not_one_of", "NotOneOf", Choices, false),
-        ("digits_between", "DigitsBetween", Range, false),
-        ("file", "File", Bare, false),
-        ("image", "Image", Bare, false),
-        ("mimes", "Mimes", Choices, false),
-        ("mime_types", "MimeTypes", Choices, false),
-        ("extensions", "Extensions", Choices, false),
-        ("min_kilobytes", "MinKilobytes", Count, false),
-        ("max_kilobytes", "MaxKilobytes", Count, false),
+        ("bail", Bare, false),
+        ("required", Bare, true),
+        ("string", Bare, false),
+        ("min_value", Number, false),
+        ("max_value", Number, false),
+        ("between", Bounds, false),
+        ("decimal", Places, false),
+        ("multiple_of", Number, false),
+        ("gt", Reference, false),
+        ("gte", Reference, false),
+        ("lt", Reference, false),
+        ("lte", Reference, false),
+        ("date", Bare, false),
+        ("datetime", Bare, false),
+        ("timezone", Bare, false),
+        ("date_equals", Reference, false),
+        ("date_format", DateFormats, false),
+        ("after", Reference, false),
+        ("after_or_equal", Reference, false),
+        ("before", Reference, false),
+        ("before_or_equal", Reference, false),
+        ("max_length", Count, false),
+        ("min_items", Count, false),
+        ("max_items", Count, false),
+        ("list", Bare, false),
+        ("allowed_keys", Choices, false),
+        ("required_keys", Choices, false),
+        ("contains", Values, false),
+        ("doesnt_contain", Values, false),
+        ("distinct", Bare, false),
+        ("confirmed", Bare, false),
+        ("current_password", Bare, false),
+        ("unique", UniqueLookup, false),
+        ("exists", Lookup, false),
+        ("required_if", Conditional, true),
+        ("prohibited_if", Conditional, false),
+        ("required_with", References, true),
+        ("filled", Bare, true),
+        ("present", Bare, true),
+        ("missing", Bare, true),
+        ("prohibited", Bare, false),
+        ("accepted", Bare, true),
+        ("declined", Bare, true),
+        ("ascii", Bare, false),
+        ("alpha", Bare, false),
+        ("alpha_dash", Bare, false),
+        ("alpha_num", Bare, false),
+        ("lowercase", Bare, false),
+        ("uppercase", Bare, false),
+        ("email", Bare, false),
+        ("url", Schemes, false),
+        ("hex_color", Bare, false),
+        ("ip", Bare, false),
+        ("ipv4", Bare, false),
+        ("ipv6", Bare, false),
+        ("mac_address", Bare, false),
+        ("json", Bare, false),
+        ("uuid", Uuid, false),
+        ("ulid", Bare, false),
+        ("regex", Pattern, false),
+        ("not_regex", Pattern, false),
+        ("base64", Bare, false),
+        ("min_length", Count, false),
+        ("digits", Count, false),
+        ("min_digits", Count, false),
+        ("max_digits", Count, false),
+        ("accepted_if", Conditional, true),
+        ("declined_if", Conditional, true),
+        ("present_if", Conditional, true),
+        ("present_unless", Conditional, true),
+        ("missing_if", Conditional, true),
+        ("missing_unless", Conditional, true),
+        ("required_unless", Conditional, true),
+        ("prohibited_unless", Conditional, false),
+        ("required_if_accepted", Reference, true),
+        ("required_if_declined", Reference, true),
+        ("prohibited_if_accepted", Reference, false),
+        ("prohibited_if_declined", Reference, false),
+        ("same", Reference, false),
+        ("different", Reference, false),
+        ("required_with_all", References, true),
+        ("required_without", References, true),
+        ("required_without_all", References, true),
+        ("present_with", References, true),
+        ("present_with_all", References, true),
+        ("missing_with", References, true),
+        ("missing_with_all", References, true),
+        ("prohibits", References, false),
+        ("starts_with", Choices, false),
+        ("ends_with", Choices, false),
+        ("doesnt_start_with", Choices, false),
+        ("doesnt_end_with", Choices, false),
+        ("one_of", Choices, false),
+        ("not_one_of", Choices, false),
+        ("digits_between", Range, false),
+        ("file", Bare, false),
+        ("image", Bare, false),
+        ("mimes", Choices, false),
+        ("mime_types", Choices, false),
+        ("extensions", Choices, false),
+        ("min_kilobytes", Count, false),
+        ("max_kilobytes", Count, false),
     ]
 };
 
@@ -912,7 +948,7 @@ impl ParsedRules {
                 Entry::Builtin(name, tokens, implicit) => {
                     let repeated = matches!(
                         builtin(&name.to_string()),
-                        Some((_, Arguments::Conditional | Arguments::References, _))
+                        Some((Arguments::Conditional | Arguments::References, _))
                     );
                     if !self.builtins.insert(name.to_string()) && !repeated {
                         return Err(syn::Error::new_spanned(name, "duplicate validation rule"));
@@ -1426,9 +1462,9 @@ mod tests {
         ))
         .unwrap()
         .to_string();
-        assert!(result.contains("Rule :: Timezone"));
-        assert!(result.contains("Rule :: DateEquals"));
-        assert!(result.contains("Rule :: DateFormat"));
+        assert!(result.contains("Rule :: timezone ()"));
+        assert!(result.contains("Rule :: date_equals"));
+        assert!(result.contains("Rule :: date_format"));
         for attribute in [
             quote!(#[validate(date_format())]),
             quote!(#[validate(date_format("%"))]),
@@ -1468,9 +1504,9 @@ mod tests {
         .unwrap()
         .to_string();
         for expected in [
-            "Rule :: List",
-            "Rule :: AllowedKeys",
-            "Rule :: RequiredKeys",
+            "Rule :: list ()",
+            "Rule :: allowed_keys",
+            "Rule :: required_keys",
             "list :: Custom",
         ] {
             assert!(result.contains(expected));
@@ -1505,8 +1541,8 @@ mod tests {
         ))
         .unwrap()
         .to_string();
-        assert!(result.contains("Rule :: Contains"));
-        assert!(result.contains("Rule :: DoesntContain"));
+        assert!(result.contains("Rule :: contains"));
+        assert!(result.contains("Rule :: doesnt_contain"));
         assert!(result.contains("Rule :: custom (contains :: Custom)"));
         for attribute in [
             quote!(#[validate(contains())]),

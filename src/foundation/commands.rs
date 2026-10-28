@@ -23,6 +23,8 @@ impl ServiceProvider for ConsoleServiceProvider {
         commands.add::<Help>();
         crate::schedule::commands::register(commands);
         crate::queue::commands::register(commands);
+        #[cfg(feature = "database")]
+        crate::db::migrations::register_commands(commands);
     }
 }
 
@@ -282,7 +284,8 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         })
         .collect::<Vec<_>>();
     console.listing(headers, rows);
-    console.line(format!("Showing {} routes.", routes.len()));
+    let noun = if routes.len() == 1 { "route" } else { "routes" };
+    console.line(format!("Showing {} {noun}.", routes.len()));
 
     Ok(())
 }

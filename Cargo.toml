@@ -31,6 +31,11 @@ path = "tests/opentelemetry_exporter.rs"
 required-features = ["opentelemetry"]
 
 [[test]]
+name = "future_depth"
+path = "tests/future_depth.rs"
+required-features = ["database-sqlite"]
+
+[[test]]
 name = "testing_attribute"
 path = "tests/testing_attribute.rs"
 

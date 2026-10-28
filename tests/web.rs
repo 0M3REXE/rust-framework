@@ -685,7 +685,7 @@ async fn values_encrypted_for_another_cookie_are_dropped() {
     let session = received_cookie(&app.get("/cookie").await, "laravel_session").unwrap();
 
     app.get("/theme")
-        .header("cookie", &format!("theme={session}"))
+        .header("cookie", format!("theme={session}"))
         .await
         .assert_see("none");
 }
@@ -914,7 +914,7 @@ async fn raw_bodies_are_left_for_the_route_to_read() {
     app.post("/stream")
         .header("sec-fetch-site", "cross-site")
         .with_cookies_from(&page)
-        .header("x-csrf-token", &page.text())
+        .header("x-csrf-token", page.text())
         .json(json!({ "chunk": "over the route's ten-byte limit" }))
         .header("content-type", "application/octet-stream")
         .await
@@ -1249,4 +1249,85 @@ async fn fallback_routes_run_their_groups_middleware() {
         response.cookie("XSRF-TOKEN").is_some(),
         "the web group should run for the fallback"
     );
+}
+
+fn cookie_session_app(env: laravel::config::app::Environment) -> (Application, Arc<std::sync::Mutex<Vec<String>>>) {
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reports = Arc::clone(&reported);
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            configure(config, Driver::Cookie);
+            config.app.env = env;
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |error| reports.lock().unwrap().push(error.to_string()));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/notes", |session: Session, request: Request| async move {
+                    let length: usize = request.query("length").unwrap_or_default().parse().unwrap_or_default();
+                    session.flash("_old_input", json!({ "body": "x".repeat(length) }));
+                    "saved"
+                });
+            });
+        })
+        .create();
+
+    (app, reported)
+}
+
+#[tokio::test]
+async fn cookie_sessions_too_large_for_browsers_fail_requests_in_tests() {
+    let (app, reported) = cookie_session_app(laravel::config::app::Environment::Testing);
+
+    app.post("/notes?length=1500").await.assert_ok();
+    app.post("/notes?length=2000").await.assert_status(500);
+
+    let reported = reported.lock().unwrap();
+    assert!(
+        reported
+            .iter()
+            .any(|error| error.contains("browsers ignore cookies over 4096 bytes")),
+        "{reported:?}"
+    );
+}
+
+#[tokio::test]
+async fn cookie_sessions_too_large_for_browsers_are_reported_in_production() {
+    let (app, reported) = cookie_session_app(laravel::config::app::Environment::Production);
+
+    app.post("/notes?length=2000").await.assert_ok();
+
+    let reported = reported.lock().unwrap();
+    assert!(
+        reported
+            .iter()
+            .any(|error| error.contains("browsers ignore cookies over 4096 bytes")),
+        "{reported:?}"
+    );
+}
+
+#[tokio::test]
+async fn flushing_the_session_keeps_its_csrf_token() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Memory))
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/flush", |session: Session| async move {
+                    session.flush();
+                });
+                route.post("/echo", echo);
+            });
+        })
+        .create();
+    let flushed = app.post("/flush").await;
+    let xsrf = received_cookie(&flushed, "XSRF-TOKEN").unwrap();
+
+    cross_site(&app)
+        .with_cookies_from(&flushed)
+        .header("x-xsrf-token", &xsrf)
+        .await
+        .assert_ok();
 }

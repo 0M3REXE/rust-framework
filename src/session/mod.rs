@@ -177,10 +177,12 @@ impl Session {
         }
     }
 
-    /// Get a value and remove it.
+    /// Get a value and remove it. A value that isn't a `T` stays in the session.
     pub fn pull<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let value = self.store().remove(key)?;
-        serde_json::from_value(value).ok()
+        let value = self.get(key)?;
+        self.forget(key);
+
+        Some(value)
     }
 
     /// Remove a value.
@@ -188,9 +190,15 @@ impl Session {
         self.store().remove(key);
     }
 
-    /// Remove every value.
+    /// Remove every value except the CSRF token, which forms and the
+    /// `XSRF-TOKEN` cookie keep sending until the session is invalidated.
     pub fn flush(&self) {
-        self.store().attributes.clear();
+        let mut store = self.store();
+        let token = store.attributes.remove("_token");
+        store.attributes.clear();
+        if let Some(token) = token {
+            store.attributes.insert("_token".to_owned(), token);
+        }
     }
 
     /// All values.
@@ -524,6 +532,15 @@ mod tests {
     }
 
     #[test]
+    fn pulling_a_value_as_another_type_keeps_it() {
+        let session = session();
+        session.put("count", "3");
+
+        assert_eq!(session.pull::<u64>("count"), None);
+        assert_eq!(session.get::<String>("count").as_deref(), Some("3"));
+    }
+
+    #[test]
     fn unserializable_values_are_not_stored() {
         let session = session();
         session.put("map", HashMap::from([((1, 2), "tuple keys aren't JSON")]));
@@ -605,8 +622,12 @@ mod tests {
         assert!(session.has("b"));
         assert_eq!(session.all().get("b"), Some(&Value::from(2)));
 
+        let token = session.token();
         session.flush();
-        assert!(session.all().is_empty());
+        assert_eq!(
+            session.all(),
+            Map::from_iter([("_token".to_owned(), Value::from(token))])
+        );
     }
 
     #[test]

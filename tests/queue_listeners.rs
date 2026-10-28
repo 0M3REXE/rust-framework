@@ -320,3 +320,87 @@ async fn debounced_listeners_run_only_the_latest_event_per_id() {
     reindexed.sort();
     assert_eq!(reindexed, ["reindexed 1 at version 3", "reindexed 2 at version 1"]);
 }
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn background_dispatch_queues_listeners_once_the_transaction_commits() {
+    use laravel::config::database::ConnectionConfig;
+    use laravel::config::queue::DatabaseQueue;
+    use laravel::db::{self, AnyConnection};
+
+    use crate::queue::database::create_table;
+
+    async fn queued_orders(jobs: &AnyConnection) -> laravel::Result<Vec<i64>> {
+        let rows = jobs.query("SELECT payload FROM jobs ORDER BY id").select().await?;
+        rows.iter()
+            .map(|row| {
+                let payload: serde_json::Value = serde_json::from_str(&row.try_get::<String>(0_usize)?)?;
+                Ok(payload["data"]["order_id"].as_i64().unwrap_or_default())
+            })
+            .collect()
+    }
+
+    // The jobs live on their own connection, so the test can read them while the order's
+    // transaction is open...
+    let directory = crate::support::TempDir::new("background-queued-listeners");
+    let orders_url = format!("sqlite://{}?mode=rwc", directory.join("orders.sqlite").display());
+    let jobs_url = format!("sqlite://{}?mode=rwc", directory.join("jobs.sqlite").display());
+    let app = configure()
+        .with_config(move |config, _| {
+            config.database.default = "primary".into();
+            config
+                .database
+                .connections
+                .insert("primary".into(), ConnectionConfig::new(orders_url));
+            config
+                .database
+                .connections
+                .insert("jobs".into(), ConnectionConfig::new(jobs_url));
+            config.queue.default = "database".into();
+            config
+                .queue
+                .add_connection("database", DatabaseQueue::new().connection("jobs"));
+        })
+        .create();
+
+    let (during, queued) = app
+        .scope(async || {
+            let jobs = db::connection("jobs")?;
+            jobs.query(create_table(jobs.driver())).statement().await?;
+
+            let rolled_back = db::transaction(async |_| {
+                OrderPlaced {
+                    order_id: 1,
+                    total: 100,
+                }
+                .dispatch_background()?;
+                Err::<(), _>(laravel::Error::msg(409, "payment declined"))
+            })
+            .await;
+            assert!(rolled_back.is_err(), "{rolled_back:?}");
+
+            let during = db::transaction(async |_| {
+                OrderPlaced {
+                    order_id: 2,
+                    total: 100,
+                }
+                .dispatch_background()?;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                queued_orders(&jobs).await
+            })
+            .await?;
+
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            let mut queued = queued_orders(&jobs).await?;
+            while queued.is_empty() && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                queued = queued_orders(&jobs).await?;
+            }
+            Ok::<_, laravel::Error>((during, queued))
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(during, Vec::<i64>::new(), "the job waits for the commit");
+    assert_eq!(queued, [2], "the rolled-back order queues nothing");
+}

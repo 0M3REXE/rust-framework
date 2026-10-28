@@ -89,8 +89,11 @@ impl<DB: Backend> Connection<DB> {
                 Driver::Postgres => if value { "TRUE" } else { "FALSE" }.into(),
                 Driver::MySql | Driver::Sqlite => if value { "1" } else { "0" }.into(),
             },
+            // Parentheses keep a negative number after a minus, as in `10-(-5)`, from starting a comment...
+            Literal::Integer(value) if value < 0 => format!("({value})"),
             Literal::Integer(value) => value.to_string(),
             Literal::Unsigned(value) => value.to_string(),
+            Literal::Float(value) if value.is_finite() && value.is_sign_negative() => format!("({value})"),
             Literal::Float(value) if value.is_finite() => value.to_string(),
             Literal::Float(_) => return Err(Error::msg(500, "can't escape a non-finite database literal")),
             Literal::Text(value) => {

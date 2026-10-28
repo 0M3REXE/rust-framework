@@ -1,5 +1,10 @@
 use std::any::{TypeId, type_name};
 
+use axum::extract::{FromRequest, FromRequestParts};
+use axum::routing::{MethodFilter, MethodRouter};
+
+use crate::http::IntoResponse;
+
 /// A function that handles routes, such as `users::show`. The function
 /// identifies its routes, so you can link to them with [`url::route`](crate::url::route).
 ///
@@ -63,14 +68,62 @@ impl HandlerId {
     note = "every argument must be an extractor, such as `Inject<T>`, `Params<T>`, `Session` or `Auth<T>`, and the handler must be async and return a response",
     note = "add `#[laravel::routing::debug_handler]` to the handler to see which part is wrong"
 )]
-pub trait Handler<T>: axum::handler::Handler<T, ()> {}
+pub trait Handler<T>: Clone + Send + Sync + 'static {
+    #[doc(hidden)]
+    fn into_method_router(self, filter: MethodFilter) -> MethodRouter;
+}
 
-impl<H: axum::handler::Handler<T, ()>, T> Handler<T> for H {}
+impl<F, Fut> Handler<()> for F
+where
+    F: FnOnce() -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output: IntoResponse> + Send,
+{
+    fn into_method_router(self, filter: MethodFilter) -> MethodRouter {
+        axum::routing::on(filter, move || async move { self().await.into_response().into_http() })
+    }
+}
+
+macro_rules! handler {
+    ($($part:ident: $Part:ident),* ; $last:ident: $Last:ident) => {
+        impl<F, Fut, M, $($Part,)* $Last> Handler<(M, $($Part,)* $Last)> for F
+        where
+            F: FnOnce($($Part,)* $Last) -> Fut + Clone + Send + Sync + 'static,
+            Fut: Future<Output: IntoResponse> + Send,
+            $($Part: FromRequestParts<()> + Send + 'static,)*
+            $Last: FromRequest<(), M> + Send + 'static,
+            M: 'static,
+        {
+            fn into_method_router(self, filter: MethodFilter) -> MethodRouter {
+                axum::routing::on(filter, move |$($part: $Part,)* $last: $Last| async move {
+                    self($($part,)* $last).await.into_response().into_http()
+                })
+            }
+        }
+    };
+}
+
+handler!(; a1: A1);
+handler!(a1: A1; a2: A2);
+handler!(a1: A1, a2: A2; a3: A3);
+handler!(a1: A1, a2: A2, a3: A3; a4: A4);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4; a5: A5);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5; a6: A6);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6; a7: A7);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7; a8: A8);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8; a9: A9);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9; a10: A10);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10; a11: A11);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10, a11: A11; a12: A12);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10, a11: A11, a12: A12; a13: A13);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10, a11: A11, a12: A12, a13: A13; a14: A14);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10, a11: A11, a12: A12, a13: A13, a14: A14; a15: A15);
+handler!(a1: A1, a2: A2, a3: A3, a4: A4, a5: A5, a6: A6, a7: A7, a8: A8, a9: A9, a10: A10, a11: A11, a12: A12, a13: A13, a14: A14, a15: A15; a16: A16);
 
 #[doc(hidden)]
 pub mod __debug {
     use axum::extract::{FromRequest, FromRequestParts};
-    use axum::response::IntoResponse;
+
+    use crate::http::IntoResponse;
 
     #[diagnostic::on_unimplemented(
         message = "`{Self}` can't come before a handler's last argument",

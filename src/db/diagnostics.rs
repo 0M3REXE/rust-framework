@@ -1,3 +1,4 @@
+use std::panic::Location;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::Result;
@@ -31,12 +32,23 @@ pub struct QueryInfo {
     pub read: bool,
     /// The time spent executing SQL, excluding pool acquisition.
     pub elapsed: ExactDuration,
+    /// Where the application built the query, such as its `db::query!` call.
+    pub location: &'static Location<'static>,
 }
 
 impl QueryInfo {
-    #[track_caller]
+    /// The query's error, located where the application built the query.
     pub(super) fn error(&self, error: sqlx::Error) -> crate::Error {
-        anyhow::Error::new(error).context(self.clone()).into()
+        self.locate(anyhow::Error::new(error).context(self.clone()).into())
+    }
+
+    /// Points `error` at the application's query while keeping its trace for the debug page's application frame.
+    pub(super) fn locate(&self, error: crate::Error) -> crate::Error {
+        let trace = error.trace.clone();
+        let mut error = error.at(self.location);
+        error.trace = trace;
+
+        error
     }
 }
 

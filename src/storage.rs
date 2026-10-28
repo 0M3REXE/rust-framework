@@ -1,7 +1,7 @@
 //! Named local and S3 storage, streaming transfers, and read-through disks.
 //!
 //! ```no_run
-//! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
+//! # async fn example() -> laravel::Result<()> {
 //! use laravel::storage;
 //!
 //! let invoices = storage::disk("local")?;
@@ -20,10 +20,11 @@ pub(crate) mod web;
 
 use self::disk::Backend;
 pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile, Transfer};
-pub use self::error::{Error, Result};
+pub use self::error::{InvalidPath, NotFound, TooLarge};
 pub use self::testing::{FakeDisk, fake};
 pub use self::web::{FileResponse, SignedRequest};
 use crate::{
+    Result,
     config::filesystems::{DiskConfig, Filesystems},
     container::Inject,
 };
@@ -72,18 +73,14 @@ impl StorageManager {
             return Ok(disk.clone());
         }
         if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(Error::UnknownDisk(name.to_owned()));
+            return Err(error::unknown_disk(name));
         }
         if visiting.iter().any(|n| n == name) {
-            return Err(Error::config(format!(
+            return Err(error::config(format!(
                 "read-through disk `{name}` reads through itself"
             )));
         }
-        let config = self
-            .config
-            .disks
-            .get(name)
-            .ok_or_else(|| Error::UnknownDisk(name.to_owned()))?;
+        let config = self.config.disks.get(name).ok_or_else(|| error::unknown_disk(name))?;
         visiting.push(name.into());
         let backend = match config {
             DiskConfig::ReadThrough(config) => Backend::ReadThrough {
@@ -143,14 +140,14 @@ impl StorageManager {
         let backend = match config {
             DiskConfig::Local(config) => {
                 if config.root.as_os_str().is_empty() {
-                    return Err(Error::config("the local disk's root is empty"));
+                    return Err(error::config("the local disk's root is empty"));
                 }
                 if let Some(mount) = &config.mount
                     && (!mount.starts_with('/')
                         || mount.contains(['?', '#', '\\'])
                         || mount.split('/').any(|p| matches!(p, "." | "..")))
                 {
-                    return Err(Error::config(format!(
+                    return Err(error::config(format!(
                         "the local mount `{mount}` isn't an absolute URL path"
                     )));
                 }
@@ -161,15 +158,13 @@ impl StorageManager {
             }
             DiskConfig::S3(config) => {
                 if config.bucket.is_empty() || config.region.is_empty() {
-                    return Err(Error::config("S3 disks need a bucket and a region"));
+                    return Err(error::config("S3 disks need a bucket and a region"));
                 }
                 for url in [&config.endpoint, &config.public_url].into_iter().flatten() {
-                    let parsed = url::Url::parse(url).map_err(|error| Error::Config {
-                        reason: format!("the S3 URL `{url}` isn't valid"),
-                        source: Some(Box::new(error)),
-                    })?;
+                    let parsed = url::Url::parse(url)
+                        .map_err(|parse| error::config(format!("the S3 URL `{url}` isn't valid: {parse}")))?;
                     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-                        return Err(Error::config(format!("the S3 URL `{url}` isn't an HTTP or HTTPS URL")));
+                        return Err(error::config(format!("the S3 URL `{url}` isn't an HTTP or HTTPS URL")));
                     }
                 }
                 #[cfg(feature = "s3")]
@@ -178,7 +173,7 @@ impl StorageManager {
                 }
                 #[cfg(not(feature = "s3"))]
                 {
-                    return Err(Error::Unsupported("enable the `s3` feature to use S3 disks".into()));
+                    return Err(error::unsupported("enable the `s3` feature to use S3 disks"));
                 }
             }
             DiskConfig::ReadThrough(_) => unreachable!(),
@@ -195,12 +190,10 @@ impl StorageManager {
     pub fn fake(&self, name: &str) -> Result<FakeDisk> {
         let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
         if registry.resolved {
-            return Err(Error::Unsupported(
-                "install storage fakes before resolving disks".into(),
-            ));
+            return Err(error::unsupported("install storage fakes before resolving disks"));
         }
         if !self.config.disks.contains_key(name) {
-            return Err(Error::UnknownDisk(name.to_owned()));
+            return Err(error::unknown_disk(name));
         }
         let directory = Arc::new(tempfile::tempdir()?);
         let mut config = match self.config.disks.get(name) {
@@ -313,15 +306,15 @@ default_disk_operation! {
     /// Persist an upload with an explicit filename on the default disk.
     fn put_file_as(directory: &str, file: &crate::http::UploadedFile, name: &str) -> Result<String>;
     /// Generate a public URL on the default disk. The disk must support public URLs.
-    fn url(path: &str) -> crate::Result<String>;
+    fn url(path: &str) -> Result<String>;
     /// Generate a temporary download URL on the default disk.
-    fn temporary_url(path: &str, expiration: impl crate::url::Expiration) -> crate::Result<String>;
+    fn temporary_url(path: &str, expiration: impl crate::url::Expiration) -> Result<String>;
     /// Generate a temporary upload URL with its required method and headers on the default disk.
-    fn temporary_upload_url(path: &str, expiration: impl crate::url::Expiration) -> crate::Result<SignedRequest>;
+    fn temporary_upload_url(path: &str, expiration: impl crate::url::Expiration) -> Result<SignedRequest>;
     /// Send a default-disk file as a download. Read errors are handled by the HTTP response boundary.
-    fn download(path: &str) -> crate::Result<FileResponse>;
+    fn download(path: &str) -> Result<FileResponse>;
     /// Send a default-disk file inline. Read errors are handled by the HTTP response boundary.
-    fn response(path: &str) -> crate::Result<FileResponse>;
+    fn response(path: &str) -> Result<FileResponse>;
 }
 
 macro_rules! default_disk_listing {

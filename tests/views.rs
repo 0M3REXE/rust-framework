@@ -868,6 +868,25 @@ async fn the_debug_page_shows_the_templates_source() {
 }
 
 #[tokio::test]
+async fn views_that_fail_to_render_are_located_where_they_were_made() {
+    let root = root(
+        "failure-location",
+        &[("resources/views/broken.html", "{{ missing.name }}")],
+    );
+    let (broken, line) = (view("broken", ()), line!());
+    let (missing, missing_line) = (view("missing", ()), line!());
+
+    let errors = app(&root, true)
+        .scope(async move || [broken.render().unwrap_err(), missing.render().unwrap_err()])
+        .await;
+
+    let locations = errors
+        .each_ref()
+        .map(|error| error.location().map(|at| (at.file(), at.line())));
+    assert_eq!(locations, [Some((file!(), line)), Some((file!(), missing_line))]);
+}
+
+#[tokio::test]
 async fn minijinja_renders_whichever_extension_its_registered_for() {
     let root = root(
         "extension",

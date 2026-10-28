@@ -6,7 +6,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::config::session::Driver;
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::http::{IntoResponse, Request, ResponseExt};
+use laravel::http::{IntoResponse, Request};
 use laravel::inertia::{self, HttpResponse, Inertia, Props, Response, ValidationErrors, props};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
@@ -110,10 +110,18 @@ fn app() -> Application {
         })
         .with_middleware(|middleware, _| {
             middleware.web(|web| {
-                web.append(inertia::middleware(HandleInertiaRequests));
+                web.append(inertia::middleware(HandleInertiaRequests))
+                    .append(subscribers_only);
             });
         })
         .create()
+}
+
+#[laravel::http::middleware]
+async fn subscribers_only(request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+    laravel::abort_if(request.header("x-unsubscribed").is_some(), 403)?;
+
+    Ok(next.run(request).await)
 }
 
 #[tokio::test]
@@ -226,6 +234,21 @@ async fn errors_render_as_the_error_page() {
         .component("Error")
         .equals("status", 403)
         .equals("message", "Admins only.")
+        .equals("appName", "Test");
+}
+
+#[tokio::test]
+async fn errors_from_web_group_middleware_render_as_the_error_page() {
+    app()
+        .get("/")
+        .header("x-inertia", "true")
+        .header("x-inertia-version", "1")
+        .header("x-unsubscribed", "1")
+        .await
+        .assert_forbidden()
+        .assert_inertia()
+        .component("Error")
+        .equals("status", 403)
         .equals("appName", "Test");
 }
 

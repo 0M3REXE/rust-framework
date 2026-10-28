@@ -5,6 +5,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::Application;
+use laravel::auth::Authenticated;
 use laravel::config::Env;
 use laravel::config::mail::{MailerConfig, Resend};
 use laravel::crypt::{Cipher, Encrypter};
@@ -196,6 +197,25 @@ async fn recipient_assertions_match_international_domains_in_either_form() {
         mail.assert_sent_where::<Message>(|email| {
             email.has_to("user@bücher.de") && email.has_to("USER@xn--bcher-kva.de")
         });
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn authenticated_users_are_recipients_through_their_address_conversion() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let mail = mail::fake();
+        let user = Authenticated(User {
+            email: "taylor@laravel.com".into(),
+            name: "Taylor Otwell".into(),
+        });
+
+        mail::to(&user).send(Message::new().text("Hi")).await.unwrap();
+
+        let email = &mail.sent::<Message>()[0];
+        assert_eq!(email.to()[0].to_string(), "Taylor Otwell <taylor@laravel.com>");
     })
     .await;
 }
@@ -863,6 +883,36 @@ async fn attachments_over_25_mib_fail_the_send() {
 }
 
 #[tokio::test]
+async fn downloaded_url_attachments_count_toward_the_25_mib_total() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let ten_mib = vec![0_u8; 10 * 1024 * 1024];
+        let _http = client::fake().with("cdn.acme.test/*", client::response().body(ten_mib.clone()));
+        let email = |urls: &[&str]| {
+            let message = urls.iter().fold(
+                Message::new()
+                    .to("taylor@laravel.com")
+                    .text("Hi")
+                    .attach(Attachment::from_bytes(ten_mib.clone(), "a.bin")),
+                |message, url| message.attach(Attachment::from_url(*url)),
+            );
+            mail::render(message).unwrap()
+        };
+
+        email(&["https://cdn.acme.test/b.bin"]).to_mime().await.unwrap();
+        let error = email(&["https://cdn.acme.test/b.bin", "https://cdn.acme.test/c.bin"])
+            .to_mime()
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.status(), 413, "{error}");
+        assert!(error.to_string().contains("over 25 MiB"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn oversized_in_memory_attachments_fail_the_caller_of_queue_and_send_background() {
     let root = views();
     let app = configure(&root).create();
@@ -979,4 +1029,74 @@ async fn ses_sends_raw_mime_with_every_recipient_in_the_envelope() {
     assert!(raw.contains("Subject: Hi") && raw.contains("Hello"), "{raw}");
     assert!(!raw.contains("audit@acme.test"), "{raw}");
     assert!(raw.contains("xn--bcher-kva.de") && !raw.contains("bücher"), "{raw}");
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn queued_and_background_email_waits_for_the_commit_and_rollbacks_discard_it() {
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db::{self, sqlx::Sqlite};
+
+    async fn transaction(work: impl AsyncFnOnce() -> laravel::Result<()>, commit: bool) {
+        let result = db::default_connection_for::<Sqlite>()
+            .unwrap()
+            .transaction(async |_| {
+                work().await?;
+                if commit {
+                    Ok(())
+                } else {
+                    Err(laravel::Error::msg(409, "Roll back"))
+                }
+            })
+            .await;
+        assert_eq!(result.is_ok(), commit, "{result:?}");
+    }
+
+    let root = views();
+    let app = configure(&root)
+        .with_config(|config, _| {
+            config.mail.queue_connection = Some("sync".into());
+            let mut connection = ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.default = "primary".into();
+            config.database.connections.insert("primary".into(), connection);
+        })
+        .create();
+    app.scope(async || {
+        let http = client::fake().with("api.resend.com/emails", resend_accepts("re_committed"));
+        let message = || Message::new().text("Hi");
+
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, false).await;
+        transaction(
+            async || mail::to("taylor@laravel.com").send_background(message()),
+            false,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        http.assert_sent_count(0);
+
+        transaction(
+            async || {
+                mail::to("taylor@laravel.com").queue(message()).await?;
+                http.assert_sent_count(0);
+                Ok(())
+            },
+            true,
+        )
+        .await;
+        http.assert_sent_count(1);
+
+        let mail = mail::fake();
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, false).await;
+        transaction(
+            async || mail::to("taylor@laravel.com").send_background(message()),
+            false,
+        )
+        .await;
+        mail.assert_nothing_sent();
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, true).await;
+        transaction(async || mail::to("taylor@laravel.com").send_background(message()), true).await;
+        mail.assert_queued_times::<Message>(1).assert_sent_times::<Message>(1);
+    })
+    .await;
 }

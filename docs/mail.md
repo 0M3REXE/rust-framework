@@ -30,7 +30,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-`laravel::mail` sends email through Resend, Amazon SES, or a transport of your own. You describe each email as a mailable, a struct that builds a message, and send it to recipients:
+Sending an order confirmation or a password reset link should take a few lines, and with `laravel::mail` it does. It sends email through Resend, Amazon SES, or a transport of your own. You describe each email as a mailable, a struct that builds a message, and send it to recipients:
 
 ```rust
 use laravel::mail;
@@ -38,7 +38,7 @@ use laravel::mail;
 mail::to(&user).send(OrderShipped { order }).await?;
 ```
 
-An email's body is a [view](views.md), so mail needs no second template language.
+An email's body is a [view](views.md).
 
 <a name="configuration"></a>
 ## Configuration
@@ -76,7 +76,7 @@ pub fn config(env: &Env) -> Mail {
 `add_mailer` replaces any mailer with the same name. Several mailers can use one transport with different settings, such as two Resend mailers with different API keys.
 
 > [!NOTE]
-> The default mailer must exist when the application boots, and so must every mailer that a failover mailer names. Laravel Omega checks this at startup without contacting any provider. A missing Resend key fails when you send, not at startup, so commands such as `route:list` run without production secrets.
+> The default mailer must exist when the application boots, and so must every mailer that a failover mailer names. A missing Resend key fails when you send, not at startup.
 
 <a name="mailers"></a>
 ### Mailers
@@ -88,7 +88,7 @@ pub fn config(env: &Env) -> Mail {
 | `log` | Nowhere. It writes each email to the log. |
 | `failover` | Through the first of several other mailers that works. See [Failing over](#failing-over). |
 
-The `log` mailer is the default, so a new application can send mail without a provider account. It logs the sender, recipients, subject, and email ID at `info`, and the bodies at `debug`, so bodies don't reach production logs unless you raise the level.
+The `log` mailer is the default. It logs the sender, recipients, subject, and email ID at `info`, and the bodies at `debug`.
 
 <a name="resend"></a>
 ### Resend
@@ -102,9 +102,7 @@ RESEND_KEY=re_123
 
 `Resend::new(key)` builds the mailer in code. Its `endpoint` method sends requests to another origin, such as a proxy. Each request has a ten-second timeout.
 
-The `resend` transport uses Laravel Omega's [HTTP client](http-client.md), so the [HTTP fake](http-client.md#testing) can stand in for Resend in your tests. Each request sends the email's ID as its `Idempotency-Key`. If a request times out after Resend accepted the email, the retry doesn't send the email twice.
-
-When an email has no `text` body, Resend generates one from the HTML.
+The `resend` transport uses the [HTTP client](http-client.md), so the [HTTP fake](http-client.md#testing) can stand in for Resend in your tests. Each request sends the email's ID as its `Idempotency-Key`, so a retry after a timeout doesn't send the email twice. When an email has no `text` body, Resend generates one from the HTML.
 
 <a name="amazon-ses"></a>
 ### Amazon SES
@@ -117,16 +115,12 @@ laravel-omega = { path = "../omega-framework", features = ["ses"] }
 
 The `ses` mailer finds its region and credentials as the [`sqs` queue driver](queues.md#amazon-sqs) does. It reads `AWS_DEFAULT_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN`. Without them, it uses the AWS SDK's defaults, such as an instance's role. `SES_CONFIGURATION_SET` sends every email with that configuration set. In code, build the mailer with `Ses::new()` and its `region`, `endpoint`, `credentials`, and `configuration_set` methods.
 
-The transport sends raw MIME, so attachments, inline images, and custom headers all reach SES. Tags become SES message tags. SES needs an `html` or `text` body, and it sends only the bodies you give it.
-
-SES has no idempotency key. If a request times out after SES accepted the email, a retry can send it twice.
+Attachments, inline images, and custom headers all reach SES, and tags become SES message tags. SES needs an `html` or `text` body, and it sends only the bodies you give it. SES has no idempotency key, so if a request times out after SES accepted the email, a retry can send it twice.
 
 <a name="failing-over"></a>
 ### Failing over
 
-`MailerConfig::failover(["resend", "ses"])` defines a mailer that tries each mailer in order. When a mailer returns an error, the failover mailer logs a warning with that mailer's name and the error, and tries the next one. It returns the last error if every mailer fails.
-
-A provider can accept an email and then time out before it responds. The next mailer then sends the same email again. The idempotency key prevents duplicates within Resend, not across providers.
+`MailerConfig::failover(["resend", "ses"])` defines a mailer that tries each mailer in order. When a mailer returns an error, the failover mailer logs a warning with that mailer's name and the error, and tries the next one. It returns the last error if every mailer fails. If a provider accepts an email and then times out, the next mailer sends the same email again, because the idempotency key prevents duplicates only within Resend.
 
 <a name="writing-mailables"></a>
 ## Writing mailables
@@ -152,7 +146,7 @@ impl Mailable for OrderShipped {
 }
 ```
 
-`build` takes `self`, because sending consumes the mailable. It returns a `Result` because steps such as building a URL can fail. A mailable doesn't derive Serde traits, and you don't register it anywhere.
+`build` takes `self`, because sending consumes the mailable. A mailable doesn't derive Serde traits, and you don't register it anywhere.
 
 `Message` implements `Mailable` too, so an email that needs no struct of its own can be a message:
 
@@ -185,7 +179,7 @@ Laravel Omega checks the message when it renders the email, before any transport
 - Every address must be valid. A domain such as `bücher.de` reaches the transport in its ASCII form, `xn--bcher-kva.de`.
 - The subject, display names, attachment names, and header values can't contain line breaks, so a value from user input can't add a header.
 - Header names must be printable ASCII without spaces or colons. Headers that the message sets from its own fields, such as `From`, `To`, `Subject`, and `Message-ID`, are rejected.
-- Tag names and values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each. Resend and SES both accept these characters.
+- Tag names and values may contain ASCII letters, digits, `_`, and `-`, up to 256 bytes each.
 - Each inline image needs a content ID of its own.
 
 A send also fails without at least one recipient. Laravel Omega doesn't require a body, because a [Resend template](#transport-options) can supply one.
@@ -356,9 +350,7 @@ mail::to(&user).queue(OrderShipped { order: order.clone() }).await?;
 Ok(Redirect::route(orders::show, [("order", order.id)]))
 ```
 
-`send` returns a `SentMessage`. Its `id` is the provider's message ID, such as Resend's email ID, when the provider returns one. `send` doesn't wait for a database transaction to commit.
-
-Each way of sending renders the email before it returns. A view that fails to render, an invalid address, or an undefined mailer is the caller's error, and no transport runs. Dropping an unawaited `send` or `queue` sends nothing.
+`send` returns a `SentMessage`. Its `id` is the provider's message ID, when the provider returns one. `send` doesn't wait for a database transaction to commit. Each way of sending renders the email before it returns. A view that fails to render, an invalid address, or an undefined mailer is the caller's error, and no transport runs. Dropping an unawaited `send` or `queue` sends nothing.
 
 | Method | The caller waits for | Retries | Survives a crash |
 | --- | --- | --- | --- |
@@ -392,22 +384,28 @@ mail::to(["taylor@laravel.com", "james@laravel.com"]);
 mail::to(&team.members).cc(&manager).bcc("audit@example.com");
 ```
 
+The same conversion covers an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), so a handler can send to the logged-in user:
+
+```rust
+use laravel::auth::Authenticated;
+
+async fn resend_welcome(user: Authenticated<User>) -> laravel::Result<&'static str> {
+    mail::to(&user).queue(Welcome).await?;
+
+    Ok("We've sent the welcome email again.")
+}
+```
+
 The recipients a send names are added to any the mailable's message sets.
 
 <a name="queueing-mail"></a>
 ### Queueing mail
 
-`queue` sends the email from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails:
+`queue` sends the email from a [queue worker](queues.md#running-the-worker), which retries it when the provider fails. Before you await it, you can delay the email and choose where its job goes:
 
 ```rust
 use laravel::time::ToSpan;
 
-mail::to(&user).queue(OrderShipped { order }).await?;
-```
-
-Before you await it, you can delay the email and choose where its job goes:
-
-```rust
 mail::to(&user)
     .queue(OrderShipped { order })
     .delay(10.minutes())
@@ -416,13 +414,11 @@ mail::to(&user)
     .await?;
 ```
 
-`queue` renders the email in the code that sends it, so URLs, configuration, and context values come from that code, not from the worker. It then dispatches a delivery job that holds the rendered email. The job holds the email encrypted with the application key, so secrets such as password reset links and sign-in codes can go through the queue. A worker decrypts the email with the current key or a previous key. Anyone who reads the queue's storage or the failed jobs table without the key can't read the email.
+`queue` renders the email in the code that sends it, so URLs, configuration, and context values come from that code, not from the worker. It then dispatches a delivery job that holds the rendered email, encrypted with the application key, so secrets such as password reset links can go through the queue. A worker decrypts the email with the current key or a previous key.
 
-Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts: ten seconds and then a minute apart. If Resend or SES rejects the email with a `4xx` status other than `408`, `409`, or `429`, the job fails without another attempt, because the same email would fail again. So does an email whose attachments have grown past the size limit since it was queued.
+Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts: ten seconds and then a minute apart. If Resend or SES rejects the email with a `4xx` status other than `408`, `409`, or `429`, the job fails without another attempt. So does an email whose attachments have grown past the size limit since it was queued. `MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` choose where delivery jobs go, and default to the default queue connection and its default queue.
 
-`MAIL_QUEUE_CONNECTION` and `MAIL_QUEUE` choose where delivery jobs go. Without them, delivery jobs use the default queue connection and its default queue.
-
-The email's content is fixed when you queue it. A delayed email shows the order as it was then, not as it is when the worker sends it. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `mail::to(..).send(..)` in its `handle`:
+The email's content is fixed when you queue it, so a delayed email shows the order as it was then. When an email must show data as of sending, dispatch a [job](queues.md) of your own that loads the data and calls `mail::to(..).send(..)` in its `handle`:
 
 ```rust
 #[job]
@@ -445,9 +441,9 @@ impl SendDeliveryUpdate {
 mail::to(&user).send_background(OrderShipped { order })?;
 ```
 
-There's no `.await`, as with an event's [`dispatch_background`](events.md#background-dispatch). The email renders before `send_background` returns. The transport then runs as [managed background work](tasks.md#managed-background-work), with the caller's context and tracing span, and the application's exception handler reports its errors. Inside a database transaction, the send waits for the commit, and a rollback discards it.
+There's no `.await`. The email renders before `send_background` returns. The transport then runs as [managed background work](tasks.md#managed-background-work), with the caller's context, and the application's exception handler reports its errors. Inside a database transaction, the send waits for the commit, and a rollback discards it.
 
-During graceful shutdown, the server and console commands wait for background sends up to their deadline, then cancel the rest. Once shutdown begins, `send_background` returns an error. A background send isn't retried and doesn't survive a crash. Use `queue` for email that must arrive.
+During graceful shutdown, the server and console commands wait for background sends up to their deadline, then cancel the rest. Once shutdown begins, `send_background` returns an error. A background send isn't retried and doesn't survive a crash, so use `queue` for email that must arrive.
 
 <a name="choosing-a-mailer"></a>
 ### Choosing a mailer
@@ -487,19 +483,19 @@ Message::new()
 | `from_path(path)` | When the email is sent | The path |
 | `from_url(url)` | When the email is sent. Resend downloads the file itself | The URL |
 
-`from_bytes` takes anything that converts into `Bytes`, such as a `Vec<u8>` or a `String`. Use it for files the application generates, such as a rendered PDF.
+`from_bytes` takes anything that converts into `Bytes`, such as a `Vec<u8>` or a `String`.
 
-`from_upload` reads an [uploaded file](requests.md) right away, because Laravel Omega deletes the upload's temporary file when the request finishes. The name is the upload's `client_name`. The content type is the type that the upload's bytes show, then a guess from the name. Laravel Omega never uses the content type that the browser claimed.
+`from_upload` reads an [uploaded file](requests.md) right away, because the upload's temporary file is deleted when the request finishes. The name is the upload's `client_name`. The content type is the type that the upload's bytes show, then a guess from the name, never the content type that the browser claimed.
 
-`from_storage` takes a path relative to the disk's root, and uses the default disk unless `disk` names another. It reads through the disk, so it works with local, S3, and read-through disks, and with `storage::fake`. A queued email reads the file in the worker. The file must still exist then, and the worker must be able to reach the disk. A local disk on a web server doesn't work with a worker on another server.
+`from_storage` takes a path relative to the disk's root, and uses the default disk unless `disk` names another. It works with any disk, including `storage::fake`. A queued email reads the file in the worker, so the file must still exist then, and the worker must be able to reach the disk.
 
-`from_path` resolves a relative path against the application's base path, on the web server and on the worker. Use it for files that ship with the application. A file that the application wrote to a temporary directory might not exist when a worker sends the email. Pass its bytes to `from_bytes`, or write it to a disk and use `from_storage`.
+`from_path` resolves a relative path against the application's base path, on the web server and on the worker. Use it for files that ship with the application. A file in a temporary directory might not exist when a worker sends the email, so pass its bytes to `from_bytes`, or write it to a disk and use `from_storage`.
 
-`from_url` needs an HTTPS URL without credentials. Resend downloads the file itself. SES and other transports download it with the HTTP client while they send. For a private file on a disk, use `from_storage` rather than a temporary URL.
+`from_url` needs an HTTPS URL without credentials. Resend downloads the file itself, and other transports download it with the HTTP client while they send. For a private file on a disk, use `from_storage` rather than a temporary URL.
 
-An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Resend and SES both reject emails over 40 MB, and Base64 encoding adds a third to an attachment's size. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent, and a download stops as soon as it passes the limit. A larger upload fails before Laravel Omega reads it, so validate the upload's size in the request to show the user a validation error.
+An email's attachments may hold up to 25 MiB of file content together, except URL attachments that the provider downloads. Bytes and uploads count when the email renders, so `send`, `queue`, and `send_background` return the error to the caller. Storage files, local paths, and downloads count when the email is sent. A larger upload fails before Laravel Omega reads it, so validate the upload's size in the request to show the user a validation error.
 
-A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. Small files, such as a receipt PDF of a few kilobytes, are fine as bytes. For larger files, write the file to a disk and attach it with `from_storage`, so the job holds only its path:
+A queued email's job holds its bytes and uploads, encrypted and Base64-encoded, at about 2.4 times their size. For files larger than a few kilobytes, write the file to a disk and attach it with `from_storage`, so the job holds only its path:
 
 ```rust
 let path = request.file("contract").or_abort(422)?.store("mail-attachments").disk("s3").await?;
@@ -534,7 +530,7 @@ Message::new()
 <img src="cid:logo" alt="Acme">
 ```
 
-Content IDs use the same characters as tags. An email without an `html` body sends its inline images as ordinary attachments. Mail clients show an inline image without downloading it, so the image appears even when the client blocks remote images.
+Content IDs use the same characters as tags. An email without an `html` body sends its inline images as ordinary attachments.
 
 <a name="transport-options"></a>
 ## Transport options
@@ -631,16 +627,14 @@ To test a transport against its provider's API, use the [HTTP fake](http-client.
 <a name="tracing-and-logging"></a>
 ## Tracing and logging
 
-Laravel Omega [traces](tracing.md) mail without any code from you or the transport's author:
+Laravel Omega [traces](tracing.md) mail for every transport:
 
 | Span | Attributes |
 | --- | --- |
 | `mail.render`, for each `send`, `send_background`, `queue`, and `render` | `mail.mailable`, the mailable's type name, and `mail.message.id` |
 | `mail.send`, for each transport call | `mail.mailer`, `mail.transport`, `mail.message.id`, `mail.recipients` as a count, and `mail.provider.message_id` when the provider returns one. An error marks the span as failed |
 
-Spans carry IDs and counts, not addresses, subjects, or bodies. To find an email in the provider's dashboard, search for its provider message ID.
-
-A queued email's delivery job continues the trace of the code that queued it, as every [queued job](tracing.md#traces-across-services) does, so each attempt's `mail.send` appears in that trace. The Resend request is the HTTP client's span, inside `mail.send`. A failover mailer adds a `mail.send` span for each mailer it tries.
+Spans carry IDs and counts, not addresses, subjects, or bodies. A queued email's delivery job continues the trace of the code that queued it, as every [queued job](tracing.md#traces-across-services) does. A failover mailer adds a `mail.send` span for each mailer it tries.
 
 Each successful send also writes a `debug` line under the `laravel::mail` target, with the mailer, the email's ID, and the provider's message ID. See [Framework log lines](logging.md#framework-log-lines).
 
@@ -686,7 +680,7 @@ impl Transport for PostmarkTransport {
 }
 ```
 
-The transport receives an `Email` that Laravel Omega has already rendered and checked, so it doesn't repeat those checks. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
+The transport receives an `Email` that Laravel Omega has already rendered and checked. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. It checks the 25 MiB limit for that one attachment, not for the email's attachments together. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`, which counts every download toward the email's total. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
 
 Return the provider's errors from `send`. If the error comes from `ensure_successful`, a `4xx` other than `408`, `409`, or `429` fails a queued email's job without another attempt. The `resend` transport works the same way.
 
@@ -730,7 +724,7 @@ mail.add_mailer("postmark", MailerConfig::custom("postmark"));
 MAIL_MAILER=postmark
 ```
 
-A driver's factory runs once for each mailer, on that mailer's first send. Like a service's factory, it runs in a context of its own. If the factory fails or panics, that send fails, and the next send calls the factory again. Driver names are case-insensitive. Later registrations replace earlier ones, including the built-in transports. `Application::configure().with_mail(...)` registers drivers from the application, after every provider's `register`. If a mailer's driver isn't registered, the application doesn't start.
+A driver's factory runs once for each mailer, on that mailer's first send, in a context of its own. If the factory fails or panics, that send fails, and the next send calls the factory again. Driver names are case-insensitive. Later registrations replace earlier ones, including the built-in transports. `Application::configure().with_mail(...)` registers drivers from the application, after every provider's `register`. If a mailer's driver isn't registered, the application doesn't start.
 
 To use one driver differently in several mailers, give each mailer settings of a type the driver defines, and read them with `MailerDefinition::settings`:
 

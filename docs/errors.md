@@ -7,8 +7,6 @@
     - [Errors with their own status](#errors-with-their-own-status)
 - [HTTP errors](#http-errors)
     - [Aborting when a condition holds](#aborting-when-a-condition-holds)
-    - [Missing values](#missing-values)
-    - [Status codes](#status-codes)
     - [Headers](#headers)
 - [Invalid input](#invalid-input)
 - [Failures and expected outcomes](#failures-and-expected-outcomes)
@@ -30,14 +28,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-When you start a new Laravel Omega project, error handling is already set up for you. Laravel Omega logs failures and renders every error as a response: JSON for clients that expect it, and a page for everyone else.
-
-You can customize how errors are reported and rendered in `src/app.rs`, with `with_exceptions`. Errors are plain values returned through `Result`.
+Error handling is ready the moment you create a Laravel Omega project. Return an error from a handler, and Laravel Omega logs it when it's a [failure](#failures-and-expected-outcomes) and renders it as a response: JSON for clients that expect it, and a page for everyone else. To customize reporting and rendering, use `with_exceptions` in `src/app.rs`.
 
 <a name="returning-errors"></a>
 ## Returning errors
 
-Handlers and middleware that can fail return `laravel::Result`. Laravel Omega's `Error` builds on [anyhow](https://docs.rs/anyhow), so almost any error, including an `anyhow::Result` from a library, converts with `?`. Unless you give the error a status, it responds with `500 Internal Server Error`:
+Handlers and middleware that can fail return `laravel::Result`. Laravel Omega's `Error` builds on [anyhow](https://docs.rs/anyhow), so almost any error, including an `anyhow::Result` from a library, converts with `?`. Unless the error has a status, it responds with `500 Internal Server Error`:
 
 ```rust
 pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Result<Json<User>> {
@@ -47,12 +43,12 @@ pub async fn show(users: Inject<Users>, Params(id): Params<u64>) -> laravel::Res
 }
 ```
 
-The `Error` keeps the original error's type and causes, along with its HTTP status, its headers, and the location where it was created. Your logs, your error tracker, and the debug page can all show what went wrong.
+The `Error` keeps the original error's type and causes, its HTTP status, its headers, and the location where it was created.
 
 <a name="defining-your-own-errors"></a>
 ### Defining your own errors
 
-An error type is a struct or an enum that implements the standard library's `std::error::Error` trait, which requires `Debug` and `Display`. `Display` writes the error's message. Most Rust projects implement both with the [thiserror](https://docs.rs/thiserror) crate, and these docs do too. New applications already depend on thiserror. In a package or another crate, add it with `cargo add thiserror`:
+An error type is a struct or an enum that implements `std::error::Error`. These docs use the [thiserror](https://docs.rs/thiserror) crate, which new applications already depend on. In a package or another crate, add it with `cargo add thiserror`:
 
 ```rust
 #[derive(Debug, thiserror::Error)]
@@ -60,7 +56,7 @@ An error type is a struct or an enum that implements the standard library's `std
 pub struct BookingConflict;
 ```
 
-`#[derive(thiserror::Error)]` implements `std::error::Error`, and `#[error("...")]` is the message. The message can show the error's fields, by name or by position:
+`#[error("...")]` is the error's message. It can show the error's fields, by name or by position:
 
 ```rust
 #[derive(Debug, thiserror::Error)]
@@ -76,44 +72,34 @@ pub enum PaymentError {
 }
 ```
 
-Use an enum when an operation can fail in more than one way, with one variant for each. `#[from]` on a field implements `From`, so `?` turns a `reqwest::Error` into `PaymentError::Network`. The `reqwest::Error` becomes the cause. A function that returns `Result<T, PaymentError>` can use `?` on both kinds of error.
+`#[from]` on a field implements `From`, so `?` turns a `reqwest::Error` into `PaymentError::Network`, with the `reqwest::Error` as its cause.
 
-You don't need thiserror. Implementing `Display` and `std::error::Error` yourself gives the same type:
-
-```rust
-#[derive(Debug)]
-pub struct BookingConflict;
-
-impl std::fmt::Display for BookingConflict {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("This time slot is already booked")
-    }
-}
-
-impl std::error::Error for BookingConflict {}
-```
+Without thiserror, implement `Display` and `std::error::Error` yourself. The result works the same way.
 
 <a name="adding-context"></a>
 ### Adding context
 
-An error such as "No such file or directory" doesn't say what your application was doing when it happened. To explain, add anyhow to your application with `cargo add anyhow` and use its `Context` trait:
+To say what your application was doing when an error such as "No such file or directory" happened, call `context` on the `laravel::Error`:
 
 ```rust
-use anyhow::Context;
-
-let license = tokio::fs::read_to_string(path)
+let invoice = invoices
+    .find(id)
     .await
-    .with_context(|| format!("The license at {path} can't be read"))?;
+    .map_err(|error| error.context(format!("the invoice `{id}` can't be loaded")))?;
 ```
 
-The context becomes the error's message, and the original error becomes its cause. Context never hides an error's type. An `io::Error` with context is still an `io::Error` to [`status`](#errors-with-their-own-status), [`report`](#reporting-errors), and `is`.
+The context becomes the error's message, and the earlier message becomes its cause. Each call adds one more, and the message reads from the outermost context inward, such as `checkout failed: the invoice `42` can't be loaded: no such table: invoices`.
 
-The [debug page](#debug-mode) finds the line of your own code where an error came from, without any setup. `RUST_BACKTRACE=1` also captures the original error's backtrace, which you can read with `Error::backtrace()`.
+The error keeps its type for [`status`](#errors-with-their-own-status), [`report`](#reporting-errors), and `is`, along with its status, its [headers](#headers), and its location. An `io::Error` with context is still an `io::Error`, and an `abort(503)` with context is still a `503`.
+
+For an error that isn't a `laravel::Error` yet, such as an `io::Error`, convert it first with `laravel::Error::from(error).context(..)`. If your application already uses [anyhow](https://docs.rs/anyhow), its `Context` trait works on those errors too, but not on a `laravel::Result`.
+
+With `RUST_BACKTRACE=1`, the error also captures the original error's backtrace, which you can read with `Error::backtrace()`.
 
 <a name="errors-with-their-own-status"></a>
 ### Errors with their own status
 
-Some errors are outcomes the client should know about. A declined payment is a `402`, and a conflicting booking is a `409`. Derive `Status` on the error type and give it a `#[status(..)]`. Every `?` that returns the error then responds with that status:
+To give an error type a status, such as `409` for a conflicting booking, derive `Status` and add a `#[status(..)]`. Every `?` that returns the error then responds with that status:
 
 ```rust
 use laravel::exceptions::Status;
@@ -122,14 +108,6 @@ use laravel::exceptions::Status;
 #[error("This time slot is already booked")]
 #[status(409)]
 pub struct BookingConflict;
-```
-
-```rust
-pub async fn store(bookings: Inject<Bookings>, request: Request) -> laravel::Result<Redirect> {
-    bookings.create(request.parse()?).await?;   // a `BookingConflict` responds with a `409`
-
-    Ok(Redirect::route(bookings::index, ()))
-}
 ```
 
 On an enum, give each variant its own status. A `#[status(..)]` on the enum itself applies to the variants that don't have one. A variant with no status at all is a `500`:
@@ -152,7 +130,7 @@ pub enum PaymentError {
 
 The status is a number, such as `402`, or a `StatusCode`, such as `StatusCode::PAYMENT_REQUIRED`. A number that isn't a status code fails to compile. `Status` works on error types written with or without thiserror, but not on generic types.
 
-To give a status to an error type from another crate, such as `sqlx::Error`, map the type in `src/app.rs`. A mapping in `with_exceptions` also overrides a derived status, so you can change the status of a package's error:
+To give a status to an error type from another crate, such as `sqlx::Error`, map the type in `with_exceptions`. A mapping also overrides a derived status, such as a package's:
 
 ```rust
 Application::configure()
@@ -170,7 +148,7 @@ return Err(laravel::Error::new(409, BookingConflict));
 <a name="http-errors"></a>
 ## HTTP errors
 
-Some errors exist to tell the client "that page doesn't exist" or "you're not allowed to do that". For those, Laravel Omega has `abort`, which returns from the handler right away with a status and an optional message:
+To tell the client "that page doesn't exist" or "you're not allowed to do that", use `abort!`. It returns from the handler right away with a status and an optional message:
 
 ```rust
 laravel::abort!(404);
@@ -180,28 +158,30 @@ laravel::abort!(409, "That name is taken.");
 laravel::abort!(409, "The name `{name}` is taken.");
 ```
 
-The message takes the same arguments as `format!`. Whether Laravel Omega reports the error depends on its status. `abort!(500)` is a [failure](#failures-and-expected-outcomes), and `abort!(404)` isn't.
+The message takes the same arguments as `format!`. Laravel Omega reports `abort!(500)`, because it's a [failure](#failures-and-expected-outcomes), but not `abort!(404)`.
 
-`abort!` is shorthand for returning an error built by the `abort` and `abort_with` functions, which give you a `laravel::Error` holding a `laravel::HttpError`. Use the functions when you need the error as a value, such as to [add headers](#headers) to it or to turn a missing value into an error:
+Every abort helper takes the status as a number or a `StatusCode`, so `abort!(404)` and `abort!(StatusCode::NOT_FOUND)` are the same.
+
+> [!NOTE]
+> A number that isn't an HTTP status code, such as `abort!(42)`, is a bug, so it panics. `abort_if` and `or_abort` check the status even when they don't abort, so you'll find the mistake the first time the code runs.
+
+The `abort` and `abort_with` functions build the same error as a value: a `laravel::Error` holding a `laravel::HttpError`. Use them to [add headers](#headers) or to turn a missing value into an error:
 
 ```rust
 let user = users.find(id).await?.ok_or_else(|| laravel::abort(404))?;
 ```
 
-An error built this way does nothing until you return it. On its own, `laravel::abort(403);` lets the handler carry on, and the compiler warns about it.
+An error built this way does nothing until you return it. On its own, `laravel::abort(403);` lets the handler carry on, with a compiler warning.
 
 <a name="aborting-when-a-condition-holds"></a>
 ### Aborting when a condition holds
 
-`abort_if` returns an error when a condition is true, and `abort_unless` returns one when it isn't. Both read naturally with `?`:
+`abort_if` returns an error when a condition is true, and `abort_unless` returns one when it isn't:
 
 ```rust
 laravel::abort_if(!user.can_edit(&post), 403)?;
 laravel::abort_unless(user.is_admin(), 403)?;
 ```
-
-<a name="missing-values"></a>
-### Missing values
 
 To turn a missing value into an HTTP error, use `or_abort` from the `OrAbort` trait, which the [prelude](README.md#the-prelude) includes:
 
@@ -209,18 +189,10 @@ To turn a missing value into an HTTP error, use `or_abort` from the `OrAbort` tr
 let user = users.find(id).await?.or_abort(404)?;
 ```
 
-<a name="status-codes"></a>
-### Status codes
-
-Each of these helpers takes the status as a number or a `StatusCode`, so `abort!(404)` and `abort!(StatusCode::NOT_FOUND)` are the same.
-
-> [!NOTE]
-> A number that isn't an HTTP status code, such as `abort!(42)`, is a bug, so it panics. `abort_if` and `or_abort` check the status even when they don't abort, so you'll find the mistake the first time the code runs.
-
 <a name="headers"></a>
 ### Headers
 
-Some statuses come with a header that tells the client what to do next, such as when to retry after a `429`. Any error can carry headers, and Laravel Omega sends them however the error is rendered:
+Any error can carry headers, such as `Retry-After` on a `429`. Laravel Omega sends them however the error is rendered:
 
 ```rust
 use laravel::http::header;
@@ -231,7 +203,7 @@ return Err(laravel::abort(429).with_header(header::RETRY_AFTER, "60"));
 <a name="invalid-input"></a>
 ## Invalid input
 
-When a request's input isn't valid, return `InvalidInput` with a message for each field that's wrong. The `invalid!` macro builds one and returns it. It's handled as a failed [validation](validation.md#errors-and-old-input) is: a browser form with a session redirects back with the errors and its old input, and other requests get a `422 Unprocessable Content`. JSON clients get a `message` and an `errors` object that lists each field's messages:
+When a request's input isn't valid, return `InvalidInput` with a message for each field that's wrong. The `invalid!` macro builds one and returns it. Laravel Omega handles it as a failed [validation](validation.md#errors-and-old-input). A browser form with a session redirects back with the errors and its old input, and other requests get a `422 Unprocessable Content`. JSON clients get a `message` and an `errors` object that lists each field's messages:
 
 ```rust
 use laravel::validation::invalid;
@@ -255,17 +227,15 @@ invalid!(email => "That email is already invited.");
 
 Laravel Omega treats an error according to its status:
 
-- **Failures.** A failure has a server status, such as `500` or `503`, and means something went wrong in your application. Laravel Omega reports it, which means it logs the failure and passes it to your [reporters](#reporting-errors), and hides its details from users.
-- **Expected outcomes.** An expected outcome has any other status, usually a client status such as `404`, `403`, or invalid input's `422`. It means the request couldn't be fulfilled through no fault of your application. Laravel Omega doesn't report it and shows its message, because you wrote that message for the user. An `abort(304)` is an expected outcome too.
-
-Laravel Omega reports `abort(500)` too, because it's a failure.
+- **Failures.** A failure has a server status, such as `500` or `503`. Laravel Omega reports it, which means it logs the failure and passes it to your [reporters](#reporting-errors), and hides its details from users.
+- **Expected outcomes.** An expected outcome has any other status, usually a client status such as `404`, `403`, or invalid input's `422`. An `abort(304)` is one too. Laravel Omega doesn't report it, and it shows its message to the user.
 
 Every report includes the error's `location`, which is the `?` that converted it or the `abort` that created it.
 
 <a name="reporting-and-carrying-on"></a>
 ### Reporting and carrying on
 
-Sometimes a failure shouldn't fail the whole request. A product page can still render without its recommendations, but someone should know the recommendation service is down. The `laravel::report` helper reports an error without rendering it, so your code can carry on:
+Sometimes a failure shouldn't fail the whole request. A product page can still render without its recommendations, but someone should know the recommendation service is down. `laravel::report` reports an error without rendering it, so your code can carry on:
 
 ```rust
 pub async fn show(product: Product) -> laravel::Result<View> {
@@ -278,7 +248,7 @@ pub async fn show(product: Product) -> laravel::Result<View> {
 }
 ```
 
-Laravel Omega reports the error the same way as a failed request's error. It logs the error with the request's [context](logging.md#adding-context) and passes it to your [reporters](#reporting-errors). Expected outcomes, such as `laravel::report(abort(404))`, and [ignored](#ignoring-errors-by-type) types aren't reported.
+Laravel Omega logs the error with the request's [context](logging.md#adding-context) and passes it to your [reporters](#reporting-errors). Expected outcomes, such as `laravel::report(abort(404))`, and [ignored](#ignoring-errors-by-type) types aren't reported.
 
 <a name="how-errors-are-rendered"></a>
 ## How errors are rendered
@@ -290,23 +260,19 @@ Laravel Omega renders an error according to what the client asked for:
 
 Unless [debug mode](#debug-mode) is on, a failure's message shows as "Server Error", so a message meant for your logs never reaches your users.
 
-Laravel Omega renders an error where it happens, with the request as the handler received it, so a custom error response can use what the middleware set up, such as the session. The rendered response then passes back out through your middleware like any other response. Headers that a handler returns alongside an error, such as `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
+Laravel Omega renders an error where it happens, with the request as the handler received it, so a custom error response can use what middleware set up, such as the session. The response then passes back out through your middleware. Headers that a handler returns alongside an error, such as `([(header::RETRY_AFTER, "60")], abort(429))`, stay on the response.
 
 <a name="debug-mode"></a>
 ### Debug mode
 
-With `APP_DEBUG=true`, failures render a detailed page instead. The page shows the error, its type and where it was made, the errors that caused it, the route, and the request. JSON responses gain the error's type, `file`, `line`, and causes. Expected outcomes, such as a `404`, render normally even in debug mode, because there's nothing to debug.
+With `APP_DEBUG=true`, failures render a detailed page that shows the error, its type and where it was made, the errors that caused it, the route, and the request. JSON responses gain the error's type, `file`, `line`, and causes. Expected outcomes, such as a `404`, render normally even in debug mode.
 
-The page is self-contained, so it works without your application's asset build or any external requests. It follows your system's light or dark appearance.
+The page's **Application frame** inspector highlights the first line of your own code in the error's stack trace, skipping framework code and your `vendor` and `target` directories. The page's heading and JSON responses point to where the error was converted with `?`. Template failures also show the template's source.
 
-Its **Application frame** inspector shows the first line of your own code in the error's stack trace, highlighted in a source excerpt. The inspector skips framework code and your `vendor` and `target` directories. The page's heading and JSON responses still point to where the error was converted with `?`. Template failures also show the template's source.
-
-Missing views point to the `view(..)` call, or to `route.view(..)` for a view route. When a handler requests an unregistered service through `Inject<T>`, the error points to the route registration because the handler never ran. These locations appear in the page's source excerpt, JSON responses, and logs. A failure inside a registered service's factory keeps its original location.
-
-An unregistered service requested with `laravel::resolve::<T>()` points to that call. An undefined database connection points to the connection lookup call. These locations also appear in JSON responses and logs.
+Some errors point to the code that caused them. A missing view points to its `view(..)` call, or to `route.view(..)` for a view route. An unregistered service points to the route registration for an `Inject<T>` argument, because the handler never ran, or to the `laravel::resolve::<T>()` call. An undefined database connection points to the connection lookup call. These locations appear in the page's source excerpt, JSON responses, and logs. A failure inside a registered service's factory keeps its original location.
 
 > [!NOTE]
-> The stack trace is the current thread's, so an error in a spawned task can't point back to the code that spawned it. Release builds without debug symbols may have no frames to show. When the inspector finds no frame of your own, the page shows the **Caller location**, where the error was converted, or for a [panic](#panics), the **Panic location**. Files that aren't on disk show "Source unavailable".
+> The stack trace is the current thread's, so an error in a spawned task can't point back to the code that spawned it. Release builds without debug symbols may have no frames to show. When the inspector finds no frame of your own, the page shows the **Caller location**, where the error was converted, or for a [panic](#panics), the **Panic location**.
 
 > [!WARNING]
 > Never enable debug mode in production. The details it shows are for you, not your users.
@@ -344,14 +310,14 @@ The component receives the error's `status` and `message` as props, along with y
 
 If a handler panics, Laravel Omega catches the panic and renders it as a `500`, the same as a returned failure, so your middleware and error pages, such as [Inertia's](inertia.md#error-pages), still apply. The panic is [logged](logging.md#errors-and-panics) with the file and line where it happened, and your application carries on serving other requests.
 
-A panic in one of your error renderers or pages is caught too, but it can't be rendered through them again. Laravel Omega reports it and answers with a built-in `500`: in debug mode, always JSON with the panic message, so you can see what went wrong whatever the request accepts; otherwise a plain "Server Error" page or JSON body.
+A panic in one of your error renderers or pages is caught too. Laravel Omega reports it and answers with a built-in `500`. In debug mode, that's always JSON with the panic message, whatever the request accepts. Otherwise, it's a plain "Server Error" page or JSON body.
 
-Laravel Omega reads a [streamed response](responses.md#streamed-responses) after sending its status, so a panic during that read can't become an error page. Laravel Omega reports the panic the same way and ends the response abruptly, so the client can tell it was cut short.
+A panic while Laravel Omega reads a [streamed response](responses.md#streamed-responses) comes after the status was sent, so it can't become an error page. Laravel Omega reports the panic and ends the response abruptly, so the client can tell it was cut short.
 
 <a name="customizing-the-error-handler"></a>
 ## Customizing the error handler
 
-You configure error handling in `src/app.rs` with `with_exceptions`. The closure also receives your application's configuration, so you can, for example, report to an error tracker only when one is configured:
+Configure error handling in `src/app.rs` with `with_exceptions`. The closure also receives your application's configuration, so you can, for example, report to an error tracker only when one is configured:
 
 ```rust
 Application::configure()
@@ -363,7 +329,7 @@ Application::configure()
 <a name="reporting-errors"></a>
 ### Reporting errors
 
-Laravel Omega logs failures with their type and causes. To also send failures of a given type somewhere else, such as an error tracker, register a reporter for that type:
+Laravel Omega logs failures with their type and causes. To also send failures of a type somewhere else, such as an error tracker, register a reporter for that type:
 
 ```rust
 exceptions.report(|error: &PaymentGatewayDown| {
@@ -379,12 +345,12 @@ exceptions.report_all(|error| {
 });
 ```
 
-If your error tracker integrates with `tracing`, as Sentry does, you don't need a reporter at all. Every failure is logged at the `error` level, so [adding its layer](logging.md#sentry) is enough.
+If your error tracker integrates with `tracing`, as Sentry does, you don't need a reporter. Every failure is logged at the `error` level, so [adding its layer](logging.md#sentry) is enough.
 
 <a name="ignoring-errors-by-type"></a>
 ### Ignoring errors by type
 
-Some failures are routine, and reports of them add only noise. Ignore them by type, and Laravel Omega neither logs them nor sends them to your reporters:
+To keep routine failures out of your logs and reporters, ignore them by type:
 
 ```rust
 exceptions.dont_report::<ClientDisconnected>();
@@ -443,7 +409,7 @@ exceptions.respond(|response, error, request| {
 <a name="errors-from-packages"></a>
 ### Errors from packages
 
-Packages configure their own errors through `app.exceptions()` in their service provider's `register` method, using the same `Exceptions` builder as `with_exceptions`. Your application's `with_exceptions` runs after every provider's `register`, so your status mappings and renderers win for the same error type. A renderer that returns `None` falls through to earlier ones. See [Package development](packages.md#errors).
+Packages configure their own errors through `app.exceptions()` in their service provider's `register` method, with the same `Exceptions` builder as `with_exceptions`. Your application's `with_exceptions` runs after every provider's `register`, so your status mappings and renderers win for the same error type. See [Package development](packages.md#errors).
 
 <a name="inspecting-errors"></a>
 ## Inspecting errors
@@ -454,14 +420,14 @@ In renderers, reporters, and tests, you can look inside an `Error`:
 error.status();                         // its explicit status, or 500; type statuses are resolved when rendered
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type
-error.chain();                          // the error and the errors that caused it
+error.chain();                          // its context, then the error and the errors that caused it
 error.location();                       // where it was made, such as `src/http/handlers/orders.rs:42:31`
 ```
 
 <a name="testing-errors"></a>
 ## Testing errors
 
-In [HTTP tests](testing.md), a response keeps the error it was rendered from, so you can check the error itself rather than the page:
+In [HTTP tests](testing.md), a response keeps the error it was rendered from, so you can assert on the error itself rather than the page:
 
 ```rust
 let response = app.post("/checkout").await;
@@ -474,13 +440,6 @@ response
 app.get("/reports").await.assert_server_error().assert_reported::<DiskFull>();
 ```
 
-`assert_reported` also sees errors passed to `laravel::report`, so you can check that a request [carried on](#reporting-and-carrying-on) after a failure:
+`assert_reported` also sees errors passed to `laravel::report`, so `.assert_ok().assert_reported::<RecommendationsUnavailable>()` checks that a request [carried on](#reporting-and-carrying-on) after a failure.
 
-```rust
-app.get("/products/1")
-    .await
-    .assert_ok()
-    .assert_reported::<RecommendationsUnavailable>();
-```
-
-When an assertion fails on an error response, the failure message shows the error and its causes, so you don't have to dig through the error page.
+When an assertion fails on an error response, the failure message shows the error and its causes.

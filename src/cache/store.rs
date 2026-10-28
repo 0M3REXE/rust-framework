@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -431,13 +432,38 @@ fn locks_unsupported() -> Error {
 
 pub(super) fn add_to_integer(key: &str, value: &str, by: i64) -> Result<i64> {
     let Ok(current) = value.parse::<i64>() else {
-        return Err(Error::msg(500, format!("the cached value of `{key}` isn't an integer")));
+        return Err(not_an_integer(key));
     };
 
-    current
-        .checked_add(by)
-        .ok_or_else(|| Error::msg(500, format!("incrementing the cached value of `{key}` overflows")))
+    current.checked_add(by).ok_or_else(|| overflow(key))
 }
+
+pub(super) fn not_an_integer(key: &str) -> Error {
+    Error::new(
+        500,
+        UnusableValue(format!("the cached value of `{key}` isn't an integer")),
+    )
+}
+
+pub(super) fn overflow(key: &str) -> Error {
+    Error::new(
+        500,
+        UnusableValue(format!("incrementing the cached value of `{key}` overflows")),
+    )
+}
+
+/// A cached value an operation can't use, such as a counter that isn't an integer. The store
+/// works, so a failover store returns the error rather than trying its next store.
+#[derive(Debug)]
+pub(super) struct UnusableValue(String);
+
+impl fmt::Display for UnusableValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for UnusableValue {}
 
 pub(super) trait ErasedStore: Send + Sync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>>>;

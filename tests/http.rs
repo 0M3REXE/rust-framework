@@ -719,7 +719,7 @@ async fn missing_config_sections_are_server_errors() {
 
 #[tokio::test]
 async fn created_and_no_content_respond_with_their_statuses() {
-    use laravel::http::{Created, NoContent, ResponseExt, header};
+    use laravel::http::{Created, IntoResponse, NoContent, header};
 
     let app = Application::configure()
         .replace_env(Env::default())
@@ -742,4 +742,117 @@ async fn created_and_no_content_respond_with_their_statuses() {
     let deleted = app.delete("/users/7").await;
     deleted.assert_no_content().assert_header_missing("content-type");
     assert_eq!(deleted.text(), "");
+}
+
+#[tokio::test]
+async fn into_response_returns_a_laravel_response() {
+    use laravel::http::{IntoResponse, Response};
+
+    async fn queued() -> laravel::Result<Response> {
+        Ok((StatusCode::ACCEPTED, "Queued")
+            .into_response()
+            .with_header("x-queue", "imports"))
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/imports", queued);
+            });
+        })
+        .create();
+
+    app.post("/imports")
+        .await
+        .assert_status(202)
+        .assert_header("x-queue", "imports")
+        .assert_see("Queued");
+}
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+struct NewPost {
+    title: String,
+}
+
+fn json_app() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/posts", |Json(post): Json<NewPost>| async move { Json(post) });
+                route
+                    .post("/tiny", |Json(post): Json<NewPost>| async move { Json(post) })
+                    .middleware(laravel::http::middleware::LimitBody::bytes(8));
+                route.get("/grid", || async {
+                    Json(std::collections::HashMap::from([((1, 2), "a")]))
+                });
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn json_bodies_deserialize_and_respond_as_json() {
+    json_app()
+        .post("/api/posts")
+        .json(json!({ "title": "Hello" }))
+        .await
+        .assert_ok()
+        .assert_header("content-type", "application/json")
+        .assert_exact_json(json!({ "title": "Hello" }));
+}
+
+#[tokio::test]
+async fn json_that_doesnt_fit_names_the_field() {
+    json_app()
+        .post("/api/posts")
+        .json(json!({}))
+        .await
+        .assert_unprocessable()
+        .assert_json(json!({
+            "message": "The title field is required.",
+            "errors": { "title": ["The title field is required."] },
+        }));
+}
+
+#[tokio::test]
+async fn malformed_json_is_a_bad_request() {
+    json_app()
+        .post("/api/posts")
+        .header("content-type", "application/json")
+        .body("{not json")
+        .await
+        .assert_status(400)
+        .assert_header("content-type", "application/json");
+}
+
+#[tokio::test]
+async fn bodies_that_arent_json_are_unsupported() {
+    json_app()
+        .post("/api/posts")
+        .form([("title", "Hello")])
+        .await
+        .assert_status(415)
+        .assert_header("content-type", "application/json");
+}
+
+#[tokio::test]
+async fn json_over_the_body_limit_is_too_large() {
+    json_app()
+        .post("/api/tiny")
+        .json(json!({ "title": "far too long for eight bytes" }))
+        .await
+        .assert_status(413)
+        .assert_header("content-type", "application/json");
+}
+
+#[tokio::test]
+async fn json_that_cant_be_serialized_is_a_reported_failure() {
+    json_app()
+        .get("/api/grid")
+        .await
+        .assert_server_error()
+        .assert_reported::<serde_json::Error>()
+        .assert_json(json!({ "message": "Server Error" }));
 }

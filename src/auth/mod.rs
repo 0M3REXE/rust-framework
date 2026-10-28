@@ -58,6 +58,7 @@ use subtle::ConstantTimeEq;
 
 pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser};
+pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 pub use self::passwords::Passwords;
 use crate::container::Services;
@@ -66,6 +67,8 @@ use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
+/// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
+pub use laravel_omega_macros::Authenticatable;
 
 /// The session key of the page a guest tried to visit before logging in.
 pub(crate) const INTENDED: &str = "url.intended";
@@ -88,6 +91,63 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 
 /// A user that can log in.
 ///
+/// Derive it. The derive reads the `id`, `password`, and `remember_token` fields:
+///
+/// ```
+/// use laravel::auth::Authenticatable;
+/// use laravel::hash::PasswordHash;
+///
+/// #[derive(Clone, Authenticatable)]
+/// pub struct User {
+///     pub id: i64,
+///     pub email: String,
+///     pub password: Option<PasswordHash>,
+///     pub remember_token: Option<String>,
+/// }
+/// ```
+///
+/// The ID field's type is the [`Id`](Self::Id). The password field is a [`PasswordHash`] or an
+/// `Option<PasswordHash>`, and the remember token field is a `String` or an `Option<String>`. Mark
+/// fields with other names with `#[auth(id)]`, `#[auth(password)]`, or `#[auth(remember_token)]`:
+///
+/// ```
+/// use laravel::auth::Authenticatable;
+/// use laravel::hash::PasswordHash;
+///
+/// #[derive(Clone, Authenticatable)]
+/// pub struct Member {
+///     #[auth(id)]
+///     pub member_id: String,
+///     #[auth(password)]
+///     pub password_hash: PasswordHash,
+///     #[auth(remember_token)]
+///     pub remember: Option<String>,
+/// }
+/// ```
+///
+/// A struct without one of the three fields doesn't compile:
+///
+/// ```compile_fail
+/// #[derive(Clone, laravel::auth::Authenticatable)]
+/// pub struct User {
+///     pub id: i64,
+///     pub password: Option<laravel::hash::PasswordHash>,
+/// }
+/// ```
+///
+/// Neither does a field of another type:
+///
+/// ```compile_fail
+/// #[derive(Clone, laravel::auth::Authenticatable)]
+/// pub struct User {
+///     pub id: i64,
+///     pub password: String,
+///     pub remember_token: Option<String>,
+/// }
+/// ```
+///
+/// To compute these values another way, implement the trait yourself:
+///
 /// ```
 /// use laravel::auth::Authenticatable;
 /// use laravel::hash::PasswordHash;
@@ -95,9 +155,7 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 /// #[derive(Clone)]
 /// pub struct User {
 ///     pub id: i64,
-///     pub email: String,
-///     pub password: Option<PasswordHash>,
-///     pub remember_token: Option<String>,
+///     pub credentials: Option<(PasswordHash, String)>,
 /// }
 ///
 /// impl Authenticatable for User {
@@ -108,11 +166,11 @@ fn signed(encrypter: &Encrypter, value: &[u8], signature: &str) -> bool {
 ///     }
 ///
 ///     fn auth_password(&self) -> Option<&PasswordHash> {
-///         self.password.as_ref()
+///         self.credentials.as_ref().map(|(hash, _)| hash)
 ///     }
 ///
 ///     fn remember_token(&self) -> Option<&str> {
-///         self.remember_token.as_deref()
+///         self.credentials.as_ref().map(|(_, token)| token.as_str())
 ///     }
 /// }
 /// ```
@@ -191,7 +249,11 @@ pub trait UserProvider: Send + Sync + 'static {
     /// The users this provider finds.
     type User: Authenticatable;
 
-    /// The user with this ID, which the session or a remember cookie holds.
+    /// The user with this ID, which the session or a remember cookie holds. It runs on every
+    /// request that asks for the user.
+    ///
+    /// Add the conditions a logged-in user must keep meeting here, such as an account that isn't
+    /// suspended. A user it doesn't find is logged out.
     ///
     /// # Errors
     ///
@@ -202,8 +264,9 @@ pub trait UserProvider: Send + Sync + 'static {
 
     /// The user who logs in as `login`, such as by their email address.
     ///
-    /// Add the conditions a user must meet to log in here, such as an active account or the
-    /// current tenant, so a user who doesn't meet them isn't found.
+    /// Add the conditions a user must meet to log in here, such as the current tenant, so a user
+    /// who doesn't meet them isn't found. This doesn't log out users who are already logged in. For
+    /// a condition that should, such as a suspended account, add it to [`find`](Self::find) too.
     ///
     /// # Errors
     ///
@@ -537,5 +600,52 @@ impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
+    }
+}
+
+#[doc(hidden)]
+pub mod __private {
+    use crate::hash::PasswordHash;
+
+    /// The password field types `#[derive(Authenticatable)]` accepts.
+    #[diagnostic::on_unimplemented(
+        message = "`{Self}` can't be an `Authenticatable` password field",
+        label = "expected `PasswordHash` or `Option<PasswordHash>`"
+    )]
+    pub trait PasswordField {
+        fn password(&self) -> Option<&PasswordHash>;
+    }
+
+    impl PasswordField for PasswordHash {
+        fn password(&self) -> Option<&PasswordHash> {
+            Some(self)
+        }
+    }
+
+    impl PasswordField for Option<PasswordHash> {
+        fn password(&self) -> Option<&PasswordHash> {
+            self.as_ref()
+        }
+    }
+
+    /// The remember token field types `#[derive(Authenticatable)]` accepts.
+    #[diagnostic::on_unimplemented(
+        message = "`{Self}` can't be an `Authenticatable` remember token field",
+        label = "expected `String` or `Option<String>`"
+    )]
+    pub trait RememberTokenField {
+        fn remember_token(&self) -> Option<&str>;
+    }
+
+    impl RememberTokenField for String {
+        fn remember_token(&self) -> Option<&str> {
+            Some(self)
+        }
+    }
+
+    impl RememberTokenField for Option<String> {
+        fn remember_token(&self) -> Option<&str> {
+            self.as_deref()
+        }
     }
 }

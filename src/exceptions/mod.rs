@@ -205,10 +205,10 @@ impl Exceptions {
     ) -> &mut Self
     where
         E: StdError + Send + Sync + 'static,
-        R: IntoResponse,
+        R: crate::http::IntoResponse,
     {
         self.renderers.push(Arc::new(move |error, request, status| {
-            render(error.downcast_ref::<E>()?, request, status).map(IntoResponse::into_response)
+            render(error.downcast_ref::<E>()?, request, status).map(|response| response.into_response().into_http())
         }));
         self
     }
@@ -404,6 +404,12 @@ impl ExceptionHandler {
         } else {
             error.to_string()
         };
+
+        if status == StatusCode::UNAUTHORIZED
+            && let Some(crate::auth::Unauthenticated { login: Some(login) }) = error.downcast_ref()
+        {
+            return crate::http::Redirect::to(login.clone()).into_response();
+        }
 
         if status == StatusCode::UNPROCESSABLE_ENTITY
             && let Some(invalid) = error.downcast_ref::<InvalidInput>()

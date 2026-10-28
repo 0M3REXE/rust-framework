@@ -106,6 +106,8 @@ impl Application {
             queue: Vec::new(),
             schedule: Vec::new(),
             ticks: Vec::new(),
+            #[cfg(feature = "database")]
+            migrations: crate::db::Migrations::default(),
         }
     }
 
@@ -329,6 +331,8 @@ pub struct ApplicationBuilder {
     queue: Vec<QueueFile>,
     schedule: Vec<ScheduleFile>,
     ticks: Vec<TicksFile>,
+    #[cfg(feature = "database")]
+    migrations: crate::db::Migrations,
 }
 
 impl ApplicationBuilder {
@@ -712,6 +716,18 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Register the application's migrations. The `migrate` commands run them, and every
+    /// package's, in name order.
+    ///
+    /// ```ignore
+    /// laravel::Application::configure().with_migrations(laravel::db::migrations!("database/migrations"));
+    /// ```
+    #[cfg(feature = "database")]
+    pub fn with_migrations(mut self, migrations: crate::db::Migrations) -> Self {
+        self.migrations.add(migrations);
+        self
+    }
+
     /// Build the application, then run the console command given on the
     /// command line, serving the application by default, as
     /// [`Application::run`] does. Call it from a binary's `main`:
@@ -902,6 +918,13 @@ impl ApplicationBuilder {
         registrar.ticks.validate().map_err(StartupError::Ticks)?;
         let ticks = std::mem::take(&mut registrar.ticks);
         registrar.instance(ticks);
+        #[cfg(feature = "database")]
+        {
+            let mut migrations = std::mem::take(&mut registrar.migrations);
+            migrations.add(std::mem::take(&mut self.migrations));
+            migrations.validate().map_err(StartupError::Migrations)?;
+            registrar.instance(migrations);
+        }
         registrar.register_events();
 
         Ok((
@@ -945,6 +968,12 @@ impl ApplicationBuilder {
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
+        if let Some(health) = &health_path {
+            let shadowed = shadowed_by_health_check(&table, health);
+            if !shadowed.is_empty() {
+                return Err(StartupError::Routes(shadowed));
+            }
+        }
 
         let shared = Arc::new_cyclic(|shared| Shared {
             commands,
@@ -963,14 +992,14 @@ impl ApplicationBuilder {
             broadcast_fakes: Arc::default(),
         });
         if let Some(factories) = drivers.cache {
-            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
+            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.resolver());
+        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
         shared.services.insert(Arc::new(mail));
         if !queue_bound {
             let manager =
-                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.resolver());
+                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
         crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
@@ -990,6 +1019,25 @@ impl ApplicationBuilder {
             dotenv,
         })
     }
+}
+
+/// The routes the health check answers before routing can reach them, as problems.
+fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
+    table
+        .iter()
+        .filter(|route| route.uri == health)
+        .filter_map(|route| {
+            let method = route
+                .methods
+                .iter()
+                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
+
+            Some(format!(
+                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
+                 give one of them another path"
+            ))
+        })
+        .collect()
 }
 
 struct RegisteredDrivers {
@@ -1021,6 +1069,9 @@ pub enum StartupError {
     /// The default queue connection isn't defined, a connection is invalid, or two jobs share a name.
     #[error("the application's queue is invalid: {0}")]
     Queue(String),
+    /// Two migrations have the same name.
+    #[error("the application's migrations are invalid: {0}")]
+    Migrations(String),
     /// Broadcasting selects an undefined connection or invalid Reverb settings.
     #[error("the application's broadcasting is invalid: {0}")]
     Broadcast(String),

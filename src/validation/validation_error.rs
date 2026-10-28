@@ -36,7 +36,7 @@ use super::InvalidInput;
 /// ```
 #[derive(Debug)]
 pub enum ValidationError {
-    /// Field errors, including decoding failures and captured old input.
+    /// Field errors, including decoding failures.
     Invalid(InvalidInput),
     /// An operational failure, such as an unavailable database.
     Failed(crate::Error),

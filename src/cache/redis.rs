@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use futures_util::future::try_join_all;
 
-use super::store::{LockStore, Store};
+use super::store::{LockStore, Store, not_an_integer, overflow};
 use crate::config::cache::RedisStore as RedisStoreConfig;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::redis::client::{ExistenceCheck, Script, SetExpiry, SetOptions};
 use crate::redis::{Commands, Connection, RedisManager, milliseconds};
 
@@ -61,6 +61,19 @@ impl RedisStore {
     }
 }
 
+/// A counter's error: the store's own error when the value isn't an integer or would overflow,
+/// since Redis works, otherwise Redis's error...
+fn counter_error(key: &str, error: crate::redis::client::RedisError) -> Error {
+    let detail = error.detail().unwrap_or_default();
+    if detail.contains("not an integer") {
+        not_an_integer(key)
+    } else if detail.contains("overflow") {
+        overflow(key)
+    } else {
+        error.into()
+    }
+}
+
 fn only_new(ttl: Duration) -> SetOptions {
     SetOptions::default()
         .conditional_set(ExistenceCheck::NX)
@@ -83,7 +96,12 @@ impl Store for RedisStore {
     }
 
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
-        Ok(INCREMENT.key(key).arg(by).invoke_async(&mut self.connection()?).await?)
+        INCREMENT
+            .key(key)
+            .arg(by)
+            .invoke_async(&mut self.connection()?)
+            .await
+            .map_err(|error| counter_error(key, error))
     }
 
     async fn forget(&self, key: &str) -> Result<bool> {
@@ -97,12 +115,13 @@ impl Store for RedisStore {
     async fn increment_or_add(&self, key: &str, by: i64, ttl: Duration) -> Result<i64> {
         let mut connection = self.connection()?;
 
-        Ok(INCREMENT_OR_ADD
+        INCREMENT_OR_ADD
             .key(key)
             .arg(by)
             .arg(milliseconds(ttl))
             .invoke_async(&mut connection)
-            .await?)
+            .await
+            .map_err(|error| counter_error(key, error))
     }
 
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {

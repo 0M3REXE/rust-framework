@@ -427,6 +427,7 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "alpha",
         "help",
         "list",
+        "migrate",
         "serve",
         "zebra",
         "cache",
@@ -436,6 +437,11 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
         "key:generate",
         "mail",
         "mail:send",
+        "make",
+        "make:migration",
+        "migrate",
+        "migrate:fresh",
+        "migrate:status",
         "queue",
         "queue:clear",
         "queue:continue",
@@ -462,6 +468,11 @@ async fn listings_sort_commands_under_their_first_namespace_and_hide_private_com
     expected.retain(|name| {
         cfg!(feature = "database")
             || ![
+                "make",
+                "make:migration",
+                "migrate",
+                "migrate:fresh",
+                "migrate:status",
                 "queue:failed",
                 "queue:flush",
                 "queue:forget",
@@ -554,12 +565,14 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert!(!plain.output().contains("⇂"));
     assert!(!plain.output().contains('\x1b'));
     assert!(plain.error_output().is_empty());
+    assert!(plain.output().contains("Showing 2 routes."), "{}", plain.output());
     let verbose = app.command("route:list -v --path=posts").await;
     verbose.assert_successful();
     verbose
         .assert_output_contains("POST")
         .assert_output_contains("/api/posts")
-        .assert_output_contains("⇂ LimitBody");
+        .assert_output_contains("⇂ LimitBody")
+        .assert_output_contains("Showing 1 route.\n");
     assert!(!verbose.output().contains("laravel::http::middleware"));
     app.command("route:list -vv --path=posts")
         .await

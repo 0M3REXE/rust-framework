@@ -13,6 +13,7 @@
     - [Events](#the-events-method)
     - [Commands](#the-commands-method)
     - [Scheduled tasks](#the-schedule-method)
+    - [Ticks](#the-ticks-method)
 - [Registering providers](#registering-providers)
 - [Your application doesn't need one](#your-application-doesnt-need-one)
 - [The order of things](#the-order-of-things)
@@ -20,9 +21,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Service providers are how packages plug into a Laravel Omega application. A provider can add configuration, services, routes, middleware, views, events, console commands, and more. Laravel Omega sets up its own console commands, views, cache commands, and HTTP client the same way, with internal providers that always run before yours. With the `database` feature, it sets up database connections that way too. `app.providers()` lists only the providers your application added.
+Service providers are how packages plug into a Laravel Omega application. With one provider, a package can add configuration, services, routes, middleware, views, events, console commands, and more, and your application picks it all up with a single line. Laravel Omega's own internal providers always run before yours. `app.providers()` lists only the providers your application added.
 
-Your application doesn't need a provider of its own. `src/app.rs` has builder callbacks for everything a provider can do, and they always run after every provider, so a fresh application has none. As your application grows, you can group parts of it into providers, such as a `BillingServiceProvider`. See [Your application doesn't need one](#your-application-doesnt-need-one).
+Your application doesn't need a provider of its own. `src/app.rs` has builder callbacks for everything a provider can do, and they always run after every provider. As your application grows, you can group parts of it into providers, such as a `BillingServiceProvider`. See [Your application doesn't need one](#your-application-doesnt-need-one).
 
 <a name="writing-service-providers"></a>
 ## Writing service providers
@@ -65,20 +66,18 @@ The `config` method sets the defaults for the provider's own config sections, us
 <a name="the-register-method"></a>
 ### The register method
 
-The `register` method is where a provider does almost everything. It declares [services](container.md) and adds the package's routes, middleware, views, listeners, and commands. The configuration is already final, so you can read `app.config()` to decide what to register or which implementation to build.
+The `register` method declares [services](container.md) and adds the package's routes, middleware, views, listeners, and commands. The configuration is already final, so you can read `app.config()` to decide what to register or which implementation to build.
 
-`ServiceProvider` has three hooks: `config`, `register`, and `boot`. Besides `instance`, `singleton`, and `discover`, the `Registrar` gives you a builder for each part of the application: `events()`, `sessions()`, `cache()`, `routing()`, `middleware()`, `views()`, `logging()`, `exceptions()`, `commands()`, `schedule()`, and `ticks()`. The sections below show each one inside `register`.
+Besides `instance`, `singleton`, and `discover`, the `Registrar` gives you a builder for each part of the application: `events()`, `sessions()`, `cache()`, `mail()`, `queue()`, `routing()`, `middleware()`, `views()`, `logging()`, `exceptions()`, `commands()`, `schedule()`, and `ticks()`, and `migrations()` with the `database` feature. The sections below show each one inside `register`.
 
 A package can write its services as [service functions](container.md#service-functions) and [derived services](container.md#services-built-from-their-fields), and register them all, along with its tagged listeners, by calling `app.discover(env!("CARGO_CRATE_NAME"))` here.
 
-Laravel Omega builds nothing during `register`, so you can't use services here. The `Registrar` has no way to resolve a service, so you can't use one too early by mistake. A service is built the first time something resolves it. Its factory resolves its dependencies at that point, and handlers and listeners receive theirs when they run.
-
-Routes, views, and other definitions belong in `register` instead of `boot`, because the application validates them when it's created. Once the application is running, they don't change.
+The `Registrar` can't resolve services, so you can't use them during `register`. A service is built the first time something resolves it. Put routes, views, and other definitions in `register`, not `boot`, because the application validates them when it's created and they don't change once it runs.
 
 <a name="the-boot-method"></a>
 ### The boot method
 
-The async `boot` method runs when the application boots, once every provider has registered. It receives a `&Container` with shared access to your services, so it's the place to validate them and initialize integrations. Resolving a service builds it if nothing has built it yet. Configure a service's settings in its factory instead of in `boot`:
+The async `boot` method runs when the application boots, once every provider has registered. It receives a `&Container`, so it's the place to validate services and initialize integrations. Resolving a service builds it if nothing has built it yet. Configure a service's settings in its factory, not in `boot`:
 
 ```rust
 async fn boot(&self, app: &Container) -> laravel::Result<()> {
@@ -86,7 +85,7 @@ async fn boot(&self, app: &Container) -> laravel::Result<()> {
 }
 ```
 
-Returning an error stops the application from booting, and the message names your provider. That happens, for example, when a service that `boot` resolves isn't registered or fails to build. A panic also stops the application, and the message includes the file and line where the panic happened. Use `boot` for checks that should keep the application from starting at all. Services that `boot` doesn't resolve aren't built until something uses them, so they can't stop the application from starting.
+Returning an error or panicking stops the application from booting, and the message names your provider or the panic's file and line. A service that `boot` resolves and that isn't registered or fails to build has the same effect. Use `boot` only for checks that should keep the application from starting.
 
 <a name="the-routes-and-middleware-methods"></a>
 ### Routes and middleware
@@ -112,7 +111,7 @@ Use `app.sessions()` to register named [session drivers](session.md#session-stor
 
 `app.cache()` registers named [cache drivers](cache.md#custom-drivers) the same way. Each configured store that uses a driver gets its own factory call, with the store's definition and settings.
 
-If a configured session or cache driver isn't registered, the application fails to start. The selected session driver's factory runs when a request first uses the session. A failing factory fails that request, and Laravel Omega runs it again for the next request. A cache driver's factory runs on its store's first cache operation. A failing factory fails that operation, and Laravel Omega runs it again for the next operation.
+If a configured session or cache driver isn't registered, the application fails to start. The selected session driver's factory runs when a request first uses the session, and a cache driver's factory runs on its store's first cache operation. A failing factory fails that request or operation, and Laravel Omega runs it again for the next one.
 
 <a name="the-views-method"></a>
 ### Views
@@ -130,7 +129,7 @@ See [Views](views.md) for engine registration and shared data.
 <a name="the-logging-method"></a>
 ### Logging
 
-Use `app.logging()` to add `tracing` layers alongside your application's log channels, so a package can send logs to a destination of its own, such as an error tracker. See [Sending logs elsewhere](logging.md#sending-logs-elsewhere) for details:
+Use `app.logging()` to add `tracing` layers alongside your application's log channels, such as one that sends logs to an error tracker. See [Sending logs elsewhere](logging.md#sending-logs-elsewhere):
 
 ```rust
 fn register(&self, app: &mut Registrar) {
@@ -242,6 +241,10 @@ Laravel Omega applications don't need an `AppServiceProvider`, because the appli
 | `app.events()` | `with_events` |
 | `app.sessions()` | `with_sessions` |
 | `app.cache()` | `with_cache` |
+| `app.mail()` | `with_mail` |
+| `app.queue()` | `with_queue` |
+| `app.migrations()` | `with_migrations` |
+| None | `with_auth` |
 
 ```rust
 Application::configure()
@@ -255,7 +258,9 @@ Application::configure()
     })
 ```
 
-Your application runs after every provider, in every phase, so it always has the last word. Its config replaces packages' defaults, its services replace theirs, and its `booted` callbacks run once every provider has booted. A `booted` callback receives the `Container` and returns a future. The future returns nothing, or a `laravel::Result` when the callback can fail:
+Only your application registers the [session guard](authentication.md#registering-a-guard), with `with_auth`, so it has no provider hook.
+
+Your application runs after every provider, in every phase, so its config and services replace the packages', and its `booted` callbacks run once every provider has booted. A `booted` callback receives the `Container` and returns a future. The future returns nothing, or a `laravel::Result` when the callback can fail:
 
 ```rust
 .booted(async |app| {
@@ -263,23 +268,23 @@ Your application runs after every provider, in every phase, so it always has the
 })
 ```
 
-When a closure grows past a few lines, give it a name, as the route files do: `.booted(boot)`, with `async fn boot(app: Container) -> laravel::Result<()>` below. When a whole area of your application grows, move its setup into a provider's `register`. Use the matching `Registrar` builders there, and `app.config()` in place of the callbacks' arguments.
+When a closure grows past a few lines, name it, as the route files do: `.booted(boot)`, with `async fn boot(app: Container) -> laravel::Result<()>` below. To move an area of your application into a provider, use the matching `Registrar` builders in its `register`, and `app.config()` in place of the callbacks' arguments.
 
 <a name="the-order-of-things"></a>
 ## The order of things
 
-Creating the application and booting it are separate steps. Creating it runs these steps in order:
+Creating the application runs these steps in order:
 
 1. Every provider's `config` sets its defaults, then Laravel Omega reads your application's [derived sections](configuration.md#your-own-config-sections), then your application's `with_config` runs.
 2. Every provider's `register` runs, in the order the providers were added.
 3. Laravel Omega discovers the `app` crate's [service functions](container.md#service-functions) and derived services.
-4. Your application's registration callbacks run: `with_services`, `with_events`, `with_sessions`, `with_cache`, `with_middleware`, `with_routing`, `with_views`, `with_logging`, `with_exceptions`, `with_commands`, `with_schedule`, and `with_ticks`. Laravel Omega discovers the `app` crate's listeners just before `with_events`.
+4. Your application's registration callbacks run: `with_services`, `with_events`, `with_auth`, `with_sessions`, `with_cache`, `with_queue`, `with_mail`, `with_middleware`, `with_routing`, `with_views`, `with_logging`, `with_exceptions`, `with_commands`, `with_schedule`, `with_ticks`, and `with_migrations`. Laravel Omega discovers the `app` crate's listeners just before `with_events`.
 5. The application checks what was registered, such as routes, commands, scheduled tasks, ticks, log channels, and the configured session and cache drivers. It builds no services.
 
-Booting happens later, on the first request or command:
+Booting happens later, on the first request or command, including every console command:
 
 6. Every provider's `boot` runs, then your application's `booted` callbacks.
 
-Laravel Omega builds a service the first time something resolves it, whether that's a boot hook, a request, or a command. A failing factory fails only what uses the service, and Laravel Omega tries the factory again the next time. Every console command boots the application too. See [Console](console.md).
+A failing factory fails only what uses the service, and Laravel Omega tries the factory again the next time.
 
 The [example package](../../omega-package/README.md) uses configuration, services, routes, middleware, and embedded views, and has tests for them. See [Package development](packages.md) for more on building packages.

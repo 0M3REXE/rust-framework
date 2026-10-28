@@ -12,22 +12,22 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's encryption services encrypt and decrypt text with AES-256 or AES-128. Every encrypted value either carries a message authentication code (MAC) or uses authenticated GCM encryption, so nobody can read or modify it without your key. A payload that someone has tampered with fails to decrypt.
+Laravel Omega gives you authenticated encryption out of the box, so you can hand a secret to a browser or a database and trust that it comes back unread and unchanged. The encrypter uses AES-256 or AES-128, and every value carries a message authentication code (MAC) or uses GCM. A payload that someone has tampered with fails to decrypt.
 
 The same encrypter protects your [cookies](cookies.md), including cookie sessions, and your other [session](session.md) drivers when `SESSION_ENCRYPT=true`.
 
 <a name="configuration"></a>
 ## Configuration
 
-Before you use Laravel Omega's encrypter, set the `APP_KEY` variable in your `.env` file. The `key:generate` command writes a cryptographically secure key for you:
+Set the `APP_KEY` variable in your `.env` file before you use the encrypter. The `key:generate` command writes a secure key for you:
 
 ```shell
 cargo run -- key:generate
 ```
 
-You may choose the cipher with `APP_CIPHER`. The default, `AES-256-CBC`, suits most applications, and `AES-128-CBC`, `AES-128-GCM`, and `AES-256-GCM` are available too.
+Choose the cipher with `APP_CIPHER`. The default is `AES-256-CBC`. `AES-128-CBC`, `AES-128-GCM`, and `AES-256-GCM` are also available.
 
-Your application still starts with a missing or invalid key, so you can always run `key:generate` to fix it. Anything that needs encryption fails until the key is valid. To replace a key that's already set, even an invalid one, pass `--force`:
+Your application starts even with a missing or invalid key, so you can always run `key:generate`. Anything that needs encryption fails until the key is valid. To replace a key that's already set, even an invalid one, pass `--force`:
 
 ```shell
 cargo run -- key:generate --force
@@ -39,16 +39,16 @@ cargo run -- key:generate --force
 <a name="gracefully-rotating-encryption-keys"></a>
 ### Gracefully rotating encryption keys
 
-If you change your application's key, every encrypted cookie, including the session cookie, becomes unreadable, which logs your users out. To avoid that, list your old keys in `APP_PREVIOUS_KEYS`, separated by commas:
+Changing your application's key makes every encrypted cookie unreadable, including the session cookie, which logs your users out. To avoid that, list your old keys in `APP_PREVIOUS_KEYS`, separated by commas:
 
 ```ini
 APP_KEY="base64:J63qRTDLub5NuZvP+kb8YIorGS6qFYHKVo6u7179stY="
 APP_PREVIOUS_KEYS="base64:2nLsGFGzyoae2ax3EF2Lyq/hH6QghBGLIq5uL+Gp8/w="
 ```
 
-Laravel Omega always encrypts with the current key. To decrypt, it tries the current key first and then each previous key, so your users stay logged in. Keep a previous key for as long as you need to read data encrypted with it.
+Laravel Omega always encrypts with the current key. To decrypt, it tries the current key first and then each previous key. Keep a previous key for as long as you need to read data encrypted with it.
 
-List each previous key exactly as it was set in `APP_KEY`, including its `base64:` prefix. As with an invalid `APP_KEY`, a previous key that isn't valid for the cipher makes encryption fail, with an error naming its position in the list.
+List each previous key exactly as it was set in `APP_KEY`, including its `base64:` prefix. A previous key that isn't valid for the cipher makes encryption fail, with an error naming its position in the list.
 
 <a name="using-the-encrypter"></a>
 ## Using the encrypter
@@ -65,7 +65,7 @@ let payload = laravel::crypt::encrypt_string("my secret")?;
 <a name="decrypting-a-value"></a>
 ### Decrypting a value
 
-To decrypt a value, use `decrypt_string`. If the value can't be decrypted, for example because its MAC is invalid, `decrypt_string` returns an error:
+To decrypt a value, use `decrypt_string`. If the value can't be decrypted, for example because its MAC is invalid, it returns an error:
 
 ```rust
 match laravel::crypt::decrypt_string(&payload) {
@@ -74,12 +74,12 @@ match laravel::crypt::decrypt_string(&payload) {
 }
 ```
 
-These functions find your application's key through the [context](context.md), so they work anywhere your application is running.
+These functions read your application's key from the [context](context.md), so they work anywhere your application is running.
 
 <a name="encrypting-other-types"></a>
 ### Encrypting other types
 
-To encrypt something other than a string, use `encrypt` and `decrypt`. They work with any serializable type and store it as JSON:
+To encrypt any serializable type, use `encrypt` and `decrypt`. They store the value as JSON:
 
 ```rust
 let payload = laravel::crypt::encrypt(&settings)?;

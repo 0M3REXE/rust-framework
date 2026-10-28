@@ -1,4 +1,5 @@
-use super::{Disk, Result};
+use super::Disk;
+use crate::Result;
 use std::ops::Deref;
 
 /// A temporary disk with public-behavior assertions. Cloned disks keep the directory alive.

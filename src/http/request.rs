@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::net::SocketAddr;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use axum::body::Body;
 use axum::extract::{ConnectInfo, FromRequest, OriginalUri};
@@ -62,18 +62,22 @@ pub struct Request {
     loaded: Option<Loaded>,
     input: Map<String, Value>,
     files: Files,
+    /// The input paths that validation found holding passwords...
+    passwords: Mutex<Vec<String>>,
 }
 
 /// Shows the request without its credentials. It redacts the `Cookie`, `Authorization` and
 /// `Proxy-Authorization` headers and password fields, and shows the query string only as
-/// input.
+/// input. Password fields are the ones named `password`, `password_confirmation`, or
+/// `current_password`, and the [`Password`](crate::hash::Password) fields of an input type the
+/// request was validated with, with their confirmations.
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Request")
             .field("method", &self.parts.method)
             .field("path", &self.parts.uri.path())
             .field("headers", &RedactedHeaders(&self.parts.headers))
-            .field("input", &RedactedInput(&self.input))
+            .field("input", &self.redacted_input())
             .finish_non_exhaustive()
     }
 }
@@ -93,20 +97,17 @@ impl fmt::Debug for RedactedHeaders<'_> {
     }
 }
 
-struct RedactedInput<'a>(&'a Map<String, Value>);
-
-impl fmt::Debug for RedactedInput<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let input = self.0.iter().map(|(name, value)| {
-            let value: &dyn fmt::Debug = if PASSWORD_FIELDS.contains(&name.as_str()) {
-                &REDACTED
-            } else {
-                value
-            };
-            (name, value)
-        });
-        f.debug_map().entries(input).finish()
+fn value_at_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
+    let mut segments = path.split('.');
+    let mut value = input.get_mut(segments.next()?)?;
+    for segment in segments {
+        value = match value {
+            Value::Object(object) => object.get_mut(segment)?,
+            Value::Array(items) => items.get_mut(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
     }
+    Some(value)
 }
 
 #[derive(Debug, Clone)]
@@ -152,7 +153,47 @@ impl Request {
             loaded,
             input,
             files,
+            passwords: Mutex::default(),
         }
+    }
+
+    fn redacted_input(&self) -> Map<String, Value> {
+        let passwords = self.passwords.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let mut input = self.input.clone();
+        for path in PASSWORD_FIELDS.into_iter().chain(passwords.iter().map(String::as_str)) {
+            if let Some(value) = value_at_mut(&mut input, path) {
+                *value = Value::from(REDACTED);
+            }
+        }
+        input
+    }
+
+    /// Treat the input at these paths, and their confirmations, as passwords: `Debug` redacts them,
+    /// and a validation redirect doesn't flash them as old input.
+    fn hide_passwords(&self, paths: Vec<String>) {
+        if paths.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = paths
+            .into_iter()
+            .flat_map(|path| [format!("{path}_confirmation"), path])
+            .collect();
+
+        // Global middleware may read a form before the session starts, leaving the context without form input...
+        // A redirect then flashes the request's input, so start from it...
+        if let Some(context) = crate::context::Context::current() {
+            let mut form_input = context
+                .form_input()
+                .map_or_else(|| self.input.clone(), |form_input| (*form_input).clone());
+            for path in &paths {
+                input::forget(&mut form_input, path);
+            }
+            context.set_form_input(form_input);
+        }
+        self.passwords
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(paths);
     }
 
     /// Turn back into an HTTP request, keeping any body input already read.
@@ -1104,6 +1145,7 @@ impl Request {
                     .await
                     .map_err(ValidationError::Failed)?,
             );
+            self.hide_passwords(rules.password_paths(input));
             let mut validation = rules
                 .validate_input(input, Some(self))
                 .await

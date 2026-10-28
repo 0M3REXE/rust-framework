@@ -1,4 +1,5 @@
-use super::{ByteStream, EntryStream, Metadata, ReadFile, Result};
+use super::{ByteStream, EntryStream, Metadata, ReadFile, error};
+use crate::Result;
 use bytes::Bytes;
 use cap_std::{
     ambient_authority,
@@ -42,8 +43,7 @@ impl Local {
                     std::fs::create_dir_all(&root)?;
                     Dir::open_ambient_dir(root, ambient_authority()).map(Arc::new)
                 })
-                .await
-                .map_err(|e| super::Error::Backend(Box::new(e)))?
+                .await?
                 .map_err(Into::into)
             })
             .await
@@ -59,10 +59,10 @@ impl Local {
         let path = path.to_owned();
         let range = range.map(str::to_owned);
         crate::task::spawn_blocking(move || {
-            let mut file = dir.open(&path)?;
+            let mut file = dir.open(&path).map_err(|e| error::io(&path, e))?;
             let metadata = file.metadata()?;
             if !metadata.is_file() {
-                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a regular file").into());
+                return Err(error::not_found(&path));
             }
             let metadata = Metadata {
                 size: metadata.len(),
@@ -80,8 +80,7 @@ impl Local {
                 stream: stream_file(file.into_std()),
             })
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     pub async fn write(&self, path: &str, mut stream: ByteStream) -> Result<()> {
@@ -97,7 +96,7 @@ impl Local {
             let dir = Arc::new(dir.open_dir(parent)?);
             let destination = path
                 .file_name()
-                .ok_or_else(|| super::Error::invalid_path(&path.to_string_lossy(), "the path has no file name"))?
+                .ok_or_else(|| error::invalid_path(&path.to_string_lossy(), "the path has no file name"))?
                 .to_owned();
             let temporary = format!(".omega-storage-{}", ulid::Ulid::new());
             let mut options = OpenOptions::new();
@@ -117,8 +116,7 @@ impl Local {
                 lifetime,
             })
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))??;
+        .await??;
 
         while let Some(chunk) = stream.next().await {
             let chunk = chunk?;
@@ -130,8 +128,7 @@ impl Local {
                     .write_all(&chunk)?;
                 Ok(temporary)
             })
-            .await
-            .map_err(|e| super::Error::Backend(Box::new(e)))??;
+            .await??;
         }
 
         // Once started, commit may outlive its caller, so it owns both the file and its cleanup guard...
@@ -160,8 +157,7 @@ impl Local {
                 .rename(&temporary.path, &temporary.dir, &temporary.destination)?;
             Ok(())
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     /// Rename a regular file within this root, returning `false` when only a copy can move it.
@@ -170,7 +166,7 @@ impl Local {
         let path = path.to_owned();
         let destination = PathBuf::from(destination);
         crate::task::spawn_blocking(move || -> Result<bool> {
-            if !dir.symlink_metadata(&path)?.is_file() {
+            if !dir.symlink_metadata(&path).map_err(|e| error::io(&path, e))?.is_file() {
                 return Ok(false);
             }
             if let Some(parent) = destination.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -182,17 +178,16 @@ impl Local {
                 Err(e) => Err(e.into()),
             }
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     pub async fn metadata(&self, path: &str) -> Result<Metadata> {
         let dir = self.dir().await?;
         let path = path.to_owned();
         crate::task::spawn_blocking(move || {
-            let metadata = dir.metadata(&path)?;
+            let metadata = dir.metadata(&path).map_err(|e| error::io(&path, e))?;
             if !metadata.is_file() {
-                return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not a file").into());
+                return Err(error::not_found(&path));
             }
             Ok(Metadata {
                 size: metadata.len(),
@@ -200,8 +195,7 @@ impl Local {
                 last_modified: metadata.modified().ok().map(|time| time.into_std()),
             })
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     pub async fn delete(&self, path: &str) -> Result<()> {
@@ -212,16 +206,13 @@ impl Local {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     pub async fn make_directory(&self, path: &str) -> Result<()> {
         let dir = self.dir().await?;
         let path = path.to_owned();
-        crate::task::spawn_blocking(move || dir.create_dir_all(path))
-            .await
-            .map_err(|e| super::Error::Backend(Box::new(e)))??;
+        crate::task::spawn_blocking(move || dir.create_dir_all(path)).await??;
         Ok(())
     }
     pub async fn directory_exists(&self, path: &str) -> Result<bool> {
@@ -232,8 +223,7 @@ impl Local {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error.into()),
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
     pub async fn delete_directory(&self, path: &str) -> Result<()> {
         let dir = self.dir().await?;
@@ -243,8 +233,7 @@ impl Local {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e.into()),
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 
     pub fn list(self: Arc<Self>, path: String, recursive: bool, directories: bool) -> EntryStream {
@@ -257,7 +246,7 @@ impl Local {
                     Err(e) => Err(e)?,
                 };
                 Ok(vec![(path, entries)])
-            }).await.map_err(|e| super::Error::Backend(Box::new(e)))??;
+            }).await??;
             loop {
                 let root = self.dir().await?;
                 let (next_stack, entry) = crate::task::spawn_blocking(move || -> Result<_> {
@@ -267,7 +256,7 @@ impl Local {
                         let kind = entry.file_type()?;
                         if kind.is_symlink() { continue; }
                         let name = entry.file_name().into_string()
-                            .map_err(|name| super::Error::invalid_path(&name.to_string_lossy(), "the file name isn't UTF-8"))?;
+                            .map_err(|name| error::invalid_path(&name.to_string_lossy(), "the file name isn't UTF-8"))?;
                         if name.starts_with(".omega-storage-") { continue; }
                         let path = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
                         if kind.is_dir() {
@@ -281,7 +270,7 @@ impl Local {
                         }
                     }
                     Ok((stack, None))
-                }).await.map_err(|e| super::Error::Backend(Box::new(e)))??;
+                }).await??;
                 stack = next_stack;
                 let Some(entry) = entry else { break; };
                 yield entry;
@@ -300,7 +289,7 @@ impl Local {
             _ => false,
         })
         .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))
+        .map_err(Into::into)
     }
 
     pub async fn same_file(&self, path: &str, other: &Self, destination: &str) -> Result<bool> {
@@ -311,7 +300,7 @@ impl Local {
         let path = path.to_owned();
         let destination = destination.to_owned();
         crate::task::spawn_blocking(move || {
-            let a = a.open(path)?.into_std().metadata()?;
+            let a = a.open(&path).map_err(|e| error::io(&path, e))?.into_std().metadata()?;
             let b = match b.open(destination) {
                 Ok(file) => file.into_std().metadata()?,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -328,8 +317,7 @@ impl Local {
                 Ok(same_path)
             }
         })
-        .await
-        .map_err(|e| super::Error::Backend(Box::new(e)))?
+        .await?
     }
 }
 

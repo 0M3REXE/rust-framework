@@ -1899,3 +1899,109 @@ async fn default_connection_queries_return_their_errors_where_they_run() {
     assert_eq!(one, Ok(Some(1)));
     assert_eq!(missing, Err("database connection `missing` isn't defined".to_owned()));
 }
+
+#[tokio::test]
+async fn after_commit_work_finishes_when_the_caller_stops_waiting_after_the_commit() -> laravel::Result<()> {
+    let app = application();
+    let (started, finish) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+
+    app.scope(async || {
+        db::query!("CREATE TABLE orders (id INTEGER PRIMARY KEY)")
+            .statement()
+            .await?;
+        let transaction = db::transaction(async |tx| {
+            db::query!(tx, "INSERT INTO orders (id) VALUES (42)").insert().await?;
+            let (started, finish) = (Arc::clone(&started), Arc::clone(&finish));
+            db::after_commit(async move || {
+                started.notify_one();
+                finish.notified().await;
+                Ok(())
+            })
+            .await?;
+            db::after_commit(async move || {
+                let _ = sender.send(db::query!("SELECT COUNT(*) FROM orders").scalar::<i64>().await);
+                Ok(())
+            })
+            .await
+        });
+
+        // The client disconnects while the first callback runs, which drops the handler's future...
+        tokio::select! {
+            result = transaction => panic!("the transaction finished before the callback was released: {result:?}"),
+            () = started.notified() => {}
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    finish.notify_one();
+
+    let committed = tokio::time::timeout(Duration::from_secs(5), receiver)
+        .await
+        .expect("the remaining callbacks run after the caller stopped waiting")
+        .expect("the callback sends the count");
+    assert_eq!(committed?, Some(1));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_panicking_after_commit_callback_returns_an_after_commit_error() -> laravel::Result<()> {
+    let app = application();
+
+    let error = app
+        .scope(async || {
+            db::transaction(async |_| {
+                db::after_commit(async || panic!("the receipt couldn't be sent")).await?;
+                Ok(())
+            })
+            .await
+        })
+        .await
+        .expect_err("the callback panicked");
+
+    assert!(error.is::<db::AfterCommitError>(), "{error:?}");
+    let messages: Vec<_> = error.chain().map(ToString::to_string).take(2).collect();
+    assert_eq!(
+        messages[0],
+        "database transaction committed, but an after-commit callback failed"
+    );
+    assert!(messages[1].ends_with("the receipt couldn't be sent"), "{messages:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn query_errors_point_at_the_query_in_application_code() -> laravel::Result<()> {
+    let app = application();
+
+    app.scope(async || {
+        let query = db::query!("SELECT * FROM missing");
+        let line = line!() - 1;
+        let error = query.select().await.expect_err("the table is missing");
+        assert!(error.is::<sqlx::Error>(), "{error:?}");
+        let location = error.location().expect("the error has a location");
+        assert_eq!((location.file(), location.line()), (file!(), line));
+
+        db::transaction(async |tx| {
+            tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
+
+            let query = tx.query("SELECT * FROM missing");
+            let line = line!() - 1;
+            let error = query.select().await.expect_err("the table is missing");
+            let location = error.location().expect("the error has a location");
+            assert_eq!((location.file(), location.line()), (file!(), line));
+
+            let query = db::query!("SELECT COUNT(*) FROM notes");
+            let line = line!() - 1;
+            let error = query.scalar::<i64>().await.expect_err("beside the transaction");
+            let location = error.location().expect("the error has a location");
+            assert_eq!((location.file(), location.line()), (file!(), line));
+            assert!(error.to_string().contains("`SELECT COUNT(*) FROM notes`"), "{error}");
+            Ok(())
+        })
+        .await
+    })
+    .await
+}

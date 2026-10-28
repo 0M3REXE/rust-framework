@@ -26,12 +26,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega's `Request` gives you everything the client sent: its input, headers, cookies, and uploaded files.
+Laravel Omega's `Request` gives you everything the client sent: its input, headers, cookies, and uploaded files. For most forms and API endpoints, you won't even need it, because a typed struct can describe the input and validate it before your handler runs.
 
 <a name="typed-validated-input"></a>
 ## Typed, validated input
 
-Most forms and API endpoints know exactly what input they expect. Describe that input as a type, and take a `Valid<T>` argument:
+Describe the input you expect as a type, and take a `Valid<T>` argument:
 
 ```rust
 use laravel::http::Request;
@@ -51,9 +51,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 }
 ```
 
-Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function from `ValidatesRequest` allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself.
-
-For untyped input, files, or headers, take a `Request` instead, as described below.
+Your handler runs only once the type's [`authorize`](validation.md#authorizing-the-request) function from `ValidatesRequest` allows the request and the input fits its type and passes its rules. Otherwise, API clients get a `422` JSON response, and Laravel Omega redirects browser forms back with errors and old input. `Valid<T>` reads the request body, so it must be the handler's last argument. [Validation](validation.md) lists the available rules and covers `request.validate::<T>().await` for when you want to handle errors yourself. For untyped input, files, or headers, take a `Request` instead.
 
 <a name="accessing-the-request"></a>
 ## Accessing the request
@@ -77,7 +75,7 @@ A handler's `Request` has already read the body, so JSON and form input are read
 <a name="request-path-host-and-method"></a>
 ## Request path, host, and method
 
-These methods tell you where the request was sent:
+These methods describe where the request was sent:
 
 ```rust
 request.path();          // "/users/1"
@@ -104,11 +102,9 @@ let user: u64 = request.route_as("user")?;
 let page: Option<u32> = request.route_as("page")?; // None when the optional segment is absent
 ```
 
-Inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`.
+Inspect the [matched route](routing.md#accessing-the-current-route) itself with `request.current_route()`. `request.ip()` returns the client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself.
 
-`request.ip()` returns the client's IP address, as reported by a [trusted proxy](middleware.md#trusting-proxies) or the connection itself.
-
-To link to the current page with one query parameter changed, such as for sorting or pagination, use `full_url_with_query` to add or replace parameters, and `full_url_without_query` to remove them:
+To link to the current page with query parameters changed, such as for sorting or pagination, use `full_url_with_query` to add or replace parameters, and `full_url_without_query` to remove them:
 
 ```rust
 request.full_url_with_query([("sort", "name")]);   // "https://example.com/users?page=2&sort=name"
@@ -119,7 +115,7 @@ request.full_url_without_query(["page"]);          // "https://example.com/users
 <a name="request-headers"></a>
 ## Request headers
 
-You can read a single header, the bearer token, or every header at once:
+Read a single header, the bearer token, or every header at once:
 
 ```rust
 let agent = request.header("user-agent");          // Option<&str>
@@ -130,7 +126,7 @@ let headers = request.headers();                   // every header
 <a name="content-negotiation"></a>
 ## Content negotiation
 
-These methods tell you what kind of response the client wants:
+These methods describe what kind of response the client wants:
 
 ```rust
 request.wants_json();     // the client's preferred type is JSON
@@ -150,7 +146,7 @@ match request.prefers(&["text/html", "text/markdown"]) {
 
 A client asking for a JSON type such as `application/vnd.api+json` prefers `"json"` too. `prefers` returns `None` when the client accepts none of the types or sent no `Accept` header. `accepts(&["text/csv"])` tells you whether the client accepts any of the given types, and `acceptable_types()` lists every type the client accepts, most preferred first.
 
-The [error handler](errors.md) uses `expects_json` to choose between a JSON error and an HTML page. `expects_json` is always true for routes in the `api` group, so API clients get JSON errors even without an `Accept` header.
+The [error handler](errors.md) uses `expects_json` to choose between a JSON error and an HTML page, so clients of `api` routes get JSON errors even without an `Accept` header.
 
 <a name="input"></a>
 ## Input
@@ -158,7 +154,7 @@ The [error handler](errors.md) uses `expects_json` to choose between a JSON erro
 <a name="retrieving-input"></a>
 ### Retrieving input
 
-You can read all of the user's input the same way, whichever HTTP verb or content type the request used. Input merges the query string with a JSON, URL-encoded, or `multipart/form-data` body:
+Input merges the query string with a JSON, URL-encoded, or `multipart/form-data` body, so you read it the same way whichever HTTP verb or content type the request used:
 
 ```rust
 let all = request.all();                   // &Map<String, Value>
@@ -172,20 +168,18 @@ let name = request.input("user.name");
 let first_tag = request.input("tags.0");
 ```
 
-Laravel Omega ignores form fields nested more than 64 levels deep.
-
-To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStringsToNull` apply to it as they do to `input`:
+Laravel Omega ignores form fields nested more than 64 levels deep. To read only the query string, use `query`. `TrimStrings` and `ConvertEmptyStringsToNull` apply to it as they do to `input`:
 
 ```rust
 let page = request.query("page");          // Option<String>
 ```
 
-`query` returns the text as it arrived. For a number, a boolean, or an enum, use [`get`](#typed-input-values), which parses the value and responds with a validation error when it doesn't fit, such as `let limit: i64 = request.get("limit")?.unwrap_or(20);`.
+`query` returns the text as it arrived. To parse a number, a boolean, or an enum, use [`get`](#typed-input-values), such as `let limit: i64 = request.get("limit")?.unwrap_or(20);`.
 
 <a name="old-input"></a>
 ### Old input
 
-When a form fails validation, you'll usually want to refill it with what the user typed. Use `old` to retrieve the input the previous request flashed to the session:
+To refill a form with what the user typed, use `old` to retrieve the input the previous request flashed to the session:
 
 ```rust
 let name = request.old("name");           // Option<Value>
@@ -231,22 +225,12 @@ let everything_else = request.except(&["password"]);
 <a name="determining-if-input-is-present"></a>
 ### Determining if input is present
 
-Use `has` to check whether a field is present, and `filled` to check that it isn't empty:
-
-```rust
-if request.has("name") {
-    // The input has a value, even an empty one...
-}
-
-if request.filled("name") {
-    // The input has a value that isn't empty...
-}
-```
+`request.has("name")` checks whether a field is present, even with an empty value. `request.filled("name")` checks that it's present and not empty.
 
 <a name="deserializing-input"></a>
 ### Deserializing input
 
-The helpers above suit a field or two. When a handler needs several fields, deserialize the input into a type of your own with `parse`. Unlike `Valid<T>`, `parse` only decodes the input and doesn't run validation rules:
+When a handler needs several fields, deserialize the input into a type of your own with `parse`. Unlike `Valid<T>`, `parse` only decodes the input and doesn't run validation rules:
 
 ```rust
 #[derive(Deserialize)]
@@ -263,9 +247,9 @@ pub async fn store(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-`parse` reads form text as whatever type the field asks for, so `age=42` becomes a `u32`, and a checked checkbox's `on` becomes `true`. Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs and lists.
+`parse` reads form text as whatever type the field asks for, so `age=42` becomes a `u32`, and a checked checkbox's `on` becomes `true`. Nested fields such as `address[city]` or `items[0][sku]` deserialize into nested structs and lists. A list holds its entries in index order, even when the form sends `items[1]` before `items[0]`.
 
-If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field and, like a failed validation, redirects a browser form back or gives other requests a `422`. Its messages read like "The email field is required." A `null` field counts as missing unless its type is an `Option`. Remember that `ConvertEmptyStringsToNull` turns empty fields into `null`. In input of more than about a thousand values, the error names only the first missing fields, so a large request can't make decoding slow.
+If the input doesn't fit, `parse` fails with [`InvalidInput`](errors.md#invalid-input), which names every wrong field and, like a failed validation, redirects a browser form back or gives other requests a `422`. Its messages read like "The email field is required." A `null` field counts as missing unless its type is an `Option`. `ConvertEmptyStringsToNull` turns empty fields into `null`. In input of more than about a thousand values, the error names only the first missing fields.
 
 <a name="the-raw-body-and-json"></a>
 ### The raw body and JSON
@@ -287,7 +271,7 @@ pub async fn import(request: Request) -> laravel::Result<String> {
 
 A body that isn't JSON is a `400` error. JSON that doesn't fit the type is a `422` error that names the field, such as "The 1.sku field is required."
 
-When you need the exact bytes the client sent, such as to verify a webhook's signature, use `content`. It returns `None` for `multipart/form-data` bodies, because Laravel Omega doesn't keep their files in memory:
+When you need the exact bytes the client sent, such as to verify a webhook's signature, use `content`. It returns `None` for `multipart/form-data` bodies:
 
 ```rust
 let payload = request.content().or_abort(400)?;
@@ -309,7 +293,7 @@ Laravel Omega reads bodies other than multipart forms into memory. A body can be
 <a name="retrieving-uploaded-files"></a>
 ### Retrieving uploaded files
 
-Files arrive in a `multipart/form-data` body alongside the form's other fields, which you read as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`, or check for one with `has_file`:
+Files arrive in a `multipart/form-data` body, and you read the form's other fields as ordinary input. Retrieve an uploaded file with `file`, which returns an `UploadedFile`:
 
 ```rust
 use laravel::http::Request;
@@ -318,15 +302,11 @@ pub async fn update(request: Request) -> laravel::Result<Redirect> {
     if let Some(avatar) = request.file("avatar") {
         // ...
     }
-
-    if request.has_file("avatar") {
-        // ...
-    }
     // ...
 }
 ```
 
-A file input left empty uploads nothing, so `has_file` is `false` for it.
+`has_file("avatar")` checks for a file. A file input left empty uploads nothing, so `has_file` is `false` for it.
 
 File fields use "dot" notation like input, so `user[avatar]` is `user.avatar`. A `multiple` input named `photos[]` gives you `photos.0`, `photos.1`, and so on. `files` returns all of them at once:
 
@@ -336,9 +316,7 @@ for photo in request.files("photos") {
 }
 ```
 
-`all_files` returns every uploaded file along with its name.
-
-To check a file's type and size before using it, declare it as an `UploadedFile` field of a [validated struct](validation.md#files).
+`all_files` returns every uploaded file along with its name. To check a file's type and size before using it, declare it as an `UploadedFile` field of a [validated struct](validation.md#files).
 
 A form with uploads can be up to 16 MB, so give routes that accept large files a [`LimitUploads`](middleware.md#body-size) of their own, such as `.middleware(LimitUploads::megabytes(100))`. A form can also upload at most 20 files and send at most 1,000 other fields. The `server` section's [`max_file_uploads` and `max_input_vars`](configuration.md) options change these limits. A form over any limit gets a `413` response.
 
@@ -354,7 +332,7 @@ let content_type = avatar.content_type();       // Some("image/png")
 let extension = avatar.extension();             // Some("png")
 ```
 
-Laravel Omega detects `content_type` and `extension` from the file's bytes rather than from the name the user supplied. They're `None` for formats it doesn't recognize, such as plain text. Detection identifies the format but doesn't validate the contents.
+Laravel Omega detects `content_type` and `extension` from the file's bytes, not from the name the user supplied. They're `None` for formats it doesn't recognize, such as plain text. Detection identifies the format but doesn't validate the contents.
 
 > [!WARNING]
 > `client_name`, `client_extension`, and `client_content_type` return what the user's browser claimed. Never trust them to decide what a file is, and never use the client name as a path.
@@ -362,14 +340,14 @@ Laravel Omega detects `content_type` and `extension` from the file's bytes rathe
 <a name="keeping-uploaded-files"></a>
 ### Keeping uploaded files
 
-Laravel Omega saves uploads in the system's temporary directory. Once no request or other owner needs an upload, Omega deletes its temporary file. To keep an upload, copy it to a [filesystem disk](filesystem.md):
+Laravel Omega saves uploads in the system's temporary directory and deletes each one once no request or other owner needs it. To keep an upload, copy it to a [filesystem disk](filesystem.md):
 
 ```rust
 let path = avatar.store("avatars").disk("public").await?;
 let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 ```
 
-`store` generates a filename and adds an extension when Omega recognizes the file's contents. `store_as` uses your filename, not `client_name`. Both copy the upload to the disk and return a path relative to its root. Omit `.disk(...)` to use the default disk.
+`store` generates a filename and adds an extension when Laravel Omega recognizes the file's contents. `store_as` uses your filename, not `client_name`. Both copy the upload to the disk and return a path relative to its root. Omit `.disk(...)` to use the default disk.
 
 > [!NOTE]
 > `TMPDIR` changes the temporary directory. Some containers keep it in memory, so make sure it has room for your largest uploads.
@@ -377,7 +355,7 @@ let path = avatar.store_as("avatars", "profile.png").disk("public").await?;
 <a name="input-in-middleware"></a>
 ## Input in middleware
 
-[Middleware](middleware.md) receive a `Request` too, but the request doesn't read its body until something asks for it, so middleware that never look at input never wait for the body. To read body input in middleware, load it first:
+[Middleware](middleware.md) receive a `Request` too, but the request doesn't read its body until something asks for it. To read body input in middleware, load it first:
 
 ```rust
 request.load_input().await?;
@@ -401,7 +379,7 @@ input.remove("internal");
 <a name="transforming-input"></a>
 ### Transforming input
 
-To change input whenever it's read, without reading the body only for that, use `transform_input`. The transform runs on any input read so far, and again on the body once the request reads it. Transforms run in the order middleware added them:
+To change input whenever it's read, without forcing the body to load, use `transform_input`. The transform runs on any input read so far, and again on the body once the request reads it. Transforms run in the order middleware added them:
 
 ```rust
 #[middleware]
@@ -416,7 +394,7 @@ pub async fn lowercase_emails(mut request: Request, next: Next) -> Response {
 }
 ```
 
-Laravel Omega's own `TrimStrings` and `ConvertEmptyStringsToNull` middleware work this way.
+The built-in `TrimStrings` and `ConvertEmptyStringsToNull` middleware work this way.
 
 <a name="cookies"></a>
 ## Cookies
@@ -427,4 +405,4 @@ To read a cookie the browser sent, use `cookie`. Routes in the `web` middleware 
 let theme = request.cookie("theme");     // Option<String>
 ```
 
-To set or delete cookies, attach them to the response with [`with_cookie` and `without_cookie`](cookies.md#sending-cookies). Attaching cookies to the response doesn't change the cookies on the incoming request.
+To set or delete cookies, attach them to the response with [`with_cookie` and `without_cookie`](cookies.md#sending-cookies). That doesn't change the cookies on the incoming request.

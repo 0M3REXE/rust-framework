@@ -7,11 +7,11 @@
 //!    is built yet.
 //! 2. **Resolve.** A singleton is built once and shared from then on. A transient
 //!    binding is built on every resolution. A factory resolves the services it needs from its
-//!    [`Resolver`]. A missing service, a cycle or a failing factory fails that
+//!    [`Container`]. A missing service, a cycle or a failing factory fails that
 //!    resolution, and the next resolution tries a failed build again.
 //!
-//! When the application boots, providers' boot hooks receive the [`Container`]
-//! to validate services and initialize integrations. Handlers take an [`Inject`]
+//! When the application boots, providers' boot hooks receive a [`Container`]
+//! too, to validate services and initialize integrations. Handlers take an [`Inject`]
 //! argument. Middleware and anything else running in the application call
 //! [`resolve`].
 
@@ -52,7 +52,7 @@ use crate::task::Ticks;
 use crate::type_map::Shared;
 use crate::view::ViewConfig;
 
-type Factory = Arc<dyn Fn(Resolver) -> BoxFuture<'static, Result<Shared>> + Send + Sync>;
+type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Shared>> + Send + Sync>;
 
 enum Source {
     Instance(Shared),
@@ -122,6 +122,8 @@ pub struct Registrar {
     pub(crate) commands: Commands,
     pub(crate) schedule: Schedule,
     pub(crate) ticks: Ticks,
+    #[cfg(feature = "database")]
+    pub(crate) migrations: crate::db::Migrations,
     /// The crates whose services have been discovered.
     discovered_crates: HashSet<String>,
     /// The discovered registration running now, to attribute its bindings to.
@@ -151,6 +153,8 @@ impl Registrar {
             commands: Commands::default(),
             schedule: Schedule::default(),
             ticks: Ticks::default(),
+            #[cfg(feature = "database")]
+            migrations: crate::db::Migrations::default(),
             discovered_crates: HashSet::new(),
             discovering: None,
             discovered: HashMap::new(),
@@ -315,6 +319,19 @@ impl Registrar {
         &mut self.ticks
     }
 
+    /// Register a package's migrations, which run with the application's in name order. Build them
+    /// with [`migrations!`](crate::db::migrations!), which embeds them in the binary:
+    ///
+    /// ```ignore
+    /// fn register(&self, app: &mut Registrar) {
+    ///     app.migrations().add(laravel::db::migrations!("database/migrations"));
+    /// }
+    /// ```
+    #[cfg(feature = "database")]
+    pub const fn migrations(&mut self) -> &mut crate::db::Migrations {
+        &mut self.migrations
+    }
+
     /// Register a service that's already built.
     pub fn instance<T: Send + Sync + 'static>(&mut self, service: T) -> &mut Self {
         self.instance_as(Arc::new(service))
@@ -367,7 +384,7 @@ impl Registrar {
     pub fn bind<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         self.bind_as(move |app| factory(app).map(|built| built.map(Arc::new)))
@@ -391,7 +408,7 @@ impl Registrar {
     pub fn bind_as<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: ?Sized + Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Arc<T>>> + Send + 'static,
     {
         self.factory(factory, Lifetime::Transient)
@@ -399,7 +416,7 @@ impl Registrar {
 
     /// Register a service built by an async factory the first time it's
     /// resolved, then shared. The factory resolves the services it depends
-    /// on from the [`Resolver`] it's given, whatever order they were
+    /// on from the [`Container`] it's given, whatever order they were
     /// registered in. When the factory fails, the next resolution calls it again.
     ///
     /// Registering the same type again replaces the registration, so a later provider,
@@ -407,7 +424,7 @@ impl Registrar {
     pub fn singleton<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         self.singleton_as(move |app| factory(app).map(|built| built.map(Arc::new)))
@@ -446,7 +463,7 @@ impl Registrar {
     pub fn singleton_as<T, F, Fut>(&mut self, factory: F) -> &mut Self
     where
         T: ?Sized + Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Arc<T>>> + Send + 'static,
     {
         self.factory(factory, Lifetime::Singleton)
@@ -455,11 +472,11 @@ impl Registrar {
     fn factory<T, F, Fut>(&mut self, factory: F, lifetime: Lifetime) -> &mut Self
     where
         T: ?Sized + Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Arc<T>>> + Send + 'static,
     {
-        let factory: Factory = Arc::new(move |resolver| {
-            let built = factory(resolver);
+        let factory: Factory = Arc::new(move |container| {
+            let built = factory(container);
             Box::pin(async move { Ok(Arc::new(built.await?) as Shared) })
         });
 
@@ -520,7 +537,7 @@ impl Registrar {
     pub fn __service<T, F, Fut>(&mut self, factory: F, transient: bool) -> __Service<'_, T>
     where
         T: Send + Sync + 'static,
-        F: Fn(Resolver) -> Fut + Send + Sync + 'static,
+        F: Fn(Container) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
     {
         let lifetime = if transient {
@@ -616,7 +633,7 @@ impl<T: Send + Sync + 'static> __Service<'_, T> {
 ///
 /// The function's arguments are resolved as the service is built: [`Inject<T>`] and `Arc<T>`
 /// for other services, [`Section<T>`](struct@crate::config::Section) for a config section, and a
-/// [`Resolver`] for anything decided during the build. The function returns `laravel::Result<T>`,
+/// [`Container`] for anything decided during the build. The function returns `laravel::Result<T>`,
 /// where `T` is the service. It runs the first time `T` is resolved, as a factory given to
 /// [`Registrar::singleton`] does.
 ///
@@ -654,7 +671,7 @@ pub use laravel_omega_macros::singleton;
 ///
 /// Each field is resolved the way a [`#[singleton]`](singleton) function's arguments are: `Arc<T>`
 /// and [`Inject<T>`] for other services, [`Section<T>`](struct@crate::config::Section) for a config
-/// section, or a [`Resolver`]. Mark a field `#[service(default)]` to start it from its type's
+/// section, or a [`Container`]. Mark a field `#[service(default)]` to start it from its type's
 /// [`Default`] instead. Mark the struct `#[service(as = dyn Trait)]` to also register it under a
 /// trait contract. The struct is discovered like `#[singleton]` functions.
 ///
@@ -692,29 +709,29 @@ pub use laravel_omega_macros::Service;
 #[doc(hidden)]
 #[diagnostic::on_unimplemented(
     message = "`{Self}` can't be given to a service as it's built",
-    label = "expected `Inject<T>`, `Arc<T>`, `Section<T>` or `Resolver`",
+    label = "expected `Inject<T>`, `Arc<T>`, `Section<T>` or `Container`",
     note = "services receive other services as `Inject<T>` or `Arc<T>`, config sections as `Section<T>`, \
-            and a `Resolver` for anything else; mark a struct's field `#[service(default)]` to use its default"
+            and a `Container` for anything else; mark a struct's field `#[service(default)]` to use its default"
 )]
 pub trait __Dependency: Sized + Send + 'static {
-    fn resolve(resolver: &Resolver) -> impl Future<Output = Result<Self>> + Send;
+    fn resolve(container: &Container) -> impl Future<Output = Result<Self>> + Send;
 }
 
 impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
-    async fn resolve(resolver: &Resolver) -> Result<Self> {
-        resolver.resolve().await.map(Inject)
+    async fn resolve(container: &Container) -> Result<Self> {
+        container.resolve().await.map(Inject)
     }
 }
 
 impl<T: ?Sized + Send + Sync + 'static> __Dependency for Arc<T> {
-    async fn resolve(resolver: &Resolver) -> Result<Self> {
-        resolver.resolve().await
+    async fn resolve(container: &Container) -> Result<Self> {
+        container.resolve().await
     }
 }
 
-impl __Dependency for Resolver {
-    async fn resolve(resolver: &Resolver) -> Result<Self> {
-        Ok(resolver.clone())
+impl __Dependency for Container {
+    async fn resolve(container: &Container) -> Result<Self> {
+        Ok(container.clone())
     }
 }
 
@@ -948,8 +965,8 @@ impl Services {
         self.slot(TypeId::of::<T>())?.built()?.downcast_ref::<Arc<T>>().cloned()
     }
 
-    pub(crate) fn resolver(&self) -> Resolver {
-        Resolver {
+    pub(crate) fn container(&self) -> Container {
+        Container {
             config: Arc::clone(&self.0.config),
             services: Arc::downgrade(&self.0),
             dependent: None,
@@ -1036,7 +1053,7 @@ impl Services {
         };
         let factory = Arc::clone(factory);
         let lifetime = *lifetime;
-        let resolver = Resolver {
+        let container = Container {
             config: Arc::clone(&self.0.config),
             services: Arc::downgrade(&self.0),
             dependent: Some(scope.clone()),
@@ -1046,9 +1063,9 @@ impl Services {
         let app = self.0.app.clone();
 
         async move {
-            let built = run_factory(&app, scope, async move { factory(resolver).await })
+            let built = run_factory(&app, scope, async move { factory(container).await })
                 .await
-                .map_err(|error| error.for_boot(format!("building `{name}`, registered by {registered_by}, failed")));
+                .map_err(|error| error.context(format!("building `{name}`, registered by {registered_by}, failed")));
 
             if let Some(slot) = slot.upgrade().filter(|_| matches!(lifetime, Lifetime::Singleton)) {
                 *slot.state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {
@@ -1154,17 +1171,46 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
         })
 }
 
-/// Resolves the services a factory depends on, using each binding's lifetime.
+/// The application's services. Factories receive it to resolve the services they depend on,
+/// and providers' [`boot`](crate::foundation::ServiceProvider::boot) methods and the
+/// application's [`booted`](crate::foundation::ApplicationBuilder::booted) callbacks receive it
+/// to validate services and initialize integrations through their public APIs.
+///
+/// ```
+/// use laravel::container::Container;
+/// # pub struct Mailer;
+/// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
+///
+/// async fn boot(app: &Container) -> laravel::Result<()> {
+///     app.resolve::<Mailer>().await?.validate()
+/// }
+/// ```
+///
+/// Shared services can't be reconfigured by assigning their fields. Configure them in their
+/// factories instead:
+///
+/// ```compile_fail
+/// use laravel::container::Container;
+/// struct Mailer { sender: String }
+/// async fn boot(app: &Container) -> laravel::Result<()> {
+///     app.resolve::<Mailer>().await?.sender = "receipts@example.com".into();
+///     Ok(())
+/// }
+/// ```
+///
+/// A service may keep the container its factory received. It holds the services weakly, so it
+/// doesn't keep the application alive, and resolving through it after the application is gone
+/// fails.
 #[derive(Clone)]
-pub struct Resolver {
+pub struct Container {
     config: Arc<Config>,
-    /// Held weakly, so a service that keeps its factory's resolver doesn't keep the services alive.
+    /// Held weakly, so a service that keeps its factory's container doesn't keep the services alive.
     services: Weak<Inner>,
-    /// What the factory that received this resolver builds.
+    /// What the factory that received this container builds, if any.
     dependent: Option<BuildScope>,
 }
 
-impl Resolver {
+impl Container {
     /// The application's configuration, after every config file has run.
     #[must_use]
     pub fn config(&self) -> &Config {
@@ -1193,25 +1239,25 @@ impl Resolver {
         factory: F,
     ) -> impl Future<Output = Result<T>> + Send + 'static
     where
-        F: FnOnce(Resolver) -> Fut + Send + 'static,
+        F: FnOnce(Container) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T>> + Send + 'static,
         T: Send + 'static,
     {
         let scope = BuildScope::new(Product::Work(work.into()), Lifetime::Singleton, None);
-        let resolver = Self {
+        let container = Self {
             dependent: Some(scope.clone()),
             ..self.clone()
         };
 
         async move {
-            let services = resolver
+            let services = container
                 .services
                 .upgrade()
                 .ok_or_else(|| boot_error("the application was dropped before its services were built"))?;
             let app = services.app.clone();
             drop(services);
 
-            run_factory(&app, scope, async move { factory(resolver).await }).await
+            run_factory(&app, scope, async move { factory(container).await }).await
         }
     }
 
@@ -1221,73 +1267,14 @@ impl Resolver {
     }
 }
 
-impl fmt::Debug for Resolver {
+impl fmt::Debug for Container {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Resolver").finish_non_exhaustive()
+        f.debug_struct("Container").finish_non_exhaustive()
     }
 }
 
 pub(crate) fn boot_error(message: impl Into<String>) -> Error {
     Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message)
-}
-
-/// The application's services, as providers' [`boot`](crate::foundation::ServiceProvider::boot)
-/// methods and the application's [`booted`](crate::foundation::ApplicationBuilder::booted)
-/// callbacks receive them. Configure services in their factories. Boot hooks validate them
-/// and initialize integrations through their public APIs.
-///
-/// ```
-/// use laravel::container::Container;
-/// # pub struct Mailer;
-/// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
-///
-/// async fn boot(app: &Container) -> laravel::Result<()> {
-///     app.resolve::<Mailer>().await?.validate()
-/// }
-/// ```
-///
-/// Shared services can't be reconfigured by assigning their fields:
-///
-/// ```compile_fail
-/// use laravel::container::Container;
-/// struct Mailer { sender: String }
-/// async fn boot(app: &Container) -> laravel::Result<()> {
-///     app.resolve::<Mailer>().await?.sender = "receipts@example.com".into();
-///     Ok(())
-/// }
-/// ```
-#[derive(Clone)]
-pub struct Container {
-    services: Services,
-}
-
-impl Container {
-    pub(crate) const fn new(services: Services) -> Self {
-        Self { services }
-    }
-
-    /// The application's configuration.
-    #[must_use]
-    pub fn config(&self) -> &Config {
-        &self.services.0.config
-    }
-
-    /// Resolve a service using its binding's lifetime, as factories and requests do.
-    ///
-    /// # Errors
-    ///
-    /// Fails when no provider registered the service, or when building it fails.
-    pub async fn resolve<T: ?Sized + Send + Sync + 'static>(&self) -> Result<Arc<T>> {
-        self.services.resolve().await
-    }
-}
-
-impl fmt::Debug for Container {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Container")
-            .field("services", &self.services)
-            .finish_non_exhaustive()
-    }
 }
 
 /// A service from the container, from anywhere the application runs.

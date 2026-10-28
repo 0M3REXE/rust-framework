@@ -1225,3 +1225,82 @@ async fn a_renderer_that_panics_in_debug_mode_answers_json_with_the_panic() {
     assert!(message.ends_with(": a route"), "{message}");
     assert_eq!(response.json().as_object().unwrap().len(), 1, "{}", response.text());
 }
+
+#[laravel::http::middleware]
+async fn requires_api_key(request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+    match request.header("x-api-key") {
+        Some("explode") => panic!("the group middleware failed"),
+        Some(_) => Ok(next.run(request).await),
+        None => Err(laravel::abort(401)),
+    }
+}
+
+#[laravel::http::middleware]
+async fn requires_terms(mut request: Request, next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
+    request.load_input().await?;
+    if !request.has("terms") {
+        laravel::validation::invalid!(terms => "Accept the terms.");
+    }
+
+    Ok(next.run(request).await)
+}
+
+fn group_middleware_app() -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+            config.session.driver = laravel::config::session::Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing
+                .web(|route: &mut Router| {
+                    route.post("/posts", || async { "stored" });
+                })
+                .api(|route: &mut Router| {
+                    route.get("/status", || async { "ok" });
+                });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.api(|api| {
+                api.append(requires_api_key);
+            });
+            middleware.web(|web| {
+                web.append(requires_terms);
+            });
+        })
+        .create()
+}
+
+#[tokio::test]
+async fn errors_from_api_group_middleware_render_as_json() {
+    group_middleware_app()
+        .get("/api/status")
+        .await
+        .assert_unauthorized()
+        .assert_json(json!({ "message": "Unauthorized" }));
+}
+
+#[tokio::test]
+async fn panics_in_api_group_middleware_render_as_json() {
+    group_middleware_app()
+        .get("/api/status")
+        .header("x-api-key", "explode")
+        .await
+        .assert_server_error()
+        .assert_json(json!({ "message": "Server Error" }));
+}
+
+#[tokio::test]
+async fn invalid_input_from_web_group_middleware_redirects_back_with_errors() {
+    group_middleware_app()
+        .post("/posts")
+        .header("sec-fetch-site", "same-origin")
+        .header("referer", "http://localhost/posts/create")
+        .form([("title", "Hello")])
+        .await
+        .assert_redirect_to("http://localhost/posts/create")
+        .assert_session_has_errors(&["terms"]);
+}

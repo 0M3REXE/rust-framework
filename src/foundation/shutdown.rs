@@ -51,6 +51,21 @@ impl Shutdown {
         }
     }
 
+    /// Admit work that must finish because what it follows already happened, such as callbacks
+    /// for a committed transaction. Unlike [`Shutdown::background`], this admits work while
+    /// shutdown waits for requests in progress, since one of them may commit; only the cut-off
+    /// refuses it.
+    #[cfg(feature = "database")]
+    pub(crate) fn committed(&self) -> Option<Background> {
+        self.background.active.fetch_add(1, Ordering::AcqRel);
+        let work = Background(Arc::clone(&self.background));
+        if *self.stage.borrow() < Stage::CutOff {
+            Some(work)
+        } else {
+            None
+        }
+    }
+
     pub(crate) async fn background_finished(&self) {
         loop {
             let notified = self.background.finished.notified();
@@ -122,5 +137,23 @@ mod tests {
         assert!(waiting.as_mut().now_or_never().is_none());
         drop(second);
         assert!(waiting.as_mut().now_or_never().is_some());
+    }
+
+    #[cfg(feature = "database")]
+    #[tokio::test]
+    async fn committed_work_is_admitted_until_the_cut_off() {
+        let shutdown = Shutdown::new();
+        shutdown.begin();
+        let committed = shutdown
+            .committed()
+            .expect("work for a commit made while stopping is admitted");
+        let waiting = shutdown.background_finished();
+        tokio::pin!(waiting);
+        assert!(waiting.as_mut().now_or_never().is_none());
+        drop(committed);
+        assert!(waiting.as_mut().now_or_never().is_some());
+
+        shutdown.cut_off();
+        assert!(shutdown.committed().is_none());
     }
 }
