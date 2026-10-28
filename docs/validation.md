@@ -734,6 +734,22 @@ Presence rules look at the submitted input, before serde defaults. A submitted n
 
 Unlike ordinary rules, presence and acceptance rules run on missing and null values. Checkboxes can use a `bool` field. JSON `true` or form `"on"` satisfies `accepted`, and `false` or `"off"` satisfies `declined`.
 
+A browser doesn't submit an unchecked checkbox at all, so give a checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The remember field is required.":
+
+```rust
+#[derive(Deserialize, Validate)]
+struct Login {
+    #[validate(required, email)]
+    email: String,
+    #[validate(required)]
+    password: Password,
+    #[serde(default)]
+    remember: bool,
+}
+```
+
+An unchecked box then decodes as `false`. Rules still see the submitted input, so `accepted` on a defaulted field fails when the box is unchecked.
+
 Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
 
 <a name="database-records"></a>
