@@ -9,6 +9,10 @@
 - [Writing mailables](#writing-mailables)
     - [Message fields](#message-fields)
     - [Mail views](#mail-views)
+    - [Mail components](#mail-components)
+    - [Plain text versions](#plain-text-versions)
+    - [Customizing the layout](#customizing-the-layout)
+    - [Customizing the components](#customizing-the-components)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
     - [Queueing mail](#queueing-mail)
@@ -47,6 +51,7 @@ An email's body is a [view](views.md).
 | `from` | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `hello@example.com`, named after `APP_NAME` |
 | `queue_connection` | `MAIL_QUEUE_CONNECTION` | The default queue connection |
 | `queue` | `MAIL_QUEUE` | The connection's default queue |
+| `logo` | `MAIL_LOGO_URL` | None, so the [mail header](#mail-views) shows `APP_NAME` |
 | `mailers["resend"]` | `RESEND_KEY` | No key |
 | `mailers["ses"]` | `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_SESV2`, `SES_CONFIGURATION_SET`, and the AWS credentials | The AWS SDK's region and credentials |
 
@@ -136,7 +141,7 @@ impl Mailable for OrderShipped {
 
         Ok(Message::new()
             .subject(format!("Order #{} has shipped", self.order.id))
-            .html(view("mail.order-shipped", data! { order => self.order, url })))
+            .view(view("mail.order-shipped", data! { order => self.order, url })))
     }
 }
 ```
@@ -182,21 +187,149 @@ A send also fails without at least one recipient. Laravel Omega doesn't require 
 <a name="mail-views"></a>
 ### Mail views
 
-A mail view is an ordinary view in `resources/views`, and it can extend a layout:
+A mail view is an ordinary view in `resources/views`. Extend `laravel::mail.message` to give it Laravel Omega's frame: a header that links to `APP_URL`, and a footer. The header shows the image at `MAIL_LOGO_URL`, or your `APP_NAME` when it isn't set. Mail clients load the logo from its URL, so it must be public. Put the email's body in the `content` block:
 
 ```html
 <!-- resources/views/mail/order-shipped.html -->
-{% extends "mail.layout" %}
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
 
 {% block content %}
-    <p>Your order #{{ order.id }} is on its way.</p>
-    <a href="{{ url }}">Track your order</a>
+    <h1>Your order shipped</h1>
+    <p>Hi {{ user.name }}, order #{{ order.id }} is on its way.</p>
+
+    {% call mail.panel() %}Arriving {{ order.eta }}{% endcall %}
+
+    {{ mail.button("Track your order", url) }}
 {% endblock %}
 ```
 
-Mail views render without the current request. They don't receive data that `laravel::view::share` added for the request, the session, or a form's validation errors. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies.
+Pass the view to `view`, which sets the HTML body and [generates a plain text body](#plain-text-versions) from the same view:
 
-Laravel Omega doesn't inline CSS or generate a plain text body. To send a plain text version, pass a second view or a string to `text`. A view passed to `text` displays its data as it is, without escaping HTML, so `Q&A` stays `Q&A`.
+```rust
+Message::new()
+    .subject("Your order shipped")
+    .view(view("mail.order-shipped", data! { user, order, url }))
+```
+
+`html` and `text` set each body on its own instead. A view passed to `text` displays its data as it is, without escaping HTML, so `Q&A` stays `Q&A`. A body given with `text` replaces the generated one, whether you call `text` before or after `view`.
+
+Mail views render without the current request. They don't receive the session, a form's validation errors, or data that `laravel::view::share` added for the request. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies.
+
+<a name="mail-components"></a>
+### Mail components
+
+`laravel::mail.components` holds [macro components](templates.md#components-with-macros) for the parts most emails share. Import them in each view that uses them, as above:
+
+| Component | Shows |
+| --- | --- |
+| `mail.button(label, url, color="primary", align="left")` | A link styled as a button: black, or white with a border when `color` is `"secondary"`. `align` also takes `"center"` and `"right"`. The text body shows `label: url` |
+| `{% call mail.panel() %}..{% endcall %}` | A box that sets content apart. The text body indents it |
+| `{% call mail.table() %}..{% endcall %}` | A wrapper for an HTML `<table>`. The text body shows each row as cells separated by `\|` |
+| `{% call mail.subcopy() %}..{% endcall %}` | Fine print below the body. Put it in the `subcopy` block |
+| `mail.header(name, url, logo=none)` | The header row that `laravel::mail.message` shows. It shows the `logo` image, or `name` when there's no logo |
+| `{% call mail.footer() %}..{% endcall %}` | The footer row that `laravel::mail.message` shows |
+
+`laravel::mail.message` has these blocks:
+
+| Block | Holds | Default |
+| --- | --- | --- |
+| `content` | The email's body | Empty |
+| `subcopy` | Fine print, such as the button's URL | Empty |
+| `header` | The header row | `mail.header(app_name, app_url, logo=mail_logo)` |
+| `footer` | The footer row | `© {{ app_name }}. All rights reserved.` |
+| `head` | Extra tags in `<head>` | Empty |
+
+Every view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`.
+
+The frame is a 560-pixel column of black and gray text on white, in the system font. Its colors come from Tailwind's zinc scale. A `<style>` block in the frame styles the headings, paragraphs, links, lists, and tables in `content`. Some mail clients ignore `<style>` blocks, and Laravel Omega doesn't inline CSS, so the components carry inline styles. On screens narrower than 600 pixels, the column fills the width.
+
+The header shows the logo 32 pixels tall, and the width follows the image's proportions. Export the logo as a PNG that is 64 pixels tall, so it stays sharp on high-density screens. Keep it at most 400 pixels wide, so it fits on a phone. Gmail and Outlook don't show SVG images. Some mail clients block images until the reader allows them, and show the `alt` text, your `APP_NAME`, in their place.
+
+<a name="plain-text-versions"></a>
+### Plain text versions
+
+`view` renders the view twice. The first render is the HTML body. In the second render, the template variable `mail_text` is true, and each component gives simpler markup: a button becomes a paragraph with a link, and a panel becomes a quote. Laravel Omega then converts the second render to text:
+
+```text
+Acme: https://acme.test
+
+Your order shipped
+==================
+
+Hi Taylor, order #42 is on its way.
+
+    Arriving Friday
+
+Track your order: https://acme.test/orders/42/track
+
+© Acme. All rights reserved.
+```
+
+The conversion follows these rules:
+
+- A blank line separates paragraphs, headings, and other blocks. `<br>` starts a new line.
+- `<h1>` gets a line of `=` under it, and `<h2>` gets a line of `-`.
+- A link becomes `text: url`, or just the URL when its text is the URL. A `mailto:` link shows the address.
+- `<blockquote>` gets a four-space indent. List items start with `- `, or with numbers in `<ol>`.
+- A table marked `role="presentation"` is layout, so each cell becomes a block. Other tables become rows of cells separated by ` | `.
+- `<img>` becomes its `alt` text. The text leaves out `<head>`, `<style>`, `<script>`, and comments.
+- `<pre>` keeps its whitespace. Elsewhere, whitespace collapses to single spaces.
+
+The second render escapes HTML as the first does, and entities decode once, after the conversion. A customer named `<b>Ann</b>` therefore appears as `<b>Ann</b>` in both bodies, not as bold text or as an empty name. Laravel Omega doesn't wrap lines, because mail clients wrap plain text themselves.
+
+Your own templates can check `mail_text` too, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`.
+
+<a name="customizing-the-layout"></a>
+### Customizing the layout
+
+To give every email the same footer, header, or extra CSS, write your own base view. Extend `laravel::mail.message` and override its blocks:
+
+```html
+<!-- resources/views/mail/base.html -->
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block footer %}
+    {% call mail.footer() %}
+        Acme Inc. · <a href="{{ url('/settings/email') }}">Email preferences</a>
+    {% endcall %}
+{% endblock %}
+
+{% block head %}
+    <style>.content h1 { font-size: 20px; }</style>
+{% endblock %}
+```
+
+Then extend your base view instead of `laravel::mail.message`:
+
+```html
+<!-- resources/views/mail/order-shipped.html -->
+{% extends "mail.base" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Your order shipped</h1>
+    {{ mail.button("Track your order", url) }}
+{% endblock %}
+```
+
+Your base view can override the `header`, `footer`, `subcopy`, and `head` blocks. The [generated text body](#plain-text-versions) uses your blocks too, so the footer above appears in it as `Acme Inc. · Email preferences: https://acme.test/settings/email`.
+
+CSS in the `head` block comes after the frame's `<style>` block, so it can restyle headings, paragraphs, links, lists, and tables. They can't change the components' colors, because the components set their styles inline. To change those, [copy the components](#customizing-the-components).
+
+<a name="customizing-the-components"></a>
+### Customizing the components
+
+To change the components or the frame itself, copy its view from the framework's `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`. Keep the file name, and edit your copy:
+
+| Framework view | Your copy |
+| --- | --- |
+| `laravel::mail.components` | `resources/views/vendor/laravel/mail/components.html` |
+| `laravel::mail.message` | `resources/views/vendor/laravel/mail/message.html` |
+| `laravel::mail.layout` | `resources/views/vendor/laravel/mail/layout.html` |
+
+Laravel Omega uses your copy in place of its own view. A copy of `components.html` replaces every component, so keep the ones you don't change. In a component, `{% if mail_text %}` chooses the markup of the text render.
 
 <a name="sending-mail"></a>
 ## Sending mail
@@ -390,7 +523,7 @@ An SQS message holds at most 1 MiB, so a job with large bytes fails to dispatch 
 ```rust
 Message::new()
     .embed("logo", Attachment::from_path("resources/images/logo.png"))
-    .html(view("mail.welcome", data! { user }))
+    .view(view("mail.welcome", data! { user }))
 ```
 
 ```html
@@ -413,7 +546,7 @@ Message::new()
 
 Message::new()
     .subject("What's new in October")
-    .html(view("mail.changelog", data! { entries }))
+    .view(view("mail.changelog", data! { entries }))
     .with(resend::Topic::new("product-updates"));
 ```
 
@@ -615,4 +748,4 @@ app.mail().extend("postmark", async |app, definition| {
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail components, mail events, batch sending, notifications, or webhooks for bounces and complaints.
+Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail, CSS inlining, mail events, batch sending, notifications, or webhooks for bounces and complaints.

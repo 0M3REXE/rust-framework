@@ -70,6 +70,19 @@ fn views() -> TempDir {
                 "resources/views/mail/layout-text.html",
                 "Acme & Co: {% block body %}{% endblock %}",
             ),
+            (
+                "resources/views/mail/delivered.html",
+                r#"{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+{% block content %}
+<h1>Your order shipped</h1>
+<p>Hi {{ name }}, order #42 is on its way.</p>
+{% call mail.panel() %}Arriving Friday{% endcall %}
+{{ mail.button("Track your order", url) }}
+{% call mail.table() %}<table><tr><th>Item</th><th>Price</th></tr><tr><td>Mug</td><td>$12</td></tr></table>{% endcall %}
+{% endblock %}
+{% block subcopy %}{% call mail.subcopy() %}Trouble with the button? Paste {{ url }} into your browser.{% endcall %}{% endblock %}"#,
+            ),
         ],
     )
 }
@@ -228,6 +241,109 @@ async fn text_bodies_render_their_views_without_escaping_html() {
                 Some("<p>Q&amp;A: &lt;script&gt; isn&#039;t &quot;code&quot;</p>")
             );
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn views_render_the_html_body_and_generate_the_text_body() {
+    let root = views();
+    let app = configure(&root).with_env("APP_URL", "https://acme.test").create();
+    app.scope(async || {
+        let delivered = || {
+            view(
+                "mail.delivered",
+                data! { name => "Q&A <b>Ann</b>", url => "https://acme.test/track?a=1&b=2" },
+            )
+        };
+
+        let email = mail::render(Message::new().view(delivered())).unwrap();
+
+        assert_eq!(
+            email.text(),
+            Some(
+                "Acme: https://acme.test\n\n\
+                 Your order shipped\n==================\n\n\
+                 Hi Q&A <b>Ann</b>, order #42 is on its way.\n\n\
+                 \x20   Arriving Friday\n\n\
+                 Track your order: https://acme.test/track?a=1&b=2\n\n\
+                 Item | Price\nMug | $12\n\n\
+                 Trouble with the button? Paste https://acme.test/track?a=1&b=2 into your browser.\n\n\
+                 © Acme. All rights reserved."
+            )
+        );
+        let html = email.html().unwrap();
+        assert!(html.starts_with("<!DOCTYPE html>"), "{html}");
+        assert!(
+            html.contains(r#"<a href="https://acme.test/track?a=1&amp;b=2" class="button button-primary""#),
+            "{html}"
+        );
+        assert!(
+            html.contains(r#"class="panel-content""#) && html.contains(">Arriving Friday</td>"),
+            "{html}"
+        );
+        assert!(html.contains("Hi Q&amp;A &lt;b&gt;Ann&lt;/b&gt;"), "{html}");
+
+        for message in [
+            Message::new().text("Mine").view(delivered()),
+            Message::new().view(delivered()).text("Mine"),
+        ] {
+            assert_eq!(mail::render(message).unwrap().text(), Some("Mine"));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_mail_header_shows_the_configured_logo() {
+    let root = views();
+    let app = configure(&root)
+        .with_envs([
+            ("APP_URL", "https://acme.test"),
+            ("MAIL_LOGO_URL", "https://acme.test/logo.png"),
+        ])
+        .create();
+    app.scope(async || {
+        let email = mail::render(Message::new().view(view(
+            "mail.delivered",
+            data! { name => "Ann", url => "https://acme.test" },
+        )))
+        .unwrap();
+
+        let html = email.html().unwrap();
+        assert!(
+            html.contains(r#"<img src="https://acme.test/logo.png" alt="Acme""#),
+            "{html}"
+        );
+        assert!(
+            email.text().unwrap().starts_with("Acme: https://acme.test\n\n"),
+            "{:?}",
+            email.text()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn applications_override_mail_components_in_their_vendor_views() {
+    let root = views();
+    std::fs::create_dir_all(root.join("resources/views/vendor/laravel/mail")).unwrap();
+    std::fs::write(
+        root.join("resources/views/vendor/laravel/mail/components.html"),
+        r#"{% macro button(label, url) %}{% if mail_text %}<p>{{ label }} at {{ url }}</p>{% else %}<a class="mine" href="{{ url }}">{{ label }}</a>{% endif %}{% endmacro %}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("resources/views/mail/button.html"),
+        r#"{% import "laravel::mail.components" as mail %}{{ mail.button("Go", "https://acme.test") }}"#,
+    )
+    .unwrap();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let email = mail::render(Message::new().view(view("mail.button", ()))).unwrap();
+
+        assert_eq!(email.html(), Some(r#"<a class="mine" href="https://acme.test">Go</a>"#));
+        assert_eq!(email.text(), Some("Go at https://acme.test"));
     })
     .await;
 }

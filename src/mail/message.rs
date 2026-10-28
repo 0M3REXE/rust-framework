@@ -22,7 +22,7 @@ use crate::{Error, Result};
 ///     fn build(self) -> laravel::Result<Message> {
 ///         Ok(Message::new()
 ///             .subject(format!("Order #{} has shipped", self.order_id))
-///             .html(view("mail.order-shipped", data! {
+///             .view(view("mail.order-shipped", data! {
 ///                 order_id => self.order_id,
 ///                 tracking_url => self.tracking_url,
 ///             })))
@@ -61,7 +61,7 @@ impl Mailable for Message {
 /// let message = Message::new()
 ///     .subject("Your invoice")
 ///     .reply_to("billing@example.com")
-///     .html(view("mail.invoice", data! { total => "$42.00" }))
+///     .view(view("mail.invoice", data! { total => "$42.00" }))
 ///     .text("Your invoice is attached.")
 ///     .attach(Attachment::from_storage("invoices/42.pdf"))
 ///     .tag("category", "invoice");
@@ -139,9 +139,36 @@ impl Message {
         self
     }
 
-    /// The plain text body: a string, or a [`View`].
+    /// The plain text body: a string, or a [`View`]. Replaces the text body that
+    /// [`view`](Self::view) generates.
     pub fn text(mut self, body: impl Into<Body>) -> Self {
         self.text = Some(body.into());
+        self
+    }
+
+    /// The HTML body, and a plain text body generated from the same view.
+    ///
+    /// The view renders twice. The first render is the HTML body. In the second, the template
+    /// global `mail_text` is true, so the components in `laravel::mail.components` give simpler
+    /// markup. The email converts that render to text: paragraphs separated by blank lines, links
+    /// as `text: url`, headings underlined, and data tables as rows. A text body from
+    /// [`text`](Self::text) wins, whether you call it before or after this method.
+    ///
+    /// ```no_run
+    /// use laravel::mail::Message;
+    /// use laravel::view::{data, view};
+    ///
+    /// # fn example(url: String) {
+    /// let message = Message::new()
+    ///     .subject("Your order shipped")
+    ///     .view(view("mail.order-shipped", data! { url }));
+    /// # }
+    /// ```
+    pub fn view(mut self, view: View) -> Self {
+        if self.text.as_ref().is_none_or(Body::is_generated) {
+            self.text = Some(Body(BodyKind::TextVersion(Box::new(view.clone()))));
+        }
+        self.html = Some(view.into());
         self
     }
 
@@ -277,12 +304,18 @@ pub struct Body(BodyKind);
 enum BodyKind {
     View(Box<View>),
     Text(String),
+    /// A text body converted from the view's text render, set by [`Message::view`].
+    TextVersion(Box<View>),
 }
 
 impl Body {
+    const fn is_generated(&self) -> bool {
+        matches!(self.0, BodyKind::TextVersion(_))
+    }
+
     fn render(self) -> Result<String> {
         match self.0 {
-            BodyKind::View(view) => Ok(view.render_without_request()?.into_string()),
+            BodyKind::View(view) | BodyKind::TextVersion(view) => Ok(view.render_without_request()?.into_string()),
             BodyKind::Text(text) => Ok(text),
         }
     }
@@ -291,6 +324,9 @@ impl Body {
         match self.0 {
             BodyKind::View(view) => view.render_text_without_request(),
             BodyKind::Text(text) => Ok(text),
+            BodyKind::TextVersion(view) => Ok(super::text::from_html(
+                view.render_text_version_without_request()?.as_str(),
+            )),
         }
     }
 }
@@ -299,6 +335,7 @@ impl fmt::Debug for Body {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             BodyKind::View(view) => f.debug_tuple("Body").field(&view.name()).finish(),
+            BodyKind::TextVersion(view) => f.debug_tuple("TextVersion").field(&view.name()).finish(),
             BodyKind::Text(text) => f.debug_tuple("Body").field(&text.len()).finish(),
         }
     }

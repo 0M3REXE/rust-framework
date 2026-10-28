@@ -69,6 +69,18 @@ impl<E: Engine + ?Sized> Engine for Arc<E> {
     }
 }
 
+/// What a render produces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    /// HTML, with values escaped.
+    Html,
+    /// Plain text, such as a hand-written text body, with values displayed as they are.
+    PlainText,
+    /// HTML for an email's generated text body: escaped as HTML, with the mail components'
+    /// simple markup, before the email converts it to text.
+    TextVersion,
+}
+
 /// A view for an [`Engine`] to render: its file, its data, and the
 /// application's views.
 pub struct Template<'a> {
@@ -79,7 +91,7 @@ pub struct Template<'a> {
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
     pub(super) block: Option<&'a str>,
-    pub(super) plain_text: bool,
+    pub(super) format: Format,
     pub(super) finder: &'a Arc<ViewFinder>,
     pub(super) session: Option<&'a Session>,
     pub(super) config: &'a Config,
@@ -168,7 +180,12 @@ impl Template<'_> {
     /// escapes HTML must display values as they are then.
     #[must_use]
     pub const fn is_plain_text(&self) -> bool {
-        self.plain_text
+        matches!(self.format, Format::PlainText)
+    }
+
+    #[cfg(feature = "minijinja")]
+    pub(crate) const fn format(&self) -> Format {
+        self.format
     }
 
     /// The finder for the templates this one refers to, such as its layout.
