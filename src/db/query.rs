@@ -614,11 +614,11 @@ where
         let started = Instant::now();
         let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
         info.elapsed = started.elapsed().into();
-        if savepoint {
-            match &result {
-                Ok(_) => DB::TransactionManager::commit(&mut session).await?,
-                Err(_) => DB::TransactionManager::rollback(&mut session).await?,
-            }
+        if savepoint && result.is_ok() {
+            DB::TransactionManager::commit(&mut session).await?;
+        } else if savepoint {
+            // The query's error is the one to report, even when rolling back to the savepoint fails too.
+            let _ = DB::TransactionManager::rollback(&mut session).await;
         }
         let result = session.finish(result, &info);
         drop(session);

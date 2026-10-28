@@ -37,12 +37,12 @@ impl MissingDatabase {
             return Ok(None);
         }
 
-        // The writer's URL replaces the source's. Its hosts keep the source's database.
+        // The writer's URL, or a test's database, replaces the source. The writer's hosts stay.
+        let source = connection.writer_source();
         let mut server = connection.configuration().clone();
-        let source = match server.write.as_mut().and_then(|write| write.url.take()) {
-            Some(url) => Source::Url(url),
-            None => server.source.clone(),
-        };
+        if let Some(write) = server.write.as_mut() {
+            write.url = None;
+        }
         server.read = None;
         server.init_sql.clear();
         server.max_connections = 1;
@@ -72,7 +72,6 @@ impl MissingDatabase {
         }))
     }
 
-    /// Create the database on its server.
     /// Create the database through a connection to its server, beside `connection`.
     pub(super) async fn create(self, connection: &AnyConnection) -> Result<()> {
         let sql = match self.driver {

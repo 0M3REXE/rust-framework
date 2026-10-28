@@ -80,15 +80,12 @@ impl Migrations {
 
     /// A hash of every migration's name and contents, which changes when a migration is added,
     /// removed or edited.
-    fn fingerprint(&self) -> u32 {
-        self.by_name().values().fold(0x811c_9dc5_u32, |hash, migration| {
-            let bytes = migration
-                .name
-                .bytes()
-                .chain([0])
-                .chain(migration.checksum.to_le_bytes());
-            bytes.fold(hash, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193))
-        })
+    fn fingerprint(&self) -> String {
+        let bytes = self.by_name().into_values().flat_map(|migration| {
+            let name = migration.name.bytes().chain([0]);
+            name.chain(migration.checksum.to_le_bytes())
+        });
+        format!("{:016x}", fnv1a(bytes))
     }
 
     fn by_name(&self) -> BTreeMap<&'static str, &Migration> {
@@ -100,6 +97,13 @@ impl Migrations {
 }
 
 /// One migration, created by [`migrations!`](crate::db::migrations!).
+/// The 64-bit FNV-1a hash, which `migrations!` also computes for each file.
+fn fnv1a(bytes: impl IntoIterator<Item = u8>) -> u64 {
+    bytes.into_iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub struct Migration {

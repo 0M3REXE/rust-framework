@@ -732,8 +732,8 @@ impl ApplicationBuilder {
         self
     }
 
-    /// Give each test a database that its migrations built, and roll back what the test changed.
-    /// Use it in a test application, which runs with `APP_ENV=testing`:
+    /// Give each test a database of its own, built by the migrations, and roll back what the test
+    /// changed. Use it in a test application, which runs with `APP_ENV=testing`:
     ///
     /// ```ignore
     /// pub fn configure() -> ApplicationBuilder {
@@ -744,13 +744,13 @@ impl ApplicationBuilder {
     /// }
     /// ```
     ///
-    /// Nothing happens until a test queries the database. The first test in each process then
-    /// migrates the default connection's database, creating it if it doesn't exist. When the
-    /// migrations changed since the database was last migrated, it drops every table first, as
-    /// `migrate:fresh` does. After that, each connection runs the test on one physical connection,
-    /// inside a transaction that's never committed. The application's own transactions are savepoints
-    /// in it, and `db::after_commit` callbacks run when they commit. An in-memory SQLite database
-    /// starts empty for each test, so each test migrates its own.
+    /// A test that queries the database borrows a numbered copy of the default connection's
+    /// database, such as `laravel_test_1`, that no other running test uses. Laravel Omega creates
+    /// the copy if it doesn't exist, and rebuilds it as `migrate:fresh` does when the migrations
+    /// changed or a previous test committed to it. Each connection runs the test on one physical
+    /// connection, inside a transaction that's never committed. The application's own transactions
+    /// are savepoints in it, and `db::after_commit` callbacks run when they commit. An in-memory
+    /// SQLite database starts empty for each test, so each test migrates its own.
     ///
     /// See [Refreshing the database](https://github.com/laravel/omega-framework/blob/main/docs/testing.md#refreshing-the-database)
     /// for what a test can't do inside the transaction.

@@ -122,9 +122,15 @@ impl<DB: Backend> Connection<DB> {
         if let Some(preparing) = super::migrations::refresh::ready(&self.entry) {
             preparing.await?;
         }
-        self.entry
-            .pools()
-            .writer
+        let pools = self.entry.pools();
+        // In a test, reads use the writer, so a detached store takes the reader's pool instead: its
+        // own connection to the test's database, apart from the application's transactions.
+        let group = if self.detached && self.entry.testing.slot_source().is_some() {
+            &pools.reader
+        } else {
+            &pools.writer
+        };
+        group
             .acquire::<DB>(&self.entry, self.entry.config.write.as_ref(), None)
             .await
     }

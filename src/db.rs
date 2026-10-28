@@ -267,6 +267,19 @@ impl Entry {
         )
     }
 
+    /// Where writes go: a test's database, the writer's URL, or the connection's source.
+    fn writer_source(&self) -> crate::config::database::Source {
+        use crate::config::database::Source;
+
+        if let Some(source) = self.testing.slot_source() {
+            return source.clone();
+        }
+        match self.config.write.as_ref().and_then(|write| write.url.clone()) {
+            Some(url) => Source::Url(url),
+            None => self.config.source.clone(),
+        }
+    }
+
     fn pools(&self) -> Arc<Pools> {
         Arc::clone(&self.pools.lock().unwrap_or_else(PoisonError::into_inner))
     }
@@ -518,8 +531,8 @@ impl DatabaseManager {
         ))
     }
 
-    /// Refresh the database for tests: migrate the default connection's database when its
-    /// migrations changed, and run every connection's queries in a transaction that never commits.
+    /// Refresh the database for tests: give each test a database of its own, built from the
+    /// migrations, and run every connection's queries in a transaction that never commits.
     pub(crate) fn refresh_database(&self, migrations: Migrations) {
         let connection = self
             .registry

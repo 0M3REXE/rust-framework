@@ -225,7 +225,9 @@ impl Group {
             }
         }
 
-        let context = if entry.testing.is_enabled() && matches!(last_error, sqlx::Error::PoolTimedOut) {
+        // A pool with no connection timed out connecting, not waiting for a connection in use.
+        let held = pools.iter().any(|pool| pool.size() > 0);
+        let context = if entry.testing.is_enabled() && held && matches!(last_error, sqlx::Error::PoolTimedOut) {
             format!(
                 "couldn't acquire a connection to database `{}`: a test that refreshes the database runs on \
                  one connection, and an unfinished transaction or query is holding it",
@@ -261,9 +263,13 @@ const TESTING_ACQUIRE_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 
 fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>) -> Result<Vec<Pool<DB>>> {
     let config = &entry.config;
-    let source = match endpoint.and_then(|endpoint| endpoint.url.as_ref()) {
-        Some(url) => Cow::Owned(Source::Url(url.clone())),
-        None => Cow::Borrowed(&config.source),
+    // A test's database replaces the connection's, on its own host.
+    let slot = entry.testing.slot_source();
+    let endpoint = if slot.is_some() { None } else { endpoint };
+    let source = match (slot, endpoint.and_then(|endpoint| endpoint.url.as_ref())) {
+        (Some(slot), _) => Cow::Borrowed(slot),
+        (None, Some(url)) => Cow::Owned(Source::Url(url.clone())),
+        (None, None) => Cow::Borrowed(&config.source),
     };
     if !DB::accepts(&source) {
         return Err(Error::msg(

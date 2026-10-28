@@ -1,76 +1,183 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
 use laravel::Application;
 use laravel::config::Env;
-use laravel::db::{DatabaseManager, Migrations};
+use laravel::db::{AnyConnection, DatabaseManager, Migrations};
 use laravel::foundation::StartupError;
 
 use crate::migrations::{audits, users};
 use crate::support::TempDir;
 
 fn application(url: &str, migrations: Migrations) -> Application {
-    Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_ENV", "testing"),
-            ("DB_CONNECTION", "primary"),
-            ("DATABASE_URL", url),
-        ]))
-        .with_migrations(migrations)
-        .refresh_database()
-        .create()
+    configure(url).with_migrations(migrations).refresh_database().create()
+}
+
+fn configure(url: &str) -> laravel::foundation::ApplicationBuilder {
+    Application::configure().replace_env(Env::from_iter([
+        ("APP_ENV", "testing"),
+        ("DB_CONNECTION", "primary"),
+        ("DATABASE_URL", url),
+    ]))
+}
+
+/// Run one test's worth of work on a runtime of its own, as `#[laravel::test]` does. The test's
+/// connections close when its runtime ends, which gives its database back. Two tests that share a
+/// database wait for each other, so the work has a time limit.
+fn test<T>(work: impl AsyncFnOnce() -> laravel::Result<T>) -> laravel::Result<T> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async { tokio::time::timeout(Duration::from_secs(30), work()).await })
+        .expect("the test shouldn't wait for another")
+}
+
+async fn database(app: &Application) -> laravel::Result<AnyConnection> {
+    app.resolve::<DatabaseManager>().await.default_connection()
 }
 
 async fn count(app: &Application, sql: &'static str) -> laravel::Result<i64> {
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    Ok(connection.query(sql).scalar::<i64>().await?.unwrap_or(0))
+    Ok(database(app).await?.query(sql).scalar::<i64>().await?.unwrap_or(0))
 }
 
-#[tokio::test]
-async fn each_test_starts_from_the_migrated_database_and_its_changes_roll_back() -> laravel::Result<()> {
-    let root = TempDir::new("refresh-file");
-    let url = format!("sqlite://{}?mode=rwc", root.join("database.sqlite").display());
+fn sqlite(root: &TempDir) -> String {
+    format!("sqlite://{}", root.join("database.sqlite").display())
+}
+
+fn files(root: &TempDir) -> Vec<String> {
+    let mut files: Vec<_> = std::fs::read_dir(&**root)
+        .expect("the directory should be readable")
+        .map(|entry| {
+            entry
+                .expect("the entry should be readable")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name.ends_with(".sqlite"))
+        .collect();
+    files.sort();
+    files
+}
+
+#[test]
+fn tests_that_run_one_after_another_reuse_one_migrated_database() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-sequential");
+    let url = sqlite(&root);
 
     for _ in 0..2 {
+        test(async || {
+            let app = application(&url, users());
+            assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
+            database(&app)
+                .await?
+                .query("INSERT INTO users (email) VALUES ('taylor@laravel.com')")
+                .insert()
+                .await?;
+            assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
+            assert_eq!(count(&app, "SELECT COUNT(*) FROM migrations").await?, 2);
+            Ok(())
+        })?;
+    }
+
+    assert_eq!(files(&root), ["database_1.sqlite"]);
+    Ok(())
+}
+
+#[test]
+fn tests_that_run_at_the_same_time_get_databases_of_their_own() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-concurrent");
+    let url = sqlite(&root);
+
+    test(async || {
+        let first = application(&url, users());
+        let second = application(&url, users());
+        let insert = "INSERT INTO users (email) VALUES ('taylor@laravel.com')";
+
+        // The first test's transaction holds its database's write lock until the test ends...
+        database(&first).await?.query(insert).insert().await?;
+        tokio::time::timeout(Duration::from_secs(1), database(&second).await?.query(insert).insert())
+            .await
+            .expect("the second test shouldn't wait for the first")?;
+
+        assert_eq!(count(&first, "SELECT COUNT(*) FROM users").await?, 1);
+        assert_eq!(count(&second, "SELECT COUNT(*) FROM users").await?, 1);
+        Ok(())
+    })?;
+
+    assert_eq!(files(&root), ["database_1.sqlite", "database_2.sqlite"]);
+    Ok(())
+}
+
+#[test]
+fn a_database_that_a_test_committed_to_is_rebuilt_for_the_next_test() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-committed");
+    let url = sqlite(&root);
+
+    test(async || {
         let app = application(&url, users());
-        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
-        let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+        let connection = database(&app).await?;
         connection
             .query("INSERT INTO users (email) VALUES ('taylor@laravel.com')")
             .insert()
             .await?;
-        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
-        assert_eq!(count(&app, "SELECT COUNT(*) FROM migrations").await?, 2);
-        drop(connection);
-        drop(app);
-    }
-    Ok(())
+        // As a DDL statement on MySQL does, commit the test's transaction behind its back.
+        let mut native = connection.typed::<laravel::db::sqlx::Sqlite>()?.acquire().await?;
+        laravel::db::sqlx::raw_sql("COMMIT").execute(&mut *native).await?;
+        Ok(())
+    })?;
+
+    test(async || {
+        let app = application(&url, users());
+        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
+        Ok(())
+    })
+}
+
+#[test]
+fn changed_migrations_rebuild_the_database() -> laravel::Result<()> {
+    let root = TempDir::new("refresh-changed");
+    let url = sqlite(&root);
+    let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'audits')";
+
+    test(async || {
+        let app = application(&url, users());
+        assert_eq!(count(&app, tables).await?, 1);
+        Ok(())
+    })?;
+
+    test(async || {
+        let app = application(&url, audits());
+        assert_eq!(count(&app, tables).await?, 1);
+        assert_eq!(count(&app, "SELECT COUNT(*) FROM audits").await?, 0);
+        Ok(())
+    })
 }
 
 #[tokio::test]
 async fn application_transactions_commit_into_the_tests_transaction_and_run_after_commit_callbacks()
 -> laravel::Result<()> {
     let root = TempDir::new("refresh-transactions");
-    let url = format!("sqlite://{}?mode=rwc", root.join("database.sqlite").display());
-    let app = application(&url, users());
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    let committed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let app = application(&sqlite(&root), users());
+    let connection = database(&app).await?;
+    let committed = Arc::new(AtomicBool::new(false));
 
-    let flag = committed.clone();
-    app.scope(async || {
-        connection
-            .transaction(async |tx| {
-                assert_eq!(tx.level(), 1);
-                tx.query("INSERT INTO users (email) VALUES ('a@laravel.com')")
-                    .insert()
-                    .await?;
-                tx.after_commit(move || async move {
-                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                    Ok(())
-                })
-                .await
+    let flag = Arc::clone(&committed);
+    connection
+        .transaction(async |tx| {
+            assert_eq!(tx.level(), 1);
+            tx.query("INSERT INTO users (email) VALUES ('a@laravel.com')")
+                .insert()
+                .await?;
+            tx.after_commit(move || async move {
+                flag.store(true, Ordering::SeqCst);
+                Ok(())
             })
             .await
-    })
-    .await?;
-    assert!(committed.load(std::sync::atomic::Ordering::SeqCst));
+        })
+        .await?;
+    assert!(committed.load(Ordering::SeqCst));
 
     let failed = connection
         .transaction(async |tx| {
@@ -86,27 +193,11 @@ async fn application_transactions_commit_into_the_tests_transaction_and_run_afte
 }
 
 #[tokio::test]
-async fn changed_migrations_rebuild_the_database() -> laravel::Result<()> {
-    let root = TempDir::new("refresh-changed");
-    let url = format!("sqlite://{}?mode=rwc", root.join("database.sqlite").display());
-
-    let app = application(&url, users());
-    assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
-    drop(app);
-
-    let app = application(&url, audits());
-    let tables = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('users', 'audits')";
-    assert_eq!(count(&app, tables).await?, 1);
-    assert_eq!(count(&app, "SELECT COUNT(*) FROM audits").await?, 0);
-    Ok(())
-}
-
-#[tokio::test]
 async fn an_in_memory_database_is_migrated_for_each_test() -> laravel::Result<()> {
     for _ in 0..2 {
         let app = application("sqlite::memory:", users());
-        let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-        connection
+        database(&app)
+            .await?
             .query("INSERT INTO users (email) VALUES ('a@laravel.com')")
             .insert()
             .await?;
@@ -126,79 +217,153 @@ fn refreshing_outside_the_testing_environment_stops_the_application() {
     assert_eq!(error, StartupError::RefreshDatabase("local".into()));
 }
 
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
-async fn postgres_creates_the_database_and_a_failed_query_leaves_the_test_usable() -> laravel::Result<()> {
-    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
-    let name = format!("omega_refresh_{}", std::process::id());
+/// A database name of this process's own on `url`'s server, and the server's URL without it.
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+fn disposable(url: &str, purpose: &str) -> (String, String) {
     let (server, _) = url.rsplit_once('/').expect("the URL should name a database");
+    (
+        server.to_owned(),
+        format!("omega_refresh_{purpose}_{}", std::process::id()),
+    )
+}
+
+/// Drop a PostgreSQL test database's slots, even while their connections close.
+#[cfg(feature = "database-postgres")]
+fn drop_postgres_slots(server: &str, name: &str) -> laravel::Result<()> {
+    test(async || {
+        let admin = configure(&format!("{server}/postgres")).create();
+        for slot in [1, 2] {
+            let sql = format!("DROP DATABASE IF EXISTS {name}_{slot} WITH (FORCE)");
+            database(&admin)
+                .await?
+                .query(laravel::db::sqlx::AssertSqlSafe(sql))
+                .statement()
+                .await?;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+fn postgres_creates_a_database_for_each_concurrent_test_and_survives_failed_queries() -> laravel::Result<()> {
+    let (server, name) = disposable(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "concurrent");
     let url = format!("{server}/{name}");
+    let unique = "CREATE UNIQUE INDEX users_email_unique ON users (email)";
+    let insert = "INSERT INTO users (email) VALUES ('taylor@laravel.com')";
 
-    for _ in 0..2 {
-        let app = application(&url, users());
-        let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-        connection
-            .query("CREATE UNIQUE INDEX users_email_unique ON users (email)")
-            .statement()
-            .await?;
-        connection
-            .query("INSERT INTO users (email) VALUES ('a@laravel.com')")
-            .insert()
-            .await?;
-        let duplicate = connection
-            .query("INSERT INTO users (email) VALUES ('a@laravel.com')")
-            .insert()
-            .await;
-        assert!(duplicate.is_err());
-        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
-        drop(connection);
-        drop(app);
-    }
+    let ran = test(async || {
+        let first = application(&url, users());
+        let second = application(&url, users());
+        for app in [&first, &second] {
+            database(app).await?.query(unique).statement().await?;
+        }
 
-    let admin = Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_ENV", "testing"),
-            ("DB_CONNECTION", "postgres"),
-            ("DATABASE_URL", format!("{server}/postgres").as_str()),
-        ]))
-        .create();
-    let connection = admin.resolve::<DatabaseManager>().await.default_connection()?;
-    connection
-        .query(laravel::db::sqlx::AssertSqlSafe(format!(
-            "DROP DATABASE {name} WITH (FORCE)"
-        )))
-        .statement()
-        .await?;
-    Ok(())
+        database(&first).await?.query(insert).insert().await?;
+        // In a shared database, the second insert would wait for the first test's transaction.
+        tokio::time::timeout(Duration::from_secs(1), database(&second).await?.query(insert).insert())
+            .await
+            .expect("the second test shouldn't wait for the first")?;
+        assert!(database(&first).await?.query(insert).insert().await.is_err());
+        assert_eq!(count(&first, "SELECT COUNT(*) FROM users").await?, 1);
+        Ok(())
+    })
+    .and_then(|()| {
+        test(async || {
+            let app = application(&url, users());
+            assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
+            Ok(())
+        })
+    });
+
+    drop_postgres_slots(&server, &name)?;
+    ran
+}
+
+#[cfg(feature = "database-postgres")]
+#[test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+fn postgres_framework_stores_work_inside_an_application_transaction() -> laravel::Result<()> {
+    let (server, name) = disposable(&std::env::var("OMEGA_TEST_POSTGRES_URL")?, "stores");
+    let mut migrations = users();
+    migrations.add(laravel::db::migrations!("tests/fixtures/migrations/cache"));
+
+    let ran = test(async || {
+        let app = configure(&format!("{server}/{name}"))
+            .with_env("CACHE_STORE", "database")
+            .with_migrations(migrations)
+            .refresh_database()
+            .create();
+        app.scope(async || {
+            database(&app)
+                .await?
+                .transaction(async |tx| {
+                    tx.query("INSERT INTO users (email) VALUES ('taylor@laravel.com')")
+                        .insert()
+                        .await?;
+                    // The cache store runs apart from the application's transaction, as it does outside tests.
+                    tokio::time::timeout(
+                        Duration::from_secs(2),
+                        laravel::cache::put("greeting", "Hello", Duration::from_secs(60)),
+                    )
+                    .await
+                    .expect("the cache shouldn't wait for the transaction")
+                })
+                .await?;
+            assert_eq!(
+                laravel::cache::get::<String>("greeting").await?.as_deref(),
+                Some("Hello")
+            );
+            Ok(())
+        })
+        .await
+    });
+
+    drop_postgres_slots(&server, &name)?;
+    ran
 }
 
 #[cfg(feature = "database-mysql")]
-#[tokio::test]
+#[test]
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
-async fn mysql_creates_the_database_and_rolls_back_each_test() -> laravel::Result<()> {
+fn mysql_rebuilds_a_database_after_ddl_commits_a_tests_transaction() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
-    let name = format!("omega_refresh_{}", std::process::id());
-    let (server, database) = url.rsplit_once('/').expect("the URL should name a database");
-    let url = format!("{server}/{name}");
+    let (server, name) = disposable(&url, "ddl");
+    let slot = format!("{server}/{name}");
 
-    for _ in 0..2 {
-        let app = application(&url, users());
-        let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+    let ran = test(async || {
+        let app = application(&slot, users());
+        let connection = database(&app).await?;
         connection
-            .query("INSERT INTO users (id, email) VALUES (1, 'a@laravel.com')")
+            .query("INSERT INTO users (id, email) VALUES (1, 'taylor@laravel.com')")
             .insert()
             .await?;
-        assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 1);
-        drop(connection);
-        drop(app);
-    }
+        connection.query("CREATE TABLE leftovers (id INT)").statement().await?;
+        Ok(())
+    })
+    .and_then(|()| {
+        test(async || {
+            let app = application(&slot, users());
+            assert_eq!(count(&app, "SELECT COUNT(*) FROM users").await?, 0);
+            let leftovers = "SELECT COUNT(*) FROM information_schema.tables \
+                             WHERE table_schema = DATABASE() AND table_name = 'leftovers'";
+            assert_eq!(count(&app, leftovers).await?, 0);
+            Ok(())
+        })
+    });
 
-    let admin = application(&format!("{server}/{database}"), Migrations::default());
-    let connection = admin.resolve::<DatabaseManager>().await.default_connection()?;
-    connection
-        .query(laravel::db::sqlx::AssertSqlSafe(format!("DROP DATABASE `{name}`")))
-        .statement()
-        .await?;
-    Ok(())
+    test(async || {
+        let admin = configure(&url).create();
+        for number in [1, 2] {
+            let sql = format!("DROP DATABASE IF EXISTS `{name}_{number}`");
+            database(&admin)
+                .await?
+                .query(laravel::db::sqlx::AssertSqlSafe(sql))
+                .statement()
+                .await?;
+        }
+        Ok(())
+    })?;
+    ran
 }

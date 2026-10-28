@@ -140,6 +140,12 @@ impl AnyConnection {
         dispatch!(self, AnyConnection, connection => Self::new(connection.entry.sibling(config)))
     }
 
+    /// Where writes go: a test's database, the writer's URL, or the connection's source.
+    #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+    pub(crate) fn writer_source(&self) -> crate::config::database::Source {
+        dispatch!(self, AnyConnection, connection => connection.entry.writer_source())
+    }
+
     /// A handle whose queries run on the pool even inside a transaction of this connection.
     pub(crate) fn detached(self) -> Self {
         dispatch!(self, AnyConnection, connection => connection.detached().into())
