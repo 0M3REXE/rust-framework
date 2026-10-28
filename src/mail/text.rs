@@ -4,8 +4,8 @@
 //! the mail components' simple markup, and the application's own HTML around it. It parses that
 //! markup leniently into a small tree, then writes each element as text: paragraphs separated by
 //! blank lines, links as `text: url`, headings underlined, quotes indented, list items with
-//! markers, and data tables as rows of cells. Layout tables, marked `role="presentation"`, are
-//! read as plain blocks. Entities decode once, at the end of parsing, so values the view escaped
+//! markers, and data tables as rows of cells. It reads layout tables, marked
+//! `role="presentation"`, as plain blocks. Entities decode once, at the end of parsing, so values the view escaped
 //! come out as written.
 
 /// The plain text version of an email's HTML.

@@ -219,7 +219,7 @@ Message::new()
 
 `html` and `text` set each body on its own instead. A view passed to `text` displays its data as it is, without escaping HTML, so `Q&A` stays `Q&A`. A body given with `text` replaces the generated one, whether you call `text` before or after `view`.
 
-Mail views render without the current request. They don't receive data that `laravel::view::share` added for the request, the session, or a form's validation errors. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies. Laravel Omega doesn't inline CSS.
+Mail views render without the current request. They don't receive the session, a form's validation errors, or data that `laravel::view::share` added for the request. Data that `with_views` [shares with every view](views.md#sharing-data-with-all-views) still applies.
 
 <a name="mail-components"></a>
 ### Mail components
@@ -247,7 +247,7 @@ Mail views render without the current request. They don't receive data that `lar
 
 Every view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`.
 
-The frame is a 560-pixel column of black and gray text on white, with the system font. Its colors come from Tailwind's zinc scale. Headings, paragraphs, links, lists, and tables in `content` get their styles from a `<style>` block in the frame. The components set their styles inline, because some mail clients ignore `<style>` blocks. On screens narrower than 600 pixels, the column fills the width.
+The frame is a 560-pixel column of black and gray text on white, in the system font. Its colors come from Tailwind's zinc scale. A `<style>` block in the frame styles the headings, paragraphs, links, lists, and tables in `content`. Some mail clients ignore `<style>` blocks, and Laravel Omega doesn't inline CSS, so the components carry inline styles. On screens narrower than 600 pixels, the column fills the width.
 
 <a name="plain-text-versions"></a>
 ### Plain text versions
@@ -271,22 +271,22 @@ Track your order: https://acme.test/orders/42/track
 
 The conversion follows these rules:
 
-- Paragraphs, headings, and other blocks are separated by a blank line. `<br>` starts a new line.
-- `<h1>` is underlined with `=`, and `<h2>` with `-`.
+- A blank line separates paragraphs, headings, and other blocks. `<br>` starts a new line.
+- `<h1>` gets a line of `=` under it, and `<h2>` gets a line of `-`.
 - A link becomes `text: url`, or just the URL when its text is the URL. A `mailto:` link shows the address.
-- `<blockquote>` is indented four spaces. List items start with `- `, or with numbers in `<ol>`.
+- `<blockquote>` gets a four-space indent. List items start with `- `, or with numbers in `<ol>`.
 - A table marked `role="presentation"` is layout, so each cell becomes a block. Other tables become rows of cells separated by ` | `.
-- `<img>` becomes its `alt` text. `<head>`, `<style>`, `<script>`, and comments are left out.
+- `<img>` becomes its `alt` text. The text leaves out `<head>`, `<style>`, `<script>`, and comments.
 - `<pre>` keeps its whitespace. Elsewhere, whitespace collapses to single spaces.
 
-The second render escapes HTML as the first does, and entities decode once, after the conversion. A customer named `<b>Ann</b>` therefore appears as `<b>Ann</b>` in both bodies, not as bold text or as an empty name. Lines aren't wrapped, because mail clients wrap plain text themselves.
+The second render escapes HTML as the first does, and entities decode once, after the conversion. A customer named `<b>Ann</b>` therefore appears as `<b>Ann</b>` in both bodies, not as bold text or as an empty name. Laravel Omega doesn't wrap lines, because mail clients wrap plain text themselves.
 
 Your own templates can check `mail_text` too, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`.
 
 <a name="customizing-the-components"></a>
 ### Customizing the components
 
-To change the components, the layout, or the frame, copy the view from the framework's `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/` under the same name, and edit your copy:
+To change the components, the layout, or the frame, copy its view from the framework's `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`. Keep the file name, and edit your copy:
 
 | Framework view | Your copy |
 | --- | --- |

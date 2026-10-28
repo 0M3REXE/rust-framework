@@ -409,7 +409,7 @@ MiniJinja provides these functions:
 | `namespace(..)` | An object that keeps values set inside loops. See [Setting variables](#setting-variables). |
 | `debug()` | Everything the template can see. See [Debugging templates](#debugging-templates). |
 
-Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`, and `mail_text`, which is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
+Laravel Omega adds its [helpers](#laravels-helpers): `vite(..)`, `vite_react_refresh()`, `url(..)`, `route(..)`, `vendor_asset(..)`, `csrf_token()`, `csrf_field()`, `old(..)`, `error(..)`, `session(..)`, and `attributes(..)` for [components](#component-attributes). Every view can also read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`. `mail_text` is true only while an email's [text body](mail.md#plain-text-versions) renders. Data with the same names replaces them.
 
 <a name="layouts"></a>
 ## Layouts

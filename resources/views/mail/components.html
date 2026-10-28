@@ -5,8 +5,8 @@
     Each email renders twice: once as its HTML body, and once as markup that becomes its plain text
     body. `mail_text` is true in the second render, so a component can give simpler markup there.
 
-    Styles are inline, because Gmail and Outlook drop or ignore much of a `<style>` block. Colors
-    are Tailwind's zinc scale: 50 #fafafa, 200 #e4e4e7, 500 #71717b, 900 #18181b, 950 #09090b.
+    Styles are inline, because some mail clients ignore `<style>` blocks. Colors are Tailwind's
+    zinc scale as hex.
 -#}
 
 {% macro button(label, url, color="primary", align="left") -%}

@@ -150,9 +150,9 @@ impl Message {
     ///
     /// The view renders twice. The first render is the HTML body. In the second, the template
     /// global `mail_text` is true, so the components in `laravel::mail.components` give simpler
-    /// markup, and the email converts that render to text: paragraphs separated by blank lines, links as
-    /// `text: url`, headings underlined, and data tables as rows. A text body given with
-    /// [`text`](Self::text) is kept, whether you set it before or after this one.
+    /// markup. The email converts that render to text: paragraphs separated by blank lines, links
+    /// as `text: url`, headings underlined, and data tables as rows. A text body from
+    /// [`text`](Self::text) wins, whether you call it before or after this method.
     ///
     /// ```no_run
     /// use laravel::mail::Message;

@@ -1027,7 +1027,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
 | `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
 | `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |
-| Markdown mailables with `<x-mail::message>`, `<x-mail::button>`, and other components | Views extend `laravel::mail.message` and import macros from `laravel::mail.components`. `Message::view` generates the text body from the same view. There's no Markdown, no CSS inlining, and no themes. The components set their styles inline, and `MAIL_LOGO_URL` replaces the app's name in the header |
+| Markdown mailables with `<x-mail::message>`, `<x-mail::button>`, and other components | Views extend `laravel::mail.message` and import macros from `laravel::mail.components`. `Message::view` generates the text body from the same view. There's no Markdown, no CSS inlining, and no themes. The components carry inline styles. To show a logo in the header, set `MAIL_LOGO_URL` |
 | `php artisan vendor:publish --tag=laravel-mail` | Copy a view into `resources/views/vendor/laravel/mail/` |
 | `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable. `assert_queued_where` predicates also read the job's `queue()`, `connection()`, and `delay()` |
 
