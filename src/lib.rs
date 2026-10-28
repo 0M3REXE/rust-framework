@@ -156,7 +156,8 @@ pub use crate::view::view;
 ///
 /// The attribute is [`once`](fn@crate::once) and [`once_for`] for a whole function. Later calls with equal
 /// arguments get a clone of the first call's result, and calls running at the same time share
-/// one computation. A result that's an error is remembered too.
+/// one computation, even when one of them stops waiting. A result that's an error is remembered
+/// too.
 ///
 /// ```no_run
 /// # #[derive(Clone)] pub struct Team;
@@ -180,8 +181,8 @@ pub use crate::view::view;
 ///
 /// The function's arguments are its key, so they must be owned values that implement
 /// [`Hash`](std::hash::Hash), such as a `u64` or a `String`, and its result must be `Clone`.
-/// Return an `Arc` to avoid cloning large values. The attribute doesn't support generic
-/// functions or methods that take `self`.
+/// Return an `Arc` to avoid cloning large values. The function's future must be `Send`. The
+/// attribute doesn't support generic functions or methods that take `self`.
 ///
 /// ```compile_fail
 /// #[laravel::once]
