@@ -58,6 +58,7 @@ use subtle::ConstantTimeEq;
 
 pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser};
+pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 pub use self::passwords::Passwords;
 use crate::container::Services;
@@ -191,7 +192,11 @@ pub trait UserProvider: Send + Sync + 'static {
     /// The users this provider finds.
     type User: Authenticatable;
 
-    /// The user with this ID, which the session or a remember cookie holds.
+    /// The user with this ID, which the session or a remember cookie holds. It runs on every
+    /// request that asks for the user.
+    ///
+    /// Add the conditions a logged-in user must keep meeting here, such as an account that isn't
+    /// suspended. A user it doesn't find is logged out.
     ///
     /// # Errors
     ///
@@ -202,8 +207,9 @@ pub trait UserProvider: Send + Sync + 'static {
 
     /// The user who logs in as `login`, such as by their email address.
     ///
-    /// Add the conditions a user must meet to log in here, such as an active account or the
-    /// current tenant, so a user who doesn't meet them isn't found.
+    /// Add the conditions a user must meet to log in here, such as the current tenant, so a user
+    /// who doesn't meet them isn't found. This doesn't log out users who are already logged in. For
+    /// a condition that should, such as a suspended account, add it to [`find`](Self::find) too.
     ///
     /// # Errors
     ///
