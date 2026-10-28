@@ -208,7 +208,10 @@ impl Group {
         let mut last_error = sqlx::Error::PoolClosed;
         for offset in 0..pools.len() {
             let index = (start + offset) % pools.len();
-            match pools[index].acquire().await {
+            // SQLx's acquire future holds its whole connect and TLS handshake. Erasing its type keeps...
+            // that depth out of every future that acquires, which rustc's layout and `Send` checks walk...
+            let acquire: BoxFuture<'static, sqlx::Result<PoolConnection<DB>>> = Box::pin(pools[index].acquire());
+            match acquire.await {
                 Ok(connection) => {
                     if let Some(state) = state {
                         *state.reader.lock().unwrap_or_else(PoisonError::into_inner) = Some((self.id, index));

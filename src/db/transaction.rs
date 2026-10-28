@@ -130,7 +130,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
         // An interrupted begin leaves server state uncertain, including the parent of a savepoint...
         inner.invalidated.set();
-        DB::TransactionManager::begin(&mut inner, None).await?;
+        erased(DB::TransactionManager::begin(&mut inner, None)).await?;
         inner.open = true;
         inner.invalidated.clear();
 
@@ -245,7 +245,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
         // Interrupted lifecycle commands leave the entire physical transaction's state uncertain...
         self.inner.invalidated.set();
-        if let Err(error) = DB::TransactionManager::commit(&mut self.inner).await {
+        if let Err(error) = erased(DB::TransactionManager::commit(&mut self.inner)).await {
             let error = Error::from(error);
             if !super::is_lost_connection(&error)
                 && error
@@ -274,7 +274,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     pub async fn rollback(mut self) -> Result<()> {
         if !self.inner.invalidated.is_set() {
             self.inner.invalidated.set();
-            DB::TransactionManager::rollback(&mut self.inner).await?;
+            erased(DB::TransactionManager::rollback(&mut self.inner)).await?;
             self.inner.invalidated.clear();
         }
         self.inner.open = false;
@@ -379,4 +379,12 @@ impl<DB: Backend> DerefMut for Transaction<'_, DB> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.inner
     }
+}
+
+/// Erase a SQLx transaction future's type, so its connection internals stay out of every caller's...
+/// future type, where rustc's layout and `Send` checks would walk them...
+fn erased<'a>(
+    future: impl Future<Output = sqlx::Result<()>> + Send + 'a,
+) -> futures_util::future::BoxFuture<'a, sqlx::Result<()>> {
+    Box::pin(future)
 }
