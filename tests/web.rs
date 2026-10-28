@@ -1307,3 +1307,27 @@ async fn cookie_sessions_too_large_for_browsers_are_reported_in_production() {
         "{reported:?}"
     );
 }
+
+#[tokio::test]
+async fn flushing_the_session_keeps_its_csrf_token() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| configure(config, Driver::Memory))
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/flush", |session: Session| async move {
+                    session.flush();
+                });
+                route.post("/echo", echo);
+            });
+        })
+        .create();
+    let flushed = app.post("/flush").await;
+    let xsrf = received_cookie(&flushed, "XSRF-TOKEN").unwrap();
+
+    cross_site(&app)
+        .with_cookies_from(&flushed)
+        .header("x-xsrf-token", &xsrf)
+        .await
+        .assert_ok();
+}

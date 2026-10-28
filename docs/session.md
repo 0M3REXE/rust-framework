@@ -203,7 +203,7 @@ session.now("status", "Task was successful!");
 <a name="deleting-data"></a>
 ### Deleting data
 
-The `forget` method removes a piece of data from the session. To remove all data from the session, use `flush`:
+The `forget` method removes a piece of data from the session. To remove all data from the session, use `flush`. It keeps the [CSRF token](csrf.md), so the user's open forms still submit:
 
 ```rust
 session.forget("name");

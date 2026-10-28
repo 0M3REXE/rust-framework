@@ -190,9 +190,15 @@ impl Session {
         self.store().remove(key);
     }
 
-    /// Remove every value.
+    /// Remove every value except the CSRF token, which forms and the
+    /// `XSRF-TOKEN` cookie keep sending until the session is invalidated.
     pub fn flush(&self) {
-        self.store().attributes.clear();
+        let mut store = self.store();
+        let token = store.attributes.remove("_token");
+        store.attributes.clear();
+        if let Some(token) = token {
+            store.attributes.insert("_token".to_owned(), token);
+        }
     }
 
     /// All values.
@@ -616,8 +622,12 @@ mod tests {
         assert!(session.has("b"));
         assert_eq!(session.all().get("b"), Some(&Value::from(2)));
 
+        let token = session.token();
         session.flush();
-        assert!(session.all().is_empty());
+        assert_eq!(
+            session.all(),
+            Map::from_iter([("_token".to_owned(), Value::from(token))])
+        );
     }
 
     #[test]
