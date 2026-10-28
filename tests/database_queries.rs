@@ -420,7 +420,15 @@ async fn escaped_literals_round_trip_and_reject_values_sql_cannot_represent() ->
         Some(bytes)
     );
     assert_eq!(connection.escape(None::<i64>)?.as_str(), "NULL");
-    assert_eq!(connection.escape(-7_i64)?.as_str(), "-7");
+    for literal in [connection.escape(-7_i64)?, connection.escape(-7.0_f64)?] {
+        let sql = format!("SELECT CAST(10-{} AS INTEGER)", literal.as_str());
+        assert_eq!(
+            connection.query(sqlx::AssertSqlSafe(sql)).scalar::<i64>().await?,
+            Some(17),
+            "a negative literal after a minus must not start a comment: {}",
+            literal.as_str()
+        );
+    }
     assert!(connection.escape(f64::NAN).is_err());
     assert!(connection.escape("contains\0nul").is_err());
     Ok(())
