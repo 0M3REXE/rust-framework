@@ -161,7 +161,7 @@ Routing follows the query method you call, because Laravel Omega never parses yo
 | `unprepared` | Writer | After success |
 | Queries through a transaction | Its writer | Same as above |
 
-Reads use the writer instead when you force it, or when the connection is `sticky` and the current scope has modified records. While a [transaction](#transactions) is open on the connection in the current scope, reads go through the transaction. Each HTTP request, console command, and `Application::scope` starts with fresh state. Rolling back a transaction doesn't clear the modified state. Outside an application context, reads always use the writer.
+Reads use the writer instead when you force it, or when the connection is `sticky` and the current scope has modified records. Queries through a [transaction](#transactions) always use its writer. Each HTTP request, console command, and `Application::scope` starts with fresh state. Rolling back a transaction doesn't clear the modified state. Outside an application context, reads always use the writer.
 
 With multiple hosts, Laravel Omega picks one at random and tries another host if one fails to connect. A configured reader that's unavailable returns an error rather than quietly falling back to the writer. `max_connections` and `acquire_timeout` apply to each host's pool separately.
 
@@ -722,7 +722,17 @@ db::transaction(async |tx| {
 The closure is an async closure, so it can borrow the transaction and your local variables across awaits. It can also return a value. To run a transaction on another connection, call `transaction` on that connection, such as `db::connection("reporting")?.transaction(..)`.
 
 > [!WARNING]
-> Queries join the transaction only when they run through it, using `tx.query(...)` or `db::query!(tx, ...)`. A query on the same connection that doesn't go through the transaction, such as a connection-free `db::query!` or one in a service you call, would run on a separate pooled connection, outside the transaction. So it returns an error straight away instead. Queries on other connections run normally, and so do the database cache, session, and queue stores, which keep their own state apart from your data. A service that should take part in a transaction needs the transaction passed to it, such as `orders.close(tx, id)` taking `&mut AnyTransaction<'_>`. Likewise, calling `transaction` or `begin` on another connection inside the closure starts a separate transaction. On the same connection it returns an error straight away, because a second writer would wait for the transaction around it. Use `tx.begin()` to nest.
+> Queries join the transaction only when they run through it, using `tx.query(...)` or `db::query!(tx, ...)`. Inside the closure, a query on the same connection that doesn't go through the transaction would run on a separate pooled connection, outside the transaction. So it returns an error straight away instead. That includes code you didn't write for the transaction:
+>
+> - A connection-free `db::query!`, such as one in a service or helper you call.
+> - The [`unique` and `exists` validation rules](validation.md#database-records), which query the default connection.
+> - A user provider or event listener whose queries don't take a transaction.
+>
+> Validate input before the transaction begins. A service that should take part in a transaction needs the transaction passed to it, such as `orders.close(tx, id)` taking `&mut AnyTransaction<'_>`. Queries on other connections run normally, and so do the database cache, session, and queue stores, which keep their own state apart from your data.
+>
+> Likewise, calling `transaction` or `begin` on another connection inside the closure starts a separate transaction. On the same connection it returns an error straight away, because a second writer would wait for the transaction around it. Use `tx.begin()` to nest.
+>
+> These checks apply inside `transaction` closures and `tx.scope`. A transaction from `db::begin` or `begin` has no closure, so outside `tx.scope`, a query beside it runs on another pooled connection. It can't see the transaction's uncommitted changes, and it can wait on the transaction's locks or for a free connection. Run that code inside `tx.scope` to get the error instead.
 
 To manage a transaction yourself, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
