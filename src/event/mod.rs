@@ -51,7 +51,8 @@ use crate::context::Context;
 /// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
 /// The first argument is an [`Event<T>`](struct@Event), followed by up to fifteen
-/// `Inject<T>` arguments. Return `()` or `laravel::Result<()>`.
+/// `Inject<T>` services and [`Section<T>`](crate::config::Section) config sections.
+/// Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
 /// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].
 ///
@@ -225,7 +226,7 @@ pub struct Dispatcher {
 impl Dispatcher {
     /// Append a function or closure, inferring its event and injected service types.
     ///
-    /// The event is the first argument. Other arguments must be `Inject<T>`.
+    /// The event is the first argument. Other arguments must be `Inject<T>` or `Section<T>`.
     /// Listeners are async and return `()` or `laravel::Result<()>`.
     ///
     /// ```
@@ -530,8 +531,8 @@ fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation
 /// infer the argument types. Applications register listeners through [`Dispatcher::listen`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't an event listener",
-    label = "expected an async function taking `Event<T>` and `Inject<T>` services",
-    note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services, and returns `()` or `laravel::Result<()>`"
+    label = "expected an async function taking `Event<T>`, `Inject<T>` services and `Section<T>` config sections",
+    note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services or `Section<T>` config sections, and returns `()` or `laravel::Result<()>`"
 )]
 pub trait Listener<E, Args>: Send + Sync + 'static {
     /// Whether the listener always waits for the active database transaction to commit.
@@ -559,9 +560,18 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
     }
 }
 
+impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
+    fn resolve(_listener: &'static str) -> impl Future<Output = Result<Self>> + Send {
+        let section = Self::of(Context::expect("event listener injection").config());
+
+        std::future::ready(section)
+    }
+}
+
 mod sealed {
     pub trait Dependency {}
     impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
+    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
 }
 
 macro_rules! listener {

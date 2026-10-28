@@ -42,7 +42,7 @@ pub struct OrderPlaced {
 }
 ```
 
-A listener takes an `Event<T>` as its first argument, followed by up to fifteen `Inject<T>` services, and returns `()` or `laravel::Result<()>`:
+A listener takes an `Event<T>` as its first argument. Up to fifteen `Inject<T>` services and [config sections](configuration.md#your-own-config-sections) as `Section<T>` may follow, in any order. The listener returns `()` or `laravel::Result<()>`:
 
 ```rust
 use laravel::container::Inject;
