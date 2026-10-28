@@ -750,6 +750,30 @@ async fn failures_show_the_page_rather_than_its_head() {
 }
 
 #[tokio::test]
+async fn failures_name_a_server_error_without_its_debug_page() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_DEBUG", "true")]))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/", || async {
+                    Err::<(), _>(laravel::abort_with(500, "the disk is gone"))
+                });
+            });
+        })
+        .create();
+    let response = app.get("/").await;
+
+    let message = failure(|| {
+        response.assert_ok();
+    });
+
+    assert_eq!(
+        message,
+        "expected status 200 OK, got 500 Internal Server Error\n\n500 Internal Server Error\n\nThe error: the disk is gone (laravel::error::HttpError)"
+    );
+}
+
+#[tokio::test]
 async fn header_failures_show_the_response() {
     let response = app().get("/").await;
 

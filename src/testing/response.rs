@@ -1159,10 +1159,15 @@ impl TestResponse {
     }
 
     fn excerpt(&self) -> String {
-        let body = String::from_utf8_lossy(&self.body);
         let is_html = self
             .header("content-type")
             .is_some_and(|content_type| content_type.starts_with("text/html"));
+        // A server error's page, such as the debug page, only renders the error the diagnosis names...
+        if is_html && self.status.is_server_error() && self.handled.is_some() {
+            return String::new();
+        }
+
+        let body = String::from_utf8_lossy(&self.body);
         let body = match body.find("<body") {
             Some(start) if is_html => &body[start..],
             _ => &body,
