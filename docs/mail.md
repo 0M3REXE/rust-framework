@@ -259,6 +259,18 @@ mail::to(["taylor@laravel.com", "james@laravel.com"]);
 mail::to(&team.members).cc(&manager).bcc("audit@example.com");
 ```
 
+The same conversion covers an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), so a handler can send to the logged-in user:
+
+```rust
+use laravel::auth::Authenticated;
+
+async fn resend_welcome(user: Authenticated<User>) -> laravel::Result<&'static str> {
+    mail::to(&user).queue(Welcome).await?;
+
+    Ok("We've sent the welcome email again.")
+}
+```
+
 The recipients a send names are added to any the mailable's message sets.
 
 <a name="queueing-mail"></a>
@@ -553,7 +565,7 @@ impl Transport for PostmarkTransport {
 }
 ```
 
-The transport receives an `Email` that Laravel Omega has already rendered and checked, so it doesn't repeat those checks. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
+The transport receives an `Email` that Laravel Omega has already rendered and checked, so it doesn't repeat those checks. Storage and local attachments arrive already read. `attachment.url()` returns a URL attachment's URL, for providers that download files themselves. `attachment.bytes().await` returns the contents of any attachment, and downloads a URL with the HTTP client. It checks the 25 MiB limit for that one attachment, not for the email's attachments together. A transport that sends raw MIME, such as an SMTP transport, calls `email.to_mime().await`, which counts every download toward the email's total. The MIME message has no `Bcc` header, so pass `email.bcc()` to the transport's envelope.
 
 Return the provider's errors from `send`. If the error comes from `ensure_successful`, a `4xx` other than `408`, `409`, or `429` fails a queued email's job without another attempt. The `resend` transport works the same way.
 

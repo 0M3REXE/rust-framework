@@ -246,16 +246,32 @@ impl Attachment {
     /// The attachment's contents. Downloads a URL attachment with the HTTP client. Attachments of
     /// an email that a transport receives are already read, except URLs.
     ///
+    /// The 25 MiB limit applies to this attachment alone. A transport that downloads several URL
+    /// attachments counts them against the email's total with [`Email::to_mime`](super::Email::to_mime).
+    ///
     /// # Errors
     ///
     /// Fails when the file can't be read or downloaded, or is larger than 25 MiB.
     pub async fn bytes(&self) -> Result<Bytes> {
-        match &self.source {
-            Source::Bytes { data } => Ok(data.clone()),
-            Source::Path { path } => read_path(path, LIMIT).await,
-            Source::Storage { disk, path } => read_storage(disk.as_deref(), path, LIMIT).await,
-            Source::Url { url } => download(url, LIMIT).await,
+        let mut limit = LIMIT;
+        self.read_within(&mut limit).await
+    }
+
+    /// Read the contents within what's left of the email's limit, and count them against it.
+    pub(super) async fn read_within(&self, remaining: &mut u64) -> Result<Bytes> {
+        let data = match &self.source {
+            Source::Bytes { data } => data.clone(),
+            Source::Path { path } => read_path(path, *remaining).await?,
+            Source::Storage { disk, path } => read_storage(disk.as_deref(), path, *remaining).await?,
+            Source::Url { url } => download(url, *remaining).await?,
+        };
+        let size = data.len() as u64;
+        if size > *remaining {
+            return Err(too_large(self.file_name()));
         }
+
+        *remaining -= size;
+        Ok(data)
     }
 
     /// How many bytes the attachment holds in memory, before any file is read.
@@ -268,18 +284,11 @@ impl Attachment {
 
     /// Read a storage or local file into memory, within what's left of the email's limit.
     pub(super) async fn load(&mut self, remaining: &mut u64) -> Result<()> {
-        let data = match &self.source {
-            Source::Bytes { data } => data.clone(),
-            Source::Path { path } => read_path(path, *remaining).await?,
-            Source::Storage { disk, path } => read_storage(disk.as_deref(), path, *remaining).await?,
-            Source::Url { .. } => return Ok(()),
-        };
-        let size = data.len() as u64;
-        if size > *remaining {
-            return Err(too_large(self.file_name()));
+        if self.url().is_some() {
+            return Ok(());
         }
+        let data = self.read_within(remaining).await?;
 
-        *remaining -= size;
         if self.name.is_none() {
             self.name = Some(self.file_name().to_owned());
         }
