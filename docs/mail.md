@@ -11,6 +11,7 @@
     - [Mail views](#mail-views)
     - [Mail components](#mail-components)
     - [Plain text versions](#plain-text-versions)
+    - [Sharing a header and footer](#sharing-a-header-and-footer)
     - [Customizing the components](#customizing-the-components)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
@@ -283,10 +284,48 @@ The second render escapes HTML as the first does, and entities decode once, afte
 
 Your own templates can check `mail_text` too, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`.
 
+<a name="sharing-a-header-and-footer"></a>
+### Sharing a header and footer
+
+To give every email the same footer, header, or extra CSS, write your own base view. Extend `laravel::mail.message` and override its blocks:
+
+```html
+<!-- resources/views/mail/base.html -->
+{% extends "laravel::mail.message" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block footer %}
+    {% call mail.footer() %}
+        Acme Inc. · <a href="{{ url('/settings/email') }}">Email preferences</a>
+    {% endcall %}
+{% endblock %}
+
+{% block head %}
+    <style>.content h1 { font-size: 20px; }</style>
+{% endblock %}
+```
+
+Then extend your base view instead of `laravel::mail.message`:
+
+```html
+<!-- resources/views/mail/order-shipped.html -->
+{% extends "mail.base" %}
+{% import "laravel::mail.components" as mail %}
+
+{% block content %}
+    <h1>Your order shipped</h1>
+    {{ mail.button("Track your order", url) }}
+{% endblock %}
+```
+
+Your base view can override the `header`, `footer`, `subcopy`, and `head` blocks. The [generated text body](#plain-text-versions) uses your blocks too, so the footer above appears in it as `Acme Inc. · Email preferences: https://acme.test/settings/email`.
+
+CSS in the `head` block comes after the frame's `<style>` block, so it can restyle headings, paragraphs, links, lists, and tables. They can't change the components' colors, because the components set their styles inline. To change those, [copy the components](#customizing-the-components).
+
 <a name="customizing-the-components"></a>
 ### Customizing the components
 
-To change the components, the layout, or the frame, copy its view from the framework's `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`. Keep the file name, and edit your copy:
+To change the components or the frame itself, copy its view from the framework's `resources/views/mail/` directory into `resources/views/vendor/laravel/mail/`. Keep the file name, and edit your copy:
 
 | Framework view | Your copy |
 | --- | --- |
