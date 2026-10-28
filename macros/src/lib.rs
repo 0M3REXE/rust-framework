@@ -8,6 +8,7 @@
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
 //! - `laravel::db::{query!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
+//! - `laravel::mail::Mailable`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
 //! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
@@ -25,6 +26,7 @@ mod job;
 mod job_middleware;
 mod json;
 mod listener;
+mod mailable;
 mod middleware;
 mod migrations;
 mod once;
@@ -130,6 +132,15 @@ pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as listener::Args);
     listener::expand(args, parse_macro_input!(input as syn::Item))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Build a mail message from a struct's fields: `#[mail(view = "..", subject = "..")]`, with
+/// `#[mail(to)]`, `cc`, `bcc`, `reply_to`, and `attach` on fields. Use through `laravel::mail::Mailable`.
+#[proc_macro_derive(Mailable, attributes(mail))]
+pub fn mailable(input: TokenStream) -> TokenStream {
+    mailable::expand(parse_macro_input!(input as syn::DeriveInput))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

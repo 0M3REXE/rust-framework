@@ -17,6 +17,7 @@ use laravel::mail::{
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::view::{data, view};
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::support::TempDir;
@@ -42,6 +43,7 @@ impl Mailable for Welcome {
     }
 }
 
+#[derive(Serialize)]
 struct User {
     email: String,
     name: String,
@@ -62,6 +64,10 @@ fn views() -> TempDir {
                 "<p>Order #{{ order_id }} is on its way.{% if errors %} Errors: {{ errors }}{% endif %}</p>",
             ),
             ("resources/views/mail/topic.html", "<p>{{ topic }}</p>"),
+            (
+                "resources/views/mail/order-confirmed.html",
+                "<p>Hi {{ customer.name }}, order #{{ order.id }} totals {{ order.total }}.</p>",
+            ),
             (
                 "resources/views/mail/topic-text.html",
                 "{% extends \"mail.layout-text\" %}{% block body %}{{ topic }}{% endblock %}",
@@ -146,6 +152,106 @@ async fn the_fake_records_rendered_email_with_merged_recipients_and_the_configur
         assert!(mail.sent::<Welcome>().is_empty());
         assert!(mail.queued::<Welcome>()[0].has_to("admin@example.com"));
         mail.assert_not_sent::<Message>();
+    })
+    .await;
+}
+
+#[derive(Serialize)]
+struct Order {
+    id: u64,
+    total: f64,
+}
+
+#[derive(Mailable)]
+struct OrderConfirmed {
+    #[mail(to)]
+    customer: User,
+    order: Order,
+    #[mail(attach)]
+    receipt: Attachment,
+}
+
+#[tokio::test]
+async fn derived_mailables_pass_their_fields_to_the_view_named_after_the_struct() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let mail = laravel::mail::fake();
+        let confirmed = || OrderConfirmed {
+            customer: User {
+                email: "taylor@laravel.com".into(),
+                name: "Taylor <Otwell>".into(),
+            },
+            order: Order { id: 42, total: 9.5 },
+            receipt: Attachment::from_bytes("paid", "receipt.pdf"),
+        };
+
+        mail::queue(confirmed()).await.unwrap();
+        mail::to("ops@acme.test").send(confirmed()).await.unwrap();
+
+        let queued = &mail.queued::<OrderConfirmed>()[0];
+        assert_eq!(queued.subject(), "Order Confirmed");
+        assert_eq!(
+            queued.to().iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [r#""Taylor <Otwell>" <taylor@laravel.com>"#]
+        );
+        assert_eq!(
+            queued.html(),
+            Some("<p>Hi Taylor &lt;Otwell&gt;, order #42 totals 9.5.</p>")
+        );
+        assert_eq!(queued.text(), Some("Hi Taylor <Otwell>, order #42 totals 9.5."));
+        assert_eq!(queued.attachments()[0].file_name(), "receipt.pdf");
+        mail.assert_sent_where::<OrderConfirmed>(|email| {
+            email.has_to("taylor@laravel.com") && email.has_to("ops@acme.test") && email.attachments().len() == 1
+        });
+    })
+    .await;
+}
+
+#[derive(Mailable)]
+#[mail(
+    view = "mail.topic",
+    text = "mail.topic-text",
+    subject = "{{{topic}}} costs ${price:.2}"
+)]
+struct Announcement {
+    topic: String,
+    price: f64,
+    #[mail(bcc)]
+    audit: String,
+}
+
+#[derive(Mailable)]
+#[mail(text = "mail.topic-text")]
+struct Deployed {
+    topic: String,
+}
+
+#[derive(Mailable)]
+struct Ping;
+
+#[tokio::test]
+async fn derived_mailables_take_their_views_and_subject_from_their_options() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let announcement = mail::render(Announcement {
+            topic: "Q&A".into(),
+            price: 9.5,
+            audit: "audit@acme.test".into(),
+        })
+        .unwrap();
+        assert_eq!(announcement.subject(), "{Q&A} costs $9.50");
+        assert_eq!(announcement.html(), Some("<p>Q&amp;A</p>"));
+        assert_eq!(announcement.text(), Some("Acme & Co: Q&A"));
+        assert!(announcement.has_bcc("audit@acme.test"));
+
+        let deployed = mail::render(Deployed { topic: "v2".into() }).unwrap();
+        assert_eq!(deployed.subject(), "Deployed");
+        assert_eq!((deployed.html(), deployed.text()), (None, Some("Acme & Co: v2")));
+
+        let error = mail::render(Ping).unwrap_err().to_string();
+        assert!(error.contains("mail.ping"), "{error}");
     })
     .await;
 }
