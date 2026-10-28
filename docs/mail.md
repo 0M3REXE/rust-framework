@@ -250,6 +250,8 @@ Every view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `AP
 
 The frame is a 560-pixel column of black and gray text on white, in the system font. Its colors come from Tailwind's zinc scale. A `<style>` block in the frame styles the headings, paragraphs, links, lists, and tables in `content`. Some mail clients ignore `<style>` blocks, and Laravel Omega doesn't inline CSS, so the components carry inline styles. On screens narrower than 600 pixels, the column fills the width.
 
+The header shows the logo 32 pixels tall, and the width follows the image's proportions. Export the logo as a PNG that is 64 pixels tall, so it stays sharp on high-density screens. Keep it at most 400 pixels wide, so it fits on a phone. Gmail and Outlook don't show SVG images. Some mail clients block images until the reader allows them, and show the `alt` text, your `APP_NAME`, in their place.
+
 <a name="plain-text-versions"></a>
 ### Plain text versions
 
