@@ -7,7 +7,7 @@ use crate::config::database::Source;
 use crate::{Error, Result};
 
 /// The supported `SQLx` backends. Database features enable the driver implementations.
-pub trait Backend: Database<Connection: Sync> + Sync + private::Sealed {
+pub trait Backend: Database<Connection: Sync> + sqlx::database::HasStatementCache + Sync + private::Sealed {
     #[doc(hidden)]
     const DRIVER: Driver;
     #[doc(hidden)]

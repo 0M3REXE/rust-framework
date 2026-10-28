@@ -30,6 +30,8 @@ pub struct QueryInfo {
     pub bindings: Vec<Binding>,
     /// Whether this is a read-routed operation. Writer overrides and transactions still take precedence.
     pub read: bool,
+    /// Whether the query joined the transaction open on its connection, rather than running through `tx`.
+    pub joined_transaction: bool,
     /// The time spent executing SQL, excluding pool acquisition.
     pub elapsed: ExactDuration,
     /// Where the application built the query, such as its `db::query!` call.

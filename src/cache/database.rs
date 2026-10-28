@@ -49,20 +49,18 @@ impl DatabaseStore {
     }
 
     fn connection(&self) -> Result<AnyConnection> {
-        self.connection
-            .as_ref()
-            .map_or_else(
-                || self.database.default_connection(),
-                |name| self.database.connection(name),
-            )
-            .map(AnyConnection::detached)
+        self.connection.as_ref().map_or_else(
+            || self.database.default_connection(),
+            |name| self.database.connection(name),
+        )
     }
 
+    /// Locks stay outside any open transaction, so other connections see a lock while it's held.
     fn lock_connection(&self) -> Result<AnyConnection> {
-        self.lock_connection.as_ref().map_or_else(
-            || self.connection(),
-            |name| self.database.connection(name).map(AnyConnection::detached),
-        )
+        self.lock_connection
+            .as_ref()
+            .map_or_else(|| self.connection(), |name| self.database.connection(name))
+            .map(AnyConnection::outside_transaction)
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {

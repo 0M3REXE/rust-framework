@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -11,25 +12,49 @@ use crate::{Error, Result};
 type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
 
 tokio::task_local! {
-    static CURRENT: Option<Arc<Frame>>;
+    static CURRENT: Option<Scope>;
 }
 
-/// The innermost scoped frame, or its open savepoint when one exists. An open savepoint borrows its
-/// parent mutably, so each frame has at most one pending child, and it is the last one begun.
+/// A transaction frame installed for a task, and the task that runs the transaction's closure.
+/// Only that task's queries join the transaction. A context restored in a spawned task keeps the
+/// original task, so its queries don't join.
+#[derive(Clone)]
+pub struct Scope {
+    frame: Arc<Frame>,
+    task: Option<tokio::task::Id>,
+}
+
+/// The innermost scoped frame, or its open savepoint when one exists. Each frame has at most one
+/// pending child, the last one begun, because a savepoint commits before its parent.
 pub fn current() -> Option<Arc<Frame>> {
-    let mut frame = CURRENT.try_with(Clone::clone).ok().flatten()?;
+    captured().map(|scope| scope.frame)
+}
+
+/// The current frame with the task that runs its transaction, for a context to restore elsewhere.
+pub fn captured() -> Option<Scope> {
+    let Scope { mut frame, task } = CURRENT.try_with(Clone::clone).ok().flatten()?;
     while let Some(child) = frame.open_child() {
         frame = child;
     }
-    Some(frame)
+    Some(Scope { frame, task })
 }
 
+/// Run `future` in `frame`'s transaction context, as the task whose queries join it.
 pub fn scope<F: Future>(frame: Option<Arc<Frame>>, future: F) -> impl Future<Output = F::Output> {
-    CURRENT.scope(frame, future)
+    let scope = frame.map(|frame| Scope {
+        frame,
+        task: tokio::task::try_id(),
+    });
+    CURRENT.scope(scope, future)
 }
 
-pub fn sync_scope<T>(frame: Option<Arc<Frame>>, function: impl FnOnce() -> T) -> T {
-    CURRENT.sync_scope(frame, function)
+/// Restore a captured transaction context, keeping the task that joins it.
+pub fn restore<F: Future>(scope: Option<Scope>, future: F) -> impl Future<Output = F::Output> {
+    CURRENT.scope(scope, future)
+}
+
+pub fn sync_restore<T>(scope: Option<Scope>, function: impl FnOnce() -> T) -> T {
+    CURRENT.sync_scope(scope, function)
 }
 
 #[derive(Clone, Copy)]
@@ -48,19 +73,22 @@ struct State {
 
 pub struct Frame {
     connection: u64,
+    /// The transaction's shared connection, which queries joining it use.
+    handle: Box<dyn Any + Send + Sync>,
     parent: Option<Weak<Self>>,
     enclosing: Option<Weak<Self>>,
     state: Mutex<State>,
 }
 
 impl Frame {
-    fn new(connection: u64, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
+    fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Self>>) -> Result<Arc<Self>> {
         let enclosing = match parent {
             Some(_) => None,
             None => current().as_ref().map(Arc::downgrade),
         };
         let frame = Arc::new(Self {
             connection,
+            handle,
             parent: parent.as_ref().map(Arc::downgrade),
             enclosing,
             state: Mutex::new(State {
@@ -77,6 +105,10 @@ impl Frame {
             state.children.push(Arc::clone(&frame));
         }
         Ok(frame)
+    }
+
+    pub(super) fn handle<T: 'static>(&self) -> Option<&T> {
+        self.handle.downcast_ref()
     }
 
     fn is_pending(&self) -> bool {
@@ -153,9 +185,9 @@ pub(super) struct Callbacks {
 }
 
 impl Callbacks {
-    pub(super) fn new(connection: u64, parent: Option<Arc<Frame>>) -> Result<Self> {
+    pub(super) fn new(connection: u64, handle: Box<dyn Any + Send + Sync>, parent: Option<Arc<Frame>>) -> Result<Self> {
         Ok(Self {
-            frame: Frame::new(connection, parent)?,
+            frame: Frame::new(connection, handle, parent)?,
             finished: false,
         })
     }
@@ -227,19 +259,37 @@ impl Drop for Callbacks {
     }
 }
 
-pub(super) fn is_inside(connection: u64) -> bool {
-    let mut frame = current();
-    while let Some(transaction) = frame {
-        if transaction.connection == connection && transaction.is_pending() {
-            return true;
+/// Where the current task stands relative to a pending transaction on `connection`.
+pub(super) enum Enclosing {
+    Outside,
+    /// The task runs the innermost pending transaction level on the connection.
+    Joins(Arc<Frame>),
+    /// The transaction is pending, but another task runs it, such as the task that spawned this one.
+    OtherTask,
+}
+
+pub(super) fn enclosing(connection: u64) -> Enclosing {
+    let Some(Scope { mut frame, task }) = captured() else {
+        return Enclosing::Outside;
+    };
+    loop {
+        if frame.connection == connection && frame.is_pending() {
+            return if task == tokio::task::try_id() {
+                Enclosing::Joins(frame)
+            } else {
+                Enclosing::OtherTask
+            };
         }
-        frame = transaction
+        match frame
             .parent
             .as_ref()
-            .or(transaction.enclosing.as_ref())
-            .and_then(Weak::upgrade);
+            .or(frame.enclosing.as_ref())
+            .and_then(Weak::upgrade)
+        {
+            Some(outer) => frame = outer,
+            None => return Enclosing::Outside,
+        }
     }
-    false
 }
 
 /// A confirmed commit whose deferred callback failed. Database work must not be retried.

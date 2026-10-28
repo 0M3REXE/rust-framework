@@ -178,19 +178,19 @@ async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> la
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(11_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await)
         .await?;
     transaction.commit().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(29_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await)
         .await?;
     transaction.rollback().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(43_i64)
-        .execute(&mut *transaction)
+        .execute(&mut *transaction.native().await)
         .await?;
     drop(transaction);
     let rows = tokio::time::timeout(
@@ -1332,42 +1332,51 @@ async fn background_work_begins_its_own_transaction_after_the_one_it_started_in(
 }
 
 #[tokio::test]
-async fn a_query_beside_a_transaction_that_holds_the_only_connection_fails_straight_away() -> laravel::Result<()> {
+async fn a_query_without_tx_joins_the_transaction_that_holds_the_only_connection() -> laravel::Result<()> {
     let app = application();
 
     app.scope(async || {
+        db::query!("CREATE TABLE notes (body TEXT)").statement().await?;
         db::transaction(async |tx| {
-            tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
-            let error = tokio::time::timeout(
+            tx.query("INSERT INTO notes VALUES ('through tx')").insert().await?;
+            let seen = tokio::time::timeout(
                 Duration::from_secs(5),
                 db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>(),
             )
             .await
-            .expect("a query beside the transaction must not wait for the transaction's connection")
-            .expect_err("the query can't get a connection");
-            assert!(
-                error.to_string().contains("run the query through the transaction"),
-                "{error}"
-            );
-
+            .expect("a joined query must not wait for the pool's only connection")?;
+            assert_eq!(seen, Some(1), "the joined query sees the transaction's uncommitted row");
+            db::query!("INSERT INTO notes VALUES ('joined')").insert().await?;
             Ok(())
         })
         .await?;
 
-        assert_eq!(db::query!("SELECT COUNT(*) FROM notes").scalar::<i64>().await?, Some(0));
+        let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+            db::query!("INSERT INTO notes VALUES ('rolled back')").insert().await?;
+            Err(laravel::Error::msg(409, "Roll back"))
+        })
+        .await;
+        assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+
+        let bodies: Vec<String> = db::query!("SELECT body FROM notes ORDER BY rowid")
+            .select()
+            .await?
+            .iter()
+            .map(|row| row.try_get("body"))
+            .collect::<laravel::Result<_>>()?;
+        assert_eq!(bodies, ["through tx", "joined"]);
         Ok(())
     })
     .await
 }
 
-async fn assert_rejects_nested_begin() -> laravel::Result<()> {
+async fn assert_nests_in_a_savepoint() -> laravel::Result<()> {
     let connection = db::default_connection_for::<Sqlite>()?;
-    let error = tokio::time::timeout(Duration::from_secs(5), connection.begin())
+    let savepoint = tokio::time::timeout(Duration::from_secs(5), connection.begin())
         .await
-        .expect("a nested begin on the same connection must not wait for its pool")
-        .expect_err("a nested begin on the same connection fails");
-    assert!(error.to_string().contains("already has a transaction open"));
-    Ok(())
+        .expect("a nested begin on the same connection must not wait for its pool")?;
+    assert_eq!(savepoint.level(), 2);
+    savepoint.rollback().await
 }
 
 #[tokio::test]
@@ -1388,7 +1397,7 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                             async move |tx| {
                                 tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
                                 record_after_commit(Arc::clone(&records), 2).await?;
-                                assert_rejects_nested_begin().await
+                                assert_nests_in_a_savepoint().await
                             }
                         })
                         .await?;
@@ -1401,7 +1410,7 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                         })
                         .await?;
                     assert_eq!(*records.lock().unwrap(), [2, 3]);
-                    assert_rejects_nested_begin().await?;
+                    assert_nests_in_a_savepoint().await?;
 
                     record_after_commit(Arc::clone(&records), 4).await?;
                     Err(laravel::Error::msg(409, "Roll back the outer transaction"))
@@ -1773,13 +1782,17 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
         .transaction({
             let connection = connection.clone();
             async move |_| {
-                let nested = connection.transaction_with_attempts::<(), _>(2, async |_| {
-                    panic!("Nested retries must not execute the body")
+                let runs = AtomicUsize::new(0);
+                let nested = connection.transaction_with_attempts(3, async |tx| {
+                    runs.fetch_add(1, Ordering::SeqCst);
+                    assert_eq!(tx.level(), 2, "a nested transaction is a savepoint");
+                    Err::<(), _>(laravel::Error::msg(409, "Fail the savepoint"))
                 });
                 let nested = tokio::time::timeout(Duration::from_secs(5), nested)
                     .await
                     .expect("a nested retry must not wait for the pool's only connection");
-                assert!(nested.is_err());
+                assert_eq!(nested.unwrap_err().status().as_u16(), 409);
+                assert_eq!(runs.load(Ordering::SeqCst), 1, "only the outermost transaction retries");
                 Ok(())
             }
         })
@@ -1993,12 +2006,11 @@ async fn query_errors_point_at_the_query_in_application_code() -> laravel::Resul
             let location = error.location().expect("the error has a location");
             assert_eq!((location.file(), location.line()), (file!(), line));
 
-            let query = db::query!("SELECT COUNT(*) FROM notes");
+            let query = db::query!("SELECT * FROM also_missing");
             let line = line!() - 1;
-            let error = query.scalar::<i64>().await.expect_err("beside the transaction");
+            let error = query.select().await.expect_err("the joined query's table is missing");
             let location = error.location().expect("the error has a location");
             assert_eq!((location.file(), location.line()), (file!(), line));
-            assert!(error.to_string().contains("`SELECT COUNT(*) FROM notes`"), "{error}");
             Ok(())
         })
         .await

@@ -45,7 +45,6 @@ impl DatabaseStore {
             Some(name) => self.database.connection(name),
             None => self.database.default_connection(),
         }
-        .map(AnyConnection::detached)
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {

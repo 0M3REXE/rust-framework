@@ -133,9 +133,11 @@ impl AnyConnection {
         ))
     }
 
-    /// A handle whose queries run on the pool even inside a transaction of this connection.
-    pub(crate) fn detached(self) -> Self {
-        dispatch!(self, AnyConnection, connection => connection.detached().into())
+    /// A handle whose queries don't join an open transaction on this connection.
+    /// See [`Connection::outside_transaction`].
+    #[must_use]
+    pub fn outside_transaction(self) -> Self {
+        dispatch!(self, AnyConnection, connection => connection.outside_transaction().into())
     }
 
     /// The logical connection name, without opening the database.
@@ -213,6 +215,11 @@ impl AnyConnection {
     where
         F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T> + Clone,
     {
+        let attempts = if dispatch!(self, AnyConnection, connection => connection.joins_transaction()) {
+            attempts.min(1)
+        } else {
+            attempts
+        };
         super::transaction::run(
             attempts,
             || self.begin(),

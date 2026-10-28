@@ -135,7 +135,7 @@ Boot hooks and service factories may dispatch events too. A listener that a fact
 
 The first listener error stops dispatch, and `dispatch` returns that error unchanged. Later listeners don't run, and nothing undoes the work of earlier ones. If an HTTP handler returns the error, it goes through normal [exception handling](errors.md). A listener can't stop propagation, so put authorization and validation before the operation that raises the event. If the dispatch future is cancelled, such as when a request times out, the current listener is dropped and the rest don't run.
 
-A listener that runs inside a [database transaction](database.md#transactions) can't query that transaction's connection or roll it back. Such a query returns an error immediately. When a listener needs the committed data, [hold it until the transaction commits](#database-transactions). When writes must commit or roll back with the transaction, do them in the code that holds `tx`, not in a listener.
+A listener that you dispatch and await inside a [database transaction](database.md#transactions) runs in the transaction. Its queries on the transaction's connection see the transaction's uncommitted rows, and its writes roll back with the transaction. A listener error returned from the closure rolls the transaction back. When a listener needs the committed data, or sends something that must not announce a rollback, [hold it until the transaction commits](#database-transactions).
 
 <a name="background-dispatch"></a>
 ### Background dispatch
