@@ -10,6 +10,7 @@
     - [Flash data](#flash-data)
     - [Deleting data](#deleting-data)
     - [Regenerating the session ID](#regenerating-the-session-id)
+    - [Concurrent requests](#concurrent-requests)
 - [Session stores of your own](#session-stores-of-your-own)
     - [Example: Cloudflare Workers KV](#example-cloudflare-workers-kv)
 
@@ -33,7 +34,7 @@ Your application's session configuration is the `session` section of its [config
 
 Sessions expire after `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted, and `SESSION_ENCRYPT=true` encrypts the data stored by the other drivers too. If you [exclude the session cookie from encryption](cookies.md#excluding-cookies-from-encryption), requests fail instead of trusting a cookie the browser could have written.
 
-Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Laravel Omega logs a warning when the cookie gets close to the limit. When you see it, switch to another driver.
+Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Everything in the session counts toward the limit, including the input and errors flashed after a form fails validation. A form with a long text field can fill the cookie on its own. When the encrypted cookie is over 4 KB, the request fails in debug mode and in tests, so your test suite catches it. Elsewhere, Laravel Omega reports the error and sends the response, but the browser keeps its previous session. If you see this error, store less in the session or use another driver.
 
 <a name="the-database-session-table"></a>
 ### The database session table
@@ -203,7 +204,7 @@ session.now("status", "Task was successful!");
 <a name="deleting-data"></a>
 ### Deleting data
 
-The `forget` method removes a piece of data from the session. To remove all data from the session, use `flush`:
+The `forget` method removes a piece of data from the session. To remove all data from the session, use `flush`. It keeps the [CSRF token](csrf.md), so the user's open forms still submit:
 
 ```rust
 session.forget("name");
@@ -230,6 +231,13 @@ session.invalidate()?;
 The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. `regenerate` and `invalidate` both give the session a new token, and `regenerate_token` replaces only the token.
 
 Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next, whichever driver stores it.
+
+<a name="concurrent-requests"></a>
+### Concurrent requests
+
+Each request reads the session when it starts and saves all of it when it finishes. When two requests for the same session overlap, the one that finishes last wins: it saves the session as it read it, plus its own changes, and the other request's changes are lost. Overlapping requests are common in applications that poll, prefetch, or load parts of a page in parallel.
+
+Laravel Omega has no way to make a route wait for other requests on the same session. Keep data that concurrent requests change, such as a shopping cart, in your database instead of the session.
 
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own
