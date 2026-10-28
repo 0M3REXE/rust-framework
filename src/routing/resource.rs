@@ -361,14 +361,17 @@ impl<'a> ResourceRoutes<'a> {
     }
 
     /// Name the parameters of some of the resource's segments, instead of using each segment's
-    /// singular: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`.
+    /// singular: `.parameters([("users", "admin_user")])` routes `/users/{admin_user}`. Write a
+    /// segment as its module or as its URI, `blog_posts` or `blog-posts`. The application doesn't
+    /// start if a segment isn't one of the resource's.
     pub fn parameters<'n>(&mut self, names: impl IntoIterator<Item = (&'n str, &'n str)>) -> &mut Self {
         self.parameters.extend(
             names
                 .into_iter()
-                .map(|(segment, name)| (segment.to_owned(), name.to_owned())),
+                .map(|(segment, name)| (segment.replace('_', "-"), name.to_owned())),
         );
         self.rebuild();
+        self.check();
         self
     }
 
@@ -395,6 +398,13 @@ impl<'a> ResourceRoutes<'a> {
                 .name
                 .split('.')
                 .any(|segment| segment.is_empty() || segment.contains(['/', '{', '}', '?', '*']));
+        let mut unknown_segments: Vec<&str> = self
+            .parameters
+            .keys()
+            .filter(|key| !self.name.split('.').any(|segment| segment == key.as_str()))
+            .map(String::as_str)
+            .collect();
+        unknown_segments.sort_unstable();
 
         for (action, index) in &self.routes {
             let problem = if invalid_name {
@@ -405,6 +415,11 @@ impl<'a> ResourceRoutes<'a> {
             } else if self.shape == Shape::Single && *action == Action::Index {
                 Some(format!(
                     "the single resource `{}` can't have an `index` action, since there's only one: leave it out with `.except(Action::Index)`",
+                    self.name
+                ))
+            } else if let Some(segment) = unknown_segments.first() {
+                Some(format!(
+                    "`{segment}` isn't a segment of the resource `{}`, so `.parameters(..)` can't name its parameter",
                     self.name
                 ))
             } else {
