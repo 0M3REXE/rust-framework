@@ -277,10 +277,10 @@ impl Dispatcher {
                 listener.call(Event(event)).await
             })
         });
-        self.listeners
-            .entry(TypeId::of::<E>())
-            .or_default()
-            .push(Registered { call, after_commit });
+        self.listeners.entry(TypeId::of::<E>()).or_default().push(Registered {
+            call,
+            after_commit: after_commit || H::AFTER_COMMIT,
+        });
 
         self
     }
@@ -420,6 +420,8 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
 ///
 /// Inside a database transaction, an [`#[event(after_commit)]`](derive@Event) event
 /// starts its background task when the transaction commits. A rollback discards the event.
+/// For other events, queued and after-commit listeners wait for the commit in their own
+/// task, and the other listeners start straight away.
 /// The task keeps the caller's context and tracing span. The exception handler reports
 /// listener errors and panics. The task may finish during server shutdown or after the
 /// process's console command, and is cancelled at the deadline. The task runs in the
@@ -532,6 +534,10 @@ fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation
     note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services, and returns `()` or `laravel::Result<()>`"
 )]
 pub trait Listener<E, Args>: Send + Sync + 'static {
+    /// Whether the listener always waits for the active database transaction to commit.
+    #[doc(hidden)]
+    const AFTER_COMMIT: bool = false;
+
     /// Invoke this listener, resolving its service arguments in the current context.
     fn call(&self, event: Event<E>) -> impl Future<Output = Result<()>> + Send;
 }
