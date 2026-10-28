@@ -58,14 +58,14 @@ Authentication needs a session, so it works on routes in the `web` group.
 <a name="your-user-type"></a>
 ### Your user type
 
-Implement `Authenticatable` for your user type. It returns the user's ID, password hash, and remember token:
+Derive `Authenticatable` for your user type. It reads the user's ID, password hash, and remember token from the `id`, `password`, and `remember_token` fields:
 
 ```rust
 use laravel::auth::Authenticatable;
 use laravel::db;
 use laravel::hash::PasswordHash;
 
-#[derive(Clone, db::FromRow)]
+#[derive(Clone, db::FromRow, Authenticatable)]
 pub struct User {
     pub id: i64,
     pub name: String,
@@ -73,23 +73,9 @@ pub struct User {
     pub password: Option<PasswordHash>,
     pub remember_token: Option<String>,
 }
-
-impl Authenticatable for User {
-    type Id = i64;
-
-    fn auth_id(&self) -> i64 {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        self.password.as_ref()
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        self.remember_token.as_deref()
-    }
-}
 ```
+
+If your fields have other names, mark them with `#[auth(id)]`, `#[auth(password)]`, and `#[auth(remember_token)]`. The password field can be a `PasswordHash` or an `Option<PasswordHash>`, and the remember token field can be a `String` or an `Option<String>`. A struct without one of the three fields doesn't compile. To compute a value another way, implement `Authenticatable` yourself instead. Its `auth_id`, `auth_password`, and `remember_token` methods return the three values.
 
 The session and the remember cookie store the ID, so the ID type must implement `Serialize` and `Deserialize`, as numbers and strings do. [`PasswordHash`](hashing.md#storing-hashes) doesn't implement `Serialize`, so a JSON response can't include the hash by accident.
 

@@ -13,6 +13,7 @@
 //! - `laravel::routing::resource!`
 //! - `laravel::validation::Validate`
 
+mod authenticatable;
 mod command;
 mod database_enum;
 mod debug_handler;
@@ -40,6 +41,15 @@ use std::path::{Path, PathBuf};
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{LitStr, parse_macro_input};
+
+/// Implement `Authenticatable` from a user's `id`, `password`, and `remember_token` fields, or the fields marked `#[auth(id)]`, `#[auth(password)]`, and `#[auth(remember_token)]`.
+/// Use through `laravel::auth::Authenticatable`.
+#[proc_macro_derive(Authenticatable, attributes(auth))]
+pub fn authenticatable(input: TokenStream) -> TokenStream {
+    authenticatable::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
 
 /// Decode a named-field struct by column name. Use through `laravel::db::FromRow`.
 #[proc_macro_derive(FromRow, attributes(db))]

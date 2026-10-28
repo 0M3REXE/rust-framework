@@ -18,28 +18,12 @@ use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate, ValidatesR
 use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Authenticatable)]
 struct User {
     id: u64,
     email: String,
     password: Option<PasswordHash>,
     remember_token: Option<String>,
-}
-
-impl Authenticatable for User {
-    type Id = u64;
-
-    fn auth_id(&self) -> u64 {
-        self.id
-    }
-
-    fn auth_password(&self) -> Option<&PasswordHash> {
-        self.password.as_ref()
-    }
-
-    fn remember_token(&self) -> Option<&str> {
-        self.remember_token.as_deref()
-    }
 }
 
 #[derive(Default)]
@@ -1197,4 +1181,33 @@ fn applications_have_one_session_guard() {
             auth.session::<Users>();
         })
         .create();
+}
+
+#[test]
+fn derived_users_read_the_fields_marked_with_auth() {
+    #[derive(Clone, Authenticatable)]
+    struct Member {
+        #[auth(id)]
+        handle: String,
+        #[auth(password)]
+        hash: PasswordHash,
+        #[auth(remember_token)]
+        token: String,
+        // Unmarked fields with the conventional names don't count once another field is marked...
+        id: u64,
+        password: Option<PasswordHash>,
+    }
+
+    let member = Member {
+        handle: "taylor".to_owned(),
+        hash: PasswordHash::from("$2y$04$hash"),
+        token: "token".to_owned(),
+        id: 7,
+        password: None,
+    };
+
+    assert_eq!(member.auth_id(), "taylor");
+    assert_eq!(member.auth_password().map(PasswordHash::as_str), Some("$2y$04$hash"));
+    assert_eq!(member.remember_token(), Some("token"));
+    let _ = (member.id, member.password);
 }
