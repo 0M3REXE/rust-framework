@@ -67,9 +67,6 @@ impl<DB: Backend> Connection<DB> {
     /// # Errors
     /// Fails when the writer source or pool settings are invalid, or the pool is closed.
     pub async fn pool(&self) -> Result<Pool<DB>> {
-        if let Some(preparing) = super::migrations::refresh::ready(&self.entry) {
-            preparing.await?;
-        }
         self.entry
             .pools()
             .writer
@@ -84,21 +81,19 @@ impl<DB: Backend> Connection<DB> {
     /// Fails when the selected endpoint's configuration is invalid, or its pool is closed.
     pub async fn read_pool(&self) -> Result<Pool<DB>> {
         let state = self.entry.routing();
-        if self.uses_writer(state.as_deref(), false) {
-            return self.pool().await;
+        let pools = self.entry.pools();
+        match &pools.reader {
+            Some(reader) if !self.uses_writer(state.as_deref(), false) => {
+                reader
+                    .pool::<DB>(&self.entry, self.entry.config.read.as_ref(), state.as_deref())
+                    .await
+            }
+            _ => self.pool().await,
         }
-        self.entry
-            .pools()
-            .reader
-            .pool::<DB>(&self.entry, self.entry.config.read.as_ref(), state.as_deref())
-            .await
     }
 
-    pub(super) fn uses_writer(&self, state: Option<&RoutingState>, force_write: bool) -> bool {
-        force_write
-            || self.entry.config.read.is_none()
-            || self.entry.testing.is_enabled()
-            || state.is_none_or(|state| state.uses_writer(self.entry.config.sticky))
+    fn uses_writer(&self, state: Option<&RoutingState>, force_write: bool) -> bool {
+        force_write || state.is_none_or(|state| state.uses_writer(self.entry.config.sticky))
     }
 
     /// Acquire a writer connection, opening it on first use. Native queries bypass modification bookkeeping.
@@ -119,16 +114,10 @@ impl<DB: Backend> Connection<DB> {
                 ),
             ));
         }
-        if let Some(preparing) = super::migrations::refresh::ready(&self.entry) {
-            preparing.await?;
-        }
         let pools = self.entry.pools();
-        // In a test, reads use the writer, so a detached store takes the reader's pool instead: its
-        // own connection to the test's database, apart from the application's transactions.
-        let group = if self.detached && self.entry.testing.slot_source().is_some() {
-            &pools.reader
-        } else {
-            &pools.writer
+        let group = match &pools.detached {
+            Some(detached) if self.detached => detached,
+            _ => &pools.writer,
         };
         group
             .acquire::<DB>(&self.entry, self.entry.config.write.as_ref(), None)
@@ -140,14 +129,15 @@ impl<DB: Backend> Connection<DB> {
         state: Option<&RoutingState>,
         force_write: bool,
     ) -> Result<PoolConnection<DB>> {
-        if self.uses_writer(state, force_write) {
-            return self.acquire().await;
+        let pools = self.entry.pools();
+        match &pools.reader {
+            Some(reader) if !self.uses_writer(state, force_write) => {
+                reader
+                    .acquire::<DB>(&self.entry, self.entry.config.read.as_ref(), state)
+                    .await
+            }
+            _ => self.acquire().await,
         }
-        self.entry
-            .pools()
-            .reader
-            .acquire::<DB>(&self.entry, self.entry.config.read.as_ref(), state)
-            .await
     }
 
     /// Begin a transaction pinned to one writer connection. Use `transaction.query` for participating queries.
@@ -176,7 +166,6 @@ impl<DB: Backend> Connection<DB> {
                 super::transaction::Lease::Owned(self.acquire().await?),
                 None,
                 Arc::default(),
-                None,
             )
             .await;
             match result {

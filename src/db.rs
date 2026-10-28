@@ -42,8 +42,8 @@ use crate::foundation::ServiceProvider;
 use crate::{Error, Result};
 
 use self::diagnostics::Diagnostics;
-use self::migrations::refresh::{Refresh, Testing};
-use self::pools::{Lifecycle, Pools};
+use self::migrations::refresh::Refresh;
+use self::pools::{Lifecycle, Mode, Pools};
 use self::routing::RoutingState;
 
 pub use self::backend::Backend;
@@ -227,7 +227,6 @@ struct Entry {
     diagnostics: Arc<Diagnostics>,
     global_diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
-    testing: Testing,
 }
 
 impl Entry {
@@ -237,20 +236,20 @@ impl Entry {
         base_path: PathBuf,
         global_diagnostics: Arc<Diagnostics>,
         lifecycle: Arc<Lifecycle>,
-        refresh: Arc<OnceLock<Refresh>>,
+        mode: Mode,
     ) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+        let pools = Pools::new(mode, &config);
         Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             name,
             config,
             base_path,
-            pools: Mutex::new(Arc::new(Pools::default())),
+            pools: Mutex::new(Arc::new(pools)),
             diagnostics: Arc::default(),
             global_diagnostics,
             lifecycle,
-            testing: Testing::new(refresh),
         })
     }
 
@@ -263,7 +262,7 @@ impl Entry {
             self.base_path.clone(),
             Arc::clone(&self.global_diagnostics),
             Arc::clone(&self.lifecycle),
-            Arc::default(),
+            Mode::Configured,
         )
     }
 
@@ -271,8 +270,8 @@ impl Entry {
     fn writer_source(&self) -> crate::config::database::Source {
         use crate::config::database::Source;
 
-        if let Some(source) = self.testing.slot_source() {
-            return source.clone();
+        if let Some(database) = self.pools().mode().database() {
+            return database.clone();
         }
         match self.config.write.as_ref().and_then(|write| write.url.clone()) {
             Some(url) => Source::Url(url),
@@ -285,11 +284,15 @@ impl Entry {
     }
 
     fn disconnect(&self) {
-        let old = {
-            let mut pools = self.pools.lock().unwrap_or_else(PoisonError::into_inner);
-            std::mem::replace(&mut *pools, Arc::new(Pools::default()))
-        };
+        self.connect_with(self.pools().mode().clone());
+    }
+
+    /// Replace the pools with fresh ones that connect as `mode` says, and retire the old ones.
+    fn connect_with(&self, mode: Mode) -> Arc<Pools> {
+        let fresh = Arc::new(Pools::new(mode, &self.config));
+        let old = std::mem::replace(&mut *self.pools.lock().unwrap_or_else(PoisonError::into_inner), fresh);
         old.retire();
+        old
     }
 
     fn routing(&self) -> Option<Arc<RoutingState>> {
@@ -316,7 +319,7 @@ pub struct DatabaseManager {
     registry: Mutex<Registry>,
     diagnostics: Arc<Diagnostics>,
     lifecycle: Arc<Lifecycle>,
-    refresh: Arc<OnceLock<Refresh>>,
+    refresh: OnceLock<Refresh>,
 }
 
 impl DatabaseManager {
@@ -329,7 +332,7 @@ impl DatabaseManager {
             base_path: base_path.into(),
             diagnostics: Arc::default(),
             lifecycle: Arc::default(),
-            refresh: Arc::default(),
+            refresh: OnceLock::new(),
             registry: Mutex::new(Registry {
                 default: config.default.clone(),
                 connections: BTreeMap::new(),
@@ -353,7 +356,7 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
-            Arc::clone(&self.refresh),
+            self.mode(&name),
         );
         let old = self
             .registry
@@ -527,20 +530,29 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
-            Arc::default(),
+            Mode::Configured,
         ))
     }
 
     /// Refresh the database for tests: give each test a database of its own, built from the
     /// migrations, and run every connection's queries in a transaction that never commits.
+    /// Booting the application prepares the default connection's database.
     pub(crate) fn refresh_database(&self, migrations: Migrations) {
-        let connection = self
-            .registry
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .default
-            .clone();
-        let _ = self.refresh.set(Refresh::new(migrations, connection));
+        let entries: Vec<_> = {
+            let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = self.refresh.set(Refresh::new(migrations, registry.default.clone()));
+            registry.connections.values().cloned().collect()
+        };
+        for entry in entries {
+            entry.connect_with(self.mode(&entry.name));
+        }
+    }
+
+    /// How a connection named `name` connects: as configured, or as a test's.
+    fn mode(&self, name: &str) -> Mode {
+        self.refresh
+            .get()
+            .map_or(Mode::Configured, |refresh| refresh.mode(name))
     }
 
     /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
@@ -573,7 +585,7 @@ impl DatabaseManager {
                     entry.base_path.clone(),
                     Arc::clone(&self.diagnostics),
                     Arc::clone(&self.lifecycle),
-                    Arc::clone(&self.refresh),
+                    self.mode(&entry.name),
                 );
                 std::mem::replace(entry, fresh)
             })
@@ -798,5 +810,9 @@ impl ServiceProvider for DatabaseServiceProvider {
             &app.config().database,
             &app.config().app.base_path,
         ));
+    }
+
+    async fn boot(&self, app: &crate::container::Container) -> Result<()> {
+        migrations::refresh::prepare(&*app.resolve::<DatabaseManager>().await?).await
     }
 }

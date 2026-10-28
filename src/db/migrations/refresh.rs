@@ -10,129 +10,94 @@
 //! inside its transaction. When the delete finds no row, the migrations changed, or something
 //! committed a previous test's transaction, such as DDL on MySQL, and the test rebuilds the slot.
 //!
+//! Booting the application prepares the slot. From then on, test mode lives in the connection's
+//! pools, which [`Mode::Test`] builds. Queries and transactions don't know about it.
+//!
 //! [`ApplicationBuilder::refresh_database`]: crate::foundation::ApplicationBuilder::refresh_database
 
 use std::fs::{File, OpenOptions, TryLockError};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
-
-use futures_util::future::BoxFuture;
-use tokio::sync::OnceCell;
 
 use super::database::drop_all_tables;
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 use super::missing_database::MissingDatabase;
 use super::{Migrations, Migrator, fnv1a};
 use crate::config::database::Source;
-use crate::db::{AnyConnection, Backend, Entry};
+use crate::db::pools::Mode;
+use crate::db::{AnyConnection, Backend, DatabaseManager, Entry};
 use crate::{Error, Result};
 
-/// What the application refreshes: its migrations, and the connection they run on.
+/// What the application refreshes: its migrations, the connection they run on, and the slot that
+/// connection borrowed.
 pub(in crate::db) struct Refresh {
     migrations: Migrations,
     connection: String,
+    slot: OnceLock<Slot>,
 }
 
 impl Refresh {
     pub(in crate::db) const fn new(migrations: Migrations, connection: String) -> Self {
-        Self { migrations, connection }
-    }
-}
-
-/// A connection's test state. The manager shares `refresh` with every connection it defines.
-#[derive(Default)]
-pub(in crate::db) struct Testing {
-    refresh: Arc<OnceLock<Refresh>>,
-    prepared: OnceCell<()>,
-    pinned: Arc<AtomicBool>,
-    slot: OnceLock<Slot>,
-}
-
-impl Testing {
-    pub(in crate::db) fn new(refresh: Arc<OnceLock<Refresh>>) -> Self {
         Self {
-            refresh,
-            ..Self::default()
+            migrations,
+            connection,
+            slot: OnceLock::new(),
         }
     }
 
-    /// Whether the application refreshes the database. Its connections then use one physical
-    /// connection each, and read from the writer.
-    pub(in crate::db) fn is_enabled(&self) -> bool {
-        self.refresh.get().is_some()
-    }
-
-    /// Whether new physical connections begin the test's transaction.
-    pub(in crate::db) fn pinned(&self) -> &Arc<AtomicBool> {
-        &self.pinned
-    }
-
-    pub(in crate::db) fn is_pinned(&self) -> bool {
-        self.pinned.load(Ordering::Acquire)
-    }
-
-    fn pin(&self, pinned: bool) {
-        self.pinned.store(pinned, Ordering::Release);
-    }
-
-    /// The slot's database, which replaces the connection's own.
-    pub(in crate::db) fn slot_source(&self) -> Option<&Source> {
-        self.slot.get().map(|slot| &slot.source)
+    /// How the connection named `name` connects. Other connections and an in-memory database
+    /// keep their configured database. Every connection runs in the test's transaction, except the
+    /// refreshed one until it has a slot.
+    pub(in crate::db) fn mode(&self, name: &str) -> Mode {
+        if name != self.connection {
+            return Mode::Test {
+                database: None,
+                pinned: true,
+            };
+        }
+        let database = self.slot.get().map(|slot| Arc::clone(&slot.source));
+        Mode::Test {
+            pinned: database.is_some(),
+            database,
+        }
     }
 }
 
-tokio::task_local! {
-    /// The connection being prepared. Its own queries, including a migration's connection-free
-    /// `db::query!`, skip the wait for preparation.
-    static PREPARING: u64;
-}
-
-/// The preparation the connection needs before its first query, if any. It's boxed, so the
-/// queries that wait for it don't grow, and preparation's own queries can come back here.
-pub(in crate::db) fn ready(entry: &Arc<Entry>) -> Option<BoxFuture<'_, Result<()>>> {
-    let refresh = entry.testing.refresh.get()?;
-    if entry.testing.prepared.initialized() || PREPARING.try_with(|id| *id == entry.id).unwrap_or(false) {
-        return None;
-    }
-    Some(Box::pin(async move {
-        entry
-            .testing
-            .prepared
-            .get_or_try_init(|| PREPARING.scope(entry.id, prepare(entry, refresh)))
-            .await?;
-        Ok(())
-    }))
-}
-
-async fn prepare(entry: &Arc<Entry>, refresh: &Refresh) -> Result<()> {
-    let connection = AnyConnection::new(Arc::clone(entry))?;
-    if entry.name != refresh.connection {
-        entry.testing.pin(true);
+/// Prepare the refreshed connection's database for a test, when the application boots: borrow a
+/// slot, and claim it, rebuilding it first when it needs that.
+pub(in crate::db) async fn prepare(manager: &DatabaseManager) -> Result<()> {
+    let Some(refresh) = manager.refresh.get() else {
         return Ok(());
-    }
-    if is_in_memory(entry) {
+    };
+    let entry = manager.entry(&refresh.connection)?;
+    let connection = AnyConnection::new(Arc::clone(&entry))?;
+    if is_in_memory(&entry) {
         // Each test's pool has its own in-memory database, which starts empty.
         return migrate(&connection, &refresh.migrations).await;
     }
 
-    // A preparation that failed keeps its slot, so trying again doesn't take another.
-    if entry.testing.slot.get().is_none() {
-        let _ = entry.testing.slot.set(Slot::lease(entry)?);
-    }
+    let slot = Slot::lease(&entry)?;
+    let database = Arc::clone(&slot.source);
+    let _ = refresh.slot.set(slot);
+    let pinned = refresh.mode(&entry.name);
     let fingerprint = refresh.migrations.fingerprint();
 
-    entry.testing.pin(true);
+    entry.connect_with(pinned.clone());
     if claim(&connection, &fingerprint).await? {
         return Ok(());
     }
 
-    entry.disconnect();
-    entry.testing.pin(false);
+    // Rebuild outside the test's transaction, after the claim's has rolled back.
+    entry
+        .connect_with(Mode::Test {
+            database: Some(database),
+            pinned: false,
+        })
+        .close()
+        .await;
     let rebuilt = rebuild(&connection, &refresh.migrations, &fingerprint).await;
-    entry.disconnect();
+    entry.connect_with(pinned).close().await;
     rebuilt?;
 
-    entry.testing.pin(true);
     if claim(&connection, &fingerprint).await? {
         return Ok(());
     }
@@ -215,7 +180,7 @@ async fn migrate(connection: &AnyConnection, migrations: &Migrations) -> Result<
 
 /// A database that one test uses at a time, held by a lock on a file in the temporary directory.
 struct Slot {
-    source: Source,
+    source: Arc<Source>,
     _lock: File,
 }
 
@@ -236,7 +201,7 @@ impl Slot {
             match file.try_lock() {
                 Ok(()) => {
                     return Ok(Self {
-                        source: database.slot(number),
+                        source: Arc::new(database.slot(number)),
                         _lock: file,
                     });
                 }

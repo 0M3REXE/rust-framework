@@ -744,7 +744,7 @@ impl ApplicationBuilder {
     /// }
     /// ```
     ///
-    /// A test that queries the database borrows a numbered copy of the default connection's
+    /// When the application boots, it borrows a numbered copy of the default connection's
     /// database, such as `laravel_test_1`, that no other running test uses. Laravel Omega creates
     /// the copy if it doesn't exist, and rebuilds it as `migrate:fresh` does when the migrations
     /// changed or a previous test committed to it. Each connection runs the test on one physical

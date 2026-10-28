@@ -338,7 +338,7 @@ impl DatabaseManager {
             self.base_path.clone(),
             Arc::clone(&self.diagnostics),
             Arc::clone(&self.lifecycle),
-            Arc::default(),
+            super::pools::Mode::Configured,
         ))
     }
 }

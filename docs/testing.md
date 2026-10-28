@@ -490,13 +490,13 @@ pub fn configure() -> ApplicationBuilder {
 }
 ```
 
-Each test that queries the database borrows one of its own for as long as it runs. The borrowed databases are numbered copies of the one you configure. With `laravel_test`, the first test uses `laravel_test_1`, a test that runs at the same time uses `laravel_test_2`, and so on. For SQLite, `database.sqlite` becomes `database_1.sqlite`. When a test ends, the next test can borrow its database. Laravel Omega never uses the configured database itself.
+When a test's application boots, it borrows a database of its own and keeps it until the test ends. The borrowed databases are numbered copies of the one you configure. With `laravel_test`, the first test uses `laravel_test_1`, a test that runs at the same time uses `laravel_test_2`, and so on. For SQLite, `database.sqlite` becomes `database_1.sqlite`. When a test ends, the next test can borrow its database. Laravel Omega never uses the configured database itself.
 
 Tests run in parallel without waiting for each other, under both `cargo test` and `cargo nextest`. Laravel Omega marks the databases in use with lock files in the temporary directory, so tests in other threads and other processes borrow other databases.
 
-Each test runs in a transaction that's never committed, so its changes disappear when the test ends. The application's own transactions become savepoints inside it. They commit and roll back as usual, and `db::after_commit` callbacks run when they commit.
+Each test runs in a transaction that's never committed, so its changes disappear when the test ends. The application's own transactions become savepoints inside it. They commit and roll back as usual, and `db::after_commit` callbacks run when they commit. The test's transaction is level 1, so `level()` returns 2 for the application's outermost transaction.
 
-Laravel Omega rebuilds a borrowed database before the test uses it in these cases:
+When the application boots, Laravel Omega rebuilds the borrowed database in these cases:
 
 1. The database doesn't exist yet. Laravel Omega creates it on PostgreSQL and MySQL, so the connection's user needs permission to create databases.
 2. Your migrations changed since the database was built. Adding, deleting, or editing a migration file counts as a change.

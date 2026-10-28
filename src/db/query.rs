@@ -9,7 +9,6 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use sqlx::pool::PoolConnection;
 use sqlx::{Column, ColumnIndex, Decode, Either, Encode, Execute, Executor, Row, Type, ValueRef};
-use sqlx_core::transaction::TransactionManager;
 use tracing::Instrument;
 
 use crate::Result;
@@ -602,24 +601,9 @@ where
             state.mark_modified(true);
         }
 
-        // A failed statement aborts a PostgreSQL transaction, so a test's transaction would stop
-        // working after a query that fails on purpose, such as an insert that violates a unique index.
-        // A savepoint around the query keeps the failure to that query, as it would be outside tests.
-        let savepoint = matches!(session, Session::Pooled(_))
-            && matches!(DB::DRIVER, Driver::Postgres)
-            && entry.testing.is_pinned();
-        if savepoint {
-            DB::TransactionManager::begin(&mut session, None).await?;
-        }
         let started = Instant::now();
         let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
         info.elapsed = started.elapsed().into();
-        if savepoint && result.is_ok() {
-            DB::TransactionManager::commit(&mut session).await?;
-        } else if savepoint {
-            // The query's error is the one to report, even when rolling back to the savepoint fails too.
-            let _ = DB::TransactionManager::rollback(&mut session).await;
-        }
         let result = session.finish(result, &info);
         drop(session);
 
