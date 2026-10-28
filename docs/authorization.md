@@ -2,6 +2,7 @@
 
 - [Introduction](#introduction)
 - [Writing policies](#writing-policies)
+    - [Where policies live](#where-policies-live)
     - [Denying with a message or a 404](#denying-with-a-message)
     - [Abilities without a record](#abilities-without-a-record)
     - [Guests](#guests)
@@ -50,7 +51,47 @@ impl PostPolicy {
 
 A policy method is an ordinary function. The macro keeps its signature as you wrote it, so you can call it directly, and editors show it as written. Name the methods after the actions they allow. The usual ones are `view_any`, `view`, `create`, `update`, `delete`, `restore`, and `force_delete`.
 
-Put the policy wherever its record lives, such as `src/policies/post.rs` or next to the `Post` type. `#[policy]` treats every function in the block as an ability, so put helper functions in another `impl` block.
+`#[policy]` treats every function in the block as an ability, so put helper functions in another `impl` block.
+
+<a name="where-policies-live"></a>
+### Where policies live
+
+A policy is an ordinary struct, so put it anywhere and import it with `use`. Laravel Omega doesn't register or discover policies.
+
+When the policy lives in its record's module, you can name the struct `Policy`, because the module already names the record:
+
+```rust
+// src/models/posts.rs
+pub struct Post {
+    pub id: i64,
+    pub user_id: i64,
+}
+
+pub struct Policy;
+
+#[policy]
+impl Policy {
+    pub fn update(user: &User, post: &Post) -> bool {
+        user.id == post.user_id
+    }
+}
+```
+
+Import the module, and the policy reads as `posts::Policy`:
+
+```rust
+use crate::models::posts::{self, Post};
+
+user.authorize(posts::Policy::update, &post).await?;
+
+#[derive(Deserialize, Validate)]
+#[validate(authorize(posts::Policy::update, route("post")))]
+pub struct UpdatePost {
+    // ...
+}
+```
+
+Give the module a plural name, such as `posts`, so that it doesn't share a name with a `post` variable. The rest of this guide names policies `PostPolicy`. Both names work the same way.
 
 <a name="denying-with-a-message"></a>
 ### Denying with a message or a 404
