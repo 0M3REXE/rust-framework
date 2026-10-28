@@ -2,6 +2,6 @@
 {% extends "laravel::mail.layout" %}
 {% import "laravel::mail.components" as mail %}
 
-{% block header %}{{ mail.header(app_name, app_url) }}{% endblock %}
+{% block header %}{{ mail.header(app_name, app_url, logo=mail_logo) }}{% endblock %}
 
 {% block footer %}{% call mail.footer() %}&copy; {{ app_name }}. All rights reserved.{% endcall %}{% endblock %}

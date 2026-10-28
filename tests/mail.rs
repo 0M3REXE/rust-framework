@@ -259,7 +259,7 @@ async fn views_render_the_html_body_and_generate_the_text_body() {
             "{html}"
         );
         assert!(
-            html.contains("<td class=\"panel-content\">Arriving Friday</td>"),
+            html.contains(r#"class="panel-content""#) && html.contains(">Arriving Friday</td>"),
             "{html}"
         );
         assert!(html.contains("Hi Q&amp;A &lt;b&gt;Ann&lt;/b&gt;"), "{html}");
@@ -270,6 +270,36 @@ async fn views_render_the_html_body_and_generate_the_text_body() {
         ] {
             assert_eq!(mail::render(message).unwrap().text(), Some("Mine"));
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_mail_header_shows_the_configured_logo() {
+    let root = views();
+    let app = configure(&root)
+        .with_envs([
+            ("APP_URL", "https://acme.test"),
+            ("MAIL_LOGO_URL", "https://acme.test/logo.png"),
+        ])
+        .create();
+    app.scope(async || {
+        let email = mail::render(Message::new().view(view(
+            "mail.delivered",
+            data! { name => "Ann", url => "https://acme.test" },
+        )))
+        .unwrap();
+
+        let html = email.html().unwrap();
+        assert!(
+            html.contains(r#"<img src="https://acme.test/logo.png" alt="Acme""#),
+            "{html}"
+        );
+        assert!(
+            email.text().unwrap().starts_with("Acme: https://acme.test\n\n"),
+            "{:?}",
+            email.text()
+        );
     })
     .await;
 }

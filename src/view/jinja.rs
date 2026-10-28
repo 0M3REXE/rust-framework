@@ -142,6 +142,7 @@ impl MiniJinja {
 
         environment.add_global("app_name", template.config().app.name.clone());
         environment.add_global("app_url", template.config().app.url.clone());
+        environment.add_global("mail_logo", Value::from(template.config().mail.logo.clone()));
         environment.add_global("mail_text", template.format() == Format::TextVersion);
 
         environment.add_filter("date", dates::date);

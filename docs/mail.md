@@ -50,6 +50,7 @@ An email's body is a [view](views.md), so mail needs no second template language
 | `from` | `MAIL_FROM_ADDRESS`, `MAIL_FROM_NAME` | `hello@example.com`, named after `APP_NAME` |
 | `queue_connection` | `MAIL_QUEUE_CONNECTION` | The default queue connection |
 | `queue` | `MAIL_QUEUE` | The connection's default queue |
+| `logo` | `MAIL_LOGO_URL` | None, so the [mail header](#mail-views) shows `APP_NAME` |
 | `mailers["resend"]` | `RESEND_KEY` | No key |
 | `mailers["ses"]` | `AWS_DEFAULT_REGION`, `AWS_ENDPOINT_URL_SESV2`, `SES_CONFIGURATION_SET`, and the AWS credentials | The AWS SDK's region and credentials |
 
@@ -191,7 +192,7 @@ A send also fails without at least one recipient. Laravel Omega doesn't require 
 <a name="mail-views"></a>
 ### Mail views
 
-A mail view is an ordinary view in `resources/views`. Extend `laravel::mail.message` to give it Laravel Omega's frame: a header with your `APP_NAME` that links to `APP_URL`, and a footer. Put the email's body in the `content` block:
+A mail view is an ordinary view in `resources/views`. Extend `laravel::mail.message` to give it Laravel Omega's frame: a header that links to `APP_URL`, and a footer. The header shows the image at `MAIL_LOGO_URL`, or your `APP_NAME` when it isn't set. Mail clients load the logo from its URL, so it must be public. Put the email's body in the `content` block:
 
 ```html
 <!-- resources/views/mail/order-shipped.html -->
@@ -227,11 +228,11 @@ Mail views render without the current request. They don't receive data that `lar
 
 | Component | Shows |
 | --- | --- |
-| `mail.button(label, url, color="primary", align="center")` | A link styled as a button. The text body shows `label: url` |
+| `mail.button(label, url, color="primary", align="left")` | A link styled as a button: black, or white with a border when `color` is `"secondary"`. `align` also takes `"center"` and `"right"`. The text body shows `label: url` |
 | `{% call mail.panel() %}..{% endcall %}` | A box that sets content apart. The text body indents it |
 | `{% call mail.table() %}..{% endcall %}` | A wrapper for an HTML `<table>`. The text body shows each row as cells separated by `\|` |
 | `{% call mail.subcopy() %}..{% endcall %}` | Fine print below the body. Put it in the `subcopy` block |
-| `mail.header(name, url)` | The header row that `laravel::mail.message` shows |
+| `mail.header(name, url, logo=none)` | The header row that `laravel::mail.message` shows. It shows the `logo` image, or `name` when there's no logo |
 | `{% call mail.footer() %}..{% endcall %}` | The footer row that `laravel::mail.message` shows |
 
 `laravel::mail.message` has these blocks:
@@ -240,13 +241,13 @@ Mail views render without the current request. They don't receive data that `lar
 | --- | --- | --- |
 | `content` | The email's body | Empty |
 | `subcopy` | Fine print, such as the button's URL | Empty |
-| `header` | The header row | `mail.header(app_name, app_url)` |
+| `header` | The header row | `mail.header(app_name, app_url, logo=mail_logo)` |
 | `footer` | The footer row | `© {{ app_name }}. All rights reserved.` |
 | `head` | Extra tags in `<head>` | Empty |
 
-Every view can read `app_name` and `app_url`, from `APP_NAME` and `APP_URL`.
+Every view can read `app_name`, `app_url`, and `mail_logo`, from `APP_NAME`, `APP_URL`, and `MAIL_LOGO_URL`.
 
-The components' markup is plain for now: tables with class names, and no colors or styles. Mail clients show it with their default styles.
+The frame is a 560-pixel column of black and gray text on white, with the system font. Its colors come from Tailwind's zinc scale. Headings, paragraphs, links, lists, and tables in `content` get their styles from a `<style>` block in the frame. The components set their styles inline, because some mail clients ignore `<style>` blocks. On screens narrower than 600 pixels, the column fills the width.
 
 <a name="plain-text-versions"></a>
 ### Plain text versions
