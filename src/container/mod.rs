@@ -1065,7 +1065,7 @@ impl Services {
         async move {
             let built = run_factory(&app, scope, async move { factory(resolver).await })
                 .await
-                .map_err(|error| error.for_boot(format!("building `{name}`, registered by {registered_by}, failed")));
+                .map_err(|error| error.context(format!("building `{name}`, registered by {registered_by}, failed")));
 
             if let Some(slot) = slot.upgrade().filter(|_| matches!(lifetime, Lifetime::Singleton)) {
                 *slot.state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {

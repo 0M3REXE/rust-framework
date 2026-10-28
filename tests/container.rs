@@ -377,6 +377,70 @@ async fn failed_builds_are_reported_and_tried_again() {
 }
 
 #[tokio::test]
+async fn failed_builds_keep_the_errors_status_and_headers() {
+    #[derive(Debug, thiserror::Error, laravel::exceptions::Status)]
+    #[error("the payment provider is down")]
+    #[status(503)]
+    struct ProviderDown;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("the search cluster is down")]
+    struct SearchDown;
+
+    struct Payments;
+    struct Search;
+    struct Throttled;
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services(|services| {
+            services.singleton(|_| async { Err::<Payments, _>(ProviderDown.into()) });
+            services.singleton(|_| async { Err::<Search, _>(SearchDown.into()) });
+            services.singleton(|_| async { Err::<Throttled, _>(laravel::abort(503).with_header("retry-after", "30")) });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions.status::<SearchDown>(503);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/payments", |_: Inject<Payments>| async { "paid" });
+                route.get("/search", |_: Inject<Search>| async { "found" });
+                route.get("/throttled", |_: Inject<Throttled>| async { "ok" });
+                route.get("/resolved", || async {
+                    laravel::resolve::<Search>().await?;
+                    Ok::<_, laravel::Error>("found")
+                });
+            });
+        })
+        .create();
+
+    app.get("/payments").await.assert_status(503);
+    app.get("/search").await.assert_status(503);
+    app.get("/resolved").await.assert_status(503);
+    app.get("/throttled")
+        .await
+        .assert_status(503)
+        .assert_header("retry-after", "30");
+}
+
+#[tokio::test]
+async fn boot_failures_are_server_errors_whatever_the_errors_status() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .booted(|_| async { Err::<(), _>(laravel::abort(429).with_header("retry-after", "30")) })
+        .create();
+
+    assert_eq!(app.boot().await.unwrap_err().status(), 500);
+    let request = http::Request::get("/")
+        .header("host", "localhost")
+        .body(laravel::axum::body::Body::empty())
+        .unwrap();
+    let response = tower::ServiceExt::oneshot(app.into_router(), request).await.unwrap();
+    assert_eq!(response.status(), 500);
+    assert!(response.headers().get("retry-after").is_none());
+}
+
+#[tokio::test]
 async fn swapped_services_replace_registered_ones_from_then_on() {
     let app = app(|providers| {
         providers.add(DatabaseProvider);
