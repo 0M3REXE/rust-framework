@@ -284,8 +284,15 @@ impl RouteTable {
                 .root(root, &mut params)?,
             None => root.to_owned(),
         };
-        let path = fill(uri, &mut params)
-            .map_err(|param| Error::msg(500, format!("missing parameter `{param}` for `{handler_name}` ({uri})")))?;
+        let path = fill(uri, &mut params).map_err(|unfilled| {
+            let message = match unfilled {
+                Unfilled::Missing(param) => format!("missing parameter `{param}` for `{handler_name}` ({uri})"),
+                Unfilled::AfterOmitted { param, omitted } => format!(
+                    "parameter `{param}` for `{handler_name}` ({uri}) can't be filled while `{omitted}` before it is left out"
+                ),
+            };
+            Error::msg(500, message)
+        })?;
 
         if let Some(unused) = params.positional.first() {
             return Err(Error::msg(
@@ -314,13 +321,22 @@ impl Destination {
     }
 }
 
+/// Why [`fill`] couldn't fill a URI's parameters.
+#[derive(Debug)]
+pub enum Unfilled<'a> {
+    /// A required parameter has no value.
+    Missing(&'a str),
+    /// An optional parameter has a value, but one before it doesn't, so the URL would read it as that one.
+    AfterOmitted { param: &'a str, omitted: &'a str },
+}
+
 /// Fill a URI's parameters, by name, then in order. Named parameters that
 /// aren't in the URI become the query string. Unused positional parameters stay in `params`.
 ///
 /// # Errors
 ///
-/// Fails with the name of the first parameter without a value.
-pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, &'a str> {
+/// Fails for the first parameter that can't be filled.
+pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Unfilled<'a>> {
     let mut path = String::new();
     let mut omitted = None;
 
@@ -342,10 +358,10 @@ pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String
             omitted.get_or_insert(name);
             continue;
         }
-        if let Some(name) = omitted {
-            return Err(name);
+        let value = value.ok_or(Unfilled::Missing(name))?;
+        if let Some(omitted) = omitted {
+            return Err(Unfilled::AfterOmitted { param: name, omitted });
         }
-        let value = value.ok_or(name)?;
         path.push('/');
         path.push_str(&encode_text(&text));
         if wildcard {

@@ -1211,3 +1211,30 @@ async fn generated_urls_keep_dot_segment_parameters_on_their_route() {
         .await
         .assert_see("a/../../admin");
 }
+
+#[tokio::test]
+async fn optional_parameters_link_from_options() {
+    let app = configure(|route| {
+        route.get("/archive/{year?}/{month?}", archive);
+    })
+    .create();
+    app.scope(async || {
+        let month: Option<u8> = None;
+        assert_eq!(
+            laravel::url::route(archive, (2026, month)).unwrap(),
+            "http://example.com:8000/archive/2026"
+        );
+        assert_eq!(
+            laravel::url::route(archive, (2026, Some(10))).unwrap(),
+            "http://example.com:8000/archive/2026/10"
+        );
+        assert_eq!(
+            laravel::url::route(archive, (None::<u16>, Some(10)))
+                .unwrap_err()
+                .to_string(),
+            "parameter `month` for `integration::routing::archive` (/archive/{year?}/{month?}) \
+             can't be filled while `year` before it is left out"
+        );
+    })
+    .await;
+}
