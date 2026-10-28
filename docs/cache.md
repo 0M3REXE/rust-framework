@@ -586,7 +586,7 @@ cache.add_store("memcached", StoreConfig::custom("memcached"));
 CACHE_STORE=memcached
 ```
 
-The factory receives the same `laravel::container::Resolver` that singleton factories receive. `Arc<S>` implements `Store` whenever `S` does, so the factory can return the shared singleton. A driver's factory runs on its store's first cache operation, once per store, in its own context, like a service's factory. If the factory fails or panics, that operation returns the error, and the next operation calls the factory again. A store whose backend was briefly unreachable recovers without your help. An operation that stops waiting doesn't cancel the factory for other operations. If the factory needs a service whose own factory uses the store, the driver's factory fails with a "depends on itself" error instead of waiting forever.
+The factory receives the same `laravel::container::Container` that singleton factories receive. `Arc<S>` implements `Store` whenever `S` does, so the factory can return the shared singleton. A driver's factory runs on its store's first cache operation, once per store, in its own context, like a service's factory. If the factory fails or panics, that operation returns the error, and the next operation calls the factory again. A store whose backend was briefly unreachable recovers without your help. An operation that stops waiting doesn't cancel the factory for other operations. If the factory needs a service whose own factory uses the store, the driver's factory fails with a "depends on itself" error instead of waiting forever.
 
 Driver names are case-insensitive. Later registrations replace earlier ones, including the built-in drivers. The application's `with_cache` callbacks run after every provider's `register`:
 

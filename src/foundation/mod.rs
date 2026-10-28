@@ -992,14 +992,14 @@ impl ApplicationBuilder {
             broadcast_fakes: Arc::default(),
         });
         if let Some(factories) = drivers.cache {
-            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
+            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.resolver());
+        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
         shared.services.insert(Arc::new(mail));
         if !queue_bound {
             let manager =
-                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.resolver());
+                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
         crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;

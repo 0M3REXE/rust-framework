@@ -8,7 +8,7 @@ use tracing::Instrument;
 use super::drivers::{Factory, MailerDefinition};
 use super::{Email, SentMessage};
 use crate::Result;
-use crate::container::{self, Resolver};
+use crate::container::{self, Container};
 use crate::context::Context;
 use crate::foundation::logging::MAIL_TARGET;
 
@@ -207,7 +207,7 @@ impl Transport for FailoverTransport {
 pub(super) struct LazyTransport {
     definition: MailerDefinition,
     factory: Factory,
-    services: Resolver,
+    services: Container,
     work: Arc<str>,
     creation: Mutex<Option<Creation>>,
 }
@@ -215,7 +215,7 @@ pub(super) struct LazyTransport {
 type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedTransport>>>>;
 
 impl LazyTransport {
-    pub(super) fn new(definition: MailerDefinition, factory: Factory, services: Resolver) -> Self {
+    pub(super) fn new(definition: MailerDefinition, factory: Factory, services: Container) -> Self {
         Self {
             work: format!("the mailer `{}`", definition.name()).into(),
             definition,

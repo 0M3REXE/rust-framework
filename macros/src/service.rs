@@ -182,7 +182,7 @@ fn field_value(field: &syn::Field) -> syn::Result<TokenStream> {
 }
 
 fn dependency(ty: &Type) -> TokenStream {
-    quote_spanned!(ty.span()=> <#ty as ::laravel::container::__Dependency>::resolve(&resolver).await?)
+    quote_spanned!(ty.span()=> <#ty as ::laravel::container::__Dependency>::resolve(&container).await?)
 }
 
 fn register(build: TokenStream, contracts: &[Type], transient: bool) -> TokenStream {
@@ -191,7 +191,7 @@ fn register(build: TokenStream, contracts: &[Type], transient: bool) -> TokenStr
         .map(|contract| quote_spanned!(contract.span()=> .__contract::<#contract>(|service| service)));
 
     quote! {
-        app.__service(|resolver: ::laravel::container::Resolver| async move { #build }, #transient)
+        app.__service(|container: ::laravel::container::Container| async move { #build }, #transient)
             #(#contracts)*;
     }
 }

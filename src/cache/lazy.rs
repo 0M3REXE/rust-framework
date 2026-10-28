@@ -6,14 +6,14 @@ use futures_util::future::{BoxFuture, Shared};
 
 use super::drivers::{Factory, StoreDefinition};
 use super::store::ErasedStore;
-use crate::container::{self, Resolver};
+use crate::container::{self, Container};
 use crate::context::Context;
 use crate::error::Result;
 
 pub(super) struct LazyStore {
     definition: StoreDefinition,
     factory: Factory,
-    services: Resolver,
+    services: Container,
     work: Arc<str>,
     creation: Mutex<Option<Creation>>,
 }
@@ -21,7 +21,7 @@ pub(super) struct LazyStore {
 type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedStore>>>>;
 
 impl LazyStore {
-    pub(super) fn new(definition: StoreDefinition, factory: Factory, services: Resolver) -> Self {
+    pub(super) fn new(definition: StoreDefinition, factory: Factory, services: Container) -> Self {
         Self {
             work: format!("the cache store `{}`", definition.name()).into(),
             definition,

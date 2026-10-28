@@ -78,14 +78,14 @@ There's nothing to add to `src/app.rs`. Handlers can now take an `Inject<Stripe>
 
 Put service functions anywhere in your application, such as `src/services/`, as long as you declare their module with `mod` so it compiles. Laravel Omega finds them in your application's library, the crate that the skeleton's `Cargo.toml` names `app`, as it finds [event listeners](events.md#discovering-tagged-listeners). They're plain functions too, so you can call one yourself, such as in a test.
 
-An argument can also be an `Arc<T>` for another service. It can be the `Resolver` itself, for anything the function decides while it builds the service, such as a dependency that only some configurations need:
+An argument can also be an `Arc<T>` for another service. It can be the `Container` itself, for anything the function decides while it builds the service, such as a dependency that only some configurations need:
 
 ```rust
 use laravel::config::Section;
-use laravel::container::{Resolver, singleton};
+use laravel::container::{Container, singleton};
 
 #[singleton]
-async fn mailer(config: Section<MailConfig>, app: Resolver) -> laravel::Result<Mailer> {
+async fn mailer(config: Section<MailConfig>, app: Container) -> laravel::Result<Mailer> {
     let mut mailer = Mailer::new(&config.sender);
 
     if config.archive {
@@ -216,7 +216,7 @@ app.bind(async |app| {
 });
 ```
 
-The factory takes the same `Resolver` and returns the same `laravel::Result<T>` as a singleton factory. Every resolution runs the factory, including concurrent resolutions. The container caches neither the result nor an in-progress build. Dropping a pending resolution cancels that transient factory, but leaves any shared singleton initialization available to other callers.
+The factory takes the same `Container` and returns the same `laravel::Result<T>` as a singleton factory. Every resolution runs the factory, including concurrent resolutions. The container caches neither the result nor an in-progress build. Dropping a pending resolution cancels that transient factory, but leaves any shared singleton initialization available to other callers.
 
 For a trait contract, use `bind_as` with a factory returning `Arc<dyn Trait>`:
 
@@ -239,7 +239,7 @@ A singleton that stores a transient dependency keeps the instance it received wh
 
 A [service function](#service-functions) takes the services it depends on as arguments. A factory closure resolves the services it depends on with `resolve`. `resolve` returns an `Arc<T>`, a shared handle that the factory can store without copying the service, even when the service isn't `Clone`. You can register services in any order, because resolving a service that isn't built yet builds it first.
 
-A factory usually resolves services through its `Resolver`. The container detects when services depend on each other in a cycle. A factory whose dependencies lead back to its own service gets an error instead of waiting forever. The container also detects the cycle when the factory calls `laravel::resolve`, or when a task the factory spawns calls it.
+A factory usually resolves services through its `Container`. The container detects when services depend on each other in a cycle. A factory whose dependencies lead back to its own service gets an error instead of waiting forever. The container also detects the cycle when the factory calls `laravel::resolve`, or when a task the factory spawns calls it.
 
 ```rust
 app.singleton(async |app| {
@@ -496,7 +496,7 @@ impl Middleware for SignResponses {
 }
 ```
 
-`laravel::resolve` works anywhere the application is running: while it handles a request, in boot hooks, inside [`Application::scope`](context.md#working-outside-a-request), and in factories and the tasks they spawn. Factories usually resolve services from the `Resolver` they receive.
+`laravel::resolve` works anywhere the application is running: while it handles a request, in boot hooks, inside [`Application::scope`](context.md#working-outside-a-request), and in factories and the tasks they spawn. Factories usually resolve services from the `Container` they receive.
 
 <a name="outside-the-application"></a>
 ### Outside the application
