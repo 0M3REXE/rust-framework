@@ -59,6 +59,7 @@ use subtle::ConstantTimeEq;
 pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser};
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
+pub(crate) use self::middleware::Unauthenticated;
 pub use self::passwords::Passwords;
 use crate::container::Services;
 use crate::crypt::Encrypter;

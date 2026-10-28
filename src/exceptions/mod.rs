@@ -405,6 +405,12 @@ impl ExceptionHandler {
             error.to_string()
         };
 
+        if status == StatusCode::UNAUTHORIZED
+            && let Some(crate::auth::Unauthenticated { login: Some(login) }) = error.downcast_ref()
+        {
+            return crate::http::Redirect::to(login.clone()).into_response();
+        }
+
         if status == StatusCode::UNPROCESSABLE_ENTITY
             && let Some(invalid) = error.downcast_ref::<InvalidInput>()
             && !request.expects_json()

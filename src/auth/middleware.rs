@@ -6,7 +6,7 @@ use http::Method;
 
 use super::{AuthCache, ErasedGuard, INTENDED, Redirects, Registry, RequestGuard, RequestUser};
 use crate::container::Services;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::http::middleware::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
@@ -37,22 +37,34 @@ impl Middleware for Authenticate {
             return Ok(next.run(request).await);
         }
 
-        reject_guest(&request, guard.redirects())
+        Err(reject_guest(&request, guard.redirects())?)
     }
 }
 
-/// Send a guest to the login route, remembering the page they wanted, or give them a `401`.
-pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Response> {
+/// A guest on a route for logged-in users. The exception handler renders it as a redirect to the
+/// login page, or as a `401` without one.
+#[derive(Debug, thiserror::Error)]
+#[error("Unauthenticated.")]
+pub(crate) struct Unauthenticated {
+    /// The login page's URL, for a guest that a browser sent.
+    pub(crate) login: Option<String>,
+}
+
+/// The error that rejects a guest: a redirect to the login route, remembering the page they
+/// wanted, or a `401`. Fails when the page can't be remembered or the route has no URL.
+pub(super) fn reject_guest(request: &Request, redirects: Redirects) -> Result<Error> {
     let login = redirects.guests.filter(|_| !request.expects_json());
     let Some(login) = login else {
-        return Err(crate::abort_with(401, "Unauthenticated."));
+        return Ok(Error::new(401, Unauthenticated { login: None }));
     };
 
     if *request.method() == Method::GET {
         request.session()?.put(INTENDED, request.full_url());
     }
 
-    Ok(Response::new(Redirect::to(route_to(login, ())?)))
+    let login = route_to(login, ())?;
+
+    Ok(Error::new(401, Unauthenticated { login: Some(login) }))
 }
 
 impl Authenticate {
