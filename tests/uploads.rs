@@ -470,3 +470,15 @@ async fn file_rules_check_every_file_of_a_list_and_skip_a_missing_optional_file(
             "The contacts field must have one of the following extensions: csv.",
         )]);
 }
+
+#[tokio::test]
+async fn a_text_field_cant_claim_another_fields_upload() {
+    app()
+        .post("/import")
+        .form([("photos[1]", "\0laravel-upload:payload")])
+        .attach("photos[0]", Attachment::from_data(PNG, "one.png"))
+        .attach("payload", Attachment::from_data(vec![b'A'; 1500], "evil.exe"))
+        .await
+        .assert_redirect()
+        .assert_invalid_messages(&[("photos.1", "The photos.1 field is invalid.")]);
+}
