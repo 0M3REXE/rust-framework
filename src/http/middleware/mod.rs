@@ -230,10 +230,15 @@ impl MiddlewareGroup {
             .fold(Limits::default(), |closest, entry| closest.or(entry.limits))
     }
 
-    pub(crate) fn apply_to_route(&self, mut route: MethodRouter) -> MethodRouter {
+    pub(crate) fn apply_to_route(
+        &self,
+        mut route: MethodRouter,
+        boundary: &crate::exceptions::ResponseBoundary,
+    ) -> MethodRouter {
         // Layers wrap what came before, so the first middleware goes on last...
+        // Each middleware's error is rendered with the request as that middleware received it...
         for entry in self.entries.iter().rev() {
-            route = (entry.route)(route);
+            route = (entry.route)(route).route_layer(boundary.clone());
         }
         route
     }

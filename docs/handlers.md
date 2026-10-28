@@ -81,9 +81,9 @@ A handler asks for what it needs through its arguments, which are extractors. Th
 | `Section<T>` | A [config section](configuration.md#your-own-config-sections) of your own. |
 | `Inertia` | The request's [Inertia](inertia.md), for page options beyond `inertia::render`. |
 | `Params<T>` | The [route parameters](routing.md#route-parameters). |
-| `Json<T>` | A JSON body, deserialized into `T`. |
+| `Json<T>` | A JSON body, deserialized into `T`. It reads the body, so it must be the last argument. Input that doesn't fit `T` gets a `422` that names the field. |
 
-Any Axum extractor works too, as does any type of your own that implements Axum's `FromRequestParts` or `FromRequest`.
+Any Axum extractor works too, as does any type of your own that implements Axum's `FromRequestParts` or `FromRequest`. Axum's own extractors, such as `Query` and `Form`, reject bad input with a plain-text response that skips your [error handler](errors.md). For JSON errors and form redirects, use `Valid<T>`, or read the input with `request.parse()` or `request.get(..)`.
 
 When a function can't handle requests, registering its route fails to compile with "this function can't handle requests". To find the argument that's wrong, add `#[debug_handler]` to the handler:
 

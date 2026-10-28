@@ -44,6 +44,8 @@ pub async fn index(users: Inject<Users>) -> Json<Vec<User>> {
 }
 ```
 
+If the value can't be serialized, such as a map whose keys aren't strings, the response is a reported `500`.
+
 <a name="created-and-no-content"></a>
 ### Created and no content
 
