@@ -662,15 +662,12 @@ fn compile_route(
     let limits = route.middleware.limits().or(group_middleware.limits());
 
     let handler = route.handler.layer(axum::middleware::from_fn(limits::enforce));
-    let handler = if route.middleware.is_empty() {
-        handler
-    } else {
-        route.middleware.apply_to_route(handler.route_layer(boundary.clone()))
-    };
-    let handler = handler.route_layer(boundary.clone());
+    let handler = route
+        .middleware
+        .apply_to_route(handler.route_layer(boundary.clone()), boundary);
 
     group_middleware
-        .apply_to_route(handler)
+        .apply_to_route(handler, boundary)
         .route_layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: Next| {
                 with_current_route(request, next, Arc::clone(&identity), limits)
