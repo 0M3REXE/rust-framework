@@ -711,6 +711,26 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
 }
 
 #[tokio::test]
+async fn storing_the_same_password_again_logs_out_the_other_devices() {
+    let (app, _) = with_taylor().await;
+    let laptop = log_in(&app, "secret-password", false).await;
+    let phone = log_in(&app, "secret-password", false).await;
+
+    let response = app
+        .post("/password")
+        .with_cookies_from(&laptop)
+        .form(json!({ "current_password": "secret-password", "password": "secret-password" }))
+        .await;
+    response.assert_redirect().assert_session_missing("errors");
+
+    app.get("/dashboard").with_cookies_from(&response).await.assert_ok();
+    app.get("/dashboard")
+        .with_cookies_from(&phone)
+        .await
+        .assert_redirect_to("http://localhost/login");
+}
+
+#[tokio::test]
 async fn a_password_changed_elsewhere_logs_the_session_out() {
     let (app, users) = with_taylor().await;
     let response = log_in(&app, "secret-password", false).await;
