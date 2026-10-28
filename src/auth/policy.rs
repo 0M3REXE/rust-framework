@@ -1,0 +1,346 @@
+use std::future::Future;
+
+use http::StatusCode;
+
+use crate::error::{Result, abort, abort_with};
+use crate::http::IntoStatusCode;
+
+/// The message of a denial that doesn't give one, with a `403`.
+const UNAUTHORIZED: &str = "This action is unauthorized.";
+
+/// A policy's decision, with the response a denial gets.
+///
+/// Return it from a [policy](super::policy) method to tell the user why you denied them, or to
+/// hide a record with a `404`. A method that only allows or denies can return `bool` instead.
+///
+/// ```
+/// use laravel::auth::Access;
+///
+/// # struct User { id: i64 } struct Post { user_id: i64 }
+/// fn update(user: &User, post: &Post) -> Access {
+///     if user.id == post.user_id {
+///         Access::allow()
+///     } else {
+///         Access::deny("You do not own this post.")
+///     }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Access(Option<Denial>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Denial {
+    status: Option<StatusCode>,
+    message: Option<String>,
+}
+
+impl Access {
+    /// Allow the action.
+    pub fn allow() -> Self {
+        Self(None)
+    }
+
+    /// Deny the action with a `403` and this message.
+    pub fn deny(message: impl Into<String>) -> Self {
+        Self::denial(None, Some(message.into()))
+    }
+
+    /// Deny the action with this status, such as `401`, and the status's own message.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the number isn't a status code.
+    pub fn deny_with_status(status: impl IntoStatusCode) -> Self {
+        Self::denial(Some(status.into_status_code()), None)
+    }
+
+    /// Deny the action with a `404`, as if the record didn't exist.
+    pub fn deny_as_not_found() -> Self {
+        Self::deny_with_status(StatusCode::NOT_FOUND)
+    }
+
+    fn denial(status: Option<StatusCode>, message: Option<String>) -> Self {
+        Self(Some(Denial { status, message }))
+    }
+
+    /// Whether the action is allowed.
+    pub fn allowed(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// `Ok` when the action is allowed, or else the error that renders the denial: a `403` with
+    /// \"This action is unauthorized.\" unless the denial gives another status or message.
+    ///
+    /// # Errors
+    ///
+    /// The denial's HTTP error, when the action is denied.
+    #[track_caller]
+    pub fn authorize(self) -> Result<()> {
+        let Some(Denial { status, message }) = self.0 else {
+            return Ok(());
+        };
+
+        Err(match (status, message) {
+            (Some(status), Some(message)) => abort_with(status, message),
+            (Some(status), None) => abort(status),
+            (None, message) => abort_with(
+                StatusCode::FORBIDDEN,
+                message.unwrap_or_else(|| UNAUTHORIZED.to_owned()),
+            ),
+        })
+    }
+}
+
+impl From<bool> for Access {
+    fn from(allowed: bool) -> Self {
+        if allowed {
+            Self::allow()
+        } else {
+            Self::denial(None, None)
+        }
+    }
+}
+
+/// What a [policy](super::policy) method returns: `bool`, [`Access`], or a `laravel::Result` of
+/// either.
+pub trait Decision: Send {
+    /// The decision as an [`Access`].
+    ///
+    /// # Errors
+    ///
+    /// The method's error, when it couldn't decide.
+    fn into_access(self) -> Result<Access>;
+
+    /// The decision that a policy's `before` made, in the method's return type.
+    #[doc(hidden)]
+    fn __before(allowed: bool) -> Self;
+}
+
+impl Decision for bool {
+    fn into_access(self) -> Result<Access> {
+        Ok(self.into())
+    }
+
+    fn __before(allowed: bool) -> Self {
+        allowed
+    }
+}
+
+impl Decision for Access {
+    fn into_access(self) -> Result<Access> {
+        Ok(self)
+    }
+
+    fn __before(allowed: bool) -> Self {
+        allowed.into()
+    }
+}
+
+impl<T: Decision> Decision for Result<T> {
+    fn into_access(self) -> Result<Access> {
+        self?.into_access()
+    }
+
+    fn __before(allowed: bool) -> Self {
+        Ok(T::__before(allowed))
+    }
+}
+
+/// A policy method that [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize)
+/// check for a `U`, given the method's other arguments as `Args`.
+///
+/// Laravel Omega implements it for every method whose first parameter is `&U` or `Option<&U>`,
+/// followed by up to three more, that returns a [`Decision`] or a `Send` future of one. `Args` is
+/// `()` for no more arguments, the argument for one, and a tuple for two or three. `M` tells the
+/// implementations apart, so you never name it.
+///
+/// A method that takes `&U` denies a guest without running. One that takes `Option<&U>` runs for
+/// guests too, with `None`.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` isn't a policy method that checks a `{U}` with the arguments `{Args}`",
+    note = "a policy method takes `&{U}` or `Option<&{U}>`, then its other arguments, and returns `bool`, `Access`, or a `laravel::Result` of either; an async method's future must be `Send`",
+    note = "pass a method's other arguments as `()` for none, the argument for one, and a tuple for more"
+)]
+pub trait Ability<U, Args, M>: Copy + Send + Sync {
+    /// Run the method for this user, or `None` for a guest.
+    fn check(self, user: Option<&U>, args: Args) -> impl Future<Output = Result<Access>> + Send;
+}
+
+macro_rules! abilities {
+    ($sync:ident, $async:ident, $guest_sync:ident, $guest_async:ident, $future:ident, $guest_future:ident, ($($arg:ident $value:ident),*), $args:ty, $pattern:pat) => {
+        #[doc(hidden)]
+        #[derive(Debug)]
+        pub enum $sync {}
+        #[doc(hidden)]
+        #[derive(Debug)]
+        pub enum $async {}
+        #[doc(hidden)]
+        #[derive(Debug)]
+        pub enum $guest_sync {}
+        #[doc(hidden)]
+        #[derive(Debug)]
+        pub enum $guest_async {}
+
+        /// Names an async method's future for each user lifetime, so it can be required to be
+        /// `Send`.
+        #[doc(hidden)]
+        pub trait $future<'u, U: 'u, $($arg),*>: Fn(&'u U, $($arg),*) -> Self::Fut {
+            type Fut: Future<Output = Self::Out> + Send;
+            type Out: Decision;
+        }
+
+        impl<'u, U: 'u, $($arg,)* F, Fut> $future<'u, U, $($arg),*> for F
+        where
+            F: Fn(&'u U, $($arg),*) -> Fut,
+            Fut: Future + Send,
+            Fut::Output: Decision,
+        {
+            type Fut = Fut;
+            type Out = Fut::Output;
+        }
+
+        #[doc(hidden)]
+        pub trait $guest_future<'u, U: 'u, $($arg),*>: Fn(Option<&'u U>, $($arg),*) -> Self::Fut {
+            type Fut: Future<Output = Self::Out> + Send;
+            type Out: Decision;
+        }
+
+        impl<'u, U: 'u, $($arg,)* F, Fut> $guest_future<'u, U, $($arg),*> for F
+        where
+            F: Fn(Option<&'u U>, $($arg),*) -> Fut,
+            Fut: Future + Send,
+            Fut::Output: Decision,
+        {
+            type Fut = Fut;
+            type Out = Fut::Output;
+        }
+
+        impl<U: Sync, $($arg: Send,)* F, R> Ability<U, $args, $sync> for F
+        where
+            F: Fn(&U, $($arg),*) -> R + Copy + Send + Sync,
+            R: Decision,
+        {
+            async fn check(self, user: Option<&U>, $pattern: $args) -> Result<Access> {
+                match user {
+                    Some(user) => self(user, $($value),*).into_access(),
+                    None => Ok(false.into()),
+                }
+            }
+        }
+
+        impl<U: Sync, $($arg: Send,)* F> Ability<U, $args, $async> for F
+        where
+            F: for<'u> $future<'u, U, $($arg),*> + Copy + Send + Sync,
+        {
+            async fn check(self, user: Option<&U>, $pattern: $args) -> Result<Access> {
+                match user {
+                    Some(user) => self(user, $($value),*).await.into_access(),
+                    None => Ok(false.into()),
+                }
+            }
+        }
+
+        impl<U: Sync, $($arg: Send,)* F, R> Ability<U, $args, $guest_sync> for F
+        where
+            F: Fn(Option<&U>, $($arg),*) -> R + Copy + Send + Sync,
+            R: Decision,
+        {
+            async fn check(self, user: Option<&U>, $pattern: $args) -> Result<Access> {
+                self(user, $($value),*).into_access()
+            }
+        }
+
+        impl<U: Sync, $($arg: Send,)* F> Ability<U, $args, $guest_async> for F
+        where
+            F: for<'u> $guest_future<'u, U, $($arg),*> + Copy + Send + Sync,
+        {
+            async fn check(self, user: Option<&U>, $pattern: $args) -> Result<Access> {
+                self(user, $($value),*).await.into_access()
+            }
+        }
+    };
+}
+
+abilities!(
+    Sync0,
+    Async0,
+    GuestSync0,
+    GuestAsync0,
+    Future0,
+    GuestFuture0,
+    (),
+    (),
+    ()
+);
+abilities!(Sync1, Async1, GuestSync1, GuestAsync1, Future1, GuestFuture1, (A a), A, a);
+abilities!(Sync2, Async2, GuestSync2, GuestAsync2, Future2, GuestFuture2, (A a, B b), (A, B), (a, b));
+abilities!(Sync3, Async3, GuestSync3, GuestAsync3, Future3, GuestFuture3, (A a, B b, C c), (A, B, C), (a, b, c));
+
+/// A type whose abilities [policies](super::policy) check, such as your user type.
+///
+/// Every [`Authenticatable`](super::Authenticatable) type implements it. Another type, such as a
+/// team, implements it with an empty `impl`:
+///
+/// ```
+/// use laravel::auth::Authorizable;
+///
+/// pub struct Team {
+///     pub projects: usize,
+/// }
+///
+/// impl Authorizable for Team {}
+/// ```
+///
+/// Pass `can` and `authorize` a policy method, then the method's other arguments:
+///
+/// ```
+/// # use laravel::auth::{Authorizable, policy};
+/// # #[derive(Clone)] pub struct User { pub id: i64 }
+/// # impl Authorizable for User {}
+/// # pub struct Post { pub user_id: i64 }
+/// # pub struct PostPolicy;
+/// # #[policy]
+/// # impl PostPolicy {
+/// #     pub fn update(user: &User, post: &Post) -> bool { user.id == post.user_id }
+/// # }
+/// # async fn update(user: User, post: Post) -> laravel::Result<()> {
+/// if user.can(PostPolicy::update, &post).await? {
+///     // ...
+/// }
+///
+/// user.authorize(PostPolicy::update, &post).await?;
+/// # Ok(())
+/// # }
+/// ```
+pub trait Authorizable: Sized + Sync {
+    /// Whether the policy method allows the action.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the method fails, such as when a lookup inside it fails. A denial is
+    /// `Ok(false)`.
+    fn can<Args: Send, M>(
+        &self,
+        ability: impl Ability<Self, Args, M>,
+        args: Args,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        async move { Ok(ability.check(Some(self), args).await?.allowed()) }
+    }
+
+    /// `Ok` when the policy method allows the action, or else the HTTP error for the denial.
+    ///
+    /// # Errors
+    ///
+    /// A `403` with "This action is unauthorized." when the method denies the action, unless it
+    /// returns an [`Access`] with another status or message. Fails with the method's error when
+    /// the method fails.
+    fn authorize<Args: Send, M>(
+        &self,
+        ability: impl Ability<Self, Args, M>,
+        args: Args,
+    ) -> impl Future<Output = Result<()>> + Send {
+        async move { ability.check(Some(self), args).await?.authorize() }
+    }
+}
+
+impl<U: super::Authenticatable> Authorizable for U {}

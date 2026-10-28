@@ -7,6 +7,7 @@
     - [View and Inertia routes](#view-and-inertia-routes)
 - [Route parameters](#route-parameters)
     - [Optional parameters](#optional-parameters)
+    - [Records in route parameters](#records-in-route-parameters)
 - [Resource routes](#resource-routes)
     - [Register only some actions](#partial-resources)
     - [Nest a resource in its parent's module](#nested-resources)
@@ -228,6 +229,38 @@ pub async fn show(Params(params): Params<ArchiveParams>) -> String {
 Tuples work too, with an `Option` for each optional parameter: `Params<(u16, Option<u8>)>` on `/archive/{year}/{month?}` receives `(2026, None)` for `/archive/2026`. For a single optional parameter, use `Params<Option<T>>`. A missing value for a tuple element that isn't an `Option` is a `500`. Invalid values still return a `404`.
 
 A route with optional parameters is one route for URL generation and `route:list`. Registering another route for one of its paths and the same method is an error at startup.
+
+<a name="records-in-route-parameters"></a>
+### Records in route parameters
+
+When a parameter holds a record's key, such as the post's ID in `/posts/{post}`, implement `RouteModel` for the record's type. Then take `Bound<Post>` as a handler argument, and Laravel Omega finds the post before your handler runs:
+
+```rust
+use laravel::routing::{Bound, RouteModel};
+
+impl RouteModel for Post {
+    const PARAMETER: &'static str = "post";
+    type Key = i64;
+
+    async fn find(id: i64) -> laravel::Result<Option<Self>> {
+        db::query!("SELECT * FROM posts WHERE id = {id}").select_one_as().await
+    }
+}
+
+pub async fn show(Bound(post): Bound<Post>) -> String {
+    post.title
+}
+```
+
+`PARAMETER` names the route parameter that `Bound` reads. `Key` is the parameter's type, which parses as `Params` parses it. `Bound` derefs to the record. A key that doesn't parse, such as `/posts/first` for an `i64` key, and a key that `find` returns `None` for are both a `404`, and your handler doesn't run.
+
+To find a record by another parameter, or outside a handler's arguments, call `request.model` with the parameter's name:
+
+```rust
+let post: Post = request.model("draft").await?;
+```
+
+A request finds each record once. `Bound`, `request.model`, and a form type's [`authorize`](validation.md#authorizing-the-request) share the record that the first of them finds, so [authorizing](authorization.md) a post and then handling it runs one query.
 
 <a name="resource-routes"></a>
 ## Resource routes

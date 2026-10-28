@@ -1,7 +1,7 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them:
 //!
-//! - `#[laravel::auth::page]` and `laravel::auth::Authenticatable`
+//! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, policy}`
 //! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section`
 //! - `#[laravel::console::command]`
@@ -30,6 +30,7 @@ mod mailable;
 mod middleware;
 mod migrations;
 mod once;
+mod policy;
 mod query;
 mod queue_callback;
 mod resource;
@@ -247,6 +248,20 @@ pub fn middleware(args: TokenStream, input: TokenStream) -> TokenStream {
             .into();
     }
     middleware::expand(parse_macro_input!(input as syn::ItemFn))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make an inherent `impl` block's methods a policy's abilities, running its `before` method at
+/// the start of each. Use through `laravel::auth::policy`.
+#[proc_macro_attribute]
+pub fn policy(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`policy` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    policy::expand(parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

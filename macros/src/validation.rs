@@ -16,7 +16,7 @@ struct Names {
 }
 
 pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
-    let Settings { form, public } = settings(&input.attrs)?;
+    let Settings { form, authorize } = settings(&input.attrs)?;
     let container = names(&input.attrs)?;
     let Data::Struct(data) = &input.data else {
         return Err(syn::Error::new_spanned(
@@ -168,13 +168,34 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     });
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let public = public.then(|| {
+    let authorize = authorize.map(|authorize| {
+        let body = match authorize {
+            Authorize::Public => quote!(::core::future::ready(::core::result::Result::Ok(true))),
+            Authorize::Policy { ability, models } => {
+                let bindings: Vec<_> = (0..models.len())
+                    .map(|index| quote::format_ident!("__laravel_model_{index}"))
+                    .collect();
+                let arguments = match bindings.as_slice() {
+                    [] => quote!(()),
+                    [model] => quote!(&#model),
+                    models => quote!((#(&#models),*)),
+                };
+                quote! {
+                    async move {
+                        #(let #bindings = request.model(#models).await?;)*
+                        request.authorize(#ability, #arguments).await?;
+                        ::core::result::Result::Ok(true)
+                    }
+                }
+            }
+        };
         quote! {
             impl #impl_generics ::laravel::validation::ValidatesRequest for #name #ty_generics #where_clause {
                 fn authorize(
-                    _: &::laravel::http::Request,
+                    request: &::laravel::http::Request,
                 ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
-                    ::core::future::ready(::core::result::Result::Ok(true))
+                    let _ = request;
+                    #body
                 }
             }
         }
@@ -192,7 +213,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             #form
         }
 
-        #public
+        #authorize
     })
 }
 
@@ -210,24 +231,67 @@ fn rule_list(rules: &[TokenStream]) -> TokenStream {
 struct Settings {
     /// The `form() -> &'static str` override, from `form = "login"`.
     form: Option<TokenStream>,
-    /// `public`: anyone may submit the input, so the derive implements `ValidatesRequest`.
-    public: bool,
+    /// Who may submit the input, so the derive implements `ValidatesRequest`.
+    authorize: Option<Authorize>,
+}
+
+/// Who may submit the input.
+enum Authorize {
+    /// `public`: anyone.
+    Public,
+    /// `authorize(PostPolicy::update, route("post"))`: the users the policy method allows, given
+    /// the records that the route parameters name.
+    Policy { ability: syn::Path, models: Vec<LitStr> },
+}
+
+impl Parse for Authorize {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let ability = input.parse()?;
+        let mut models = Vec::new();
+        while !input.is_empty() {
+            input.parse::<Token![,]>()?;
+            if input.is_empty() {
+                break;
+            }
+            let source = input.call(syn::Ident::parse_any)?;
+            if source != "route" {
+                return Err(syn::Error::new_spanned(
+                    source,
+                    "a policy method's arguments are records that route parameters name, such as `route(\"post\")`",
+                ));
+            }
+            let parameter;
+            syn::parenthesized!(parameter in input);
+            models.push(parameter.parse()?);
+            if !parameter.is_empty() {
+                return Err(parameter.error("`route` takes one parameter's name"));
+            }
+        }
+
+        Ok(Self::Policy { ability, models })
+    }
 }
 
 fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
     let mut form = None;
-    let mut public = false;
+    let mut authorize = None;
     for attr in attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
         let rules_error = || syn::Error::new_spanned(attr, "validation rules belong on input fields");
         let syn::Meta::List(list) = &attr.meta else {
             return Err(rules_error());
         };
         list.parse_nested_meta(|meta| {
-            if meta.path.is_ident("public") {
-                if public {
-                    return Err(meta.error("the input is already public"));
+            if meta.path.is_ident("public") || meta.path.is_ident("authorize") {
+                if authorize.is_some() {
+                    return Err(meta.error("the input already says who may submit it"));
                 }
-                public = true;
+                authorize = Some(if meta.path.is_ident("public") {
+                    Authorize::Public
+                } else {
+                    let arguments;
+                    syn::parenthesized!(arguments in meta.input);
+                    arguments.parse()?
+                });
                 return Ok(());
             }
             if !meta.path.is_ident("form") {
@@ -251,7 +315,7 @@ fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
             }
         }
     });
-    Ok(Settings { form, public })
+    Ok(Settings { form, authorize })
 }
 
 enum Entry {

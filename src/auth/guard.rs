@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use super::{
-    Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider, SESSION_KEY,
+    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
+    SESSION_KEY,
 };
 use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
@@ -368,6 +369,28 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails as [`user`](Self::user) does.
     pub async fn check(&self) -> Result<bool> {
         Ok(self.user().await?.is_some())
+    }
+
+    /// Whether the policy method allows the logged-in user the action, as
+    /// [`Authorizable::can`](super::Authorizable::can) does. A guest is denied unless the method
+    /// takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`user`](Self::user) does, or when the method fails.
+    pub async fn can<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<bool> {
+        Ok(ability.check(self.user().await?.as_ref(), args).await?.allowed())
+    }
+
+    /// `Ok` when the policy method allows the logged-in user the action, or else the HTTP error
+    /// for the denial, as [`Authorizable::authorize`](super::Authorizable::authorize) does. A guest
+    /// gets a `403` unless the method takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// The denial's HTTP error, or the error of [`user`](Self::user) or the method.
+    pub async fn authorize<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<()> {
+        ability.check(self.user().await?.as_ref(), args).await?.authorize()
     }
 
     /// The user who logs in as `login` with this password, without logging them in. `None` when

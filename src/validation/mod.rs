@@ -203,6 +203,8 @@ impl<T: Validate> Validate for Box<T> {
 ///
 /// [`Valid`], [`ValidRequest`], [`Request::validate`], and [`Request::validate_with`] require it.
 /// For an input that anyone may submit, `#[validate(public)]` on the derived type implements it.
+/// `#[validate(authorize(PostPolicy::update, route("post")))]` implements it with a
+/// [policy](crate::auth::policy) method, given the records that route parameters name.
 /// `authorize` runs first, and `false` rejects the request with a `403`. `rules` receives the
 /// declared rules and returns the rules to validate with. Without `rules`, the declared rules apply.
 ///
@@ -247,7 +249,7 @@ impl<T: Validate> Validate for Box<T> {
 #[diagnostic::on_unimplemented(
     message = "`{Self}` doesn't say who may submit it",
     label = "`{Self}` doesn't implement `ValidatesRequest`",
-    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(public)]` to let anyone submit it"
+    note = "implement `ValidatesRequest` for `{Self}` with `async fn authorize(request: &Request) -> laravel::Result<bool>`, or add `#[validate(authorize(PostPolicy::update))]` to check a policy, or `#[validate(public)]` to let anyone submit it"
 )]
 pub trait ValidatesRequest: Validate {
     /// Whether the request may submit this input, checked before validation.
