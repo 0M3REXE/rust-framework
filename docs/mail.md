@@ -11,7 +11,7 @@
     - [Mail views](#mail-views)
     - [Mail components](#mail-components)
     - [Plain text versions](#plain-text-versions)
-    - [Sharing a header and footer](#sharing-a-header-and-footer)
+    - [Customizing the layout](#customizing-the-layout)
     - [Customizing the components](#customizing-the-components)
 - [Sending mail](#sending-mail)
     - [Recipients](#recipients)
@@ -284,8 +284,8 @@ The second render escapes HTML as the first does, and entities decode once, afte
 
 Your own templates can check `mail_text` too, as in `{% if not mail_text %}<img src="..." alt="">{% endif %}`.
 
-<a name="sharing-a-header-and-footer"></a>
-### Sharing a header and footer
+<a name="customizing-the-layout"></a>
+### Customizing the layout
 
 To give every email the same footer, header, or extra CSS, write your own base view. Extend `laravel::mail.message` and override its blocks:
 
