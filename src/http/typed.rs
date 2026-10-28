@@ -394,7 +394,10 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Slot::Value(Value::Object(map)) | Slot::Object(map)
                 if map.keys().all(|key| key.parse::<usize>().is_ok()) =>
             {
-                let items = map.iter().map(|(key, item)| (key.clone(), item));
+                // Form fields may number entries in any order, so a list follows their indices...
+                let mut items: Vec<_> = map.iter().collect();
+                items.sort_by_key(|(key, _)| key.parse::<usize>().unwrap_or(usize::MAX));
+                let items = items.into_iter().map(|(key, item)| (key.clone(), item));
                 self.at(visitor.visit_seq(Items::new(&self, items)))
             }
             Slot::Placeholder => self.at(visitor.visit_seq(Items::new(&self, std::iter::empty()))),
