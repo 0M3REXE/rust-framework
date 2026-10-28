@@ -85,8 +85,8 @@ pub use self::transport::Transport;
 ///
 /// The message's view is `mail.order-shipped`, named after the struct in kebab case. The view
 /// receives each field under its name, as `{{ order_id }}` and `{{ tracking_url }}`, so every field
-/// type must implement `Serialize`. The view sets the HTML body and generates the text body, as
-/// [`Message::view`] does.
+/// type must implement `Serialize`. The derive passes the view to [`Message::view`], which renders
+/// the HTML body and generates the text body.
 ///
 /// These options go on the struct, in `#[mail(..)]`:
 ///
@@ -94,7 +94,7 @@ pub use self::transport::Transport;
 /// | --- | --- | --- |
 /// | `view = "mail.shipped"` | The view | `mail.` and the struct's name in kebab case |
 /// | `text = "mail.shipped-text"` | A view for the text body. Without `view`, the message has no HTML body | Text generated from the view |
-/// | `subject = "Order #{order_id}"` | The subject. Each `{field}` shows that field with `Display`, and takes format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
+/// | `subject = "Order #{order_id}"` | The subject. Each `{field}` placeholder shows that field with `Display`, and accepts format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
 ///
 /// These options go on a field:
 ///
@@ -103,9 +103,9 @@ pub use self::transport::Transport;
 /// | `#[mail(to)]`, `cc`, `bcc`, `reply_to` | Recipients, such as a `User` with `From<&User> for Address` | Yes |
 /// | `#[mail(attach)]` | An [`Attachment`] | No |
 ///
-/// Recipients that the send names, as in `mail::to(&user)`, are added to the fields' recipients.
+/// A send adds the recipients it names, as in `mail::to(&user)`, to the recipients from the fields.
 /// Compute values such as URLs in a constructor, which runs in the sender's context as `build`
-/// does. For anything else, such as tags or headers, implement [`Mailable`] yourself.
+/// does. For tags, headers, or other message fields, implement [`Mailable`] yourself.
 pub use laravel_omega_macros::Mailable;
 
 use self::transport::{ErasedTransport, FailoverTransport, LazyTransport, LogTransport, Mailer};

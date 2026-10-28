@@ -126,7 +126,7 @@ Attachments, inline images, and custom headers all reach SES, and tags become SE
 <a name="writing-mailables"></a>
 ## Writing mailables
 
-A mailable is a struct that describes one kind of email. Derive `Mailable`, and the struct's fields become its view's data:
+A mailable is a struct that describes one kind of email. Derive `Mailable`, and the struct's fields become the data of its view:
 
 ```rust
 use laravel::mail::Mailable;
@@ -139,7 +139,7 @@ pub struct OrderShipped {
 }
 ```
 
-The email's view is `mail.order-shipped`, named after the struct in kebab case, so it lives in `resources/views/mail/order-shipped.html`. The view reads each field by its name, as in `{{ order.total }}`, so each field's type must implement `Serialize`. The view sets the HTML body and generates a [plain text body](#plain-text-versions).
+The email's view is `mail.order-shipped`, named after the struct in kebab case, so its file is `resources/views/mail/order-shipped.html`. The view reads each field by its name, as in `{{ order.total }}`, so each field's type must implement `Serialize`. The derive renders the view as the HTML body and generates a [plain text body](#plain-text-versions) from it.
 
 `#[mail(..)]` on the struct takes these options:
 
@@ -147,9 +147,9 @@ The email's view is `mail.order-shipped`, named after the struct in kebab case, 
 | --- | --- | --- |
 | `view` | The view, such as `view = "mail.shipped"` | `mail.` and the struct's name in kebab case |
 | `text` | A view for the text body. Without `view`, the email has no HTML body | Text generated from the view |
-| `subject` | The subject. Each `{field}` shows that field, and takes format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
+| `subject` | The subject. Each `{field}` placeholder shows that field with `Display`, and accepts format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
 
-A subject placeholder names a field of the struct, not a field of a field, so write `{order_id}` rather than `{order.id}`.
+A placeholder can name only a field of the struct itself. Write `{order_id}`, not `{order.id}`.
 
 Fields can also add recipients and attachments:
 
@@ -168,9 +168,9 @@ pub struct InvoicePaid {
 mail::queue(InvoicePaid { user, invoice, pdf }).await?;
 ```
 
-`#[mail(to)]`, `cc`, `bcc`, and `reply_to` take a field that converts into [recipients](#recipients), and the view still receives the field. `#[mail(attach)]` takes an [`Attachment`](#attachments), which the view doesn't receive. Recipients that a send names, as in `mail::to(&user)`, are added to the fields' recipients.
+`#[mail(to)]`, `cc`, `bcc`, and `reply_to` take a field that converts into [recipients](#recipients). The view still receives that field. `#[mail(attach)]` takes an [`Attachment`](#attachments), and the view doesn't receive it. A send adds the recipients it names, as in `mail::to(&user)`, to the recipients from the fields.
 
-A mailable doesn't derive Serde traits, and you don't register it anywhere. Each way of sending builds the email in the code that sends it, so a [queued](#queueing-mail) mailable never goes through the queue itself. Compute values such as URLs in a constructor, which runs in that code too:
+A mailable doesn't derive Serde traits, and you don't register it anywhere. Each way of sending builds the email in the code that sends it. A [queued](#queueing-mail) email's job holds the rendered email, not the mailable. Compute values such as URLs in a constructor, which also runs in the code that sends:
 
 ```rust
 #[derive(Mailable)]
