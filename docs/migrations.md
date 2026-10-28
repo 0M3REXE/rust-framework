@@ -251,4 +251,4 @@ In production, `migrate` and `migrate:fresh` ask for confirmation. To run withou
 ./app migrate --force
 ```
 
-`migrate` doesn't lock the database, so run it from one server per deploy.
+Every server can run `migrate` as it starts. `migrate` and `migrate:fresh` hold a lock on the database while they run, so when several servers migrate at once, one runs the pending migrations and the others wait, then find nothing to migrate. On PostgreSQL the lock is an advisory lock, and on MySQL and MariaDB it's a named lock, held by a database session of its own. If the command stops or crashes, its session ends and releases the lock. On SQLite, `migrate` takes no lock. The `migrations` table records each migration once, so a second run that starts at the same time fails when it records a migration that already ran. A migration in a transaction then rolls back, but one that takes `&AnyConnection` has already made its changes.

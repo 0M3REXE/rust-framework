@@ -501,3 +501,102 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     assert_eq!(checks, Some(1), "fresh should turn foreign key checks back on");
     Ok(())
 }
+
+#[tokio::test]
+async fn the_migrations_table_records_each_migration_once() -> laravel::Result<()> {
+    let app = application("testing", [users()]);
+    app.command("migrate").await.assert_successful();
+
+    let connection = app.resolve::<DatabaseManager>().await.connection("primary")?;
+    let error = db::query!(
+        connection,
+        "INSERT INTO migrations (migration, batch) VALUES ({USERS}, 2)"
+    )
+    .insert()
+    .await
+    .expect_err("a second record of a migration is rejected");
+    assert!(db::is_unique_violation(&error), "{error}");
+    Ok(())
+}
+
+/// Run `migrate` twice at once, as two servers of one deploy do, and count how often the slow
+/// migration ran and how many migrations were recorded...
+#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+async fn migrate_twice_at_once(connection: &'static str, url: String) -> laravel::Result<(Option<i64>, Option<i64>)> {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([
+            ("APP_ENV", "testing"),
+            ("DB_CONNECTION", connection),
+            ("DATABASE_URL", url.as_str()),
+        ]))
+        .with_migrations(db::migrations!("tests/fixtures/migrations/slow"))
+        .create();
+    let database = app.resolve::<DatabaseManager>().await.connection(connection)?;
+    for sql in [
+        "DROP TABLE IF EXISTS migrations",
+        "DROP TABLE IF EXISTS omega_migration_runs",
+        "CREATE TABLE omega_migration_runs (name VARCHAR(16) NOT NULL)",
+    ] {
+        database.query(sql).statement().await?;
+    }
+    // Both runs find the `migrations` table, as on every deploy after the first...
+    app.command("migrate --force").await.assert_successful();
+    database.query("DELETE FROM migrations").delete().await?;
+    database.query("DELETE FROM omega_migration_runs").delete().await?;
+    let drop_index = match database.driver() {
+        db::Driver::MySql => "DROP INDEX omega_migration_runs_name_index ON omega_migration_runs",
+        _ => "DROP INDEX omega_migration_runs_name_index",
+    };
+    database.query(drop_index).statement().await?;
+
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        tokio::join!(app.command("migrate --force"), app.command("migrate --force"))
+    })
+    .await
+    .expect("the waiting run doesn't deadlock with the concurrent index build");
+    first.assert_successful();
+    second.assert_successful();
+    let waited: Vec<_> = [first.error_output(), second.error_output()]
+        .into_iter()
+        .filter(|output| {
+            output.contains("Waiting for another `migrate` to finish...") && output.contains("Nothing to migrate.")
+        })
+        .collect();
+    assert_eq!(
+        waited.len(),
+        1,
+        "one run waits, then finds nothing to migrate: {waited:?}"
+    );
+    let runs = database
+        .query("SELECT COUNT(*) FROM omega_migration_runs")
+        .scalar::<i64>()
+        .await?;
+    let recorded = database
+        .query("SELECT COUNT(*) FROM migrations")
+        .scalar::<i64>()
+        .await?;
+
+    database.query("DROP TABLE omega_migration_runs").statement().await?;
+    database.query("DROP TABLE migrations").statement().await?;
+    Ok((runs, recorded))
+}
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_concurrent_migrate_runs_each_migration_once() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+
+    assert_eq!(migrate_twice_at_once("postgres", url).await?, (Some(1), Some(2)));
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_concurrent_migrate_runs_each_migration_once() -> laravel::Result<()> {
+    let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
+
+    assert_eq!(migrate_twice_at_once("mysql", url).await?, (Some(1), Some(2)));
+    Ok(())
+}

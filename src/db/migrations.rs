@@ -141,15 +141,15 @@ impl<'m> Migrator<'m> {
         let sql = match self.connection.driver() {
             Driver::Postgres => {
                 "CREATE TABLE migrations \
-                 (id SERIAL PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INTEGER NOT NULL)"
+                 (id SERIAL PRIMARY KEY, migration VARCHAR(255) NOT NULL UNIQUE, batch INTEGER NOT NULL)"
             }
             Driver::MySql => {
-                "CREATE TABLE migrations \
-                 (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, migration VARCHAR(255) NOT NULL, batch INT NOT NULL)"
+                "CREATE TABLE migrations (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, \
+                 migration VARCHAR(255) NOT NULL UNIQUE, batch INT NOT NULL)"
             }
             Driver::Sqlite => {
-                "CREATE TABLE migrations \
-                 (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, migration VARCHAR NOT NULL, batch INTEGER NOT NULL)"
+                "CREATE TABLE migrations (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \
+                 migration VARCHAR NOT NULL UNIQUE, batch INTEGER NOT NULL)"
             }
         };
         self.connection.query(sql).statement().await?;
@@ -232,6 +232,51 @@ impl<'m> Migrator<'m> {
         };
         run.await
             .map_err(|error| error.for_boot(format!("migration `{name}` failed")))
+    }
+
+    /// Take the lock that keeps other runs on this database waiting, calling `waiting` first if
+    /// another run holds it. A session of its own holds the lock, so it ends with that session, even
+    /// when the run is cancelled or crashes. SQLite takes no lock: the `migrations` table's unique
+    /// index stops a concurrent run from recording a migration twice.
+    async fn lock(&self, waiting: impl FnOnce()) -> Result<Lock> {
+        // Each query returns 1 when it takes the lock. PostgreSQL's key is an arbitrary constant...
+        let try_lock = match self.connection.driver() {
+            Driver::Postgres => "SELECT CAST(pg_try_advisory_lock(7015415614427787264) AS INTEGER)",
+            // Named locks are server-wide, so the name includes the database's...
+            Driver::MySql => "SELECT GET_LOCK(CONCAT('laravel_migrations:', MD5(DATABASE())), 0)",
+            Driver::Sqlite => return Ok(Lock(None)),
+        };
+
+        // Idle and aged connections would close, and release the lock, during long migrations...
+        let mut config = self.connection.configuration().clone();
+        config.read = None;
+        config.max_connections = 1;
+        config.idle_timeout = None;
+        config.max_lifetime = None;
+        let session = crate::db::manager().connect(config)?;
+
+        // Waiting in a statement would deadlock with `CREATE INDEX CONCURRENTLY` in the run that holds...
+        // the lock, which waits for every statement in progress, so the wait polls between statements...
+        let mut waiting = Some(waiting);
+        while session.query(try_lock).scalar::<Option<i64>>().await? != Some(Some(1)) {
+            if let Some(waiting) = waiting.take() {
+                waiting();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+        Ok(Lock(Some(session)))
+    }
+}
+
+/// A held migration lock. Release it once the run is done.
+struct Lock(Option<AnyConnection>);
+
+impl Lock {
+    /// Release the lock by ending its session.
+    async fn release(self) {
+        if let Some(session) = self.0 {
+            session.close().await;
+        }
     }
 }
 
