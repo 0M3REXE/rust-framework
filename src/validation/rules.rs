@@ -1290,6 +1290,12 @@ impl Rule {
         Self::Exists(super::Exists::new::<T>(table.into(), column.into()))
     }
 
+    /// Whether this is the check the derive gives a [`Password`](crate::hash::Password) field,
+    /// which marks the field's input as a password.
+    pub(super) fn is_password(&self) -> bool {
+        matches!(self, Self::Custom(rule) if rule.0.as_any().is::<__PasswordType>())
+    }
+
     pub(super) fn stops_on_failure(&self) -> bool {
         !matches!(self, Self::Custom(_)) && ValidationRule::implicit(self)
     }
@@ -1618,15 +1624,20 @@ pub struct CustomRule(Arc<dyn ErasedRule>);
 trait ErasedRule: Send + Sync {
     fn validate<'a>(&'a self, field: &'a Field<'_>) -> BoxFuture<'a, Result<(), RuleError>>;
     fn implicit(&self) -> bool;
+    fn as_any(&self) -> &dyn std::any::Any;
 }
 
-impl<T: ValidationRule> ErasedRule for T {
+impl<T: ValidationRule + 'static> ErasedRule for T {
     fn validate<'a>(&'a self, field: &'a Field<'_>) -> BoxFuture<'a, Result<(), RuleError>> {
         Box::pin(ValidationRule::validate(self, field))
     }
 
     fn implicit(&self) -> bool {
         ValidationRule::implicit(self)
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
     }
 }
 

@@ -777,6 +777,55 @@ impl Rules {
         Ok(())
     }
 
+    /// The submitted paths of the input's [`Password`](crate::hash::Password) fields, at any depth,
+    /// whether or not their rules pass.
+    pub(crate) fn password_paths(&self, input: &Map<String, Value>) -> Vec<String> {
+        let mut paths = Vec::new();
+        self.collect_password_paths(input, "", &mut paths);
+        paths
+    }
+
+    fn collect_password_paths(&self, object: &Map<String, Value>, prefix: &str, paths: &mut Vec<String>) {
+        for (declared_name, definition) in &self.0 {
+            let Some((name, value)) = definition
+                .names(declared_name)
+                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
+            else {
+                continue;
+            };
+            let path = child_path(prefix, name);
+            if definition.rules.iter().any(Rule::is_password) {
+                paths.push(path.clone());
+            }
+
+            let each = match &definition.children {
+                None => continue,
+                Some(Children::Nested(rules)) => {
+                    if let Value::Object(object) = value {
+                        rules().collect_password_paths(object, &path, paths);
+                    }
+                    continue;
+                }
+                Some(Children::Each(each)) => each,
+            };
+            let Some(entries) = list_entries(value) else { continue };
+            match each {
+                Each::Typed(rules) => {
+                    let rules = rules();
+                    for (key, value) in entries {
+                        if let Value::Object(object) = value {
+                            rules.collect_password_paths(object, &format!("{path}.{key}"), paths);
+                        }
+                    }
+                }
+                Each::Values(rules) if rules.iter().any(Rule::is_password) => {
+                    paths.extend(entries.into_iter().map(|(key, _)| format!("{path}.{key}")));
+                }
+                Each::Values(_) => {}
+            }
+        }
+    }
+
     fn label_for(&self, path: &str) -> Option<String> {
         for (declared_name, definition) in &self.0 {
             for name in definition.names(declared_name) {

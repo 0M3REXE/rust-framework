@@ -1284,7 +1284,7 @@ MiniJinja templates read old input with `old`, optionally with a default:
 
 In Rust, `request.old("name")` returns `Option<serde_json::Value>` and understands dotted paths. Other view engines can read it through `template.session()` and `session.old("name")`. Both return `None` when the field was absent or there's no session, and reading doesn't consume the value. Old input and errors are available for the next request.
 
-Laravel Omega never flashes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of old input. To keep other fields out, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of it. When a failed validation or `invalid!` redirects back, Laravel Omega also leaves out every [`Password`](hashing.md#password-length) field of the type the request was validated with, at any depth and under any name, together with its `_confirmation` field. `Redirect::with_input` doesn't know the validated type, so it leaves out only the named fields. To keep other fields out, such as a `new_password` that you flash yourself, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
