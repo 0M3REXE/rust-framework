@@ -11,7 +11,7 @@ pub enum __PageKind {
     /// Where [`Authenticate`](super::Authenticate) sends guests.
     Login,
     /// Where password reset emails link to, with the token in its path.
-    PasswordReset,
+    ResetPassword,
     /// Where [`RedirectIfAuthenticated`](super::RedirectIfAuthenticated) sends logged-in users.
     Home,
 }
@@ -20,7 +20,7 @@ impl __PageKind {
     const fn attribute(self) -> &'static str {
         match self {
             Self::Login => "#[auth::page(login)]",
-            Self::PasswordReset => "#[auth::page(password_reset)]",
+            Self::ResetPassword => "#[auth::page(reset_password)]",
             Self::Home => "#[auth::page(home)]",
         }
     }
@@ -47,7 +47,7 @@ pub(crate) struct Page {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Pages {
     pub(crate) login: Option<Page>,
-    pub(crate) password_reset: Option<Page>,
+    pub(crate) reset_password: Option<Page>,
     pub(crate) home: Option<Page>,
 }
 
@@ -55,7 +55,7 @@ impl Pages {
     fn slot(&mut self, kind: __PageKind) -> &mut Option<Page> {
         match kind {
             __PageKind::Login => &mut self.login,
-            __PageKind::PasswordReset => &mut self.password_reset,
+            __PageKind::ResetPassword => &mut self.reset_password,
             __PageKind::Home => &mut self.home,
         }
     }
@@ -63,7 +63,7 @@ impl Pages {
     fn marked(&self) -> impl Iterator<Item = (__PageKind, Page)> {
         [
             (__PageKind::Login, self.login),
-            (__PageKind::PasswordReset, self.password_reset),
+            (__PageKind::ResetPassword, self.reset_password),
             (__PageKind::Home, self.home),
         ]
         .into_iter()
@@ -83,7 +83,7 @@ impl Pages {
                     kind.attribute(),
                     page.location
                 ));
-            } else if kind == __PageKind::PasswordReset && !uris.iter().all(|uri| uri.contains("{token}")) {
+            } else if kind == __PageKind::ResetPassword && !uris.iter().all(|uri| uri.contains("{token}")) {
                 problems.push(format!(
                     "`{}` is marked `{}` at {}, so its route needs a `{{token}}` parameter, as in \
                      `/reset-password/{{token}}`",
@@ -157,7 +157,7 @@ mod tests {
         __Page { crate_name: "pages", register: |auth| auth.__page(__PageKind::Login, login, "src/a.rs:1") }
     }
     inventory::submit! {
-        __Page { crate_name: "pages", register: |auth| auth.__page(__PageKind::PasswordReset, reset, "src/c.rs:3") }
+        __Page { crate_name: "pages", register: |auth| auth.__page(__PageKind::ResetPassword, reset, "src/c.rs:3") }
     }
 
     fn start(crate_name: &'static str, routes: fn(&mut Router)) -> Result<crate::Application, StartupError> {

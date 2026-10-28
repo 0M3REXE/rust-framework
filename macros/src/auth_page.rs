@@ -4,12 +4,12 @@ use syn::{Ident, ItemFn};
 
 use crate::syntax;
 
-const PAGES: &str = "`login`, `password_reset` or `home`";
+const PAGES: &str = "`login`, `reset_password`, or `home`";
 
 pub(crate) fn expand(page: &Ident, function: &ItemFn) -> syn::Result<TokenStream> {
     let variant = match page.to_string().as_str() {
         "login" => quote!(Login),
-        "password_reset" => quote!(PasswordReset),
+        "reset_password" => quote!(ResetPassword),
         "home" => quote!(Home),
         _ => return Err(syn::Error::new(page.span(), format!("the page is {PAGES}"))),
     };

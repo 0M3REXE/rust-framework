@@ -171,7 +171,7 @@ async fn send_reset_link_while_mail_is_down(
 }
 
 /// Shows the token and the email from a reset link, as a reset form would fill them in.
-#[auth::page(password_reset)]
+#[auth::page(reset_password)]
 async fn show_reset_password(Params(token): Params<String>, request: Request) -> String {
     format!("{token} {}", request.query("email").unwrap_or_default())
 }
@@ -1138,7 +1138,7 @@ async fn reset_emails_need_a_reset_page() {
         .form(json!({ "email": "nobody@example.com" }))
         .await
         .assert_server_error()
-        .assert_see("mark the reset page's handler `#[auth::page(password_reset)]`");
+        .assert_see("mark the reset page's handler `#[auth::page(reset_password)]`");
     mail.assert_nothing_sent();
 }
 

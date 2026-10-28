@@ -54,7 +54,7 @@ pub fn authenticatable(input: TokenStream) -> TokenStream {
 }
 
 /// Mark a handler as the page that authentication sends users to: `#[auth::page(login)]`,
-/// `#[auth::page(password_reset)]` or `#[auth::page(home)]`. Use through `laravel::auth::page`.
+/// `#[auth::page(reset_password)]` or `#[auth::page(home)]`. Use through `laravel::auth::page`.
 #[proc_macro_attribute]
 pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
     let page = parse_macro_input!(args as syn::Ident);

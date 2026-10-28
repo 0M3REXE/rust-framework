@@ -182,7 +182,7 @@ pub async fn show_login() -> laravel::Result<Response> {
 | --- | --- | --- |
 | `#[auth::page(login)]` | The login page | [`Authenticate`](#redirecting-guests), for guests |
 | `#[auth::page(home)]` | The logged-in user's home, such as a dashboard | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
-| `#[auth::page(password_reset)]` | The form that sets a new password | The link in [password reset emails](#sending-reset-links) |
+| `#[auth::page(reset_password)]` | The form that sets a new password | The link in [password reset emails](#sending-reset-links) |
 
 The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
 
@@ -190,7 +190,7 @@ The application fails to start in these cases:
 
 - You mark two handlers as the same page.
 - No route uses a marked handler.
-- The route of the `password_reset` page has no `{token}` parameter.
+- The route of the `reset_password` page has no `{token}` parameter.
 
 The error names the file and line of each attribute.
 
@@ -642,7 +642,7 @@ pub async fn send_reset_link(
 }
 ```
 
-The link opens the handler marked `#[auth::page(password_reset)]`, as [Resetting the password](#resetting-the-password) shows. The token fills the route's `{token}` parameter, and the email goes in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. If no handler is marked `#[auth::page(password_reset)]`, `send_reset_link` returns a server error.
+The link opens the handler marked `#[auth::page(reset_password)]`, as [Resetting the password](#resetting-the-password) shows. The token fills the route's `{token}` parameter, and the email goes in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. If no handler is marked `#[auth::page(reset_password)]`, `send_reset_link` returns a server error.
 
 The email goes to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. A [queue worker](queues.md#running-the-worker) sends it, so the response doesn't wait for the mail provider. The queue encrypts queued email, so the token stays secret.
 
@@ -701,7 +701,7 @@ pub struct ResetPassword {
     password: Password,
 }
 
-#[auth::page(password_reset)]
+#[auth::page(reset_password)]
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
     let email = request.query("email").unwrap_or_default();
 
@@ -749,7 +749,7 @@ pub async fn reset_password(
 `validate` returns the user whose live token it is, or `None`, without using the token up. Use it to show an expired link's page before the user types a new password:
 
 ```rust
-#[auth::page(password_reset)]
+#[auth::page(reset_password)]
 pub async fn show_reset_password(
     passwords: Passwords<User>,
     Params(token): Params<String>,

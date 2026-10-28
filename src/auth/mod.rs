@@ -79,7 +79,7 @@ pub use laravel_omega_macros::Authenticatable;
 ///
 /// - `#[auth::page(login)]`: the login page, where [`Authenticate`] sends guests. Without it,
 ///   guests get a `401`.
-/// - `#[auth::page(password_reset)]`: the page that [`Passwords::send_reset_link`] links to. Its
+/// - `#[auth::page(reset_password)]`: the page that [`Passwords::send_reset_link`] links to. Its
 ///   route needs a `{token}` parameter, and the link puts the email in the query string.
 /// - `#[auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users, usually
 ///   their dashboard. Without it, they go to `/`.
