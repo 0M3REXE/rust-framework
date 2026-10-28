@@ -997,7 +997,7 @@ Messages may use these placeholders:
 
 | Placeholder | Value |
 | --- | --- |
-| `:attribute` | Friendly label, or the submitted path in words: `last_name` and `lastName` both read "last name" |
+| `:attribute` | Explicit label, or the submitted path. Indexed paths keep their spelling, such as `members.0.firstName`. Other paths read as words: `last_name` and `lastName` both read "last name" |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
 | `:other`, `:value` | Referenced field's label and conditional comparison value. `same` and `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, or its label for an invalid or absent reference |
@@ -1008,6 +1008,8 @@ Messages may use these placeholders:
 | `:index`, `:position` | First numeric path segment, zero-based or one-based |
 
 `:index` and `:position` use the first numeric segment, so in `orders.7.tags.2` they are `7` and `8`. Sparse lists keep their original keys. Unknown placeholders, and placeholder-like text in labels or submitted values, stay as literal text.
+
+Conditional and membership messages display null as `empty`, collections as `array`, and booleans as `true` or `false`. Strings keep their contents. Numeric values omit trailing fractional zeroes and display floating-point values with fourteen significant digits. These display rules don't change the values used for validation.
 
 <a name="type-errors"></a>
 ### Type errors

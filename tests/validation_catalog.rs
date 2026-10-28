@@ -253,10 +253,10 @@ async fn references_resolve_aliases_in_each_sparse_entry_and_use_labels() {
     assert_eq!(
         response.json()["errors"],
         json!({
-            "shipments.7.insurance_code":["The shipments.7.insurance code field is required when shipments.7.insured is accepted."],
+            "shipments.7.insurance_code":["The shipments.7.insurance_code field is required when shipments.7.insured is accepted."],
             "shipments.7.address":["The shipping address field is required unless delivery method is in pickup."],
-            "shipments.7.internal_note":["The shipments.7.internal note field must be missing when shipments.7.instructions is present."],
-            "shipments.9.repeated_address":["The shipments.9.repeated address field must match shipping address."]
+            "shipments.7.internal_note":["The shipments.7.internal_note field must be missing when shipments.7.instructions is present."],
+            "shipments.9.repeated_address":["The shipments.9.repeated_address field must match shipping address."]
         })
     );
 }

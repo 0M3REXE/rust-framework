@@ -292,7 +292,7 @@ pub struct Field<'a> {
 
 impl<'a> Field<'a> {
     /// The friendly label, or the submitted path in words: `lastName` and `last_name` are both
-    /// `last name`.
+    /// `last name`. Indexed paths keep their spelling, such as `members.0.firstName`.
     #[must_use]
     pub fn label(&self) -> String {
         self.presentation

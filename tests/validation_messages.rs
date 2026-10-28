@@ -183,7 +183,7 @@ async fn unlabeled_camel_case_paths_read_as_words() {
         serde_json::to_value(errors).unwrap(),
         json!({
             "lastName": ["The last name field is required unless first name is in tAylor."],
-            "items.0.unitPrice": ["Check items.0.unit price."]
+            "items.0.unitPrice": ["Check items.0.unitPrice."]
         })
     );
 }
@@ -548,6 +548,109 @@ async fn child_condition_labels_and_nested_positions_use_the_declaring_scope() {
             "members.7.street": ["The street address field is required when shipping mode is ship."],
             "members.7.tags.2": ["Tag #8 is required."],
             "home.street": ["The street address field is required when shipping mode is ship."]
+        })
+    );
+}
+
+#[tokio::test]
+async fn builtin_messages_display_typed_values_like_classic() {
+    let rules = Rules::new()
+        .field("mode", [Rule::decimal(2)])
+        .field("threshold", [Rule::gt("mode")])
+        .field("name", [Rule::required_if("mode", 1.0)])
+        .field("address", [Rule::required_unless("mode", Value::Null)])
+        .field(
+            "roles",
+            [Rule::doesnt_contain([Value::Null, json!(["admin"]), json!(true)])],
+        );
+    let input = serde_json::from_str::<Value>(r#"{"mode":1.00,"threshold":1,"roles":[null]}"#).unwrap();
+    let errors = rules.validate(input.as_object().unwrap()).await.unwrap_err();
+    assert_eq!(
+        serde_json::to_value(errors.invalid()).unwrap(),
+        json!({
+            "threshold": ["The threshold field must be greater than 1."],
+            "name": ["The name field is required when mode is 1."],
+            "address": ["The address field is required unless mode is in empty."],
+            "roles": ["The roles field must not contain any of the following: empty, array, true."]
+        })
+    );
+
+    for (raw, display) in [
+        ("1.00", "1"),
+        ("1e13", "10000000000000"),
+        ("1e14", "1.0E+14"),
+        ("0.0001", "0.0001"),
+        ("0.00001", "1.0E-5"),
+        ("1.234567890123456", "1.2345678901235"),
+        ("-0", "0"),
+        ("-0.0", "-0"),
+        ("9223372036854775807", "9223372036854775807"),
+        ("18446744073709551615", "1.844674407371E+19"),
+        ("1e999", "INF"),
+        (r#""1.00""#, "1.00"),
+        ("false", "false"),
+        ("{}", "array"),
+    ] {
+        let value: Value = serde_json::from_str(raw).unwrap();
+        let rules = Rules::new().field("values", [Rule::doesnt_contain([value.clone()])]);
+        let errors = rules
+            .validate(json!({"values": [value]}).as_object().unwrap())
+            .await
+            .unwrap_err();
+        assert_eq!(
+            errors.invalid().errors()["values"],
+            [format!(
+                "The values field must not contain any of the following: {display}."
+            )],
+            "{raw}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn wildcard_names_keep_submitted_spelling_for_rules_decoding_and_references() {
+    #[derive(Debug, Deserialize, Validate)]
+    struct Member {
+        #[serde(rename = "firstName")]
+        #[validate(required)]
+        _first_name: Option<String>,
+        #[serde(rename = "item_count")]
+        _item_count: u8,
+        #[serde(rename = "deliveryMode")]
+        _delivery_mode: Option<String>,
+        #[serde(rename = "street_address")]
+        #[validate(required_if("deliveryMode", "ship"))]
+        _street_address: Option<String>,
+    }
+
+    #[derive(Debug, Deserialize, Validate)]
+    #[validate(public)]
+    struct Input {
+        #[validate(each)]
+        members: Vec<Member>,
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/names", |Valid(input): Valid<Input>| async move {
+                    input.members.len().to_string()
+                });
+            });
+        })
+        .create();
+    let response = app
+        .post("/api/names")
+        .json(json!({"members": [{"deliveryMode": "ship"}]}))
+        .await;
+    response.assert_status(422).assert_nothing_reported();
+    assert_eq!(
+        response.json()["errors"],
+        json!({
+            "members.0.firstName": ["The members.0.firstName field is required."],
+            "members.0.item_count": ["The members.0.item_count field is required."],
+            "members.0.street_address": ["The members.0.street_address field is required when members.0.deliveryMode is ship."]
         })
     );
 }
