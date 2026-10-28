@@ -366,7 +366,7 @@ SESSION_DRIVER=cloudflare-kv
 KV_SESSION_NAMESPACE=sessions
 ```
 
-The driver factory receives the same resolver as singleton factories, so it can read the final configuration with `app.config()` and resolve services. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory can return the resolved singleton. Only the selected driver's factory runs, and only the first time a request uses the session. An unregistered driver name fails `.try_create()`. A failing factory fails that request with a server error, and Laravel Omega runs the factory again for the next request.
+The driver factory receives the same container as singleton factories, so it can read the final configuration with `app.config()` and resolve services. `Arc<S>` implements `SessionStore` whenever `S` does, so the factory can return the resolved singleton. Only the selected driver's factory runs, and only the first time a request uses the session. An unregistered driver name fails `.try_create()`. A failing factory fails that request with a server error, and Laravel Omega runs the factory again for the next request.
 
 Driver names are case-insensitive, and a later registration replaces an earlier one, including the built-in drivers. Your application's `with_sessions` callbacks run after every provider's `register`. To select a custom driver in Rust instead of the environment, use `Driver::Custom("cloudflare-kv".to_owned())` or `"cloudflare-kv".parse::<Driver>()?`.
 

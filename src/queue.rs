@@ -65,7 +65,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 
 use crate::config::queue::{ConnectionConfig, DatabaseBatches, FailedJobs, Queue as QueueConfig};
-use crate::container::{self, Inject, Resolver, Services};
+use crate::container::{self, Container, Inject, Services};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -301,13 +301,13 @@ pub struct QueueManager {
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
     created: Mutex<HashMap<String, Creation>>,
-    services: Resolver,
+    services: Container,
 }
 
 type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
 
 impl QueueManager {
-    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Resolver) -> Self {
+    pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
         Self {
             default: config.default.clone(),
             connections: config.connections.clone(),
@@ -520,7 +520,7 @@ impl QueueManager {
     not(any(feature = "database", feature = "redis")),
     expect(unused_variables, reason = "only the database and redis drivers resolve services")
 )]
-async fn built_in(services: Resolver, definition: ConnectionDefinition) -> Result<Arc<dyn ErasedDriver>> {
+async fn built_in(services: Container, definition: ConnectionDefinition) -> Result<Arc<dyn ErasedDriver>> {
     match definition.config() {
         #[cfg(feature = "database")]
         ConnectionConfig::Database(config) => {

@@ -45,7 +45,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::config::mail::{Mail as MailConfig, MailerConfig};
-use crate::container::{Inject, Resolver};
+use crate::container::{Container, Inject};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -205,7 +205,7 @@ pub(crate) struct MailManager {
     default: String,
     mailers: Mutex<BTreeMap<String, Slot>>,
     drivers: Factories,
-    services: Resolver,
+    services: Container,
     fakes: Arc<fake::Fakes>,
 }
 
@@ -215,7 +215,7 @@ enum Slot {
 }
 
 impl MailManager {
-    pub(crate) fn new(config: &MailConfig, drivers: Factories, services: Resolver) -> Self {
+    pub(crate) fn new(config: &MailConfig, drivers: Factories, services: Container) -> Self {
         let mailers = config
             .mailers
             .iter()
