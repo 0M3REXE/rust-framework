@@ -8,11 +8,11 @@ use futures_util::future::BoxFuture;
 use super::store::ErasedStore;
 use super::{CacheManager, Store};
 use crate::config::cache::{CustomStore, StoreConfig};
-use crate::container::{Registrar, Resolver};
+use crate::container::{Container, Registrar};
 use crate::error::{Error, Result};
 
 pub(super) type Factory =
-    Arc<dyn Fn(Resolver, StoreDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedStore>>> + Send + Sync>;
+    Arc<dyn Fn(Container, StoreDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedStore>>> + Send + Sync>;
 
 pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 
@@ -59,14 +59,14 @@ impl fmt::Debug for Drivers {
 impl Drivers {
     /// Register a store factory under a case-insensitive driver name.
     ///
-    /// The factory receives the container resolver, with final configuration and asynchronous
+    /// The factory receives the container, with final configuration and asynchronous
     /// service resolution, and the definition of the store it creates. The factory runs on the
     /// store's first cache operation, in a context of its own, as a service's factory does. If the
     /// factory fails or panics, that operation fails, and the next operation calls the factory again.
     pub fn extend<S, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         S: Store,
-        F: Fn(Resolver, StoreDefinition) -> Fut + Send + Sync + 'static,
+        F: Fn(Container, StoreDefinition) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<S>> + Send + 'static,
     {
         self.factories.insert(

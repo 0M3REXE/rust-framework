@@ -1008,6 +1008,12 @@ impl ApplicationBuilder {
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
+        if let Some(health) = &health_path {
+            let shadowed = shadowed_by_health_check(&table, health);
+            if !shadowed.is_empty() {
+                return Err(StartupError::Routes(shadowed));
+            }
+        }
 
         let shared = Arc::new_cyclic(|shared| Shared {
             commands,
@@ -1026,14 +1032,14 @@ impl ApplicationBuilder {
             broadcast_fakes: Arc::default(),
         });
         if let Some(factories) = drivers.cache {
-            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.resolver());
+            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.resolver());
+        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
         shared.services.insert(Arc::new(mail));
         if !queue_bound {
             let manager =
-                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.resolver());
+                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
         crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
@@ -1053,6 +1059,25 @@ impl ApplicationBuilder {
             dotenv,
         })
     }
+}
+
+/// The routes the health check answers before routing can reach them, as problems.
+fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
+    table
+        .iter()
+        .filter(|route| route.uri == health)
+        .filter_map(|route| {
+            let method = route
+                .methods
+                .iter()
+                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
+
+            Some(format!(
+                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
+                 give one of them another path"
+            ))
+        })
+        .collect()
 }
 
 struct RegisteredDrivers {

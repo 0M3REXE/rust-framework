@@ -10,7 +10,7 @@
 //! }
 //! ```
 //!
-//! Its traits add methods to existing types, such as `or_abort` on options and results,
+//! Its traits add methods to existing types, such as `or_abort` on options,
 //! `snake` on strings, `is_past` on dates and `with_cookie` on responses.
 //! Those methods only work while the trait is in scope.
 //! Its types and helpers are the ones most handlers and route files use. Import everything else

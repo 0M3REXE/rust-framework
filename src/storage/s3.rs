@@ -1,5 +1,6 @@
-use super::{ByteStream, EntryStream, Error, Metadata, ReadFile, Result};
+use super::{ByteStream, EntryStream, Metadata, ReadFile, error};
 use crate::config::filesystems::S3Disk;
+use crate::{Error, Result};
 use aws_sdk_s3::{
     Client,
     config::{Credentials, Region},
@@ -18,7 +19,7 @@ pub(crate) struct S3 {
 }
 
 fn backend(error: impl std::error::Error + Send + Sync + 'static) -> Error {
-    Error::Backend(Box::new(error))
+    anyhow::Error::new(error).context("the storage backend failed").into()
 }
 
 impl S3 {
@@ -46,9 +47,11 @@ impl S3 {
         }
         let mut url = url::Url::parse(endpoint).expect("validated S3 endpoint");
         let host = format!("{}.{}", self.config.bucket, url.host_str().expect("validated S3 host"));
-        url.set_host(Some(&host)).map_err(|error| Error::Config {
-            reason: format!("the S3 bucket `{}` can't be a host name", self.config.bucket),
-            source: Some(Box::new(error)),
+        url.set_host(Some(&host)).map_err(|error| {
+            error::config(format!(
+                "the S3 bucket `{}` can't be a host name: {error}",
+                self.config.bucket
+            ))
         })?;
         Ok(url.to_string().trim_end_matches('/').to_owned())
     }
@@ -99,7 +102,7 @@ impl S3 {
                 .await
                 .map_err(|e| {
                     if e.as_service_error().is_some_and(|e| e.is_not_found()) {
-                        Error::NotFound(path.into())
+                        error::not_found(path)
                     } else {
                         backend(e)
                     }
@@ -130,7 +133,7 @@ impl S3 {
         }
         let output = request.send().await.map_err(|e| {
             if e.as_service_error().is_some_and(|e| e.is_no_such_key()) {
-                Error::NotFound(path.into())
+                error::not_found(path)
             } else {
                 backend(e)
             }
@@ -167,7 +170,7 @@ impl S3 {
             .await
             .map_err(|e| {
                 if e.as_service_error().is_some_and(|e| e.is_not_found()) {
-                    Error::NotFound(path.into())
+                    error::not_found(path)
                 } else {
                     backend(e)
                 }
@@ -202,7 +205,7 @@ impl S3 {
                             .map_err(backend)?;
                         let id = output
                             .upload_id()
-                            .ok_or_else(|| Error::Backend("S3 didn't return a multipart upload ID".into()))?;
+                            .ok_or_else(|| Error::msg(500, "S3 didn't return a multipart upload ID"))?;
                         upload = Some(Upload {
                             client: client.clone(),
                             bucket: self.config.bucket.clone(),
@@ -383,7 +386,7 @@ impl S3 {
     pub async fn presign(&self, path: &str, expires: SystemTime, upload: bool) -> Result<super::web::SignedRequest> {
         let duration = expires
             .duration_since(SystemTime::now())
-            .map_err(|_| Error::Unsupported("S3 can't sign a URL whose expiration has passed".into()))?;
+            .map_err(|_| error::unsupported("S3 can't sign a URL whose expiration has passed"))?;
         let config = aws_sdk_s3::presigning::PresigningConfig::expires_in(duration).map_err(backend)?;
         let client = self.client().await;
         let request = if upload {
@@ -427,8 +430,8 @@ struct Upload {
 impl Upload {
     async fn part(&self, bytes: Bytes, number: usize) -> Result<CompletedPart> {
         if number > 10_000 {
-            return Err(Error::Unsupported(
-                "S3 streaming writes are limited to 10,000 eight-MiB parts".into(),
+            return Err(error::unsupported(
+                "S3 streaming writes are limited to 10,000 eight-MiB parts",
             ));
         }
         let output = self
@@ -444,7 +447,7 @@ impl Upload {
             .map_err(backend)?;
         let etag = output
             .e_tag()
-            .ok_or_else(|| Error::Backend("S3 didn't return a part ETag".into()))?;
+            .ok_or_else(|| Error::msg(500, "S3 didn't return a part ETag"))?;
         Ok(CompletedPart::builder().part_number(number as i32).e_tag(etag).build())
     }
 }

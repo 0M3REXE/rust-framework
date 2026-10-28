@@ -90,6 +90,8 @@ if let Some(stored) = &user.password
 }
 ```
 
+[`Auth::attempt`](authentication.md#attempting-a-login) and `Auth::validate` replace outdated hashes for you. A new hash logs the user out of their other devices, because sessions and remember cookies keep a [fingerprint of the hash](authentication.md#changing-a-password). After you raise `BCRYPT_ROUNDS`, each user's next login logs them out of their other devices, once.
+
 <a name="password-length"></a>
 ## Password length
 

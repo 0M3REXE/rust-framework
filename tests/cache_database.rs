@@ -94,7 +94,8 @@ async fn store(app: &Application, name: &str) -> laravel::Result<Repository> {
 }
 
 async fn store_contract(app: &Application) -> laravel::Result<()> {
-    app.freeze_time();
+    // Rows expire on whole seconds, so start on one to keep each lifetime exact...
+    app.travel_to("2026-10-12T12:00:00Z".parse::<laravel::time::Timestamp>()?);
     let cache = store(app, "database").await?;
     let reports = store(app, "reports").await?;
 
@@ -663,5 +664,65 @@ async fn stores_without_pruning_leave_expired_rows() -> laravel::Result<()> {
 
     assert_eq!(count_expired(&app, "omega_cache").await?, 1);
     assert_eq!(count_rows(&app, "omega_cache_locks").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn background_pruning_clears_a_backlog_in_one_pass() -> laravel::Result<()> {
+    let directory = TempDir::new("cache-sqlite-prune-backlog");
+    let app = server(&directory, DatabaseStore::new());
+    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    app.freeze_time();
+
+    app.scope(async || {
+        let cache = laravel::cache::store("database")?;
+        for batch in 0..5 {
+            let expiring: Vec<(String, i64)> = (0..2500).map(|n| (format!("expiring:{batch}:{n}"), n)).collect();
+            cache.put_many(expiring, Duration::from_secs(1)).await?;
+        }
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    app.travel(HOUR + Duration::from_secs(2));
+    app.scope(async || laravel::cache::put("new", 1, HOUR).await).await?;
+
+    assert!(
+        eventually(async || Ok(count_expired(&app, "omega_cache").await? == 0)).await?,
+        "{} expired values are left after one prune",
+        count_expired(&app, "omega_cache").await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn values_and_locks_last_at_least_their_lifetime() -> laravel::Result<()> {
+    let directory = TempDir::new("cache-sqlite-whole-lifetime");
+    let app = server(&directory, DatabaseStore::new().without_pruning());
+    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let start = "2026-10-28T12:00:00.990Z".parse::<laravel::time::Timestamp>()?;
+
+    app.travel_to(start);
+    let first = app
+        .scope(async || {
+            laravel::cache::put("value", 1, Duration::from_secs(1)).await?;
+            laravel::cache::lock("job", Duration::from_secs(1))?.acquire().await
+        })
+        .await?;
+    app.travel_to(start + Duration::from_millis(10));
+    let (value, second) = app
+        .scope(async || {
+            let value = laravel::cache::get::<i64>("value").await?;
+            Ok::<_, laravel::Error>((
+                value,
+                laravel::cache::lock("job", Duration::from_secs(1))?.acquire().await?,
+            ))
+        })
+        .await?;
+
+    assert!(first);
+    assert_eq!(value, Some(1), "a one-second value expired after 10 milliseconds");
+    assert!(!second, "a second owner took a one-second lock 10 milliseconds later");
     Ok(())
 }

@@ -41,9 +41,11 @@ impl Filesystems {
         filesystems
     }
 
-    /// Define a disk.
-    pub fn add_disk(&mut self, name: impl Into<String>, disk: impl Into<DiskConfig>) {
+    /// Define a disk, replacing any disk with the same name.
+    pub fn add_disk(&mut self, name: impl Into<String>, disk: impl Into<DiskConfig>) -> &mut Self {
         self.disks.insert(name.into(), disk.into());
+
+        self
     }
 }
 

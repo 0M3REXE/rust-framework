@@ -8,7 +8,7 @@ use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 
 use crate::config::queue::{ConnectionConfig, CustomConnection};
-use crate::container::{Registrar, Resolver};
+use crate::container::{Container, Registrar};
 use crate::{Error, Result};
 
 /// How often a worker renews the reservation of a job it's running.
@@ -336,7 +336,7 @@ impl<J: ReservedJob> ErasedJob for J {
 }
 
 pub(crate) type Factory =
-    Arc<dyn Fn(Resolver, ConnectionDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedDriver>>> + Send + Sync>;
+    Arc<dyn Fn(Container, ConnectionDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedDriver>>> + Send + Sync>;
 
 pub(crate) struct Factories(pub(super) HashMap<String, Factory>);
 
@@ -398,14 +398,14 @@ impl fmt::Debug for Drivers {
 impl Drivers {
     /// Register a driver factory under a case-insensitive name.
     ///
-    /// The factory receives the container resolver, with final configuration and asynchronous
+    /// The factory receives the container, with final configuration and asynchronous
     /// service resolution, and the definition of the connection it creates a driver for. It runs
     /// in a context of its own, as a service's factory does. If it fails or panics, the push or
     /// worker that needed the connection fails, and the next one calls the factory again.
     pub fn extend<D, F, Fut>(&mut self, name: &str, factory: F) -> &mut Self
     where
         D: Driver,
-        F: Fn(Resolver, ConnectionDefinition) -> Fut + Send + Sync + 'static,
+        F: Fn(Container, ConnectionDefinition) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<D>> + Send + 'static,
     {
         let factory = Arc::new(factory);

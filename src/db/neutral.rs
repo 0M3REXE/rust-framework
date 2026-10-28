@@ -192,6 +192,7 @@ impl AnyConnection {
 
     /// Prepare SQL with this connection's native positional placeholders.
     /// Prefer `db::query!` to generate placeholders from captured variables.
+    #[track_caller]
     pub fn query(&self, sql: impl sqlx::SqlSafeStr) -> AnyQuery<'static> {
         dispatch!(self, AnyConnection, connection => connection.query(sql).into())
     }

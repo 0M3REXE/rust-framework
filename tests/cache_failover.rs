@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
@@ -16,6 +16,7 @@ const MINUTE: Duration = Duration::from_secs(60);
 struct FlakyStore {
     values: MemoryStore,
     down: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
 }
 
 impl FlakyStore {
@@ -23,7 +24,12 @@ impl FlakyStore {
         self.down.store(down, Ordering::SeqCst);
     }
 
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
     fn check(&self) -> laravel::Result<()> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
         if self.down.load(Ordering::SeqCst) {
             return Err(laravel::Error::msg(503, "The flaky store is down"));
         }
@@ -140,6 +146,7 @@ async fn the_first_store_that_works_is_used() -> laravel::Result<()> {
         );
 
         primary.set_down(false);
+        app.travel(Duration::from_secs(10));
         assert_eq!(
             cache::get::<String>("user").await?.as_deref(),
             Some("Taylor"),
@@ -185,6 +192,7 @@ async fn a_store_that_starts_failing_is_logged_once() -> laravel::Result<()> {
 
     app.scope(async || {
         primary.set_down(false);
+        app.travel(Duration::from_secs(10));
         cache::get::<i64>("a").await?;
         primary.set_down(true);
         cache::get::<i64>("a").await
@@ -194,6 +202,63 @@ async fn a_store_that_starts_failing_is_logged_once() -> laravel::Result<()> {
         warnings().len(),
         2,
         "a store that recovered and fails again is logged again"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_store_is_skipped_until_its_cooldown_passes() -> laravel::Result<()> {
+    let (app, primary, _backup) = app();
+    app.freeze_time();
+    primary.set_down(true);
+
+    app.scope(async || {
+        for _ in 0..3 {
+            cache::put("user", "Taylor", MINUTE).await?;
+        }
+        assert_eq!(primary.calls(), 1, "an outage costs one attempt, not one per operation");
+
+        primary.set_down(false);
+        app.travel(Duration::from_secs(9));
+        cache::put("user", "Abigail", MINUTE).await?;
+        assert_eq!(primary.calls(), 1, "the store is skipped for 10 seconds");
+
+        app.travel(Duration::from_secs(1));
+        cache::put("user", "Taylor", MINUTE).await?;
+        assert_eq!(primary.calls(), 2, "the store is tried again after 10 seconds");
+        assert_eq!(
+            cache::store("primary")?.get::<String>("user").await?.as_deref(),
+            Some("Taylor")
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn values_a_store_cant_use_are_errors_rather_than_outages() -> laravel::Result<()> {
+    let (lines, _guard) = Lines::capture();
+    let (app, _primary, backup) = app();
+
+    app.scope(async || {
+        cache::put("visits", "many", MINUTE).await?;
+        let error = cache::increment("visits", 1).await.unwrap_err();
+        assert!(error.to_string().contains("isn't an integer"), "{error}");
+        assert!(cache::increment_or_add("visits", 1, MINUTE).await.is_err());
+
+        cache::put("visits", i64::MAX, MINUTE).await?;
+        let error = cache::increment("visits", 1).await.unwrap_err();
+        assert!(error.to_string().contains("overflows"), "{error}");
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+
+    assert_eq!(backup.calls(), 0, "the backup store wasn't used");
+    assert!(
+        lines
+            .json()
+            .iter()
+            .all(|line| line["fields"]["message"] != "The cache failed over to its next store")
     );
     Ok(())
 }

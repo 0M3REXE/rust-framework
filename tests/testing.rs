@@ -750,6 +750,58 @@ async fn failures_show_the_page_rather_than_its_head() {
 }
 
 #[tokio::test]
+async fn failures_name_a_server_error_without_its_debug_page() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("APP_DEBUG", "true")]))
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/", || async {
+                    Err::<(), _>(laravel::abort_with(500, "the disk is gone"))
+                });
+            });
+        })
+        .create();
+    let response = app.get("/").await;
+
+    let message = failure(|| {
+        response.assert_ok();
+    });
+
+    assert_eq!(
+        message,
+        "expected status 200 OK, got 500 Internal Server Error\n\n500 Internal Server Error\n\nThe error: the disk is gone (laravel::error::HttpError)"
+    );
+}
+
+#[tokio::test]
+async fn requests_send_built_headers_cookies_and_bearer_tokens() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/whoami", |request: Request| async move {
+                    let header = |name| request.header(name).unwrap_or_default().to_owned();
+                    format!(
+                        "{} {} {}",
+                        header("authorization"),
+                        header("x-team"),
+                        request.cookie("team").unwrap_or_default()
+                    )
+                });
+            });
+        })
+        .create();
+    let team = 7;
+
+    app.get("/api/whoami")
+        .token(format!("token-{team}"))
+        .header("x-team", format!("team-{team}"))
+        .cookie("team", team.to_string())
+        .await
+        .assert_see("Bearer token-7 team-7 7");
+}
+
+#[tokio::test]
 async fn header_failures_show_the_response() {
     let response = app().get("/").await;
 

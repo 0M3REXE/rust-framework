@@ -163,6 +163,13 @@ impl<T: RouteParam + ?Sized> RouteParam for &T {
     }
 }
 
+/// `None` leaves out an optional parameter, as an empty value does.
+impl<T: RouteParam> RouteParam for Option<T> {
+    fn to_route_param(&self) -> String {
+        self.as_ref().map(T::to_route_param).unwrap_or_default()
+    }
+}
+
 /// Route parameters, by position and by name.
 #[derive(Debug, Default)]
 pub struct Params {

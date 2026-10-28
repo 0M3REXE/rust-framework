@@ -131,12 +131,13 @@ impl<U: Authenticatable> Passwords<U> {
     ///
     /// It does nothing when the provider's [`find_for_login`](super::UserProvider::find_for_login)
     /// doesn't find the user, or when it sent the user a link in the last 60 seconds. It returns
-    /// the same result either way, so a form can't reveal who has an account. A new token
-    /// replaces the user's previous one, so only the newest link works.
+    /// the same result either way, so the response's content doesn't reveal who has an account. A
+    /// new token replaces the user's previous one, so only the newest link works.
     ///
-    /// The token is the secret that resets the password. Don't put it in a queued job, because the
-    /// queue stores payloads unencrypted. To keep the email's sending time out of the response
-    /// time, send it in [`laravel::task::spawn`](crate::task::spawn).
+    /// The token is the secret that resets the password. Queue the email with
+    /// `mail::to(&user).queue(..)`, which keeps the email encrypted in the queue and keeps the
+    /// mail provider's time out of the response. Don't put the token in a job of your own,
+    /// because the queue stores other jobs' payloads unencrypted.
     ///
     /// # Errors
     ///

@@ -5,6 +5,7 @@ use laravel::config::Env;
 use laravel::config::filesystems::LocalDisk;
 use laravel::http::Request;
 use laravel::http::client::Attachment;
+use laravel::routing::Params;
 use laravel::storage;
 use laravel::testing::MakesHttpRequests;
 
@@ -442,4 +443,36 @@ async fn on_demand_local_disks_cannot_issue_urls_for_another_root() {
         );
     })
     .await;
+}
+
+#[tokio::test]
+async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_server_errors() {
+    let root = tempfile::tempdir().unwrap();
+    let base = root.path().to_owned();
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| config.app.base_path = base)
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.get("/reports/{name}", |Params(name): Params<String>| async move {
+                    storage::get(&format!("reports/{name}")).await
+                });
+                route.get("/escape", || async { storage::get("../.env").await });
+                route.get("/downloads/{name}", |Params(name): Params<String>| async move {
+                    storage::disk("local")?.download(&format!("reports/{name}")).await
+                });
+            });
+        })
+        .create();
+
+    app.get("/reports/missing.csv").await.assert_status(500);
+    app.get("/escape").await.assert_status(500);
+    app.get("/downloads/missing.csv").await.assert_not_found();
+
+    let missing = app
+        .scope(async || storage::get("reports/missing.csv").await)
+        .await
+        .unwrap_err();
+    let not_found = missing.downcast_ref::<storage::NotFound>().expect("a missing file");
+    assert_eq!(not_found.path(), "reports/missing.csv");
 }

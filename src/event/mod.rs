@@ -51,7 +51,8 @@ use crate::context::Context;
 /// crate. Packages and custom crate names opt in with [`Dispatcher::discover`].
 ///
 /// The first argument is an [`Event<T>`](struct@Event), followed by up to fifteen
-/// `Inject<T>` arguments. Return `()` or `laravel::Result<()>`.
+/// `Inject<T>` services and [`Section<T>`](crate::config::Section) config sections.
+/// Return `()` or `laravel::Result<()>`.
 /// The attribute rejects generic, unsafe and non-async functions.
 /// `#[listener(after_commit)]` registers with [`Dispatcher::listen_after_commit`].
 ///
@@ -225,7 +226,7 @@ pub struct Dispatcher {
 impl Dispatcher {
     /// Append a function or closure, inferring its event and injected service types.
     ///
-    /// The event is the first argument. Other arguments must be `Inject<T>`.
+    /// The event is the first argument. Other arguments must be `Inject<T>` or `Section<T>`.
     /// Listeners are async and return `()` or `laravel::Result<()>`.
     ///
     /// ```
@@ -277,10 +278,10 @@ impl Dispatcher {
                 listener.call(Event(event)).await
             })
         });
-        self.listeners
-            .entry(TypeId::of::<E>())
-            .or_default()
-            .push(Registered { call, after_commit });
+        self.listeners.entry(TypeId::of::<E>()).or_default().push(Registered {
+            call,
+            after_commit: after_commit || H::AFTER_COMMIT,
+        });
 
         self
     }
@@ -420,6 +421,8 @@ pub(crate) fn dispatch_with<E: Send + Sync + 'static>(
 ///
 /// Inside a database transaction, an [`#[event(after_commit)]`](derive@Event) event
 /// starts its background task when the transaction commits. A rollback discards the event.
+/// For other events, queued and after-commit listeners wait for the commit in their own
+/// task, and the other listeners start straight away.
 /// The task keeps the caller's context and tracing span. The exception handler reports
 /// listener errors and panics. The task may finish during server shutdown or after the
 /// process's console command, and is cancelled at the deadline. The task runs in the
@@ -458,7 +461,7 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
 }
 
 fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatcher>, event: E) -> Result<()> {
-    let (runtime, work) = admit(&context)?;
+    let (runtime, work) = admit(&context, Context::background)?;
     let event: Payload = match dispatcher.fakes.intercept(event) {
         Ok(()) => return Ok(()),
         Err(event) => Arc::new(event),
@@ -473,7 +476,7 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
             let dispatcher = dispatcher.clone();
             let event = Arc::clone(&event);
             move || {
-                let (runtime, work) = admit(&context)?;
+                let (runtime, work) = admit(&context, Context::committed_work)?;
                 crate::task::run_background(context, &runtime, work, async move {
                     if crate::broadcast::queued::<E>() {
                         crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
@@ -505,14 +508,19 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
     Ok(())
 }
 
-fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
+/// Admit background dispatch, with `background` for work that starts now, or
+/// `committed_work` for work held until its transaction commits.
+fn admit(
+    context: &Context,
+    admission: fn(&Context) -> Option<crate::foundation::Background>,
+) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| {
         crate::Error::msg(
             500,
             format!("background event dispatch requires a Tokio runtime: {error}"),
         )
     })?;
-    let work = context.background().ok_or_else(|| {
+    let work = admission(context).ok_or_else(|| {
         crate::Error::msg(
             503,
             "background event dispatch can't start while the application is shutting down",
@@ -528,10 +536,14 @@ fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation
 /// infer the argument types. Applications register listeners through [`Dispatcher::listen`].
 #[diagnostic::on_unimplemented(
     message = "`{Self}` isn't an event listener",
-    label = "expected an async function taking `Event<T>` and `Inject<T>` services",
-    note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services, and returns `()` or `laravel::Result<()>`"
+    label = "expected an async function taking `Event<T>`, `Inject<T>` services and `Section<T>` config sections",
+    note = "a listener takes `Event<T>`, then up to fifteen `Inject<T>` services or `Section<T>` config sections, and returns `()` or `laravel::Result<()>`"
 )]
 pub trait Listener<E, Args>: Send + Sync + 'static {
+    /// Whether the listener always waits for the active database transaction to commit.
+    #[doc(hidden)]
+    const AFTER_COMMIT: bool = false;
+
     /// Invoke this listener, resolving its service arguments in the current context.
     fn call(&self, event: Event<E>) -> impl Future<Output = Result<()>> + Send;
 }
@@ -548,14 +560,23 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         async move {
             container::inject_in(&context)
                 .await
-                .map_err(|error| error.for_boot(format!("injecting event listener `{listener}` failed")))
+                .map_err(|error| error.context(format!("injecting event listener `{listener}` failed")))
         }
+    }
+}
+
+impl<T: Send + Sync + 'static> __Dependency for crate::config::Section<T> {
+    fn resolve(_listener: &'static str) -> impl Future<Output = Result<Self>> + Send {
+        let section = Self::of(Context::expect("event listener injection").config());
+
+        std::future::ready(section)
     }
 }
 
 mod sealed {
     pub trait Dependency {}
     impl<T: ?Sized + Send + Sync + 'static> Dependency for crate::container::Inject<T> {}
+    impl<T: Send + Sync + 'static> Dependency for crate::config::Section<T> {}
 }
 
 macro_rules! listener {

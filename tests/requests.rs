@@ -445,3 +445,29 @@ fn debug_output_redacts_credentials_and_passwords() {
         assert!(debug.contains(shown), "the debug output doesn't show {shown}");
     }
 }
+
+#[test]
+fn numbered_input_decodes_into_a_list_in_index_order() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Item {
+        name: String,
+    }
+
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Order {
+        tags: Vec<String>,
+        items: Vec<Item>,
+    }
+
+    let request = request(
+        "/orders?tags[10]=c&tags[2]=b&tags[0]=a&items[1][name]=second&items[0][name]=first",
+        &[],
+    );
+    let order: Order = request.parse().unwrap();
+
+    assert_eq!(order.tags, ["a", "b", "c"]);
+    assert_eq!(
+        order.items,
+        [Item { name: "first".into() }, Item { name: "second".into() }]
+    );
+}

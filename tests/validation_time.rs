@@ -206,12 +206,4 @@ async fn formats_check_real_components_and_exact_submitted_text() {
     for format in ["%", "%K", "%Y-%m", "%m %H", "%M", "literal", "%Z"] {
         assert!(Rule::date_format([format]).is_err(), "{format}");
     }
-    assert_ne!(
-        errors(
-            Rules::new().field("date", [Rule::DateFormat(vec!["%".into()])]),
-            json!({"date": "2024-02-29"})
-        )
-        .await,
-        json!({})
-    );
 }

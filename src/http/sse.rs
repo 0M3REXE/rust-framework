@@ -238,8 +238,8 @@ enum Data {
     Json(Result<String, String>),
 }
 
-impl<T: serde::Serialize> From<axum::Json<T>> for EventData {
-    fn from(axum::Json(value): axum::Json<T>) -> Self {
+impl<T: serde::Serialize> From<crate::http::Json<T>> for EventData {
+    fn from(crate::http::Json(value): crate::http::Json<T>) -> Self {
         Self(Data::Json(serde_json::to_string(&value).map_err(|error| {
             format!("an event's JSON can't be serialized: {error}")
         })))

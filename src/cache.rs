@@ -48,7 +48,7 @@ use serde::de::DeserializeOwned;
 
 use crate::config::cache::{Cache as CacheConfig, StoreConfig};
 use crate::console::{Console, clap};
-use crate::container::{Inject, Registrar, Resolver};
+use crate::container::{Container, Inject, Registrar};
 use crate::foundation::ServiceProvider;
 use crate::{Error, Result};
 
@@ -71,7 +71,7 @@ pub struct CacheManager {
     stores: Mutex<BTreeMap<String, Slot>>,
     drivers: Factories,
     /// Gives drivers' factories, and the database store, the application's services.
-    services: Resolver,
+    services: Container,
 }
 
 enum Slot {
@@ -91,7 +91,7 @@ impl Slot {
 }
 
 impl CacheManager {
-    pub(crate) fn new(config: &CacheConfig, drivers: Factories, services: Resolver) -> Self {
+    pub(crate) fn new(config: &CacheConfig, drivers: Factories, services: Container) -> Self {
         let stores = config
             .stores
             .iter()

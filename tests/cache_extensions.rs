@@ -8,6 +8,7 @@ use laravel::config::Env;
 use laravel::config::cache::{CustomStore, StoreConfig};
 use laravel::container::Registrar;
 use laravel::foundation::{ApplicationBuilder, ServiceProvider, StartupError};
+use laravel::testing::MakesHttpRequests;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -227,6 +228,37 @@ async fn failing_drivers_fail_their_operations_and_are_tried_again() -> laravel:
         "created once it succeeds"
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn a_driver_that_fails_to_build_keeps_its_status_and_headers() {
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "unavailable")]))
+        .with_config(|config, _| {
+            config
+                .cache
+                .add_store("unavailable", StoreConfig::custom("unavailable"));
+        })
+        .with_cache(|cache, _| {
+            cache.extend("unavailable", |_app, _definition| async {
+                Err::<MemoryStore, _>(laravel::abort(503).with_header("retry-after", "30"))
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/visits", async || {
+                    cache::get::<i64>("visits")
+                        .await
+                        .map(|visits| visits.unwrap_or(0).to_string())
+                });
+            });
+        })
+        .create();
+
+    app.get("/api/visits")
+        .await
+        .assert_status(503)
+        .assert_header("retry-after", "30");
 }
 
 fn with_stub_store() -> ApplicationBuilder {

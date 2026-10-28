@@ -61,7 +61,7 @@ laravel::url::route(archive::show, 2026)?;        // "http://example.com/archive
 laravel::url::route(archive::show, (2026, 10))?;   // "http://example.com/archive/2026/10"
 ```
 
-You can't skip an optional segment in the middle. Passing only `month` fails, because the URL would read it as the `year`.
+An `Option` that's `None` leaves out its parameter, so you can pass the values your handler received: `laravel::url::route(archive::show, (year, month))?`. You can't skip an optional segment in the middle. Passing only `month` fails, because the URL would read it as the `year`.
 
 <a name="domain-parameters"></a>
 ### Domain parameters

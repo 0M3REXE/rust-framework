@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use laravel::Application;
 use laravel::config::{Env, Section};
-use laravel::container::{Inject, Registrar, Resolver, Service, singleton};
+use laravel::container::{Container, Inject, Registrar, Service, singleton};
 use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesHttpRequests;
 
@@ -41,14 +41,14 @@ async fn stripe(
     config: Section<StripeConfig>,
     http: Arc<HttpClient>,
     builds: Inject<Builds>,
-    resolver: Resolver,
+    container: Container,
 ) -> laravel::Result<Stripe> {
     builds.0.fetch_add(1, Ordering::SeqCst);
 
     Ok(Stripe {
         key: config.key.clone(),
         http,
-        sandbox: resolver.config().app.env.is_local(),
+        sandbox: container.config().app.env.is_local(),
     })
 }
 

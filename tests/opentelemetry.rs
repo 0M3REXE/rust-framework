@@ -184,7 +184,7 @@ async fn traces_continue_across_services_and_are_exported_as_the_logger_stops() 
 
     let response = app
         .post("/orders/7/charge")
-        .header("traceparent", &format!("00-{TRACE}-{CALLER}-01"))
+        .header("traceparent", format!("00-{TRACE}-{CALLER}-01"))
         .header("tracestate", "vendor=value")
         .await;
     response.assert_ok();

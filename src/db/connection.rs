@@ -103,17 +103,7 @@ impl<DB: Backend> Connection<DB> {
     /// straight away inside a pending transaction of this connection, because the query would run beside
     /// the transaction rather than in it.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
-        if !self.detached && super::callbacks::is_inside(self.entry.id) {
-            return Err(Error::msg(
-                500,
-                format!(
-                    "database connection `{}` has a transaction open around this query, which would run \
-                     outside it; run the query through the transaction, with `tx.query(..)` or \
-                     `db::query!(tx, ..)`",
-                    self.entry.name
-                ),
-            ));
-        }
+        self.ensure_outside_transaction(None)?;
         let pools = self.entry.pools();
         let group = match &pools.detached {
             Some(detached) if self.detached => detached,
@@ -122,6 +112,24 @@ impl<DB: Backend> Connection<DB> {
         group
             .acquire::<DB>(&self.entry, self.entry.config.write.as_ref(), None)
             .await
+    }
+
+    /// Refuse a query that would run on another pooled connection, beside a pending transaction of
+    /// this connection rather than in it. The framework's detached stores keep their state apart.
+    pub(super) fn ensure_outside_transaction(&self, sql: Option<&str>) -> Result<()> {
+        if self.detached || !super::callbacks::is_inside(self.entry.id) {
+            return Ok(());
+        }
+
+        let query = sql.map_or_else(|| "this query".to_owned(), |sql| format!("the query `{sql}`"));
+        Err(Error::msg(
+            500,
+            format!(
+                "database connection `{}` has a transaction open around {query}, which would run outside \
+                 it; run the query through the transaction, with `tx.query(..)` or `db::query!(tx, ..)`",
+                self.entry.name
+            ),
+        ))
     }
 
     pub(super) async fn acquire_read(
@@ -273,6 +281,7 @@ impl<DB: Backend> Connection<DB> {
 
     /// Prepare raw SQL with positional bindings. The terminal method chooses routing when it executes.
     /// Dynamic SQL requires `SQLx`'s `AssertSqlSafe` after auditing it for injection vulnerabilities.
+    #[track_caller]
     pub fn query(&self, sql: impl sqlx::SqlSafeStr) -> Query<'static, DB> {
         Query::new(Source::Connection(self.clone()), sql)
     }

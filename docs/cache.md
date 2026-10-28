@@ -115,7 +115,9 @@ cache.add_store("failover", StoreConfig::failover(["database", "memory"]));
 CACHE_STORE=failover
 ```
 
-Every operation starts with the first store again, so the failover store uses the first store as soon as it recovers. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Omega [logs a warning](#logging).
+When a store fails, the failover store skips it for the next 10 seconds, so an outage costs one slow operation every 10 seconds rather than one for each operation. After 10 seconds, the next operation tries the store again, and the failover store uses it as soon as it works. The last store is never skipped. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Omega [logs a warning](#logging).
+
+Only failures of the store itself fail over. An error about the value, such as incrementing a value that isn't an integer, comes back from the store that holds the value.
 
 Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible once the first store is back. So either fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
 
@@ -150,12 +152,19 @@ CREATE TABLE cache (
 
 Keys include the prefix and must fit the `key` column. You can qualify the table name with its schema, such as `cache.entries`. The name can contain only letters, digits, and underscores.
 
-A store without its own `connection` uses whichever connection is the default at the time of each operation, so a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections) applies to it. Cache queries never join a transaction you have open. Reads can use a [read replica](database.md#read-and-write-connections) unless the connection is sticky, but `add` and counters always read from the writer.
+A store without its own `connection` uses whichever connection is the default at the time of each operation, so a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections) applies to it. Cache queries never join a transaction you have open, so inside a transaction each cache operation needs a second connection from the pool. That has two consequences:
+
+- SQLite lets one connection write at a time. Once your transaction has written, a cache write waits for the transaction, and fails after the database's busy timeout.
+- When every connection in the pool belongs to a request with an open transaction, the cache operations in those requests wait for a free connection, and fail after the pool's `acquire_timeout`.
+
+If you use the cache inside transactions, give the store its own connection with `DB_CACHE_CONNECTION`, such as a separate SQLite file or its own pool, or use the `memory` or `redis` store.
+
+Reads can use a [read replica](database.md#read-and-write-connections) unless the connection is sticky, but `add` and counters always read from the writer.
 
 <a name="pruning-expired-entries"></a>
 ### Pruning expired entries
 
-The `database` store removes an expired value when it reads it, but a key that's never read again would stay in the table. So the store prunes expired values and locks for you in a [background task](tasks.md), and you don't need to schedule anything. At most once an hour, after a write, one process takes a [lock](#atomic-locks) and deletes expired rows in batches. Requests never wait for the prune, and only one server prunes at a time. The store clears a large backlog over several hours. If a prune fails, the store logs a warning and tries again later.
+The `database` store removes an expired value when it reads it, but a key that's never read again would stay in the table. So the store prunes expired values and locks for you in a [background task](tasks.md), and you don't need to schedule anything. At most once an hour, after a write, one process takes a [lock](#atomic-locks) and deletes expired rows in batches of 1,000 until none are left. Requests never wait for the prune, and only one server prunes at a time. If a prune fails, the store logs a warning and tries again later.
 
 You can change the interval, or turn pruning off, in the store's configuration:
 
@@ -413,7 +422,7 @@ A `LockTimeout` returned from a handler becomes a `423 Locked` response with the
 Only a lock's owner can `release` it, and an owner can't acquire a lock it already holds. `is_locked` returns whether anyone holds the lock, and `is_owned` returns whether you do. Named stores have locks too, such as `cache::store("database")?.lock("reports", ttl)`.
 
 > [!WARNING]
-> Dropping a `Lock`, or panicking while you hold one, doesn't release it. The lock is freed only when its duration runs out, so choose a duration longer than the work it protects, or [refresh](#refreshing-locks) the lock as you go. A zero duration is an error.
+> `get`, on a lock or on `block`, releases the lock even when its caller stops waiting, such as when a request times out or its client disconnects. Otherwise, dropping a `Lock`, or panicking while you hold one, doesn't release it. The lock is freed only when its duration runs out, so choose a duration longer than the work it protects, or [refresh](#refreshing-locks) the lock as you go. A zero duration is an error.
 
 <a name="managing-locks-across-processes"></a>
 ### Managing locks across processes
@@ -494,7 +503,7 @@ Lock names include the cache prefix, and locks never join a database transaction
 
 The cache stores values as JSON, so you can cache anything that implements `Serialize` and read it back as anything that implements `Deserialize`. A value that can't be read as the type you ask for is an error, not a miss. So when you change a cached struct, flush the cache or change its keys as you deploy. The cache stores `None` like any other value, so `remember` doesn't run again for a callback that returned `None`.
 
-Anywhere the cache takes a lifetime, including locks, you can pass a Jiff span like `30.seconds()` or `1.day()`, or a `Duration`. Calendar units count from `laravel::now()` in UTC. Expiration follows the application's clock, so [time travel](testing.md#time-travel) in tests expires values without waiting. The `redis` store is the exception. Redis expires its values on its own clock, so time travel doesn't affect them. A zero lifetime stores nothing. `put` removes the key, and `add` returns `false`. The `database` driver rounds lifetimes up to whole seconds, and the `redis` driver drops partial milliseconds.
+Anywhere the cache takes a lifetime, including locks, you can pass a Jiff span like `30.seconds()` or `1.day()`, or a `Duration`. Calendar units count from `laravel::now()` in UTC. Expiration follows the application's clock, so [time travel](testing.md#time-travel) in tests expires values without waiting. The `redis` store is the exception. Redis expires its values on its own clock, so time travel doesn't affect them. A zero lifetime stores nothing. `put` removes the key, and `add` returns `false`. The `database` driver rounds expiration times up to the next whole second, and the `redis` driver drops partial milliseconds.
 
 <a name="logging"></a>
 ## Logging
@@ -586,7 +595,7 @@ cache.add_store("memcached", StoreConfig::custom("memcached"));
 CACHE_STORE=memcached
 ```
 
-The factory receives the same `laravel::container::Resolver` that singleton factories receive. `Arc<S>` implements `Store` whenever `S` does, so the factory can return the shared singleton. A driver's factory runs on its store's first cache operation, once per store, in its own context, like a service's factory. If the factory fails or panics, that operation returns the error, and the next operation calls the factory again. A store whose backend was briefly unreachable recovers without your help. An operation that stops waiting doesn't cancel the factory for other operations. If the factory needs a service whose own factory uses the store, the driver's factory fails with a "depends on itself" error instead of waiting forever.
+The factory receives the same `laravel::container::Container` that singleton factories receive. `Arc<S>` implements `Store` whenever `S` does, so the factory can return the shared singleton. A driver's factory runs on its store's first cache operation, once per store, in its own context, like a service's factory. If the factory fails or panics, that operation returns the error, and the next operation calls the factory again. A store whose backend was briefly unreachable recovers without your help. An operation that stops waiting doesn't cancel the factory for other operations. If the factory needs a service whose own factory uses the store, the driver's factory fails with a "depends on itself" error instead of waiting forever.
 
 Driver names are case-insensitive. Later registrations replace earlier ones, including the built-in drivers. The application's `with_cache` callbacks run after every provider's `register`:
 

@@ -54,7 +54,7 @@ pub async fn current_team() -> laravel::Result<Option<Team>> {
 }
 ```
 
-Call `current_team()` from a middleware, a handler, and three Inertia props, and the function body runs only once, even when those calls run at the same time. The next request starts fresh. Every caller gets a clone of the value, so return an `Arc` if the value is large. `once` remembers an error like any other result.
+Call `current_team()` from a middleware, a handler, and three Inertia props, and the function body runs only once, even when those calls run at the same time. If one caller stops waiting, such as on a timeout, the others still get the same result, and the body doesn't run again. The next request starts fresh. Every caller gets a clone of the value, so return an `Arc` if the value is large. `once` remembers an error like any other result.
 
 <a name="keyed-values"></a>
 ### Keyed values
@@ -68,7 +68,7 @@ pub async fn find_user(id: u64) -> laravel::Result<Option<User>> {
 }
 ```
 
-Arguments must be owned values that can be hashed, such as a `u64` or a `String` rather than a `&str`. The function can't be generic or take `self`.
+Arguments must be owned values that can be hashed, such as a `u64` or a `String` rather than a `&str`. The function can't be generic or take `self`, and its body must be `Send`, since whichever caller is waiting runs it.
 
 <a name="once-closures"></a>
 ### Once closures

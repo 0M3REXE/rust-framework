@@ -277,6 +277,8 @@ The parameter is the singular of the resource's name, so `photos` has `{photo}` 
 resource!(users).parameters([("users", "admin_user")]);   // /users/{admin_user}
 ```
 
+Name a segment as its module or as its URI, such as `blog_posts` or `blog-posts`. If a name isn't one of the resource's segments, the application doesn't start.
+
 If your handlers have other names, build the resource with `Resource::new()`. Its methods have the actions' names: `route.resource("photos", Resource::new().index(photos::list).show(photos::view))`.
 
 <a name="partial-resources"></a>

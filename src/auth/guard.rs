@@ -207,7 +207,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Auth<U> {
 /// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the guard's
 /// [`redirect_guests_to`](super::SessionGuard::redirect_guests_to) route, which remembers the
 /// page for [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request
-/// that expects JSON or a guard without that route.
+/// that expects JSON or a guard without that route. It rejects a guest with a [`laravel::Error`](Error)
+/// that renders as that response, so an extractor of your own can build on it with `?`.
 ///
 /// ```no_run
 /// # mod app {
@@ -240,24 +241,19 @@ impl<U> Deref for Authenticated<U> {
 }
 
 impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U> {
-    type Rejection = crate::http::Response;
+    type Rejection = Error;
 
-    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let rejected = match Auth::<U>::of(parts).await {
-            Ok(auth) => match auth.user().await {
-                Ok(Some(user)) => return Ok(Self(user)),
-                Ok(None) => guest::<U>(parts).await,
-                Err(error) => Err(error),
-            },
-            Err(error) => Err(error),
-        };
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
+        if let Some(user) = Auth::<U>::of(parts).await?.user().await? {
+            return Ok(Self(user));
+        }
 
-        Err(rejected.unwrap_or_else(crate::http::Response::new))
+        Err(guest::<U>(parts).await?)
     }
 }
 
-/// What a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
-async fn guest<U: Authenticatable>(parts: &Parts) -> Result<crate::http::Response> {
+/// The error a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
+async fn guest<U: Authenticatable>(parts: &Parts) -> Result<Error> {
     let services = parts
         .extensions
         .get::<Services>()

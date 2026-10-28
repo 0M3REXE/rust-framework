@@ -44,6 +44,7 @@ native_from!(
 
 impl AnyTransaction<'_> {
     /// Prepare a query borrowing this transaction's pinned writer.
+    #[track_caller]
     pub fn query(&mut self, sql: impl sqlx::SqlSafeStr) -> AnyQuery<'_> {
         dispatch!(self, AnyTransaction, tx => tx.query(sql).into())
     }

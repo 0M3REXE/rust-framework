@@ -299,3 +299,29 @@ fn definitions_that_cant_work_stop_the_application() {
     );
     assert!(error.contains("`photos..comments` isn't a resource name"), "{error}");
 }
+
+#[tokio::test]
+async fn parameters_can_be_renamed_by_the_modules_spelling() {
+    let app = configure(|route| {
+        resource!(http::handlers::blog_posts).parameters([("blog_posts", "post")]);
+    })
+    .create();
+
+    let uris: Vec<&str> = app.routes().iter().map(|route| route.uri.as_str()).collect();
+    assert_eq!(uris, ["/blog-posts/{post}"]);
+}
+
+#[test]
+fn renaming_a_parameter_the_resource_doesnt_have_stops_the_application() {
+    let error = configure(|route| {
+        resource!(photos::comments).parameters([("photo", "album")]);
+    })
+    .try_create()
+    .unwrap_err()
+    .to_string();
+
+    assert!(
+        error.contains("`photo` isn't a segment of the resource `photos.comments`"),
+        "{error}"
+    );
+}

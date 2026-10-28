@@ -49,7 +49,9 @@ mod collections;
 mod database;
 mod passwords;
 #[cfg(feature = "database")]
-pub use database::{Exists, Unique};
+use database::Exists;
+#[cfg(feature = "database")]
+pub use database::Unique;
 mod dates;
 mod files;
 pub(crate) mod messages;
@@ -59,8 +61,8 @@ mod presence;
 mod rules;
 mod text;
 use messages::{Message, Presentation};
-/// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a
-/// [`Rule::Regex`] yourself and naming its errors.
+/// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
+/// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
 #[doc(hidden)]
 pub use rules::{__PasswordType, __StringType};
@@ -71,9 +73,8 @@ pub use rule_error::RuleError;
 
 /// Declare rules on a named input struct. `String` fields enforce string
 /// input, and `Option` fields are nullable. The derive supports serde field
-/// names and aliases, custom rule expressions, and bare `#[validate]` for
-/// child types' rules.
-/// The bare attribute uses `nested` for objects and `each` for `Vec` entries.
+/// names and aliases and custom rule expressions. A field whose type
+/// implements `Validate`, or a `Vec` of one, applies that type's rules too.
 ///
 /// ```
 /// use laravel::validation::Validate;
@@ -86,15 +87,14 @@ pub use rule_error::RuleError;
 ///
 /// #[derive(Validate)]
 /// struct Profile {
-///     #[validate]
 ///     #[validate(required)]
 ///     address: Option<Address>,
-///     #[validate]
 ///     previous_addresses: Vec<Address>,
 /// }
 /// ```
 ///
-/// Child types must implement `Validate`:
+/// A bare `#[validate]` requires the field's type to implement `Validate`,
+/// such as a generic type parameter's:
 ///
 /// ```compile_fail
 /// #[derive(laravel::validation::Validate)]
@@ -107,6 +107,65 @@ pub use rule_error::RuleError;
 /// }
 /// ```
 pub use laravel_omega_macros::Validate;
+
+#[doc(hidden)]
+pub mod __private {
+    //! How the derive applies a field type's own rules when the type implements `Validate`. The
+    //! derive calls `(&Children::<T>::NEW).nested(..)`: method lookup tries `Children<T>` before
+    //! `&Children<T>`, so `ValidatedChildren` wins when `T: Validate`, and `UnvalidatedChildren`
+    //! leaves the rules unchanged for any other type...
+
+    use std::marker::PhantomData;
+
+    use super::{Rules, Validate};
+
+    /// A `contains(..)` argument, as JSON...
+    pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {
+        value.into()
+    }
+
+    #[derive(Debug)]
+    pub struct Children<T>(PhantomData<fn() -> T>);
+
+    impl<T> Children<T> {
+        pub const NEW: Self = Self(PhantomData);
+    }
+
+    pub trait ValidatedChildren {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+    }
+
+    impl<T: Validate> ValidatedChildren for Children<T> {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules {
+            rules.nested::<T>(name)
+        }
+
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules {
+            let rules = rules.each::<T>(name);
+            if nullable_items {
+                rules.nullable_items(name)
+            } else {
+                rules
+            }
+        }
+    }
+
+    pub trait UnvalidatedChildren {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+    }
+
+    impl<T> UnvalidatedChildren for &Children<T> {
+        fn nested(&self, rules: Rules, _: &'static str) -> Rules {
+            rules
+        }
+
+        fn each(&self, rules: Rules, _: &'static str, _: bool) -> Rules {
+            rules
+        }
+    }
+}
 
 /// The rules a request input type declares, evaluated before decoding it.
 ///
@@ -777,6 +836,55 @@ impl Rules {
         Ok(())
     }
 
+    /// The submitted paths of the input's [`Password`](crate::hash::Password) fields, at any depth,
+    /// whether or not their rules pass.
+    pub(crate) fn password_paths(&self, input: &Map<String, Value>) -> Vec<String> {
+        let mut paths = Vec::new();
+        self.collect_password_paths(input, "", &mut paths);
+        paths
+    }
+
+    fn collect_password_paths(&self, object: &Map<String, Value>, prefix: &str, paths: &mut Vec<String>) {
+        for (declared_name, definition) in &self.0 {
+            let Some((name, value)) = definition
+                .names(declared_name)
+                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
+            else {
+                continue;
+            };
+            let path = child_path(prefix, name);
+            if definition.rules.iter().any(Rule::is_password) {
+                paths.push(path.clone());
+            }
+
+            let each = match &definition.children {
+                None => continue,
+                Some(Children::Nested(rules)) => {
+                    if let Value::Object(object) = value {
+                        rules().collect_password_paths(object, &path, paths);
+                    }
+                    continue;
+                }
+                Some(Children::Each(each)) => each,
+            };
+            let Some(entries) = list_entries(value) else { continue };
+            match each {
+                Each::Typed(rules) => {
+                    let rules = rules();
+                    for (key, value) in entries {
+                        if let Value::Object(object) = value {
+                            rules.collect_password_paths(object, &format!("{path}.{key}"), paths);
+                        }
+                    }
+                }
+                Each::Values(rules) if rules.iter().any(Rule::is_password) => {
+                    paths.extend(entries.into_iter().map(|(key, _)| format!("{path}.{key}")));
+                }
+                Each::Values(_) => {}
+            }
+        }
+    }
+
     fn label_for(&self, path: &str) -> Option<String> {
         for (declared_name, definition) in &self.0 {
             for name in definition.names(declared_name) {
@@ -882,7 +990,7 @@ async fn validate_rules(
     field: &Field<'_>,
     validation: &mut Validation,
 ) -> crate::Result<bool> {
-    let bail = rules.iter().any(|rule| matches!(rule, Rule::Bail));
+    let bail = rules.iter().any(Rule::is_bail);
     for rule in rules {
         if !rule.implicit() && skips_ordinary_rules(field.value, nullable) && !field.has_file() {
             continue;

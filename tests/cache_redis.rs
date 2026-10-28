@@ -209,3 +209,45 @@ async fn values_spread_across_the_nodes_of_a_cluster() -> laravel::Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_REDIS_URL pointing to a disposable Redis server"]
+async fn counters_that_arent_integers_are_errors_a_failover_store_returns() -> laravel::Result<()> {
+    use laravel::config::cache::StoreConfig;
+
+    let (url, prefix) = (server(), key("cache"));
+    let app = Application::configure()
+        .replace_env(Env::from_iter([("CACHE_STORE", "failover")]))
+        .with_config(move |config, _| {
+            config.cache.prefix = prefix;
+            config
+                .redis
+                .add_connection("default", ConnectionConfig::new(url.clone()).database(14));
+            config
+                .redis
+                .add_connection("cache", ConnectionConfig::new(url).database(13));
+            config
+                .cache
+                .add_store("failover", StoreConfig::failover(["redis", "memory"]));
+        })
+        .create();
+
+    app.scope(async || {
+        laravel::cache::put("visits", "many", MINUTE).await?;
+        let error = laravel::cache::increment("visits", 1).await.unwrap_err();
+        assert!(error.to_string().contains("isn't an integer"), "{error}");
+        let error = laravel::cache::increment_or_add("visits", 1, MINUTE).await.unwrap_err();
+        assert!(error.to_string().contains("isn't an integer"), "{error}");
+
+        laravel::cache::put("visits", i64::MAX, MINUTE).await?;
+        let error = laravel::cache::increment("visits", 1).await.unwrap_err();
+        assert!(error.to_string().contains("overflows"), "{error}");
+
+        assert!(
+            !laravel::cache::store("memory")?.has("visits").await?,
+            "the memory store wasn't used"
+        );
+        Ok(())
+    })
+    .await
+}

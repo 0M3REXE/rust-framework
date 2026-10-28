@@ -108,8 +108,8 @@ async fn sparse_forms_validate_each_objects_conditions_without_leaking_between_e
         .await
         .assert_ok()
         .assert_json(json!({"shipments":[
-            {"delivery":"ship", "address":{"city":"Paris", "country":"FR", "postal_code":null}},
-            {"delivery":"pickup", "address":null}
+            {"delivery":"pickup", "address":null},
+            {"delivery":"ship", "address":{"city":"Paris", "country":"FR", "postal_code":null}}
         ]}));
     app.post("/api/checkout")
         .form([

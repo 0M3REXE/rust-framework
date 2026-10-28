@@ -178,6 +178,8 @@ impl<L: QueuedListener> Job for Queued<L> {
 pub enum __Queued {}
 
 impl<L: QueuedListener> Listener<L::Event, __Queued> for L {
+    const AFTER_COMMIT: bool = true;
+
     async fn call(&self, event: Event<L::Event>) -> Result<()> {
         if !L::should_queue(&event) {
             return Ok(());

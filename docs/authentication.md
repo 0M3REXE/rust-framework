@@ -14,7 +14,10 @@
 - [Protecting routes](#protecting-routes)
     - [Redirecting guests](#redirecting-guests)
     - [Pages for guests only](#pages-for-guests-only)
+- [Authorization](#authorization)
+    - [Sharing a check between handlers](#sharing-a-check-between-handlers)
 - [Logging out](#logging-out)
+    - [Logging out other devices](#logging-out-other-devices)
 - [Authenticating requests without a session](#request-guards)
 - [Passwords](#passwords)
     - [Password fields](#password-fields)
@@ -141,7 +144,19 @@ impl UserProvider for Users {
 }
 ```
 
-`find_for_login` finds the user for a login form. To keep some users from logging in, such as suspended accounts or another tenant's users, leave them out of its query.
+`find_for_login` finds the user for a login form. `find` finds the logged-in user again on every later request, from the ID in the session or the remember cookie.
+
+To keep some users from logging in, such as another tenant's users, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
+
+```rust
+async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
+    db::query!("SELECT * FROM users WHERE id = {id} AND suspended_at IS NULL").select_one_as().await
+}
+
+async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
+    db::query!("SELECT * FROM users WHERE email = {email} AND suspended_at IS NULL").select_one_as().await
+}
+```
 
 The provider is an ordinary service, so register it as you would any other, such as with a [service function](container.md#service-functions) or by deriving `Service`.
 
@@ -163,7 +178,7 @@ Application::configure()
 
 An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
-To give some users more access, such as administrators, store a role on your `User` and check it in your handlers or middleware. A [request guard](#request-guards) can authenticate another kind of user without a session, such as an API client.
+To give some users more access, such as administrators, store a role on your `User` and check it in your handlers or middleware, as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate another kind of user without a session, such as an API client.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -200,7 +215,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 
 When the user isn't found, has no password, or the password doesn't match, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. A failure takes as long whether or not the account exists, so the form doesn't reveal who has one.
 
-On success, `attempt` gives the session a new ID to prevent session fixation, stores the user in the session, and returns the user. When the user's password hash [needs rehashing](hashing.md#determining-if-a-password-needs-to-be-rehashed), such as after you raise `BCRYPT_ROUNDS`, `attempt` stores a new hash first.
+On success, `attempt` gives the session a new ID to prevent session fixation, stores the user in the session, and returns the user. When the user's password hash [needs rehashing](hashing.md#determining-if-a-password-needs-to-be-rehashed), such as after you raise `BCRYPT_ROUNDS`, `attempt` stores a new hash first. As any new hash does, the new hash [logs the user out](#changing-a-password) of their other devices.
 
 `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
 
@@ -230,6 +245,8 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
     Ok(Redirect::intended(dashboard::show, ()))
 }
 ```
+
+Here, `find_for_login` returns suspended users, so the handler can tell them why they can't log in. Leave them out of `find`, so suspending a user also logs them out.
 
 Like `attempt`, `validate` takes as long to fail whether or not the account exists, and it replaces outdated hashes.
 
@@ -331,6 +348,72 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 });
 ```
 
+<a name="authorization"></a>
+## Authorization
+
+Authentication finds out who the user is. Authorization decides what they may do. Laravel Omega has no gates or policies. Write each rule as a method on your own type, and check it where you load the record.
+
+For a rule about one record, such as "only a post's author can edit it", check the rule in the handler:
+
+```rust
+use laravel::auth::Authenticated;
+use laravel::inertia::{self, Response, props};
+use laravel::prelude::*;
+
+impl Post {
+    pub fn is_editable_by(&self, user: &User) -> bool {
+        self.user_id == user.id
+    }
+}
+
+pub async fn edit(user: Authenticated<User>, posts: Inject<Posts>, Params(id): Params<i64>) -> laravel::Result<Response> {
+    let post = posts.find(id).await?.or_abort(404)?;
+    laravel::abort_unless(post.is_editable_by(&user), 403)?;
+
+    inertia::render("posts/Edit", props! { "post" => post })
+}
+```
+
+`or_abort(404)` responds with a `404` when the post doesn't exist, and `abort_unless` responds with a `403` when the rule fails. To hide a post from users who may not see it, use `404` instead of `403`.
+
+A rule about the user alone, such as an administrator role, works the same way: `laravel::abort_unless(user.is_admin, 403)?`. For a rule like that, a form type's [`authorize`](validation.md#authorizing-the-request) also works. Don't check a record's owner in `authorize`. It gets only the request, so it would load the post, and the handler would load the post again.
+
+<a name="sharing-a-check-between-handlers"></a>
+### Sharing a check between handlers
+
+When several handlers need the same rule, such as `edit` and `update`, write an extractor that loads the record and checks the rule. Build it from `Authenticated<User>`, so a guest gets the login redirect or the `401` that [Redirecting guests](#redirecting-guests) describes:
+
+```rust
+use laravel::auth::Authenticated;
+use laravel::axum::extract::FromRequestParts;
+use laravel::axum::http::request::Parts;
+use laravel::prelude::*;
+
+/// The post in the route's `{post}` parameter, if the logged-in user may edit it.
+pub struct EditablePost(pub Post);
+
+impl<S: Send + Sync> FromRequestParts<S> for EditablePost {
+    type Rejection = laravel::Error;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> laravel::Result<Self> {
+        let user = Authenticated::<User>::from_request_parts(parts, state).await?;
+        let Params(id) = Params::<i64>::from_request_parts(parts, state).await?;
+        let post = laravel::resolve::<Posts>().await?.find(id).await?.or_abort(404)?;
+        laravel::abort_unless(post.is_editable_by(&user), 403)?;
+
+        Ok(Self(post))
+    }
+}
+```
+
+Then take the extractor as a handler argument. The handler runs only for the post's author:
+
+```rust
+pub async fn edit(EditablePost(post): EditablePost) -> laravel::Result<Response> {
+    inertia::render("posts/Edit", props! { "post" => post })
+}
+```
+
 <a name="logging-out"></a>
 ## Logging out
 
@@ -373,6 +456,39 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redir
 ```
 
 `clear_history` makes the next page delete the encrypted history, so the back button can't restore those pages.
+
+<a name="logging-out-other-devices"></a>
+### Logging out other devices
+
+To log the user out on their other devices and keep this one logged in, ask for their password and pass it to [`update_password`](#changing-a-password):
+
+```rust
+use laravel::auth::Auth;
+use laravel::hash::Password;
+use laravel::prelude::*;
+use laravel::validation::{Valid, Validate, ValidatesRequest};
+use serde::Deserialize;
+
+#[derive(Deserialize, Validate)]
+pub struct LogoutOtherDevices {
+    #[validate(required, current_password)]
+    password: Password,
+}
+
+impl ValidatesRequest for LogoutOtherDevices {
+    async fn authorize(_: &Request) -> laravel::Result<bool> {
+        Ok(true)
+    }
+}
+
+pub async fn logout_other_devices(auth: Auth<User>, Valid(form): Valid<LogoutOtherDevices>) -> laravel::Result<Redirect> {
+    auth.update_password(&form.password).await?;
+
+    Ok(Redirect::back().with("status", "You're logged out on your other devices."))
+}
+```
+
+Every hash has a new random salt, so the stored hash changes even though the password stays the same. As with a new password, sessions and remember cookies on other devices stop working.
 
 <a name="request-guards"></a>
 ## Authenticating requests without a session
@@ -548,7 +664,7 @@ pub async fn send_reset_link(
 
 Put the email in the link exactly as you passed it to `send_reset_link`. The token works only with that email, so a link stops working once the user changes their email.
 
-The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so the form doesn't reveal who has an account. The closure [queues](mail.md#queueing-mail) the email, so the response doesn't wait for the mail provider. The queue holds queued email encrypted, so the token in the link stays secret.
+The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so its content doesn't reveal who has an account. Its timing can: for an account, `send_reset_link` stores a token and runs your closure, so the response takes longer. The closure [queues](mail.md#queueing-mail) the email, so the response doesn't wait for the mail provider. The queue holds queued email encrypted, so the token in the link stays secret.
 
 A new link replaces the user's previous one, so only the newest link works. If the closure returns an error, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
 

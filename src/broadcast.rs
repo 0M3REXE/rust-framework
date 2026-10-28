@@ -447,7 +447,17 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
     deliver(message, options, registration.now, Some(TypeId::of::<E>())).await
 }
 
-async fn deliver(mut message: Message, options: Options, now: bool, event_type: Option<TypeId>) -> Result<()> {
+// Erased so broadcasting's HTTP and Redis client types stay out of every dispatching future's type...
+fn deliver(
+    message: Message,
+    options: Options,
+    now: bool,
+    event_type: Option<TypeId>,
+) -> BoxFuture<'static, Result<()>> {
+    Box::pin(deliver_message(message, options, now, event_type))
+}
+
+async fn deliver_message(mut message: Message, options: Options, now: bool, event_type: Option<TypeId>) -> Result<()> {
     message.socket = match options.exclude {
         Exclude::Socket(socket) => Some(socket),
         Exclude::None | Exclude::Others => None,

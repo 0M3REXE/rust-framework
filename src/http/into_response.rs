@@ -177,6 +177,12 @@ from_axum!(
 #[cfg(feature = "inertia")]
 from_axum!(::inertia::Response);
 
+impl<T: Serialize> IntoResponse for super::Json<T> {
+    fn into_response(self) -> Response {
+        from_axum(self)
+    }
+}
+
 impl<T: Serialize> IntoResponse for axum::Json<T> {
     fn into_response(self) -> Response {
         from_axum(self)

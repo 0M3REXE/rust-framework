@@ -151,7 +151,7 @@ impl PendingStore<'_> {
 }
 
 impl<'a> std::future::IntoFuture for PendingStore<'a> {
-    type Output = crate::storage::Result<String>;
+    type Output = crate::Result<String>;
     type IntoFuture = Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {
@@ -235,11 +235,16 @@ impl Files {
 
     /// Decode `input` with each file in it, for `UploadedFile` fields of validated structs.
     /// Each file's path holds a token naming it, which `UploadedFile` exchanges for the file while
-    /// `decode` runs. A client could send a token as text, but it names only this request's files.
+    /// `decode` runs. Tokens start with a random key chosen for this decode, so text that a client
+    /// submits can't name a file, not even one of this request's files under another field.
     pub(crate) fn decode<T>(&self, input: &Map<String, Value>, decode: impl FnOnce(&Map<String, Value>) -> T) -> T {
         if self.0.is_empty() {
             return decode(input);
         }
+
+        let mut key = [0; 16];
+        getrandom::fill(&mut key).expect("the operating system couldn't provide random bytes");
+        let prefix = format!("{UPLOAD_TOKEN}{}:", hex::encode(key));
 
         let mut input = input.clone();
         for (path, _) in self.0.iter() {
@@ -253,17 +258,17 @@ impl Files {
                 let Value::Object(object) = target else { unreachable!() };
                 target = object.entry(segment).or_insert(Value::Null);
             }
-            *target = Value::String(format!("{UPLOAD_TOKEN}{path}"));
+            *target = Value::String(format!("{prefix}{path}"));
         }
 
-        let _decoding = Decoding(DECODING.replace(Some(self.clone())));
+        let _decoding = Decoding(DECODING.replace(Some((prefix, self.clone()))));
         decode(&input)
     }
 }
 
 /// Restores the files that were decoding, even when decoding panics, so a later decode on this
 /// thread can't see this request's files.
-struct Decoding(Option<Files>);
+struct Decoding(Option<(String, Files)>);
 
 impl Drop for Decoding {
     fn drop(&mut self) {
@@ -274,14 +279,14 @@ impl Drop for Decoding {
 const UPLOAD_TOKEN: &str = "\0laravel-upload:";
 
 std::thread_local! {
-    static DECODING: std::cell::RefCell<Option<Files>> = const { std::cell::RefCell::new(None) };
+    static DECODING: std::cell::RefCell<Option<(String, Files)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The file a token from [`Files::decode`] names, while it decodes.
 fn decoded(token: &str) -> Option<UploadedFile> {
-    let path = token.strip_prefix(UPLOAD_TOKEN)?;
-    DECODING.with_borrow(|files| {
-        let files = files.as_ref()?;
+    DECODING.with_borrow(|decoding| {
+        let (prefix, files) = decoding.as_ref()?;
+        let path = token.strip_prefix(prefix.as_str())?;
         files
             .0
             .iter()
