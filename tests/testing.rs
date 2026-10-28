@@ -774,6 +774,34 @@ async fn failures_name_a_server_error_without_its_debug_page() {
 }
 
 #[tokio::test]
+async fn requests_send_built_headers_cookies_and_bearer_tokens() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route.get("/whoami", |request: Request| async move {
+                    let header = |name| request.header(name).unwrap_or_default().to_owned();
+                    format!(
+                        "{} {} {}",
+                        header("authorization"),
+                        header("x-team"),
+                        request.cookie("team").unwrap_or_default()
+                    )
+                });
+            });
+        })
+        .create();
+    let team = 7;
+
+    app.get("/api/whoami")
+        .token(format!("token-{team}"))
+        .header("x-team", format!("team-{team}"))
+        .cookie("team", team.to_string())
+        .await
+        .assert_see("Bearer token-7 team-7 7");
+}
+
+#[tokio::test]
 async fn header_failures_show_the_response() {
     let response = app().get("/").await;
 
