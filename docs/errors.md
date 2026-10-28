@@ -96,17 +96,20 @@ impl std::error::Error for BookingConflict {}
 <a name="adding-context"></a>
 ### Adding context
 
-An error such as "No such file or directory" doesn't say what your application was doing when it happened. To explain, add anyhow to your application with `cargo add anyhow` and use its `Context` trait:
+An error such as "No such file or directory" doesn't say what your application was doing when it happened. To explain, call `context` on the `laravel::Error`:
 
 ```rust
-use anyhow::Context;
-
-let license = tokio::fs::read_to_string(path)
+let invoice = invoices
+    .find(id)
     .await
-    .with_context(|| format!("The license at {path} can't be read"))?;
+    .map_err(|error| error.context(format!("the invoice `{id}` can't be loaded")))?;
 ```
 
-The context becomes the error's message, and the original error becomes its cause. Context never hides an error's type. An `io::Error` with context is still an `io::Error` to [`status`](#errors-with-their-own-status), [`report`](#reporting-errors), and `is`.
+The context becomes the error's message, and the earlier message becomes its cause. Each call adds one more, and the message reads from the outermost context inward, such as `checkout failed: the invoice `42` can't be loaded: no such table: invoices`.
+
+Context never hides anything else. The error keeps its type for [`status`](#errors-with-their-own-status), [`report`](#reporting-errors), and `is`, along with its status, its [headers](#headers), and its location. An `io::Error` with context is still an `io::Error`, and an `abort(503)` with context is still a `503`.
+
+For an error that isn't a `laravel::Error` yet, such as an `io::Error`, convert it first with `laravel::Error::from(error).context(..)`. If your application already uses [anyhow](https://docs.rs/anyhow), its `Context` trait works on those errors too, but not on a `laravel::Result`.
 
 The [debug page](#debug-mode) finds the line of your own code where an error came from, without any setup. `RUST_BACKTRACE=1` also captures the original error's backtrace, which you can read with `Error::backtrace()`.
 
@@ -454,7 +457,7 @@ In renderers, reporters, and tests, you can look inside an `Error`:
 error.status();                         // its explicit status, or 500; type statuses are resolved when rendered
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type
-error.chain();                          // the error and the errors that caused it
+error.chain();                          // its context, then the error and the errors that caused it
 error.location();                       // where it was made, such as `src/http/handlers/orders.rs:42:31`
 ```
 

@@ -315,7 +315,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | Commands in `app/Console/Commands` are discovered | `#[command]` functions in the `app` crate are discovered, and you register command structs with `commands.add::<T>()` |
 | `Artisan::command('mail:send {user}', fn ($user) => ...)` | A `#[command("mail:send")]` function |
 | `Inspiring::quote()` | `inspiring.quote()`, with an `Inject<laravel::foundation::Inspiring>` argument |
-| `$this->info('Sent.')` | `console.info("Sent.")?` |
+| `$this->info('Sent.')` | `console.info("Sent.")` |
 | `$this->secret('Password?')` | `console.password("Password?").await?` |
 | `$this->anticipate('Language?', [...])` | `console.ask("Language?").autocomplete([...]).await?` |
 | `Process::run('ls -la')` | `process::run(["ls", "-la"]).await?` |
@@ -425,6 +425,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `->withExceptions(...)` | `.with_exceptions(..)` |
 | `$exceptions->render(fn (CardDeclined $e, Request $request) => ...)` | `exceptions.render(\|error: &CardDeclined, request, status\| ..)` |
 | `$exceptions->dontFlash(['ssn'])` | `exceptions.dont_flash(["ssn"])` |
+| `throw new RuntimeException('Checkout failed.', previous: $e)` | `error.context("checkout failed")`, which keeps the error's type and status |
 | `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))` | Nothing, since `api` routes always expect JSON |
 | `$request->session()->flash(...)`, `session()->flash(...)` | `session.flash(..)`, with a `Session` handler argument |
 | `SessionHandlerInterface` | `laravel::session::SessionStore` |
@@ -992,7 +993,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | The container autowires classes, resolves interfaces, and has `bind`, `scoped`, `extend`, and tags | Services are registered instances and singletons, found by type and built on first resolution. Structs are built from their fields only when they [derive `Service`](container.md#services-built-from-their-fields), and trait contracts are registered explicitly. A factory that fails is called again on the next resolution, as in Laravel Classic |
 | `app()` and `resolve()` are synchronous, and throw when a service can't be built | `laravel::resolve::<T>()` is awaited, since it may build the service, and returns a `laravel::Result` |
 | Each request has the process to itself, and singleton services can be configured by changing their fields during boot | Services are shared as `Arc<T>` from construction onward, by every request on many threads at once, and boot hooks get a read-only container. Configure services in their factories, and keep per-user or per-tenant request state out of them. A service whose state changes as requests use it has to handle concurrent changes itself |
-| `once` is keyed by its call site and captured variables, per object | It's keyed by call site, per request. A `#[laravel::once]` function is keyed by its arguments, and a `once` closure can't capture variables, so use `once_for` with a key. An error result is kept too |
+| `once` is keyed by its call site and captured variables, per object | It's keyed by call site, per request. A `#[laravel::once]` function is keyed by its arguments, and a `once` closure can't capture variables, so use `once_for` with a key. An error result is kept too. Concurrent calls share one computation, so the computation must be `Send` and own what it uses |
 | `assertSee` matches only the escaped text, and `assertViewHas` sees shared data | `assert_see` matches the text escaped or as written, so a template's own `Don't` matches too, and `assert_view_has` sees the view's own data |
 | `assertJson` compares values loosely, so `'1'` matches `1` | [`assert_json`](testing.md#testing-json-apis) matches keys and lists the same way, but compares values exactly, as `assert_exact_json` and `assert_similar_json` do, so a string never matches a number |
 | `withCookie` encrypts the cookie, so a route that doesn't decrypt cookies reads the encrypted value, and `getCookie` decrypts a response's cookie | [`cookie`](testing.md#cookies-and-sessions) sends the plain value, which every route reads as given, and the response's `cookie` and `cookies` both decrypt |

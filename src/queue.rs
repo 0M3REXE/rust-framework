@@ -466,7 +466,7 @@ impl QueueManager {
         async move {
             create
                 .await
-                .map_err(|error| error.for_boot(format!("failed to create queue connection `{name}`")))
+                .map_err(|error| error.context(format!("failed to create queue connection `{name}`")))
         }
         .boxed()
         .shared()

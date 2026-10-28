@@ -968,6 +968,12 @@ impl ApplicationBuilder {
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
+        if let Some(health) = &health_path {
+            let shadowed = shadowed_by_health_check(&table, health);
+            if !shadowed.is_empty() {
+                return Err(StartupError::Routes(shadowed));
+            }
+        }
 
         let shared = Arc::new_cyclic(|shared| Shared {
             commands,
@@ -1013,6 +1019,25 @@ impl ApplicationBuilder {
             dotenv,
         })
     }
+}
+
+/// The routes the health check answers before routing can reach them, as problems.
+fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
+    table
+        .iter()
+        .filter(|route| route.uri == health)
+        .filter_map(|route| {
+            let method = route
+                .methods
+                .iter()
+                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
+
+            Some(format!(
+                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
+                 give one of them another path"
+            ))
+        })
+        .collect()
 }
 
 struct RegisteredDrivers {
