@@ -55,7 +55,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 #[derive(Clone)]
 pub struct Error {
     inner: Arc<anyhow::Error>,
-    boot_context: Vec<Message>,
+    context: Vec<Message>,
     type_name: &'static str,
     status: Option<StatusCode>,
     headers: Option<Box<HeaderMap>>,
@@ -88,7 +88,7 @@ impl Error {
     {
         Self {
             inner: Arc::new(error.into()),
-            boot_context: Vec::new(),
+            context: Vec::new(),
             type_name: type_name::<E>(),
             status: None,
             headers: None,
@@ -199,21 +199,46 @@ impl Error {
     }
 
     /// The error and the errors that caused it, outermost first, starting
-    /// with startup context or any context added with anyhow.
+    /// with any [context](Self::context).
     pub fn chain(&self) -> impl Iterator<Item = &(dyn StdError + 'static)> {
-        self.boot_context
+        self.context
             .iter()
             .rev()
             .map(|context| context as &(dyn StdError + 'static))
             .chain(self.inner.chain())
     }
 
-    pub(crate) fn for_boot(mut self, context: String) -> Self {
-        self.boot_context.push(Message(context));
-        self.status = Some(StatusCode::INTERNAL_SERVER_ERROR);
-        self.headers = None;
+    /// Say what the application was doing when the error happened. The
+    /// context becomes the error's message, and the earlier message
+    /// becomes its cause:
+    ///
+    /// ```
+    /// # async fn find(id: u64) -> laravel::Result<String> { Err(laravel::abort(503)) }
+    /// async fn invoice(id: u64) -> laravel::Result<String> {
+    ///     let invoice = find(id)
+    ///         .await
+    ///         .map_err(|error| error.context(format!("the invoice `{id}` can't be loaded")))?;
+    ///
+    ///     Ok(invoice)
+    /// }
+    /// ```
+    ///
+    /// The error keeps everything else: its type for [`is`](Self::is),
+    /// its status, its headers, its causes, and its [location](Self::location).
+    pub fn context(mut self, context: impl fmt::Display) -> Self {
+        self.context.push(Message(context.to_string()));
 
         self
+    }
+
+    /// The error, with context, as a startup failure: a server error without
+    /// headers, whatever its status.
+    pub(crate) fn for_boot(self, context: String) -> Self {
+        let mut error = self.context(context);
+        error.status = Some(StatusCode::INTERNAL_SERVER_ERROR);
+        error.headers = None;
+
+        error
     }
 
     /// Where the error originated: the `?` that converted it, or the call
@@ -301,7 +326,7 @@ impl StdError for Boxed {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for context in self.boot_context.iter().rev() {
+        for context in self.context.iter().rev() {
             write!(f, "{context}: ")?;
         }
         fmt::Display::fmt(&self.inner, f)
@@ -313,7 +338,7 @@ impl fmt::Debug for Error {
         f.debug_struct("Error")
             .field("status", &self.status())
             .field("type", &self.type_name)
-            .field("boot_context", &self.boot_context)
+            .field("context", &self.context)
             .field("error", &self.inner)
             .field("location", &self.location)
             .finish()
@@ -668,6 +693,28 @@ mod tests {
             let location = error.location().unwrap();
             assert_eq!((location.file(), location.line()), (file!(), line), "{error}");
         }
+    }
+
+    #[test]
+    fn context_explains_the_error_and_keeps_the_rest() {
+        let line = line!() + 1;
+        let error = Error::new(503, std::io::Error::other("disk full"))
+            .with_header("retry-after", "30")
+            .context("the invoice can't be saved")
+            .context("checkout failed");
+
+        assert_eq!(
+            error.to_string(),
+            "checkout failed: the invoice can't be saved: disk full"
+        );
+        assert_eq!(
+            error.chain().map(ToString::to_string).collect::<Vec<_>>(),
+            ["checkout failed", "the invoice can't be saved", "disk full"]
+        );
+        assert!(error.is::<std::io::Error>());
+        assert_eq!(error.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(error.headers().unwrap()["retry-after"], "30");
+        assert_eq!(error.location().unwrap().line(), line);
     }
 
     #[test]

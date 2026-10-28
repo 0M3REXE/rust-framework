@@ -425,6 +425,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `->withExceptions(...)` | `.with_exceptions(..)` |
 | `$exceptions->render(fn (CardDeclined $e, Request $request) => ...)` | `exceptions.render(\|error: &CardDeclined, request, status\| ..)` |
 | `$exceptions->dontFlash(['ssn'])` | `exceptions.dont_flash(["ssn"])` |
+| `throw new RuntimeException('Checkout failed.', previous: $e)` | `error.context("checkout failed")`, which keeps the error's type and status |
 | `$exceptions->shouldRenderJsonWhen(fn ($request) => $request->is('api/*'))` | Nothing, since `api` routes always expect JSON |
 | `$request->session()->flash(...)`, `session()->flash(...)` | `session.flash(..)`, with a `Session` handler argument |
 | `SessionHandlerInterface` | `laravel::session::SessionStore` |
