@@ -15,6 +15,25 @@ const MAX_READINGS: usize = 256;
 /// input of up to 1,024 values is never cut short.
 const MAX_VALUES_READ: usize = MAX_READINGS * 1024;
 
+/// The text a placeholder offers in place of a value that failed, one per reading. Serde reports
+/// only a struct's first missing field, so a placeholder must decode for the fields after it to be
+/// read. The empty text suits most types, and the rest are zero values of common types that parse
+/// text: numbers and decimals, dates, timestamps, times, UUIDs, ULIDs, IP addresses, and spans. The
+/// field's own error is already recorded, so a placeholder never makes input valid...
+const PLACEHOLDER_TEXT: [&str; 11] = [
+    "",
+    "0",
+    "1970-01-01",
+    "1970-01-01T00:00:00Z",
+    "00:00:00",
+    "1970-01-01T00:00:00",
+    "00000000-0000-0000-0000-000000000000",
+    "00000000000000000000000000",
+    "0.0.0.0",
+    "::",
+    "PT0S",
+];
+
 pub fn deserialize_input<T: DeserializeOwned>(input: &Map<String, Value>) -> Result<T, InvalidInput> {
     read(Slot::Object(input), &[], &default_message)
 }
@@ -45,6 +64,7 @@ fn read<T: DeserializeOwned>(
     loop {
         let state = State {
             errors: RefCell::new(InvalidInput::new()),
+            served: RefCell::new(None),
             failed: &failed,
             format,
             values_read: &values_read,
@@ -63,6 +83,7 @@ fn read<T: DeserializeOwned>(
             Err(failure) => failure,
         };
 
+        let served = state.served.into_inner();
         let mut errors = state.errors.into_inner();
         let (path, message) = failure.resolve();
         let under_skipped = failed
@@ -73,9 +94,25 @@ fn read<T: DeserializeOwned>(
 
         match failed.get_mut(&path) {
             None if can_read_again => {
-                failed.insert(path, Failed { message, skip: false });
+                failed.insert(
+                    path,
+                    Failed {
+                        message,
+                        attempt: 0,
+                        skip: false,
+                    },
+                );
             }
-            Some(entry) if !entry.skip => entry.skip = true,
+            Some(entry) if !entry.skip => {
+                let alternatives = served
+                    .filter(|(at, _)| *at == path)
+                    .map_or(1, |(_, alternatives)| alternatives);
+                if entry.attempt + 1 < alternatives && values_read.get() < MAX_VALUES_READ {
+                    entry.attempt += 1;
+                } else {
+                    entry.skip = true;
+                }
+            }
             entry => {
                 let message = entry.map_or(message, |entry| entry.message.clone());
                 let reported = (0..=path.len()).any(|len| errors.errors().contains_key(&key(&path[..len])));
@@ -90,11 +127,16 @@ fn read<T: DeserializeOwned>(
 
 struct Failed {
     message: Message,
+    /// Which placeholder the next reading offers in place of the value...
+    attempt: usize,
+    /// Whether the next reading leaves the value out, once no placeholder decodes...
     skip: bool,
 }
 
 struct State<'f> {
     errors: RefCell<InvalidInput>,
+    /// The last placeholder a type read, by its path, and how many values it can offer...
+    served: RefCell<Option<(Vec<String>, usize)>>,
     failed: &'f IndexMap<Vec<String>, Failed>,
     format: &'f dyn Fn(&[String], &Message) -> String,
     values_read: &'f Cell<usize>,
@@ -123,7 +165,8 @@ fn key(path: &[String]) -> String {
 enum Slot<'a> {
     Value(&'a Value),
     Object(&'a Map<String, Value>),
-    Placeholder,
+    /// A stand-in for a value that failed, with its attempt: the index into [`PLACEHOLDER_TEXT`]...
+    Placeholder(usize),
 }
 
 struct Input<'a, 's> {
@@ -155,9 +198,14 @@ impl<'a> Input<'a, '_> {
 
     fn placeholder(self) -> Self {
         Input {
-            slot: Slot::Placeholder,
+            slot: Slot::Placeholder(0),
             ..self
         }
+    }
+
+    /// Record that this placeholder offers the type one of `alternatives` values...
+    fn serve(&self, alternatives: usize) {
+        *self.state.served.borrow_mut() = Some((self.path.clone(), alternatives));
     }
 
     fn at<T>(&self, result: Result<T, Failure>) -> Result<T, Failure> {
@@ -170,7 +218,10 @@ macro_rules! integer {
         $(
             fn $method<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
                 let read = match self.slot {
-                    Slot::Placeholder => Some(Ok(0)),
+                    Slot::Placeholder(attempt) => {
+                        self.serve(2);
+                        Some(Ok(if attempt == 0 { 0 } else { 1 }))
+                    }
                     Slot::Value(Value::Number(number)) => {
                         number.as_i128()
                             .map(|number| <$kind>::try_from(number).map_err(|_| ()))
@@ -213,7 +264,7 @@ macro_rules! float {
         $(
             fn $method<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
                 let read = match self.slot {
-                    Slot::Placeholder => Some(0.0),
+                    Slot::Placeholder(_) => Some(0.0),
                     Slot::Value(Value::Number(number)) => number.as_f64(),
                     Slot::Value(Value::String(text)) => text.trim().parse::<f64>().ok().filter(|number| number.is_finite()),
                     Slot::Value(_) | Slot::Object(_) => None,
@@ -244,7 +295,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         let value = match self.slot {
             Slot::Value(value) => value,
             Slot::Object(map) => return self.at(visitor.visit_map(Fields::new(&self, map, &[]))),
-            Slot::Placeholder => return self.at(visitor.visit_unit()),
+            Slot::Placeholder(_) => return self.at(visitor.visit_unit()),
         };
 
         let result = match value {
@@ -282,7 +333,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
 
     fn deserialize_bool<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
         let read = match self.slot {
-            Slot::Placeholder => Some(false),
+            Slot::Placeholder(_) => Some(false),
             Slot::Value(Value::Bool(value)) => Some(*value),
             Slot::Value(Value::Number(number)) => match number.as_u64() {
                 Some(1) => Some(true),
@@ -329,7 +380,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         };
         let read = match chars.as_mut().map(|chars| (chars.next(), chars.next())) {
             Some((Some(char), None)) => Some(char),
-            _ if matches!(self.slot, Slot::Placeholder) => Some(' '),
+            _ if matches!(self.slot, Slot::Placeholder(_)) => Some(' '),
             _ => None,
         };
 
@@ -343,7 +394,10 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
     fn deserialize_str<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
         match self.slot {
             Slot::Value(Value::String(text)) => self.at(visitor.visit_borrowed_str(text)),
-            Slot::Placeholder => self.at(visitor.visit_borrowed_str("")),
+            Slot::Placeholder(attempt) => {
+                self.serve(PLACEHOLDER_TEXT.len());
+                self.at(visitor.visit_borrowed_str(PLACEHOLDER_TEXT[attempt.min(PLACEHOLDER_TEXT.len() - 1)]))
+            }
             Slot::Value(_) | Slot::Object(_) => {
                 self.mismatch(Message::new("string"));
                 self.at(visitor.visit_borrowed_str(""))
@@ -368,7 +422,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
 
     fn deserialize_option<V: Visitor<'a>>(self, visitor: V) -> Result<V::Value, Failure> {
         match self.slot {
-            Slot::Value(Value::Null) | Slot::Placeholder => self.at(visitor.visit_none()),
+            Slot::Value(Value::Null) | Slot::Placeholder(_) => self.at(visitor.visit_none()),
             Slot::Value(_) | Slot::Object(_) => visitor.visit_some(self),
         }
     }
@@ -400,7 +454,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
                 let items = items.into_iter().map(|(key, item)| (key.clone(), item));
                 self.at(visitor.visit_seq(Items::new(&self, items)))
             }
-            Slot::Placeholder => self.at(visitor.visit_seq(Items::new(&self, std::iter::empty()))),
+            Slot::Placeholder(_) => self.at(visitor.visit_seq(Items::new(&self, std::iter::empty()))),
             Slot::Value(_) | Slot::Object(_) => {
                 self.mismatch(Message::new("array"));
                 let placeholder = self.placeholder();
@@ -411,7 +465,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
 
     fn deserialize_tuple<V: Visitor<'a>>(self, len: usize, visitor: V) -> Result<V::Value, Failure> {
         match self.slot {
-            Slot::Placeholder => self.at(visitor.visit_seq(Placeholders::new(&self, len))),
+            Slot::Placeholder(_) => self.at(visitor.visit_seq(Placeholders::new(&self, len))),
             Slot::Value(Value::Array(_) | Value::Object(_)) | Slot::Object(_) => self.deserialize_seq(visitor),
             Slot::Value(_) => {
                 self.mismatch(Message::new("array"));
@@ -444,7 +498,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Slot::Value(Value::Object(map)) | Slot::Object(map) => {
                 self.at(visitor.visit_map(Fields::new(&self, map, fields)))
             }
-            Slot::Placeholder => self.at(visitor.visit_map(Fields::placeholder(&self, fields))),
+            Slot::Placeholder(_) => self.at(visitor.visit_map(Fields::placeholder(&self, fields))),
             Slot::Value(_) => {
                 self.mismatch(Message::new("array"));
                 let placeholder = self.placeholder();
@@ -465,10 +519,16 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
                 let (variant, content) = map.iter().next().expect("one entry");
                 (variant.as_str(), Some(Slot::Value(content)))
             }
-            Slot::Placeholder => (variants.first().copied().unwrap_or_default(), Some(Slot::Placeholder)),
+            Slot::Placeholder(_) => (
+                variants.first().copied().unwrap_or_default(),
+                Some(Slot::Placeholder(0)),
+            ),
             Slot::Value(_) | Slot::Object(_) => {
                 self.mismatch(Message::new("invalid"));
-                (variants.first().copied().unwrap_or_default(), Some(Slot::Placeholder))
+                (
+                    variants.first().copied().unwrap_or_default(),
+                    Some(Slot::Placeholder(0)),
+                )
             }
         };
 
@@ -516,7 +576,10 @@ impl<'a, I: Iterator<Item = (String, &'a Value)>> de::SeqAccess<'a> for Items<'_
                     if failed.skip {
                         continue;
                     }
-                    child.placeholder()
+                    Input {
+                        slot: Slot::Placeholder(failed.attempt),
+                        ..child
+                    }
                 }
                 None => child,
             };
@@ -546,7 +609,7 @@ impl<'a> de::SeqAccess<'a> for Placeholders<'_, 'a, '_> {
             return Ok(None);
         }
         self.index += 1;
-        let child = self.parent.child((self.index - 1).to_string(), Slot::Placeholder);
+        let child = self.parent.child((self.index - 1).to_string(), Slot::Placeholder(0));
         let path = child.path.clone();
         seed.deserialize(child).map(Some).map_err(|failure| failure.at(&path))
     }
@@ -563,7 +626,7 @@ impl<'p, 'a, 's> Fields<'p, 'a, 's> {
         let mut entries: Vec<(&'a str, Option<Slot<'a>>)> = Vec::with_capacity(map.len());
         let mut push = |key: &'a str, slot: Option<Slot<'a>>| match (parent.state.failed(&path_of(parent, key)), slot) {
             (Some(failed), _) if failed.skip => entries.push((key, None)),
-            (Some(_), _) => entries.push((key, Some(Slot::Placeholder))),
+            (Some(failed), _) => entries.push((key, Some(Slot::Placeholder(failed.attempt)))),
             (None, Some(slot)) => entries.push((key, Some(slot))),
             (None, None) => {}
         };
@@ -590,7 +653,10 @@ impl<'p, 'a, 's> Fields<'p, 'a, 's> {
                 .iter()
                 .map(|&field| match parent.state.failed(&path_of(parent, field)) {
                     Some(failed) if failed.skip => (field, None),
-                    _ => (field, Some(Slot::Placeholder)),
+                    failed => (
+                        field,
+                        Some(Slot::Placeholder(failed.map_or(0, |failed| failed.attempt))),
+                    ),
                 })
                 .collect::<Vec<_>>()
                 .into_iter(),
@@ -616,7 +682,7 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
                 Some((key, None)) => {
                     let path = path_of(self.parent, key);
                     if let Some(failed) = self.parent.state.failed(&path)
-                        && !matches!(self.parent.slot, Slot::Placeholder)
+                        && !matches!(self.parent.slot, Slot::Placeholder(_))
                     {
                         self.parent.state.record(&path, &failed.message);
                     }
@@ -638,7 +704,7 @@ impl<'a> de::MapAccess<'a> for Fields<'_, 'a, '_> {
         let child = self.parent.child(key, slot);
 
         if let Some(failed) = self.parent.state.failed(&child.path)
-            && !matches!(self.parent.slot, Slot::Placeholder)
+            && !matches!(self.parent.slot, Slot::Placeholder(_))
         {
             self.parent.state.record(&child.path, &failed.message);
         }
@@ -982,6 +1048,33 @@ mod tests {
         let errors = errors(&invalid);
         assert_eq!(errors[0], ("10000.sku", "The 10000.sku field is required."));
         assert!(errors.len() < 20, "only some missing fields are read again: {errors:?}");
+    }
+
+    #[test]
+    fn a_value_that_fails_its_type_doesnt_hide_later_missing_fields() {
+        #[derive(Debug, Deserialize)]
+        #[expect(dead_code, reason = "only deserialized")]
+        struct Event {
+            starts_on: crate::time::civil::Date,
+            address: std::net::IpAddr,
+            seats: NonZeroU32,
+            title: String,
+            remember: bool,
+        }
+
+        let invalid =
+            read::<Event>(&json!({ "starts_on": "2024-13-01", "address": "nowhere", "seats": "0" })).unwrap_err();
+
+        assert_eq!(
+            errors(&invalid),
+            [
+                ("starts_on", "The starts on field is invalid."),
+                ("address", "The address field is invalid."),
+                ("seats", "The seats field is invalid."),
+                ("title", "The title field is required."),
+                ("remember", "The remember field is required."),
+            ]
+        );
     }
 
     #[test]
