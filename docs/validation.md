@@ -897,7 +897,6 @@ use serde::Deserialize;
 #[derive(Deserialize, Validate)]
 struct Shipment {
     delivery: String,
-    #[validate]
     #[validate(required_if("delivery", "ship"))]
     address: Option<Address>,
     #[validate(prohibited_if("delivery", "pickup"))]
@@ -1118,32 +1117,29 @@ Inside `each(...)`, `bail` applies to each entry separately. On a nested object 
 <a name="nested-objects"></a>
 ## Nested objects
 
-Use a bare `#[validate]` to apply a nested struct's own rules:
+A field whose type implements `Validate` is validated with that type's own rules. You don't need an attribute for it:
 
 ```rust
 #[derive(Deserialize, Validate)]
 struct Profile {
-    #[validate]
     address: Address,
+    #[validate(required)]
+    shipping: Option<Address>,
 }
 ```
 
-With the `Address` type above, errors use paths like `address.city` and `address.postal_code`. The child type must implement `Validate`. Without the attribute, Laravel Omega checks only the nested field's decoded shape. When the parent field has rules of its own, add them in a second attribute, or write `#[validate(required, nested)]`:
-
-```rust
-#[validate]
-#[validate(required)]
-address: Option<Address>,
-```
+With the `Address` type above, errors use paths like `address.city` and `shipping.postal_code`. The field's own rules, such as `required` on `shipping`, run before the child's rules.
 
 `Option<Address>` allows a missing or null address unless `required` or a conditional requirement says otherwise. A missing or malformed object reports one error on the parent instead of running child rules. An empty object still runs its child rules.
 
 Nested objects can contain lists, and lists can contain nested objects. Recursive types using `Option<Box<T>>` work too. Manual builders use `.nested::<Address>("address")`.
 
+The derive decides at compile time whether a field's type implements `Validate`. A generic type parameter, as in `struct Page<T> { item: T }`, gets its rules only when the struct requires `T: Validate`. Add a bare `#[validate]` to the field to add that requirement to the derived impl.
+
 <a name="validating-lists"></a>
 ## Validating lists
 
-Use bare `#[validate]` on a `Vec<T>` to validate every entry with `T`'s rules, and `each(...)` for lists of scalar values:
+A `Vec<T>` field validates every entry with `T`'s rules when `T` implements `Validate`. Use `each(...)` for lists of scalar values:
 
 ```rust
 use laravel::validation::Validate;
@@ -1151,7 +1147,6 @@ use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
 struct NewOrder {
-    #[validate]
     #[validate(min_items = 1, max_items = 10)]
     items: Vec<OrderItem>,
     #[validate(distinct, each(required, max_length = 50))]
@@ -1166,7 +1161,7 @@ struct OrderItem {
 }
 ```
 
-Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list and `min_items` and `max_items` count its entries. Custom rules work inside `each(...)` too, as in `each(required, my_package::Slug)`. On `Vec<T>`, bare `#[validate]` is shorthand for `#[validate(each)]`.
+Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list and `min_items` and `max_items` count its entries. Custom rules work inside `each(...)` too, as in `each(required, my_package::Slug)`. `each(...)` replaces the entry type's own rules.
 
 Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`, and the `Vec` holds the entries in index order, whatever order the form sent them in. Named object keys fail the list's shape check.
 

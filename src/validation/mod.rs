@@ -71,9 +71,8 @@ pub use rule_error::RuleError;
 
 /// Declare rules on a named input struct. `String` fields enforce string
 /// input, and `Option` fields are nullable. The derive supports serde field
-/// names and aliases, custom rule expressions, and bare `#[validate]` for
-/// child types' rules.
-/// The bare attribute uses `nested` for objects and `each` for `Vec` entries.
+/// names and aliases and custom rule expressions. A field whose type
+/// implements `Validate`, or a `Vec` of one, applies that type's rules too.
 ///
 /// ```
 /// use laravel::validation::Validate;
@@ -86,15 +85,14 @@ pub use rule_error::RuleError;
 ///
 /// #[derive(Validate)]
 /// struct Profile {
-///     #[validate]
 ///     #[validate(required)]
 ///     address: Option<Address>,
-///     #[validate]
 ///     previous_addresses: Vec<Address>,
 /// }
 /// ```
 ///
-/// Child types must implement `Validate`:
+/// A bare `#[validate]` requires the field's type to implement `Validate`,
+/// such as a generic type parameter's:
 ///
 /// ```compile_fail
 /// #[derive(laravel::validation::Validate)]
@@ -107,6 +105,60 @@ pub use rule_error::RuleError;
 /// }
 /// ```
 pub use laravel_omega_macros::Validate;
+
+#[doc(hidden)]
+pub mod __private {
+    //! How the derive applies a field type's own rules when the type implements `Validate`. The
+    //! derive calls `(&Children::<T>::NEW).nested(..)`: method lookup tries `Children<T>` before
+    //! `&Children<T>`, so `ValidatedChildren` wins when `T: Validate`, and `UnvalidatedChildren`
+    //! leaves the rules unchanged for any other type...
+
+    use std::marker::PhantomData;
+
+    use super::{Rules, Validate};
+
+    #[derive(Debug)]
+    pub struct Children<T>(PhantomData<fn() -> T>);
+
+    impl<T> Children<T> {
+        pub const NEW: Self = Self(PhantomData);
+    }
+
+    pub trait ValidatedChildren {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+    }
+
+    impl<T: Validate> ValidatedChildren for Children<T> {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules {
+            rules.nested::<T>(name)
+        }
+
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules {
+            let rules = rules.each::<T>(name);
+            if nullable_items {
+                rules.nullable_items(name)
+            } else {
+                rules
+            }
+        }
+    }
+
+    pub trait UnvalidatedChildren {
+        fn nested(&self, rules: Rules, name: &'static str) -> Rules;
+        fn each(&self, rules: Rules, name: &'static str, nullable_items: bool) -> Rules;
+    }
+
+    impl<T> UnvalidatedChildren for &Children<T> {
+        fn nested(&self, rules: Rules, _: &'static str) -> Rules {
+            rules
+        }
+
+        fn each(&self, rules: Rules, _: &'static str, _: bool) -> Rules {
+            rules
+        }
+    }
+}
 
 /// The rules a request input type declares, evaluated before decoding it.
 ///

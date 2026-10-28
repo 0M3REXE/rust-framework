@@ -32,6 +32,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     };
     let mut declarations = Vec::new();
     let mut validated_only = Vec::new();
+    let mut detects_children = false;
     for field in &fields.named {
         let names_field = names(&field.attrs)?;
         let (nullable, ty) = option_inner(&field.ty).map_or((false, &field.ty), |ty| (true, ty));
@@ -96,6 +97,20 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 "use `nested` for an object or `each` for a list, not both",
             ));
         }
+        // Without `nested` or `each`, a field whose type implements `Validate` applies its rules...
+        let children = if parsed.nested || parsed.each.is_some() {
+            quote!()
+        } else {
+            detects_children = true;
+            let children = quote!(::laravel::validation::__private::Children);
+            match list_item(ty) {
+                Some(item) => {
+                    let (nullable_item, item) = option_inner(item).map_or((false, item), |item| (true, item));
+                    quote!(let rules = (&#children::<#item>::NEW).each(rules, #field_name, #nullable_item);)
+                }
+                None => quote!(let rules = (&#children::<#ty>::NEW).nested(rules, #field_name);),
+            }
+        };
         let nested = if parsed.nested {
             add_bound(ty, &input.ident, &mut input.generics);
             quote!(.nested::<#ty>(#field_name))
@@ -139,12 +154,18 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             .iter()
             .map(|alias| quote!(.alias(#field_name, #alias)));
         declarations.push(quote! {
-            .field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation
+            let rules = rules.field(#field_name, #rules) #nullable #(#aliases)* #nested #each #presentation;
+            #children
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
     let reads =
         (!validated_only.is_empty()).then(|| quote!(let _ = |input: &Self| { #(let _ = &input.#validated_only;)* };));
+    let detection = detects_children.then(|| {
+        quote!(
+            use ::laravel::validation::__private::{ValidatedChildren as _, UnvalidatedChildren as _};
+        )
+    });
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let public = public.then(|| {
@@ -162,7 +183,10 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
                 #reads
-                ::laravel::validation::Rules::new() #(#declarations)*
+                #detection
+                let rules = ::laravel::validation::Rules::new();
+                #(#declarations)*
+                rules
             }
 
             #form
