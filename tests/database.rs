@@ -1971,3 +1971,37 @@ async fn a_panicking_after_commit_callback_returns_an_after_commit_error() -> la
     assert!(messages[1].ends_with("the receipt couldn't be sent"), "{messages:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn query_errors_point_at_the_query_in_application_code() -> laravel::Result<()> {
+    let app = application();
+
+    app.scope(async || {
+        let query = db::query!("SELECT * FROM missing");
+        let line = line!() - 1;
+        let error = query.select().await.expect_err("the table is missing");
+        assert!(error.is::<sqlx::Error>(), "{error:?}");
+        let location = error.location().expect("the error has a location");
+        assert_eq!((location.file(), location.line()), (file!(), line));
+
+        db::transaction(async |tx| {
+            tx.query("CREATE TABLE notes (body TEXT)").statement().await?;
+
+            let query = tx.query("SELECT * FROM missing");
+            let line = line!() - 1;
+            let error = query.select().await.expect_err("the table is missing");
+            let location = error.location().expect("the error has a location");
+            assert_eq!((location.file(), location.line()), (file!(), line));
+
+            let query = db::query!("SELECT COUNT(*) FROM notes");
+            let line = line!() - 1;
+            let error = query.scalar::<i64>().await.expect_err("beside the transaction");
+            let location = error.location().expect("the error has a location");
+            assert_eq!((location.file(), location.line()), (file!(), line));
+            assert!(error.to_string().contains("`SELECT COUNT(*) FROM notes`"), "{error}");
+            Ok(())
+        })
+        .await
+    })
+    .await
+}

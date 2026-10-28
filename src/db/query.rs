@@ -1,5 +1,6 @@
 use std::fmt;
 use std::ops::{Deref, DerefMut};
+use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
@@ -75,9 +76,15 @@ impl<'c, DB: Backend> Source<'c, DB> {
         }
     }
 
-    async fn acquire(self, read: bool, force_write: bool) -> Result<(Session<'c, DB>, Option<Arc<RoutingState>>)> {
+    async fn acquire(
+        self,
+        sql: &str,
+        read: bool,
+        force_write: bool,
+    ) -> Result<(Session<'c, DB>, Option<Arc<RoutingState>>)> {
         match self {
             Self::Connection(connection) => {
+                connection.ensure_outside_transaction(Some(sql))?;
                 let state = connection.entry.routing();
                 let physical = if read {
                     connection.acquire_read(state.as_deref(), force_write).await?
@@ -108,6 +115,7 @@ pub struct Query<'c, DB: Backend> {
     force_write: bool,
     bindings: Vec<Binding>,
     replay: bool,
+    location: &'static Location<'static>,
 }
 
 impl<DB: Backend> fmt::Debug for Query<'_, DB> {
@@ -124,6 +132,7 @@ impl<DB: Backend> fmt::Debug for Query<'_, DB> {
 }
 
 impl<'c, DB: Backend> Query<'c, DB> {
+    #[track_caller]
     pub(super) fn new(source: Source<'c, DB>, sql: impl sqlx::SqlSafeStr) -> Self {
         let sql = sql.into_sql_str();
         Self {
@@ -133,6 +142,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
             force_write: false,
             bindings: Vec::new(),
             replay: false,
+            location: Location::caller(),
         }
     }
 
@@ -208,6 +218,7 @@ impl<'c, DB: Backend> Query<'c, DB> {
             bindings: self.bindings.clone(),
             read,
             elapsed: crate::time::ExactDuration::default(),
+            location: self.location,
         }
     }
 
@@ -599,7 +610,11 @@ where
         };
         let retry_arguments = reconnect.as_ref().map(|_| DB::clone_arguments(&arguments));
 
-        let (mut session, state) = self.source.acquire(read, self.force_write).await?;
+        let (mut session, state) = self
+            .source
+            .acquire(&info.sql, read, self.force_write)
+            .await
+            .map_err(|error| info.locate(error))?;
         if matches!(modification, Modification::Before)
             && let Some(state) = &state
         {
@@ -616,7 +631,10 @@ where
             Err(error) if reconnect.is_some() && super::is_lost_connection(&error) => {
                 let connection = reconnect.expect("only replayable connection queries enter this branch");
                 connection.disconnect();
-                let (mut session, _) = Source::Connection(connection).acquire(read, self.force_write).await?;
+                let (mut session, _) = Source::Connection(connection)
+                    .acquire(&info.sql, read, self.force_write)
+                    .await
+                    .map_err(|error| info.locate(error))?;
                 let started = Instant::now();
                 let result = execute(
                     &mut session,
@@ -689,7 +707,11 @@ where
                 .map_err(|error| info.error(sqlx::Error::Encode(error)))?
                 .unwrap_or_default();
             let query = sqlx::query_with(query.sql(), arguments);
-            let (mut session, _) = self.source.acquire(true, self.force_write).await?;
+            let (mut session, _) = self
+                .source
+                .acquire(&info.sql, true, self.force_write)
+                .await
+                .map_err(|error| info.locate(error))?;
 
             let started = Instant::now();
             let mut observed = false;

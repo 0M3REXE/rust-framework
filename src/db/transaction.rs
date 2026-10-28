@@ -144,6 +144,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     }
 
     /// Prepare SQL on this transaction's pinned writer, never on another pooled connection.
+    #[track_caller]
     pub fn query(&mut self, sql: impl sqlx::SqlSafeStr) -> Query<'_, DB> {
         let invalidated = Arc::clone(&self.inner.invalidated);
         let failed = Arc::clone(&self.inner.failed);

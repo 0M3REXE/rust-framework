@@ -665,7 +665,7 @@ A cursor streams rows without collecting them and holds its connection until it 
 <a name="metadata-errors-and-escaping"></a>
 ### Metadata, errors, and escaping
 
-`connection.driver_name()` and `configuration()` inspect a handle without connecting, while `server_version().await` asks the writer. Query errors carry the connection name, SQL, and binding metadata. Errors from acquiring a connection carry the connection name too. You can still match both with `error.is::<sqlx::Error>()`. `db::is_unique_violation(&error)` and `db::is_lost_connection(&error)` check native error codes.
+`connection.driver_name()` and `configuration()` inspect a handle without connecting, while `server_version().await` asks the writer. Query errors carry the connection name, SQL, and binding metadata. Errors from acquiring a connection carry the connection name too. Both report the location of the `db::query!` or `query` call that built the query. You can still match both with `error.is::<sqlx::Error>()`. `db::is_unique_violation(&error)` and `db::is_lost_connection(&error)` check native error codes.
 
 Always prefer bindings. When SQL can't accept a parameter, `connection.escape(value)` returns a driver-specific quoted literal for nulls, booleans, numbers, text, and bytes.
 
@@ -687,7 +687,7 @@ manager.before_executing(|query| {
 });
 ```
 
-Hooks are synchronous and can call back into the framework. Listeners see each successful query with its execution time, excluding the wait for a connection. Laravel Omega doesn't keep a query log or total query time, but you can collect both from a listener.
+Hooks are synchronous and can call back into the framework. Listeners see each successful query with its execution time, excluding the wait for a connection, and `query.location`, where your code built the query. Laravel Omega doesn't keep a query log or total query time, but you can collect both from a listener.
 
 Bindings show their Rust type but redact their values. `.bind_visible(value)` opts a binding into its `Debug` representation. Literal SQL and database error messages can still contain secrets, so take care when you log them.
 
