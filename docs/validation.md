@@ -696,7 +696,7 @@ struct Product {
 
 Patterns use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) without `/.../` delimiters. They match anywhere in the text, so anchor with `\A` and `\z` to match the whole value. Inline flags like `(?i)` and Unicode classes work, but look-around and backreferences don't. Rust's `$` doesn't allow a trailing newline outside multiline mode. Booleans and collections fail both rules.
 
-The derive compiles patterns at build time and reuses them across requests. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. Keep the built rule around to reuse its compiled pattern, or pass a `regex::Regex` to `Rule::Regex` or `Rule::NotRegex` directly. `laravel::validation::regex` re-exports the [regex](https://docs.rs/regex) crate. Import `Regex` from there instead of adding your own `regex` dependency, and its types match the framework's version.
+The derive compiles patterns at build time and reuses them across requests. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. Keep the built rule around to reuse its compiled pattern. For a pattern you compiled yourself, such as with `RegexBuilder`, `Rule::from(pattern)` builds a `regex` rule. `laravel::validation::regex` re-exports the [regex](https://docs.rs/regex) crate. Import `Regex` from there instead of adding your own `regex` dependency, and its types match the framework's version.
 
 <a name="presence-and-acceptance"></a>
 ### Presence and acceptance
@@ -733,6 +733,22 @@ The derive compiles patterns at build time and reuses them across requests. Buil
 Presence rules look at the submitted input, before serde defaults. A submitted null counts as present, though `required` and `filled` reject it. Use `Option<T>` when `present` should accept null. The `present_with` and `missing_with` rules ask whether references exist at all, while the `required_with` family asks whether they're nonempty. `prohibited` permits empty values, but `missing` requires complete absence.
 
 Unlike ordinary rules, presence and acceptance rules run on missing and null values. Checkboxes can use a `bool` field. JSON `true` or form `"on"` satisfies `accepted`, and `false` or `"off"` satisfies `declined`.
+
+A browser doesn't submit an unchecked checkbox at all, so give a checkbox's `bool` field `#[serde(default)]`. Without it, an unchecked box fails with "The remember field is required.":
+
+```rust
+#[derive(Deserialize, Validate)]
+struct Login {
+    #[validate(required, email)]
+    email: String,
+    #[validate(required)]
+    password: Password,
+    #[serde(default)]
+    remember: bool,
+}
+```
+
+An unchecked box then decodes as `false`. Rules still see the submitted input, so `accepted` on a defaulted field fails when the box is unchecked.
 
 Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
 
@@ -897,7 +913,6 @@ use serde::Deserialize;
 #[derive(Deserialize, Validate)]
 struct Shipment {
     delivery: String,
-    #[validate]
     #[validate(required_if("delivery", "ship"))]
     address: Option<Address>,
     #[validate(prohibited_if("delivery", "pickup"))]
@@ -1118,32 +1133,29 @@ Inside `each(...)`, `bail` applies to each entry separately. On a nested object 
 <a name="nested-objects"></a>
 ## Nested objects
 
-Use a bare `#[validate]` to apply a nested struct's own rules:
+A field whose type implements `Validate` is validated with that type's own rules. You don't need an attribute for it:
 
 ```rust
 #[derive(Deserialize, Validate)]
 struct Profile {
-    #[validate]
     address: Address,
+    #[validate(required)]
+    shipping: Option<Address>,
 }
 ```
 
-With the `Address` type above, errors use paths like `address.city` and `address.postal_code`. The child type must implement `Validate`. Without the attribute, Laravel Omega checks only the nested field's decoded shape. When the parent field has rules of its own, add them in a second attribute, or write `#[validate(required, nested)]`:
-
-```rust
-#[validate]
-#[validate(required)]
-address: Option<Address>,
-```
+With the `Address` type above, errors use paths like `address.city` and `shipping.postal_code`. The field's own rules, such as `required` on `shipping`, run before the child's rules.
 
 `Option<Address>` allows a missing or null address unless `required` or a conditional requirement says otherwise. A missing or malformed object reports one error on the parent instead of running child rules. An empty object still runs its child rules.
 
 Nested objects can contain lists, and lists can contain nested objects. Recursive types using `Option<Box<T>>` work too. Manual builders use `.nested::<Address>("address")`.
 
+The derive decides at compile time whether a field's type implements `Validate`. A generic type parameter, as in `struct Page<T> { item: T }`, gets its rules only when the struct requires `T: Validate`. Add a bare `#[validate]` to the field to add that requirement to the derived impl.
+
 <a name="validating-lists"></a>
 ## Validating lists
 
-Use bare `#[validate]` on a `Vec<T>` to validate every entry with `T`'s rules, and `each(...)` for lists of scalar values:
+A `Vec<T>` field validates every entry with `T`'s rules when `T` implements `Validate`. Use `each(...)` for lists of scalar values:
 
 ```rust
 use laravel::validation::Validate;
@@ -1151,7 +1163,6 @@ use serde::Deserialize;
 
 #[derive(Deserialize, Validate)]
 struct NewOrder {
-    #[validate]
     #[validate(min_items = 1, max_items = 10)]
     items: Vec<OrderItem>,
     #[validate(distinct, each(required, max_length = 50))]
@@ -1166,9 +1177,9 @@ struct OrderItem {
 }
 ```
 
-Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list and `min_items` and `max_items` count its entries. Custom rules work inside `each(...)` too, as in `each(required, my_package::Slug)`. On `Vec<T>`, bare `#[validate]` is shorthand for `#[validate(each)]`.
+Rules outside `each(...)` apply to the list itself, so `required` rejects an empty list and `min_items` and `max_items` count its entries. Custom rules work inside `each(...)` too, as in `each(required, my_package::Slug)`. `each(...)` replaces the entry type's own rules.
 
-Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`. Named object keys fail the list's shape check.
+Errors use paths like `items.2.name` and `tags.3`. Lists accept JSON arrays, objects with numeric keys, and bracket form fields. `items[7][name]` keeps its key as `items.7.name` even though it decodes into a `Vec`, and the `Vec` holds the entries in index order, whatever order the form sent them in. Named object keys fail the list's shape check.
 
 `Option<Vec<T>>` accepts a missing or null list. `Vec<Option<T>>` accepts null entries, though `each(required, ...)` still rejects them. Manual builders use `.each::<OrderItem>("items")`, `.each_value("tags", [Rule::required(), Rule::string()])`, `.nullable("items")`, and `.nullable_items("items")`. For one field, the last of `.nested`, `.each`, and `.each_value` wins. Validation fails with an error when a field has `.nullable_items`, `.item_label`, or `.item_message` but no `.each` or `.each_value`.
 
@@ -1284,7 +1295,7 @@ MiniJinja templates read old input with `old`, optionally with a default:
 
 In Rust, `request.old("name")` returns `Option<serde_json::Value>` and understands dotted paths. Other view engines can read it through `template.session()` and `session.old("name")`. Both return `None` when the field was absent or there's no session, and reading doesn't consume the value. Old input and errors are available for the next request.
 
-Laravel Omega never flashes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of old input. To keep other fields out, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
+Old input never includes the top-level `password`, `password_confirmation`, and `current_password` fields, and uploaded files aren't part of it. When a failed validation or `invalid!` redirects back, Laravel Omega also leaves out every [`Password`](hashing.md#password-length) field of the type the request was validated with, at any depth and under any name, together with its `_confirmation` field. `Redirect::with_input` doesn't know the validated type, so it leaves out only the named fields. To keep other fields out, such as a `new_password` that you flash yourself, list them with [`dont_flash`](errors.md#keeping-input-out-of-old-input).
 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms

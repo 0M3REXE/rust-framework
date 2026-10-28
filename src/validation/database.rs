@@ -8,8 +8,8 @@ use super::messages::Message;
 use crate::db::template::{is_identifier_path, prepare};
 use crate::db::{self, Driver};
 
-/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips. It converts into
-/// [`Rule::Unique`](super::Rule::Unique).
+/// A [`Rule::unique`](super::Rule::unique) rule, with the row it skips. It converts into a
+/// [`Rule`](super::Rule).
 ///
 /// ```
 /// use laravel::validation::{Rule, Rules};
@@ -25,7 +25,7 @@ pub struct Unique {
 
 /// The table and column that a [`Rule::exists`](super::Rule::exists) rule checks.
 #[derive(Clone, Debug)]
-pub struct Exists(Lookup);
+pub(super) struct Exists(Lookup);
 
 #[derive(Clone, Debug)]
 struct Lookup {
@@ -234,11 +234,5 @@ fn id_text(id: &Value) -> crate::Result<String> {
             500,
             "the `unique` rule ignores the user's row by ID, so the ID must serialize as a number or string",
         )),
-    }
-}
-
-impl From<Unique> for super::Rule {
-    fn from(rule: Unique) -> Self {
-        Self::Unique(rule)
     }
 }
