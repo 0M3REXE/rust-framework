@@ -633,6 +633,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | The `null` cache driver keeps nothing | The driver and its store are named `discard`, so `CACHE_STORE=discard` selects it. A `null` value counts as unset for every environment variable |
 | `CACHE_STORE` can name the `array` or `file` store | Neither store exists, so naming one stops the application from starting |
 | A `failover` store whose stores aren't defined fails on first use | Unknown stores, and failover stores that lead back to themselves, stop the application from starting |
+| A `failover` store tries each store in order on every operation | A store that fails is skipped for 10 seconds, so an outage costs one timeout every 10 seconds. An error about the value, such as incrementing text, doesn't fail over |
 | Tags, `funnel`, `withoutOverlapping`, and file, Memcached, and DynamoDB stores | Not yet implemented |
 
 <a name="differs-storage"></a>

@@ -23,8 +23,6 @@ pub(super) struct DatabaseStore {
 
 const PRUNE_BATCH: u64 = 1000;
 
-const PRUNE_BATCHES: usize = 10;
-
 impl DatabaseStore {
     pub(super) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Arc<Self>> {
         for table in [&config.table, &config.lock_table] {
@@ -118,10 +116,12 @@ impl DatabaseStore {
             return Ok(());
         }
 
-        self.prune_expired(Some(PRUNE_BATCHES)).await
+        self.prune_expired().await
     }
 
-    async fn prune_expired(&self, batches: Option<usize>) -> Result<()> {
+    /// Delete expired rows in batches, until a batch comes back short, so no statement holds
+    /// the table for long...
+    async fn prune_expired(&self) -> Result<()> {
         let values = self.connection()?;
         let locks = self.lock_connection()?;
 
@@ -134,14 +134,7 @@ impl DatabaseStore {
                 ),
             };
 
-            let mut batch = 0;
-            while batches.is_none_or(|batches| batch < batches) {
-                let deleted = self.query(connection, &delete).bind(now()).delete().await?;
-                if deleted < PRUNE_BATCH {
-                    break;
-                }
-                batch += 1;
-            }
+            while self.query(connection, &delete).bind(now()).delete().await? == PRUNE_BATCH {}
         }
 
         Ok(())
@@ -349,7 +342,7 @@ impl Store for DatabaseStore {
     }
 
     async fn prune(&self) -> Result<()> {
-        self.prune_expired(None).await
+        self.prune_expired().await
     }
 
     fn locks(&self) -> Option<&impl LockStore> {
@@ -458,10 +451,18 @@ fn now() -> i64 {
     i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
 }
 
+/// When a value or lock with this lifetime expires, in whole seconds since the epoch, rounded up so
+/// it never expires early...
 fn expiration(ttl: Duration) -> i64 {
-    let seconds = ttl.as_secs().saturating_add(u64::from(ttl.subsec_nanos() > 0));
+    let Some(expires) = crate::clock::system_now()
+        .checked_add(ttl)
+        .and_then(|expires| expires.duration_since(UNIX_EPOCH).ok())
+    else {
+        return i64::MAX;
+    };
+    let seconds = expires.as_secs().saturating_add(u64::from(expires.subsec_nanos() > 0));
 
-    now().saturating_add(i64::try_from(seconds).unwrap_or(i64::MAX))
+    i64::try_from(seconds).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]
