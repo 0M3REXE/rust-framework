@@ -5,6 +5,7 @@
     - [Your user type](#your-user-type)
     - [Your user provider](#your-user-provider)
     - [Registering the session guard](#registering-a-guard)
+    - [Marking the login and home pages](#marking-pages)
 - [Logging users in](#logging-users-in)
     - [Attempting a login](#attempting-a-login)
     - [Handling a failed login yourself](#handling-a-failed-login-yourself)
@@ -25,6 +26,7 @@
     - [Users without passwords](#users-without-passwords)
 - [Resetting passwords](#resetting-passwords)
     - [Sending reset links](#sending-reset-links)
+    - [Customizing the reset email](#customizing-the-reset-email)
     - [Resetting the password](#resetting-the-password)
     - [Logging the user in after a reset](#logging-in-after-a-reset)
     - [Checking a link before showing the form](#checking-a-link)
@@ -154,17 +156,37 @@ Register the session guard, which ties your provider to the session, in `src/app
 ```rust
 Application::configure()
     .with_auth(|auth, _| {
-        auth.session::<Users>()
-            .redirect_guests_to(auth::show_login)
-            .redirect_users_to(dashboard::show);
+        auth.session::<Users>();
     })
 ```
-
-`redirect_guests_to` names the login page that [`Authenticate`](#protecting-routes) sends guests to. `redirect_users_to` names the page that [`RedirectIfAuthenticated`](#pages-for-guests-only) sends logged-in users to.
 
 An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
 For roles such as administrators, store the role on your `User` and check it as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
+
+<a name="marking-pages"></a>
+### Marking the login and home pages
+
+Authentication sends users to a few of your pages. Mark each page's handler with `#[auth::page(..)]`:
+
+```rust
+use laravel::auth;
+
+#[auth::page(login)]
+pub async fn show_login() -> laravel::Result<Response> {
+    inertia::render("auth/Login", props! {})
+}
+```
+
+| Attribute | Marks the page that |
+| --- | --- |
+| `#[auth::page(login)]` | [`Authenticate`](#redirecting-guests) sends guests to |
+| `#[auth::page(home)]` | [`RedirectIfAuthenticated`](#pages-for-guests-only) sends logged-in users to, such as their dashboard |
+| `#[auth::page(password_reset)]` | [Password reset emails](#sending-reset-links) link to |
+
+The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
+
+The application fails to start when two handlers are marked as the same page, or when no route uses a marked handler. The error names the file and line of each attribute.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -316,12 +338,12 @@ route.middleware(Authenticate).group(|route| {
 <a name="redirecting-guests"></a>
 ### Redirecting guests
 
-`Authenticate` sends a guest to the guard's `redirect_guests_to` route. If the guest was visiting a page with `GET`, the session remembers it, so `Redirect::intended` can send them there once they log in. A request that expects JSON, or a guard without a `redirect_guests_to` route, gets a `401` instead.
+`Authenticate` sends a guest to the [login page](#marking-pages). If the guest was visiting a page with `GET`, the session remembers it, so `Redirect::intended` can send them there once they log in. A request that expects JSON, or an application without a login page, gets a `401` instead.
 
 <a name="pages-for-guests-only"></a>
 ### Pages for guests only
 
-`RedirectIfAuthenticated` sends logged-in users to the guard's `redirect_users_to` route, or else the home page. Use it for pages only guests need:
+`RedirectIfAuthenticated` sends logged-in users to the [home page](#marking-pages), or else to `/`. Use it for pages only guests need:
 
 ```rust
 use laravel::auth::RedirectIfAuthenticated;
@@ -571,7 +593,7 @@ A user whose `auth_password` is `None`, such as one who signs in through another
 <a name="resetting-passwords"></a>
 ## Resetting passwords
 
-Laravel Omega takes care of reset tokens, so your application only sends the email and shows the forms. `Passwords<User>` makes and checks the tokens and saves the new password.
+Laravel Omega takes care of reset tokens and the reset email, so your application only shows the forms. `Passwords<User>` makes and checks the tokens, emails the link, and saves the new password.
 
 A reset needs the four routes below. Put them in the `web` group, behind `RedirectIfAuthenticated`:
 
@@ -589,11 +611,10 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 <a name="sending-reset-links"></a>
 ### Sending reset links
 
-`send_reset_link` finds the user with your provider's `find_for_login`, makes a token, and passes the user and the token to your closure. The closure builds the link and emails it:
+`send_reset_link` finds the user with your provider's `find_for_login`, makes a token, and [queues](mail.md#queueing-mail) an email with a link to your reset page:
 
 ```rust
 use laravel::auth::Passwords;
-use laravel::mail;
 use laravel::prelude::*;
 use laravel::validation::{Valid, Validate};
 use serde::Deserialize;
@@ -609,27 +630,46 @@ pub async fn send_reset_link(
     passwords: Passwords<User>,
     Valid(form): Valid<ForgotPassword>,
 ) -> laravel::Result<Redirect> {
-    passwords
-        .send_reset_link(&form.email, async |user, token| {
-            let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
-
-            mail::to(&user).queue(ResetPassword { url }).await?;
-
-            Ok(())
-        })
-        .await?;
+    passwords.send_reset_link(&form.email).await?;
 
     Ok(Redirect::back().with("status", "If that email has an account, we've sent it a reset link."))
 }
 ```
 
-`ResetPassword` is a [mailable](mail.md#writing-mailables) that puts the link in its view. `mail::to(&user)` needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows.
+The link opens the handler marked `#[auth::page(password_reset)]`, as [Resetting the password](#resetting-the-password) shows. The token fills the route's `{token}` parameter, and the email goes in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. The application fails to start when the marked handler's route has no `{token}` parameter. Without a marked handler, `send_reset_link` returns a server error.
 
-Put the email in the link exactly as you passed it to `send_reset_link`. The token works only with that email, so a link stops working once the user changes their email.
+The email goes to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. A [queue worker](queues.md#running-the-worker) sends it. The queue encrypts queued email, so the token stays secret, and the response doesn't wait for the mail provider.
 
-The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, but for an account it takes longer, because `send_reset_link` stores a token and runs your closure. [Queue](mail.md#queueing-mail) the email, as above, so the response doesn't wait for the mail provider. The queue encrypts queued email, so the token stays secret.
+`send_reset_link` sends an email only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, it does nothing. The response is the same either way, so it doesn't reveal who has an account.
 
-A new link replaces the user's previous one, so only the newest link works. If the closure returns an error, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
+A new link replaces the user's previous one, so only the newest link works. If the email can't be rendered or queued, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
+
+<a name="customizing-the-reset-email"></a>
+### Customizing the reset email
+
+The email is `laravel::auth::ResetPasswordEmail`. Its subject is "Reset your password", and its view, `laravel::auth.reset-password`, uses the [mail components](mail.md#mail-components): a heading, a button that opens the link, how long the link works, and the link as text below.
+
+To change the wording or the layout, copy the framework's `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works. A [custom layout](mail.md#customizing-the-layout) applies when your copy extends it.
+
+To build the link yourself, or to send a mailable of your own, use `send_reset_link_with`. It makes the token and passes the user and the token to your closure:
+
+```rust
+use laravel::mail;
+
+passwords
+    .send_reset_link_with(&form.email, async |user, token| {
+        let url = laravel::url::route(show_reset_password, [("token", &token), ("email", &form.email)])?;
+
+        mail::to(&user).queue(WelcomeBack { name: user.name.clone(), url }).await
+    })
+    .await?;
+```
+
+`WelcomeBack` is a [mailable](mail.md#writing-mailables) of your own. To keep the built-in email with a link of your own, queue `ResetPasswordEmail { url }` instead.
+
+Put the email in the link exactly as you passed it to `send_reset_link_with`. The token works only with that email, so a link stops working once the user changes their email. Queue the email, as above. Don't put the token in a [job](queues.md) of your own, because the queue stores other jobs' payloads unencrypted.
+
+The closure runs in the same cases that `send_reset_link` sends an email. If it returns an error, `send_reset_link_with` deletes the token and returns the error.
 
 <a name="resetting-the-password"></a>
 ### Resetting the password
@@ -637,7 +677,7 @@ A new link replaces the user's previous one, so only the newest link works. If t
 The link opens your reset page with the token in its path and the email in its query string. The page shows a form with the email, a new password, and the token in a hidden field:
 
 ```rust
-use laravel::auth::Passwords;
+use laravel::auth::{self, Passwords};
 use laravel::hash::Password;
 use laravel::inertia::{self, Response, props};
 use laravel::prelude::*;
@@ -655,6 +695,7 @@ pub struct ResetPassword {
     password: Password,
 }
 
+#[auth::page(password_reset)]
 pub async fn show_reset_password(Params(token): Params<String>, request: Request) -> laravel::Result<Response> {
     let email = request.query("email").unwrap_or_default();
 
@@ -702,6 +743,7 @@ pub async fn reset_password(
 `validate` returns the user whose live token it is, or `None`, without using the token up. Use it to show an expired link's page before the user types a new password:
 
 ```rust
+#[auth::page(password_reset)]
 pub async fn show_reset_password(
     passwords: Passwords<User>,
     Params(token): Params<String>,
