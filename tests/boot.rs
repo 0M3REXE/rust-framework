@@ -131,3 +131,25 @@ async fn a_boot_that_stops_being_awaited_is_resumed() {
     app.boot().await.unwrap();
     assert_eq!(*runs.lock().unwrap(), 1);
 }
+
+#[test]
+fn a_route_at_the_health_checks_path_stops_the_application() {
+    let error = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.health("/up").web(|route| {
+                route.get("/up", || async { "status page" });
+                route.post("/up", || async { "posted" });
+            });
+        })
+        .try_create()
+        .unwrap_err();
+
+    assert_eq!(
+        error,
+        laravel::foundation::StartupError::Routes(vec![
+            "`GET /up` can't be reached, since the health check answers `/up`: give one of them another path"
+                .to_owned()
+        ])
+    );
+}
