@@ -152,12 +152,19 @@ CREATE TABLE cache (
 
 Keys include the prefix and must fit the `key` column. You can qualify the table name with its schema, such as `cache.entries`. The name can contain only letters, digits, and underscores.
 
-A store without its own `connection` uses whichever connection is the default at the time of each operation, so a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections) applies to it. Cache queries never join a transaction you have open. Reads can use a [read replica](database.md#read-and-write-connections) unless the connection is sticky, but `add` and counters always read from the writer.
+A store without its own `connection` uses whichever connection is the default at the time of each operation, so a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections) applies to it. Cache queries never join a transaction you have open, so inside a transaction each cache operation needs a second connection from the pool. That has two consequences:
+
+- SQLite lets one connection write at a time. Once your transaction has written, a cache write waits for the transaction, and fails after the database's busy timeout.
+- When every connection in the pool belongs to a request with an open transaction, the cache operations in those requests wait for a free connection, and fail after the pool's `acquire_timeout`.
+
+If you use the cache inside transactions, give the store its own connection with `DB_CACHE_CONNECTION`, such as a separate SQLite file or its own pool, or use the `memory` or `redis` store.
+
+Reads can use a [read replica](database.md#read-and-write-connections) unless the connection is sticky, but `add` and counters always read from the writer.
 
 <a name="pruning-expired-entries"></a>
 ### Pruning expired entries
 
-The `database` store removes an expired value when it reads it, but a key that's never read again would stay in the table. So the store prunes expired values and locks for you in a [background task](tasks.md), and you don't need to schedule anything. At most once an hour, after a write, one process takes a [lock](#atomic-locks) and deletes expired rows in batches. Requests never wait for the prune, and only one server prunes at a time. The store clears a large backlog over several hours. If a prune fails, the store logs a warning and tries again later.
+The `database` store removes an expired value when it reads it, but a key that's never read again would stay in the table. So the store prunes expired values and locks for you in a [background task](tasks.md), and you don't need to schedule anything. At most once an hour, after a write, one process takes a [lock](#atomic-locks) and deletes expired rows in batches of 1,000 until none are left. Requests never wait for the prune, and only one server prunes at a time. If a prune fails, the store logs a warning and tries again later.
 
 You can change the interval, or turn pruning off, in the store's configuration:
 
@@ -496,7 +503,7 @@ Lock names include the cache prefix, and locks never join a database transaction
 
 The cache stores values as JSON, so you can cache anything that implements `Serialize` and read it back as anything that implements `Deserialize`. A value that can't be read as the type you ask for is an error, not a miss. So when you change a cached struct, flush the cache or change its keys as you deploy. The cache stores `None` like any other value, so `remember` doesn't run again for a callback that returned `None`.
 
-Anywhere the cache takes a lifetime, including locks, you can pass a Jiff span like `30.seconds()` or `1.day()`, or a `Duration`. Calendar units count from `laravel::now()` in UTC. Expiration follows the application's clock, so [time travel](testing.md#time-travel) in tests expires values without waiting. The `redis` store is the exception. Redis expires its values on its own clock, so time travel doesn't affect them. A zero lifetime stores nothing. `put` removes the key, and `add` returns `false`. The `database` driver rounds lifetimes up to whole seconds, and the `redis` driver drops partial milliseconds.
+Anywhere the cache takes a lifetime, including locks, you can pass a Jiff span like `30.seconds()` or `1.day()`, or a `Duration`. Calendar units count from `laravel::now()` in UTC. Expiration follows the application's clock, so [time travel](testing.md#time-travel) in tests expires values without waiting. The `redis` store is the exception. Redis expires its values on its own clock, so time travel doesn't affect them. A zero lifetime stores nothing. `put` removes the key, and `add` returns `false`. The `database` driver rounds expiration times up to the next whole second, and the `redis` driver drops partial milliseconds.
 
 <a name="logging"></a>
 ## Logging
