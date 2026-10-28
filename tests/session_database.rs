@@ -242,7 +242,7 @@ async fn identity_contract(app: &Application) -> laravel::Result<()> {
 
     app.get("/show")
         .with_cookies_from(&first)
-        .header("user-agent", &"é".repeat(600))
+        .header("user-agent", "é".repeat(600))
         .await;
     assert_eq!(
         identity(app, &id).await?,

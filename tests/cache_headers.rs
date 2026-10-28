@@ -78,7 +78,7 @@ async fn a_client_with_the_contents_gets_not_modified() {
 
     let weak = app
         .get("/api/pricing")
-        .header("if-none-match", &format!("W/{etag}, \"other\""))
+        .header("if-none-match", format!("W/{etag}, \"other\""))
         .await;
     weak.assert_status(304);
 
