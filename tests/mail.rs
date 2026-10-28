@@ -747,6 +747,36 @@ async fn attachments_over_25_mib_fail_the_send() {
 }
 
 #[tokio::test]
+async fn downloaded_url_attachments_count_toward_the_25_mib_total() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let ten_mib = vec![0_u8; 10 * 1024 * 1024];
+        let _http = client::fake().with("cdn.acme.test/*", client::response().body(ten_mib.clone()));
+        let email = |urls: &[&str]| {
+            let message = urls.iter().fold(
+                Message::new()
+                    .to("taylor@laravel.com")
+                    .text("Hi")
+                    .attach(Attachment::from_bytes(ten_mib.clone(), "a.bin")),
+                |message, url| message.attach(Attachment::from_url(*url)),
+            );
+            mail::render(message).unwrap()
+        };
+
+        email(&["https://cdn.acme.test/b.bin"]).to_mime().await.unwrap();
+        let error = email(&["https://cdn.acme.test/b.bin", "https://cdn.acme.test/c.bin"])
+            .to_mime()
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.status(), 413, "{error}");
+        assert!(error.to_string().contains("over 25 MiB"), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn oversized_in_memory_attachments_fail_the_caller_of_queue_and_send_background() {
     let root = views();
     let app = configure(&root).create();

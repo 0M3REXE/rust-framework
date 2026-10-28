@@ -195,17 +195,19 @@ impl Email {
     ///
     /// The message has no `Bcc` header, so pass [`bcc`](Self::bcc) to the transport's envelope.
     /// Inline images go in a `multipart/related` part with the HTML, or are attached as files when
-    /// the email has no HTML. URL attachments are
-    /// downloaded with the HTTP client. The `Message-ID` is the email's ID at the sender's domain,
-    /// so it stays the same across retries.
+    /// the email has no HTML. URL attachments are downloaded with the HTTP client, and count toward
+    /// the 25 MiB that the email's attachments may hold together. The `Message-ID` is the email's
+    /// ID at the sender's domain, so it stays the same across retries.
     ///
     /// # Errors
     ///
-    /// Fails when an attachment can't be read or downloaded.
+    /// Fails when an attachment can't be read or downloaded, or the attachments together are
+    /// larger than 25 MiB.
     pub async fn to_mime(&self) -> Result<Vec<u8>> {
         let mut attachments = Vec::with_capacity(self.attachments.len());
+        let mut remaining = super::attachment::LIMIT;
         for attachment in &self.attachments {
-            attachments.push((attachment, attachment.bytes().await?));
+            attachments.push((attachment, attachment.read_within(&mut remaining).await?));
         }
         let domain = self
             .from
