@@ -177,10 +177,12 @@ impl Session {
         }
     }
 
-    /// Get a value and remove it.
+    /// Get a value and remove it. A value that isn't a `T` stays in the session.
     pub fn pull<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let value = self.store().remove(key)?;
-        serde_json::from_value(value).ok()
+        let value = self.get(key)?;
+        self.forget(key);
+
+        Some(value)
     }
 
     /// Remove a value.
@@ -521,6 +523,15 @@ mod tests {
         let _ = session.pull::<String>("user.name");
 
         assert!(!session.has("user.name"));
+    }
+
+    #[test]
+    fn pulling_a_value_as_another_type_keeps_it() {
+        let session = session();
+        session.put("count", "3");
+
+        assert_eq!(session.pull::<u64>("count"), None);
+        assert_eq!(session.get::<String>("count").as_deref(), Some("3"));
     }
 
     #[test]
