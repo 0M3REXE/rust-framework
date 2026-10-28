@@ -355,8 +355,8 @@ async fn read_storage(disk: Option<&str>, path: &str, limit: u64) -> Result<Byte
     };
 
     match disk.get_with_limit(path, limit).await {
-        Err(crate::storage::Error::ReadLimit(_)) => Err(too_large(path)),
-        read => Ok(read?),
+        Err(error) if error.is::<crate::storage::TooLarge>() => Err(too_large(path)),
+        read => read,
     }
 }
 

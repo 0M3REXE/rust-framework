@@ -1,69 +1,145 @@
-use std::io;
+use std::{fmt, io};
 
-/// A storage operation failed. Backend errors retain their source.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum Error {
-    /// Local I/O failed.
-    #[error(transparent)]
-    Io(#[from] io::Error),
-    /// A remote object was not found.
-    #[error("storage object not found: {0}")]
-    NotFound(String),
-    /// No disk has this name.
-    #[error("disk `{0}` isn't defined")]
-    UnknownDisk(String),
-    /// A path can't name an object for this operation.
-    #[error("storage path `{path}` is invalid: {reason}")]
-    InvalidPath {
-        /// The path as given.
-        path: String,
-        /// Why it's invalid.
-        reason: String,
-    },
-    /// A disk's configuration is invalid.
-    #[error("the disk configuration is invalid: {reason}")]
-    Config {
-        /// What's wrong with it.
-        reason: String,
-        /// The underlying error, such as a URL parse error.
-        #[source]
-        source: Option<Box<dyn std::error::Error + Send + Sync>>,
-    },
-    /// This operation needs an unavailable backend or capability.
-    #[error("unsupported storage operation: {0}")]
-    Unsupported(String),
-    /// A remote backend failed.
-    #[error("storage backend failed")]
-    Backend(#[source] Box<dyn std::error::Error + Send + Sync>),
-    /// Reading the object would exceed the configured limit.
-    #[error("storage read exceeds the {0}-byte limit")]
-    ReadLimit(u64),
-    /// JSON decoding failed.
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
+use crate::Error;
+
+/// A file that doesn't exist on its disk. As a handler's error, it's a `404 Not Found` response,
+/// which isn't reported.
+///
+/// Match it with `error.is::<NotFound>()`. The message is for the user, so it doesn't name the
+/// file. Read the path with [`path`](Self::path).
+///
+/// ```no_run
+/// use laravel::storage::{self, NotFound};
+///
+/// # async fn example() -> laravel::Result<()> {
+/// let settings = match storage::get("settings.json").await {
+///     Err(error) if error.is::<NotFound>() => None,
+///     read => Some(read?),
+/// };
+/// # Ok(()) }
+/// ```
+#[derive(Debug)]
+pub struct NotFound {
+    path: String,
 }
 
-impl Error {
-    pub(crate) fn invalid_path(path: &str, reason: impl Into<String>) -> Self {
-        Self::InvalidPath {
+impl NotFound {
+    /// The file's path on its disk.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl fmt::Display for NotFound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Not Found")
+    }
+}
+
+impl std::error::Error for NotFound {}
+
+/// A path that can't name a file on a disk, such as one with a `..` segment. As a handler's error,
+/// it's a `400 Bad Request` response, which isn't reported. Match it with `error.is::<InvalidPath>()`.
+#[derive(Debug)]
+pub struct InvalidPath {
+    path: String,
+    reason: String,
+}
+
+impl InvalidPath {
+    /// The path as given.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Why the path is invalid.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        &self.reason
+    }
+}
+
+impl fmt::Display for InvalidPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "The storage path `{}` is invalid: {}.",
+            self.path.escape_debug(),
+            self.reason
+        )
+    }
+}
+
+impl std::error::Error for InvalidPath {}
+
+/// A file larger than the limit of a read into memory, such as [`Disk::get`](super::Disk::get)'s
+/// 8 MiB. Match it with `error.is::<TooLarge>()`, and read larger files with
+/// [`Disk::read_stream`](super::Disk::read_stream).
+#[derive(Debug)]
+pub struct TooLarge {
+    limit: u64,
+}
+
+impl TooLarge {
+    /// The read's limit, in bytes.
+    #[must_use]
+    pub const fn limit(&self) -> u64 {
+        self.limit
+    }
+}
+
+impl fmt::Display for TooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the stored file is larger than the {}-byte read limit", self.limit)
+    }
+}
+
+impl std::error::Error for TooLarge {}
+
+#[track_caller]
+pub(crate) fn not_found(path: &str) -> Error {
+    Error::new(404, NotFound { path: path.to_owned() })
+}
+
+#[track_caller]
+pub(crate) fn invalid_path(path: &str, reason: impl Into<String>) -> Error {
+    Error::new(
+        400,
+        InvalidPath {
             path: path.to_owned(),
             reason: reason.into(),
-        }
-    }
-
-    pub(crate) fn config(reason: impl Into<String>) -> Self {
-        Self::Config {
-            reason: reason.into(),
-            source: None,
-        }
-    }
-
-    /// Whether the operation failed because an object does not exist.
-    pub fn is_not_found(&self) -> bool {
-        matches!(self, Self::NotFound(_)) || matches!(self, Self::Io(error) if error.kind() == io::ErrorKind::NotFound)
-    }
+        },
+    )
 }
 
-/// Result of a storage operation.
-pub type Result<T> = std::result::Result<T, Error>;
+#[track_caller]
+pub(crate) fn too_large(limit: u64) -> Error {
+    Error::new(500, TooLarge { limit })
+}
+
+#[track_caller]
+pub(crate) fn unknown_disk(name: &str) -> Error {
+    Error::msg(500, format!("disk `{}` isn't defined", name.escape_debug()))
+}
+
+#[track_caller]
+pub(crate) fn config(reason: impl fmt::Display) -> Error {
+    Error::msg(500, format!("the disk configuration is invalid: {reason}"))
+}
+
+#[track_caller]
+pub(crate) fn unsupported(operation: impl fmt::Display) -> Error {
+    Error::msg(500, format!("unsupported storage operation: {operation}"))
+}
+
+/// An I/O error on a file, as [`NotFound`] when the file doesn't exist...
+#[track_caller]
+pub(crate) fn io(path: &str, error: io::Error) -> Error {
+    if error.kind() == io::ErrorKind::NotFound {
+        return not_found(path);
+    }
+
+    error.into()
+}

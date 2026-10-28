@@ -27,7 +27,20 @@ let disk = storage::disk("documents")?;
 
 URL, download, and directory helpers also use `config.filesystems.default`. For example, `storage::temporary_url(...)` uses the same disk as `storage::get(...)`. `storage::disk("name")?` still selects a disk explicitly.
 
-Operations return `Result`. Reading a missing file returns an error. `exists` returns `false` for a missing file, but returns an error for permission or connection failures.
+Operations return `laravel::Result`. Reading a missing file fails with `storage::NotFound`. Returned from a handler, it's a `404 Not Found` response, so `storage::get(&path).await?` needs no extra handling. To handle a missing file yourself, match the error with `is`:
+
+```rust
+use laravel::storage::{self, NotFound};
+
+let settings = match storage::get("settings.json").await {
+	Err(error) if error.is::<NotFound>() => None,
+	read => Some(read?),
+};
+```
+
+`NotFound`'s message is for the user, so it doesn't name the file. `error.downcast_ref::<NotFound>()` gives you its `path()`. A path that can't name a file, such as one with a `..` segment, fails with `storage::InvalidPath`, a `400 Bad Request`. Other failures, such as a disk that isn't configured or an unreachable bucket, are server errors.
+
+`exists` returns `false` for a missing file, but returns an error for permission or connection failures.
 
 Disk handles can be cloned and belong to one application. `storage::manager()` returns that application's `StorageManager`, which is also available through dependency injection.
 
@@ -93,7 +106,7 @@ Bucket policies and CDN configuration control public access. Omega does not send
 
 `put` writes bytes or a string. `get` reads a file into memory and returns its bytes. `json::<T>` reads and deserializes a JSON file.
 
-By default, `get` and `json` return an error for files larger than 8 MiB. `get_with_limit` accepts a different limit for one read. `read_stream` and `write_stream` transfer files without holding the whole file in memory:
+By default, `get` and `json` fail with `storage::TooLarge` for files larger than 8 MiB. `get_with_limit` accepts a different limit for one read. `read_stream` and `write_stream` transfer files without holding the whole file in memory:
 
 ```rust
 let source = storage::disk("source")?;

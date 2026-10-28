@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::{StreamExt, stream};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
-use super::{ByteStream, Disk, Error, StorageManager};
+use super::{ByteStream, Disk, StorageManager, error};
 use crate::config::filesystems::{DiskConfig, Filesystems, LocalDisk};
 use crate::container::Registrar;
 use crate::context::Context;
@@ -65,7 +65,7 @@ impl FileResponse {
             super::disk::Backend::S3(s3) => (s3.read_range(&path, range).await, true),
             super::disk::Backend::ReadThrough { .. } => (self.disk.read_stream(&path).await, false),
         };
-        let file = file.map_err(http_error)?;
+        let file = file?;
         let size = file.metadata.size;
         let mut response = Response::new(Body::empty());
         let content_type = self
@@ -145,7 +145,7 @@ impl Disk {
         }
         let base = disk
             .public_url()?
-            .ok_or_else(|| Error::Unsupported("this disk has no public URL".into()))?;
+            .ok_or_else(|| error::unsupported("this disk has no public URL"))?;
         let base = if base.starts_with('/') {
             disk.require_registered_mount(&format!("{}/{encoded}", base.trim_end_matches('/')))?;
             format!("{}{}", Context::expect("storage::Disk::url()").root(), base)
@@ -189,7 +189,7 @@ impl Disk {
         } else if let Some(name) = self.fake_without_mount() {
             crate::url::to(&format!("{}/{encoded}?{query}", encode_segment(name)))
         } else {
-            return Ok(self.presign(path, expires, upload).await?);
+            return self.presign(path, expires, upload).await;
         };
         Ok(SignedRequest {
             url,
@@ -198,10 +198,10 @@ impl Disk {
         })
     }
 
-    fn require_registered_mount(&self, path: &str) -> super::Result<()> {
+    fn require_registered_mount(&self, path: &str) -> crate::Result<()> {
         if !super::manager().owns_mount(self, path) {
-            return Err(Error::Unsupported(
-                "local URLs require a configured, named disk mount that serves the requested path".into(),
+            return Err(error::unsupported(
+                "local URLs require a configured, named disk mount that serves the requested path",
             ));
         }
         Ok(())
@@ -344,9 +344,7 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
             Some(limit) => Body::new(http_body_util::Limited::new(request.into_body(), limit)),
             None => request.into_body(),
         };
-        let stream = body
-            .into_data_stream()
-            .map(|item| item.map_err(|error| std::io::Error::other(error).into()));
+        let stream = body.into_data_stream().map(|item| item.map_err(crate::Error::from));
         disk.write_stream(&key, Box::pin(stream)).await.map_err(upload_error)?;
         Ok(StatusCode::NO_CONTENT.into_response())
     } else {
@@ -360,28 +358,19 @@ async fn serve_file(request: axum::extract::Request, disk: &str, public: bool, t
     }
 }
 
-fn encoded(path: &str) -> super::Result<String> {
+fn encoded(path: &str) -> crate::Result<String> {
     let path = super::disk::normalize(path, false)?;
     Ok(path.split('/').map(encode_segment).collect::<Vec<_>>().join("/"))
 }
 
-fn upload_error(error: Error) -> crate::Error {
-    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&error);
-    while let Some(current) = cause {
-        if current.is::<http_body_util::LengthLimitError>() {
-            return crate::abort(413);
-        }
-        cause = current.source();
+fn upload_error(error: crate::Error) -> crate::Error {
+    if error
+        .chain()
+        .any(<dyn std::error::Error>::is::<http_body_util::LengthLimitError>)
+    {
+        return crate::abort(413);
     }
-    error.into()
-}
-
-fn http_error(error: Error) -> crate::Error {
-    if error.is_not_found() {
-        crate::abort(404)
-    } else {
-        error.into()
-    }
+    error
 }
 
 pub(super) fn byte_range(value: &str, size: u64) -> Result<Option<(u64, u64)>, ()> {
