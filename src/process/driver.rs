@@ -16,7 +16,7 @@ pub(super) use crate::console::Signal;
 pub(super) type Signal = std::convert::Infallible;
 
 pub(super) enum Control {
-    #[cfg_attr(not(unix), allow(dead_code, reason = "signals are Unix-only"))]
+    #[cfg_attr(not(unix), expect(dead_code, reason = "signals are Unix-only"))]
     Signal(Signal),
     Kill,
 }
