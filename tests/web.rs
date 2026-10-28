@@ -685,7 +685,7 @@ async fn values_encrypted_for_another_cookie_are_dropped() {
     let session = received_cookie(&app.get("/cookie").await, "laravel_session").unwrap();
 
     app.get("/theme")
-        .header("cookie", &format!("theme={session}"))
+        .header("cookie", format!("theme={session}"))
         .await
         .assert_see("none");
 }
@@ -914,7 +914,7 @@ async fn raw_bodies_are_left_for_the_route_to_read() {
     app.post("/stream")
         .header("sec-fetch-site", "cross-site")
         .with_cookies_from(&page)
-        .header("x-csrf-token", &page.text())
+        .header("x-csrf-token", page.text())
         .json(json!({ "chunk": "over the route's ten-byte limit" }))
         .header("content-type", "application/octet-stream")
         .await

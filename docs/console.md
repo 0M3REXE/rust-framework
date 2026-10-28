@@ -72,7 +72,7 @@ pub async fn send_emails(
     mailer: Inject<Mailer>,
 ) -> laravel::Result<()> {
     mailer.send_marketing(user, &queue).await?;
-    console.info("Sent.");
+    console.success("Sent.");
 
     Ok(())
 }
@@ -143,7 +143,7 @@ pub struct SendEmails {
 impl SendEmails {
     async fn handle(self, console: &mut Console, mailer: Inject<Mailer>) -> laravel::Result<()> {
         mailer.send_marketing(self.user, &self.queue).await?;
-        console.info("Sent.");
+        console.success("Sent.");
 
         Ok(())
     }

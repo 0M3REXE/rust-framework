@@ -667,7 +667,7 @@ async fn logging_out_forgets_the_user_and_their_other_remember_cookies() {
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 }
@@ -689,7 +689,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
     app.get("/dashboard")
         .cookie(
             "remember_web",
-            &changed.cookie("remember_web").expect("a new remember cookie"),
+            changed.cookie("remember_web").expect("a new remember cookie"),
         )
         .await
         .assert_ok();
@@ -698,7 +698,7 @@ async fn changing_a_password_logs_out_every_other_session_and_remember_cookie() 
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 
@@ -1144,7 +1144,7 @@ async fn resetting_a_password_logs_out_every_session_and_remember_cookie() {
         .await
         .assert_redirect_to("http://localhost/login");
     app.get("/dashboard")
-        .cookie("remember_web", &laptop.cookie("remember_web").unwrap())
+        .cookie("remember_web", laptop.cookie("remember_web").unwrap())
         .await
         .assert_redirect_to("http://localhost/login");
 }
