@@ -49,7 +49,9 @@ mod collections;
 mod database;
 mod passwords;
 #[cfg(feature = "database")]
-pub use database::{Exists, Unique};
+use database::Exists;
+#[cfg(feature = "database")]
+pub use database::Unique;
 mod dates;
 mod files;
 pub(crate) mod messages;
@@ -59,8 +61,8 @@ mod presence;
 mod rules;
 mod text;
 use messages::{Message, Presentation};
-/// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a
-/// [`Rule::Regex`] yourself and naming its errors.
+/// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
+/// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
 #[doc(hidden)]
 pub use rules::{__PasswordType, __StringType};
@@ -116,6 +118,11 @@ pub mod __private {
     use std::marker::PhantomData;
 
     use super::{Rules, Validate};
+
+    /// A `contains(..)` argument, as JSON...
+    pub fn value(value: impl Into<serde_json::Value>) -> serde_json::Value {
+        value.into()
+    }
 
     #[derive(Debug)]
     pub struct Children<T>(PhantomData<fn() -> T>);
@@ -983,7 +990,7 @@ async fn validate_rules(
     field: &Field<'_>,
     validation: &mut Validation,
 ) -> crate::Result<bool> {
-    let bail = rules.iter().any(|rule| matches!(rule, Rule::Bail));
+    let bail = rules.iter().any(Rule::is_bail);
     for rule in rules {
         if !rule.implicit() && skips_ordinary_rules(field.value, nullable) && !field.has_file() {
             continue;
