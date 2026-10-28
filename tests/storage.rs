@@ -65,7 +65,7 @@ async fn local_files_metadata_json_limits_and_directories(_app: laravel::Applica
     assert_eq!(too_large.downcast_ref::<TooLarge>().map(TooLarge::limit), Some(4));
     assert_eq!(disk.get_with_limit("hello.txt", 5).await.unwrap(), "hello");
     let absent = disk.get("absent").await.unwrap_err();
-    assert_eq!(absent.status(), 404);
+    assert_eq!(absent.status(), 500);
     assert_eq!(absent.downcast_ref::<NotFound>().map(NotFound::path), Some("absent"));
     assert!(disk.missing("absent").await.unwrap());
     assert_eq!(disk.files("").try_collect::<Vec<_>>().await.unwrap(), ["hello.txt"]);
@@ -523,7 +523,7 @@ async fn local_confinement_rejects_symlink_escapes_and_identity_aliases(_app: la
     ] {
         let invalid = disk.put(path, "no").await.unwrap_err();
         assert_eq!(invalid.downcast_ref::<InvalidPath>().map(InvalidPath::path), Some(path));
-        assert_eq!(invalid.status(), 400);
+        assert_eq!(invalid.status(), 500);
         assert!(disk.get(path).await.unwrap_err().is::<InvalidPath>());
     }
 }

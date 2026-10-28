@@ -27,18 +27,21 @@ let disk = storage::disk("documents")?;
 
 URL, download, and directory helpers also use `config.filesystems.default`. For example, `storage::temporary_url(...)` uses the same disk as `storage::get(...)`. `storage::disk("name")?` still selects a disk explicitly.
 
-Operations return `laravel::Result`. Reading a missing file fails with `storage::NotFound`. Returned from a handler, it's a `404 Not Found` response, so `storage::get(&path).await?` needs no extra handling. To handle a missing file yourself, match the error with `is`:
+Operations return `laravel::Result`. Reading a missing file fails with `storage::NotFound`, and a path that can't name a file, such as one with a `..` segment, fails with `storage::InvalidPath`. Returned from a handler, both are reported server errors, since a file the application expects is usually one it stored itself. When the request names the file, match the error with `is` and respond as you choose:
 
 ```rust
+use laravel::routing::Params;
 use laravel::storage::{self, NotFound};
 
-let settings = match storage::get("settings.json").await {
-	Err(error) if error.is::<NotFound>() => None,
-	read => Some(read?),
-};
+async fn report(Params(name): Params<String>) -> laravel::Result<bytes::Bytes> {
+	match storage::get(&format!("reports/{name}")).await {
+		Err(error) if error.is::<NotFound>() => Err(laravel::abort(404)),
+		read => read,
+	}
+}
 ```
 
-`NotFound`'s message is for the user, so it doesn't name the file. `error.downcast_ref::<NotFound>()` gives you its `path()`. A path that can't name a file, such as one with a `..` segment, fails with `storage::InvalidPath`, a `400 Bad Request`. Other failures, such as a disk that isn't configured or an unreachable bucket, are server errors.
+`error.downcast_ref::<NotFound>()` gives you the missing file's `path()`. File responses from `response` and `download` are the exception: they send the file the client asked for, so a missing file is a `404`. Other failures, such as a disk that isn't configured or an unreachable bucket, are server errors too.
 
 `exists` returns `false` for a missing file, but returns an error for permission or connection failures.
 

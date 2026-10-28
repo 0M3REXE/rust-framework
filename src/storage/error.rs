@@ -2,11 +2,11 @@ use std::{fmt, io};
 
 use crate::Error;
 
-/// A file that doesn't exist on its disk. As a handler's error, it's a `404 Not Found` response,
-/// which isn't reported.
+/// A file that doesn't exist on its disk. As a handler's error, it's a reported server error,
+/// since a file the application expects is usually one it stored itself.
 ///
-/// Match it with `error.is::<NotFound>()`. The message is for the user, so it doesn't name the
-/// file. Read the path with [`path`](Self::path).
+/// Match it with `error.is::<NotFound>()` to handle a missing file, such as with a `404` for a
+/// file the request named. Read the path with [`path`](Self::path).
 ///
 /// ```no_run
 /// use laravel::storage::{self, NotFound};
@@ -33,14 +33,14 @@ impl NotFound {
 
 impl fmt::Display for NotFound {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("Not Found")
+        write!(f, "the file `{}` doesn't exist", self.path.escape_debug())
     }
 }
 
 impl std::error::Error for NotFound {}
 
 /// A path that can't name a file on a disk, such as one with a `..` segment. As a handler's error,
-/// it's a `400 Bad Request` response, which isn't reported. Match it with `error.is::<InvalidPath>()`.
+/// it's a reported server error. Match it with `error.is::<InvalidPath>()`.
 #[derive(Debug)]
 pub struct InvalidPath {
     path: String,
@@ -100,13 +100,13 @@ impl std::error::Error for TooLarge {}
 
 #[track_caller]
 pub(crate) fn not_found(path: &str) -> Error {
-    Error::new(404, NotFound { path: path.to_owned() })
+    Error::new(500, NotFound { path: path.to_owned() })
 }
 
 #[track_caller]
 pub(crate) fn invalid_path(path: &str, reason: impl Into<String>) -> Error {
     Error::new(
-        400,
+        500,
         InvalidPath {
             path: path.to_owned(),
             reason: reason.into(),

@@ -65,7 +65,14 @@ impl FileResponse {
             super::disk::Backend::S3(s3) => (s3.read_range(&path, range).await, true),
             super::disk::Backend::ReadThrough { .. } => (self.disk.read_stream(&path).await, false),
         };
-        let file = file?;
+        // A file response names what the client asked for, so a missing file is the client's 404...
+        let file = file.map_err(|error| {
+            if error.is::<super::NotFound>() {
+                crate::abort(404)
+            } else {
+                error
+            }
+        })?;
         let size = file.metadata.size;
         let mut response = Response::new(Body::empty());
         let content_type = self

@@ -446,7 +446,7 @@ async fn on_demand_local_disks_cannot_issue_urls_for_another_root() {
 }
 
 #[tokio::test]
-async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_client_errors() {
+async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_server_errors() {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().to_owned();
     let app = Application::configure()
@@ -458,15 +458,16 @@ async fn handlers_that_read_a_missing_file_or_an_invalid_path_are_client_errors(
                     storage::get(&format!("reports/{name}")).await
                 });
                 route.get("/escape", || async { storage::get("../.env").await });
+                route.get("/downloads/{name}", |Params(name): Params<String>| async move {
+                    storage::disk("local")?.download(&format!("reports/{name}")).await
+                });
             });
         })
         .create();
 
-    app.get("/reports/missing.csv")
-        .await
-        .assert_status(404)
-        .assert_dont_see("missing.csv");
-    app.get("/escape").await.assert_status(400);
+    app.get("/reports/missing.csv").await.assert_status(500);
+    app.get("/escape").await.assert_status(500);
+    app.get("/downloads/missing.csv").await.assert_not_found();
 
     let missing = app
         .scope(async || storage::get("reports/missing.csv").await)
