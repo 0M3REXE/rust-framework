@@ -645,7 +645,7 @@ The [cache](cache.md) keeps Laravel Classic's named stores, `CACHE_STORE`, `CACH
 | --- | --- |
 | Flysystem adapters, including FTP and SFTP | Local and S3-compatible disks only. S3 requires the `s3` Cargo feature |
 | `Storage` facade | `laravel::storage`, named `Disk` handles, and an injectable `StorageManager` |
-| Writes may return `false`, depending on `throw` | Operations return `Result`. Storage failures return errors |
+| Writes may return `false`, depending on `throw`, and a missing file is a `FileNotFoundException` | Operations return `laravel::Result`. A missing file is a `storage::NotFound` error and an invalid path a `storage::InvalidPath`, both reported server errors unless you match them with `is`. File responses of a missing file are a `404` |
 | Object visibility and ACL methods | No visibility API. Bucket policy controls S3 access. Local disks serve files publicly or through signed URLs. Files on public local disks are `0644` and files on other local disks are `0600`, regardless of the umask |
 | `Storage::fake` builds unsigned temporary URLs with an `expiration` parameter | Fakes of disks without a mount build unsigned URLs with `expires` and `operation` parameters, under the disk's name |
 | `storage:link` publishes local files | Configurable URL paths serve files without symlinks. Signed URLs permit either a download or an upload, never both |

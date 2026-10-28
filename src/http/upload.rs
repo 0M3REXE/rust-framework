@@ -151,7 +151,7 @@ impl PendingStore<'_> {
 }
 
 impl<'a> std::future::IntoFuture for PendingStore<'a> {
-    type Output = crate::storage::Result<String>;
+    type Output = crate::Result<String>;
     type IntoFuture = Pin<Box<dyn std::future::Future<Output = Self::Output> + Send + 'a>>;
 
     fn into_future(self) -> Self::IntoFuture {

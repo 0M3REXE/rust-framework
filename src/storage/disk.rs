@@ -1,4 +1,5 @@
-use super::{Error, Result, local::Local};
+use super::{error, local::Local};
+use crate::Result;
 use crate::config::filesystems::Promotion;
 use bytes::{Bytes, BytesMut};
 use futures_util::{Stream, StreamExt};
@@ -83,7 +84,8 @@ impl Disk {
     /// Open a file for streaming. Read-through promotion finishes before returning.
     ///
     /// # Errors
-    /// Returns path, backend, read, or strict promotion failures.
+    /// Fails with [`NotFound`](super::NotFound) for a missing file, or with path, backend, read, or
+    /// strict promotion failures.
     pub async fn read_stream(&self, path: &str) -> Result<ReadFile> {
         let path = normalize(path, false)?;
         self.read(&path).await
@@ -107,9 +109,7 @@ impl Disk {
                     if *promotion == Promotion::Disabled {
                         return Ok(read);
                     }
-                    let file = crate::task::spawn_blocking(tempfile::tempfile)
-                        .await
-                        .map_err(|e| Error::Backend(Box::new(e)))??;
+                    let file = crate::task::spawn_blocking(tempfile::tempfile).await??;
                     let mut spool = tokio::fs::File::from_std(file);
                     while let Some(chunk) = read.stream.next().await {
                         spool.write_all(&chunk?).await?;
@@ -124,8 +124,7 @@ impl Disk {
                         let upload = file.try_clone()?;
                         Ok((file, upload))
                     })
-                    .await
-                    .map_err(|e| Error::Backend(Box::new(e)))??;
+                    .await??;
                     if let Err(error) = primary.write_stream(path, super::local::stream_file(upload)).await {
                         if *promotion == Promotion::Required {
                             return Err(error);
@@ -201,7 +200,8 @@ impl Disk {
     /// Read up to 8 MiB into memory. Use `get_with_limit` or `read_stream` for larger files.
     ///
     /// # Errors
-    /// Returns read errors or `Error::ReadLimit`.
+    /// Fails with [`NotFound`](super::NotFound) for a missing file, [`TooLarge`](super::TooLarge)
+    /// for a file over 8 MiB, or a read error.
     pub async fn get(&self, path: &str) -> Result<Bytes> {
         self.get_with_limit(path, 8 * 1024 * 1024).await
     }
@@ -209,17 +209,18 @@ impl Disk {
     /// Read a file into memory with an explicit byte limit, checked during streaming too.
     ///
     /// # Errors
-    /// Returns read errors or `Error::ReadLimit`.
+    /// Fails with [`NotFound`](super::NotFound) for a missing file, [`TooLarge`](super::TooLarge)
+    /// for a file over `limit`, or a read error.
     pub async fn get_with_limit(&self, path: &str, limit: u64) -> Result<Bytes> {
         let mut read = self.read_stream(path).await?;
         if read.metadata.size > limit {
-            return Err(Error::ReadLimit(limit));
+            return Err(error::too_large(limit));
         }
         let mut bytes = BytesMut::new();
         while let Some(chunk) = read.stream.next().await {
             let chunk = chunk?;
             if (bytes.len() as u64).saturating_add(chunk.len() as u64) > limit {
-                return Err(Error::ReadLimit(limit));
+                return Err(error::too_large(limit));
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -237,7 +238,7 @@ impl Disk {
     /// Get attributes without read-through promotion.
     ///
     /// # Errors
-    /// Returns path or backend failures.
+    /// Fails with [`NotFound`](super::NotFound) for a missing file, or with path or backend failures.
     pub async fn metadata(&self, path: &str) -> Result<Metadata> {
         let path = normalize(path, false)?;
         let disk = self.read_disk(&path).await?;
@@ -256,7 +257,7 @@ impl Disk {
     pub async fn exists(&self, path: &str) -> Result<bool> {
         match self.metadata(path).await {
             Ok(_) => Ok(true),
-            Err(e) if e.is_not_found() => Ok(false),
+            Err(e) if e.is::<super::NotFound>() => Ok(false),
             Err(e) => Err(e),
         }
     }
@@ -342,7 +343,7 @@ impl Disk {
                 .deletes_destination(&path, &primary.write_disk(), &destination)
                 .await?
             {
-                return Err(Error::invalid_path(&destination, "can't move a file onto itself"));
+                return Err(error::invalid_path(&destination, "can't move a file onto itself"));
             }
             if primary.exists(&path).await? {
                 Box::pin(primary.move_to(&path, &destination)).await?;
@@ -513,7 +514,7 @@ impl Disk {
             Backend::S3(s3) => s3.presign(&path, expires, upload).await,
             _ => {
                 let _ = (expires, path);
-                Err(Error::Unsupported("local disks use application-signed URLs".into()))
+                Err(error::unsupported("local disks use application-signed URLs"))
             }
         }
     }
@@ -606,7 +607,7 @@ impl Transfer {
                     .deletes_destination(&path, &destination_disk, &destination)
                     .await?)
         {
-            return Err(Error::invalid_path(&destination, "can't transfer a file onto itself"));
+            return Err(error::invalid_path(&destination, "can't transfer a file onto itself"));
         }
         #[cfg(feature = "s3")]
         if let (Backend::S3(source), Backend::S3(target)) = (&*self.source.0, &*destination_disk.0)
@@ -635,7 +636,7 @@ impl Transfer {
 
 pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
     if path.starts_with('/') || path.contains('\\') || path.chars().any(char::is_control) {
-        return Err(Error::invalid_path(
+        return Err(error::invalid_path(
             path,
             "storage paths must be relative and contain no control characters or backslashes",
         ));
@@ -643,19 +644,19 @@ pub(crate) fn normalize(path: &str, allow_empty: bool) -> Result<String> {
     let mut parts = Vec::new();
     for part in path.split('/') {
         if part.starts_with(".omega-storage-") {
-            return Err(Error::invalid_path(
+            return Err(error::invalid_path(
                 path,
                 "the `.omega-storage-` prefix is reserved for unpublished writes",
             ));
         }
         match part {
             "" | "." => {}
-            ".." => return Err(Error::invalid_path(path, "parent traversal is forbidden")),
+            ".." => return Err(error::invalid_path(path, "parent traversal is forbidden")),
             _ => parts.push(part),
         }
     }
     if parts.is_empty() && !allow_empty {
-        return Err(Error::invalid_path(path, "an object path is required"));
+        return Err(error::invalid_path(path, "an object path is required"));
     }
     Ok(parts.join("/"))
 }

@@ -59,7 +59,13 @@ async fn buckets_stream_transfer_paginate_and_sign_without_acls() {
     let source = manager.disk("a").unwrap();
     let destination = manager.disk("b").unwrap();
     assert!(!source.exists("missing").await.unwrap());
-    assert!(source.get("missing").await.unwrap_err().is_not_found());
+    assert!(
+        source
+            .get("missing")
+            .await
+            .unwrap_err()
+            .is::<laravel::storage::NotFound>()
+    );
     source.put("hello.txt", "hello").await.unwrap();
     assert_eq!(
         source.mime_type("hello.txt").await.unwrap().as_deref(),
