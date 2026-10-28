@@ -563,10 +563,14 @@ where
         execute: impl for<'s> Fn(
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
-        ) -> BoxFuture<'s, sqlx::Result<T>>,
+        ) -> BoxFuture<'s, sqlx::Result<T>>
+        + Send,
     ) -> Result<T> {
         let span = self.span();
-        self.run_query(read, modification, execute).instrument(span).await
+        // A type-erased future keeps SQLx's deep connection types out of every caller's future type...
+        // Otherwise rustc's layout and `Send` checks walk them and can overflow their depth limit...
+        let query: BoxFuture<'_, Result<T>> = Box::pin(self.run_query(read, modification, execute).instrument(span));
+        query.await
     }
 
     async fn run_query<T: Send>(
@@ -576,7 +580,8 @@ where
         execute: impl for<'s> Fn(
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
-        ) -> BoxFuture<'s, sqlx::Result<T>>,
+        ) -> BoxFuture<'s, sqlx::Result<T>>
+        + Send,
     ) -> Result<T> {
         let entry = self.source.entry();
         let mut info = self.info(read);
