@@ -7,6 +7,7 @@ use laravel::cache::{self, CacheManager, LockStore, LockTimeout, MemoryStore, St
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
 use laravel::container::Inject;
+use laravel::http::middleware::Timeout;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::time::ToSpan;
 use serde::{Deserialize, Serialize};
@@ -372,7 +373,9 @@ async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
     let app = Application::configure()
         .replace_env(Env::default())
         .with_config(|config, _| {
-            config.cache.add_store("unreachable", StoreConfig::custom("unreachable"));
+            config
+                .cache
+                .add_store("unreachable", StoreConfig::custom("unreachable"));
         })
         .with_cache(|cache, _| {
             cache.extend("unreachable", |_app, _definition| async {
@@ -573,6 +576,61 @@ async fn get_runs_the_callback_holding_the_lock_and_releases_it() -> laravel::Re
             Ok(())
         })
         .await
+}
+
+#[tokio::test]
+async fn get_releases_the_lock_when_its_caller_is_cancelled() -> laravel::Result<()> {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route
+                    .get("/invoices", || async {
+                        cache::lock("invoices", MINUTE)?
+                            .get(|| async {
+                                tokio::time::sleep(Duration::from_secs(5)).await;
+                                Ok(())
+                            })
+                            .await?;
+                        Ok::<_, laravel::Error>("sent")
+                    })
+                    .middleware(Timeout::after(Duration::from_millis(20)));
+            });
+        })
+        .create();
+    let is_locked = |name: &'static str| app.scope(async move || cache::lock(name, MINUTE)?.is_locked().await);
+
+    app.get("/invoices").await.assert_status(503);
+    for _ in 0..100 {
+        if !is_locked("invoices").await? {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(!is_locked("invoices").await?, "a timed-out request releases its lock");
+
+    let cancelled = app
+        .scope(async || {
+            let lock = cache::lock("reports", MINUTE)?;
+            let report = lock.block(Duration::from_secs(1)).get(|| async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Ok("generated")
+            });
+            Ok::<_, laravel::Error>(tokio::time::timeout(Duration::from_millis(20), report).await.is_err())
+        })
+        .await?;
+    assert!(cancelled);
+    for _ in 0..100 {
+        if !is_locked("reports").await? {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(
+        !is_locked("reports").await?,
+        "a cancelled wait releases the lock it took"
+    );
+    Ok(())
 }
 
 #[tokio::test]

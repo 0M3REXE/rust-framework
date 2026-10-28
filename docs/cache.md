@@ -413,7 +413,7 @@ A `LockTimeout` returned from a handler becomes a `423 Locked` response with the
 Only a lock's owner can `release` it, and an owner can't acquire a lock it already holds. `is_locked` returns whether anyone holds the lock, and `is_owned` returns whether you do. Named stores have locks too, such as `cache::store("database")?.lock("reports", ttl)`.
 
 > [!WARNING]
-> Dropping a `Lock`, or panicking while you hold one, doesn't release it. The lock is freed only when its duration runs out, so choose a duration longer than the work it protects, or [refresh](#refreshing-locks) the lock as you go. A zero duration is an error.
+> `get`, on a lock or on `block`, releases the lock even when its caller stops waiting, such as when a request times out or its client disconnects. Otherwise, dropping a `Lock`, or panicking while you hold one, doesn't release it. The lock is freed only when its duration runs out, so choose a duration longer than the work it protects, or [refresh](#refreshing-locks) the lock as you go. A zero duration is an error.
 
 <a name="managing-locks-across-processes"></a>
 ### Managing locks across processes

@@ -9,6 +9,7 @@ use jiff::ZonedArithmetic;
 
 use super::store::ErasedStore;
 use crate::clock::exact_duration;
+use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::time::ExactDuration;
 
@@ -40,9 +41,10 @@ use crate::time::ExactDuration;
 ///
 /// A lock's operations panic outside the application, as a [`Repository`](super::Repository)'s do.
 ///
-/// Dropping a lock doesn't release it, and neither does a panic in the task holding it. In those
-/// cases, the lock stays held until its duration passes. Choose a duration longer than the work
-/// the lock protects, or [refresh](Self::refresh) the lock.
+/// [`get`](Self::get) releases the lock even when its caller stops waiting, such as a request that
+/// times out. Otherwise, dropping a lock doesn't release it, and neither does a panic in the task
+/// holding it. In those cases, the lock stays held until its duration passes. Choose a duration
+/// longer than the work the lock protects, or [refresh](Self::refresh) the lock.
 #[derive(Clone)]
 pub struct Lock {
     store: Arc<dyn ErasedStore>,
@@ -104,8 +106,8 @@ impl Lock {
             .await
     }
 
-    /// Take the lock, run the callback, and release the lock, even when the callback fails.
-    /// Returns `None` without running the callback when someone else holds the lock.
+    /// Take the lock, run the callback, and release the lock, even when the callback fails or the
+    /// caller stops waiting. Returns `None` without running the callback when someone else holds the lock.
     ///
     /// ```no_run
     /// # async fn send_invoices() -> laravel::Result<usize> { Ok(0) }
@@ -237,8 +239,13 @@ impl Lock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        let guard = ReleaseOnDrop {
+            lock: Some(self),
+            context: super::repository::context(),
+        };
         let result = callback().await;
         let released = self.release().await;
+        guard.disarm();
 
         let value = result?;
         released?;
@@ -255,6 +262,32 @@ impl Lock {
         }
 
         Ok(ttl)
+    }
+}
+
+/// Releases a lock that [`Lock::get`] or [`Block::get`] took when its caller stops waiting, such as a
+/// request that times out or whose client disconnects, before the callback and release finish.
+struct ReleaseOnDrop<'a> {
+    lock: Option<&'a Lock>,
+    context: Context,
+}
+
+impl ReleaseOnDrop<'_> {
+    fn disarm(mut self) {
+        self.lock = None;
+    }
+}
+
+impl Drop for ReleaseOnDrop<'_> {
+    fn drop(&mut self) {
+        let Some(lock) = self.lock.take().cloned() else {
+            return;
+        };
+
+        // The future was dropped mid-callback, so release in the background, under its context...
+        self.context.clone().sync_scope(|| {
+            let _ = crate::task::background(async move { lock.release().await.map(drop) });
+        });
     }
 }
 
@@ -278,7 +311,8 @@ pub struct Block<'a> {
 }
 
 impl Block<'_> {
-    /// Take the lock, run the callback, and release the lock, even when the callback fails.
+    /// Take the lock, run the callback, and release the lock, even when the callback fails or the
+    /// caller stops waiting.
     ///
     /// # Errors
     ///
