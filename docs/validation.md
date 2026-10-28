@@ -44,12 +44,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Almost every application needs to check the data its users send. Laravel Omega lets you describe a form's input as a plain Rust struct, annotate its fields with validation rules, and receive the validated struct in your handler. When validation fails, Laravel Omega sends the response that fits the request. API clients get a `422` JSON error, and browsers and Inertia get a redirect back to the form with errors and old input.
+Laravel Omega lets you describe a form's input as a plain Rust struct, annotate its fields with rules, and receive the validated struct in your handler. When validation fails, Laravel Omega sends the response that fits the request, so your handler only ever sees good data. API clients get a `422` JSON error, and browsers and Inertia get a redirect back to the form with errors and old input.
 
 <a name="typed-input"></a>
 ## Typed input
 
-To get started, derive `Deserialize` and `Validate` on a struct, say who may submit it, and take `Valid<T>` as the handler's last argument:
+Derive `Deserialize` and `Validate` on a struct, say who may submit it, and take `Valid<T>` as the handler's last argument:
 
 ```rust
 use laravel::validation::{Valid, Validate};
@@ -72,15 +72,15 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile, so no type can skip the authorization check by accident. To stay short, the rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile. The rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
 
-The field types do some of the work for you. A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
+A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
-A few more details about how `Valid<T>` reads input:
+`Valid<T>` reads input as follows:
 
 - Input comes from the query string and request body, as with [`Request`](requests.md). Your input middleware runs first, so `TrimStrings` and `ConvertEmptyStringsToNull` change the input before validation.
 - Rules inspect the submitted values, before serde defaults fill in missing fields.
-- Laravel Omega collects decoding errors and rule errors together, so a bad type in one field doesn't hide a length error in another.
+- Laravel Omega reports decoding errors and rule errors together, so a bad type in one field doesn't hide a length error in another.
 - The struct receives its declared fields, including fields without rules. Serde ignores other submitted keys unless you add `#[serde(deny_unknown_fields)]`. Map and `serde_json::Value` fields keep their contents.
 
 The derive supports named structs and serde's `rename`, `rename_all`, `alias`, `default`, and `skip`. It recognizes `String`, `Option`, `Vec`, and [`Password`](hashing.md#password-length) by their written type, so type aliases, `flatten`, and `deserialize_with` need a [manual `Validate` implementation](#validating-in-a-handler). The derive doesn't support field names that contain literal dots, because dots in rule paths mean nesting.
@@ -107,12 +107,12 @@ A failed JSON request receives a response like this:
 }
 ```
 
-Each field has an array of messages, and nested fields use dotted keys such as `items.0.name`. The top-level `message` shows the first error and a count of the rest.
+The top-level `message` shows the first error and a count of the rest.
 
 <a name="request-hooks"></a>
 ## Authorization and rules from the request
 
-An input type decides who may submit it, and it can add rules that depend on the request. Implement `ValidatesRequest` with `authorize` and, optionally, `rules`. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all require the trait and run both functions:
+Implement `ValidatesRequest` with `authorize` to decide who may submit a type and, optionally, `rules` to add rules that depend on the request. `Valid<T>`, `ValidRequest<T>`, `request.validate()`, and `request.validate_with()` all require the trait and run both functions:
 
 ```rust
 use laravel::http::Request;
@@ -153,7 +153,7 @@ If you leave out `authorize`, the impl doesn't compile. If you leave out `rules`
 
 `authorize` runs before validation. If it returns `false`, the request fails with a `403` and the message "This action is unauthorized." Laravel Omega doesn't validate the input of a request that `authorize` rejects.
 
-`authorize` is an ordinary async function, so it can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it, as in `UpdateTeam` above. An error from `authorize`, such as a database outage, stops the request as an operational error.
+`authorize` can load the user, read the route, or resolve services. It returns `laravel::Result<bool>`, so `?` works inside it. An error from `authorize`, such as a database outage, stops the request as an operational error.
 
 To tell the user why you rejected the request, abort with your own message instead of returning `false`:
 
@@ -168,27 +168,14 @@ async fn authorize(request: &Request) -> laravel::Result<bool> {
 }
 ```
 
-The client receives a `403` with that message, as with any [HTTP error](errors.md#http-errors). Other statuses work too, such as a `404` that hides a record from users who may not see it.
+The client receives a `403` with that message, as with any [HTTP error](errors.md#http-errors). Other statuses work too, such as a `404` that hides a record.
 
-For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`:
-
-```rust
-#[derive(Deserialize, Validate)]
-#[validate(public)]
-struct Login {
-    #[validate(required, email)]
-    email: String,
-    #[validate(required)]
-    password: String,
-}
-```
-
-A public type that also needs a [`rules` function](#adding-rules-from-the-request) implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
+For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`, as `NewUser` does [above](#typed-input). A public type that also needs a [`rules` function](#adding-rules-from-the-request) implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
 
-`rules` is an async function. It receives the request and the type's declared rules, and returns `laravel::Result<Rules>` with the rules to validate with. An error stops validation as an operational error. Use it for rules that depend on the request, such as the user's plan in `UpdateTeam` above.
+`rules` receives the request and the type's declared rules, and returns `laravel::Result<Rules>` with the rules to validate with. An error stops validation as an operational error.
 
 `field` appends to a field's declared rules, so in `UpdateTeam`, `required` and `max_length = 255` run before the plan's limit. Build on the `rules` argument rather than on `Rules::new()`, which would drop the declared rules.
 
@@ -203,7 +190,7 @@ Ok(rules.field("name", [Rule::unique::<String>("teams", "name").ignore(team)]))
 <a name="reading-the-request-with-the-input"></a>
 ### Reading the request with the input
 
-`Valid<T>` and `Request` both read the body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` instead. It validates `T` the same way, derefs to `T`, and returns the request from `request()`. It reads the body, so it's the last argument:
+`Valid<T>` and `Request` both read the body, so a handler can't take both. When a handler needs the request too, take `ValidRequest<T>` as the last argument instead. It validates `T` the same way, derefs to `T`, and returns the request from `request()`:
 
 ```rust
 use laravel::validation::ValidRequest;
@@ -223,7 +210,7 @@ impl Login {
 }
 ```
 
-Because `ValidRequest<Login>` only derefs to `Login`, you can read its fields but not move them out. To take ownership of the input, such as to pass its fields to a service, split it with `into_parts()`, which returns the input and the request by value:
+Because `ValidRequest<Login>` only derefs to `Login`, you can read its fields but not move them out. To take ownership of the input, split it with `into_parts()`, which returns the input and the request by value:
 
 ```rust
 pub async fn store(tickets: Inject<Tickets>, input: ValidRequest<StoreTicket>) -> laravel::Result<Redirect> {
@@ -233,8 +220,6 @@ pub async fn store(tickets: Inject<Tickets>, input: ValidRequest<StoreTicket>) -
     Ok(Redirect::route(show, [("ticket", ticket.id)]))
 }
 ```
-
-A method on `Login` can't reach the request through `self`, because the request belongs to `ValidRequest`, not `Login`. Pass the request to the method instead, as `throttle_key` does above.
 
 <a name="validating-in-a-handler"></a>
 ## Validating in a handler
@@ -268,12 +253,12 @@ let user = match request.validate::<NewUser>().await {
 
 The template can then use the submitted `name` and `errors.name[0]`.
 
-`ValidationError::Invalid` holds the field errors. `ValidationError::Failed` holds an operational error, such as a database outage inside an [async rule](#async-rules). When you return them with `?`, field errors produce the normal JSON or redirect response, and operational errors reach the exception handler unchanged. To handle one particular operational failure, match `Failed(error)` with an `error.is::<YourError>()` guard.
+`ValidationError::Invalid` holds the field errors. `ValidationError::Failed` holds an operational error, such as a database outage inside an [async rule](#async-rules). Returned with `?`, field errors produce the normal JSON or redirect response, and operational errors reach the exception handler unchanged. To handle one particular operational failure, match `Failed(error)` with an `error.is::<YourError>()` guard.
 
 <a name="adding-rules-in-the-handler"></a>
 ### Adding rules in the handler
 
-Some rules need a value that only the handler has, such as the ID of a record that the handler loaded. `request.validate_with` runs the type's rules plus the rules you add. When the value comes from the request, such as a route parameter, a [`rules` function](#adding-rules-from-the-request) on the type is simpler.
+When a rule needs a value that only the handler has, such as the ID of a record that the handler loaded, use `request.validate_with`. It runs the type's rules plus the rules you add. `Valid<T>` validates before the handler runs, so it can't use the handler's values. When the value comes from the request, such as a route parameter, a [`rules` function](#adding-rules-from-the-request) on the type is simpler.
 
 ```rust
 use laravel::http::Request;
@@ -298,8 +283,6 @@ async fn rename(Params(team): Params<i64>, request: Request) -> laravel::Result<
 ```
 
 The closure receives the type's rules, after its `rules` function if it has one, and returns them. `field` appends to the field's rules, so `required` and `max_length` run first. If `required` fails, the added rule doesn't run. `validate_with` runs `authorize` and responds to failures as `validate` does.
-
-`Valid<T>` validates before the handler runs, so it can't use the handler's values. Take `Request` instead, as above.
 
 `Rule::unique` returns a `Unique` builder, so you can chain `ignore`. An array holds one type, so to list the builder with other rules, use a tuple instead:
 
@@ -327,7 +310,7 @@ impl Validate for NewUser {
 }
 ```
 
-Field paths use dot notation, such as `address.city` and `items.0.name`. To validate a request with the type, implement `ValidatesRequest` too, as for a derived type. You may also call `Rules::validate(input).await` to check a normalized JSON object directly. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
+Field paths use dot notation, such as `address.city` and `items.0.name`. To validate a request with the type, implement `ValidatesRequest` too. To check a normalized JSON object directly, call `Rules::validate(input).await`. It returns the same `ValidationError` as `request.validate()`, but doesn't decode a type or capture input for a form redirect.
 
 <a name="rules"></a>
 ## Rules
@@ -353,7 +336,7 @@ Every rule has a derive attribute and a `Rule` constructor for manual `Rules`. T
 | `prohibited_if("delivery", "pickup")` | `Rule::prohibited_if("delivery", "pickup")` | An empty or absent value when another field matches |
 | `confirmed` | `Rule::confirmed()` | The same submitted value in `<name>_confirmation` |
 
-String lengths count characters (`chars().count()`), so accented letters and emoji count as characters, not bytes. Combining characters and multi-code-point emoji may count as several. Limits are inclusive. `min_length` and `max_length` measure only strings. They report a string error for other types instead of measuring numbers, collections, or files.
+String lengths count Unicode scalar values (`chars().count()`), not bytes, so combining characters and multi-code-point emoji may count as several. Limits are inclusive. `min_length` and `max_length` measure only strings. They report a string error for other types instead of measuring numbers, collections, or files.
 
 <a name="text-and-choices"></a>
 ### Text and choices
@@ -380,7 +363,7 @@ String lengths count characters (`chars().count()`), so accented letters and emo
 | `min_digits = 3` | `Rule::min_digits(3)` | At least 3 ASCII digits |
 | `max_digits = 6` | `Rule::max_digits(6)` | At most 6 ASCII digits |
 
-These rules have a few details worth knowing:
+Keep these details in mind:
 
 - `alpha`, `alpha_num`, and `alpha_dash` accept Unicode. Add `ascii` when an identifier should be ASCII only.
 - `lowercase` and `uppercase` check casing, not letters, so punctuation and digits alone pass both.
@@ -413,9 +396,7 @@ struct Order {
 }
 ```
 
-These rules measure numbers, not string length or collection size, so you don't need a separate `numeric` rule with them. They accept JSON numbers and finite numeric strings, including signs, fractions, and scientific notation. Booleans, collections, and other non-numeric values fail with the `numeric` message.
-
-Comparisons use exact decimal arithmetic on the submitted digits, so large integers, JSON numbers, and fractional strings never go through floating-point rounding.
+These rules measure numbers, not string length or collection size, so you don't need a separate `numeric` rule with them. They accept JSON numbers and finite numeric strings, including signs, fractions, and scientific notation. Booleans, collections, and other non-numeric values fail with the `numeric` message. Comparisons use exact decimal arithmetic, without floating-point rounding.
 
 The Rust type still controls decoding, so a `u32` quantity rejects negative or fractional input even inside the bounds. Use a `String` field when you need to keep decimal text exactly.
 
@@ -447,9 +428,9 @@ struct NewProduct {
 
 `decimal` counts the written digits after the decimal point. With `decimal(2)`, `"12.00"` and `"12.50"` pass, while `"12"`, `"12.5"`, and `"12.500"` fail. Signs, leading zeroes, and an omitted integer part (`"-.50"`) pass, but scientific notation fails. `decimal(0)` allows integers and a trailing point such as `"12."`. Add `min_value = 0` if negatives should fail too.
 
-JSON numbers keep their written digits, so both `{"price": "12.00"}` and `{"price": 12.00}` pass `decimal(2)`. A number serialized from a JavaScript or Rust float has only the digits its serializer writes, though, so prefer decimal strings when the scale matters. Keep the field a `String` if the handler needs the submitted spelling. An `f64` field receives an approximate value.
+JSON numbers keep their written digits, so both `{"price": "12.00"}` and `{"price": 12.00}` pass `decimal(2)`. A number serialized from a float has only the digits its serializer writes, so prefer decimal strings when the scale matters. Keep the field a `String` if the handler needs the submitted spelling. An `f64` field receives an approximate value.
 
-For exact amounts, use `laravel::numeric::Decimal` (a `BigDecimal`) directly in the validated struct, with or without a database. The request decoder preserves form strings and quoted or numeric JSON decimals, including in `Option<Decimal>`, collections, and nested structs. A `Decimal` serializes back to a JSON string, so clients don't lose precision either. See [database decimal storage](database.md#dates-timestamps-and-decimals) for native precision limits and why SQLite needs a TEXT column.
+For exact amounts, use `laravel::numeric::Decimal` (a `BigDecimal`) directly in the validated struct. The request decoder preserves form strings and quoted or numeric JSON decimals, including in `Option<Decimal>`, collections, and nested structs. A `Decimal` serializes to a JSON string. See [database decimal storage](database.md#dates-timestamps-and-decimals) for precision limits and why SQLite needs a TEXT column.
 
 > [!WARNING]
 > Serde's `untagged` and `flatten` buffering, and direct `serde_json` deserialization, may convert numeric input through floating point before `Decimal` sees it. Send quoted decimal strings on those paths.
@@ -519,11 +500,11 @@ async fn store(Valid(booking): Valid<Booking>) -> String {
 }
 ```
 
-An HTML `<input type="date">` submits text like `2024-02-29`. The rules check that text, then Serde builds a Jiff `Date`. Laravel Omega re-exports Jiff as `laravel::time`, so you don't need an extra dependency. Use `String` if the handler wants the submitted text, or `Option<Date>` for nullable dates.
+An HTML `<input type="date">` submits text like `2024-02-29`. The rules check that text, then Serde builds a Jiff `Date`. Laravel Omega re-exports Jiff as `laravel::time`. Use `String` if the handler wants the submitted text, or `Option<Date>` for nullable dates.
 
 `date` requires a real Gregorian date with ASCII digits and a four-digit year, so `2023-02-29` and `2024-04-31` fail. Relative dates, other formats, timestamps, and time zones fail too. Use [`datetime`](#date-times) for timestamps or [`date_format`](#date-formats) for other formats.
 
-The comparison rules compare two calendar dates or two [timestamps](#date-times). Comparing a date with a timestamp fails, because a date alone isn't an instant. The parameter always names a field, never a literal date or an expression like `"tomorrow"`. References resolve [like other field comparisons](#conditional-rules), and a missing, null, or malformed reference fails.
+The comparison rules compare two calendar dates or two [timestamps](#date-times). Comparing a date with a timestamp fails. The parameter always names a field, never a literal date or an expression like `"tomorrow"`. References resolve [like other field comparisons](#conditional-rules), and a missing, null, or malformed reference fails.
 
 Messages read like "The departure date field must be a date after or equal to arrival date." `:date` and `:other` hold the referenced field's label, or its path in words, so `arrival_date` and `arrivalDate` both read "arrival date". An invalid date uses the `date` message key, even on comparison rules. When several rules on one field produce the same date error, Laravel Omega reports it once.
 
@@ -587,14 +568,14 @@ Input must be a real date or time and must format back to exactly the same text,
 
 The derive checks formats at compile time. Builders use the fallible `Rule::date_format(["%d/%m/%Y", "%Y-%m-%d"])?`. Both reject incomplete dates like `%Y-%m`, literal-only formats, and directives like `%Z`. Use numeric offsets in formatted timestamps and the `timezone` rule for named zones.
 
-This rule validates text only. It doesn't change how Serde decodes the field. Keep these fields as `String` and parse them afterward, as shown above. Date comparison rules still expect canonical dates or RFC 3339 timestamps, so you'll usually use `date_format` instead of `date` or `datetime`, not alongside them.
+This rule validates text only and doesn't change how Serde decodes the field. Keep these fields as `String` and parse them afterward, as shown above. Date comparison rules still expect canonical dates or RFC 3339 timestamps, so use `date_format` instead of `date` or `datetime`, not alongside them.
 
 The default message is "The birthday field must match the format %d/%m/%Y, %Y-%m-%d.", with `:format` listing every accepted format.
 
 <a name="timezones"></a>
 ### Timezones
 
-`timezone`, or `Rule::timezone()`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. Jiff reads the system's copy of the database and falls back to its bundled copy. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
+`timezone`, or `Rule::timezone()`, requires a name from the IANA timezone database, such as `America/Chicago`, `Europe/Paris`, or `UTC`. The rule accepts aliases like `US/Central` and names in any letter case, but rejects numeric offsets and POSIX expressions. The rule doesn't rewrite the submitted name.
 
 ```rust
 #[derive(serde::Deserialize, laravel::validation::Validate)]
@@ -677,7 +658,7 @@ struct Contact {
 | `regex = r"\A[A-Z]+\z"` | `Rule::regex(r"\A[A-Z]+\z")?` | Submitted string or numeric text matches the pattern |
 | `not_regex = r"(?i)admin|root"` | `Rule::not_regex(r"(?i)admin|root")?` | Submitted string or numeric text does not match the pattern |
 
-The builders return an error for a pattern that doesn't compile. `declared_rules` can't return an error, so for a pattern written in your code, use `Rule::regex(r"\A[A-Z]+\z").expect("a valid pattern")` there. A test that validates the type then catches a broken pattern.
+The builders return an error for a pattern that doesn't compile. `declared_rules` can't return an error, so use `Rule::regex(r"\A[A-Z]+\z").expect("a valid pattern")` there, and a test that validates the type catches a broken pattern.
 
 ```rust
 use laravel::validation::Validate;
@@ -696,7 +677,7 @@ struct Product {
 
 Patterns use [Rust regex syntax](https://docs.rs/regex/latest/regex/#syntax) without `/.../` delimiters. They match anywhere in the text, so anchor with `\A` and `\z` to match the whole value. Inline flags like `(?i)` and Unicode classes work, but look-around and backreferences don't. Rust's `$` doesn't allow a trailing newline outside multiline mode. Booleans and collections fail both rules.
 
-The derive compiles patterns at build time and reuses them across requests. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. Keep the built rule around to reuse its compiled pattern. For a pattern you compiled yourself, such as with `RegexBuilder`, `Rule::from(pattern)` builds a `regex` rule. `laravel::validation::regex` re-exports the [regex](https://docs.rs/regex) crate. Import `Regex` from there instead of adding your own `regex` dependency, and its types match the framework's version.
+The derive compiles patterns at build time. Builders return `Result<Rule, regex::Error>`, so a bad pattern is a configuration error, not a validation failure. For a pattern you compiled yourself, such as with `RegexBuilder`, `Rule::from(pattern)` builds a `regex` rule. `laravel::validation::regex` re-exports the [regex](https://docs.rs/regex) crate. Import `Regex` from there so its types match the framework's version.
 
 <a name="presence-and-acceptance"></a>
 ### Presence and acceptance
@@ -748,7 +729,7 @@ struct Login {
 }
 ```
 
-An unchecked box then decodes as `false`. Rules still see the submitted input, so `accepted` on a defaulted field fails when the box is unchecked.
+Rules still see the submitted input, so `accepted` on a defaulted field fails when the box is unchecked.
 
 Rules run in their declared order. When a built-in presence or acceptance rule (`required*`, `present*`, `missing*`, `filled`, `accepted*`, or `declined*`) fails, Laravel Omega skips the rest of that field's rules and its children. It still checks other fields.
 
@@ -792,7 +773,7 @@ tag_ids: Vec<i64>,
 | No attribute | `Rule::unique::<String>(..).ignore(team.id)` | No row except the one with this ID has the value. Add the rule in a [`rules` function](#adding-rules-from-the-request) or with [`validate_with`](#adding-rules-in-the-handler) |
 | `exists("categories", "id")` | `Rule::exists::<i64>("categories", "id")` | A row has the value in the column |
 
-The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so the value matches the column's type on every driver. For example, a form submits `category_id=3` as text, and an `i64` field binds it as the integer `3`. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
+The rules query the default [database connection](database.md). They bind the submitted value as the field's Rust type, so a form's `category_id=3` binds as the integer `3` for an `i64` field. A `String` field binds text. Types such as `uuid::Uuid` and `db::Enum` enums bind as they do in [queries](database.md#driver-neutral-connections).
 
 If the value doesn't decode as the field's type, such as `"two"` for an `i64` field, the rule skips the query. The field then reports only its type error, such as "The category id field must be an integer." Builders name the type, as in `Rule::exists::<i64>`. A value that the database can't store matches no row, so `exists` fails and `unique` passes without a query. Examples are a `u64` above `i64::MAX` on PostgreSQL or SQLite, and text with a NUL character on PostgreSQL.
 
@@ -828,7 +809,7 @@ struct UpdateTeam {
 
 If the ID comes from somewhere else, build the rule with `Rule::unique(..).ignore(id)`. Add it in the type's [`rules` function](#adding-rules-from-the-request), or with [`validate_with`](#adding-rules-in-the-handler) for a record that the handler loaded. `ignore` binds the ID as its own Rust type. A null ID, such as `None::<i64>`, skips no row.
 
-The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error, as in other [asynchronous rules](#async-rules). The error points at the rule's attribute or `Rule::unique` call, so you can tell which rule failed. The rules need a database driver feature, such as `database-postgres`.
+The default messages are "The email has already been taken." for `unique` and "The selected category id is invalid." for `exists`. If the database returns an error, validation stops with a server error that points at the rule's attribute or `Rule::unique` call, as in other [asynchronous rules](#async-rules). The rules need a database driver feature, such as `database-postgres`.
 
 `ignore = user` and `ignore = route(..)` read the request. Validate them with `Valid<T>`, `request.validate()`, or `request.validate_with()`. With `Rules::validate`, they fail with a server error.
 
@@ -855,7 +836,7 @@ The rule checks the user of the application's [session guard](authentication.md#
 
 The rule reads the request, as `ignore = user` does. Validate it with `Valid<T>`, `request.validate()`, or `request.validate_with()`.
 
-Handlers rarely read this field. The derive counts the `current_password` rule as a use of the field, so Rust doesn't warn that the field is never read.
+The derive counts the `current_password` rule as a use of the field, so Rust doesn't warn when your handler never reads it.
 
 <a name="files"></a>
 ### Files
@@ -1039,12 +1020,12 @@ Rules::new()
     .item_message("tags", "required", "Tag #:position cannot be blank.");
 ```
 
-Message names must match a built-in rule or decoding key. Custom rule errors are literal messages, so use `field.label()` to build them. Translations and application-wide message overrides aren't available yet.
+Message names must match a built-in rule or decoding key. Custom rule errors are literal messages, so use `field.label()` to build them.
 
 <a name="custom-rules"></a>
 ## Custom rules
 
-When the built-in rules aren't enough, implement `ValidationRule` and use your rule directly in `#[validate(...)]`:
+When the built-in rules aren't enough, you can write your own. Implement `ValidationRule` and use your rule directly in `#[validate(...)]`:
 
 ```rust
 use laravel::validation::{Field, RuleError, Validate, ValidationRule};
@@ -1088,7 +1069,7 @@ Laravel Omega awaits rules one at a time in declaration order, inside the reques
 <a name="async-rules"></a>
 ## Asynchronous checks
 
-Because rules are async, they can query a database or an external service. Here, an application `Users` service checks whether an email is taken:
+Rules are async, so they can query a database or an external service. Here, an application `Users` service checks whether an email is taken:
 
 ```rust
 use laravel::validation::{Field, RuleError, ValidationRule};
@@ -1116,17 +1097,12 @@ struct NewUser {
 
 Register the service through your providers or `with_services`. For a lookup in one table, use the built-in [`unique` and `exists`](#database-records) rules instead.
 
-Use `RuleError::invalid` only when the input itself fails. Service, database, and I/O errors returned with `?` become `RuleError::Failed`, which stops validation immediately. A `laravel::Result` failure keeps its status, headers, and location. A database outage therefore becomes an operational error instead of an "email taken" message. `request.validate()` returns it as `ValidationError::Failed`, which you can [handle yourself](#validating-in-a-handler).
+Use `RuleError::invalid` only when the input itself fails. Service, database, and I/O errors returned with `?` become `RuleError::Failed`, which stops validation immediately as an operational error. A `laravel::Result` failure keeps its status, headers, and location. `request.validate()` returns it as `ValidationError::Failed`, which you can [handle yourself](#validating-in-a-handler).
 
 <a name="bail"></a>
 ## Stopping on a field's first failure
 
-Add `bail` to stop a field's remaining rules after its first failure, wherever it appears in the list. Other fields keep validating. Put cheap rules first so malformed input never reaches a service check:
-
-```rust
-#[validate(bail, required, max_length = 255, UniqueEmail)]
-email: String,
-```
+Add `bail` to stop a field's remaining rules after its first failure, wherever it appears in the list. Other fields keep validating. Put cheap rules first so malformed input never reaches a service check, as `UniqueEmail` does [above](#async-rules).
 
 Inside `each(...)`, `bail` applies to each entry separately. On a nested object or collection, a failing parent rule with `bail` also skips the children. Without `bail`, Laravel Omega still collects child errors after a collection rule like `max_items` fails. Failed presence and acceptance rules always stop their field. Stopping the whole validator on the first failure isn't available yet.
 
@@ -1269,7 +1245,7 @@ if teams.name_taken(&team.name).await? {
 }
 ```
 
-`invalid!` returns from the handler, as `return Err(..)` does. It takes any number of fields. Quote a nested field's path, and give a field several messages with a list:
+`invalid!` returns from the handler, as `return Err(..)` does. Quote a nested field's path, and give a field several messages with a list:
 
 ```rust
 invalid!(
@@ -1300,7 +1276,7 @@ Old input never includes the top-level `password`, `password_confirmation`, and 
 <a name="pages-with-several-forms"></a>
 ### Pages with several forms
 
-When a page has several forms, such as a login form and a registration form that both have an `email` field, each form's errors would otherwise show up in the other. Name the form on its input type to keep its errors apart:
+When a page has several forms with the same field, such as a login form and a registration form that both have an `email` field, name the form on its input type to keep its errors apart:
 
 ```rust
 #[derive(Deserialize, Validate)]

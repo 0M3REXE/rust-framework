@@ -26,7 +26,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega is built with testing in mind. The test client sends requests through your application and gives you assertions to check the responses:
+Laravel Omega is built with testing in mind, so a test that proves a page works can be a single line. The test client sends requests through your whole application and gives you assertions to check the responses:
 
 ```rust
 use laravel::testing::prelude::*;
@@ -37,14 +37,14 @@ async fn the_application_returns_a_successful_response(app: Application) {
 }
 ```
 
-The `get` method makes a `GET` request into the application, and `assert_ok` asserts that the returned response has a `200` status code. Requests go through your whole application, including its middleware, routing, and error handling, without opening a socket or running a server. For frontend behavior, use browser tests as well.
+`get` makes a `GET` request, and `assert_ok` asserts a `200` status code. Requests go through middleware, routing, and error handling without opening a socket or running a server.
 
-The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for testing commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
+The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
 
 <a name="testing-console-commands"></a>
 ## Testing console commands
 
-To test your console commands, run a command with `command`, from the `MakesConsoleRequests` trait. The test captures the command's output, so you can assert on the output and on the exit status:
+`command`, from `MakesConsoleRequests`, runs a console command and captures its output, so you can assert on the output and the exit status:
 
 ```rust
 app.command("mail:send 42 --queue=high")
@@ -53,12 +53,12 @@ app.command("mail:send 42 --queue=high")
     .assert_error_output_contains("Sent.");
 ```
 
-To answer a command's prompts, use `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password`, and `expects_multiselect` before awaiting the command. Answers must pass the command's validation, and an unmet expectation fails the test. See [Testing commands](console.md#testing-commands) for the details.
+To answer a command's prompts, call `expects_question`, `expects_confirmation`, `expects_choice`, `expects_password`, or `expects_multiselect` before you await the command. Answers must pass the command's validation, and an unmet expectation fails the test. See [Testing commands](console.md#testing-commands).
 
 <a name="unit-and-application-tests"></a>
 ## Unit and application tests
 
-Use `#[laravel::test]` for both unit and application tests. Your test's signature says what it needs, and a test without arguments runs without an application:
+Use `#[laravel::test]` for both unit and application tests. The test's signature says what it needs, and a test without arguments runs without an application:
 
 ```rust
 #[laravel::test]
@@ -74,7 +74,7 @@ async fn asynchronous_work_completes() -> laravel::Result<()> {
 }
 ```
 
-Async tests get a current-thread Tokio runtime with timers and I/O enabled. You can return `Result` and use `#[ignore]` or `#[should_panic]` as usual. `#[test]` and `#[tokio::test]` still work if you prefer them or need Tokio's runtime options.
+Async tests get a current-thread Tokio runtime with timers and I/O enabled. Tests can return `Result` and use `#[ignore]` or `#[should_panic]`. `#[test]` and `#[tokio::test]` still work if you need Tokio's runtime options.
 
 An `Application` argument asks for a fresh application, booted before your test runs. The whole test runs in its [context](context.md), so you can call helpers directly:
 
@@ -91,21 +91,19 @@ async fn the_current_team_is_found(_app: Application) -> laravel::Result<()> {
 
 Name the argument `_app` when you need only the context. Application tests can be synchronous too. Each test gets its own services, clock, and memoized values.
 
-By default, application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It uses your application's routes and services with `for_testing`, which sets `APP_ENV=testing` with debug mode on, generates a fresh encryption key, keeps sessions and the cache in memory, and hashes passwords with 4 bcrypt rounds. It ignores `.env` and your shell's environment, so tests behave the same everywhere, and it uses your application's directory as its base path. Your tests can still write files or call external services, so configure those as your application needs.
+By default, application tests call `app::testing::create`, which the skeleton defines in `src/testing.rs`. It builds your application's routes and services with `for_testing`, which ignores `.env` and your shell's environment and sets the [testing variables](#configuring-your-tests), such as a fresh encryption key and in-memory sessions and cache. Your tests can still write files or call external services, so configure those as your application needs.
 
 Place application tests in `tests/`, as the skeleton does. Tests inside your library can use `#[laravel::test(app = crate::testing::create)]`, and packages can supply their own factory, as described in [Configuring your tests](#configuring-your-tests).
 
 <a name="making-requests"></a>
 ## Making requests
 
-To make a request to your application, use the `get`, `post`, `put`, `patch`, or `delete` methods, or `request` with any `Method`. Await the request to send it, and you get back a `TestResponse` to make assertions on.
-
-When you create an application yourself rather than taking it as an argument, the first request boots it. If booting fails, the test fails with the reason.
+To make a request, use `get`, `post`, `put`, `patch`, or `delete`, or `request` with any `Method`. Await the request to send it and get a `TestResponse` to make assertions on. When you create an application yourself rather than taking it as an argument, the first request boots it. If booting fails, the test fails with the reason.
 
 <a name="customizing-request-headers"></a>
 ### Customizing request headers
 
-To customize the request's headers before you send it, use the `header` method:
+To set the request's headers, use `header`. A value may be a `String` you build, such as `format!("team-{id}")`:
 
 ```rust
 app.get("/users")
@@ -115,15 +113,17 @@ app.get("/users")
     .assert_ok();
 ```
 
-A header's value may be a `String` you build, such as `.header("x-team", format!("team-{id}"))`. To call an API with a bearer token, use `token`, which sets the `Authorization` header:
+To call an API with a bearer token, use `token`, which sets the `Authorization` header:
 
 ```rust
 app.get("/api/user").token(&token).await.assert_ok();
 ```
 
-Requests go to the scheme, host, and port in your `APP_URL`. With `APP_URL=https://example.com`, the application sees `https://example.com/dashboard` for `app.get("/dashboard")`. A path may omit its leading `/`, so `app.get("dashboard")` requests `/dashboard` too. A full URL, which has a scheme, goes where it says, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing). A path sent with a `Host` header goes to that host over `APP_URL`'s scheme. The test client sends requests with `Sec-Fetch-Site: same-origin`, like a browser on your own pages, so [CSRF protection](csrf.md) lets them through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+Requests go to the scheme, host, and port in your `APP_URL`, so with `APP_URL=https://example.com`, `app.get("/dashboard")` requests `https://example.com/dashboard`. The leading `/` is optional. A full URL, which has a scheme, goes where it says, such as `app.get("http://admin.example.com/")` for a [domain route](routing.md#domain-routing). A path sent with a `Host` header goes to that host over `APP_URL`'s scheme.
 
-Requests come from `127.0.0.1`. To send one from another address, such as a load balancer's address when you test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
+The test client sends `Sec-Fetch-Site: same-origin`, like a browser on your own pages, so [CSRF protection](csrf.md) lets requests through. To test the protection itself, send `.header("sec-fetch-site", "cross-site")`.
+
+Requests come from `127.0.0.1`. To send one from another address, such as a load balancer's when you test which proxies you [trust](middleware.md#trusting-proxies), use `with_ip`:
 
 ```rust
 app.get("/ip")
@@ -150,7 +150,7 @@ app.post("/login")
     .assert_redirect_to("/dashboard");
 ```
 
-To upload a file, `attach` it, using the same [`Attachment`](http-client.md#attaching-files) the HTTP client sends. The request becomes `multipart/form-data`, with any `form` fields alongside, and the test client guesses the file's content type from its name, as a browser does:
+To upload a file, `attach` an [`Attachment`](http-client.md#attaching-files), the same type the HTTP client sends. The request becomes `multipart/form-data` with any `form` fields alongside, and the file's content type is guessed from its name:
 
 ```rust
 use laravel::http::client::Attachment;
@@ -162,9 +162,9 @@ app.post("/avatar")
     .assert_ok();
 ```
 
-`Attachment::from_path` reads a file relative to your application's base path. For contents built in the test, use `Attachment::from_data(bytes, "taylor.png")`. Send the other fields with `form`, because files can't go with a `json` body.
+`Attachment::from_path` reads a file relative to your application's base path. For contents built in the test, use `Attachment::from_data(bytes, "taylor.png")`. Files can't go with a `json` body, so send the other fields with `form`.
 
-To send a body exactly as given, such as a webhook's payload or input that isn't valid JSON, use `body`. Set its content type with `header`. If you call more than one of `body`, `json`, and `form`, the last call sets the request's body:
+To send a body exactly as given, such as a webhook's payload or input that isn't valid JSON, use `body` and set its content type with `header`. If you call more than one of `body`, `json`, and `form`, the last call sets the body:
 
 ```rust
 app.post("/webhooks/stripe")
@@ -177,7 +177,7 @@ app.post("/webhooks/stripe")
 <a name="cookies-and-sessions"></a>
 ### Cookies and sessions
 
-A browser sends back the cookies a response set, and with them the user's session. Your tests can do the same with `with_cookies_from`:
+To send back the cookies a response set, and with them the user's session, use `with_cookies_from`:
 
 ```rust
 let first = app.post("/cart").json(json!({ "item": 1 })).await;
@@ -188,7 +188,7 @@ app.get("/cart")
     .assert_see("1 item");
 ```
 
-As in a browser, cookies that the response removed, such as with `without_cookie`, aren't sent back. Neither are cookies that expire after the response arrives, such as the session cookie once you [travel](#time-travel) past its lifetime. The other cookies go back as the browser received them, already encrypted.
+As in a browser, cookies that the response removed, such as with `without_cookie`, aren't sent back. Neither are cookies that expire after the response arrives, such as the session cookie once you [travel](#time-travel) past its lifetime. The other cookies go back encrypted, as the browser received them.
 
 To send a cookie of your own, use `cookie` with its plain value. The route reads the value you gave, whether or not its middleware decrypts cookies. The `web` group's `EncryptCookies` decrypts them, and API routes don't:
 
@@ -198,9 +198,9 @@ app.get("/").cookie("theme", "dark").await.assert_see("dark");
 app.get("/api/theme").cookie("theme", "dark").await.assert_see("dark");
 ```
 
-A cookie you send with `cookie` takes the place of one with the same name from `with_cookies_from`.
+A cookie you send with `cookie` replaces one with the same name from `with_cookies_from`.
 
-To check a cookie that a response set, use `assert_cookie`. It compares the value your application gave the cookie, already decrypted. `assert_cookie_expired` asserts that the response removes a cookie:
+To check a cookie that a response set, use `assert_cookie`, which compares the decrypted value. `assert_cookie_expired` asserts that the response removes a cookie:
 
 ```rust
 app.post("/theme").await.assert_cookie("theme", "dark");
@@ -208,17 +208,9 @@ app.post("/theme").await.assert_cookie("theme", "dark");
 app.post("/tour/dismiss").await.assert_cookie_expired("tour");
 ```
 
-The response's `cookie` and `cookies` methods also return decrypted values, so you can send one back with the request's `cookie`:
+The response's `cookie` and `cookies` methods also return decrypted values, so you can send one back with the request's `cookie`. To see a cookie as the browser receives it, encrypted unless it's [excluded from encryption](cookies.md#excluding-cookies-from-encryption), read `headers().get_all("set-cookie")`.
 
-```rust
-let theme = app.post("/theme").await.cookie("theme").unwrap();
-
-app.get("/").cookie("theme", &theme).await.assert_see("dark");
-```
-
-To see a cookie as the browser receives it, encrypted unless it's [excluded from encryption](cookies.md#excluding-cookies-from-encryption), read the response's `Set-Cookie` headers with `headers().get_all("set-cookie")`.
-
-To start a request with some session data, use `with_session`. To check what the request left in the session, including flashed data such as a status message, use `assert_session_has` and `assert_session_missing`:
+To start a request with session data, use `with_session`. To check what the request left in the session, including flashed data, use `assert_session_has` and `assert_session_missing`:
 
 ```rust
 app.post("/cart/checkout")
@@ -243,7 +235,7 @@ app.get("/dashboard").acting_as(&user).await.assert_ok();
 <a name="following-redirects"></a>
 ### Following redirects
 
-A form usually redirects once it's saved, and the next page shows what happened. To test that page, call `follow_redirects`, as a browser would:
+To test the page that a form redirects to, call `follow_redirects`:
 
 ```rust
 app.post("/posts")
@@ -256,12 +248,12 @@ app.post("/posts")
 
 The test client follows each redirect with a `GET` and sends the cookies the responses set, so the session and its flashed data carry over. A `307` or `308` repeats the request's method and body instead. The client doesn't follow a redirect to another scheme or host, such as a payment provider, so you can check it with `assert_redirect_to`. More than ten redirects fail the test as a likely redirect loop.
 
-Passing the final response to `with_cookies_from` sends every cookie set along the way, as a browser would. That includes a cookie that the form's response set, unless a later response replaced or removed it. The final response's own `cookie`, `cookies`, and `assert_cookie` see only the cookies it set itself.
+Passing the final response to `with_cookies_from` sends every cookie set along the way, unless a later response replaced or removed it. The final response's own `cookie`, `cookies`, and `assert_cookie` see only the cookies it set itself.
 
 <a name="testing-json-apis"></a>
 ## Testing JSON APIs
 
-`assert_json` asserts that the response's JSON contains the given JSON. The response can have keys you don't mention, so your tests need to mention only what they care about:
+`assert_json` asserts that the response's JSON contains the given JSON. The response can have keys you don't mention:
 
 ```rust
 app.get("/api/users/1")
@@ -270,7 +262,7 @@ app.get("/api/users/1")
     .assert_json(json!({ "name": "Taylor" }));
 ```
 
-`assert_json` matches lists item by item from the start. The response's list must begin with the items you give, in order, but can have more after them. So this test asserts that the first users are Taylor and Abigail:
+`assert_json` matches lists item by item from the start. The response's list must begin with the items you give, in order, and can have more after them. This test asserts that the first users are Taylor and Abigail:
 
 ```rust
 app.get("/api/users")
@@ -278,20 +270,7 @@ app.get("/api/users")
     .assert_json(json!({ "data": [{ "name": "Taylor" }, { "name": "Abigail" }] }));
 ```
 
-A failure tells you where the JSON first differs, such as at `data.1.name`. To assert on a single value, use `assert_json_path` with a "dot" notation path:
-
-```rust
-app.get("/api/users")
-    .await
-    .assert_json_path("0.name", "Taylor");
-```
-
-To count the items in the body's top-level list, use `assert_json_count`. For a list deeper in the body, give `assert_json_count_at` its path:
-
-```rust
-app.get("/api/users").await.assert_json_count(2);
-app.get("/api/posts").await.assert_json_count_at("data", 15);
-```
+A failure names where the JSON first differs, such as `data.1.name`. To assert on a single value, use `assert_json_path` with a "dot" notation path, such as `.assert_json_path("0.name", "Taylor")`. To count the items in the body's top-level list, use `assert_json_count(2)`. For a list deeper in the body, give `assert_json_count_at` its path, as in `.assert_json_count_at("data", 15)`.
 
 To assert the whole body, use `assert_exact_json`, which allows no extra keys or items and expects lists in the same order. `assert_similar_json` is the same, but allows lists in any order:
 
@@ -338,7 +317,7 @@ app.get("/users")
 <a name="available-assertions"></a>
 ## Available assertions
 
-`TestResponse` has the assertions in the table below. Each returns the response, so you can chain them. A failure shows the response's status, the start of its body (from the `<body>` of an HTML page), and the error it was rendered for, if any, so you can see what went wrong.
+`TestResponse` has the assertions in the table below. Each returns the response, so you can chain them. A failure shows the response's status, the start of its body (from the `<body>` of an HTML page), and the error it was rendered for, if any, with its causes.
 
 Assertions borrow the response. To keep using it afterward, such as to read its body or send its cookies with the next request, bind it first:
 
@@ -403,7 +382,7 @@ For anything the assertions don't cover, the response also has `status`, `header
 <a name="testing-errors"></a>
 ## Testing errors
 
-A response rendered for an error keeps the error, so your tests can check the error itself instead of reading its page. `assert_error` checks its type, and `assert_error_where` checks its fields too:
+A response rendered for an error keeps the error, so you can check the error instead of reading its page. `assert_error` checks its type, and `assert_error_where` checks its fields too:
 
 ```rust
 app.post("/checkout").await.assert_status(402).assert_error::<PaymentFailed>();
@@ -413,11 +392,11 @@ app.post("/checkout")
     .assert_error_where(|error: &PaymentFailed| error.reason == "insufficient funds");
 ```
 
-Both match an error wrapped in context, as `error.is::<E>()` does. When the response has no error, or an error of another type, the failure message says which and shows the actual error. `response.error()` returns the error itself.
+Both match an error wrapped in context, as `error.is::<E>()` does. When the response has no error, or an error of another type, the failure message shows the actual error. `response.error()` returns the error itself.
 
-`assert_reported::<E>()` asserts that an error of that type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was. When any assertion fails on an error's response, the failure message includes the error and its causes.
+`assert_reported::<E>()` asserts that an error of that type was [reported](errors.md#failures-and-expected-outcomes), whether it failed the request or was passed to [`laravel::report`](errors.md#reporting-and-carrying-on). `assert_nothing_reported()` asserts that nothing was.
 
-A [streamed](responses.md#streamed-responses) body can fail part way, after the server sends the status and headers. The browser then has a broken response. A failed body fails your test unless you expect it with `assert_body_failed()`. `text()` then returns what was sent before the failure:
+A [streamed](responses.md#streamed-responses) body can fail part way, after the server sends the status and headers. A failed body fails your test unless you expect it with `assert_body_failed()`. `text()` then returns what was sent before the failure:
 
 ```rust
 let response = app.get("/export").await;
@@ -461,25 +440,13 @@ The columns are a JSON object, or any value that serializes as one, such as a st
 - A boolean matches `true`, `t`, or `1`, or `false`, `f`, or `0`, which covers each driver's booleans.
 - An array or an object matches the same JSON, with its keys in any order.
 
-Write dates and times in the database's own text format. PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that match the most columns, in that format:
-
-```text
-expected the `imports` table to have a row matching {"id":7,"status":"failed"}, but it has 2 rows, closest first:
-{"id":7,"status":"pending"}
-{"id":8,"status":"failed"}
-
-at tests/imports.rs:12:5
-```
-
-The last line names the line of your test that made the assertion.
+Write dates and times in the database's own text format. PostgreSQL writes a `timestamptz` as `2026-10-23 12:00:00+00`, and MySQL writes a `DATETIME` as `2026-10-23 12:00:00`. When `assert_database_has` fails, it shows the rows that match the most columns, in that format, and the line of your test that made the assertion.
 
 The assertions read the default connection's writer, so they see what your application just wrote. To read another connection, name it with `connection`. A table name can include its schema:
 
 ```rust
 app.assert_database_count("reporting.audits", 1).connection("reporting").await;
 ```
-
-The assertions read the given columns of every row in the table, which suits the small tables that tests create.
 
 <a name="testing-events"></a>
 ## Testing events
@@ -569,7 +536,7 @@ let billing = Arc::new(FakeBilling::default());
 app.swap_as(Arc::clone(&billing) as Arc<dyn Billing>);
 ```
 
-The container builds a service the first time something resolves it, so the real service's factory never runs. Everything that resolves the service after the swap receives the fake, including other services' factories. A service that was already built with the original keeps it, so swap before you make the requests that use it.
+Swap before you make the requests that use the service. Everything that resolves the service after the swap receives the fake, including other services' factories, and the real factory never runs. A service that was already built with the original keeps it.
 
 <a name="time-travel"></a>
 ## Time travel
@@ -595,27 +562,14 @@ async fn invitations_expire_after_a_day(app: laravel::Application) {
 - `freeze_time()` stops time where it is.
 - `travel_back()` returns to the present.
 
-Each application has its own clock, so tests running in parallel don't affect each other. Signed URLs, sessions, and the expiry of cookies your tests receive use this clock. Read the time in your own code with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so your tests can move the time your code sees.
+Each application has its own clock, so parallel tests don't affect each other. Signed URLs, sessions, and the expiry of cookies your tests receive use this clock. In your own code, read the time with [`laravel::now()`](time.md#the-current-time), not `Zoned::now()` or `SystemTime::now()`, so tests can move it.
 
 <a name="testing-without-requests"></a>
 ## Testing without requests
 
-Not everything worth testing is a request. Give your test an `Application` argument, and you can use helpers such as `laravel::resolve` or `laravel::once` directly:
+Not everything worth testing is a request. Give your test an `Application` argument, as in [Unit and application tests](#unit-and-application-tests), and you can call helpers such as `laravel::resolve` or `laravel::once` directly. See [The context](context.md#working-outside-a-request) for what's available there. If you create an application yourself, wrap code that uses helpers in `app.scope(..)`. The application's own `resolve` method and the request methods don't need a scope.
 
-```rust
-#[laravel::test]
-async fn the_posts_are_available(_app: laravel::Application) -> laravel::Result<()> {
-    let posts = laravel::resolve::<Posts>().await?;
-    assert!(posts.find(1).await.is_some());
-    Ok(())
-}
-```
-
-See [The context](context.md#working-outside-a-request) for what's available there.
-
-If you create an application yourself, wrap code that uses helpers in `app.scope(..)`. The application's own `resolve` method and the request methods don't need a scope.
-
-To seed data before making a request, resolve the service from the application. You get the same instance your handlers get:
+To seed data before a request, resolve the service from the application. You get the same instance your handlers get:
 
 ```rust
 let posts = app.resolve::<Posts>().await;

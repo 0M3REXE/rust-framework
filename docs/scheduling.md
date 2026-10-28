@@ -19,9 +19,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-In the past, you may have written a cron entry for every task you needed to run on your server. Then your schedule lives outside source control, and you have to SSH in to change it.
-
-Laravel Omega's scheduler lets you define your schedule in your application's code. Your server needs only a single cron entry, which runs the `schedule:run` command every minute and starts whichever tasks are due.
+Laravel Omega's scheduler keeps your recurring tasks in your application's code, right next to the commands they run, so your schedule ships and gets reviewed with everything else. Your server needs only a single cron entry, which runs the `schedule:run` command every minute and starts whichever tasks are due.
 
 <a name="defining-schedules"></a>
 ## Defining schedules
@@ -61,7 +59,7 @@ Each task runs in its own fresh application context, so configuration, services,
 schedule.shell("node scripts/report.js | gzip > storage/report.gz").daily();
 ```
 
-Processes run in `config.app.base_path`, and relative program and output paths resolve against it. Callbacks shouldn't rely on the scheduler's working directory, so resolve application paths through configuration in callbacks.
+Processes run in `config.app.base_path`, and relative program and output paths resolve against it. In callbacks, resolve application paths through configuration instead of relying on the working directory.
 
 <a name="scheduling-from-packages"></a>
 #### Scheduling from packages
@@ -87,11 +85,9 @@ Tasks run every minute unless you choose another frequency:
 | Method | Schedule |
 | --- | --- |
 | `cron("*/5 8-17 * * MON-FRI")` | A custom five-field cron expression |
-| `every_second()`, `every_two_seconds()`, `every_five_seconds()` | Repeat within each eligible minute |
-| `every_ten_seconds()`, `every_fifteen_seconds()`, `every_twenty_seconds()`, `every_thirty_seconds()` | Repeat within each eligible minute |
+| `every_second()`, `every_two_seconds()`, `every_five_seconds()`, `every_ten_seconds()`, `every_fifteen_seconds()`, `every_twenty_seconds()`, `every_thirty_seconds()` | Repeat within each eligible minute |
 | `every_minute()` | Every minute |
-| `every_two_minutes()`, `every_three_minutes()`, `every_four_minutes()` | Every few minutes, counting from zero |
-| `every_five_minutes()`, `every_ten_minutes()`, `every_fifteen_minutes()`, `every_thirty_minutes()` | Every few minutes, counting from zero |
+| `every_two_minutes()`, `every_three_minutes()`, `every_four_minutes()`, `every_five_minutes()`, `every_ten_minutes()`, `every_fifteen_minutes()`, `every_thirty_minutes()` | Every few minutes, counting from zero |
 | `hourly()`, `hourly_at(17)` | Every hour, at minute zero or the given minute |
 | `every_two_hours()`, `every_three_hours()`, `every_four_hours()`, `every_six_hours()` | Every few hours from midnight, at minute zero |
 | `daily()`, `daily_at("13:00")` | Every day, at midnight or the given time |
@@ -110,12 +106,12 @@ You can refine a frequency with `at("13:00")`, which sets the hour and minute, a
 schedule.command("reports:generate").weekly().mondays().at("13:00");
 ```
 
-Cron expressions support lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#` calendar expressions. They have exactly five fields, without seconds, years, aliases like `@daily`, or a timezone. As in standard cron, when both the day of the month and the day of the week are restricted, either one can match. `0 0 1 * MON` runs both on the first of the month and on every Monday.
+Cron expressions support lists, ranges, steps, month and weekday names, and the `L`, `W`, and `#` calendar expressions. They have exactly five fields, without seconds, years, aliases like `@daily`, or a timezone. When both the day of the month and the day of the week are restricted, either one can match, so `0 0 1 * MON` runs both on the first of the month and on every Monday.
 
 <a name="timezones"></a>
 #### Timezones
 
-Every schedule runs in UTC, and Laravel Omega has no application or per-task timezone option. UTC has no daylight saving gaps or repeated hours, but a local time like midnight in Chicago isn't one fixed UTC hour all year. If you need a local time, schedule each possible UTC time and use a [`when` constraint](#additional-constraints) that converts to local time to pick the right one.
+Every schedule runs in UTC, and Laravel Omega has no application or per-task timezone option. If you need a local time that shifts with daylight saving, schedule each possible UTC time and use a [`when` constraint](#additional-constraints) that converts to local time to pick the right one.
 
 <a name="additional-constraints"></a>
 #### Additional constraints
@@ -132,9 +128,7 @@ schedule.command("reports:generate")
     .skip(async || false);
 ```
 
-`between` and `unless_between` take inclusive UTC times, and the window can span midnight, such as `23:00` to `04:00`. They compare the minute the scheduler started in, so a window ending at `04:00` includes the `04:00` run.
-
-`when` and `skip` take async predicates that return `bool` or `laravel::Result<bool>` and can inject services. The task runs only if every `when` predicate passes and no `skip` predicate does.
+`between` and `unless_between` take inclusive UTC times, and the window can span midnight, such as `23:00` to `04:00`. They compare the minute the scheduler started in, so a window ending at `04:00` includes the `04:00` run. `when` and `skip` take async predicates that return `bool` or `laravel::Result<bool>` and can inject services. The task runs only if every `when` predicate passes and no `skip` predicate does.
 
 Malformed expressions, malformed times, and unsupported option combinations stop the application from starting, with an error that names the task.
 
@@ -156,41 +150,28 @@ On your server, add a single cron entry that runs your deployed application's `s
 * * * * * cd /path/to/app && ./app schedule:run >> /dev/null 2>&1
 ```
 
-`schedule:run` starts every task due in the current minute, in the order you defined them. Seconds don't matter, so running it at `12:00:47` still runs a task due at `12:00`. The scheduler doesn't catch up on missed minutes, and running the command twice in one minute runs its tasks twice, unless they use [`on_one_runner`](#running-on-one-runner).
-
-When a task fails, whether it returns an error, exits with a nonzero status, or panics, the scheduler reports the failure without stopping the other tasks. If any task, constraint, hook, or event listener fails, `schedule:run` exits with status `1`. On SIGINT or SIGTERM, it stops starting new tasks and waits for running ones to finish. `--quiet` hides progress messages but not errors.
+`schedule:run` starts every task due in the current minute, in the order you defined them. Seconds don't matter, so running it at `12:00:47` still runs a task due at `12:00`. The scheduler doesn't catch up on missed minutes, and running the command twice in one minute runs its tasks twice, unless they use [`on_one_runner`](#running-on-one-runner). When a task fails, whether it returns an error, exits with a nonzero status, or panics, the scheduler reports the failure without stopping the other tasks. If any task, constraint, hook, or event listener fails, `schedule:run` exits with status `1`. On SIGINT or SIGTERM, it stops starting new tasks and waits for running ones to finish. `--quiet` hides progress messages but not errors.
 
 <a name="running-the-scheduler-locally"></a>
 #### Running the scheduler locally
 
-You usually won't add a cron entry on your local machine. Instead, run `schedule:work`, which starts a fresh `schedule:run` process at the top of every minute and shows its output until you stop it.
+On your local machine, run `schedule:work` instead of adding a cron entry. It starts a fresh `schedule:run` process at the top of every minute and shows its output until you stop it.
 
 <a name="listing-tasks"></a>
 #### Listing tasks
 
-`schedule:list` shows every task with its schedule and next run time in UTC, without evaluating constraints or environment restrictions. Add `-v` to include the full process command line.
-
-`--json` emits the full JSON list regardless of verbosity:
+`schedule:list` shows every task with its schedule and next run time in UTC, without evaluating constraints or environment restrictions. Add `-v` to include the full process command line. `--json` emits the full JSON list regardless of verbosity:
 
 ```json
 [{"expression":"* * * * *","command":"probe","description":"probe","next_due_date":"2026-10-05 08:01:00 +00:00","next_due_date_human":"1 minute from now","timezone":"UTC","has_mutex":false,"repeat_seconds":null,"environments":[],"on_one_server":false}]
 ```
 
-These fields need some explanation:
-
-- `command` shows application commands with an `app` prefix, like `app emails:send 'Taylor' '--force'`. It shows callbacks by their function path, such as `app::console::prune`, or by the place where a closure was scheduled.
-- `description` is the task's `name`, or `null`.
-- `has_mutex` says whether the task's [overlap lock](#preventing-overlap) is currently held, and `on_one_server` says whether the task uses [`on_one_runner`](#running-on-one-runner).
-- `repeat_seconds` is the interval of a [sub-minute task](#sub-minute-tasks), or `null`.
-
-A task with no occurrence in the next four years makes `--json` fail rather than emit an empty date.
+In this list, `command` shows application commands with an `app` prefix, like `app emails:send 'Taylor' '--force'`, and callbacks by their function path, such as `app::console::prune`, or by the place where a closure was scheduled. `description` is the task's `name`, or `null`. `has_mutex` says whether the task's [overlap lock](#preventing-overlap) is currently held, `on_one_server` says whether the task uses [`on_one_runner`](#running-on-one-runner), and `repeat_seconds` is the interval of a [sub-minute task](#sub-minute-tasks), or `null`. A task with no occurrence in the next four years makes `--json` fail rather than emit an empty date.
 
 <a name="concurrent-tasks"></a>
 ## Concurrent tasks
 
-Due tasks start in the order you defined them but run concurrently, so they can finish in any order. `schedule:run` waits for every task and its hooks before it exits.
-
-When the tasks after one should wait for it to finish, mark it `sequential`:
+Due tasks start in the order you defined them but run concurrently, so they can finish in any order. `schedule:run` waits for every task and its hooks before it exits. When the tasks after one should wait for it to finish, mark it `sequential`:
 
 ```rust
 schedule.command("reports:generate").hourly();
@@ -200,9 +181,7 @@ schedule.call(check_status).hourly();
 
 Here, `check_status` waits for reconciliation to finish, but reconciliation doesn't wait for the report that started before it. If several steps must always run together, put them in one callback or command.
 
-A task never runs twice at once within one `schedule:run`. If a sub-minute repeat comes due while the previous one is still running, the scheduler skips it rather than queuing it. To prevent overlap across invocations and servers, use [`without_overlapping`](#preventing-overlap).
-
-The scheduler doesn't limit how many tasks run at once, so keep your database connections, memory, and external rate limits in mind. Move blocking or CPU-heavy callback work off the async runtime with the [task](tasks.md) APIs.
+A task never runs twice at once within one `schedule:run`. To prevent overlap across invocations and servers, use [`without_overlapping`](#preventing-overlap). The scheduler doesn't limit how many tasks run at once. Move blocking or CPU-heavy callback work off the async runtime with the [task](tasks.md) APIs.
 
 <a name="running-on-one-runner"></a>
 ## Running on one runner
@@ -218,9 +197,7 @@ pub(crate) fn schedule(schedule: &mut Schedule, _: &Config) {
 }
 ```
 
-A runner is one `schedule:run` invocation, whether competing invocations run on one server or several. The first invocation to reach a task takes an atomic [cache lock](cache.md#atomic-locks) for that task and minute, and runs it. The others skip the task and dispatch `ScheduledTaskSkipped`. A sub-minute task's repeats stay with the invocation that won the minute. A task skipped by its constraints doesn't claim the minute.
-
-The claim lasts an hour and isn't released when the task finishes, so a late invocation can't run the task again for that minute. If the winner crashes, no other invocation takes over its remaining repeats, but the next minute is a fresh election.
+A runner is one `schedule:run` invocation, whether competing invocations run on one server or several. The first invocation to reach a task takes an atomic [cache lock](cache.md#atomic-locks) for that task and minute, and runs it. The others skip the task and dispatch `ScheduledTaskSkipped`. A sub-minute task's repeats stay with the invocation that won the minute. A task skipped by its constraints doesn't claim the minute. The claim lasts an hour and isn't released when the task finishes, so a late invocation can't run the task again for that minute.
 
 > [!WARNING]
 > `on_one_runner` doesn't stop a long task from overlapping the next minute's run. Use [`without_overlapping`](#preventing-overlap) for that. Neither method guarantees exactly one run. A lost cache or an expired lock can allow another run.
@@ -228,11 +205,9 @@ The claim lasts an hour and isn't released when the task finishes, so a late inv
 <a name="shared-cache-requirements"></a>
 ### Shared cache requirements
 
-Elections use the default cache store, or the store you select with `schedule.use_cache`, which applies to the whole schedule, including packages' tasks.
+Elections use the default cache store, or the store you select with `schedule.use_cache`, which applies to the whole schedule, including packages' tasks. Every server must use the same shared store and cache prefix, with synchronized clocks and the same schedule. The `database` store works once you've created its [lock table](cache.md#the-database-lock-table). The `memory` store coordinates only within one application, and `discard` doesn't coordinate at all. Avoid a `failover` store over independent backends too, because servers that fail over differently can both win.
 
-Every server must use the same shared store and cache prefix, with synchronized clocks and the same schedule. The `database` store works once you've created its [lock table](cache.md#the-database-lock-table). The `memory` store coordinates only within one application, and `discard` doesn't coordinate at all. Avoid a `failover` store over independent backends too, because servers that fail over differently can both win.
-
-If the store is missing, doesn't support locks, or fails, the task fails safely. It doesn't run, the scheduler dispatches `ScheduledTaskFailed`, and `schedule:run` exits with status `1`. Other tasks still run, and a later repeat may try again.
+If the store is missing, doesn't support locks, or fails, the task doesn't run. The scheduler dispatches `ScheduledTaskFailed`, and `schedule:run` exits with status `1`. Other tasks still run, and a later repeat may try again.
 
 <a name="stable-definition-identities"></a>
 ### Stable task identities
@@ -264,11 +239,9 @@ schedule.call(sync_accounts)
     .without_overlapping_for(10.minutes());
 ```
 
-The lock expires after 24 hours unless you choose another duration with `without_overlapping_for`, and the scheduler never renews it. Choose a duration longer than the task's longest run, including its hooks. If the lock expires mid-run, another run can start, and a crash leaves the lock in place until it expires.
+The lock expires after 24 hours unless you choose another duration with `without_overlapping_for`, and the scheduler never renews it. Choose a duration longer than the task's longest run, including its hooks. If the lock expires mid-run, another run can start, and a crash leaves the lock in place until it expires. The lock uses the same store and [task identity](#stable-definition-identities) as `on_one_runner`, and the scheduler holds it through the task's hooks. A run that the lock skips dispatches `ScheduledTaskSkipped` and runs no hooks. If the cache fails, the task fails rather than running unprotected.
 
-The lock uses the same store and [task identity](#stable-definition-identities) as `on_one_runner`, and the scheduler holds it through the task's hooks. A run that the lock skips dispatches `ScheduledTaskSkipped` and runs no hooks. If the cache fails, the task fails rather than running unprotected.
-
-The two methods work together. `on_one_runner` picks one invocation per minute, and `without_overlapping` makes sure that run doesn't overlap a previous one:
+Combine the two methods so that `on_one_runner` picks one invocation per minute and `without_overlapping` keeps that run from overlapping a previous one:
 
 ```rust
 schedule.command("reports:generate")
@@ -292,19 +265,15 @@ cargo run -- schedule:clear-cache
 <a name="sub-minute-tasks"></a>
 ## Sub-minute tasks
 
-Cron's smallest unit is a minute, but you can run a task as often as every second:
+You can run a task as often as every second:
 
 ```rust
 schedule.call(check_status).name("check-status").every_ten_seconds().weekdays();
 ```
 
-The cron expression still chooses the eligible minutes, and the interval repeats the task within them. Calendar methods can narrow those minutes further, so `every_ten_seconds().hourly()` repeats during the first minute of every hour.
+The cron expression still chooses the eligible minutes, and the interval repeats the task within them. Calendar methods can narrow those minutes further, so `every_ten_seconds().hourly()` repeats during the first minute of every hour. When any due task repeats, `schedule:run` stays alive until the end of the minute. Intervals count from when the command started, so starting at `12:00:23` runs an `every_ten_seconds` task right away, then around `:33`, `:43`, and `:53`. Each repeat checks the task's `when` and `skip` constraints again.
 
-When any due task repeats, `schedule:run` stays alive until the end of the minute. Intervals count from when the command started, so starting at `12:00:23` runs an `every_ten_seconds` task right away, then around `:33`, `:43`, and `:53`. Each repeat checks the task's `when` and `skip` constraints again.
-
-Repeats are best-effort. The scheduler skips a repeat that comes due while the previous run is still going, and never catches up on missed repeats. No new repeats start after the minute ends, though running ones finish normally. On SIGINT or SIGTERM, the scheduler stops starting repeats right away.
-
-Keep sub-minute tasks short, and use [`on_one_runner`](#running-on-one-runner) when several servers run the scheduler.
+Repeats are best-effort. The scheduler skips, rather than queues, a repeat that comes due while the previous run is still going, and never catches up on missed repeats. No new repeats start after the minute ends, though running ones finish normally. On SIGINT or SIGTERM, the scheduler stops starting repeats right away. Keep sub-minute tasks short, and use [`on_one_runner`](#running-on-one-runner) when several servers run the scheduler.
 
 For work that repeats inside each server process, such as flushing view counts buffered in memory, use a [tick](tasks.md#ticks) instead. Ticks run inside `serve` and need no cron entry.
 
@@ -333,9 +302,7 @@ schedule.command("reports:generate")
     });
 ```
 
-`before` hooks take the same arguments as callbacks. The other hooks take an `Event<TaskResult>` and can inject services too. The `TaskResult` holds the `task`, its `exit_code`, `error`, `duration`, and `output` path. The `error` is a `laravel::Error`, so a hook can check its type with `is`. The `exit_code` is absent for errors and signals. The scheduler doesn't keep output in memory, so read the output file if you need it.
-
-A failing `before` hook stops the task from running and counts as a failure. Completion hooks run in order even after failures, and the scheduler reports one hook's error without stopping the next hook. Skipped tasks don't run hooks.
+`before` hooks take the same arguments as callbacks. The other hooks take an `Event<TaskResult>` and can inject services too. The `TaskResult` holds the `task`, its `exit_code`, `error`, `duration`, and `output` path. The `error` is a `laravel::Error`, so a hook can check its type with `is`. The `exit_code` is absent for errors and signals. The scheduler doesn't keep output in memory, so read the output file if you need it. A failing `before` hook stops the task from running and counts as a failure. Completion hooks run in order even after failures, and the scheduler reports one hook's error without stopping the next hook. Skipped tasks don't run hooks.
 
 <a name="lifecycle-events"></a>
 ## Lifecycle events
@@ -349,9 +316,7 @@ The scheduler dispatches [events](events.md) from `laravel::schedule::events` as
 | `ScheduledTaskSkipped` | A due task is skipped by a constraint, a lost election, or an overlap lock |
 | `ScheduledTaskFailed` | A task, constraint, cache lock, or hook fails |
 
-A failed task dispatches `ScheduledTaskFinished` and then `ScheduledTaskFailed`. A constraint or election failure dispatches only `ScheduledTaskFailed`. Tasks excluded by their environment or calendar dispatch nothing. The scheduler reports a listener's error, which makes `schedule:run` fail but doesn't stop any task.
-
-While a task runs, its description is available to your logs as the `scheduled_task` [context](context.md) value, and its log lines carry a `scheduled_task` [span](logging.md#command-context) for tracing tools.
+A failed task dispatches `ScheduledTaskFinished` and then `ScheduledTaskFailed`. A constraint or election failure dispatches only `ScheduledTaskFailed`. Tasks excluded by their environment or calendar dispatch nothing. The scheduler reports a listener's error, which makes `schedule:run` fail but doesn't stop any task. While a task runs, its description is available to your logs as the `scheduled_task` [context](context.md) value, and its log lines carry a `scheduled_task` [span](logging.md#command-context) for tracing tools.
 
 <a name="testing"></a>
 ## Testing
@@ -366,13 +331,9 @@ app.command("schedule:run").await.assert_successful();
 app.command("schedule:list --json").await.assert_successful();
 ```
 
-Callbacks and external programs run normally. Scheduled application commands run in the test's own process rather than launching a new one, and their output is still written to any output file.
-
-Time travel picks the minute `schedule:run` starts in, but doesn't advance sub-minute repeats. To test repeats without waiting, enable Tokio's `test-util` feature in your dev dependencies and use `#[tokio::test(start_paused = true)]`, which skips idle timers.
+Callbacks and external programs run normally. Scheduled application commands run in the test's own process rather than launching a new one, and their output is still written to any output file. Time travel picks the minute `schedule:run` starts in, but doesn't advance sub-minute repeats. To test repeats without waiting, enable Tokio's `test-util` feature in your dev dependencies and use `#[tokio::test(start_paused = true)]`, which skips idle timers.
 
 <a name="current-scope"></a>
 ## Current scope
 
-The scheduler doesn't support `run_in_background`, URL pinging, or emailing output yet. It also has no pause command, no interrupt command, and no maintenance mode integration. For long-running work, [dispatch a queued job](queues.md#dispatching-jobs) from a scheduled callback.
-
-`task::background` and `event::dispatch_background` are best-effort, in-process work rather than durable queues. `schedule:run` [waits for them](console.md#background-work) after its tasks finish, for up to `SERVER_SHUTDOWN_TIMEOUT`, then cuts them off.
+The scheduler doesn't support `run_in_background`, URL pinging, or emailing output yet. It also has no pause command and no maintenance mode integration. For long-running work, [dispatch a queued job](queues.md#dispatching-jobs) from a scheduled callback. `task::background` and `event::dispatch_background` are best-effort, in-process work rather than durable queues. `schedule:run` [waits for them](console.md#background-work) after its tasks finish, for up to `SERVER_SHUTDOWN_TIMEOUT`, then cuts them off.

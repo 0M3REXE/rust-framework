@@ -8,9 +8,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-The skeleton gives your routes, handlers, middleware, and frontend files a predictable place to live. The layout suits applications large and small, but you can organize your modules however you like.
+A new Laravel Omega application gives your routes, handlers, middleware, and frontend files a predictable home, so you and your teammates always know where to look. You're free to organize your modules however you like.
 
-Here's everything a new application starts with:
+A new application starts with these files:
 
 ```text
 .
@@ -79,7 +79,7 @@ Here's everything a new application starts with:
     └── welcome.rs
 ```
 
-A few more appear once you start working, and Git ignores all of them: Cargo's `target/`, npm's `node_modules/`, Vite's built assets in `public/build/`, the SSR bundle in `bootstrap/ssr/`, and the `.env` file you copy from `.env.example`.
+Git ignores the paths that appear once you start working: Cargo's `target/`, npm's `node_modules/`, Vite's built assets in `public/build/`, the SSR bundle in `bootstrap/ssr/`, and the `.env` file you copy from `.env.example`.
 
 <a name="the-root-directory"></a>
 ## The root directory
@@ -105,7 +105,7 @@ A few more appear once you start working, and Git ignores all of them: Cargo's `
 | `src/main.rs` | The binary, which serves your application or runs a [console command](console.md). |
 | `src/app.rs` | Configures your application: its config, commands, schedule, packages' [service providers](providers.md), routes, and middleware. `app::configure()` returns the builder, and `app::create()` builds it. |
 | `src/testing.rs` | Creates an isolated application for `#[laravel::test]`. Customize its test configuration here. |
-| `src/config/` | Your [config files](configuration.md#config-files). A new application configures its cache stores, CORS, database connections, and queue connections here, and `.env` and Laravel Omega's defaults cover the rest. |
+| `src/config/` | Your [config files](configuration.md#config-files). A new application has files for cache stores, CORS, database connections, and queue connections. `.env` and Laravel Omega's defaults cover the rest. |
 | `src/console/` | Your [console commands](console.md#writing-commands), such as the example `inspire` command, and the [schedule](scheduling.md) that runs them. |
 | `src/events/` | Your [events](events.md). |
 | `src/listeners/` | Their listeners, [discovered](events.md#discovering-tagged-listeners) by their `#[listener]` attribute. |

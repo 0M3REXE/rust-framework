@@ -34,9 +34,9 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega logs users in with the [session](session.md). Once a user logs in, the session remembers them, and every later request knows who they are. A remember cookie can keep them logged in after the session ends.
+Laravel Omega handles logins, sessions, remember cookies, and password resets for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
 
-You decide where users live, and you implement two traits that tell Laravel Omega how to find them. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
+You decide where users live and implement two traits that tell Laravel Omega how to find them. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
 
 ```rust
 use laravel::auth::Auth;
@@ -58,7 +58,7 @@ Authentication needs a session, so it works on routes in the `web` group.
 <a name="your-user-type"></a>
 ### Your user type
 
-Implement `Authenticatable` for your user type. It gives the user's ID, their password hash, and their remember token:
+Implement `Authenticatable` for your user type. It returns the user's ID, password hash, and remember token:
 
 ```rust
 use laravel::auth::Authenticatable;
@@ -93,7 +93,7 @@ impl Authenticatable for User {
 
 The session and the remember cookie store the ID, so the ID type must implement `Serialize` and `Deserialize`, as numbers and strings do. [`PasswordHash`](hashing.md#storing-hashes) doesn't implement `Serialize`, so a JSON response can't include the hash by accident.
 
-Your `users` table needs a nullable `password` column for the hash and a nullable `remember_token` column of at least 60 characters. Laravel Omega doesn't create the table. On PostgreSQL, a table for the `User` above looks like this:
+Your `users` table needs a nullable `password` column and a nullable `remember_token` column of at least 60 characters. Laravel Omega doesn't create the table. On PostgreSQL, a table for the `User` above looks like this:
 
 ```sql
 CREATE TABLE users (
@@ -144,9 +144,9 @@ impl UserProvider for Users {
 }
 ```
 
-`find_for_login` finds the user for a login form. `find` finds the logged-in user again on every later request, from the ID in the session or the remember cookie.
+`find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie.
 
-To keep some users from logging in, such as another tenant's users, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
+To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
 
 ```rust
 async fn find(&self, id: &i64) -> laravel::Result<Option<User>> {
@@ -158,12 +158,12 @@ async fn find_for_login(&self, email: &str) -> laravel::Result<Option<User>> {
 }
 ```
 
-The provider is an ordinary service, so register it as you would any other, such as with a [service function](container.md#service-functions) or by deriving `Service`.
+Register the provider as you would any other service, such as with a [service function](container.md#service-functions) or by deriving `Service`.
 
 <a name="registering-a-guard"></a>
 ### Registering the session guard
 
-The session guard ties your provider to the session. Register it in `src/app.rs`:
+Register the session guard, which ties your provider to the session, in `src/app.rs`:
 
 ```rust
 Application::configure()
@@ -178,7 +178,7 @@ Application::configure()
 
 An application has one session guard, for one user type. `Auth<User>`, `Authenticated<User>`, `Authenticate`, and `RedirectIfAuthenticated` all use it. Its remember cookie is `remember_web`.
 
-To give some users more access, such as administrators, store a role on your `User` and check it in your handlers or middleware, as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate another kind of user without a session, such as an API client.
+For roles such as administrators, store the role on your `User` and check it as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -213,16 +213,16 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 }
 ```
 
-When the user isn't found, has no password, or the password doesn't match, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. A failure takes as long whether or not the account exists, so the form doesn't reveal who has one.
+When the user isn't found, has no password, or the password doesn't match, `attempt` fails as a [validation](validation.md) error does. The browser goes back to the form with "These credentials do not match our records." on the `email` field, and a JSON client gets a `422`. A failure takes as long whether or not the account exists.
 
-On success, `attempt` gives the session a new ID to prevent session fixation, stores the user in the session, and returns the user. When the user's password hash [needs rehashing](hashing.md#determining-if-a-password-needs-to-be-rehashed), such as after you raise `BCRYPT_ROUNDS`, `attempt` stores a new hash first. As any new hash does, the new hash [logs the user out](#changing-a-password) of their other devices.
+On success, `attempt` gives the session a new ID to prevent session fixation, stores the user in the session, and returns the user. When the user's password hash [needs rehashing](hashing.md#determining-if-a-password-needs-to-be-rehashed), such as after you raise `BCRYPT_ROUNDS`, `attempt` stores a new hash first. Like any new hash, it [logs the user out](#changing-a-password) of their other devices.
 
 `Redirect::intended` sends the user to the page they tried to visit before [`Authenticate`](#redirecting-guests) sent them to log in, or else to the route you give it.
 
 <a name="handling-a-failed-login-yourself"></a>
 ### Handling a failed login yourself
 
-`attempt` calls `validate`, then `login`. To decide what a failed login does, call the two yourself. `validate` returns the user whose credentials match, without logging them in:
+`attempt` calls `validate`, then `login`. To decide what a failed login does, call them yourself. `validate` returns the user whose credentials match, without logging them in:
 
 ```rust
 use laravel::auth::Auth;
@@ -246,9 +246,7 @@ pub async fn login(auth: Auth<User>, Valid(form): Valid<Login>) -> laravel::Resu
 }
 ```
 
-Here, `find_for_login` returns suspended users, so the handler can tell them why they can't log in. Leave them out of `find`, so suspending a user also logs them out.
-
-Like `attempt`, `validate` takes as long to fail whether or not the account exists, and it replaces outdated hashes.
+Here, `find_for_login` returns suspended users so the handler can tell them why they can't log in. Leave them out of `find`, so suspending a user also logs them out. Like `attempt`, `validate` takes as long to fail whether or not the account exists, and it replaces outdated hashes.
 
 <a name="logging-in-a-user-you-already-have"></a>
 ### Logging in a user you already have
@@ -274,7 +272,7 @@ pub async fn sign_up(auth: Auth<User>, users: Inject<Users>, Valid(form): Valid<
 <a name="remembering-users"></a>
 ### Remembering users
 
-`remember(true)` also sets an encrypted remember cookie that lasts 400 days. After the session ends, the cookie logs the user in on their next visit and starts a new session. The cookie holds the user's remember token. Your provider stores the token the first time the user asks to be remembered. [Logging out](#logging-out) gives the user a new token, which logs out their remember cookies everywhere.
+`remember(true)` also sets an encrypted remember cookie that lasts 400 days. After the session ends, the cookie logs the user in on their next visit and starts a new session. The cookie holds the user's remember token, which your provider stores the first time the user asks to be remembered. [Logging out](#logging-out) gives the user a new token, which logs out their remember cookies everywhere.
 
 <a name="retrieving-the-logged-in-user"></a>
 ## Retrieving the logged-in user
@@ -305,13 +303,13 @@ pub async fn home(auth: Auth<User>) -> laravel::Result<Response> {
 }
 ```
 
-Where you have a `Request` but no extractors, such as in Inertia's [`share`](inertia.md#shared-data), call `request.user()`. Annotate the user type, because nothing else in that code tells Rust which type you want:
+Where you have a `Request` but no extractors, such as in Inertia's [`share`](inertia.md#shared-data), call `request.user()` and annotate the user type:
 
 ```rust
 let user: Option<User> = request.user().await?;
 ```
 
-`Auth`, `Authenticated`, and `request.user()` read the same state. Laravel Omega loads the user once per request, from the session or else from a remember cookie. Each call returns a clone of that user. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
+`Auth`, `Authenticated`, and `request.user()` read the same user, which Laravel Omega loads once per request from the session or else a remember cookie. Each call returns a clone. On `Auth`, `id` returns the user's ID, and `check` returns whether a user is logged in.
 
 `Auth` works wherever extractors do, such as middleware and [broadcast channel](broadcasting.md#authorizing-subscriptions) callbacks.
 
@@ -351,9 +349,7 @@ route.middleware(RedirectIfAuthenticated).group(|route| {
 <a name="authorization"></a>
 ## Authorization
 
-Authentication finds out who the user is. Authorization decides what they may do. Laravel Omega has no gates or policies. Write each rule as a method on your own type, and check it where you load the record.
-
-For a rule about one record, such as "only a post's author can edit it", check the rule in the handler:
+Laravel Omega has no gates or policies. Write each rule as a method on your own type, and check it where you load the record. For a rule about one record, such as "only a post's author can edit it", check the rule in the handler:
 
 ```rust
 use laravel::auth::Authenticated;
@@ -376,7 +372,7 @@ pub async fn edit(user: Authenticated<User>, posts: Inject<Posts>, Params(id): P
 
 `or_abort(404)` responds with a `404` when the post doesn't exist, and `abort_unless` responds with a `403` when the rule fails. To hide a post from users who may not see it, use `404` instead of `403`.
 
-A rule about the user alone, such as an administrator role, works the same way: `laravel::abort_unless(user.is_admin, 403)?`. For a rule like that, a form type's [`authorize`](validation.md#authorizing-the-request) also works. Don't check a record's owner in `authorize`. It gets only the request, so it would load the post, and the handler would load the post again.
+A rule about the user alone works the same way, such as `laravel::abort_unless(user.is_admin, 403)?`. A form type's [`authorize`](validation.md#authorizing-the-request) also works for such rules. Don't check a record's owner in `authorize`, because it gets only the request, so the post would load twice.
 
 <a name="sharing-a-check-between-handlers"></a>
 ### Sharing a check between handlers
@@ -406,7 +402,7 @@ impl<S: Send + Sync> FromRequestParts<S> for EditablePost {
 }
 ```
 
-Then take the extractor as a handler argument. The handler runs only for the post's author:
+Take the extractor as a handler argument, and the handler runs only for the post's author:
 
 ```rust
 pub async fn edit(EditablePost(post): EditablePost) -> laravel::Result<Response> {
@@ -421,29 +417,6 @@ pub async fn edit(EditablePost(post): EditablePost) -> laravel::Result<Response>
 
 ```rust
 use laravel::auth::Auth;
-use laravel::prelude::*;
-
-pub async fn logout(auth: Auth<User>) -> laravel::Result<Redirect> {
-    auth.logout().await?;
-
-    Ok(Redirect::to("/"))
-}
-```
-
-It gives the user a new remember token and deletes the remember cookie. Then it removes the session's data and gives the session a new ID and CSRF token.
-
-After a logout, the browser's back button can still show pages from the user's session, because the browser keeps them in its history. With Inertia, encrypt the history of every page in your [Inertia middleware](inertia.md#the-inertia-middleware):
-
-```rust
-fn configure(&self, config: inertia::Config) -> inertia::Config {
-    config.encrypt_history(true)
-}
-```
-
-Then clear the history when the user logs out:
-
-```rust
-use laravel::auth::Auth;
 use laravel::inertia::Inertia;
 use laravel::prelude::*;
 
@@ -455,7 +428,15 @@ pub async fn logout(auth: Auth<User>, inertia: Inertia) -> laravel::Result<Redir
 }
 ```
 
-`clear_history` makes the next page delete the encrypted history, so the back button can't restore those pages.
+`logout` gives the user a new remember token and deletes the remember cookie. Then it removes the session's data and gives the session a new ID and CSRF token.
+
+After a logout, the browser's back button can still show pages from the user's session. With Inertia, encrypt the history of every page in your [Inertia middleware](inertia.md#the-inertia-middleware), and call `clear_history` when the user logs out, as above. The next page then deletes the encrypted history, so the back button can't restore those pages. Without Inertia, leave out the `Inertia` argument and the `clear_history` call.
+
+```rust
+fn configure(&self, config: inertia::Config) -> inertia::Config {
+    config.encrypt_history(true)
+}
+```
 
 <a name="logging-out-other-devices"></a>
 ### Logging out other devices
@@ -488,12 +469,12 @@ pub async fn logout_other_devices(auth: Auth<User>, Valid(form): Valid<LogoutOth
 }
 ```
 
-Every hash has a new random salt, so the stored hash changes even though the password stays the same. As with a new password, sessions and remember cookies on other devices stop working.
+Each hash has a new random salt, so the stored hash changes even though the password doesn't, and sessions and remember cookies on other devices stop working.
 
 <a name="request-guards"></a>
 ## Authenticating requests without a session
 
-Some requests carry their own credentials, such as an API key in the `Authorization` header. To authenticate these requests, implement `RequestGuard` for a [service](container.md). Its `user` method returns the user that the request authenticates, or `None`:
+To authenticate requests that carry their own credentials, such as an API key in the `Authorization` header, implement `RequestGuard` for a [service](container.md). Its `user` method returns the user that the request authenticates, or `None`:
 
 ```rust
 use laravel::auth::RequestGuard;
@@ -520,7 +501,7 @@ impl RequestGuard for ApiKeys {
 
 `find_by_api_key` is a method you write. Store a hash of each API key instead of the key, and find the user by that hash.
 
-To protect routes with the guard, use `Authenticate::via`. It resolves the guard from the container and runs it for each request:
+To protect routes with the guard, use `Authenticate::via`, which resolves the guard and runs it for each request:
 
 ```rust
 use laravel::auth::Authenticate;
@@ -541,11 +522,9 @@ pub async fn index(user: Authenticated<User>, orders: Inject<Orders>) -> laravel
 }
 ```
 
-A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Omega registers it for you. The guard's user type must still implement `Authenticatable`.
+A request guard needs no `with_auth` call, no `UserProvider`, and no session, so it works on routes in the `api` group. If the guard derives `Service`, Laravel Omega registers it for you. The guard's user type must still implement `Authenticatable`. One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
 
-`login`, `attempt`, `validate`, `logout`, and `update_password` need a session. They also work only for the session guard's user type. Routes in the `api` group have no session, so these methods return a server error there.
-
-One user type can use a different guard on each route, such as `Authenticate::via::<ApiKeys>()` for your API and `Authenticate` for your pages.
+`login`, `attempt`, `validate`, `logout`, and `update_password` need a session and work only for the session guard's user type. Routes in the `api` group have no session, so these methods return a server error there.
 
 In tests, [`acting_as`](#testing) works on routes that a request guard protects. The guard doesn't run for those requests.
 
@@ -557,12 +536,12 @@ In tests, [`acting_as`](#testing) works on routes that a request guard protects.
 
 Use `laravel::hash::Password` for password fields in forms. Its debug output is `Password([redacted])`, and it doesn't serialize, so a form struct can't write the password to a log line or a response. `hash::make` and `hash::check` take it directly.
 
-In a struct that derives `Validate`, a `Password` field must be a string of at most 72 bytes, because bcrypt uses no more. A longer password fails validation with a message on its field. Other rules, such as `min_length` and `confirmed`, work as they do on a `String`.
+In a struct that derives `Validate`, a `Password` field must be a string of at most 72 bytes. A longer password fails validation with a message on its field. Other rules, such as `min_length` and `confirmed`, work as they do on a `String`.
 
 <a name="changing-a-password"></a>
 ### Changing a password
 
-The session and the remember cookie keep a fingerprint of the user's password hash. When the hash changes, sessions and remember cookies made before the change no longer log the user in. Changing a password logs the user out on every device, including any an attacker is using.
+When the user's password hash changes, sessions and remember cookies made before the change no longer log the user in. Changing a password logs the user out on every device, including any an attacker is using.
 
 To change the logged-in user's password, use `update_password`. It hashes the password, stores the hash with your provider's `update_password`, and keeps the current device logged in with a new session ID:
 
@@ -596,9 +575,7 @@ pub async fn update(auth: Auth<User>, Valid(form): Valid<UpdatePassword>) -> lar
 
 The [`current_password`](validation.md#current-password) rule rejects the form when its field doesn't match the logged-in user's password. To check a password yourself, call `auth.check_password(&password)`. It returns whether the password matches, and `false` for a guest.
 
-With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. With the `file`, `redis`, and `cookie` drivers, those sessions last until they expire, but their old fingerprint stops them from logging the user in.
-
-If you store a new hash another way, such as from a console command, the user's existing sessions and remember cookies also stop working.
+With the `database` and `memory` session drivers, `update_password` also deletes the user's other sessions. With the `file`, `redis`, and `cookie` drivers, those sessions last until they expire but no longer log the user in. A hash you store another way, such as from a console command, also logs out existing sessions and remember cookies.
 
 <a name="users-without-passwords"></a>
 ### Users without passwords
@@ -608,9 +585,9 @@ A user whose `auth_password` is `None`, such as one who signs in through another
 <a name="resetting-passwords"></a>
 ## Resetting passwords
 
-A user who forgot their password asks for a reset link. The link holds a token, and the page it opens lets the user choose a new password. `Passwords<User>` makes and checks the tokens, and saves the new password. Your application sends the email.
+Laravel Omega takes care of reset tokens, so your application only sends the email and shows the forms. `Passwords<User>` makes and checks the tokens and saves the new password.
 
-A reset needs the four routes below. Put them in the `web` group, behind `RedirectIfAuthenticated`, because only guests need them:
+A reset needs the four routes below. Put them in the `web` group, behind `RedirectIfAuthenticated`:
 
 ```rust
 use laravel::auth::RedirectIfAuthenticated;
@@ -664,14 +641,14 @@ pub async fn send_reset_link(
 
 Put the email in the link exactly as you passed it to `send_reset_link`. The token works only with that email, so a link stops working once the user changes their email.
 
-The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, so its content doesn't reveal who has an account. Its timing can: for an account, `send_reset_link` stores a token and runs your closure, so the response takes longer. The closure [queues](mail.md#queueing-mail) the email, so the response doesn't wait for the mail provider. The queue holds queued email encrypted, so the token in the link stays secret.
+The closure runs only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, `send_reset_link` does nothing. The response is the same either way, but for an account it takes longer, because `send_reset_link` stores a token and runs your closure. [Queue](mail.md#queueing-mail) the email, as above, so the response doesn't wait for the mail provider. The queue encrypts queued email, so the token stays secret.
 
 A new link replaces the user's previous one, so only the newest link works. If the closure returns an error, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
 
 <a name="resetting-the-password"></a>
 ### Resetting the password
 
-The link opens your reset page, with the token in its path and the email in its query string. The page shows a form with the email, a new password, and the token in a hidden field:
+The link opens your reset page with the token in its path and the email in its query string. The page shows a form with the email, a new password, and the token in a hidden field:
 
 ```rust
 use laravel::auth::Passwords;
@@ -705,15 +682,13 @@ pub async fn reset_password(passwords: Passwords<User>, Valid(form): Valid<Reset
 }
 ```
 
-Make the email field read-only, with `autocomplete="username"`. A password manager then saves the new password for that account.
+Make the email field read-only, with `autocomplete="username"`, so a password manager saves the new password for that account.
 
 `reset` checks that the token is the live token of the user that `find_for_login` finds for the email, and that the token was sent for that email. Then it hashes the password, deletes the token, and stores the hash with your provider's `update_password`. A token works once, for 60 minutes.
 
 When the token doesn't check out, `reset` fails as a [validation](validation.md) error does. The browser goes back to the form with "This password reset token is invalid." on the `email` field, and a JSON client gets a `422`. A failed check leaves the token in place, so a wrong guess doesn't cancel the user's link.
 
-The new hash logs the user out of every session and remember cookie, as [changing a password](#changing-a-password) does. With the `database` and `memory` session drivers, `reset` also deletes the user's stored sessions.
-
-The reset also works for a [user without a password](#users-without-passwords). It gives them their first one.
+The new hash logs the user out of every session and remember cookie, as [changing a password](#changing-a-password) does. With the `database` and `memory` session drivers, `reset` also deletes the user's stored sessions. A reset also gives a [user without a password](#users-without-passwords) their first one.
 
 <a name="logging-in-after-a-reset"></a>
 ### Logging the user in after a reset
@@ -759,9 +734,9 @@ pub async fn show_reset_password(
 <a name="where-tokens-are-stored"></a>
 ### Where tokens are stored
 
-The [cache](cache.md)'s default store, which `CACHE_STORE` names, keeps each user's token for 60 minutes. It stores an HMAC of the token and the email it was sent for, keyed with your `APP_KEY`, not the token itself. Tokens made before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`.
+The [cache](cache.md)'s default store, which `CACHE_STORE` names, keeps each user's token for 60 minutes. It stores an HMAC keyed with your `APP_KEY`, not the token itself. Tokens made before you rotate the key keep working while the old key is in `APP_PREVIOUS_KEYS`.
 
-Every server that handles requests must share the store. A link made on one server must work on the next. Behind a load balancer, use a shared store such as `database` or `redis`, not `memory`. The `discard` store keeps nothing, so no link works with it. Running `cache:clear` deletes every outstanding token, and users with those links ask for new ones.
+Every server that handles requests must share the store, so behind a load balancer, use a shared store such as `database` or `redis`, not `memory`. With the `discard` store, no link works. Running `cache:clear` deletes every outstanding token.
 
 The request log records each request's path. For the reset page, the path includes the token, which works until the user resets their password or 60 minutes pass.
 

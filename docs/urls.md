@@ -16,12 +16,12 @@
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega provides several helpers that generate URLs to your routes and paths. Use them to build links in your templates and API responses, and to redirect users elsewhere in your application.
+Laravel Omega's URL helpers build links to your routes and paths for templates, API responses, and redirects. Because a link names the route's handler, it follows the route when its URI changes, and the compiler catches every link to a handler you rename or remove.
 
 <a name="urls-for-routes"></a>
 ## URLs for routes
 
-Laravel Omega routes don't have names. Instead, a route is identified by its handler, so you generate a route's URL from the handler itself:
+Routes don't have names. Generate a route's URL from its handler:
 
 ```rust
 // route.get("/users/{user}", users::show);
@@ -29,29 +29,22 @@ Laravel Omega routes don't have names. Instead, a route is identified by its han
 let url = laravel::url::route(users::show, 1)?;    // "http://example.com/users/1"
 ```
 
-When a route's URI changes, its links follow. The handler is a real function, so if you rename or remove it, every link to it fails to compile.
-
 Templates can't name a function, so they use the handler's path instead: `{{ route("posts::show", post) }}`. See [Templates](templates.md#urls).
 
 <a name="route-parameters"></a>
 ### Route parameters
 
-Parameters fill the route's `{placeholders}` in order. Pass a single value, a tuple of values, or `()` for none:
+Positional parameters fill the route's `{placeholders}` in order. Pass a single value, a tuple of values, or `()` for none. You can also pass parameters by name, and named parameters that don't match a placeholder go into the query string:
 
 ```rust
 laravel::url::route(home, ())?;                         // "http://example.com"
 laravel::url::route(users::show, 1)?;                   // "http://example.com/users/1"
 laravel::url::route(comments::show, (1, 2))?;           // "http://example.com/posts/1/comments/2"
-```
-
-You can also pass parameters by name. Parameters that don't match a placeholder go into the query string:
-
-```rust
 laravel::url::route(users::index, [("page", 2)])?;      // "http://example.com/users?page=2"
 laravel::url::route(users::show, [("user", "1"), ("tab", "posts")])?;  // "http://example.com/users/1?tab=posts"
 ```
 
-Laravel Omega percent-encodes the values for you. To leave out trailing optional parameters, don't pass them:
+Laravel Omega percent-encodes the values. To leave out trailing optional parameters, don't pass them:
 
 ```rust
 // route.get("/archive/{year?}/{month?}", archive::show);
@@ -61,7 +54,7 @@ laravel::url::route(archive::show, 2026)?;        // "http://example.com/archive
 laravel::url::route(archive::show, (2026, 10))?;   // "http://example.com/archive/2026/10"
 ```
 
-An `Option` that's `None` leaves out its parameter, so you can pass the values your handler received: `laravel::url::route(archive::show, (year, month))?`. You can't skip an optional segment in the middle. Passing only `month` fails, because the URL would read it as the `year`.
+A `None` leaves out its parameter, so you can pass the `Option` values your handler received: `laravel::url::route(archive::show, (year, month))?`. You can't skip an optional segment in the middle. Passing only `month` fails, because the URL would read it as the `year`.
 
 <a name="domain-parameters"></a>
 ### Domain parameters
@@ -80,12 +73,12 @@ laravel::url::route(users::show, ("acme", 42))?;
 // "http://acme.example.com/users/42"
 ```
 
-Positional parameters fill the domain first, then the path. Laravel Omega never fills in domain parameters from the current request, so always pass them. Each one must be a single host label. The scheme and port come from the current request, or from `APP_URL` [outside of one](#outside-of-a-request). Redirects, templates, and signed URLs all handle domains the same way.
+Positional parameters fill the domain first, then the path. Always pass domain parameters, because Laravel Omega never takes them from the current request. Each one must be a single host label. The scheme and port come from the current request, or from `APP_URL` [outside of one](#outside-of-a-request). Redirects, templates, and signed URLs handle domains the same way.
 
 <a name="your-own-types-as-parameters"></a>
 ### Your own types as parameters
 
-Strings, integers, UUIDs and ULIDs work as parameters without any setup. To pass your own types, such as models, implement `RouteParam`:
+Strings, integers, UUIDs, and ULIDs work as parameters. To pass your own types, such as models, implement `RouteParam`:
 
 ```rust
 use laravel::url::RouteParam;
@@ -102,14 +95,14 @@ let url = laravel::url::route(users::show, &user)?;
 <a name="when-linking-fails"></a>
 ### When linking fails
 
-Generating a route's URL returns a `laravel::Result`, because it fails in these cases:
+`route` returns a `laravel::Result`. It fails in these cases:
 
 - The handler doesn't handle any route.
-- The handler handles several routes with different URIs or domains, so it's unclear which route you mean. Give each route its own handler, or make the others [redirect routes](routing.md#redirect-routes).
+- The handler handles several routes with different URIs or domains. Give each route its own handler, or make the others [redirect routes](routing.md#redirect-routes).
 - A parameter is missing or empty.
-- You pass more positional parameters than the route has placeholders, because the link would point somewhere else. Pass query parameters by name instead.
+- You pass more positional parameters than the route has placeholders. Pass query parameters by name instead.
 
-In a handler, `?` turns a failure into an error response, which the [error handler](errors.md) reports and renders like any other error.
+In a handler, `?` turns a failure into an error that the [error handler](errors.md) reports and renders.
 
 <a name="urls-for-paths"></a>
 ## URLs for paths
@@ -120,12 +113,12 @@ The `to` helper generates an absolute URL for any path in your application:
 let url = laravel::url::to("/about");     // "http://example.com/about"
 ```
 
-`to` trims trailing slashes, so `to("/")` is `http://example.com`. It returns full URLs, such as `https://laravel.com` or `mailto:taylor@laravel.com`, unchanged, so you can pass it any URL or path you receive.
+`to` trims trailing slashes, so `to("/")` is `http://example.com`. It returns full URLs, such as `https://laravel.com` or `mailto:taylor@laravel.com`, unchanged.
 
 <a name="packages-assets"></a>
 ### Packages' assets
 
-The `vendor_asset` helper generates the URL of an asset served by a [package](packages.md#assets). The URL includes a hash of the file, so it changes whenever the file does:
+`vendor_asset` generates the URL of an asset served by a [package](packages.md#assets). The URL includes a hash of the file, so it changes whenever the file does:
 
 ```rust
 let url = laravel::url::vendor_asset("inspire", "inspire.css");   // "http://example.com/vendor/inspire/inspire.css?id=34b6aba934cd2bfe"
@@ -134,7 +127,7 @@ let url = laravel::url::vendor_asset("inspire", "inspire.css");   // "http://exa
 <a name="signed-urls"></a>
 ## Signed URLs
 
-Laravel Omega can create "signed" URLs to routes. A signed URL has a signature in its query string that lets Laravel Omega verify that nobody has changed the URL since it was created. Signed URLs suit public routes that need protection against URL tampering, such as an emailed unsubscribe link.
+A signed URL has a signature in its query string, so Laravel Omega can verify that nobody changed the URL after it was created. Use one for a public link that must not be tampered with, such as an emailed unsubscribe link. Laravel Omega takes care of the signing for you, so you can focus on what the link does.
 
 To create a signed URL, use `signed_route`:
 
@@ -142,7 +135,7 @@ To create a signed URL, use `signed_route`:
 let url = laravel::url::signed_route(newsletter::unsubscribe, user.id)?;
 ```
 
-The signature covers the whole URL, including its scheme, host, path, and query string, so a change to any part of it invalidates the signature.
+The signature covers the whole URL: its scheme, host, path, and query string.
 
 For a link that expires, use `temporary_signed_route`. Give it a span from now, or the [date](time.md) when it should expire:
 
@@ -153,9 +146,7 @@ let url = laravel::url::temporary_signed_route(invoices::download, 30.minutes(),
 let url = laravel::url::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
 ```
 
-A `std::time::Duration` or `SystemTime` works too.
-
-Laravel Omega signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
+A `std::time::Duration` or `SystemTime` works too. Laravel Omega signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
 
 <a name="validating-signed-route-requests"></a>
 ### Validating signed route requests
@@ -178,7 +169,7 @@ pub async fn unsubscribe(request: Request) -> laravel::Result<Redirect> {
 }
 ```
 
-Sometimes your frontend, or a service such as your email provider's link tracking, needs to add parameters to a signed URL. Tell the middleware to ignore them:
+If your frontend or a service, such as your email provider's link tracking, adds parameters to a signed URL, tell the middleware to ignore them:
 
 ```rust
 ValidateSignature::new().ignore(["utm_source", "utm_campaign"])
@@ -191,14 +182,14 @@ APP_SIGNED_URL_IGNORE=utm_source,utm_campaign,fbclid
 ```
 
 > [!WARNING]
-> Anyone can change ignored parameters, so don't trust their values. Laravel Omega never ignores the `expires` parameter, because ignoring it would let anyone extend a temporary link.
+> Anyone can change ignored parameters, so don't trust their values. Laravel Omega never ignores the `expires` parameter.
 
 Laravel Omega checks a signed URL against the scheme and host of the incoming request. If your application runs behind a load balancer that terminates TLS, [trust the load balancer](middleware.md#trusting-proxies), so a URL signed for `https` isn't checked as `http`.
 
 <a name="responding-to-invalid-signed-routes"></a>
 ### Responding to invalid signed routes
 
-When someone visits a signed URL with an invalid or expired signature, they receive a `403` response. The error is an `InvalidSignature`. It's `InvalidSignature::Incorrect` when the URL was changed or never signed, and `InvalidSignature::Expired` when a temporary link has run out. To customize the response, such as offering a fresh link, register a [renderer](errors.md#rendering-errors):
+A request with an invalid or expired signature gets a `403`. The error is `InvalidSignature::Incorrect` when the URL was changed or never signed, and `InvalidSignature::Expired` when a temporary link has run out. To customize the response, such as to offer a fresh link, register a [renderer](errors.md#rendering-errors):
 
 ```rust
 use laravel::url::InvalidSignature;
@@ -211,4 +202,4 @@ exceptions.render(|invalid: &InvalidSignature, _request, status| {
 <a name="outside-of-a-request"></a>
 ## Outside of a request
 
-During a request, URLs start with the request's scheme and host. In [`Application::scope`](context.md#working-outside-a-request), where there's no request, they start with your `APP_URL` instead. Either way, the helpers need the application's [context](context.md), so a task you spawn must take the context along.
+During a request, URLs start with the request's scheme and host. In [`Application::scope`](context.md#working-outside-a-request), where there's no request, they start with your `APP_URL`. Either way, the helpers need the application's [context](context.md), so a task you spawn must take the context along.
