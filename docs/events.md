@@ -156,7 +156,7 @@ The first listener error stops dispatch, and `dispatch` returns that error to th
 
 A listener can't stop propagation, so put authorization and validation before the operation that raises the event. If the dispatch future is cancelled, such as when a request times out, the current listener is dropped and the rest don't run.
 
-Listeners don't roll back a database transaction they run in. To wait for the transaction's outcome, [hold them until it commits](#database-transactions).
+A listener that runs inside a [database transaction](database.md#transactions) can't query that transaction's connection, because the listener has no access to the transaction. Such a query returns an error straight away. Listeners can't roll the transaction back either. When a listener needs the committed data, [hold it until the transaction commits](#database-transactions). When its writes must commit or roll back with the transaction, do that work in the code that holds `tx`, not in a listener.
 
 <a name="background-dispatch"></a>
 ### Background dispatch
@@ -168,6 +168,8 @@ order_placed.dispatch_background()?;
 ```
 
 There's no `.await`. The call schedules the work immediately with the caller's context and tracing span, and its result says only whether scheduling succeeded. The application's exception handler reports listener errors and panics, and the first failure still skips later listeners.
+
+Inside a database transaction, [queued listeners](#queued-listeners) and [after-commit listeners](#handling-events-after-commit) wait for the commit, and a rollback discards them. The event's other listeners start straight away.
 
 During graceful shutdown, the server waits for background events up to its deadline, then cancels the rest. [Console commands](console.md#background-work) wait the same way when they finish. Once shutdown begins, `dispatch_background` rejects new events. Background dispatch requires a Tokio runtime.
 
@@ -259,7 +261,7 @@ impl RewardGiftCard {
 }
 ```
 
-`should_queue` runs in the dispatch, so a skipped listener never reaches the queue.
+`should_queue` runs before the job is pushed, so a skipped listener never reaches the queue. Inside a database transaction, it runs once the transaction commits.
 
 To handle only the latest of many events, give the listener `debounce_for` and a `debounce_id` that returns the event's key, such as a product ID:
 
