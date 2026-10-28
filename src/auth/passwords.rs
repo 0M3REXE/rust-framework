@@ -141,8 +141,8 @@ impl<U: Authenticatable> Passwords<U> {
     /// # Errors
     ///
     /// Fails when no handler is marked `#[auth::page(password_reset)]`, when the provider or the
-    /// cache fails, or when the email can't be rendered or queued. When the email fails, the
-    /// token is deleted, so the user can ask for a link again right away.
+    /// cache fails, or when rendering or queueing the email fails. If the email fails, this method
+    /// deletes the token, so the user can ask for a link again right away.
     pub async fn send_reset_link(&self, email: &str) -> Result<()>
     where
         for<'a> &'a U: Into<Address>,
@@ -164,8 +164,8 @@ impl<U: Authenticatable> Passwords<U> {
 
     /// Make a reset token for the user who logs in as `email`, and pass the user and the token to
     /// `send`, which emails the user a link with the token and `email` in it. Use it instead of
-    /// [`send_reset_link`](Self::send_reset_link) to link somewhere else, such as a separate
-    /// frontend, or to send an email of your own.
+    /// [`send_reset_link`](Self::send_reset_link) to build the link yourself, or to send an email
+    /// of your own.
     ///
     /// The token works only with this `email`, so put `email` in the link as it was given here.
     /// A link stops working when the user's email changes. It sends nothing in the cases
@@ -178,8 +178,8 @@ impl<U: Authenticatable> Passwords<U> {
     ///
     /// # Errors
     ///
-    /// Fails when the provider or the cache fails, or with `send`'s error. When `send` fails, the
-    /// token is deleted, so the user can ask for a link again right away.
+    /// Fails when the provider or the cache fails, or with `send`'s error. If `send` fails, this
+    /// method deletes the token, so the user can ask for a link again right away.
     pub async fn send_reset_link_with<F, Fut>(&self, email: &str, send: F) -> Result<()>
     where
         F: FnOnce(U, String) -> Fut + Send,
@@ -285,8 +285,8 @@ impl<U: Authenticatable> Passwords<U> {
     }
 }
 
-/// The email that [`Passwords::send_reset_link`] queues: a button that opens `url`, and how long
-/// the link works.
+/// The email that [`Passwords::send_reset_link`] queues. It shows a button that opens `url`, and
+/// how long the link works.
 ///
 /// Its view is `laravel::auth.reset-password`. To change it, copy the framework's
 /// `resources/views/auth/reset-password.html` to

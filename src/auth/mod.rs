@@ -30,8 +30,8 @@
 //! });
 //! ```
 //!
-//! Mark the handlers of the login page, the password reset page and the logged-in users' home
-//! page with [`#[auth::page(..)]`](macro@page), so authentication knows where to send users.
+//! Mark the handlers of the login page, the password reset page, and the home page of logged-in
+//! users with [`#[auth::page(..)]`](macro@page), so authentication knows where to send users.
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
@@ -93,10 +93,10 @@ pub use laravel_omega_macros::Authenticatable;
 /// }
 /// ```
 ///
-/// The function stays a handler: route it as usual. Applications discover marked handlers in
-/// their `app` library crate. Other crates opt in with [`AuthConfig::discover`]. The application
-/// fails to start when two handlers are marked as the same page, when no route uses a marked
-/// handler, or when the password reset page's route has no `{token}` parameter.
+/// The attribute doesn't change the function, so route it as usual. Laravel Omega finds marked
+/// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
+/// The application fails to start when two handlers are marked as the same page, when no route
+/// uses a marked handler, or when the route of the password reset page has no `{token}` parameter.
 pub use laravel_omega_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
@@ -415,9 +415,9 @@ impl AuthConfig {
         self
     }
 
-    /// Use the handlers that [`#[auth::page(..)]`](macro@page) marks in the crate, such as a
-    /// package's. Applications discover their `app` crate automatically. Discovering a crate again
-    /// does nothing.
+    /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
+    /// package. Laravel Omega adds the application's `app` crate itself. Adding a crate again does
+    /// nothing.
     ///
     /// ```no_run
     /// laravel::Application::configure().with_auth(|auth, _| {

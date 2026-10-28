@@ -5,7 +5,7 @@
     - [Your user type](#your-user-type)
     - [Your user provider](#your-user-provider)
     - [Registering the session guard](#registering-a-guard)
-    - [Marking the login and home pages](#marking-pages)
+    - [Marking the login, home, and reset pages](#marking-pages)
 - [Logging users in](#logging-users-in)
     - [Attempting a login](#attempting-a-login)
     - [Handling a failed login yourself](#handling-a-failed-login-yourself)
@@ -165,9 +165,9 @@ An application has one session guard, for one user type. `Auth<User>`, `Authenti
 For roles such as administrators, store the role on your `User` and check it as [Authorization](#authorization) shows. A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
 
 <a name="marking-pages"></a>
-### Marking the login and home pages
+### Marking the login, home, and reset pages
 
-Authentication sends users to a few of your pages. Mark each page's handler with `#[auth::page(..)]`:
+Authentication sends users to three of your pages. Mark the handler of each page with `#[auth::page(..)]`:
 
 ```rust
 use laravel::auth;
@@ -178,15 +178,21 @@ pub async fn show_login() -> laravel::Result<Response> {
 }
 ```
 
-| Attribute | Marks the page that |
-| --- | --- |
-| `#[auth::page(login)]` | [`Authenticate`](#redirecting-guests) sends guests to |
-| `#[auth::page(home)]` | [`RedirectIfAuthenticated`](#pages-for-guests-only) sends logged-in users to, such as their dashboard |
-| `#[auth::page(password_reset)]` | [Password reset emails](#sending-reset-links) link to |
+| Attribute | Page | Who sends users there |
+| --- | --- | --- |
+| `#[auth::page(login)]` | The login page | [`Authenticate`](#redirecting-guests), for guests |
+| `#[auth::page(home)]` | The logged-in user's home, such as a dashboard | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
+| `#[auth::page(password_reset)]` | The form that sets a new password | The link in [password reset emails](#sending-reset-links) |
 
 The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
 
-The application fails to start when two handlers are marked as the same page, or when no route uses a marked handler. The error names the file and line of each attribute.
+The application fails to start in these cases:
+
+- You mark two handlers as the same page.
+- No route uses a marked handler.
+- The route of the `password_reset` page has no `{token}` parameter.
+
+The error names the file and line of each attribute.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -636,20 +642,20 @@ pub async fn send_reset_link(
 }
 ```
 
-The link opens the handler marked `#[auth::page(password_reset)]`, as [Resetting the password](#resetting-the-password) shows. The token fills the route's `{token}` parameter, and the email goes in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. The application fails to start when the marked handler's route has no `{token}` parameter. Without a marked handler, `send_reset_link` returns a server error.
+The link opens the handler marked `#[auth::page(password_reset)]`, as [Resetting the password](#resetting-the-password) shows. The token fills the route's `{token}` parameter, and the email goes in the query string, as in `https://acme.test/reset-password/4Fq…?email=taylor%40laravel.com`. If no handler is marked `#[auth::page(password_reset)]`, `send_reset_link` returns a server error.
 
-The email goes to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. A [queue worker](queues.md#running-the-worker) sends it. The queue encrypts queued email, so the token stays secret, and the response doesn't wait for the mail provider.
+The email goes to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. A [queue worker](queues.md#running-the-worker) sends it, so the response doesn't wait for the mail provider. The queue encrypts queued email, so the token stays secret.
 
 `send_reset_link` sends an email only when `find_for_login` finds the user and the user didn't get a link in the last 60 seconds. Otherwise, it does nothing. The response is the same either way, so it doesn't reveal who has an account.
 
-A new link replaces the user's previous one, so only the newest link works. If the email can't be rendered or queued, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
+A new link replaces the user's previous one, so only the newest link works. If rendering or queueing the email fails, `send_reset_link` deletes the token and returns the error, so the user can ask again right away.
 
 <a name="customizing-the-reset-email"></a>
 ### Customizing the reset email
 
-The email is `laravel::auth::ResetPasswordEmail`. Its subject is "Reset your password", and its view, `laravel::auth.reset-password`, uses the [mail components](mail.md#mail-components): a heading, a button that opens the link, how long the link works, and the link as text below.
+The email is `laravel::auth::ResetPasswordEmail`, with the subject "Reset your password". Its view, `laravel::auth.reset-password`, is built from the [mail components](mail.md#mail-components). It shows a heading, a button that opens the link, how long the link works, and the link as text for mail clients that hide the button.
 
-To change the wording or the layout, copy the framework's `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` and edit your copy. The view receives `url`, the link, and `minutes`, how long the link works. A [custom layout](mail.md#customizing-the-layout) applies when your copy extends it.
+To change the wording or the layout, copy the framework's `resources/views/auth/reset-password.html` to `resources/views/vendor/laravel/auth/reset-password.html` and edit your copy. The view receives `url`, which is the link, and `minutes`, which is how long the link works. To use your own [base view](mail.md#customizing-the-layout), extend it in your copy instead of `laravel::mail.message`.
 
 To build the link yourself, or to send a mailable of your own, use `send_reset_link_with`. It makes the token and passes the user and the token to your closure:
 
@@ -669,7 +675,7 @@ passwords
 
 Put the email in the link exactly as you passed it to `send_reset_link_with`. The token works only with that email, so a link stops working once the user changes their email. Queue the email, as above. Don't put the token in a [job](queues.md) of your own, because the queue stores other jobs' payloads unencrypted.
 
-The closure runs in the same cases that `send_reset_link` sends an email. If it returns an error, `send_reset_link_with` deletes the token and returns the error.
+The closure runs only when `send_reset_link` would send an email. If it returns an error, `send_reset_link_with` deletes the token and returns the error.
 
 <a name="resetting-the-password"></a>
 ### Resetting the password
