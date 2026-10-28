@@ -183,11 +183,12 @@ impl Callbacks {
 
 /// Run a committed transaction's callbacks in a task of their own, so a caller that stops waiting,
 /// such as a handler whose client disconnected, can't skip work for data that's already committed.
-/// Graceful shutdown waits for the task, and its deadline stops it. The future is boxed, so the
+/// Graceful shutdown waits for the task, even for a commit made while it waits for requests in
+/// progress, and its deadline stops it. The future is boxed, so the
 /// context's types stay out of every committing future's type.
 fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
     let context = Context::current();
-    let work = context.as_ref().and_then(Context::background);
+    let work = context.as_ref().and_then(Context::committed_work);
     let cut_off = context.as_ref().map(Context::cutting_off);
     let run = AssertUnwindSafe(async move {
         for callback in callbacks {

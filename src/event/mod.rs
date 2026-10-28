@@ -461,7 +461,7 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
 }
 
 fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatcher>, event: E) -> Result<()> {
-    let (runtime, work) = admit(&context)?;
+    let (runtime, work) = admit(&context, Context::background)?;
     let event: Payload = match dispatcher.fakes.intercept(event) {
         Ok(()) => return Ok(()),
         Err(event) => Arc::new(event),
@@ -476,7 +476,7 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
             let dispatcher = dispatcher.clone();
             let event = Arc::clone(&event);
             move || {
-                let (runtime, work) = admit(&context)?;
+                let (runtime, work) = admit(&context, Context::committed_work)?;
                 crate::task::run_background(context, &runtime, work, async move {
                     if crate::broadcast::queued::<E>() {
                         crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
@@ -508,14 +508,19 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
     Ok(())
 }
 
-fn admit(context: &Context) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
+/// Admit background dispatch, with `background` for work that starts now, or
+/// `committed_work` for work held until its transaction commits.
+fn admit(
+    context: &Context,
+    admission: fn(&Context) -> Option<crate::foundation::Background>,
+) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
     let runtime = tokio::runtime::Handle::try_current().map_err(|error| {
         crate::Error::msg(
             500,
             format!("background event dispatch requires a Tokio runtime: {error}"),
         )
     })?;
-    let work = context.background().ok_or_else(|| {
+    let work = admission(context).ok_or_else(|| {
         crate::Error::msg(
             503,
             "background event dispatch can't start while the application is shutting down",

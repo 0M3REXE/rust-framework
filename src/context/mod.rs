@@ -275,6 +275,11 @@ impl Context {
         self.state.app.shutdown.background()
     }
 
+    #[cfg(feature = "database")]
+    pub(crate) fn committed_work(&self) -> Option<Background> {
+        self.state.app.shutdown.committed()
+    }
+
     pub(crate) fn shutdown(&self) -> impl Future<Output = ()> + Send + 'static {
         self.state.app.shutdown.begun()
     }
