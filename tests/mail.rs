@@ -914,3 +914,73 @@ async fn ses_sends_raw_mime_with_every_recipient_in_the_envelope() {
     assert!(!raw.contains("audit@acme.test"), "{raw}");
     assert!(raw.contains("xn--bcher-kva.de") && !raw.contains("bücher"), "{raw}");
 }
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn queued_and_background_email_waits_for_the_commit_and_rollbacks_discard_it() {
+    use laravel::config::database::ConnectionConfig;
+    use laravel::db::{self, sqlx::Sqlite};
+
+    async fn transaction(work: impl AsyncFnOnce() -> laravel::Result<()>, commit: bool) {
+        let result = db::default_connection_for::<Sqlite>()
+            .unwrap()
+            .transaction(async |_| {
+                work().await?;
+                if commit {
+                    Ok(())
+                } else {
+                    Err(laravel::Error::msg(409, "Roll back"))
+                }
+            })
+            .await;
+        assert_eq!(result.is_ok(), commit, "{result:?}");
+    }
+
+    let root = views();
+    let app = configure(&root)
+        .with_config(|config, _| {
+            config.mail.queue_connection = Some("sync".into());
+            let mut connection = ConnectionConfig::new("sqlite::memory:");
+            connection.max_connections = 1;
+            config.database.default = "primary".into();
+            config.database.connections.insert("primary".into(), connection);
+        })
+        .create();
+    app.scope(async || {
+        let http = client::fake().with("api.resend.com/emails", resend_accepts("re_committed"));
+        let message = || Message::new().text("Hi");
+
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, false).await;
+        transaction(
+            async || mail::to("taylor@laravel.com").send_background(message()),
+            false,
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        http.assert_sent_count(0);
+
+        transaction(
+            async || {
+                mail::to("taylor@laravel.com").queue(message()).await?;
+                http.assert_sent_count(0);
+                Ok(())
+            },
+            true,
+        )
+        .await;
+        http.assert_sent_count(1);
+
+        let mail = mail::fake();
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, false).await;
+        transaction(
+            async || mail::to("taylor@laravel.com").send_background(message()),
+            false,
+        )
+        .await;
+        mail.assert_nothing_sent();
+        transaction(async || mail::to("taylor@laravel.com").queue(message()).await, true).await;
+        transaction(async || mail::to("taylor@laravel.com").send_background(message()), true).await;
+        mail.assert_queued_times::<Message>(1).assert_sent_times::<Message>(1);
+    })
+    .await;
+}
