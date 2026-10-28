@@ -1,6 +1,8 @@
 //! Files that need a process or crate root to themselves, such as one that
 //! sets the panic hook, are test binaries of their own, listed in `Cargo.toml`.
 
+#![recursion_limit = "256"]
+
 mod support;
 
 mod authentication;
