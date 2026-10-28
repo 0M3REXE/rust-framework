@@ -7,6 +7,7 @@
     - [Amazon SES](#amazon-ses)
     - [Failing over](#failing-over)
 - [Writing mailables](#writing-mailables)
+    - [Building the message yourself](#building-the-message-yourself)
     - [Message fields](#message-fields)
     - [Mail views](#mail-views)
     - [Mail components](#mail-components)
@@ -125,7 +126,72 @@ Attachments, inline images, and custom headers all reach SES, and tags become SE
 <a name="writing-mailables"></a>
 ## Writing mailables
 
-A mailable is a struct that implements `Mailable`. Its `build` method returns the `Message` to send:
+A mailable is a struct that describes one kind of email. Derive `Mailable`, and the struct's fields become its view's data:
+
+```rust
+use laravel::mail::Mailable;
+
+#[derive(Mailable)]
+#[mail(subject = "Order #{order_id} has shipped")]
+pub struct OrderShipped {
+    pub order_id: u64,
+    pub order: Order,
+}
+```
+
+The email's view is `mail.order-shipped`, named after the struct in kebab case, so it lives in `resources/views/mail/order-shipped.html`. The view reads each field by its name, as in `{{ order.total }}`, so each field's type must implement `Serialize`. The view sets the HTML body and generates a [plain text body](#plain-text-versions).
+
+`#[mail(..)]` on the struct takes these options:
+
+| Option | Sets | Default |
+| --- | --- | --- |
+| `view` | The view, such as `view = "mail.shipped"` | `mail.` and the struct's name in kebab case |
+| `text` | A view for the text body. Without `view`, the email has no HTML body | Text generated from the view |
+| `subject` | The subject. Each `{field}` shows that field, and takes format specs such as `{total:.2}` | The struct's name as words, such as `Order Shipped` |
+
+A subject placeholder names a field of the struct, not a field of a field, so write `{order_id}` rather than `{order.id}`.
+
+Fields can also add recipients and attachments:
+
+```rust
+use laravel::mail::{self, Attachment, Mailable};
+
+#[derive(Mailable)]
+pub struct InvoicePaid {
+    #[mail(to)]
+    pub user: User,
+    pub invoice: Invoice,
+    #[mail(attach)]
+    pub pdf: Attachment,
+}
+
+mail::queue(InvoicePaid { user, invoice, pdf }).await?;
+```
+
+`#[mail(to)]`, `cc`, `bcc`, and `reply_to` take a field that converts into [recipients](#recipients), and the view still receives the field. `#[mail(attach)]` takes an [`Attachment`](#attachments), which the view doesn't receive. Recipients that a send names, as in `mail::to(&user)`, are added to the fields' recipients.
+
+A mailable doesn't derive Serde traits, and you don't register it anywhere. Each way of sending builds the email in the code that sends it, so a [queued](#queueing-mail) mailable never goes through the queue itself. Compute values such as URLs in a constructor, which runs in that code too:
+
+```rust
+#[derive(Mailable)]
+pub struct OrderShipped {
+    pub order: Order,
+    pub url: String,
+}
+
+impl OrderShipped {
+    pub fn new(order: Order) -> laravel::Result<Self> {
+        let url = laravel::url::route(orders::show, [("order", order.id)])?;
+
+        Ok(Self { order, url })
+    }
+}
+```
+
+<a name="building-the-message-yourself"></a>
+### Building the message yourself
+
+For tags, headers, or a message that changes with its data, implement `Mailable` yourself. Its `build` method returns the `Message` to send:
 
 ```rust
 use laravel::mail::{Mailable, Message};
@@ -141,12 +207,13 @@ impl Mailable for OrderShipped {
 
         Ok(Message::new()
             .subject(format!("Order #{} has shipped", self.order.id))
-            .view(view("mail.order-shipped", data! { order => self.order, url })))
+            .view(view("mail.order-shipped", data! { order => self.order, url }))
+            .tag("category", "shipping"))
     }
 }
 ```
 
-`build` takes `self`, because sending consumes the mailable. A mailable doesn't derive Serde traits, and you don't register it anywhere.
+`build` takes `self`, because sending consumes the mailable.
 
 `Message` implements `Mailable` too, so an email that needs no struct of its own can be a message:
 

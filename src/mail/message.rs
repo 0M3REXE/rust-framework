@@ -31,7 +31,8 @@ use crate::{Error, Result};
 /// ```
 ///
 /// `build` runs once, when the email is sent or queued, in the context of the code that sent it.
-/// [`Message`] implements `Mailable` too, for email that needs no struct of its own.
+/// [`Message`] implements `Mailable` too, for email that needs no struct of its own. To pass a
+/// struct's fields to a view without writing `build`, derive [`Mailable`](macro@super::Mailable).
 pub trait Mailable: Send + 'static {
     /// The message to send.
     ///
