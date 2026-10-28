@@ -10,6 +10,7 @@
     - [Flash data](#flash-data)
     - [Deleting data](#deleting-data)
     - [Regenerating the session ID](#regenerating-the-session-id)
+    - [Concurrent requests](#concurrent-requests)
 - [Session stores of your own](#session-stores-of-your-own)
     - [Example: Cloudflare Workers KV](#example-cloudflare-workers-kv)
 
@@ -230,6 +231,13 @@ session.invalidate()?;
 The session also holds the user's [CSRF token](csrf.md), available as `session.token()`. `regenerate` and `invalidate` both give the session a new token, and `regenerate_token` replaces only the token.
 
 Until it's regenerated or invalidated, a session keeps its ID, `session.id()`, from one request to the next, whichever driver stores it.
+
+<a name="concurrent-requests"></a>
+### Concurrent requests
+
+Each request reads the session when it starts and saves all of it when it finishes. When two requests for the same session overlap, the one that finishes last wins: it saves the session as it read it, plus its own changes, and the other request's changes are lost. Overlapping requests are common in applications that poll, prefetch, or load parts of a page in parallel.
+
+Laravel Omega has no way to make a route wait for other requests on the same session. Keep data that concurrent requests change, such as a shopping cart, in your database instead of the session.
 
 <a name="session-stores-of-your-own"></a>
 ## Session stores of your own

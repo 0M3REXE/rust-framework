@@ -764,6 +764,7 @@ The [HTTP client](http-client.md) keeps Laravel Classic's request methods, retri
 | CSRF protection is off in tests | It's on. The test client sends requests as the same origin, so they pass |
 | `invalidate()` leaves the session without a CSRF token until `regenerateToken()` | It generates a new one |
 | `flush()` removes the CSRF token too, so the response's `XSRF-TOKEN` cookie is empty | `flush()` keeps the CSRF token |
+| `Route::block()` makes a route wait for other requests on the same session | There's no `block`. Overlapping requests on one session each save the whole session, and the last to finish wins. See [concurrent requests](session.md#concurrent-requests) |
 | `regenerate()` keeps the old ID's stored session until `regenerate(true)` or garbage collection | `regenerate()` always destroys it, as logging in does in Laravel Classic |
 | The `cookie` driver keeps the session ID in the session cookie and the data in a second cookie, named by the ID | The session cookie holds both, so cookie sessions can't be shared with a Laravel Classic application. Other drivers' session cookies can |
 | The `redis` driver keeps sessions through the `redis` cache store, PHP-serialized, under `REDIS_PREFIX` and the cache prefix, and `SESSION_STORE` can pick another store | It keeps the JSON payload directly on `SESSION_CONNECTION`, under the cache prefix alone, so Redis sessions can't be shared with a Laravel Classic application. There's no `SESSION_STORE` |
