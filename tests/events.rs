@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::config::Env;
+use laravel::config::{Env, Section};
 use laravel::container::{Inject, Registrar};
 use laravel::event::{self, Event, listener};
 use laravel::foundation::ServiceProvider;
@@ -246,6 +246,28 @@ async fn errors_preserve_their_type_stop_later_listeners_and_reach_http_reportin
         .assert_server_error()
         .assert_reported::<std::io::Error>();
     assert!(app.resolve::<Records>().await.all().is_empty());
+}
+
+#[tokio::test]
+async fn listeners_take_config_sections() {
+    struct Receipts {
+        prefix: &'static str,
+    }
+    async fn receipt(event: Event<OrderPlaced>, receipts: Section<Receipts>, records: Inject<Records>) {
+        records.push(format!("{} {}", receipts.prefix, event.id));
+    }
+    let app = configure()
+        .with_config(|config, _| {
+            config.set(Receipts { prefix: "receipt" });
+        })
+        .with_events(|events, _| {
+            events.listen(receipt);
+        })
+        .create();
+    app.scope(async || OrderPlaced { id: 42 }.dispatch().await)
+        .await
+        .unwrap();
+    assert_eq!(app.resolve::<Records>().await.all(), ["receipt 42"]);
 }
 
 #[tokio::test]
