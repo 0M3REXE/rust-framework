@@ -259,6 +259,18 @@ mail::to(["taylor@laravel.com", "james@laravel.com"]);
 mail::to(&team.members).cc(&manager).bcc("audit@example.com");
 ```
 
+The same conversion covers an [`Authenticated<User>`](authentication.md#retrieving-the-logged-in-user), so a handler can send to the logged-in user:
+
+```rust
+use laravel::auth::Authenticated;
+
+async fn resend_welcome(user: Authenticated<User>) -> laravel::Result<&'static str> {
+    mail::to(&user).queue(Welcome).await?;
+
+    Ok("We've sent the welcome email again.")
+}
+```
+
 The recipients a send names are added to any the mailable's message sets.
 
 <a name="queueing-mail"></a>

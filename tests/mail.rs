@@ -5,6 +5,7 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use laravel::Application;
+use laravel::auth::Authenticated;
 use laravel::config::Env;
 use laravel::config::mail::{MailerConfig, Resend};
 use laravel::crypt::{Cipher, Encrypter};
@@ -183,6 +184,25 @@ async fn recipient_assertions_match_international_domains_in_either_form() {
         mail.assert_sent_where::<Message>(|email| {
             email.has_to("user@bücher.de") && email.has_to("USER@xn--bcher-kva.de")
         });
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn authenticated_users_are_recipients_through_their_address_conversion() {
+    let root = views();
+    let app = configure(&root).create();
+    app.scope(async || {
+        let mail = mail::fake();
+        let user = Authenticated(User {
+            email: "taylor@laravel.com".into(),
+            name: "Taylor Otwell".into(),
+        });
+
+        mail::to(&user).send(Message::new().text("Hi")).await.unwrap();
+
+        let email = &mail.sent::<Message>()[0];
+        assert_eq!(email.to()[0].to_string(), "Taylor Otwell <taylor@laravel.com>");
     })
     .await;
 }

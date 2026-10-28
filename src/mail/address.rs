@@ -2,6 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::auth::Authenticated;
 use crate::{Error, Result};
 
 /// An email address, with an optional display name.
@@ -141,8 +142,8 @@ impl<E: Into<String>, N: Into<String>> From<(E, N)> for Address {
     }
 }
 
-/// One or more recipients: anything that converts into an [`Address`], or an array, `Vec`, or
-/// slice of them.
+/// One or more recipients: anything that converts into an [`Address`], an array, `Vec`, or
+/// slice of them, or an [`Authenticated`] user whose type converts into an address.
 ///
 /// ```no_run
 /// use laravel::mail::{self, Address, Message};
@@ -179,6 +180,17 @@ impl<T: Into<Address>> Recipients for Vec<T> {
 impl<T: Into<Address>, const N: usize> Recipients for [T; N] {
     fn into_addresses(self) -> Vec<Address> {
         self.into_iter().map(Into::into).collect()
+    }
+}
+
+/// An authenticated user, through the user type's own conversion, so a handler can write
+/// `mail::to(&user)` with an [`Authenticated`] user.
+impl<'a, U> Recipients for &'a Authenticated<U>
+where
+    &'a U: Into<Address>,
+{
+    fn into_addresses(self) -> Vec<Address> {
+        vec![(&self.0).into()]
     }
 }
 
