@@ -1250,3 +1250,60 @@ async fn fallback_routes_run_their_groups_middleware() {
         "the web group should run for the fallback"
     );
 }
+
+fn cookie_session_app(env: laravel::config::app::Environment) -> (Application, Arc<std::sync::Mutex<Vec<String>>>) {
+    let reported = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reports = Arc::clone(&reported);
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(move |config, _| {
+            configure(config, Driver::Cookie);
+            config.app.env = env;
+        })
+        .with_exceptions(move |exceptions, _| {
+            exceptions.report_all(move |error| reports.lock().unwrap().push(error.to_string()));
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route: &mut Router| {
+                route.post("/notes", |session: Session, request: Request| async move {
+                    let length: usize = request.query("length").unwrap_or_default().parse().unwrap_or_default();
+                    session.flash("_old_input", json!({ "body": "x".repeat(length) }));
+                    "saved"
+                });
+            });
+        })
+        .create();
+
+    (app, reported)
+}
+
+#[tokio::test]
+async fn cookie_sessions_too_large_for_browsers_fail_requests_in_tests() {
+    let (app, reported) = cookie_session_app(laravel::config::app::Environment::Testing);
+
+    app.post("/notes?length=1500").await.assert_ok();
+    app.post("/notes?length=2000").await.assert_status(500);
+
+    let reported = reported.lock().unwrap();
+    assert!(
+        reported
+            .iter()
+            .any(|error| error.contains("browsers ignore cookies over 4096 bytes")),
+        "{reported:?}"
+    );
+}
+
+#[tokio::test]
+async fn cookie_sessions_too_large_for_browsers_are_reported_in_production() {
+    let (app, reported) = cookie_session_app(laravel::config::app::Environment::Production);
+
+    app.post("/notes?length=2000").await.assert_ok();
+
+    let reported = reported.lock().unwrap();
+    assert!(
+        reported
+            .iter()
+            .any(|error| error.contains("browsers ignore cookies over 4096 bytes")),
+        "{reported:?}"
+    );
+}

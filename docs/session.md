@@ -33,7 +33,7 @@ Your application's session configuration is the `session` section of its [config
 
 Sessions expire after `SESSION_LIFETIME` minutes of inactivity, 120 by default. Cookie sessions are always encrypted, and `SESSION_ENCRYPT=true` encrypts the data stored by the other drivers too. If you [exclude the session cookie from encryption](cookies.md#excluding-cookies-from-encryption), requests fail instead of trusting a cookie the browser could have written.
 
-Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Laravel Omega logs a warning when the cookie gets close to the limit. When you see it, switch to another driver.
+Browsers ignore cookies larger than 4 KB, and encryption makes a session cookie almost twice the size of its data, so the `cookie` driver suits small sessions. Everything in the session counts toward the limit, including the input and errors flashed after a form fails validation. A form with a long text field can fill the cookie on its own. When the encrypted cookie is over 4 KB, the request fails in debug mode and in tests, so your test suite catches it. Elsewhere, Laravel Omega reports the error and sends the response, but the browser keeps its previous session. If you see this error, store less in the session or use another driver.
 
 <a name="the-database-session-table"></a>
 ### The database session table

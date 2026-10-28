@@ -6,6 +6,8 @@ use serde_json::{Map, Value};
 
 use super::store::{ErasedStore, Identity, Write};
 use super::{Flash, ID_LENGTH, RecordSession, Saved, SavedSession, Session, SessionSeed, session_cookie};
+use crate::config::Config;
+use crate::config::app::Environment;
 use crate::config::session::Session as SessionConfig;
 use crate::context::Context;
 use crate::cookie::CookiesDecrypted;
@@ -15,10 +17,8 @@ use crate::http::middleware::{Middleware, Next};
 use crate::http::{Request, Response};
 use crate::str::try_random;
 
-/// The size of session data above which the cookie driver warns that its
-/// cookie is close to browsers' 4 KB limit. Encrypting the data makes the
-/// cookie almost twice as long.
-const COOKIE_SIZE_WARNING: usize = 1800;
+/// The longest cookie, name and value together, that browsers keep.
+const BROWSER_COOKIE_LIMIT: usize = 4096;
 
 /// Starts the session before the request is handled, and saves it after,
 /// with the configured driver.
@@ -49,9 +49,13 @@ impl Middleware for StartSession {
         let backend = crate::resolve::<Backend>().await?;
         let encrypter = config.encrypt.then(|| request.shared_encrypter()).transpose()?;
 
-        if matches!(*backend, Backend::Cookie) {
-            ensure_cookie_is_encrypted(&request, &config.cookie)?;
-        }
+        let cookie_encrypter = match *backend {
+            Backend::Cookie => {
+                ensure_cookie_is_encrypted(&request, &config.cookie)?;
+                Some(request.shared_encrypter()?)
+            }
+            Backend::Store(_) => None,
+        };
 
         let incoming = request.cookie(&config.cookie);
         let (session, stored) = backend.start(incoming, config, encrypter.as_deref()).await?;
@@ -104,6 +108,9 @@ impl Middleware for StartSession {
             .save(saved, stored, config, encrypter.as_deref(), &identity, destroy_others)
             .await?;
         let cookie = session_cookie(&shared, &config.cookie, value).build();
+        if let Some(encrypter) = &cookie_encrypter {
+            ensure_browsers_keep(&cookie, encrypter, &shared)?;
+        }
         if let Some(value) = crate::cookie::to_header(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
         } else {
@@ -189,16 +196,7 @@ impl Backend {
                     data: saved.attributes,
                     expires: now().saturating_add(config.lifetime.as_secs()),
                 };
-                let value = serde_json::to_string(&payload)?;
-
-                if value.len() > COOKIE_SIZE_WARNING {
-                    tracing::warn!(
-                        bytes = value.len(),
-                        "the session cookie is close to browsers' 4 KB limit; consider another session driver"
-                    );
-                }
-
-                Ok(value)
+                Ok(serde_json::to_string(&payload)?)
             }
         }
     }
@@ -216,6 +214,37 @@ fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
         ),
         Some(_) => Ok(()),
     }
+}
+
+/// Fail the request in debug mode and tests when browsers would ignore the session cookie, and report it
+/// elsewhere, since the user's next request would silently start an empty session.
+fn ensure_browsers_keep(cookie: &cookie::Cookie<'_>, encrypter: &Encrypter, config: &Config) -> Result<()> {
+    // EncryptCookies encrypts the value on the way out, so measure the value it will send...
+    let plaintext = format!(
+        "{}{}",
+        crate::cookie::prefix(cookie.name(), encrypter.key()),
+        cookie.value()
+    );
+    let sent = cookie::Cookie::new(cookie.name(), encrypter.encrypt_string(&plaintext)?);
+    let size = sent.encoded().to_string().len();
+    if size <= BROWSER_COOKIE_LIMIT {
+        return Ok(());
+    }
+
+    let error = crate::Error::msg(
+        500,
+        format!(
+            "the encrypted session cookie is {size} bytes, and browsers ignore cookies over \
+             {BROWSER_COOKIE_LIMIT} bytes, so they won't keep this session: store less in it, \
+             or choose another session driver"
+        ),
+    );
+    if config.app.debug || config.app.env == Environment::Testing {
+        return Err(error);
+    }
+    crate::report(error);
+
+    Ok(())
 }
 
 fn decode(payload: &str, encrypter: Option<&Encrypter>) -> Map<String, Value> {
@@ -265,28 +294,7 @@ fn now() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use rstest::rstest;
-
     use super::*;
-    use crate::crypt::Cipher;
-
-    #[rstest]
-    fn cookie_sessions_too_small_to_warn_fit_in_a_cookie(
-        #[values(Cipher::Aes128Cbc, Cipher::Aes256Cbc, Cipher::Aes128Gcm, Cipher::Aes256Gcm)] cipher: Cipher,
-    ) {
-        let encrypter = Encrypter::new(&[7; 32][..cipher.key_size()], cipher).unwrap();
-        let name = "laravel_session";
-
-        let plaintext = format!(
-            "{}{}",
-            crate::cookie::prefix(name, encrypter.key()),
-            "x".repeat(COOKIE_SIZE_WARNING)
-        );
-        let cookie = cookie::Cookie::new(name, encrypter.encrypt_string(&plaintext).unwrap());
-        let header = crate::cookie::to_header(&cookie).unwrap();
-
-        assert!(header.len() < 4096, "a {}-byte cookie", header.len());
-    }
 
     #[test]
     fn cookie_sessions_last_until_they_expire() {
