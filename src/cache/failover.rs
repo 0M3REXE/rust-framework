@@ -1,16 +1,20 @@
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 
-use super::store::{ErasedStore, LockStore, Store};
+use super::store::{ErasedStore, LockStore, Store, UnusableValue};
 use crate::error::{Error, Result};
+
+/// How long a store that failed is skipped before an operation tries it again.
+const COOLDOWN: Duration = Duration::from_secs(10);
 
 pub(super) struct FailoverStore {
     name: String,
     stores: Vec<(String, Arc<dyn ErasedStore>)>,
-    failing: Mutex<HashSet<String>>,
+    /// The stores that failed, and when an operation may try each again.
+    failing: Mutex<HashMap<String, SystemTime>>,
 }
 
 impl FailoverStore {
@@ -26,26 +30,32 @@ impl FailoverStore {
         &'a self,
         operation: impl Fn(&'a dyn ErasedStore) -> BoxFuture<'a, Result<T>>,
     ) -> Result<T> {
-        let mut failed = HashSet::new();
         let mut last_error = None;
+        let last = self.stores.len() - 1;
 
-        for (name, store) in &self.stores {
+        for (index, (name, store)) in self.stores.iter().enumerate() {
+            // The last store is always tried, so an operation has an answer even during a full outage...
+            if index < last && self.is_cooling_down(name) {
+                continue;
+            }
+
             match operation(store.as_ref()).await {
                 Ok(value) => {
-                    self.record_failures(failed);
+                    self.recovered(name);
                     return Ok(value);
+                }
+                Err(error) if error.is::<UnusableValue>() => {
+                    self.recovered(name);
+                    return Err(error);
                 }
                 Err(error) => {
                     self.started_failing(name, &error);
-                    failed.insert(name.clone());
                     last_error = Some(error);
                 }
             }
         }
 
-        self.record_failures(failed);
-
-        Err(last_error.expect("failover stores are nonempty after configuration validation"))
+        Err(last_error.expect("the last store is always tried"))
     }
 
     /// The first store, which holds every lock.
@@ -56,12 +66,25 @@ impl FailoverStore {
         self.stores[0].1.as_ref()
     }
 
+    /// Whether a store failed less than [`COOLDOWN`] ago. Once the cooldown passes, the first
+    /// operation to ask tries the store again, and the others skip it for another cooldown...
+    fn is_cooling_down(&self, store: &str) -> bool {
+        let now = crate::clock::system_now();
+        let mut failing = self.failing();
+        let Some(retry_at) = failing.get_mut(store) else {
+            return false;
+        };
+        if now < *retry_at {
+            return true;
+        }
+
+        *retry_at = now + COOLDOWN;
+        false
+    }
+
     fn started_failing(&self, failed_store: &str, error: &Error) {
-        let started_failing = self
-            .failing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(failed_store.to_owned());
+        let retry_at = crate::clock::system_now() + COOLDOWN;
+        let started_failing = self.failing().insert(failed_store.to_owned(), retry_at).is_none();
         if !started_failing {
             return;
         }
@@ -75,8 +98,12 @@ impl FailoverStore {
         );
     }
 
-    fn record_failures(&self, failed: HashSet<String>) {
-        *self.failing.lock().unwrap_or_else(PoisonError::into_inner) = failed;
+    fn recovered(&self, store: &str) {
+        self.failing().remove(store);
+    }
+
+    fn failing(&self) -> MutexGuard<'_, HashMap<String, SystemTime>> {
+        self.failing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -115,7 +115,9 @@ cache.add_store("failover", StoreConfig::failover(["database", "memory"]));
 CACHE_STORE=failover
 ```
 
-Every operation starts with the first store again, so the failover store uses the first store as soon as it recovers. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Omega [logs a warning](#logging).
+When a store fails, the failover store skips it for the next 10 seconds, so an outage costs one slow operation every 10 seconds rather than one for each operation. After 10 seconds, the next operation tries the store again, and the failover store uses it as soon as it works. The last store is never skipped. When every store fails, the operation returns the last store's error. When a store starts failing, Laravel Omega [logs a warning](#logging).
+
+Only failures of the store itself fail over. An error about the value, such as incrementing a value that isn't an integer, comes back from the store that holds the value.
 
 Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible once the first store is back. So either fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
 
