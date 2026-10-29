@@ -24,6 +24,8 @@ pub struct Console {
     pub(crate) signals: super::signals::ScriptedSignals,
     closed: Closed,
     failure: Option<io::Error>,
+    /// Whether a prompt was just answered on the terminal, so the next output starts after a blank line.
+    pub(super) answered: bool,
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +142,7 @@ impl Console {
             signals: super::signals::ScriptedSignals::default(),
             closed: Closed::default(),
             failure: None,
+            answered: false,
         }
     }
 
@@ -156,6 +159,7 @@ impl Console {
             signals: super::signals::ScriptedSignals::default(),
             closed: Closed::default(),
             failure: None,
+            answered: false,
         }
     }
 
@@ -416,7 +420,8 @@ impl Console {
         }
 
         let result = if self.styles_stderr() {
-            cliclack::note(title.as_ref(), message.as_ref())
+            self.space_after_prompt()
+                .and_then(|()| cliclack::note(title.as_ref(), message.as_ref()))
         } else {
             self.write_status(&format!("{}\n{}", title.as_ref(), message.as_ref()))
         };
@@ -523,7 +528,16 @@ impl Console {
         self.record(stream, result);
     }
 
+    /// Leave a blank line after an answered prompt, before whatever the command shows next.
+    pub(super) fn space_after_prompt(&mut self) -> io::Result<()> {
+        if std::mem::take(&mut self.answered) {
+            writeln!(io::stderr().lock()).map_err(OutputClosed::mark)?;
+        }
+        Ok(())
+    }
+
     fn try_write_line(&mut self, stream: Stream, message: &str) -> io::Result<()> {
+        self.space_after_prompt()?;
         match (&mut self.output, stream) {
             (Output::Terminal, Stream::Stdout) => {
                 writeln!(io::stdout().lock(), "{message}").map_err(OutputClosed::mark)

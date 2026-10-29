@@ -435,7 +435,10 @@ async fn answer<T: Send + 'static>(
             Some(input.or_default(answer, default.as_ref()))
         }
         Interaction::Terminal if io::stdin().is_terminal() && io::stderr().is_terminal() => {
-            return ask_terminal(question.to_owned(), input, default, options).await;
+            console.space_after_prompt()?;
+            let answer = ask_terminal(question.to_owned(), input, default, options).await;
+            console.answered = answer.is_ok();
+            return answer;
         }
         Interaction::Terminal | Interaction::Disabled => default,
     }

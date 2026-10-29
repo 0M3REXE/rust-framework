@@ -212,6 +212,7 @@ impl Console {
 impl<'a> Progress<'a> {
     fn new(console: &'a mut Console, length: Option<u64>, message: String) -> io::Result<Self> {
         let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+            console.space_after_prompt()?;
             let display = length.map_or_else(cliclack::spinner, cliclack::progress_bar);
             display.start(&message);
             Some(display)
@@ -403,6 +404,7 @@ impl std::fmt::Debug for ProgressGroup<'_> {
 impl<'a> ProgressGroup<'a> {
     fn new(console: &'a mut Console, message: String) -> io::Result<Self> {
         let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+            console.space_after_prompt()?;
             Some(cliclack::multi_progress(&message))
         } else {
             console.write_status(&message)?;
