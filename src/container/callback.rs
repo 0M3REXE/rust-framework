@@ -17,9 +17,9 @@ use crate::context::Context;
 ///
 /// ```
 /// use laravel::container::Inject;
-/// # pub struct Mailer;
+/// # pub struct Digests;
 ///
-/// async fn send_digest(mailer: Inject<Mailer>) -> laravel::Result<()> {
+/// async fn send_digest(digests: Inject<Digests>) -> laravel::Result<()> {
 ///     Ok(())
 /// }
 ///

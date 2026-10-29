@@ -157,6 +157,38 @@ async fn queued_listeners_on_the_sync_connection_run_and_fail_the_dispatch() {
 }
 
 #[tokio::test]
+async fn testing_runs_one_queued_listener_on_the_sync_connection() {
+    let app = configure().create();
+
+    app.listener(
+        send_receipt,
+        OrderPlaced {
+            order_id: 42,
+            total: 5000,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        app.resolve::<Records>().await.all(),
+        ["receipt for 42 on sync/emails as attempt 1"]
+    );
+
+    let error = app
+        .listener(
+            send_receipt,
+            OrderPlaced {
+                order_id: 0,
+                total: 100,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "the order has no ID");
+}
+
+#[tokio::test]
 async fn faked_events_queue_no_listeners() {
     let app = configure().create();
     app.scope(async || {

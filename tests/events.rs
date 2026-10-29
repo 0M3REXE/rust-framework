@@ -618,3 +618,28 @@ async fn background_failures_and_panics_are_reported_once_and_stop_later_listene
         assert!(app.resolve::<Records>().await.all().is_empty());
     }
 }
+
+#[tokio::test]
+async fn testing_runs_one_listener_with_swapped_services() {
+    let app = configure()
+        .with_events(|events, _| {
+            events
+                .listen(|_: Event<OrderPlaced>, records: Inject<Records>| async move { records.push("other") })
+                .listen(record);
+        })
+        .create();
+    let records = app.swap(Records::default());
+
+    app.listener(record, OrderPlaced { id: 42 }).await.unwrap();
+
+    assert_eq!(records.all(), ["42"]);
+
+    let error = app
+        .listener(
+            |_: Event<OrderPlaced>| async { Err::<(), _>(laravel::Error::msg(500, "listener failed")) },
+            OrderPlaced { id: 1 },
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "listener failed");
+}

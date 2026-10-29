@@ -69,9 +69,9 @@ pub async fn send_emails(
     #[arg(long, default_value = "default")]
     queue: String,
     console: &mut Console,
-    mailer: Inject<Mailer>,
+    drip: Inject<DripEmailer>,
 ) -> laravel::Result<()> {
-    mailer.send_marketing(user, &queue).await?;
+    drip.send(user, &queue).await?;
     console.success("Sent.");
 
     Ok(())
@@ -139,8 +139,8 @@ pub struct SendEmails {
 
 #[laravel::console::command]
 impl SendEmails {
-    async fn handle(self, console: &mut Console, mailer: Inject<Mailer>) -> laravel::Result<()> {
-        mailer.send_marketing(self.user, &self.queue).await?;
+    async fn handle(self, console: &mut Console, drip: Inject<DripEmailer>) -> laravel::Result<()> {
+        drip.send(self.user, &self.queue).await?;
         console.success("Sent.");
 
         Ok(())
@@ -298,7 +298,7 @@ let name = console.ask("What is your name?").default("Taylor").await?;
 let queue = console.choice("Which queue?", ["default", "high"]).default("default").await?;
 
 if console.confirm("Send the emails?").default(false).await? {
-    mailer.send_marketing(&name, &queue).await?;
+    drip.send_to(&name, &queue).await?;
 }
 ```
 

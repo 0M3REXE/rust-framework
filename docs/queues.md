@@ -974,14 +974,19 @@ Each request takes effect when `handle` returns, and a later request replaces an
 A job fails when `handle` returns an error, panics, or calls `attempt.fail`. A panic in the job's `middleware` method fails it too. To clean up once a job has failed for good, add an async `failed` method to its `impl`:
 
 ```rust
+use laravel::mail;
+
 #[job]
 impl ProcessPodcast {
     async fn handle(self, audio: Inject<AudioProcessor>) -> laravel::Result<()> {
         audio.process(self.podcast_id).await
     }
 
-    async fn failed(self, error: &laravel::Error, mailer: Inject<Mailer>) -> laravel::Result<()> {
-        mailer.podcast_failed(self.podcast_id, error).await
+    async fn failed(self, error: &laravel::Error) -> laravel::Result<()> {
+        let failure = PodcastFailed { podcast_id: self.podcast_id, error: error.to_string() };
+
+        mail::to("ops@example.com").send(failure).await?;
+        Ok(())
     }
 }
 ```

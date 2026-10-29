@@ -17,6 +17,7 @@
     - [Handling events after commit](#handling-events-after-commit)
     - [Commit behavior](#commit-behavior)
 - [Testing events](#testing-events)
+    - [Testing a listener](#testing-a-listener)
     - [Faking selected events](#faking-selected-events)
     - [Fake lifetime and isolation](#fake-lifetime-and-isolation)
 
@@ -47,12 +48,12 @@ A listener takes an `Event<T>` as its first argument. Up to fifteen `Inject<T>` 
 ```rust
 use laravel::container::Inject;
 use laravel::event::Event;
+use laravel::mail;
 
-async fn send_receipt(
-    event: Event<OrderPlaced>,
-    mailer: Inject<Mailer>,
-) -> laravel::Result<()> {
-    mailer.send_receipt(event.order_id, &event.email).await?;
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
+    let order = orders.find(event.order_id).await?;
+
+    mail::to(&event.email).send(OrderReceipt { order }).await?;
     Ok(())
 }
 ```
@@ -161,10 +162,14 @@ When a listener does slow work, such as sending an email or calling another serv
 ```rust
 use laravel::container::Inject;
 use laravel::event::{Event, listener};
+use laravel::mail;
 
 #[listener(queued)]
-async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
-    mailer.send_receipt(event.order_id, &event.email).await
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
+    let order = orders.find(event.order_id).await?;
+
+    mail::to(&event.email).send(OrderReceipt { order }).await?;
+    Ok(())
 }
 ```
 
@@ -181,7 +186,7 @@ The event's other listeners run in the dispatch as usual. If the connection can'
 
 ```rust
 #[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]
-async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
     // ...
 }
 ```
@@ -264,7 +269,7 @@ let queue = queue::fake();
 queue.assert_pushed_where::<Queued<send_receipt>>(|job| job.order_id == 42 && job.queue() == "emails");
 ```
 
-To test the listener itself, run its job with [`app.job(..)`](queues.md#testing-a-job):
+To test the listener itself, run it with [`app.listener`](#testing-a-listener). To check how one attempt ends, such as a release, run its job with [`app.job(..)`](queues.md#testing-a-job):
 
 ```rust
 app.job(Queued::<send_receipt>::new(OrderPlaced { order_id: 42, email: "taylor@example.com".into() }))
@@ -347,7 +352,30 @@ async fn placing_an_order_dispatches_an_event(app: Application) {
 }
 ```
 
-You may also use `assert_not_dispatched::<T>()`, `assert_nothing_dispatched()`, and `assert_not_dispatched_where`, which checks that no payload matches a predicate. To inspect payloads yourself, `events.dispatched::<OrderPlaced>()` returns a `Vec<Event<OrderPlaced>>` in dispatch order. Test the listeners themselves separately, with normal dispatch and test implementations of their services.
+You may also use `assert_not_dispatched::<T>()`, `assert_nothing_dispatched()`, and `assert_not_dispatched_where`, which checks that no payload matches a predicate. To inspect payloads yourself, `events.dispatched::<OrderPlaced>()` returns a `Vec<Event<OrderPlaced>>` in dispatch order.
+
+<a name="testing-a-listener"></a>
+### Testing a listener
+
+To test one listener without the event's other listeners, pass the listener and an event to `app.listener`. The listener resolves its services as it would in a dispatch, so a [swapped](testing.md#swapping-services) fake takes the real service's place:
+
+```rust
+use laravel::Application;
+
+#[laravel::test]
+async fn orders_are_audited(app: Application) -> laravel::Result<()> {
+    let audit = app.swap(AuditLog::fake());
+
+    app.listener(record_order, OrderPlaced { order_id: 42, email: "taylor@example.com".into() }).await?;
+
+    audit.assert_recorded(42);
+    Ok(())
+}
+```
+
+A listener that sends email with [`laravel::mail`](mail.md) needs no swap. Call [`mail::fake()`](mail.md#testing) before `app.listener`, then assert on the email it records.
+
+`app.listener` returns the listener's error, or the error from resolving one of its services. It takes listener functions, closures, and [queued listeners](#queued-listeners). A queued listener pushes its job as a dispatch would. Tests use the `sync` connection, so the job runs before `app.listener` returns. The job doesn't run if the listener names another `connection` or a [queue fake](queues.md#faking-the-queue) is active.
 
 <a name="faking-selected-events"></a>
 ### Faking selected events

@@ -232,7 +232,7 @@ async fn stripe(services: Section<Services>) -> laravel::Result<Stripe> {
 
 // src/listeners.rs
 #[listener]
-async fn send_receipt(event: Event<PaymentSucceeded>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+async fn send_receipt(event: Event<PaymentSucceeded>) -> laravel::Result<()> {
     // ...
 }
 ```
@@ -294,7 +294,7 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | `php artisan key:generate` | `cargo run -- key:generate` |
 | Command `$signature` | A [`#[command("mail:send")]`](console.md#writing-commands) function whose typed arguments are the arguments and options |
 | Command `$description` | A doc comment on the command function |
-| `handle(Mailer $mailer)` | An `Inject<Mailer>` argument of the command function |
+| `handle(DripEmailer $drip)` | An `Inject<DripEmailer>` argument of the command function |
 | Commands in `app/Console/Commands` are discovered | `#[command]` functions in the `app` crate are discovered, and you register command structs with `commands.add::<T>()` |
 | `Artisan::command('mail:send {user}', fn ($user) => ...)` | A `#[command("mail:send")]` function |
 | `Inspiring::quote()` | `inspiring.quote()`, with an `Inject<laravel::foundation::Inspiring>` argument |
