@@ -16,7 +16,9 @@ impl crate::foundation::ServiceProvider for ViewServiceProvider {
     fn register(&self, app: &mut crate::container::Registrar) {
         let views = app.views();
         #[cfg(feature = "minijinja")]
-        views.engine("html", super::MiniJinja::new());
+        views
+            .engine("html", super::MiniJinja::new())
+            .namespace("laravel", crate::embed!("resources/views"));
 
         views.share("errors", Map::<String, Value>::new());
         views.share("form_errors", Map::<String, Value>::new());
@@ -32,7 +34,7 @@ impl crate::foundation::ServiceProvider for ViewServiceProvider {
 ///
 /// fn views(views: &mut ViewConfig, config: &Config) {
 ///     views
-///         .share("app_name", &config.app.name)
+///         .share("support_email", config.mail.from.email())
 ///         .namespace("billing", "vendor/billing/resources/views");
 /// }
 /// ```

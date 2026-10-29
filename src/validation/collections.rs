@@ -5,7 +5,7 @@ use std::hash::{Hash, Hasher};
 use serde_json::Value;
 
 use super::Field;
-use super::messages::Message;
+use super::messages::{Message, display_value};
 
 pub(super) fn min_items(field: &Field<'_>, min: usize) -> Option<Message> {
     collection_len(field.value).map_or_else(
@@ -74,14 +74,7 @@ pub(super) fn doesnt_contain(field: &Field<'_>, values: &[Value]) -> Option<Mess
         .then(|| {
             Message::new("doesnt_contain").with(
                 "values",
-                values
-                    .iter()
-                    .map(|value| match value {
-                        Value::String(value) => value.clone(),
-                        _ => value.to_string(),
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                values.iter().map(display_value).collect::<Vec<_>>().join(", "),
             )
         })
 }

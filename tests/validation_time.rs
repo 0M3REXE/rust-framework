@@ -128,7 +128,7 @@ async fn nested_references_and_each_rules_keep_their_scopes() {
     assert_eq!(
         response.json()["errors"],
         json!({
-        "appointments.1.confirmed_at": ["The appointments.1.confirmed at field must be a date equal to start time."],
+        "appointments.1.confirmed_at": ["The appointments.1.confirmed_at field must be a date equal to start time."],
             "zones.1": ["Zone 2 is invalid."],
             "dates.1": ["The dates.1 field must match the format %Y-%m-%d."]
         })

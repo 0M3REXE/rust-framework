@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use super::{
-    Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Redirects, Registry, ResolveProvider,
+    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
     SESSION_KEY,
 };
 use crate::container::Services;
@@ -33,25 +33,20 @@ const FAILED: &str = "These credentials do not match our records.";
 /// The session guard's remember cookie.
 const COOKIE: &str = "remember_web";
 
-/// The session guard's options and provider, for its user type.
+/// The session guard's provider, for its user type.
 pub(crate) struct Definition<U: Authenticatable> {
-    redirects: Redirects,
     pub(super) provider: ResolveProvider<U>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(redirects: Redirects, provider: ResolveProvider<U>) -> Self {
-        Self { redirects, provider }
+    pub(crate) fn new(provider: ResolveProvider<U>) -> Self {
+        Self { provider }
     }
 }
 
 impl<U: Authenticatable> ErasedGuard for Definition<U> {
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check().await })
-    }
-
-    fn redirects(&self) -> Redirects {
-        self.redirects
     }
 
     fn user_type(&self) -> &'static str {
@@ -221,10 +216,10 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Auth<U> {
 
 /// The logged-in user, for handlers that only logged-in users should reach. It derefs to the user.
 ///
-/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the guard's
-/// [`redirect_guests_to`](super::SessionGuard::redirect_guests_to) route, which remembers the
-/// page for [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request
-/// that expects JSON or a guard without that route. It rejects a guest with a [`laravel::Error`](Error)
+/// A guest gets what [`Authenticate`](super::Authenticate) gives them: a redirect to the
+/// [login page](macro@super::page), which remembers the page for
+/// [`Redirect::intended`](crate::http::Redirect::intended), or a `401` for a request that expects
+/// JSON or an application without a login page. It rejects a guest with a [`laravel::Error`](Error)
 /// that renders as that response, so an extractor of your own can build on it with `?`.
 ///
 /// ```no_run
@@ -265,25 +260,20 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
             return Ok(Self(user));
         }
 
-        Err(guest::<U>(parts).await?)
+        Err(guest(parts).await?)
     }
 }
 
-/// The error a guest gets from `Authenticated<U>`, as `U`'s guard redirects them.
-async fn guest<U: Authenticatable>(parts: &Parts) -> Result<Error> {
+/// The error a guest gets from `Authenticated<U>`.
+async fn guest(parts: &Parts) -> Result<Error> {
     let services = parts
         .extensions
         .get::<Services>()
         .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
-    let redirects = services
-        .resolve::<Registry>()
-        .await?
-        .find::<U>()
-        .map(|definition| definition.redirects())
-        .unwrap_or_default();
+    let pages = services.resolve::<Registry>().await?.pages;
     let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
 
-    super::middleware::reject_guest(&request, redirects)
+    super::middleware::reject_guest(&request, pages)
 }
 
 impl<U: Authenticatable> Auth<U> {
@@ -396,6 +386,28 @@ impl<U: Authenticatable> Auth<U> {
     /// Fails as [`user`](Self::user) does.
     pub async fn check(&self) -> Result<bool> {
         Ok(self.user().await?.is_some())
+    }
+
+    /// Whether the policy method allows the logged-in user the action, as
+    /// [`Authorizable::can`](super::Authorizable::can) does. A guest is denied unless the method
+    /// takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`user`](Self::user) does, or when the method fails.
+    pub async fn can<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<bool> {
+        Ok(ability.check(self.user().await?.as_ref(), args).await?.allowed())
+    }
+
+    /// `Ok` when the policy method allows the logged-in user the action, or else the HTTP error
+    /// for the denial, as [`Authorizable::authorize`](super::Authorizable::authorize) does. A guest
+    /// gets a `403` unless the method takes an `Option<&User>`.
+    ///
+    /// # Errors
+    ///
+    /// The denial's HTTP error, or the error of [`user`](Self::user) or the method.
+    pub async fn authorize<Args: Send, M>(&self, ability: impl Ability<U, Args, M>, args: Args) -> Result<()> {
+        ability.check(self.user().await?.as_ref(), args).await?.authorize()
     }
 
     /// The user who logs in as `login` with this password, without logging them in. `None` when

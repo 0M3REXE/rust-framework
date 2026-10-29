@@ -1,4 +1,5 @@
 use indexmap::IndexMap;
+use serde_json::Value;
 
 use crate::str::Str;
 
@@ -53,7 +54,48 @@ impl Message {
 }
 
 pub(super) fn display_name(path: &str) -> String {
-    path.snake().replace('_', " ")
+    if path.split('.').any(|segment| segment.parse::<usize>().is_ok()) {
+        path.to_owned()
+    } else {
+        path.snake().replace('_', " ")
+    }
+}
+
+pub(super) fn display_value(value: &Value) -> String {
+    match value {
+        Value::Null => "empty".to_owned(),
+        Value::Array(_) | Value::Object(_) => "array".to_owned(),
+        Value::String(value) => value.clone(),
+        Value::Bool(value) => value.to_string(),
+        Value::Number(number) if number.is_i64() => number.as_i64().expect("the number is an integer").to_string(),
+        Value::Number(number) => {
+            let value: f64 = number
+                .as_str()
+                .parse()
+                .expect("JSON numbers have valid floating-point syntax");
+            if !value.is_finite() {
+                return if value.is_sign_negative() { "-INF" } else { "INF" }.to_owned();
+            }
+
+            // Display floats with fourteen significant digits without changing the submitted value...
+            let scientific = format!("{value:.13e}");
+            let (mantissa, exponent) = scientific.split_once('e').expect("scientific notation has an exponent");
+            let exponent: i32 = exponent.parse().expect("a floating-point exponent fits i32");
+            if !(-4..14).contains(&exponent) {
+                let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
+                let fraction = if mantissa.contains('.') { "" } else { ".0" };
+                format!("{mantissa}{fraction}E{exponent:+}")
+            } else {
+                let places = usize::try_from(13 - exponent).expect("fixed notation has nonnegative precision");
+                let fixed = format!("{value:.places$}");
+                if fixed.contains('.') {
+                    fixed.trim_end_matches('0').trim_end_matches('.').to_owned()
+                } else {
+                    fixed
+                }
+            }
+        }
+    }
 }
 
 fn replace_placeholders(template: &str, parameters: &[(&str, String)]) -> String {

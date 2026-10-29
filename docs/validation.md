@@ -72,7 +72,7 @@ pub async fn store(Valid(user): Valid<NewUser>) -> Redirect {
 
 Your handler runs only once the request is [authorized](#authorizing-the-request) and the input fits both the type and its rules.
 
-Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above. A handler that validates a type with neither doesn't compile. The rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
+Every type you validate from a request implements `ValidatesRequest`, whose one required function is [`authorize`](#authorizing-the-request). `#[validate(public)]` implements it for a type that anyone may submit, such as `NewUser` above, and `#[validate(authorize(..))]` implements it with a [policy](#authorizing-with-a-policy). A handler that validates a type without any of them doesn't compile. The rule examples later on this page leave out `#[validate(public)]` and the `ValidatesRequest` impl.
 
 A `String` field already requires string input, so you don't need to add `string`. An `Option<T>` field accepts missing or null input, which makes the field nullable. Adding `required` still rejects missing, null, and empty values.
 
@@ -171,6 +171,24 @@ async fn authorize(request: &Request) -> laravel::Result<bool> {
 The client receives a `403` with that message, as with any [HTTP error](errors.md#http-errors). Other statuses work too, such as a `404` that hides a record.
 
 For a form that anyone may submit, such as a login or contact form, add `#[validate(public)]` instead of writing `authorize`, as `NewUser` does [above](#typed-input). A public type that also needs a [`rules` function](#adding-rules-from-the-request) implements `ValidatesRequest` itself, with an `authorize` that returns `Ok(true)`.
+
+<a name="authorizing-with-a-policy"></a>
+#### Authorizing with a policy
+
+When a [policy](authorization.md) decides who may submit a form, name the policy method instead of writing `authorize`. Give each record that the method takes as `route("...")`, the route parameter that names it:
+
+```rust
+#[derive(Deserialize, Validate)]
+#[validate(authorize(PostPolicy::update, route("post")))]
+pub struct UpdatePost {
+    #[validate(required, max_length = 255)]
+    title: String,
+}
+```
+
+The derived `authorize` finds the post with [`request.model("post")`](routing.md#records-in-route-parameters) and checks the method for the current user. A denial gets the policy's response, such as a `403` with its message. The handler can take `Bound<Post>` for the same post without another query. For a method without a record, leave out the arguments, as in `authorize(PostPolicy::create)`. [Authorizing a form](authorization.md#authorizing-a-form) has more.
+
+A type with `#[validate(authorize(..))]` can't have a `rules` function, because the derive implements `ValidatesRequest`. When it needs one, implement the trait yourself and call `request.authorize(..)` in `authorize`.
 
 <a name="adding-rules-from-the-request"></a>
 ### Adding rules from the request
@@ -981,7 +999,7 @@ Messages may use these placeholders:
 
 | Placeholder | Value |
 | --- | --- |
-| `:attribute` | Friendly label, or the submitted path in words: `last_name` and `lastName` both read "last name" |
+| `:attribute` | Explicit label, or the submitted path. Indexed paths keep their spelling, such as `members.0.firstName`. Other paths read as words: `last_name` and `lastName` both read "last name" |
 | `:Attribute`, `:ATTRIBUTE` | Label with its first letter capitalized, or all letters uppercase |
 | `:min`, `:max`, `:digits` | The rule's limits or digit count, or an integer type's bounds |
 | `:other`, `:value` | Referenced field's label and conditional comparison value. `same` and `different` use `:other`. Numeric field comparisons use `:value` for the referenced number, or its label for an invalid or absent reference |
@@ -992,6 +1010,8 @@ Messages may use these placeholders:
 | `:index`, `:position` | First numeric path segment, zero-based or one-based |
 
 `:index` and `:position` use the first numeric segment, so in `orders.7.tags.2` they are `7` and `8`. Sparse lists keep their original keys. Unknown placeholders, and placeholder-like text in labels or submitted values, stay as literal text.
+
+Conditional and membership messages display null as `empty`, collections as `array`, and booleans as `true` or `false`. Strings keep their contents. Numeric values omit trailing fractional zeroes and display floating-point values with fourteen significant digits. These display rules don't change the values used for validation.
 
 <a name="type-errors"></a>
 ### Type errors

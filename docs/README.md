@@ -15,7 +15,7 @@ use laravel::prelude::*;
 
 The prelude imports two kinds of item:
 
-- Extension traits, whose methods work only while the trait is in scope: `OrAbort` for `or_abort`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `IntoResponse` for responses.
+- Extension traits, whose methods work only while the trait is in scope: `OrAbort` for `or_abort`, [`Authorizable`](authorization.md#checking-abilities) for `can` and `authorize`, [`Str`](strings.md) for string helpers, [`Dates`](time.md) and `ToSpan` for dates and spans, and `IntoResponse` for responses.
 - The types and helpers most handlers and route files use: `Application`, `Request`, `Response`, `Redirect`, `Json`, `StatusCode`, `Router`, `Params`, `Inject`, `Session`, and the [`view` function and `data!` macro](views.md).
 
 Import everything else from its module, such as `laravel::foundation::ServiceProvider` or `laravel::view::View`. Each section's first example shows these imports, and the shorter examples after it assume them. The prelude leaves out `Result` and `Error` because they would shadow the standard library's types, so write `laravel::Result` and `laravel::Error`.
@@ -84,6 +84,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 ## Security
 
 - [Authentication](authentication.md)
+- [Authorization](authorization.md)
 - [Encryption](encryption.md)
 - [Hashing](hashing.md)
 
@@ -94,4 +95,4 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 <a name="whats-next"></a>
 ## What's next
 
-Some features aren't built yet: route model binding, route parameter constraints, a database query builder and ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.
+Some features aren't built yet: implicit and scoped route model binding, route parameter constraints, a database query builder and ORM, unique queued jobs, a `schedule:interrupt` command, and maintenance mode. For now, the [database](database.md) gives you named connections and raw SQL through SQLx. [Validation](validation.md) covers the common rules, but the full rule catalog, database rules, and translations aren't built yet.

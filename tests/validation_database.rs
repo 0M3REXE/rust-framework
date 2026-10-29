@@ -206,7 +206,7 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         json!({
             "email": ["The email has already been taken."],
             "team_id": ["The selected team id is invalid."],
-            "tag_ids.1": ["The selected tag ids.1 is invalid."],
+            "tag_ids.1": ["The selected tag_ids.1 is invalid."],
         })
     );
 

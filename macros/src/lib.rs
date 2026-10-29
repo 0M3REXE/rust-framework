@@ -1,18 +1,21 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them:
 //!
+//! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, policy}`
 //! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section`
 //! - `#[laravel::console::command]`
 //! - `#[laravel::container::singleton]` and `laravel::container::Service`
 //! - `laravel::db::{query!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
+//! - `laravel::mail::Mailable`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
 //! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
 //! - `laravel::routing::resource!`
 //! - `laravel::validation::Validate`
 
+mod auth_page;
 mod authenticatable;
 mod command;
 mod database_enum;
@@ -23,9 +26,11 @@ mod job;
 mod job_middleware;
 mod json;
 mod listener;
+mod mailable;
 mod middleware;
 mod migrations;
 mod once;
+mod policy;
 mod query;
 mod queue_callback;
 mod resource;
@@ -47,6 +52,17 @@ use syn::{LitStr, parse_macro_input};
 #[proc_macro_derive(Authenticatable, attributes(auth))]
 pub fn authenticatable(input: TokenStream) -> TokenStream {
     authenticatable::expand(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Mark a handler as the page that authentication sends users to: `#[auth::page(login)]`,
+/// `#[auth::page(reset_password)]` or `#[auth::page(home)]`. Use through `laravel::auth::page`.
+#[proc_macro_attribute]
+pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
+    let page = parse_macro_input!(args as syn::Ident);
+    let function = parse_macro_input!(input as syn::ItemFn);
+    auth_page::expand(&page, &function)
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
@@ -117,6 +133,15 @@ pub fn command(args: TokenStream, input: TokenStream) -> TokenStream {
 pub fn listener(args: TokenStream, input: TokenStream) -> TokenStream {
     let args = parse_macro_input!(args as listener::Args);
     listener::expand(args, parse_macro_input!(input as syn::Item))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Build a mail message from a struct's fields: `#[mail(view = "..", subject = "..")]`, with
+/// `#[mail(to)]`, `cc`, `bcc`, `reply_to`, and `attach` on fields. Use through `laravel::mail::Mailable`.
+#[proc_macro_derive(Mailable, attributes(mail))]
+pub fn mailable(input: TokenStream) -> TokenStream {
+    mailable::expand(parse_macro_input!(input as syn::DeriveInput))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }
@@ -223,6 +248,20 @@ pub fn middleware(args: TokenStream, input: TokenStream) -> TokenStream {
             .into();
     }
     middleware::expand(parse_macro_input!(input as syn::ItemFn))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make an inherent `impl` block's methods a policy's abilities, running its `before` method at
+/// the start of each. Use through `laravel::auth::policy`.
+#[proc_macro_attribute]
+pub fn policy(args: TokenStream, input: TokenStream) -> TokenStream {
+    if !args.is_empty() {
+        return syn::Error::new(proc_macro2::Span::call_site(), "`policy` takes no arguments")
+            .to_compile_error()
+            .into();
+    }
+    policy::expand(parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

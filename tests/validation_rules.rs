@@ -201,9 +201,9 @@ async fn nullable_lists_and_entries_preserve_required_semantics() {
         .assert_invalid(&["required_tags.0", "required_tags.1", "required_tags.2", "tags.1"])
         .assert_valid(&["tags.0"])
         .assert_json(json!({"errors": {
-            "required_tags.0": ["The required tags.0 field is required."],
-            "required_tags.1": ["The required tags.1 field is required."],
-            "required_tags.2": ["The required tags.2 field must not be greater than 2 characters."],
+            "required_tags.0": ["The required_tags.0 field is required."],
+            "required_tags.1": ["The required_tags.1 field is required."],
+            "required_tags.2": ["The required_tags.2 field must not be greater than 2 characters."],
             "tags.1": ["The tags.1 field must not be greater than 2 characters.", "The tags.1 field must be a slug."]
         }}));
 }

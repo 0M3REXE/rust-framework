@@ -147,7 +147,7 @@ async fn application(connection: ConnectionConfig, lottery: Lottery) -> laravel:
                     |passwords: Passwords<User>, request: Request| async move {
                         let mut token = None;
                         passwords
-                            .send_reset_link("taylor@example.com", async |_, sent| {
+                            .send_reset_link_with("taylor@example.com", async |_, sent| {
                                 token = Some(sent);
                                 Ok(())
                             })

@@ -163,6 +163,11 @@ impl RouteTable {
             .map(|index| &self.routes[index])
     }
 
+    /// The URIs of the routes a handler handles.
+    pub(crate) fn uris_of(&self, handler: TypeId) -> impl Iterator<Item = &str> {
+        self.indexes(handler).map(|index| self.routes[index].uri.as_str())
+    }
+
     fn indexes(&self, handler: TypeId) -> impl Iterator<Item = usize> {
         self.handlers.get(&handler).into_iter().flatten().copied()
     }

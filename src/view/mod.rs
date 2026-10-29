@@ -54,6 +54,7 @@ use serde_json::{Map, Value};
 pub use self::attributes::{AttributeValue, Attributes};
 pub use self::config::ViewConfig;
 pub(crate) use self::config::{ViewServiceProvider, Views};
+pub(crate) use self::engine::Format;
 pub use self::engine::{DataLayers, Engine, Template, TemplateError};
 pub use self::finder::{ViewError, ViewFile, ViewFinder, ViewSource};
 #[cfg(feature = "minijinja")]
@@ -225,14 +226,14 @@ impl View {
     /// Panics outside of the application, such as in a plain unit test.
     #[track_caller]
     pub fn render(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), true, false)
+        self.render_in(&Context::expect("laravel::view()"), true, Format::Html)
     }
 
     /// Render the view without the current request's shared data, session, and form errors, as
     /// an email is rendered...
     #[track_caller]
     pub(crate) fn render_without_request(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), false, false)
+        self.render_in(&Context::expect("laravel::view()"), false, Format::Html)
     }
 
     /// Render the view as plain text without the current request, as an email's text body is
@@ -240,17 +241,24 @@ impl View {
     #[track_caller]
     pub(crate) fn render_text_without_request(&self) -> Result<String> {
         Ok(self
-            .render_in(&Context::expect("laravel::view()"), false, true)?
+            .render_in(&Context::expect("laravel::view()"), false, Format::PlainText)?
             .into_string())
     }
 
-    fn render_in(&self, context: &Context, with_request: bool, plain_text: bool) -> Result<Html> {
+    /// Render the view as the HTML an email's generated text body is made from: escaped, with
+    /// the mail components' simple markup, without the current request.
+    #[track_caller]
+    pub(crate) fn render_text_version_without_request(&self) -> Result<Html> {
+        self.render_in(&Context::expect("laravel::view()"), false, Format::TextVersion)
+    }
+
+    fn render_in(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
         // Point every failure at the `view()` call that made the view, not at the framework...
-        self.try_render(context, with_request, plain_text)
+        self.try_render(context, with_request, format)
             .map_err(|error| error.at(self.location))
     }
 
-    fn try_render(&self, context: &Context, with_request: bool, plain_text: bool) -> Result<Html> {
+    fn try_render(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
         let views = context.views();
         let session = if with_request { context.session() } else { None };
 
@@ -293,7 +301,7 @@ impl View {
             data,
             markup: &self.markup,
             block: self.block.as_deref(),
-            plain_text,
+            format,
             finder: &views.finder,
             session: session.as_ref(),
             config: context.config(),

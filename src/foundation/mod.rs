@@ -501,9 +501,8 @@ impl ApplicationBuilder {
     /// #     async fn update_password(&self, _: &User, _: &PasswordHash) -> laravel::Result<()> { Ok(()) }
     /// #     async fn update_remember_token(&self, _: &User, _: &str) -> laravel::Result<()> { Ok(()) }
     /// # }
-    /// # async fn login() {}
     /// laravel::Application::configure().with_auth(|auth, _| {
-    ///     auth.session::<Users>().redirect_guests_to(login);
+    ///     auth.session::<Users>();
     /// });
     /// ```
     pub fn with_auth(mut self, configure: impl FnOnce(&mut crate::auth::AuthConfig, &Config) + 'static) -> Self {
@@ -849,10 +848,13 @@ impl ApplicationBuilder {
         }
 
         let mut auth = crate::auth::AuthConfig::default();
+        auth.discover("app");
         for configure in std::mem::take(&mut self.auth) {
             configure(&mut auth, config);
         }
-        registrar.instance(auth.finish());
+        let auth = auth.finish().map_err(StartupError::Auth)?;
+        registrar.auth_pages = auth.pages;
+        registrar.instance(auth);
 
         for configure in std::mem::take(&mut self.sessions) {
             configure(&mut registrar.sessions, config);
@@ -954,6 +956,7 @@ impl ApplicationBuilder {
             logging: log_layers,
             exceptions,
             commands,
+            auth_pages,
             ..
         } = registrar;
         let views = views.build(&config);
@@ -968,6 +971,10 @@ impl ApplicationBuilder {
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
+        let unrouted = auth_pages.check_routes(&table);
+        if !unrouted.is_empty() {
+            return Err(StartupError::Auth(unrouted));
+        }
         if let Some(health) = &health_path {
             let shadowed = shadowed_by_health_check(&table, health);
             if !shadowed.is_empty() {
@@ -1082,6 +1089,10 @@ pub enum StartupError {
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
+    /// Two handlers are marked as the same `#[auth::page(..)]`, no route uses a marked handler,
+    /// or the password reset page's route has no `{token}` parameter.
+    #[error("the application's authentication pages are invalid:\n  - {}", .0.join("\n  - "))]
+    Auth(Vec<String>),
     /// Routes are invalid, such as two for the same method and URI.
     #[error("the application's routes are invalid:\n  - {}", .0.join("\n  - "))]
     Routes(Vec<String>),

@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::messages::Message;
+use super::messages::{Message, display_value};
 use super::{Field, blank};
 
 pub(super) fn required(field: &Field<'_>) -> Option<Message> {
@@ -54,14 +54,9 @@ pub(super) fn unless_equals(
 ) -> Option<Message> {
     let actual = field.get(other).unwrap_or(&Value::Null);
     (!condition_matches(actual, value) && !valid(field.value)).then(|| {
-        let configured = if value.is_null() {
-            "null".to_owned()
-        } else {
-            display_value(value)
-        };
         Message::new(rule)
             .with("other", field.other_label(other))
-            .with(parameter, configured)
+            .with(parameter, display_value(value))
     })
 }
 
@@ -155,15 +150,6 @@ pub(super) fn filled(value: Option<&Value>) -> bool {
         Some(Value::Array(value)) => !value.is_empty(),
         Some(Value::Object(value)) => !value.is_empty(),
         Some(_) => true,
-    }
-}
-
-fn display_value(value: &Value) -> String {
-    match value {
-        Value::Null => "empty".to_owned(),
-        Value::Array(_) | Value::Object(_) => "array".to_owned(),
-        Value::String(value) => value.clone(),
-        _ => value.to_string(),
     }
 }
 

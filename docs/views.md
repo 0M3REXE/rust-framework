@@ -102,7 +102,7 @@ To give every view the same data, share it in `with_views` in `src/app.rs`, or t
 ```rust
 Application::configure()
     .with_views(|views, config| {
-        views.share("app_name", &config.app.name);
+        views.share("support_email", config.mail.from.email());
     })
 ```
 

@@ -6,7 +6,7 @@ use num_bigint::BigUint;
 use serde_json::Value;
 
 use super::Field;
-use super::messages::Message;
+use super::messages::{Message, display_value};
 
 /// A numeric validation bound or divisor, constructed from Rust integer or float values.
 ///
@@ -214,10 +214,7 @@ pub(super) fn compare(
             let label = field.other_label(other);
             let display = match (number, reference) {
                 (Some(_), Some(Value::String(text))) => text.trim().to_owned(),
-                (Some(_), Some(Value::Number(number))) => {
-                    let text = number.to_string();
-                    text.strip_suffix(".0").unwrap_or(&text).to_owned()
-                }
+                (Some(_), Some(value @ Value::Number(_))) => display_value(value),
                 _ => label.clone(),
             };
             Message::new(rule).with("value", display).with("other", label)
