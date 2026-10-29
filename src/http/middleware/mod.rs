@@ -10,6 +10,7 @@ pub(crate) mod limits;
 mod proxies;
 mod signature;
 mod spoofing;
+mod throttle;
 
 use std::any::{TypeId, type_name};
 use std::convert::Infallible;
@@ -32,6 +33,7 @@ pub(crate) use self::proxies::TrustedClient;
 pub use self::proxies::{InvalidProxy, TrustProxies};
 pub use self::signature::ValidateSignature;
 pub use self::spoofing::SpoofMethods;
+pub use self::throttle::Throttle;
 use super::request::Request;
 use super::response::Response;
 use crate::cookie::EncryptCookies;
@@ -55,7 +57,7 @@ use crate::session::StartSession;
 /// ```
 ///
 /// Middleware are attached by value, so parameters are fields and the
-/// compiler checks them: `.middleware(Throttle::per_minute(60))`. Middleware
+/// compiler checks them: `.middleware(`[`Throttle::per_minute(60)`](Throttle::per_minute)`)`. Middleware
 /// without parameters is usually simpler as an async function marked with
 /// [`#[middleware]`](macro@crate::http::middleware). Any tower layer can be used as
 /// middleware too, with [`layer`].

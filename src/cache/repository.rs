@@ -309,6 +309,27 @@ impl Repository {
         value
     }
 
+    /// Store `new` for `ttl` only when the key's value is `current`, encoded as JSON, atomically.
+    /// See [`Store::compare_and_swap`](super::Store::compare_and_swap).
+    pub(crate) async fn compare_and_swap(
+        &self,
+        key: &str,
+        current: Option<&str>,
+        new: String,
+        ttl: Duration,
+    ) -> Result<bool> {
+        let context = context();
+        let prefixed = self.key(key);
+        let swapped = self
+            .store
+            .compare_and_swap(&prefixed, current, new, ttl)
+            .instrument(self.span("cache.put", Some(key)))
+            .await;
+        self.forget_memoized(&context, [prefixed.as_str()]);
+
+        swapped
+    }
+
     /// Subtract `by` from an integer value atomically. See [`increment`](Self::increment).
     ///
     /// # Errors

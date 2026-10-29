@@ -501,7 +501,7 @@ Keys are written without the cache prefix, and values are never logged. For `man
 <a name="custom-drivers"></a>
 ## Custom drivers
 
-A store is any type that implements `laravel::cache::Store`. Its six required async methods keep encoded string values by key, and the `Repository` handles serialization, prefixes, lifetimes, logging, and memoization. Methods like `increment_or_add`, `touch`, `many`, and `put_many` have default implementations built on the required methods, and a store can override them with a single atomic step. `prune` does nothing unless the store overrides it. Locks are optional. To support them, implement `laravel::cache::LockStore` and its five methods: `acquire_lock`, `release_lock`, `force_release_lock`, `refresh_lock`, and `lock_owner`. Then return the store from `Store::locks`:
+A store is any type that implements `laravel::cache::Store`. Its six required async methods keep encoded string values by key, and the `Repository` handles serialization, prefixes, lifetimes, logging, and memoization. Methods like `increment_or_add`, `touch`, `many`, and `put_many` have default implementations built on the required methods, and a store can override them with a single atomic step. `prune` does nothing unless the store overrides it. [Rate limiting](rate-limiting.md) needs `compare_and_swap`, which stores a value only when the key's current value matches, in one atomic step. It fails by default, so a store without it can't rate limit. Locks are optional. To support them, implement `laravel::cache::LockStore` and its five methods: `acquire_lock`, `release_lock`, `force_release_lock`, `refresh_lock`, and `lock_owner`. Then return the store from `Store::locks`:
 
 ```rust
 impl Store for MemcachedStore {

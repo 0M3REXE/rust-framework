@@ -326,6 +326,9 @@ impl ExceptionHandler {
         if let Some(headers) = error.headers() {
             append_missing(headers, response.headers_mut(), &[]);
         }
+        if let Some(limited) = error.downcast_ref::<crate::rate_limit::TooManyAttempts>() {
+            append_missing(&limited.headers(), response.headers_mut(), &[]);
+        }
 
         let mut response = self
             .exceptions

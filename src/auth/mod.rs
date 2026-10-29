@@ -58,7 +58,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 pub use self::guard::{Auth, Authenticated};
-pub(crate) use self::guard::{AuthCache, RequestUser};
+pub(crate) use self::guard::{AuthCache, RequestUser, RequestUserId};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
 pub(crate) use self::pages::Pages;
@@ -574,8 +574,10 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// Whether the request's user is logged in, after logging them in from a remember cookie.
     fn authenticated<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<bool>>;
 
+    /// The name of the guard's user type.
+    fn user_type(&self) -> &'static str;
+
     /// The ID of the request's user, as JSON, or `None` for a guest.
-    #[cfg(feature = "database")]
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>>;
 
     /// Whether the password matches the request's user's, as [`Auth::check_password`] checks it.
@@ -591,6 +593,31 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
 #[cfg(feature = "database")]
 pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Value>> {
     middleware::session_guard(request).await?.user_id(request).await
+}
+
+/// The request's user's type and ID, as JSON, for code that counts each user, or `None` for a guest.
+/// Users of different types with the same ID get different values.
+/// The user is the one a request guard authenticated, or else the session guard's. A request
+/// without either, such as one to an API route without a guard, is a guest's.
+pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>> {
+    if let Some(RequestUserId(id)) = request.extension() {
+        return Ok(Some(id.clone()));
+    }
+    if request.extension::<crate::session::Session>().is_none() {
+        return Ok(None);
+    }
+    let Some(guard) = middleware::services(request)?
+        .resolve::<Registry>()
+        .await?
+        .guard
+        .clone()
+    else {
+        return Ok(None);
+    };
+
+    let id = guard.user_id(request).await?;
+
+    Ok(id.map(|id| format!("{}:{id}", guard.user_type())))
 }
 
 /// Whether the password matches the session guard's logged-in user's, for code that doesn't know

@@ -1,0 +1,220 @@
+//! The `Throttle` middleware: a [rate limit](crate::rate_limit) on requests.
+
+use std::fmt::Write as _;
+
+use http::HeaderValue;
+use jiff::ZonedArithmetic;
+
+use super::{Middleware, Next};
+use crate::error::Result;
+use crate::http::{Request, Response};
+use crate::rate_limit::{Bucket, Limit, Quota};
+
+/// Limits how many requests each client may make, such as 60 a minute.
+///
+/// It counts each logged-in user's requests by their type and ID, and each guest's by IP address. A request
+/// over the limit doesn't reach the handler. It gets a `429 Too Many Requests` with a
+/// `Retry-After` header instead.
+///
+/// ```
+/// # use laravel::routing::Router;
+/// # async fn store() {}
+/// use laravel::http::middleware::Throttle;
+/// use laravel::rate_limit::Limit;
+///
+/// # fn routes(route: &mut Router) {
+/// route.post("/messages", store).middleware(Throttle::per_minute(60));
+/// route.post("/exports", store).middleware(Throttle::per_minute(10).and(Limit::per_day(100)));
+/// # }
+/// ```
+///
+/// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives them
+/// separate counts. A throttle in global middleware runs
+/// before the session starts, so it counts every client by IP address.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Throttle {
+    limits: Vec<Limit>,
+    bucket: Option<String>,
+    key: Key,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Key {
+    Client,
+    Global,
+}
+
+impl Throttle {
+    /// `max` requests a second.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max` is zero.
+    #[must_use]
+    #[track_caller]
+    pub fn per_second(max: u32) -> Self {
+        Self::new(Limit::per_second(max))
+    }
+
+    /// `max` requests a minute.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max` is zero.
+    #[must_use]
+    #[track_caller]
+    pub fn per_minute(max: u32) -> Self {
+        Self::new(Limit::per_minute(max))
+    }
+
+    /// `max` requests an hour.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max` is zero.
+    #[must_use]
+    #[track_caller]
+    pub fn per_hour(max: u32) -> Self {
+        Self::new(Limit::per_hour(max))
+    }
+
+    /// `max` requests a day.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max` is zero.
+    #[must_use]
+    #[track_caller]
+    pub fn per_day(max: u32) -> Self {
+        Self::new(Limit::per_day(max))
+    }
+
+    /// `max` requests within a span, such as `5.minutes()`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `max` is zero, or the span is shorter than a millisecond.
+    #[must_use]
+    #[track_caller]
+    pub fn per(max: u32, span: impl Into<ZonedArithmetic>) -> Self {
+        Self::new(Limit::per(max, span))
+    }
+
+    fn new(limit: Limit) -> Self {
+        Self {
+            limits: vec![limit],
+            bucket: None,
+            key: Key::Client,
+        }
+    }
+
+    /// Also limit requests to `limit`. A request must be within every limit, and a request that
+    /// one limit rejects doesn't count toward the others.
+    #[must_use]
+    pub fn and(mut self, limit: Limit) -> Self {
+        self.limits.push(limit);
+        self.limits.sort_by_key(|limit| limit.millis());
+        self
+    }
+
+    /// Count requests in this bucket, separate from equal throttles in another bucket or none.
+    /// Throttles with the same bucket and limits share counts, and each client still has its own
+    /// count in the bucket unless the throttle is [`global`](Self::global).
+    ///
+    /// ```
+    /// # use laravel::routing::Router;
+    /// # async fn store() {}
+    /// use laravel::http::middleware::Throttle;
+    ///
+    /// # fn routes(route: &mut Router) {
+    /// route.post("/uploads", store).middleware(Throttle::per_minute(3).bucket("uploads"));
+    /// route.post("/signups", store).middleware(Throttle::per_minute(1_000).bucket("signups").global());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn bucket(mut self, bucket: impl Into<String>) -> Self {
+        self.bucket = Some(bucket.into());
+        self
+    }
+
+    /// Count every client's requests together, as one limit shared by every route with this throttle.
+    #[must_use]
+    pub fn global(mut self) -> Self {
+        self.key = Key::Global;
+        self
+    }
+
+    async fn key(&self, request: &Request) -> Result<String> {
+        let mut key = String::from("throttle");
+        for limit in &self.limits {
+            let _ = write!(key, ":{}/{}", limit.max(), limit.millis());
+        }
+        if let Some(bucket) = &self.bucket {
+            let _ = write!(key, "|bucket:{bucket:?}");
+        }
+
+        match &self.key {
+            Key::Global => key.push_str("|global"),
+            Key::Client => match crate::auth::request_user_id(request).await? {
+                Some(id) => {
+                    let _ = write!(key, "|user:{id}");
+                }
+                None => match request.ip() {
+                    Some(ip) => {
+                        let _ = write!(key, "|ip:{ip}");
+                    }
+                    None => key.push_str("|ip:unknown"),
+                },
+            },
+        }
+
+        Ok(key)
+    }
+}
+
+impl Middleware for Throttle {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
+        let key = self.key(&request).await?;
+
+        let mut counted: Vec<Bucket> = Vec::with_capacity(self.limits.len());
+        let mut fewest: Option<Quota> = None;
+        for &limit in &self.limits {
+            match Bucket::new(&key, limit).attempt().await? {
+                Ok((quota, bucket)) => {
+                    counted.push(bucket);
+                    if fewest.is_none_or(|fewest| quota.remaining() < fewest.remaining()) {
+                        fewest = Some(quota);
+                    }
+                }
+                Err(too_many) => {
+                    for bucket in &counted {
+                        bucket.give_back().await?;
+                    }
+                    return Err(too_many.into());
+                }
+            }
+        }
+
+        let mut response = next.run(request).await;
+        if let Some(quota) = fewest {
+            add_headers(&mut response, quota);
+        }
+
+        Ok(response)
+    }
+}
+
+/// Add the quota's headers, unless an inner throttle already reported fewer remaining requests.
+fn add_headers(response: &mut Response, quota: Quota) {
+    let headers = response.headers_mut();
+    let reported = headers
+        .get("x-ratelimit-remaining")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u32>().ok());
+    if reported.is_some_and(|reported| reported <= quota.remaining()) {
+        return;
+    }
+
+    headers.insert("x-ratelimit-limit", HeaderValue::from(quota.limit()));
+    headers.insert("x-ratelimit-remaining", HeaderValue::from(quota.remaining()));
+}
