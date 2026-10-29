@@ -1023,7 +1023,7 @@ pub async fn wait_for_maintenance(maintenance: Inject<Maintenance>, attempt: &At
 
 `next.run()` runs the rest of the job and returns its result. The middleware can run code before and after that call, and can inspect or replace the result. If the middleware doesn't call `next.run()`, `handle` doesn't run.
 
-Before `next`, a middleware can take the same arguments as `handle`: [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order. The middleware and `handle` share one `Attempt`, so a middleware can [release, delete, or fail](#releasing-deleting-and-failing) the job or [add jobs to the chain](#adding-jobs-to-the-chain). A middleware that skips `handle` without releasing, deleting, or failing the job lets the attempt succeed, and the worker reports it as `DONE`.
+Before `next`, a middleware can take the same arguments as `handle`: [services](container.md) as `Inject<T>`, [config sections](configuration.md#your-own-config-sections) as `Section<T>`, and the job's [`&Attempt`](#inside-a-job), in any order. The middleware and `handle` share one `Attempt`, so a middleware can [release, delete, or fail](#releasing-deleting-and-failing) the job or [add jobs to the chain](#adding-jobs-to-the-chain). A middleware that skips `handle` without releasing, deleting, or failing the job lets the attempt succeed, and the worker reports it as finished.
 
 An error that a middleware returns fails the attempt. A middleware can also handle an error itself and return `Ok(())`. This middleware releases the job when `handle` fails:
 
@@ -1151,23 +1151,24 @@ The `queue:work` command runs jobs from a connection as they become available:
 cargo run -- queue:work
 ```
 
-The worker takes the oldest available job, runs it, and then takes the next. After each attempt, it prints a line with the time, the job's name, how long the attempt ran, and how it ended:
+The worker takes the oldest available job, runs it, and then takes the next. After each attempt, it prints a line with the job's name, how the attempt ended, and how long it ran. A failed attempt also prints its error:
 
 ```text
-  2026-10-19 14:00:01 app::jobs::ProcessPodcast ............................... 412.35ms DONE
-  2026-10-19 14:00:02 app::jobs::SendInvoice ................................... 18.20ms RETRYING
+◆ app::jobs::ProcessPodcast  412.4ms
+▲ app::jobs::SendInvoice retrying  18.2ms
+  the payment service timed out
 ```
 
 Each attempt ends in one of these outcomes. [`JobProcessed`](#events) carries it as a `JobOutcome`:
 
 | Printed | `JobOutcome` | The attempt |
 | --- | --- | --- |
-| `DONE` | `Succeeded` | Finished, and the worker removed the job from its queue |
-| `RELEASED` | `Released` | [Released the job](#releasing-deleting-and-failing), which runs again after the delay |
-| `DELETED` | `Deleted` | [Deleted the job](#releasing-deleting-and-failing) |
-| `DEBOUNCED` | `Debounced` | Didn't run, because a later dispatch of the [debounced job](#debounced-jobs) replaced it. The worker removed the job |
-| `RETRYING` | `Retrying` | Failed, and the job runs again after its [backoff](#how-jobs-are-retried) |
-| `FAILED` | `Failed` | Failed for good |
+| No outcome | `Succeeded` | Finished, and the worker removed the job from its queue |
+| `released` | `Released` | [Released the job](#releasing-deleting-and-failing), which runs again after the delay |
+| `deleted` | `Deleted` | [Deleted the job](#releasing-deleting-and-failing) |
+| `debounced` | `Debounced` | Didn't run, because a later dispatch of the [debounced job](#debounced-jobs) replaced it. The worker removed the job |
+| `retrying` | `Retrying` | Failed, and the job runs again after its [backoff](#how-jobs-are-retried) |
+| `failed` | `Failed` | Failed for good |
 
 The worker runs the code it was compiled with. In development, the skeleton's `npm run dev` runs a worker alongside the server and restarts both when your code changes.
 
@@ -1639,7 +1640,10 @@ use laravel::testing::MakesConsoleRequests;
 async fn imported_podcasts_are_processed(app: Application) -> laravel::Result<()> {
     ProcessPodcast { podcast_id: 42 }.dispatch().on_connection("database").await?;
 
-    app.command("queue:work database --stop-when-empty").await.assert_successful().assert_output_contains("DONE");
+    app.command("queue:work database --stop-when-empty")
+        .await
+        .assert_successful()
+        .assert_error_output_contains("ProcessPodcast  ");
     Ok(())
 }
 ```

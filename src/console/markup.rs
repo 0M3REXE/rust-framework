@@ -216,37 +216,70 @@ impl Color {
 
     fn write(self, output: &mut String, background: bool, colors: Colors) {
         let prefix = if background { 48 } else { 38 };
-        let index = match self {
-            Self::Ansi(index) => index,
-            Self::Rgb([red, green, blue]) if matches!(colors, Colors::Rgb) => {
+        match self.code(colors) {
+            Code::Rgb([red, green, blue]) => {
                 let _ = write!(output, "\x1b[{prefix};2;{red};{green};{blue}m");
-                return;
             }
-            Self::Rgb(rgb) => {
-                let range = if matches!(colors, Colors::Indexed) {
-                    16..=255
-                } else {
-                    0..=15
-                };
-                let index = range
-                    .min_by_key(|index| {
-                        xterm_rgb(*index)
-                            .into_iter()
-                            .zip(rgb)
-                            .map(|(left, right)| (i32::from(left) - i32::from(right)).pow(2))
-                            .sum::<i32>()
-                    })
-                    .expect("the palette range isn't empty");
-                if matches!(colors, Colors::Indexed) {
-                    let _ = write!(output, "\x1b[{prefix};5;{index}m");
-                    return;
-                }
-                index
+            Code::Indexed(index) => {
+                let _ = write!(output, "\x1b[{prefix};5;{index}m");
             }
-        };
-        let code = if index < 8 { 30 + index } else { 90 + index - 8 } + if background { 10 } else { 0 };
-        let _ = write!(output, "\x1b[{code}m");
+            Code::Ansi(index) => {
+                let code = if index < 8 { 30 + index } else { 90 + index - 8 } + if background { 10 } else { 0 };
+                let _ = write!(output, "\x1b[{code}m");
+            }
+        }
     }
+
+    fn code(self, colors: Colors) -> Code {
+        match self {
+            Self::Ansi(index) => Code::Ansi(index),
+            Self::Rgb(rgb) => match colors {
+                Colors::Rgb => Code::Rgb(rgb),
+                Colors::Indexed => Code::Indexed(nearest(rgb, 16..=255)),
+                Colors::Ansi | Colors::Plain => Code::Ansi(nearest(rgb, 0..=15)),
+            },
+        }
+    }
+}
+
+/// How a terminal receives one color: as 24-bit RGB, a 256-color index, or one of the 16 ANSI colors.
+#[derive(Clone, Copy)]
+pub(crate) enum Code {
+    Rgb([u8; 3]),
+    Indexed(u8),
+    Ansi(u8),
+}
+
+/// Resolve a Tailwind shade, such as `emerald-400`, for the given color support.
+pub(crate) fn shade(name: &str, colors: Colors) -> Code {
+    Color::Rgb(palette::rgb(name).expect("the shade is in the palette")).code(colors)
+}
+
+impl Colors {
+    /// The colors a stream supports. Captured, redirected, `NO_COLOR`, and `TERM=dumb` output is plain.
+    pub(crate) fn detect(terminal: &console::Term, styled: bool) -> Self {
+        if !styled || !super::output::color_allowed() {
+            Self::Plain
+        } else if terminal.features().true_colors_supported() {
+            Self::Rgb
+        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
+            Self::Indexed
+        } else {
+            Self::Ansi
+        }
+    }
+}
+
+fn nearest(rgb: [u8; 3], range: std::ops::RangeInclusive<u8>) -> u8 {
+    range
+        .min_by_key(|index| {
+            xterm_rgb(*index)
+                .into_iter()
+                .zip(rgb)
+                .map(|(left, right)| (i32::from(left) - i32::from(right)).pow(2))
+                .sum::<i32>()
+        })
+        .expect("the palette range isn't empty")
 }
 
 fn xterm_rgb(index: u8) -> [u8; 3] {

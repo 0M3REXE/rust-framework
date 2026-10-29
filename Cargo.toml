@@ -83,7 +83,7 @@ bytes = "1"
 cbc = { version = "0.2", features = ["alloc"] }
 chrono = { version = "0.4", optional = true, default-features = false, features = ["std"] }
 cookie = { version = "0.18", features = ["percent-encode"] }
-clap = { version = "4.5", features = ["derive"] }
+clap = { version = "4.5", features = ["derive", "wrap_help"] }
 cliclack = "0.5"
 comfy-table = { version = "7.2", default-features = false, features = ["tty"] }
 console = "0.16"

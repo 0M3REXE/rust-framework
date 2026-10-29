@@ -514,13 +514,13 @@ impl Task {
                         |code| format!("the process exited with status {code}"),
                     );
                     let error = crate::Error::msg(500, message);
-                    Context::expect("scheduled process failure").report(error.clone());
+                    Context::expect("scheduled process failure").report_rendered(&error);
                     result.error = Some(error);
                 }
             }
             Err(error) => {
                 result.error = Some(error.clone());
-                Context::expect("scheduled task failure").report(error);
+                Context::expect("scheduled task failure").report_rendered(&error);
             }
         }
 

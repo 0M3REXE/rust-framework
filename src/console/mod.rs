@@ -54,6 +54,7 @@ mod output;
 mod progress;
 mod prompt;
 pub(crate) mod signals;
+pub(crate) mod theme;
 mod verbosity;
 
 pub use markup::escape_markup;
@@ -63,6 +64,7 @@ pub use progress::{Progress, ProgressGroup, ProgressUpdate};
 pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedKind, ExpectedPrompt};
 pub use prompt::{Choice, ChoicePrompt, MultiselectPrompt, PasswordPrompt, Prompt, PromptError, Suggest};
 pub use signals::{Signal, Signals};
+use theme::Tone;
 pub use verbosity::Verbosity;
 
 /// Argument definitions and derives, re-exported so commands need no direct clap dependency.
@@ -430,13 +432,16 @@ impl Commands {
     }
 
     pub(crate) fn definition(&self) -> clap::Command {
+        let colors = theme::stdout_colors(false);
         let heading = clap::builder::styling::Style::new().bold();
-        let literal = clap::builder::styling::AnsiColor::Cyan.on_default();
         let styles = clap::builder::Styles::styled()
             .header(heading)
             .usage(heading)
-            .literal(literal)
-            .placeholder(clap::builder::styling::Style::new());
+            .literal(Tone::Accent.clap(colors))
+            .placeholder(Tone::Muted.clap(colors))
+            .valid(Tone::Accent.clap(colors))
+            .invalid(Tone::Warning.clap(colors))
+            .error(Tone::Error.clap(colors));
 
         clap::Command::new("app")
             .about("Laravel Omega")
@@ -486,9 +491,11 @@ impl Commands {
             .iter()
             .map(|command| command.get_name().len())
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            // Line descriptions up with the global options above, whose widest is `-n, --no-interaction`...
+            .max("-n, --no-interaction".len());
         let heading = clap::builder::styling::Style::new().bold();
-        let literal = clap::builder::styling::AnsiColor::Cyan.on_default();
+        let literal = Tone::Accent.clap(theme::stdout_colors(false));
         let mut listing = format!("{heading}Commands:{heading:#}\n");
         let mut previous_namespace = "";
 

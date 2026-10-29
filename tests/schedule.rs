@@ -243,7 +243,7 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
         .command("schedule:clear-cache")
         .await
         .assert_successful()
-        .assert_error_output_contains("No scheduled overlap locks");
+        .assert_error_output_contains("No overlap locks found.");
     apps[1].command("schedule:run").await.assert_successful();
     assert_eq!(
         records(&apps[1]).await,
@@ -1643,7 +1643,8 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
     result.assert_exit_code(1);
     assert!(!result.error_output().contains("Running `"));
     for index in 0..80 {
-        result.assert_error_output_contains(&format!("task `task-{index}` failed: failure-{index}"));
+        result.assert_error_output_contains(&format!("task-{index} failed  "));
+        result.assert_error_output_contains(&format!("\nfailure-{index}"));
     }
 }
 

@@ -1,0 +1,407 @@
+//! The console's palette. Every styled surface, from messages and prompts to help, listings,
+//! and request logs, takes its colors from these soft Tailwind shades.
+
+use std::fmt::{Display, Write};
+
+use super::markup::{self, Code, Colors};
+
+/// A role in console output, each with one Tailwind shade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tone {
+    /// Neutral status, such as `●` messages and 3xx statuses.
+    Info,
+    /// Completed work, such as `◆` and `◇` markers, `DONE`, and 2xx statuses.
+    Success,
+    /// Warnings, retries, and 4xx statuses.
+    Warning,
+    /// Failures and 5xx statuses.
+    Error,
+    /// Names the reader acts on: command names, options, HTTP methods, and the active prompt.
+    Accent,
+    /// Supporting detail: headers, durations, hints, rails, and answered prompts.
+    Muted,
+}
+
+impl Tone {
+    pub(crate) const fn shade(self) -> &'static str {
+        match self {
+            Self::Info => "blue-400",
+            Self::Success => "emerald-400",
+            Self::Warning => "amber-400",
+            Self::Error => "rose-400",
+            Self::Accent => "sky-300",
+            Self::Muted => "zinc-500",
+        }
+    }
+
+    /// The nearest of the 16 ANSI colors, for terminals without 256 colors.
+    const fn ansi(self) -> u8 {
+        match self {
+            Self::Info => 4,
+            Self::Success => 2,
+            Self::Warning => 3,
+            Self::Error => 1,
+            Self::Accent => 6,
+            Self::Muted => 8,
+        }
+    }
+
+    fn code(self, colors: Colors) -> Code {
+        match colors {
+            Colors::Plain | Colors::Ansi => Code::Ansi(self.ansi()),
+            colors => markup::shade(self.shade(), colors),
+        }
+    }
+
+    /// `text` in this tone, or unchanged for plain output.
+    pub(crate) fn paint(self, text: impl Display, colors: Colors) -> String {
+        if matches!(colors, Colors::Plain) {
+            return text.to_string();
+        }
+        let color = match self.code(colors) {
+            Code::Rgb([red, green, blue]) => format!("38;2;{red};{green};{blue}"),
+            Code::Indexed(index) => format!("38;5;{index}"),
+            Code::Ansi(index) if index < 8 => format!("{}", 30 + index),
+            Code::Ansi(index) => format!("{}", 90 + index - 8),
+        };
+        format!("\x1b[{color}m{text}\x1b[0m")
+    }
+
+    /// This tone as a `console` style, for prompts and progress.
+    pub(crate) fn style(self, colors: Colors) -> console::Style {
+        let style = console::Style::new();
+        match self.code(colors) {
+            Code::Rgb([red, green, blue]) => style.true_color(red, green, blue),
+            Code::Indexed(index) | Code::Ansi(index) => style.color256(index),
+        }
+    }
+
+    /// This tone as a clap style, for help and usage.
+    pub(crate) fn clap(self, colors: Colors) -> clap::builder::styling::Style {
+        use clap::builder::styling::{Ansi256Color, Color, RgbColor, Style};
+
+        let color = match self.code(colors) {
+            Code::Rgb([red, green, blue]) => Color::Rgb(RgbColor(red, green, blue)),
+            Code::Indexed(index) | Code::Ansi(index) => Color::Ansi256(Ansi256Color(index)),
+        };
+        Style::new().fg_color(Some(color))
+    }
+
+    /// This tone as a table cell color, for listings.
+    pub(crate) fn table(self, colors: Colors) -> comfy_table::Color {
+        match self.code(colors) {
+            Code::Rgb([r, g, b]) => comfy_table::Color::Rgb { r, g, b },
+            Code::Indexed(index) | Code::Ansi(index) => comfy_table::Color::AnsiValue(index),
+        }
+    }
+}
+
+/// How long something took, as `12.3ms` or `1.25s`.
+pub(crate) fn elapsed(duration: std::time::Duration) -> String {
+    if duration < std::time::Duration::from_secs(1) {
+        format!("{:.1}ms", duration.as_secs_f64() * 1000.0)
+    } else {
+        format!("{:.2}s", duration.as_secs_f64())
+    }
+}
+
+/// The colors stdout supports, for help and listings.
+pub(crate) fn stdout_colors(captured: bool) -> Colors {
+    use std::io::IsTerminal;
+
+    Colors::detect(&console::Term::stdout(), !captured && std::io::stdout().is_terminal())
+}
+
+/// The colors stderr supports, for messages, prompts, and progress.
+pub(crate) fn stderr_colors(captured: bool) -> Colors {
+    use std::io::IsTerminal;
+
+    Colors::detect(&console::Term::stderr(), !captured && std::io::stderr().is_terminal())
+}
+
+/// The prompt and progress presentation, installed once for terminal consoles.
+///
+/// Questions start with `›`: sky while active, zinc once answered, amber while invalid, and rose
+/// when cancelled. Answers and choices are indented two spaces, without rails, so prompts line up
+/// with message continuations. Finished progress uses the message markers.
+pub(crate) struct ConsoleTheme;
+
+pub(crate) fn install() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| cliclack::set_theme(ConsoleTheme));
+}
+
+fn colors() -> Colors {
+    Colors::detect(&console::Term::stderr(), true)
+}
+
+fn style(tone: Tone) -> console::Style {
+    tone.style(colors())
+}
+
+/// An `indicatif` template style suffix, such as `.#7dd3fc`, or nothing for plain output.
+fn template_style(tone: Tone) -> String {
+    match colors() {
+        Colors::Plain => String::new(),
+        colors => match tone.code(colors) {
+            Code::Rgb([red, green, blue]) => format!(".#{red:02x}{green:02x}{blue:02x}"),
+            Code::Indexed(index) | Code::Ansi(index) => format!(".{index}"),
+        },
+    }
+}
+
+fn indented(text: &str, style: &console::Style) -> String {
+    let mut text = text.to_owned();
+    if text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.lines().fold(String::new(), |mut output, line| {
+        let _ = writeln!(output, "  {}", style.apply_to(line));
+        output
+    })
+}
+
+impl ConsoleTheme {
+    fn marker(tone: Tone, marker: &str) -> String {
+        style(tone).apply_to(marker).to_string()
+    }
+}
+
+impl cliclack::Theme for ConsoleTheme {
+    fn bar_color(&self, state: &cliclack::ThemeState) -> console::Style {
+        use cliclack::ThemeState;
+
+        style(match state {
+            ThemeState::Active => Tone::Accent,
+            ThemeState::Submit => Tone::Muted,
+            ThemeState::Error(_) => Tone::Warning,
+            ThemeState::Cancel => Tone::Error,
+        })
+    }
+
+    fn state_symbol(&self, state: &cliclack::ThemeState) -> String {
+        self.bar_color(state).apply_to("›").to_string()
+    }
+
+    fn radio_symbol(&self, state: &cliclack::ThemeState, selected: bool) -> String {
+        match state {
+            cliclack::ThemeState::Active if selected => Self::marker(Tone::Accent, "●"),
+            cliclack::ThemeState::Active => Self::marker(Tone::Muted, "○"),
+            _ => String::new(),
+        }
+    }
+
+    fn checkbox_symbol(&self, state: &cliclack::ThemeState, selected: bool, active: bool) -> String {
+        match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => match (selected, active) {
+                (true, _) => Self::marker(Tone::Accent, "◼"),
+                (false, true) => Self::marker(Tone::Accent, "◻"),
+                (false, false) => Self::marker(Tone::Muted, "◻"),
+            },
+            _ => String::new(),
+        }
+    }
+
+    fn remark_symbol(&self) -> String {
+        Self::marker(Tone::Muted, "›")
+    }
+
+    fn info_symbol(&self) -> String {
+        Self::marker(Tone::Info, "●")
+    }
+
+    fn warning_symbol(&self) -> String {
+        Self::marker(Tone::Warning, "▲")
+    }
+
+    fn error_symbol(&self) -> String {
+        Self::marker(Tone::Error, "■")
+    }
+
+    fn active_symbol(&self) -> String {
+        Self::marker(Tone::Success, "◆")
+    }
+
+    fn submit_symbol(&self) -> String {
+        Self::marker(Tone::Success, "◇")
+    }
+
+    fn format_intro(&self, title: &str) -> String {
+        format!("{} {title}\n", self.remark_symbol())
+    }
+
+    fn format_outro(&self, message: &str) -> String {
+        format!("{} {message}\n", self.active_symbol())
+    }
+
+    fn format_outro_cancel(&self, message: &str) -> String {
+        format!("{} {message}\n", self.error_symbol())
+    }
+
+    fn format_header(&self, state: &cliclack::ThemeState, prompt: &str) -> String {
+        prompt
+            .lines()
+            .enumerate()
+            .map(|(index, line)| match index {
+                0 => format!("{} {line}\n", self.state_symbol(state)),
+                _ => format!("  {line}\n"),
+            })
+            .collect()
+    }
+
+    fn format_footer_with_message(&self, state: &cliclack::ThemeState, message: &str) -> String {
+        match state {
+            cliclack::ThemeState::Active if !message.is_empty() => {
+                format!("  {}\n", style(Tone::Muted).apply_to(message))
+            }
+            cliclack::ThemeState::Error(error) if !error.is_empty() => {
+                format!("  {} {error}\n", self.warning_symbol())
+            }
+            _ => String::new(),
+        }
+    }
+
+    fn format_scroll_indicator(&self, _state: &cliclack::ThemeState, has_above: bool, has_below: bool) -> String {
+        if !has_above && !has_below {
+            return String::new();
+        }
+        let arrow = |arrow, more| style(if more { Tone::Accent } else { Tone::Muted }).apply_to(arrow);
+        format!("{}{}", arrow("↑", has_above), arrow("↓", has_below))
+    }
+
+    fn format_input(&self, state: &cliclack::ThemeState, cursor: &cliclack::StringCursor) -> String {
+        let input_style = self.input_style(state);
+        match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => {
+                indented(&self.cursor_with_style(cursor, &input_style), &console::Style::new())
+            }
+            _ => indented(&cursor.to_string(), &input_style),
+        }
+    }
+
+    fn format_placeholder(&self, state: &cliclack::ThemeState, cursor: &cliclack::StringCursor) -> String {
+        let placeholder_style = self.placeholder_style(state);
+        match state {
+            cliclack::ThemeState::Active | cliclack::ThemeState::Error(_) => indented(
+                &self.cursor_with_style(cursor, &placeholder_style),
+                &console::Style::new(),
+            ),
+            cliclack::ThemeState::Cancel => String::new(),
+            cliclack::ThemeState::Submit => indented(&cursor.to_string(), &placeholder_style),
+        }
+    }
+
+    fn format_select_item(&self, state: &cliclack::ThemeState, selected: bool, label: &str, hint: &str) -> String {
+        match state {
+            cliclack::ThemeState::Cancel | cliclack::ThemeState::Submit if !selected => String::new(),
+            _ => format!("  {}\n", self.radio_item(state, selected, label, hint).trim_end()),
+        }
+    }
+
+    fn format_multiselect_item(
+        &self,
+        state: &cliclack::ThemeState,
+        selected: bool,
+        active: bool,
+        label: &str,
+        hint: &str,
+    ) -> String {
+        match state {
+            cliclack::ThemeState::Cancel | cliclack::ThemeState::Submit if !selected => String::new(),
+            _ => format!(
+                "  {}\n",
+                self.checkbox_item(state, selected, active, label, hint).trim_end()
+            ),
+        }
+    }
+
+    fn format_autocomplete_item(&self, _state: &cliclack::ThemeState, active: bool, label: &str) -> String {
+        format!("  {}\n", self.simple_item(&cliclack::ThemeState::Submit, active, label))
+    }
+
+    fn format_confirm(&self, state: &cliclack::ThemeState, confirm: bool) -> String {
+        let yes = self.radio_item(state, confirm, "Yes", "");
+        let no = self.radio_item(state, !confirm, "No", "");
+        let divider = match state {
+            cliclack::ThemeState::Active => style(Tone::Muted).apply_to(" / ").to_string(),
+            _ => String::new(),
+        };
+        format!(
+            "  {}\n",
+            format!("{}{divider}{}", yes.trim_end(), no.trim_end()).trim_end()
+        )
+    }
+
+    fn default_progress_template(&self) -> String {
+        format!(
+            "{{msg}}  {{bar:24{}/{}}}  {{pos}}/{{len}}",
+            template_style(Tone::Accent),
+            template_style(Tone::Muted).trim_start_matches('.'),
+        )
+    }
+
+    fn progress_chars(&self) -> String {
+        "━━".to_owned()
+    }
+
+    fn format_progress_message(&self, text: &str) -> String {
+        text.replace('\n', "\n  ")
+    }
+
+    fn format_progress_start(&self, template: &str, grouped: bool, last: bool) -> String {
+        self.format_progress_with_state(
+            &format!("{{spinner:{}}} {template}", template_style(Tone::Accent)),
+            grouped,
+            last,
+            &cliclack::ThemeState::Active,
+        )
+    }
+
+    fn format_progress_with_state(
+        &self,
+        message: &str,
+        grouped: bool,
+        last: bool,
+        state: &cliclack::ThemeState,
+    ) -> String {
+        use cliclack::ThemeState;
+
+        let marker = match state {
+            ThemeState::Active => String::new(),
+            ThemeState::Submit => format!("{} ", self.active_symbol()),
+            ThemeState::Cancel if !grouped => format!("{} ", self.warning_symbol()),
+            ThemeState::Error(_) if !grouped => format!("{} ", self.error_symbol()),
+            ThemeState::Cancel | ThemeState::Error(_) => String::new(),
+        };
+        let indent = if grouped { "  " } else { "" };
+        let footer = if grouped && last {
+            self.format_footer(state)
+        } else {
+            String::new()
+        };
+        let footer = footer.trim_end();
+        match (message.is_empty(), footer.is_empty()) {
+            (true, _) => footer.to_owned(),
+            (false, true) => format!("{indent}{marker}{message}"),
+            (false, false) => format!("{indent}{marker}{message}\n{footer}"),
+        }
+    }
+
+    fn format_note_with_symbol(&self, _is_outro: bool, _symbol: &str, prompt: &str, message: &str) -> String {
+        let mut note = format!("{} {prompt}\n", self.info_symbol());
+        for line in message.lines() {
+            let _ = writeln!(note, "  {line}");
+        }
+        note
+    }
+
+    fn format_log_with_spacing(&self, text: &str, symbol: &str, _spacing: bool) -> String {
+        text.lines()
+            .enumerate()
+            .map(|(index, line)| match index {
+                0 => format!("{symbol} {line}\n"),
+                _ => format!("  {line}\n"),
+            })
+            .collect()
+    }
+}

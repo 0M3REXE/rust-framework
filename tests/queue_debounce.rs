@@ -303,7 +303,12 @@ mod database {
         app.travel(15.seconds());
         let result = work(&app).await;
         result.assert_successful();
-        assert_eq!(result.output().matches("DEBOUNCED").count(), 2, "{}", result.output());
+        assert_eq!(
+            result.error_output().matches(" debounced  ").count(),
+            2,
+            "{}",
+            result.error_output()
+        );
         assert_eq!(
             records(&app).await,
             ["sitemap 2", "reindexed 2 at only", "reindexed 1 at second"]

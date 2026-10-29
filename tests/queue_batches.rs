@@ -534,7 +534,7 @@ async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     work(&app, "")
         .await
         .assert_successful()
-        .assert_output_contains("DELETED");
+        .assert_error_output_contains(" deleted  ");
     assert_eq!(
         records(&app).await,
         ["a", "finally"],
@@ -921,7 +921,7 @@ async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancel
             "batch `{cancelled}` was cancelled, so its failed jobs can't be retried"
         ))
         .assert_error_output_contains("no batch has the ID `missing`");
-    assert_eq!(result.error_output().matches("Pushed failed job `").count(), 2);
+    assert_eq!(result.error_output().matches("Failed job retried `").count(), 2);
     work(&app, "").await.assert_successful();
     let mut retried = records(&app).await;
     retried[..2].sort();
@@ -966,7 +966,7 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
     app.command("queue:prune-batches")
         .await
         .assert_successful()
-        .assert_error_output_contains("Deleted 1 finished batch.");
+        .assert_error_output_contains("1 finished batch deleted.");
     assert_eq!(
         stored_batches(&app).await,
         [(ids[1], 2), (ids[2], 2), (ids[3], 2)].map(|(id, jobs)| (id.to_string(), jobs))
@@ -977,9 +977,9 @@ async fn prune_batches_deletes_old_batches_with_their_jobs() {
     assert_eq!(
         result.error_output().lines().collect::<Vec<_>>(),
         [
-            "Deleted 0 finished batches.",
-            "Deleted 1 unfinished batch.",
-            "Deleted 1 cancelled batch."
+            "No finished batches found.",
+            "1 unfinished batch deleted.",
+            "1 cancelled batch deleted."
         ]
     );
     assert_eq!(stored_batches(&app).await, [(ids[1].to_string(), 2)]);

@@ -574,7 +574,11 @@ mod database {
         assert_eq!(count(&app, "jobs").await, 1, "only the first job is queued");
         let output = work(&app, "database").await;
         output.assert_successful();
-        assert!(!output.output().contains("FAILED"), "{}", output.output());
+        assert!(
+            !output.error_output().contains(" failed  "),
+            "{}",
+            output.error_output()
+        );
         assert_eq!(
             records(&app).await,
             [
@@ -598,7 +602,7 @@ mod database {
         work(&app, "database")
             .await
             .assert_successful()
-            .assert_output_contains("FAILED");
+            .assert_error_output_contains(" failed  ");
         assert_eq!(
             records(&app).await,
             [
@@ -651,7 +655,7 @@ mod database {
         work(&app, "database")
             .await
             .assert_successful()
-            .assert_output_contains("FAILED");
+            .assert_error_output_contains(" failed  ");
         let records = records(&app).await;
         assert_eq!(records.len(), 2, "{records:?}");
         assert_eq!(records[0], "a on database/default");

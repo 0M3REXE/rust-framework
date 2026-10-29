@@ -3,6 +3,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cliclack::Theme;
 
+use crate::console::theme::ConsoleTheme;
+
 /// Updates the presentation of an automatically advanced progress bar.
 ///
 /// `Console::progress_each` passes an updater by value to each callback, so the
@@ -105,8 +107,8 @@ impl ProgressUpdate {
 
     fn template(&self, hint: &str) -> String {
         let mut template = match self.state.length {
-            Some(_) => ProgressTheme.default_progress_template(),
-            None => ProgressTheme.default_spinner_template(),
+            Some(_) => ConsoleTheme.default_progress_template(),
+            None => ConsoleTheme.default_spinner_template(),
         };
 
         if !hint.is_empty() {
@@ -115,7 +117,7 @@ impl ProgressUpdate {
             let hint = hint.replace('{', "{{").replace('}', "}}");
             let hint = hint
                 .lines()
-                .map(|line| format!("│  {line}"))
+                .map(|line| format!("  {line}"))
                 .collect::<Vec<_>>()
                 .join("\n");
             template.push('\n');
@@ -147,10 +149,6 @@ impl ProgressUpdate {
         self.presentation().active = false;
     }
 }
-
-struct ProgressTheme;
-
-impl Theme for ProgressTheme {}
 
 impl std::fmt::Debug for ProgressUpdate {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

@@ -103,3 +103,16 @@ pub fn received_cookie(response: &laravel::testing::TestResponse, name: &str) ->
         .find(|cookie| cookie.name() == name)
         .map(|cookie| cookie.value().to_owned())
 }
+
+/// The outcome of each `queue:work` line in a command's stderr: `done`, or the word after the
+/// job's name, such as `failed`.
+pub fn outcomes(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter_map(|line| {
+            let (job, duration) = line.rsplit_once("  ")?;
+            duration.starts_with(|c: char| c.is_ascii_digit()).then_some(())?;
+            Some(job.split_once(' ').map_or("done", |(_, outcome)| outcome))
+        })
+        .collect()
+}

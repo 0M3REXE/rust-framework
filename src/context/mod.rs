@@ -267,6 +267,11 @@ impl Context {
         }
     }
 
+    /// Report an error the console has already shown, so console log channels skip it.
+    pub(crate) fn report_rendered(&self, error: &crate::Error) {
+        self.state.app.exceptions.report_for_console(error);
+    }
+
     pub(crate) fn exceptions(&self) -> &ExceptionHandler {
         &self.state.app.exceptions
     }

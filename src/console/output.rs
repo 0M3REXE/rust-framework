@@ -1,12 +1,13 @@
 use std::io::{self, IsTerminal, Write};
 
 use comfy_table::{
-    Attribute, Cell, ContentArrangement, Table,
+    Cell, ContentArrangement, Table,
     presets::{NOTHING, UTF8_FULL_CONDENSED},
 };
 
 use super::Verbosity;
 use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, PasswordPrompt, Prompt};
+use super::theme::Tone;
 
 /// A command's output and interactive input.
 ///
@@ -129,6 +130,7 @@ impl Console {
     }
 
     pub(crate) fn terminal() -> Self {
+        super::theme::install();
         Self {
             output: Output::Terminal,
             interaction: Interaction::Terminal,
@@ -312,20 +314,10 @@ impl Console {
             return;
         }
 
-        let terminal = console::Term::stdout();
-        let colors = if self.is_captured()
-            || !io::stdout().is_terminal()
-            || !color_allowed()
-            || !terminal.features().colors_supported()
-        {
-            Colors::Plain
-        } else if terminal.features().true_colors_supported() {
-            Colors::Rgb
-        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
-            Colors::Indexed
-        } else {
-            Colors::Ansi
-        };
+        let colors = Colors::detect(
+            &console::Term::stdout(),
+            !self.is_captured() && io::stdout().is_terminal(),
+        );
 
         self.line(super::markup::render(message.as_ref(), colors));
     }
@@ -354,13 +346,13 @@ impl Console {
     }
 
     /// Display an informational message on stderr with a blue dot.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Captured and redirected output is a plain line.
     pub fn info(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("●").blue());
+        self.message(message.as_ref(), "●", Tone::Info);
     }
 
     /// Display a successful operation on stderr with a green solid diamond.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Captured and redirected output is a plain line.
     ///
     /// ```no_run
     /// # fn example(console: &mut laravel::console::Console) {
@@ -368,7 +360,7 @@ impl Console {
     /// # }
     /// ```
     pub fn success(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("◆").green());
+        self.message(message.as_ref(), "◆", Tone::Success);
     }
 
     /// Display a step in a process on stderr with a green hollow diamond.
@@ -379,19 +371,19 @@ impl Console {
     /// # }
     /// ```
     pub fn step(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("◇").green());
+        self.message(message.as_ref(), "◇", Tone::Success);
     }
 
-    /// Display a warning on stderr with a yellow triangle.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Display a warning on stderr with an amber triangle.
+    /// Captured and redirected output is a plain line.
     pub fn warn(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), console::style("▲").yellow());
+        self.message(message.as_ref(), "▲", Tone::Warning);
     }
 
-    /// Display an error on stderr with a red square, including in quiet mode.
-    /// Captured, redirected and color-disabled output is a plain line.
+    /// Display an error on stderr with a rose square, including in quiet mode.
+    /// Captured and redirected output is a plain line.
     pub fn error(&mut self, message: impl AsRef<str>) {
-        self.message_at(message.as_ref(), console::style("■").red(), Verbosity::Quiet);
+        self.message_at(message.as_ref(), "■", Tone::Error, Verbosity::Quiet);
     }
 
     pub(crate) fn argument_error(&mut self, error: &clap::Error) {
@@ -403,8 +395,8 @@ impl Console {
         let paragraphs = paragraphs.skip_while(|paragraph| {
             normalized.is_some() && !paragraph.starts_with("Usage:") && !paragraph.starts_with("For more information,")
         });
-        let message = std::iter::once(headline)
-            .chain(paragraphs)
+        let message = std::iter::once(headline.to_owned())
+            .chain(paragraphs.map(|paragraph| paragraph.replace("'--help'", "`--help`")))
             .filter(|paragraph| !paragraph.trim_start().starts_with("tip:"))
             .collect::<Vec<_>>()
             .join("\n\n");
@@ -458,28 +450,60 @@ impl Console {
         self.failure.take()
     }
 
-    fn message(&mut self, message: &str, marker: console::StyledObject<&str>) {
-        self.message_at(message, marker, Verbosity::Normal);
+    fn message(&mut self, message: &str, marker: &str, tone: Tone) {
+        self.message_at(message, marker, tone, Verbosity::Normal);
     }
 
-    fn message_at(&mut self, message: &str, marker: console::StyledObject<&str>, minimum: Verbosity) {
+    fn message_at(&mut self, message: &str, marker: &str, tone: Tone, minimum: Verbosity) {
         if self.verbosity < minimum || self.closed.contains(Stream::Stderr) {
             return;
         }
 
-        let result = if self.styles_stderr() {
-            self.try_write_line(
-                Stream::Stderr,
-                &format!("{} {}", marker.force_styling(true), message.replace('\n', "\n  ")),
-            )
+        let result = if self.marks_stderr() {
+            let marker = tone.paint(marker, self.stderr_colors());
+            let message = message
+                .lines()
+                .map(|line| {
+                    if line.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  {line}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            self.try_write_line(Stream::Stderr, &format!("{marker} {}", &message[2..]))
         } else {
             self.try_write_line(Stream::Stderr, message)
         };
         self.record(Stream::Stderr, result);
     }
 
-    fn styles_stderr(&self) -> bool {
-        !self.is_captured() && io::stderr().is_terminal() && color_allowed()
+    /// Whether stderr is a terminal that shows markers. `NO_COLOR` keeps them, uncolored.
+    pub(super) fn marks_stderr(&self) -> bool {
+        !self.is_captured() && io::stderr().is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
+    }
+
+    pub(super) fn styles_stderr(&self) -> bool {
+        self.marks_stderr() && color_allowed()
+    }
+
+    /// The colors stdout supports, for listings.
+    pub(crate) fn stdout_colors(&self) -> super::markup::Colors {
+        super::theme::stdout_colors(self.is_captured())
+    }
+
+    /// `text` muted for a styled stderr, such as a duration after a message.
+    pub(crate) fn muted(&self, text: &str) -> String {
+        if self.styles_stderr() {
+            Tone::Muted.paint(text, self.stderr_colors())
+        } else {
+            text.to_owned()
+        }
+    }
+
+    pub(super) fn stderr_colors(&self) -> super::markup::Colors {
+        super::theme::stderr_colors(self.is_captured())
     }
 
     pub(super) fn write_status(&mut self, message: &str) -> io::Result<()> {
@@ -575,12 +599,12 @@ impl Console {
     }
 
     pub(crate) fn listing(&mut self, headers: Vec<&str>, rows: impl IntoIterator<Item = Vec<Cell>>) {
+        let muted = Tone::Muted.table(self.stdout_colors());
         let mut table = Table::new();
-        table.load_preset(NOTHING).force_no_tty().set_header(
-            headers
-                .into_iter()
-                .map(|header| Cell::new(header).add_attribute(Attribute::Dim)),
-        );
+        table
+            .load_preset(NOTHING)
+            .force_no_tty()
+            .set_header(headers.into_iter().map(|header| Cell::new(header).fg(muted)));
 
         if !self.is_captured() && io::stdout().is_terminal() {
             table
@@ -596,6 +620,10 @@ impl Console {
         }
         for column in table.column_iter_mut() {
             column.set_padding((0, 2));
+        }
+        // The first column identifies each row, so narrow terminals wrap the others instead...
+        if let Some(column) = table.column_mut(0) {
+            column.set_constraint(comfy_table::ColumnConstraint::ContentWidth);
         }
 
         self.line(table.trim_fmt());
@@ -687,6 +715,8 @@ fn parser_message(error: &clap::Error) -> Option<String> {
         Some(Value::String(value)) => Some(value.as_str()),
         _ => None,
     };
+    // Name arguments without their value placeholder: `--queue`, not `--queue <QUEUE>`...
+    let argument = |kind| string(kind).map(placeholderless);
     let number = |kind| match error.get(kind) {
         Some(Value::Number(value)) => Some(value),
         _ => None,
@@ -703,16 +733,29 @@ fn parser_message(error: &clap::Error) -> Option<String> {
             let Some(Value::Strings(arguments)) = error.get(Context::InvalidArg) else {
                 return None;
             };
-            format!("missing required arguments:\n  {}", arguments.join("\n  "))
+            match arguments.as_slice() {
+                [argument] => format!("missing required argument `{}`", placeholderless(argument)),
+                arguments => format!(
+                    "missing required arguments:\n  {}",
+                    arguments
+                        .iter()
+                        .map(|argument| placeholderless(argument))
+                        .collect::<Vec<_>>()
+                        .join("\n  ")
+                ),
+            }
         }
         Kind::MissingSubcommand => format!(
             "command `{}` requires a subcommand{}",
             string(Context::InvalidSubcommand)?,
             choices(Context::ValidSubcommand, "Available commands"),
         ),
-        Kind::NoEquals => format!("argument `{}` requires a value using `=`", string(Context::InvalidArg)?),
+        Kind::NoEquals => format!(
+            "argument `{}` requires a value using `=`",
+            argument(Context::InvalidArg)?
+        ),
         Kind::InvalidValue | Kind::ValueValidation => {
-            let argument = string(Context::InvalidArg)?;
+            let argument = argument(Context::InvalidArg)?;
             let value = string(Context::InvalidValue)?;
             let mut message = if value.is_empty() && error.kind() == Kind::InvalidValue {
                 format!("argument `{argument}` requires a value")
@@ -724,14 +767,14 @@ fn parser_message(error: &clap::Error) -> Option<String> {
                 && let Some(source) = std::error::Error::source(error)
             {
                 message.push('\n');
-                message.push_str(&source.to_string());
+                message.push_str(&validation(source));
             }
             message
         }
         Kind::TooManyValues => format!(
             "unexpected value `{}` for `{}`; no more values were expected",
             string(Context::InvalidValue)?,
-            string(Context::InvalidArg)?,
+            argument(Context::InvalidArg)?,
         ),
         Kind::TooFewValues | Kind::WrongNumberOfValues => {
             let expected = number(if error.kind() == Kind::TooFewValues {
@@ -747,12 +790,12 @@ fn parser_message(error: &clap::Error) -> Option<String> {
             let unit = if *expected == 1 { "value" } else { "values" };
             format!(
                 "argument `{}` requires {minimum}{expected} {unit}; received {}",
-                string(Context::InvalidArg)?,
+                argument(Context::InvalidArg)?,
                 number(Context::ActualNumValues)?,
             )
         }
         Kind::ArgumentConflict => {
-            let subject = if let Some(argument) = string(Context::InvalidArg) {
+            let subject = if let Some(argument) = argument(Context::InvalidArg) {
                 format!("argument `{argument}`")
             } else {
                 format!("command `{}`", string(Context::InvalidSubcommand)?)
@@ -761,7 +804,7 @@ fn parser_message(error: &clap::Error) -> Option<String> {
                 Value::String(prior) if Some(prior.as_str()) == string(Context::InvalidArg) => {
                     format!("{subject} can't be used multiple times")
                 }
-                Value::String(prior) => format!("{subject} can't be used with `{prior}`"),
+                Value::String(prior) => format!("{subject} can't be used with `{}`", placeholderless(prior)),
                 Value::Strings(prior) => format!("{subject} can't be used with:\n  {}", prior.join("\n  ")),
                 Value::None => format!("{subject} can't be used with the other specified arguments"),
                 _ => return None,
@@ -770,6 +813,32 @@ fn parser_message(error: &clap::Error) -> Option<String> {
         Kind::InvalidUtf8 => "an argument contains invalid UTF-8".to_owned(),
         _ => return None,
     })
+}
+
+/// Explain clap's built-in number parsers in console terms; keep custom validators' text as written.
+fn validation(source: &(dyn std::error::Error + 'static)) -> String {
+    if source.is::<std::num::ParseIntError>() {
+        return "expected a whole number".to_owned();
+    }
+    let message = source.to_string();
+    if let Some((_, range)) = message.split_once(" is not in ")
+        && let Some((low, high)) = range.split_once("..=")
+    {
+        return format!("expected a number from {low} to {high}");
+    }
+    message
+}
+
+fn placeholderless(argument: &str) -> String {
+    match argument.strip_prefix('-') {
+        Some(_) => argument
+            .split([' ', '='])
+            .next()
+            .unwrap_or(argument)
+            .trim_end_matches("...")
+            .to_owned(),
+        None => format!("<{}>", argument.trim_matches(['[', ']', '<', '>', '.'])),
+    }
 }
 
 pub(super) fn color_allowed() -> bool {

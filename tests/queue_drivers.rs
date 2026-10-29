@@ -210,7 +210,7 @@ async fn registered_drivers_keep_and_hand_out_jobs_for_the_worker() {
     let result = work(&app, "").await;
     result
         .assert_successful()
-        .assert_error_output_contains("on the `memory` connection");
+        .assert_error_output_contains("from `memory:drivers`");
     assert_eq!(
         records(&app).await,
         [
@@ -522,8 +522,18 @@ mod sqs {
 
         let result = work(&app, "").await;
         result.assert_successful();
-        assert_eq!(result.output().matches("RELEASED").count(), 1, "{}", result.output());
-        assert_eq!(result.output().matches("RETRYING").count(), 2, "{}", result.output());
+        assert_eq!(
+            result.error_output().matches(" released  ").count(),
+            1,
+            "{}",
+            result.error_output()
+        );
+        assert_eq!(
+            result.error_output().matches(" retrying  ").count(),
+            2,
+            "{}",
+            result.error_output()
+        );
         assert_eq!(
             (
                 count(&client, &url, QueueAttributeName::ApproximateNumberOfMessagesNotVisible).await,
@@ -563,7 +573,7 @@ mod sqs {
 
         app.command("queue:retry all").await.assert_successful();
         let result = work(&app, "").await;
-        result.assert_successful().assert_output_contains("RETRYING");
+        result.assert_successful().assert_error_output_contains(" retrying  ");
         assert!(records(&app).await.ends_with(&["flaky 2 ran as attempt 1".to_owned()]));
     }
 
@@ -588,7 +598,13 @@ mod sqs {
         assert_eq!(received.messages.unwrap().len(), 1);
 
         let result = work(&app, "").await;
-        result.assert_successful().assert_output_contains("DONE");
+        result.assert_successful();
+        assert_eq!(
+            crate::support::outcomes(result.error_output()),
+            ["done"],
+            "{}",
+            result.error_output()
+        );
         assert_eq!(records(&app).await, ["flaky 3 ran as attempt 2"]);
 
         app.scope(async || Flaky { id: 4, failures: 0 }.dispatch().await)
@@ -606,7 +622,7 @@ mod sqs {
         work(&app, "")
             .await
             .assert_successful()
-            .assert_output_contains("FAILED");
+            .assert_error_output_contains(" failed  ");
         assert_eq!(
             records(&app).await,
             [
@@ -792,7 +808,14 @@ mod sqs {
             .unwrap();
         assert!(cached.unwrap().contains(&data));
 
-        work(&app, "").await.assert_successful().assert_output_contains("DONE");
+        let result = work(&app, "").await;
+        result.assert_successful();
+        assert_eq!(
+            crate::support::outcomes(result.error_output()),
+            ["done"],
+            "{}",
+            result.error_output()
+        );
         assert_eq!(records(&app).await, ["large job of 1048576 bytes ran as attempt 2"]);
         let cached = app
             .scope(async || laravel::cache::get::<String>(&key).await)
@@ -956,14 +979,26 @@ mod sqs {
 
         let result = work(&app, "").await;
         result.assert_successful();
-        assert_eq!(result.output().matches("RELEASED").count(), 1, "{}", result.output());
-        assert_eq!(result.output().matches("RETRYING").count(), 1, "{}", result.output());
+        assert_eq!(
+            result.error_output().matches(" released  ").count(),
+            1,
+            "{}",
+            result.error_output()
+        );
+        assert_eq!(
+            result.error_output().matches(" retrying  ").count(),
+            1,
+            "{}",
+            result.error_output()
+        );
         tokio::time::sleep(Duration::from_millis(1500)).await;
         let result = work(&app, "").await;
-        result
-            .assert_successful()
-            .assert_output_contains("DONE")
-            .assert_output_contains("FAILED");
+        result.assert_successful().assert_error_output_contains(" failed  ");
+        assert!(
+            crate::support::outcomes(result.error_output()).contains(&"done"),
+            "{}",
+            result.error_output()
+        );
 
         let mut ran = records(&app).await;
         ran.sort();

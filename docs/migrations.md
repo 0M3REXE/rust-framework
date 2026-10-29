@@ -214,15 +214,15 @@ It drops tables that no migration created too, and foreign keys between tables d
 <a name="checking-which-migrations-have-run"></a>
 ### Checking which migrations have run
 
-`migrate:status` lists every migration with the batch it ran in:
+`migrate:status` lists every migration with the batch it ran in and its status:
 
 ```text
-Migration                                  Batch
-2026_09_01_120000_create_audits_table      1, not registered
-2026_10_20_090000_create_teams_table       1
-2026_10_21_110000_add_team_to_users        Pending, out of order
-2026_10_27_143000_create_posts_table       2
-2026_10_28_101500_create_comments_table    Pending
+Migration                                  Batch  Status
+2026_09_01_120000_create_audits_table      1      Ran, not registered
+2026_10_20_090000_create_teams_table       1      Ran
+2026_10_21_110000_add_team_to_users               Pending, out of order
+2026_10_27_143000_create_posts_table       2      Ran
+2026_10_28_101500_create_comments_table           Pending
 ```
 
 `Pending, out of order` marks a pending migration that's older than one that has already run, such as one merged from another branch, and `migrate` still runs it. `not registered` marks a recorded migration that your application no longer includes.
