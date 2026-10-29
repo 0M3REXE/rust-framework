@@ -103,7 +103,11 @@ async fn throttle_teams(request: Request, next: Next) -> laravel::Result<Respons
         Some("admins") => Ok(next.run(request).await),
         Some(team) => {
             let team = team.to_owned();
-            Throttle::per_minute(2).by(team).handle(request, next).await
+            Throttle::per_minute(2)
+                .named(format!("team:{team}"))
+                .global()
+                .handle(request, next)
+                .await
         }
         None => Throttle::per_minute(1).handle(request, next).await,
     }
@@ -135,6 +139,12 @@ fn app() -> Application {
                 route.get("/custom", ok).middleware(Throttle::per_minute(1));
                 route.get("/log-in/{id}", log_in);
                 route.get("/global", ok).middleware(Throttle::per_minute(2).global());
+                route
+                    .get("/uploads", ok)
+                    .middleware(Throttle::per_minute(3).named("uploads"));
+                route
+                    .get("/signups", ok)
+                    .middleware(Throttle::per_minute(2).named("signups").global());
                 route
                     .get("/second-and-minute", ok)
                     .middleware(Throttle::per_second(1).and(Limit::per_minute(3)));
@@ -328,6 +338,10 @@ async fn routes_with_equal_throttles_share_a_count_and_others_dont() {
         .await
         .assert_ok()
         .assert_header("x-ratelimit-remaining", "9");
+    app.get("/uploads")
+        .await
+        .assert_ok()
+        .assert_header("x-ratelimit-remaining", "2");
 }
 
 #[tokio::test]
@@ -337,6 +351,10 @@ async fn a_global_throttle_counts_every_client_together() {
     app.get("/global").with_ip([10, 0, 0, 1]).await.assert_ok();
     app.get("/global").acting_as(&user(1)).await.assert_ok();
     app.get("/global").with_ip([10, 0, 0, 2]).await.assert_status(429);
+
+    app.get("/signups").with_ip([10, 0, 0, 3]).await.assert_ok();
+    app.get("/signups").with_ip([10, 0, 0, 4]).await.assert_ok();
+    app.get("/signups").with_ip([10, 0, 0, 5]).await.assert_status(429);
 }
 
 #[tokio::test]

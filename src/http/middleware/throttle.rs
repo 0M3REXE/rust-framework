@@ -1,6 +1,6 @@
 //! The `Throttle` middleware: a [rate limit](crate::rate_limit) on requests.
 
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 use http::HeaderValue;
 use jiff::ZonedArithmetic;
@@ -28,11 +28,13 @@ use crate::rate_limit::{Limit, Quota, Window};
 /// # }
 /// ```
 ///
-/// Routes with equal throttles share each client's count. A throttle in global middleware runs
+/// Routes with equal throttles share each client's count, unless [`named`](Self::named) gives them
+/// separate counts. A throttle in global middleware runs
 /// before the session starts, so it counts every client by IP address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Throttle {
     limits: Vec<Limit>,
+    name: Option<String>,
     key: Key,
 }
 
@@ -40,7 +42,6 @@ pub struct Throttle {
 enum Key {
     Client,
     Global,
-    By(String),
 }
 
 impl Throttle {
@@ -102,6 +103,7 @@ impl Throttle {
     fn new(limit: Limit) -> Self {
         Self {
             limits: vec![limit],
+            name: None,
             key: Key::Client,
         }
     }
@@ -115,18 +117,29 @@ impl Throttle {
         self
     }
 
+    /// Give the throttle its own counts, separate from equal throttles with another name or none.
+    /// Throttles with the same name and limits share counts.
+    ///
+    /// ```
+    /// # use laravel::routing::Router;
+    /// # async fn store() {}
+    /// use laravel::http::middleware::Throttle;
+    ///
+    /// # fn routes(route: &mut Router) {
+    /// route.post("/uploads", store).middleware(Throttle::per_minute(3).named("uploads"));
+    /// route.post("/signups", store).middleware(Throttle::per_minute(1_000).named("signups").global());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn named(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Count every client's requests together, as one limit shared by every route with this throttle.
     #[must_use]
     pub fn global(mut self) -> Self {
         self.key = Key::Global;
-        self
-    }
-
-    /// Count requests by this value instead of the user or IP address, such as by the user's team.
-    /// Use it in a `#[middleware]` function that builds the throttle for each request.
-    #[must_use]
-    pub fn by(mut self, key: impl fmt::Display) -> Self {
-        self.key = Key::By(key.to_string());
         self
     }
 
@@ -135,12 +148,12 @@ impl Throttle {
         for limit in &self.limits {
             let _ = write!(key, ":{}/{}", limit.max(), limit.millis());
         }
+        if let Some(name) = &self.name {
+            let _ = write!(key, "|name:{name:?}");
+        }
 
         match &self.key {
             Key::Global => key.push_str("|global"),
-            Key::By(by) => {
-                let _ = write!(key, "|by:{by}");
-            }
             Key::Client => match crate::auth::request_user_id(request).await? {
                 Some(id) => {
                     let _ = write!(key, "|user:{id}");

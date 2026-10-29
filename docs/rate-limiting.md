@@ -75,7 +75,13 @@ route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
 
 A `Throttle` has the same constructors as a `Limit`: `per_second`, `per_minute`, `per_hour`, `per_day`, and `per`.
 
-Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::per_minute(60)` gets a `429` from every other route with `Throttle::per_minute(60)`, in any group. Throttles with different limits never share a count.
+Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::per_minute(60)` gets a `429` from every other route with `Throttle::per_minute(60)`, in any group. Throttles with different limits never share a count. To give a throttle its own count, name it:
+
+```rust
+route.post("/uploads", uploads::store).middleware(Throttle::per_minute(60).named("uploads"));
+```
+
+Throttles share a count only when they have the same limits and the same name, or no name.
 
 When a route has throttles from several groups, each one counts the request. To keep a group's throttle off one route, use `without_middleware::<Throttle>()`.
 
@@ -114,16 +120,18 @@ route
 <a name="one-limit-for-every-client"></a>
 ### One limit for every client
 
-To count every client's requests together, call `global`. This route allows 1,000 sign-ups a minute in total, whoever makes them:
+To count every client's requests together, call `global`. Give the throttle a name too, so that another route's global throttle with the same limit keeps its own count. This route allows 1,000 sign-ups a minute in total, whoever makes them:
 
 ```rust
-route.post("/signups", signups::store).middleware(Throttle::per_minute(1_000).global());
+route
+    .post("/signups", signups::store)
+    .middleware(Throttle::per_minute(1_000).named("signups").global());
 ```
 
 <a name="choosing-a-limit-for-each-request"></a>
 ### Choosing a limit for each request
 
-To choose a limit from the request, write a [`#[middleware]` function](middleware.md#defining-middleware) that builds a `Throttle` and calls its `handle` method. The function can take services, `Auth`, and any other argument a handler can. `by` counts requests by a value other than the user or IP address, such as the user's team. Start the value with a name, such as `team:`, so that team 5 and user 5 don't share a count:
+To choose a limit from the request, write a [`#[middleware]` function](middleware.md#defining-middleware) that builds a `Throttle` and calls its `handle` method. The function can take services, `Auth`, and any other argument a handler can. To count a team's requests together, name the throttle after the team and make it global:
 
 ```rust
 use laravel::auth::Auth;
@@ -136,7 +144,8 @@ pub async fn throttle_api(auth: Auth<User>, request: Request, next: Next) -> lar
         Some(user) if user.is_admin => Ok(next.run(request).await),
         Some(user) => {
             Throttle::per_minute(user.plan.requests_per_minute())
-                .by(format_args!("team:{}", user.team_id))
+                .named(format!("team:{}", user.team_id))
+                .global()
                 .handle(request, next)
                 .await
         }
