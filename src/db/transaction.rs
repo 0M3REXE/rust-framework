@@ -316,7 +316,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// means the commit succeeded but deferred work failed. Do not retry the transaction.
     pub async fn commit(self) -> Result<()> {
         if self.level.pinned.depth > 1 {
-            return self.finish_commit().await;
+            return self.finish_commit().await.map(drop);
         }
 
         // A root commit and the hand-off of its after-commit work run in a task of their own, so a caller
@@ -338,21 +338,25 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         };
         let context = crate::context::Context::current();
         let work = context.as_ref().and_then(crate::context::Context::committed_work);
+        let cut_off = context.as_ref().map(crate::context::Context::cutting_off);
         let running = callbacks::commit_started();
         let commit = async move {
             let _work = work;
             let _running = running;
-            root.finish_commit().await
+            let callbacks = match context {
+                Some(context) => context.scope(root.finish_commit()).await?,
+                None => root.finish_commit().await?,
+            };
+            if callbacks.is_empty() {
+                return Ok(());
+            }
+            callbacks::run_committed(callbacks, cut_off).await
         };
-        let span = tracing::Span::current();
-        let task = match context {
-            Some(context) => tokio::spawn(tracing::Instrument::instrument(context.scope(commit), span)),
-            None => tokio::spawn(tracing::Instrument::instrument(commit, span)),
-        };
+        let task = tokio::spawn(tracing::Instrument::instrument(commit, tracing::Span::current()));
         task.await.unwrap_or_else(|error| Err(error.into()))
     }
 
-    async fn finish_commit(mut self) -> Result<()> {
+    async fn finish_commit(mut self) -> Result<Vec<callbacks::Callback>> {
         let committed = erased(async {
             match self.level.pinned.lock().await {
                 Ok(mut locked) => locked.lifecycle(Lifecycle::Commit).await.map(Ok),
@@ -378,7 +382,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         self.level.open = false;
         drop(self.level);
         drop(self.active);
-        self.callbacks.commit().await
+        self.callbacks.commit()
     }
 
     /// Roll back the transaction or savepoint. Rolling back does not clear the scope's modification state.

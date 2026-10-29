@@ -5,12 +5,11 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use tracing::Instrument;
 
 use crate::context::Context;
 use crate::{Error, Result};
 
-type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
+pub(super) type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
 
 tokio::task_local! {
     static CURRENT: Option<Scope>;
@@ -284,7 +283,7 @@ impl Callbacks {
         })
     }
 
-    pub(super) async fn commit(mut self) -> Result<()> {
+    pub(super) fn commit(mut self) -> Result<Vec<Callback>> {
         self.finished = true;
         if self.frame.parent.is_some() {
             let mut state = self.frame.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -295,25 +294,18 @@ impl Callbacks {
                 .into());
             }
             state.status = Status::Released;
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let callbacks = self.frame.finish(true);
-        if callbacks.is_empty() {
-            return Ok(());
-        }
-        run_committed(callbacks).await
+        Ok(self.frame.finish(true))
     }
 }
 
-/// Run a committed transaction's callbacks in a task of their own, so a caller that stops waiting,
-/// such as a handler whose client disconnected, can't skip work for data that's already committed.
-/// Graceful shutdown waits for the task, even for a commit made while it waits for requests in
-/// progress, and its deadline stops it. The future is boxed, so the
-/// context's types stay out of every committing future's type.
-fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
-    let context = Context::current();
-    let work = context.as_ref().and_then(Context::committed_work);
-    let cut_off = context.as_ref().map(Context::cutting_off);
+/// Run callbacks in the root commit's task, outside the committing application's context.
+/// Each callback restores its registration context. The shutdown deadline stops unfinished work.
+pub(super) fn run_committed(
+    callbacks: Vec<Callback>,
+    cut_off: Option<impl Future<Output = ()> + Send + 'static>,
+) -> BoxFuture<'static, Result<()>> {
     let run = AssertUnwindSafe(async move {
         for callback in callbacks {
             callback().await?;
@@ -323,22 +315,15 @@ fn run_committed(callbacks: Vec<Callback>) -> BoxFuture<'static, Result<()>> {
     .catch_unwind()
     .map(|result| result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic))));
 
-    let task = tokio::spawn(
-        async move {
-            let _work = work;
-            match cut_off {
-                Some(cut_off) => tokio::select! {
-                    biased;
-                    () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
-                    result = run => result,
-                },
-                None => run.await,
-            }
-        }
-        .instrument(tracing::Span::current()),
-    );
     Box::pin(async move {
-        let result = task.await.unwrap_or_else(|error| Err(error.into()));
+        let result = match cut_off {
+            Some(cut_off) => tokio::select! {
+                biased;
+                () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
+                result = run => result,
+            },
+            None => run.await,
+        };
         result.map_err(|source| AfterCommitError { source: source.into() }.into())
     })
 }

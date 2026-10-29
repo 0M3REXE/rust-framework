@@ -34,6 +34,11 @@ enum Session<DB: Backend> {
     Transaction(Locked<DB>),
 }
 
+enum CursorExecution<DB: Backend> {
+    Streaming(Session<DB>),
+    Declared(Declared<DB>),
+}
+
 impl<DB: Backend> Session<DB> {
     /// Run one statement and locate its error. In a transaction, the statement counts as running until it
     /// returns, and its error is recorded against the transaction.
@@ -726,50 +731,55 @@ where
                 .map_err(|error| info.error(sqlx::Error::Encode(error)))?
                 .unwrap_or_default();
 
-            let (mut session, cursor) = match source {
+            let execution = match source {
                 Source::Transaction { pinned, .. } => {
                     let mut locked = pinned.lock().await.map_err(|error| info.locate(error))?;
-                    let cursor = if matches!(DB::DRIVER, Driver::Postgres) {
-                        let retry = DB::clone_arguments(&arguments);
-                        let declared = declare(&mut locked, &info.sql, retry, &info).await?;
-                        declared.map(|name| Declared { name, pinned, open: true })
+                    let declared = if matches!(DB::DRIVER, Driver::Postgres) {
+                        declare(&mut locked, &info.sql, DB::clone_arguments(&arguments), &info).await?
                     } else {
                         None
                     };
-                    (Session::Transaction(locked), cursor)
+                    match declared {
+                        Some(name) => CursorExecution::Declared(Declared { name, pinned, open: true }),
+                        None => CursorExecution::Streaming(Session::Transaction(locked)),
+                    }
                 }
-                source => (source.acquire(true, self.force_write).await.map_err(|error| info.locate(error))?.0, None),
+                source => CursorExecution::Streaming(
+                    source.acquire(true, self.force_write).await.map_err(|error| info.locate(error))?.0
+                ),
             };
 
             let started = Instant::now();
-            if let Some(mut cursor) = cursor {
-                drop(session);
-                let fetch = format!("FETCH {CURSOR_BATCH} FROM {}", cursor.name);
-                let mut observed = false;
-                loop {
-                    let rows = cursor.run(&info, |connection| {
-                        Box::pin(sqlx::query(AssertSqlSafe(fetch.clone())).persistent(false).fetch_all(connection))
+            let mut session = match execution {
+                CursorExecution::Streaming(session) => session,
+                CursorExecution::Declared(mut cursor) => {
+                    let fetch = format!("FETCH {CURSOR_BATCH} FROM {}", cursor.name);
+                    let mut observed = false;
+                    loop {
+                        let rows = cursor.run(&info, |connection| {
+                            Box::pin(sqlx::query(AssertSqlSafe(fetch.clone())).persistent(false).fetch_all(connection))
+                        }).await?;
+                        if !observed {
+                            info.elapsed = started.elapsed().into();
+                            entry.record_query(&info);
+                            observed = true;
+                        }
+                        let last = rows.len() < CURSOR_BATCH;
+                        for row in rows {
+                            yield row;
+                        }
+                        if last {
+                            break;
+                        }
+                    }
+                    let close = format!("CLOSE {}", cursor.name);
+                    cursor.run(&info, |connection| {
+                        Box::pin(sqlx::query(AssertSqlSafe(close.clone())).persistent(false).execute(connection))
                     }).await?;
-                    if !observed {
-                        info.elapsed = started.elapsed().into();
-                        entry.record_query(&info);
-                        observed = true;
-                    }
-                    let last = rows.len() < CURSOR_BATCH;
-                    for row in rows {
-                        yield row;
-                    }
-                    if last {
-                        break;
-                    }
+                    cursor.open = false;
+                    return;
                 }
-                let close = format!("CLOSE {}", cursor.name);
-                cursor.run(&info, |connection| {
-                    Box::pin(sqlx::query(AssertSqlSafe(close.clone())).persistent(false).execute(connection))
-                }).await?;
-                cursor.open = false;
-                return;
-            }
+            };
 
             // Other queries in the transaction fail while this cursor holds its connection, instead of
             // waiting for it forever, such as from an `each` callback.

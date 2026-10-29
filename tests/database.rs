@@ -1452,6 +1452,21 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
     assert!(laravel::context::Context::current().is_none());
     tx.commit().await?;
     assert_eq!(*records.lock().unwrap(), [1]);
+
+    let connection = app
+        .resolve::<DatabaseManager>()
+        .await
+        .default_connection_for::<Sqlite>()?;
+    let tx = connection.begin().await?;
+    tx.after_commit(|| {
+        assert!(laravel::context::Context::current().is_none());
+        async {
+            assert!(laravel::context::Context::current().is_none());
+            Ok(())
+        }
+    })
+    .await?;
+    app.scope(async move || tx.commit().await).await?;
     Ok(())
 }
 
