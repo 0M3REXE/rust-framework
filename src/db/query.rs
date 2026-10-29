@@ -836,16 +836,39 @@ where
 /// Locate a pooled query's error. A SQLite busy error says which writer the query likely waited for,
 /// because SQLite's own message names only the lock.
 fn pooled_error<DB: Backend>(info: &QueryInfo, error: sqlx::Error) -> crate::Error {
-    let error = info.error(error);
+    let in_transaction = super::callbacks::current().is_some();
+    explain_busy::<DB>(info.error(error), Waiting::Pooled { in_transaction })
+}
+
+/// What a statement that SQLite reported busy was waiting on.
+#[derive(Clone, Copy)]
+pub(super) enum Waiting {
+    /// A statement on a pooled connection, while this task does or doesn't run a transaction's closure.
+    Pooled { in_transaction: bool },
+    /// A statement in a transaction, which waits only for other connections.
+    Transaction,
+}
+
+/// Put SQLite's busy errors in words, because SQLite's own message names only the lock.
+pub(super) fn explain_busy<DB: Backend>(error: crate::Error, waiting: Waiting) -> crate::Error {
     if !matches!(DB::DRIVER, Driver::Sqlite) || !DB::retryable(&error) {
         return error;
     }
-    let message = if super::callbacks::current().is_some() {
-        "the SQLite database is locked by another write. This task has a transaction open, and SQLite allows one \
-         writer, so once that transaction has written, a write on another connection to the same database waits \
-         for it until the busy timeout. Run the write in the transaction, or after it"
-    } else {
-        "the SQLite database is locked by another connection's write, and the busy timeout passed"
+    let message = match waiting {
+        Waiting::Pooled { in_transaction: true } => {
+            "the SQLite database is locked by another write. This task has a transaction open, and SQLite allows \
+             one writer, so once that transaction has written, a write on another connection to the same database \
+             waits for it until the busy timeout. Run the write in the transaction, or after it"
+        }
+        Waiting::Pooled { in_transaction: false } => {
+            "the SQLite database is locked by another connection's write, and the busy timeout passed. If this task \
+             began a transaction with `begin` and has written in it, run this query inside `tx.scope` or through \
+             `tx`, because a query beside the transaction waits for it"
+        }
+        Waiting::Transaction => {
+            "the SQLite database is locked by another connection's write, and the busy timeout passed, so this \
+             transaction couldn't write"
+        }
     };
     error.context(message)
 }

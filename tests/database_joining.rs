@@ -679,6 +679,32 @@ async fn postgres_cursor_cases() -> laravel::Result<()> {
         1,
         "opening a cursor closes the ones dropped before it"
     );
+    // A cursor opened in a nested transaction ends with it, and says so...
+    let mut opened = None;
+    let rolled_back: laravel::Result<()> = db::transaction(async |_| {
+        let mut cursor = db::query!("SELECT id FROM copies ORDER BY id").cursor();
+        cursor.try_next().await?.expect("a row");
+        opened = Some(cursor);
+        Err(laravel::Error::msg(409, "Roll back the savepoint"))
+    })
+    .await;
+    assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+    let mut cursor = opened.expect("the cursor was opened");
+    let ended = loop {
+        match cursor.try_next().await {
+            Ok(Some(_)) => {}
+            Ok(None) => panic!("the cursor ends with its nested transaction"),
+            Err(error) => break error,
+        }
+    };
+    assert!(
+        ended
+            .to_string()
+            .contains("nested transaction this cursor was opened in"),
+        "{ended}"
+    );
+    drop(cursor);
+
     let rows: Vec<_> = db::query!("SELECT id FROM copies").cursor().try_collect().await?;
     assert_eq!(rows.len() as i64, ROWS - 2);
     assert_eq!(open_cursors().await?, 0);

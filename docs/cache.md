@@ -465,7 +465,7 @@ CREATE TABLE cache_locks (
 );
 ```
 
-Lock names include the cache prefix. On PostgreSQL and MySQL, locks never join a database transaction you have open, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it. On SQLite, which allows one writer at a time, a lock inside a transaction on the store's connection joins it, because a lock on another connection would wait for the transaction to finish. Other processes see the lock when the transaction commits, and a rollback releases it. To hold a lock across a transaction on any database, take it before the transaction begins, such as `cache::lock(..)?.get(|| db::transaction(..))`.
+Lock names include the cache prefix. On PostgreSQL and MySQL, locks never join a database transaction you have open, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it. On SQLite, which allows one writer at a time, a lock inside a transaction on the store's connection joins it, because a lock on another connection would wait for the transaction to finish. Other processes see the lock when the transaction commits, and a rollback releases it. Until then, another process trying the lock waits for the transaction, then gets `false`, or a busy error once the busy timeout passes. To hold a lock across a transaction on any database, take it before the transaction begins, such as `cache::lock(..)?.get(|| db::transaction(..))`.
 
 <a name="values-and-expiration"></a>
 ## Values and expiration

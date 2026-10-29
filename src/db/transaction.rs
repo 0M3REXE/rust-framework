@@ -600,7 +600,11 @@ impl<DB: Backend> Pinned<DB> {
     pub(super) async fn lock_for_cursor(&self) -> Result<Locked<DB>> {
         let locked = self.lock_usable().await?;
         if locked.physical.depth < self.depth {
-            return Err(Error::msg(500, ENDED));
+            return Err(Error::msg(
+                500,
+                "the nested transaction this cursor was opened in has ended, which closed the cursor; read the \
+                 cursor before the nested transaction finishes, or open it in the enclosing transaction",
+            ));
         }
         Ok(locked)
     }
@@ -715,7 +719,7 @@ impl<DB: Backend> Locked<DB> {
     /// Locate a statement's error, and record how it affects the transaction.
     pub(super) fn finish<T>(&mut self, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
         result.map_err(|error| {
-            let error = info.error(error);
+            let error = super::query::explain_busy::<DB>(info.error(error), super::query::Waiting::Transaction);
             self.record(&error);
             error
         })

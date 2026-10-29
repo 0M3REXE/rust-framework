@@ -704,7 +704,7 @@ db::transaction(async |tx| {
 
 How the rows arrive depends on the database:
 
-- PostgreSQL declares a server-side cursor and fetches 1000 rows at a time. The cursor reads the transaction's data as it was when the cursor opened, so it doesn't see later writes, including the callback's. A cursor opened in a nested transaction keeps working after that savepoint rolls back.
+- PostgreSQL declares a server-side cursor and fetches 1000 rows at a time. The cursor reads the transaction's data as it was when the cursor opened, so it doesn't see later writes, including the callback's. A cursor keeps working when a nested transaction inside its callback rolls back. A cursor opened in a nested transaction ends with that nested transaction, so read it before the nested transaction finishes.
 - MySQL and SQLite stream the rows on the transaction's connection and hold it until the cursor finishes or you drop it. So do PostgreSQL statements that can't have a server-side cursor, such as a `WITH` query that writes. Any other query in the transaction meanwhile, including one in the callback, returns an error rather than waiting for the cursor forever.
 
 On every database, memory stays bounded. When the callback needs to query on MySQL or SQLite, read the rows with `select()` first if they fit in memory, or page through them by key, such as `WHERE id > {last} ORDER BY id LIMIT 1000`.
