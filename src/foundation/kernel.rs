@@ -147,11 +147,12 @@ async fn handle(mut request: axum::extract::Request, next: Next, kernel: Arc<Ker
 
     let elapsed = started.elapsed();
     let duration_ms = crate::foundation::logging::duration_ms(elapsed);
+    let elapsed = crate::console::theme::elapsed(elapsed);
 
     if is_health_check || is_reload_stream {
-        tracing::debug!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+        tracing::debug!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed}");
     } else {
-        tracing::info!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed:.1?}");
+        tracing::info!(target: "laravel::request", status, duration_ms, "{method} {path} {status} {elapsed}");
     }
 
     response.map(|body| InContext::wrap(body, context, span.clone()))

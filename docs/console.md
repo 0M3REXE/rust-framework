@@ -762,11 +762,10 @@ The host and port come from the `server` section of your [configuration](configu
 <a name="stopping-gracefully"></a>
 ### Stopping gracefully
 
-When the server receives Ctrl+C or `SIGTERM`, it stops accepting connections and gives requests in progress time to finish:
+When the server receives Ctrl+C or `SIGTERM`, it stops accepting connections and gives requests in progress time to finish. When requests are still running, it says so:
 
 ```text
-INFO laravel::server: Stopping: finishing requests in progress, for up to 20s
-INFO laravel::server: Stopped
+● Stopping. Waiting up to 20s for requests in progress.
 ```
 
 [Event streams](responses.md#event-streams) end right away, and browsers reconnect to the new server. After `SERVER_SHUTDOWN_TIMEOUT` seconds, 20 by default, unfinished handlers return `503` and the server cuts off the remaining response bodies. Keep this timeout below your process manager's termination grace period, so the application has time to stop itself.

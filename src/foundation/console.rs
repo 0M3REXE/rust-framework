@@ -50,9 +50,9 @@ impl Application {
     fn run_with(self, program: OsString, arguments: Vec<OsString>) -> ExitCode {
         // Fail before exporting `.env`, which is only safe before any runtime thread starts...
         if tokio::runtime::Handle::try_current().is_ok() {
-            eprintln!(
+            Console::terminal().error(
                 "`Application::run` starts its own async runtime, so call it from a synchronous `fn main`; \
-                 inside a runtime, use `Application::serve`"
+                 inside a runtime, use `Application::serve`",
             );
             return ExitCode::FAILURE;
         }
@@ -68,10 +68,15 @@ impl Application {
             Err(LoggingError::AlreadyInstalled) => None,
             Err(error) => {
                 let causes = std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
-                let messages: Vec<_> = std::iter::once(error.to_string())
-                    .chain(causes.map(ToString::to_string))
-                    .collect();
-                eprintln!("{}", messages.join(": "));
+                let mut message = error.to_string();
+                for cause in causes.map(|cause| cause.to_string()) {
+                    // Some causes repeat their source's message, such as an I/O error wrapped with context...
+                    if !message.contains(&cause) {
+                        message.push_str(": ");
+                        message.push_str(&cause);
+                    }
+                }
+                Console::terminal().error(message);
                 return ExitCode::FAILURE;
             }
         };
@@ -79,7 +84,7 @@ impl Application {
         let runtime = match tokio::runtime::Runtime::new() {
             Ok(runtime) => runtime,
             Err(error) => {
-                eprintln!("failed to start the async runtime: {error}");
+                Console::terminal().error(format!("failed to start the async runtime: {error}"));
                 return ExitCode::FAILURE;
             }
         };
@@ -219,10 +224,7 @@ impl Application {
         let shared = Arc::clone(&self.shared);
         let ticks = crate::task::ticks::start(&self.shared);
 
-        console.info(format!(
-            "{} is running at http://{address}.\n\nPress Ctrl+C to stop the server.\n",
-            self.config().app.name
-        ));
+        console.info(format!("Server running at `http://{address}`. Press Ctrl+C to stop."));
 
         let (stopping, stopped) = tokio::sync::oneshot::channel();
         let server = axum::serve(
@@ -232,12 +234,12 @@ impl Application {
         .with_graceful_shutdown(async move {
             shutdown.await;
             shared.shutdown.begin();
-            tracing::info!(target: "laravel::server", "Stopping: finishing requests in progress, for up to {grace:?}");
             let _ = stopping.send(());
         });
 
-        let deadline = async move {
+        let deadline = async {
             if stopped.await.is_ok() {
+                console.info(format!("Stopping. Waiting up to {grace:?} for requests in progress."));
                 tokio::time::sleep(*grace).await;
             } else {
                 std::future::pending::<()>().await;
@@ -254,12 +256,9 @@ impl Application {
                 ticks.finish(&self.shared).await;
                 close_database(&self.shared).await;
                 result
-            } => {
-                tracing::info!(target: "laravel::server", "Stopped");
-                result
-            }
+            } => result,
             () = deadline => {
-                tracing::warn!(target: "laravel::server", "Stopped with work still in progress after {grace:?}");
+                console.warn(format!("Stopped with work still in progress after {grace:?}."));
 
                 // Connections outlive the server future, so cut off requests before allowing connections to close...
                 self.shared.shutdown.cut_off();

@@ -15,6 +15,7 @@ use self::control::{Next, Signals};
 use super::QueueManager;
 use super::events::JobOutcome;
 use super::worker::{Processed, Worker};
+use crate::console::theme::elapsed;
 use crate::console::{Commands, Console, clap, trap_stop};
 use crate::container::Inject;
 use crate::context::Context;
@@ -30,8 +31,6 @@ pub(crate) fn register(commands: &mut Commands) {
     batches::register(commands);
 }
 
-const LINE_WIDTH: usize = 100;
-
 const MAX_ERROR_WAIT: Duration = Duration::from_secs(60);
 
 /// Process jobs on the queue.
@@ -41,19 +40,19 @@ struct Work {
     /// The queue connection to work.
     connection: Option<String>,
     /// The queues to work, in priority order, as `high,default`, instead of the connection's.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', value_name = "QUEUES")]
     queue: Vec<String>,
     /// How many jobs to run at the same time.
-    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u16).range(1..))]
+    #[arg(long, default_value_t = 1, value_name = "COUNT", value_parser = clap::value_parser!(u16).range(1..))]
     concurrency: u16,
     /// How many seconds to wait before checking again when no job is available.
-    #[arg(long, default_value_t = 3)]
+    #[arg(long, default_value_t = 3, value_name = "SECONDS")]
     sleep: u64,
     /// Stop after taking this many jobs, once they finish.
-    #[arg(long)]
+    #[arg(long, value_name = "COUNT")]
     max_jobs: Option<u64>,
     /// Stop after this many seconds, once running jobs finish.
-    #[arg(long)]
+    #[arg(long, value_name = "SECONDS")]
     max_time: Option<u64>,
     /// Stop once no job is available.
     #[arg(long)]
@@ -76,9 +75,12 @@ impl Work {
             self.queue.clone()
         };
         console.info(format!(
-            "Processing jobs from the `{}` {} on the `{connection}` connection.",
-            queues.join("`, `"),
-            if queues.len() == 1 { "queue" } else { "queues" },
+            "Processing jobs from {}. Press Ctrl+C to stop.",
+            queues
+                .iter()
+                .map(|queue| format!("`{connection}:{queue}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
         ));
 
         let deadline = self
@@ -109,7 +111,7 @@ impl Work {
 
             let unpaused = match signals.check(console).instrument(untraced()).await {
                 Next::Restart => {
-                    console.info("Restarting, as `queue:restart` asked.");
+                    console.info("Restart signal received.");
                     break;
                 }
                 Next::Reserve(unpaused) => unpaused,
@@ -147,8 +149,11 @@ impl Work {
                         (wait * 2).min(MAX_ERROR_WAIT)
                     });
                     error_wait = Some(wait);
-                    console.error(format!("couldn't reserve a job, trying again in {wait:?}: {error}"));
-                    Context::expect("queue:work").report(error);
+                    console.error(format!(
+                        "couldn't reserve a job, trying again in {}: {error}",
+                        elapsed(wait)
+                    ));
+                    Context::expect("queue:work").report_rendered(&error);
                     Some(wait)
                 }
             };
@@ -190,62 +195,40 @@ fn write(
     console: &mut Console,
 ) -> Option<Error> {
     match finished.map_err(Error::from).and_then(|processed| processed) {
-        Ok(processed) => {
-            let time = crate::now().strftime("%Y-%m-%d %H:%M:%S").to_string();
-            let label = if console.is_captured() {
-                label(processed.outcome).to_owned()
-            } else {
-                styled(processed.outcome).to_string()
-            };
-            console.line(format!("{} {label}", line(&time, &processed)));
-        }
+        Ok(processed) => report(&processed, console),
         Err(error) if stops_worker(&error) => return Some(error),
         Err(error) => {
             console.error(format!("a job couldn't be settled: {error}"));
-            Context::expect("queue:work").report(error);
+            Context::expect("queue:work").report_rendered(&error);
         }
     }
 
     None
 }
 
-fn line(time: &str, processed: &Processed) -> String {
-    let left = format!("  {time} {}", processed.name);
-    let right = duration(processed.duration);
-    let label = label(processed.outcome).len();
-    let dots = LINE_WIDTH
-        .saturating_sub(left.chars().count() + right.chars().count() + label + 3)
-        .max(3);
-
-    format!("{left} {} {right}", ".".repeat(dots))
-}
-
-fn styled(outcome: JobOutcome) -> ::console::StyledObject<&'static str> {
-    let label = ::console::style(label(outcome)).bold();
-    match outcome {
-        JobOutcome::Succeeded | JobOutcome::Deleted | JobOutcome::Debounced => label.green(),
-        JobOutcome::Released | JobOutcome::Retrying => label.yellow(),
-        JobOutcome::Failed => label.red(),
+/// One line per attempt: the job's name, how it ended, and how long it ran, with the error below.
+fn report(processed: &Processed, console: &mut Console) {
+    let duration = console.muted(&elapsed(processed.duration));
+    let name = job_label(&processed.name);
+    let mut line = match processed.outcome {
+        JobOutcome::Succeeded => format!("{name}  {duration}"),
+        outcome => format!("{name} {outcome}  {duration}"),
+    };
+    if let Some(error) = &processed.error {
+        line.push('\n');
+        line.push_str(error);
+    }
+    match processed.outcome {
+        JobOutcome::Succeeded => console.success(line),
+        JobOutcome::Released | JobOutcome::Deleted | JobOutcome::Debounced => console.info(line),
+        JobOutcome::Retrying => console.warn(line),
+        JobOutcome::Failed => console.error(line),
     }
 }
 
-const fn label(outcome: JobOutcome) -> &'static str {
-    match outcome {
-        JobOutcome::Succeeded => "DONE",
-        JobOutcome::Released => "RELEASED",
-        JobOutcome::Deleted => "DELETED",
-        JobOutcome::Debounced => "DEBOUNCED",
-        JobOutcome::Retrying => "RETRYING",
-        JobOutcome::Failed => "FAILED",
-    }
-}
-
-fn duration(duration: Duration) -> String {
-    if duration < Duration::from_secs(1) {
-        format!("{:.2}ms", duration.as_secs_f64() * 1000.0)
-    } else {
-        format!("{:.2}s", duration.as_secs_f64())
-    }
+/// Shorten a job's type name for display, as `route:list` does for handlers.
+pub(super) fn job_label(name: &str) -> &str {
+    name.strip_prefix("app::").unwrap_or(name)
 }
 
 /// Delete all jobs on a queue.
@@ -269,32 +252,11 @@ impl Clear {
         let queue = self.queue.unwrap_or(queue);
         let deleted = driver.clear(&queue).await?;
 
-        console.info(format!(
-            "Cleared {deleted} {} from the `{queue}` queue on the `{connection}` connection.",
-            if deleted == 1 { "job" } else { "jobs" }
-        ));
+        match deleted {
+            0 => console.info(format!("No jobs found on `{connection}:{queue}`.")),
+            1 => console.success(format!("1 job cleared from `{connection}:{queue}`.")),
+            deleted => console.success(format!("{deleted} jobs cleared from `{connection}:{queue}`.")),
+        }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn worker_lines_pad_between_the_job_and_its_outcome() {
-        let processed = Processed {
-            name: "app::jobs::ProcessPodcast".into(),
-            outcome: JobOutcome::Retrying,
-            duration: Duration::from_micros(12_345),
-        };
-        let line = format!("{} RETRYING", line("2026-10-19 14:00:01", &processed));
-
-        assert!(
-            line.starts_with("  2026-10-19 14:00:01 app::jobs::ProcessPodcast ...."),
-            "{line}"
-        );
-        assert!(line.ends_with("... 12.35ms RETRYING"), "{line}");
-        assert_eq!(line.chars().count(), LINE_WIDTH);
     }
 }

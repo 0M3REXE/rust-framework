@@ -1,9 +1,10 @@
 use std::path::Path;
 
-use comfy_table::{Cell, Color};
+use comfy_table::Cell;
 
 use super::{Application, ServiceProvider};
 use crate::config::dotenv;
+use crate::console::theme::Tone;
 use crate::console::{Console, Verbosity, clap};
 use crate::container::Registrar;
 use crate::crypt::Encrypter;
@@ -32,11 +33,11 @@ impl ServiceProvider for ConsoleServiceProvider {
 #[derive(clap::Parser)]
 #[command(name = "serve")]
 struct Serve {
-    /// The address to listen on (defaults to server configuration).
-    #[arg(long)]
+    /// The address to listen on, instead of the server configuration's.
+    #[arg(long, value_name = "ADDRESS")]
     host: Option<String>,
-    /// The port to listen on (defaults to server configuration).
-    #[arg(long)]
+    /// The port to listen on, instead of the server configuration's.
+    #[arg(long, value_name = "PORT")]
     port: Option<u16>,
 }
 
@@ -60,7 +61,7 @@ impl Serve {
     }
 }
 
-/// List the application's routes.
+/// List registered routes.
 #[derive(clap::Parser)]
 #[command(name = "route:list")]
 struct RouteList {
@@ -68,10 +69,10 @@ struct RouteList {
     #[arg(long)]
     json: bool,
     /// Only include handlers containing this text.
-    #[arg(long)]
+    #[arg(long, value_name = "TEXT")]
     handler: Option<String>,
     /// Only include URIs containing this text.
-    #[arg(long)]
+    #[arg(long, value_name = "TEXT")]
     path: Option<String>,
 }
 
@@ -86,7 +87,7 @@ impl RouteList {
 #[derive(clap::Parser)]
 #[command(name = "key:generate")]
 struct KeyGenerate {
-    /// Print the key without changing .env.
+    /// Print the key without changing `.env`.
     #[arg(long)]
     show: bool,
     /// Replace an existing key, making previously encrypted data unreadable.
@@ -245,6 +246,7 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
     let domains = routes.iter().any(|route| route.domain.is_some());
     let full_paths = console.verbosity() >= Verbosity::VeryVerbose;
     let handlers: Vec<_> = routes.iter().map(|route| route.handler.as_str()).collect();
+    let accent = Tone::Accent.table(console.stdout_colors());
     let mut headers = vec!["Method"];
     if domains {
         headers.push("Domain");
@@ -275,7 +277,7 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
                     });
                 }
             }
-            let mut row = vec![Cell::new(route.methods.join("|")).fg(Color::Cyan)];
+            let mut row = vec![Cell::new(route.methods.join("|")).fg(accent)];
             if domains {
                 row.push(Cell::new(route.domain.as_deref().unwrap_or_default()));
             }
@@ -284,8 +286,6 @@ fn route_list(application: &Application, options: &RouteList, console: &mut Cons
         })
         .collect::<Vec<_>>();
     console.listing(headers, rows);
-    let noun = if routes.len() == 1 { "route" } else { "routes" };
-    console.line(format!("Showing {} {noun}.", routes.len()));
 
     Ok(())
 }

@@ -405,32 +405,21 @@ impl RequestMessage {
         let Some((method, path)) = request.split_once(' ') else {
             return writeln!(writer, "{}", self.0);
         };
-        use crate::console::markup::{self, Colors};
+        use crate::console::markup::Colors;
+        use crate::console::theme::Tone;
 
-        let color = match status.as_bytes() {
-            [b'2', _, _] => "green-400",
-            [b'3', _, _] => "blue-400",
-            [b'4', _, _] => "yellow-400",
-            [b'5', _, _] => "red-400",
-            _ => "",
+        let tone = match status.as_bytes() {
+            [b'2', _, _] => Some(Tone::Success),
+            [b'3', _, _] => Some(Tone::Info),
+            [b'4', _, _] => Some(Tone::Warning),
+            [b'5', _, _] => Some(Tone::Error),
+            _ => None,
         };
-        let colors = if !ansi {
-            Colors::Plain
-        } else if console::Term::stderr().features().true_colors_supported() {
-            Colors::Rgb
-        } else if std::env::var("TERM").is_ok_and(|term| term.contains("256color")) {
-            Colors::Indexed
-        } else {
-            Colors::Ansi
-        };
-        let status = if color.is_empty() {
-            status.to_owned()
-        } else {
-            markup::render(&format!("<fg={color}>{status}</>"), colors)
-        };
-        let method = console::style(format!("{method:<7}")).cyan().force_styling(ansi);
-        let duration = console::style(duration).dim().force_styling(ansi);
-        writeln!(writer, "{method}  {path}  {status}  {duration}")
+        let colors = Colors::detect(&console::Term::stderr(), ansi);
+        let status = tone.map_or_else(|| status.to_owned(), |tone| tone.paint(status, colors));
+        let method = Tone::Accent.paint(format!("{method:<7}"), colors);
+        let duration = Tone::Muted.paint(duration, colors);
+        writeln!(writer, "{method} {path}  {status}  {duration}")
     }
 }
 

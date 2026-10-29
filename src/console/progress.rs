@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::Console;
 use super::output::color_allowed;
+use super::theme::Tone;
 
 mod update;
 pub use update::ProgressUpdate;
@@ -363,7 +364,8 @@ trait GroupOutput: Send + Sync {
 /// The group borrows the console, preventing unrelated output from interfering.
 /// A cancelled or failed child makes the final group cancelled or failed, even
 /// when `finish` is called. Cliclack presents the final outcome for the whole group.
-/// Interactive groups end with a styled closing message and a blank separator.
+/// Interactive groups end with a closing message marked like [`Console::success`](super::Console::success),
+/// [`Console::warn`](super::Console::warn), or [`Console::error`](super::Console::error).
 /// Dropping an unfinished group cancels it. Plain output writes headings and
 /// child start and finish messages to stderr, without animation or per-tick output.
 ///
@@ -481,30 +483,23 @@ impl<'a> ProgressGroup<'a> {
         self.record(end);
 
         if let Some(display) = &self.display {
-            let terminal = console::Term::stderr();
             let outcome = *self.outcome.get_mut().unwrap_or_else(PoisonError::into_inner);
-            match outcome {
+            let (marker, tone) = match outcome {
                 End::Success => {
                     display.stop();
-                    cliclack::outro(message)?;
+                    ("◆", Tone::Success)
                 }
                 End::Cancelled => {
                     display.cancel();
-                    // Replace Cliclack's fixed cancellation footer after stopping the animation...
-                    if display.length() > 0 {
-                        terminal.clear_last_lines(1)?;
-                    }
-                    cliclack::outro_cancel(message)?;
+                    ("▲", Tone::Warning)
                 }
                 End::Failed => {
-                    display.error(message);
-                    // With no child bars, Cliclack doesn't render a footer...
-                    if display.length() == 0 {
-                        cliclack::outro_cancel(message)?;
-                    }
+                    display.cancel();
+                    ("■", Tone::Error)
                 }
-            }
-            terminal.write_line("")
+            };
+            let marker = tone.paint(marker, super::theme::stderr_colors(false));
+            console::Term::stderr().write_line(&format!("{marker} {message}"))
         } else {
             self.write(message)
         }

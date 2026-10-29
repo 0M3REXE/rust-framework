@@ -126,7 +126,7 @@ async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel
     let migrate = app.command("migrate").await;
     migrate.assert_successful();
     migrate.assert_error_output_contains(&format!("Migrating `{USERS}`..."));
-    migrate.assert_error_output_contains("Ran 2 migrations.");
+    migrate.assert_error_output_contains("2 migrations ran.");
     assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 1)]));
     assert_eq!(
         schema(&app, "primary").await?,
@@ -136,13 +136,13 @@ async fn migrate_runs_pending_migrations_in_name_order_as_one_batch() -> laravel
     app.command("migrate")
         .await
         .assert_successful()
-        .assert_error_output_contains("Nothing to migrate.");
+        .assert_error_output_contains("No pending migrations found.");
     assert_eq!(recorded(&app, "primary").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
     let status = app.command("migrate:status").await;
     status.assert_successful();
-    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1"));
-    assert_eq!(status_line(status.output(), INDEX), format!("{INDEX} 1"));
+    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1 Ran"));
+    assert_eq!(status_line(status.output(), INDEX), format!("{INDEX} 1 Ran"));
     Ok(())
 }
 
@@ -202,7 +202,7 @@ async fn fresh_drops_every_table_despite_foreign_keys_then_runs_every_migration(
     let fresh = app.command("migrate:fresh").await;
     fresh.assert_successful();
     fresh.assert_error_output_contains("Dropping all tables...");
-    fresh.assert_error_output_contains("Ran 3 migrations.");
+    fresh.assert_error_output_contains("3 migrations ran.");
     assert_eq!(
         recorded(&app, "primary").await?,
         ran(&[(USERS, 1), (AUDITS, 1), (INDEX, 1)])
@@ -236,14 +236,14 @@ async fn status_flags_unregistered_and_out_of_order_migrations_and_migrate_runs_
 
     let status = app.command("migrate:status").await;
     status.assert_successful();
-    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1"));
+    assert_eq!(status_line(status.output(), USERS), format!("{USERS} 1 Ran"));
     assert_eq!(
         status_line(status.output(), INDEX),
         format!("{INDEX} Pending, out of order")
     );
     assert_eq!(
         status_line(status.output(), removed),
-        format!("{removed} 1, not registered")
+        format!("{removed} 1 Ran, not registered")
     );
 
     app.command("migrate").await.assert_successful();
@@ -395,12 +395,17 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .statement()
         .await?;
 
-    app.command("migrate -n").await.assert_failed();
+    app.command("migrate -n")
+        .await
+        .assert_failed()
+        .assert_error_output_contains(&format!(
+            "database `{name}` doesn't exist on the `postgres` connection; use `--force` to create it"
+        ));
     app.command("migrate")
         .expects_confirmation("Would you like to create it?", false)
         .await
-        .assert_failed()
-        .assert_error_output_contains(&format!("database `{name}` wasn't created"));
+        .assert_exit_code(1)
+        .assert_error_output_contains("Command cancelled.");
     assert_eq!(exists().await?, Some(0));
 
     app.command("migrate")

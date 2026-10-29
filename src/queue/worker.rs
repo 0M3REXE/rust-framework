@@ -26,6 +26,8 @@ pub(crate) struct Processed {
     pub(crate) name: String,
     pub(crate) outcome: JobOutcome,
     pub(crate) duration: Duration,
+    /// Why a failed or retrying attempt failed.
+    pub(crate) error: Option<String>,
 }
 
 pub(crate) type Reserved = Arc<dyn ErasedJob>;
@@ -132,6 +134,10 @@ impl Worker {
                 ran
             }
         };
+        let error = match &outcome {
+            Outcome::Failed { error, .. } => Some(error.to_string()),
+            _ => None,
+        };
         let outcome = self
             .settle(job, payload, place, options, outcome, context.as_ref())
             .await
@@ -145,7 +151,7 @@ impl Worker {
 
         payload
             .in_context(async {
-                tracing::info!(target: "laravel::queue", %outcome, duration_ms = duration.as_millis(), "Job processed");
+                tracing::debug!(target: "laravel::queue", %outcome, duration_ms = duration.as_millis(), "Job processed");
                 emit(JobProcessed {
                     job: info(payload, place),
                     outcome,
@@ -159,6 +165,7 @@ impl Worker {
             name: payload.job.clone(),
             outcome,
             duration,
+            error: error.filter(|_| matches!(outcome, JobOutcome::Failed | JobOutcome::Retrying)),
         })
     }
 
@@ -215,7 +222,9 @@ impl Worker {
                     let timeout = options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from);
                     self.fail(job, payload, place, timeout, error, context).await?
                 } else {
-                    payload.report(error).await;
+                    payload
+                        .in_context(async { Context::expect("a failed job").report_rendered(&error) })
+                        .await;
                     self.finish(job.release(backoff(&options.backoff, job.attempts())).await?);
                     return Ok(JobOutcome::Retrying);
                 }
@@ -258,7 +267,7 @@ impl Worker {
                     error: error.clone(),
                 })
                 .await;
-                Context::expect("a failed job").report(error);
+                Context::expect("a failed job").report_rendered(&error);
             })
             .await;
 
@@ -286,14 +295,16 @@ impl Worker {
             Failed::Lost => Reservation::Lost,
             Failed::Removed | Failed::Kept => Reservation::Held,
         };
+        let message = error.to_string();
         if self.finish(reservation) {
-            Context::expect("a queue worker").report(error);
+            Context::expect("a queue worker").report_rendered(&error);
         }
 
         Ok(Processed {
             name,
             outcome: JobOutcome::Failed,
             duration: started.elapsed(),
+            error: Some(message),
         })
     }
 

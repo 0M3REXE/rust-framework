@@ -611,6 +611,15 @@ impl Clear {
         let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.flush().await?;
 
+        if matches!(
+            crate::config().cache.stores.get(store.name()),
+            Some(crate::config::cache::StoreConfig::Memory)
+        ) {
+            console.warn(format!(
+                "The `{}` cache store only reaches this process, so other processes keep their entries.",
+                store.name()
+            ));
+        }
         console.success(format!("Cache cleared `{}`.", store.name()));
         Ok(())
     }

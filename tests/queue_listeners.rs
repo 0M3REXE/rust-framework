@@ -253,8 +253,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
     app.command("queue:work --stop-when-empty")
         .await
         .assert_successful()
-        .assert_output_contains("orders.gift-card")
-        .assert_output_contains("FAILED");
+        .assert_error_output_contains("orders.gift-card failed  ");
     assert_eq!(
         records.all(),
         [
@@ -269,8 +268,7 @@ async fn workers_run_queued_listeners_with_their_hooks() {
     app.command("queue:work --queue=emails --stop-when-empty")
         .await
         .assert_successful()
-        .assert_output_contains("integration::queue_listeners::send_receipt")
-        .assert_output_contains("DONE");
+        .assert_error_output_contains("integration::queue_listeners::send_receipt  ");
     assert_eq!(records.all(), ["receipt for 9 on database/emails as attempt 1"]);
 }
 
@@ -341,7 +339,7 @@ async fn debounced_listeners_run_only_the_latest_event_per_id() {
 
     app.travel(31.seconds());
     let result = app.command("queue:work --stop-when-empty").await;
-    result.assert_successful().assert_output_contains("DEBOUNCED");
+    result.assert_successful().assert_error_output_contains(" debounced  ");
     let mut reindexed: Vec<_> = app
         .resolve::<Records>()
         .await

@@ -565,14 +565,14 @@ async fn routes_are_listed_and_filtered_through_the_command_client() {
     assert!(!plain.output().contains("⇂"));
     assert!(!plain.output().contains('\x1b'));
     assert!(plain.error_output().is_empty());
-    assert!(plain.output().contains("Showing 2 routes."), "{}", plain.output());
+    assert_eq!(plain.output().lines().count(), 3, "{}", plain.output());
     let verbose = app.command("route:list -v --path=posts").await;
     verbose.assert_successful();
     verbose
         .assert_output_contains("POST")
         .assert_output_contains("/api/posts")
-        .assert_output_contains("⇂ LimitBody")
-        .assert_output_contains("Showing 1 route.\n");
+        .assert_output_contains("⇂ LimitBody");
+    assert!(verbose.output().ends_with("⇂ LimitBody\n"), "{}", verbose.output());
     assert!(!verbose.output().contains("laravel::http::middleware"));
     app.command("route:list -vv --path=posts")
         .await
@@ -802,43 +802,43 @@ async fn parser_errors_have_consistent_headlines_and_preserve_validation_details
         ("route:lis", "unknown command `route:lis`"),
         ("help route:lis", "unknown command `route:lis`"),
         ("serve --por 8000", "unexpected argument `--por`"),
-        ("mail:send", "missing required arguments:\n  <USER>"),
-        ("list -q -v", "argument `--quiet` can't be used with `--verbose...`"),
+        ("mail:send", "missing required argument `<USER>`"),
+        ("list -q -v", "argument `--quiet` can't be used with `--verbose`"),
         (
             "serve --port 80 --port 81",
-            "argument `--port <PORT>` can't be used multiple times",
+            "argument `--port` can't be used multiple times",
         ),
         (
             "parser:probe --format xml",
-            "invalid value `xml` for `--format <FORMAT>`\nValid values: json, text",
+            "invalid value `xml` for `--format`\nValid values: json, text",
         ),
         (
             "parser:probe --format",
-            "argument `--format <FORMAT>` requires a value\nValid values: json, text",
+            "argument `--format` requires a value\nValid values: json, text",
         ),
         (
             "parser:probe --color blue",
-            "argument `--color=<COLOR>` requires a value using `=`",
+            "argument `--color` requires a value using `=`",
         ),
         (
             "parser:probe --pair one",
-            "argument `--pair <PAIR> <PAIR>` requires 2 values; received 1",
+            "argument `--pair` requires 2 values; received 1",
         ),
         (
             "parser:probe --many one",
-            "argument `--many <MANY> <MANY>...` requires at least 2 values; received 1",
+            "argument `--many` requires at least 2 values; received 1",
         ),
         (
             "serve --port oops",
-            "invalid value `oops` for `--port <PORT>`\ninvalid digit found in string",
+            "invalid value `oops` for `--port`\nexpected a whole number",
         ),
         (
             "parser:probe --custom bad",
-            "invalid value `bad` for `--custom <CUSTOM>`\nvendor detail?\n\nsecond paragraph without punctuation",
+            "invalid value `bad` for `--custom`\nvendor detail?\n\nsecond paragraph without punctuation",
         ),
         (
             "parser:probe --raw bad",
-            "invalid value `bad` for `--raw <RAW>`\nerror: application message without punctuation",
+            "invalid value `bad` for `--raw`\nerror: application message without punctuation",
         ),
         (
             "parser:probe --left --right",
@@ -1251,7 +1251,7 @@ async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() 
     app.command("-n --port=invalid")
         .await
         .assert_exit_code(2)
-        .assert_error_output_contains("invalid digit");
+        .assert_error_output_contains("expected a whole number");
 }
 
 #[tokio::test]

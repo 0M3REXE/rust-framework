@@ -394,27 +394,27 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             .unwrap();
         let missing = stderr.lines().find(|line| line.contains("/missing")).unwrap();
         if environment == "local" {
-            assert!(request.starts_with("GET      /users/7  200  "), "{request}");
-            assert!(missing.starts_with("GET      /missing  404  "), "{missing}");
+            assert!(request.starts_with("GET     /users/7  200  "), "{request}");
+            assert!(missing.starts_with("GET     /missing  404  "), "{missing}");
             let options = stderr.lines().find(|line| line.starts_with("OPTIONS")).unwrap();
-            assert!(options.starts_with("OPTIONS  /ready  200  "), "{options}");
+            assert!(options.starts_with("OPTIONS /ready  200  "), "{options}");
             for line in [request, missing, options] {
-                assert_eq!(line.find('/'), Some(9), "{line}");
+                assert_eq!(line.find('/'), Some(8), "{line}");
                 assert!(!line.contains("laravel::request"), "{line}");
                 assert!(!line.contains("status="), "{line}");
                 assert!(!line.contains("duration_ms="), "{line}");
                 assert!(!line.contains("tenant="), "{line}");
             }
             if ansi {
-                assert!(raw.contains("\x1b[36mGET    \x1b[0m"), "{raw:?}");
-                for (status, color) in [(200, 41), (302, 75), (404, 220), (500, 203)] {
+                assert!(raw.contains("\x1b[38;5;117mGET    \x1b[0m"), "{raw:?}");
+                for (status, color) in [(200, 42), (302, 75), (404, 214), (500, 204)] {
                     assert!(raw.contains(&format!("\x1b[38;5;{color}m{status}\x1b[0m")), "{raw:?}");
                 }
                 let request = raw
                     .lines()
                     .find(|line| line.contains("/users/7  ") && line.starts_with('\x1b'))
                     .unwrap();
-                assert!(request.contains("\x1b[2m"), "{request:?}");
+                assert!(request.contains("\x1b[38;5;243m"), "{request:?}");
                 assert!(request.ends_with("\x1b[0m"), "{request:?}");
             }
         } else {

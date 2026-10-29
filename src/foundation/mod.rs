@@ -746,7 +746,7 @@ impl ApplicationBuilder {
         match self.try_create() {
             Ok(application) => application.run(),
             Err(error) => {
-                eprintln!("{error}");
+                crate::console::Console::terminal().error(error.to_string());
                 ExitCode::FAILURE
             }
         }
