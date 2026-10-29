@@ -468,6 +468,18 @@ async fn placing_an_order_dispatches_an_event(app: laravel::Application) {
 
 The fake covers the application's requests, commands, and scopes for as long as you keep it. Dropping it restores normal dispatch. Use `.only::<T>()` to fake only some event types, and `dispatched::<T>()` to inspect the events themselves. See [Testing events](events.md#testing-events) for more.
 
+To test one listener, run it with `app.listener`. The event's other listeners don't run:
+
+```rust
+let audit = app.swap(AuditLog::fake());
+
+app.listener(record_order, OrderPlaced { order_id: 42 }).await?;
+
+audit.assert_recorded(42);
+```
+
+See [Testing a listener](events.md#testing-a-listener).
+
 <a name="testing-processes"></a>
 ## Testing processes
 

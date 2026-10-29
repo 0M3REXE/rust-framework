@@ -17,6 +17,7 @@
     - [Handling events after commit](#handling-events-after-commit)
     - [Commit behavior](#commit-behavior)
 - [Testing events](#testing-events)
+    - [Testing a listener](#testing-a-listener)
     - [Faking selected events](#faking-selected-events)
     - [Fake lifetime and isolation](#fake-lifetime-and-isolation)
 
@@ -264,7 +265,7 @@ let queue = queue::fake();
 queue.assert_pushed_where::<Queued<send_receipt>>(|job| job.order_id == 42 && job.queue() == "emails");
 ```
 
-To test the listener itself, run its job with [`app.job(..)`](queues.md#testing-a-job):
+To test the listener itself, run it with [`app.listener`](#testing-a-listener). To check how one attempt ends, such as a release, run its job with [`app.job(..)`](queues.md#testing-a-job):
 
 ```rust
 app.job(Queued::<send_receipt>::new(OrderPlaced { order_id: 42, email: "taylor@example.com".into() }))
@@ -347,7 +348,28 @@ async fn placing_an_order_dispatches_an_event(app: Application) {
 }
 ```
 
-You may also use `assert_not_dispatched::<T>()`, `assert_nothing_dispatched()`, and `assert_not_dispatched_where`, which checks that no payload matches a predicate. To inspect payloads yourself, `events.dispatched::<OrderPlaced>()` returns a `Vec<Event<OrderPlaced>>` in dispatch order. Test the listeners themselves separately, with normal dispatch and test implementations of their services.
+You may also use `assert_not_dispatched::<T>()`, `assert_nothing_dispatched()`, and `assert_not_dispatched_where`, which checks that no payload matches a predicate. To inspect payloads yourself, `events.dispatched::<OrderPlaced>()` returns a `Vec<Event<OrderPlaced>>` in dispatch order.
+
+<a name="testing-a-listener"></a>
+### Testing a listener
+
+To test one listener without the event's other listeners, pass the listener and an event to `app.listener`. The listener resolves its services as it would in a dispatch, so a [swapped](testing.md#swapping-services) fake takes the real service's place:
+
+```rust
+use laravel::Application;
+
+#[laravel::test]
+async fn receipts_are_sent(app: Application) -> laravel::Result<()> {
+    let mailer = app.swap(Mailer::fake());
+
+    app.listener(send_receipt, OrderPlaced { order_id: 42, email: "taylor@example.com".into() }).await?;
+
+    mailer.assert_sent_to("taylor@example.com");
+    Ok(())
+}
+```
+
+`app.listener` returns the listener's error, or the error from resolving one of its services. It takes listener functions, closures, and [queued listeners](#queued-listeners). A queued listener pushes its job as a dispatch would. Tests use the `sync` connection, so the job runs before `app.listener` returns. The job doesn't run if the listener names another `connection` or a [queue fake](queues.md#faking-the-queue) is active.
 
 <a name="faking-selected-events"></a>
 ### Faking selected events
