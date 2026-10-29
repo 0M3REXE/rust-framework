@@ -213,7 +213,7 @@ async fn clear_cache_is_targeted_and_old_owners_cannot_release_replacement_locks
     let cleared = apps[1].command("schedule:clear-cache").await;
     cleared.assert_successful();
     assert_eq!(cleared.output(), "");
-    assert_eq!(cleared.error_output(), "Overlap lock cleared `sync`.\n");
+    assert_eq!(cleared.error_output(), "Overlap lock cleared for `sync`.\n");
     let second = tokio::spawn({
         let app = apps[1].clone();
         async move { app.command("schedule:run").await }

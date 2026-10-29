@@ -620,7 +620,7 @@ impl Clear {
                 store.name()
             ));
         }
-        console.success(format!("Cache cleared `{}`.", store.name()));
+        console.success(format!("Cache store `{}` cleared.", store.name()));
         Ok(())
     }
 }
@@ -639,7 +639,7 @@ impl Prune {
         let store = cache.store(self.store.as_deref().unwrap_or(cache.default_store_name()))?;
         store.prune().await?;
 
-        console.success(format!("Expired cache entries pruned `{}`.", store.name()));
+        console.success(format!("Expired entries pruned from cache store `{}`.", store.name()));
         Ok(())
     }
 }

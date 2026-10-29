@@ -355,7 +355,7 @@ async fn cache_clear_flushes_the_default_or_a_named_store() -> laravel::Result<(
     app.command("cache:clear")
         .await
         .assert_successful()
-        .assert_error_output_contains("Cache cleared `memory`.");
+        .assert_error_output_contains("Cache store `memory` cleared.");
     assert!(!app.scope(async || cache::has("key").await).await?);
     assert!(app.scope(async || { cache::store("other")?.has("key").await }).await?);
 
@@ -365,7 +365,7 @@ async fn cache_clear_flushes_the_default_or_a_named_store() -> laravel::Result<(
     assert_eq!(
         cleared.error_output(),
         "The `other` cache store only reaches this process, so other processes keep their entries.\n\
-         Cache cleared `other`.\n"
+         Cache store `other` cleared.\n"
     );
     assert!(!app.scope(async || { cache::store("other")?.has("key").await }).await?);
 
@@ -996,11 +996,14 @@ async fn cache_prune_runs_on_any_store() -> laravel::Result<()> {
     app.command("cache:prune")
         .await
         .assert_successful()
-        .assert_error_output_contains("Expired cache entries pruned `memory`.");
+        .assert_error_output_contains("Expired entries pruned from cache store `memory`.");
     let pruned = app.command("cache:prune discard").await;
     pruned.assert_successful();
     assert_eq!(pruned.output(), "");
-    assert_eq!(pruned.error_output(), "Expired cache entries pruned `discard`.\n");
+    assert_eq!(
+        pruned.error_output(),
+        "Expired entries pruned from cache store `discard`.\n"
+    );
     assert_eq!(app.scope(async || cache::get::<i64>("kept").await).await?, Some(1));
     Ok(())
 }

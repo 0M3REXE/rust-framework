@@ -921,7 +921,7 @@ async fn retry_batch_pushes_back_the_failed_jobs_of_batches_that_were_not_cancel
             "batch `{cancelled}` was cancelled, so its failed jobs can't be retried"
         ))
         .assert_error_output_contains("no batch has the ID `missing`");
-    assert_eq!(result.error_output().matches("Failed job retried `").count(), 2);
+    assert_eq!(result.error_output().matches("` retried.").count(), 2);
     work(&app, "").await.assert_successful();
     let mut retried = records(&app).await;
     retried[..2].sort();

@@ -469,7 +469,7 @@ impl ClearCache {
                 && lock.is_locked().await?
             {
                 lock.force_release().await?;
-                console.success(format!("Overlap lock cleared `{}`.", task.description));
+                console.success(format!("Overlap lock cleared for `{}`.", task.description));
                 cleared = true;
             }
         }

@@ -102,7 +102,7 @@ pub async fn migrate(tx: &mut AnyTransaction<'_>) -> laravel::Result<()> {
     app.command("make:migration create_posts_table")
         .await
         .assert_successful()
-        .assert_error_output_contains(&format!("Migration created `{path}`."));
+        .assert_error_output_contains(&format!("Migration created at `{path}`."));
     assert_eq!(std::fs::read_to_string(root.join(path))?, migration);
 
     root.write(path, "// edited");
@@ -415,7 +415,7 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
         .assert_error_output_contains(&format!(
             "The database `{name}` doesn't exist on the `postgres` connection."
         ))
-        .assert_error_output_contains(&format!("Database created `{name}`."));
+        .assert_error_output_contains(&format!("Database `{name}` created."));
     assert_eq!(exists().await?, Some(1));
     assert_eq!(recorded(&app, "postgres").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
@@ -470,7 +470,7 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     app.command("migrate --force")
         .await
         .assert_successful()
-        .assert_error_output_contains(&format!("Database created `{name}`."));
+        .assert_error_output_contains(&format!("Database `{name}` created."));
     assert_eq!(recorded(&app, "mysql").await?, ran(&[(USERS, 1), (INDEX, 1)]));
 
     let connection = app.resolve::<DatabaseManager>().await.connection("mysql")?;

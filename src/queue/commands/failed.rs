@@ -149,7 +149,7 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
         match pushed.await {
             Ok(()) => {
                 events.retried(&job).await;
-                console.success(format!("Failed job retried `{}`.", job.id));
+                console.success(format!("Failed job `{}` retried.", job.id));
             }
             Err(error) => {
                 console.error(format!("failed job `{}` couldn't be retried: {error}", job.id));
@@ -169,7 +169,7 @@ pub(super) async fn retry_and_report(
 ) -> bool {
     match retry(manager, failed, job).await {
         Ok(()) => {
-            console.success(format!("Failed job retried `{}`.", job.id));
+            console.success(format!("Failed job `{}` retried.", job.id));
             true
         }
         Err(error) => {
@@ -216,7 +216,7 @@ impl Forget {
             return Ok(1);
         }
 
-        console.success(format!("Failed job deleted `{}`.", self.id));
+        console.success(format!("Failed job `{}` deleted.", self.id));
         Ok(0)
     }
 }

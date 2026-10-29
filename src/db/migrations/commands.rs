@@ -55,7 +55,7 @@ impl Make {
                 .write_all(MIGRATION.as_bytes())
         };
         write().map_err(|error| anyhow::Error::new(error).context(format!("failed to write `{path}`")))?;
-        console.success(format!("Migration created `{path}`."));
+        console.success(format!("Migration created at `{path}`."));
         Ok(())
     }
 }
@@ -241,7 +241,7 @@ async fn create_missing_database(
 
     let name = missing.name.clone();
     missing.create(manager).await?;
-    console.success(format!("Database created `{name}`."));
+    console.success(format!("Database `{name}` created."));
     Ok(true)
 }
 

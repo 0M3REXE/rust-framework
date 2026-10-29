@@ -361,7 +361,7 @@ async fn worker_contract(app: &Application) {
     app.command(&format!("queue:retry {second}"))
         .await
         .assert_successful()
-        .assert_error_output_contains("Failed job retried `");
+        .assert_error_output_contains("` retried.");
     assert!(failed(app).await.is_empty());
     assert_eq!(rows(app).await, [row("default", 0, 70)], "a retried job starts over");
     app.command("queue:clear").await.assert_successful();
@@ -787,7 +787,7 @@ mod sqlite {
             .await
             .assert_exit_code(1)
             .assert_error_output_contains(&format!("failed job `{}` couldn't be retried", failures[0].job_id))
-            .assert_error_output_contains(&format!("Failed job retried `{id}`."));
+            .assert_error_output_contains(&format!("Failed job `{id}` retried."));
         assert_eq!(rows(&app).await.len(), 1);
         assert_eq!(failed(&app).await.len(), 1);
     }
@@ -819,7 +819,7 @@ mod sqlite {
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Failed job deleted `{}`.", ids[0]).as_str());
+            .assert_error_output_contains(format!("Failed job `{}` deleted.", ids[0]).as_str());
         app.command(&format!("queue:forget {}", ids[0]))
             .await
             .assert_exit_code(1)
@@ -833,7 +833,7 @@ mod sqlite {
         app.command("queue:retry nonsense all")
             .await
             .assert_successful()
-            .assert_error_output_contains(format!("Failed job retried `{}`.", ids[2]).as_str());
+            .assert_error_output_contains(format!("Failed job `{}` retried.", ids[2]).as_str());
         assert!(failed(&app).await.is_empty());
         assert_eq!(rows(&app).await.len(), 1);
         app.command("queue:retry nonsense")
