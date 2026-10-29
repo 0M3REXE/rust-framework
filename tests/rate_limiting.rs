@@ -104,7 +104,7 @@ async fn throttle_teams(request: Request, next: Next) -> laravel::Result<Respons
         Some(team) => {
             let team = team.to_owned();
             Throttle::per_minute(2)
-                .named(format!("team:{team}"))
+                .bucket(format!("team:{team}"))
                 .global()
                 .handle(request, next)
                 .await
@@ -141,10 +141,10 @@ fn app() -> Application {
                 route.get("/global", ok).middleware(Throttle::per_minute(2).global());
                 route
                     .get("/uploads", ok)
-                    .middleware(Throttle::per_minute(3).named("uploads"));
+                    .middleware(Throttle::per_minute(3).bucket("uploads"));
                 route
                     .get("/signups", ok)
-                    .middleware(Throttle::per_minute(2).named("signups").global());
+                    .middleware(Throttle::per_minute(2).bucket("signups").global());
                 route
                     .get("/second-and-minute", ok)
                     .middleware(Throttle::per_second(1).and(Limit::per_minute(3)));

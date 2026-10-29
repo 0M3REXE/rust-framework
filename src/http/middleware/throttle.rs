@@ -28,13 +28,13 @@ use crate::rate_limit::{Bucket, Limit, Quota};
 /// # }
 /// ```
 ///
-/// Routes with equal throttles share each client's count, unless [`named`](Self::named) gives them
+/// Routes with equal throttles share each client's count, unless a [`bucket`](Self::bucket) gives them
 /// separate counts. A throttle in global middleware runs
 /// before the session starts, so it counts every client by IP address.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Throttle {
     limits: Vec<Limit>,
-    name: Option<String>,
+    bucket: Option<String>,
     key: Key,
 }
 
@@ -103,7 +103,7 @@ impl Throttle {
     fn new(limit: Limit) -> Self {
         Self {
             limits: vec![limit],
-            name: None,
+            bucket: None,
             key: Key::Client,
         }
     }
@@ -117,8 +117,9 @@ impl Throttle {
         self
     }
 
-    /// Give the throttle its own counts, separate from equal throttles with another name or none.
-    /// Throttles with the same name and limits share counts.
+    /// Count requests in this bucket, separate from equal throttles in another bucket or none.
+    /// Throttles with the same bucket and limits share counts, and each client still has its own
+    /// count in the bucket unless the throttle is [`global`](Self::global).
     ///
     /// ```
     /// # use laravel::routing::Router;
@@ -126,13 +127,13 @@ impl Throttle {
     /// use laravel::http::middleware::Throttle;
     ///
     /// # fn routes(route: &mut Router) {
-    /// route.post("/uploads", store).middleware(Throttle::per_minute(3).named("uploads"));
-    /// route.post("/signups", store).middleware(Throttle::per_minute(1_000).named("signups").global());
+    /// route.post("/uploads", store).middleware(Throttle::per_minute(3).bucket("uploads"));
+    /// route.post("/signups", store).middleware(Throttle::per_minute(1_000).bucket("signups").global());
     /// # }
     /// ```
     #[must_use]
-    pub fn named(mut self, name: impl Into<String>) -> Self {
-        self.name = Some(name.into());
+    pub fn bucket(mut self, bucket: impl Into<String>) -> Self {
+        self.bucket = Some(bucket.into());
         self
     }
 
@@ -148,8 +149,8 @@ impl Throttle {
         for limit in &self.limits {
             let _ = write!(key, ":{}/{}", limit.max(), limit.millis());
         }
-        if let Some(name) = &self.name {
-            let _ = write!(key, "|name:{name:?}");
+        if let Some(bucket) = &self.bucket {
+            let _ = write!(key, "|bucket:{bucket:?}");
         }
 
         match &self.key {

@@ -799,9 +799,9 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | --- | --- |
 | `throttle:60,1` | `.middleware(Throttle::per_minute(60))` |
 | `RateLimiter::for('api', fn ($request) => ..)` and `throttle:api` | A `#[middleware]` function that builds a `Throttle` and calls its `handle` method |
-| `throttle:60,1,uploads`, with a prefix | `Throttle::per_minute(60).named("uploads")` |
-| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::per_minute(60).named(format!("team:{}", user.team_id)).global()` in a `#[middleware]` function |
-| `GlobalLimit` | `Throttle::per_minute(1_000).named("signups").global()` |
+| `throttle:60,1,uploads`, with a prefix | `Throttle::per_minute(60).bucket("uploads")` |
+| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::per_minute(60).bucket(format!("team:{}", user.team_id)).global()` in a `#[middleware]` function |
+| `GlobalLimit` | `Throttle::per_minute(1_000).bucket("signups").global()` |
 | `Limit::none()` | Call `next.run(request)` in a `#[middleware]` function |
 | `Limit::response(..)` | A renderer for `TooManyAttempts` in `with_exceptions` |
 | `Limit::after(..)`, which counts only some responses | `rate_limit::check` before the handler, then `rate_limit::hit` |
