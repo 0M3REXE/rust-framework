@@ -93,6 +93,7 @@ mod session_database;
 #[cfg(feature = "redis")]
 mod session_redis;
 mod signed;
+mod sms;
 mod sse;
 mod storage;
 mod storage_http;

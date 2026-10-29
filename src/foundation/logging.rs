@@ -590,7 +590,7 @@ fn is_operation_span(metadata: &Metadata<'_>) -> bool {
     metadata.is_span()
         && matches!(
             metadata.target(),
-            DB_TARGET | CACHE_TARGET | REDIS_TARGET | MAIL_TARGET | UNTRACED_TARGET
+            DB_TARGET | CACHE_TARGET | REDIS_TARGET | MAIL_TARGET | SMS_TARGET | UNTRACED_TARGET
         )
 }
 
@@ -621,6 +621,8 @@ pub(crate) const CACHE_TARGET: &str = "laravel::cache";
 pub(crate) const REDIS_TARGET: &str = "laravel::redis";
 
 pub(crate) const MAIL_TARGET: &str = "laravel::mail";
+
+pub(crate) const SMS_TARGET: &str = "laravel::sms";
 
 const UNTRACED_TARGET: &str = "laravel::untraced";
 

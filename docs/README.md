@@ -73,6 +73,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [File storage](filesystem.md)
 - [HTTP client](http-client.md)
 - [Mail](mail.md)
+- [SMS](sms.md)
 - [Processes](processes.md)
 - [Queues](queues.md)
 - [Console](console.md)
