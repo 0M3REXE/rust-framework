@@ -196,10 +196,16 @@ impl Store for DatabaseStore {
 
     async fn increment(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let connection = self.connection()?;
+        // A locking read sees the latest committed value inside a transaction, where a snapshot read
+        // would keep returning the value the update below no longer matches...
+        let select = match connection.driver() {
+            Driver::Sqlite => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?",
+            _ => "SELECT {value}, {expiration} FROM {table} WHERE {key} = ? FOR UPDATE",
+        };
 
         loop {
             let row = self
-                .query(&connection, "SELECT {value}, {expiration} FROM {table} WHERE {key} = ?")
+                .query(&connection, select)
                 .bind(key)
                 .use_write_connection()
                 .select_one()

@@ -2,11 +2,11 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 
 use sqlx::pool::PoolConnection;
 use sqlx_core::transaction::TransactionManager;
-use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::{Error, Result};
 
@@ -15,20 +15,26 @@ use super::query::Source;
 use super::routing::ActiveTransaction;
 use super::{Backend, Connection, Query};
 
+/// Whether the physical transaction's server state is uncertain, so it must be discarded.
 #[derive(Default)]
-pub(super) struct Invalidation(AtomicBool);
+pub(super) struct Invalidation {
+    /// Set by an interrupted lifecycle command, a lost connection, or an error that aborts the transaction.
+    uncertain: AtomicBool,
+    /// Set while a statement runs, so a statement canceled before the database answers leaves it set.
+    in_flight: AtomicBool,
+}
 
 impl Invalidation {
     pub(super) fn is_set(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.uncertain.load(Ordering::Acquire) || self.in_flight.load(Ordering::Acquire)
     }
 
     fn set(&self) {
-        self.0.store(true, Ordering::Release);
+        self.uncertain.store(true, Ordering::Release);
     }
 
     fn clear(&self) {
-        self.0.store(false, Ordering::Release);
+        self.uncertain.store(false, Ordering::Release);
     }
 
     pub(super) fn record<DB: Backend>(&self, error: &Error) {
@@ -114,55 +120,48 @@ impl<DB: Backend> fmt::Debug for Transaction<'_, DB> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Transaction")
             .field("connection", &self.connection)
-            .field("level", &self.level.depth)
+            .field("level", &self.level.pinned.depth)
             .finish_non_exhaustive()
     }
 }
 
 impl<'c, DB: Backend> Transaction<'c, DB> {
-    /// Begin a root transaction at depth one on a newly shared connection, or a savepoint at `depth`
-    /// inside the level `outer` belongs to, whose frame is `parent`.
-    pub(super) async fn new(
-        connection: Connection<DB>,
-        outer: Pinned<DB>,
-        depth: usize,
-        parent: Option<Arc<Frame>>,
-    ) -> Result<Self> {
+    /// Begin a level inside `outer`: a root transaction inside a newly shared connection's depth zero,
+    /// or a savepoint inside an open level, whose frame is `parent`.
+    pub(super) async fn new(connection: Connection<DB>, outer: Pinned<DB>, parent: Option<Arc<Frame>>) -> Result<Self> {
         let shared = Arc::clone(&outer.shared);
-        let failed = Arc::new(AtomicBool::new(false));
+        let pinned = Pinned {
+            shared: Arc::clone(&shared),
+            failed: Arc::default(),
+            depth: outer.depth + 1,
+        };
         let handle = Handle {
             shared: Arc::downgrade(&shared),
-            failed: Arc::clone(&failed),
-            depth,
+            failed: Arc::clone(&pinned.failed),
+            depth: pinned.depth,
         };
         let callbacks = Callbacks::new(connection.entry.id, Box::new(handle), parent)?;
 
         erased(async {
+            // Locking the outer level fails while another branch of a `join!` holds a savepoint open.
             let mut physical = outer.lock().await?;
-            if DB::TransactionManager::get_transaction_depth(&physical) + 1 != depth {
-                // Another branch of a `join!` holds a savepoint open on the connection...
-                return Err(Error::msg(
-                    500,
-                    "transactions on one connection can't run concurrently, such as in `join!`; run them one \
-                     after another",
-                ));
-            }
             // An interrupted begin leaves server state uncertain, including the parent of a savepoint...
             shared.invalidated.set();
-            DB::TransactionManager::begin(&mut physical, None).await?;
-            shared.invalidated.clear();
-            Ok(())
+            let result = DB::TransactionManager::begin(&mut physical, None)
+                .await
+                .map_err(Error::from);
+            if result.as_ref().is_ok() || result.as_ref().is_err_and(rejected_by_database) {
+                shared.invalidated.clear();
+            }
+            result
         })
         .await?;
+        callbacks.frame.open();
 
         let active = ActiveTransaction::new(connection.entry.routing());
         Ok(Self {
             connection,
-            level: Level {
-                pinned: Pinned { shared, failed },
-                depth,
-                open: true,
-            },
+            level: Level { pinned, open: true },
             active,
             callbacks,
             parent: PhantomData,
@@ -185,7 +184,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
     /// Current physical nesting level. A root is level one, and savepoints are level two or more.
     pub fn level(&self) -> usize {
-        self.level.depth
+        self.level.pinned.depth
     }
 
     /// Create a nested savepoint on this writer. Its commit releases the savepoint, not the outer transaction.
@@ -198,7 +197,6 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         Transaction::new(
             self.connection.clone(),
             self.level.pinned.clone(),
-            self.level.depth + 1,
             Some(Arc::clone(&self.callbacks.frame)),
         )
         .await
@@ -213,19 +211,22 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// # async fn example(connection: laravel::db::Connection<laravel::db::sqlx::Sqlite>) -> laravel::Result<()> {
     /// let mut tx = connection.begin().await?;
     /// laravel::db::sqlx::query("INSERT INTO notes (body) VALUES ('native')")
-    ///     .execute(&mut *tx.native().await)
+    ///     .execute(&mut *tx.native().await?)
     ///     .await?;
     /// tx.commit().await?;
     /// # Ok(()) }
     /// ```
-    pub async fn native(&mut self) -> NativeConnection<'_, DB> {
-        let shared = &*self.level.pinned.shared;
-        let guard = erased(shared.physical.lock()).await;
-        shared.native.store(true, Ordering::Release);
-        NativeConnection {
+    ///
+    /// # Errors
+    /// Fails when the transaction is no longer usable, when a savepoint begun inside it is still open,
+    /// or when a cursor is reading from its connection.
+    pub async fn native(&mut self) -> Result<NativeConnection<'_, DB>> {
+        let guard = erased(self.level.pinned.lock()).await?;
+        Ok(NativeConnection {
             guard,
-            native: &shared.native,
-        }
+            _hold: self.level.pinned.hold(Holder::Native),
+            transaction: PhantomData,
+        })
     }
 
     /// Run business logic in this transaction's callback context without committing it.
@@ -283,16 +284,15 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     ///
     /// # Errors
     /// Fails when the database cannot commit or release the savepoint, or when a savepoint begun inside
-    /// this transaction is still open. An `AfterCommitError` means the commit succeeded but deferred work
-    /// failed. Do not retry the transaction.
+    /// this transaction is still open, which leaves the physical transaction unusable. An `AfterCommitError`
+    /// means the commit succeeded but deferred work failed. Do not retry the transaction.
     pub async fn commit(mut self) -> Result<()> {
         let shared = Arc::clone(&self.level.pinned.shared);
         let committed = erased(async {
-            let mut physical = shared.physical.lock().await;
-            if let Err(unusable) = self.level.pinned.ensure_usable() {
-                return Ok(Err(unusable));
-            }
-            self.level.ensure_innermost(&physical)?;
+            let mut physical = match self.level.pinned.lock().await {
+                Ok(physical) => physical,
+                Err(unusable) => return Ok(Err(unusable)),
+            };
             // Interrupted lifecycle commands leave the entire physical transaction's state uncertain...
             shared.invalidated.set();
             let result = DB::TransactionManager::commit(&mut physical).await.map_err(Error::from);
@@ -334,12 +334,17 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     pub async fn rollback(mut self) -> Result<()> {
         let shared = Arc::clone(&self.level.pinned.shared);
         let rolled_back = erased(async {
+            if shared.ensure_free().is_err() {
+                // A cursor still holds the connection, so waiting for it could wait forever...
+                shared.invalidated.set();
+                return Ok(());
+            }
             let mut physical = shared.physical.lock().await;
             if shared.invalidated.is_set() {
                 return Ok(());
             }
             // Rolling back past an open savepoint would leave that savepoint's owner with a dead level...
-            let innermost = self.level.ensure_innermost(&physical);
+            let innermost = self.level.pinned.ensure_innermost(&physical);
             shared.invalidated.set();
             innermost?;
             DB::TransactionManager::rollback(&mut physical).await?;
@@ -382,8 +387,9 @@ fn rejected_by_database(error: &Error) -> bool {
 
 /// A transaction's native `SQLx` connection, locked until this guard drops. See [`Transaction::native`].
 pub struct NativeConnection<'t, DB: Backend> {
-    guard: MutexGuard<'t, Physical<DB>>,
-    native: &'t AtomicBool,
+    guard: OwnedMutexGuard<Physical<DB>>,
+    _hold: Hold<DB>,
+    transaction: PhantomData<&'t mut ()>,
 }
 
 impl<DB: Backend> fmt::Debug for NativeConnection<'_, DB> {
@@ -403,12 +409,6 @@ impl<DB: Backend> Deref for NativeConnection<'_, DB> {
 impl<DB: Backend> DerefMut for NativeConnection<'_, DB> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.guard
-    }
-}
-
-impl<DB: Backend> Drop for NativeConnection<'_, DB> {
-    fn drop(&mut self) {
-        self.native.store(false, Ordering::Release);
     }
 }
 
@@ -440,8 +440,47 @@ impl<DB: Backend> Deref for Shared<DB> {
 pub(super) struct SharedState<DB: Backend> {
     physical: Arc<Mutex<Physical<DB>>>,
     invalidated: Arc<Invalidation>,
-    /// Whether `Transaction::native` has locked the connection, which a joined query would wait on forever.
-    native: AtomicBool,
+    /// What holds the connection beyond one statement, which a joined query would wait on forever.
+    held: std::sync::Mutex<Option<Holder>>,
+    /// PostgreSQL cursors dropped before they finished, to close before the next cursor opens.
+    abandoned: std::sync::Mutex<Vec<String>>,
+}
+
+/// What holds a transaction's connection beyond one statement.
+#[derive(Clone, Copy)]
+pub(super) enum Holder {
+    /// A [`NativeConnection`] guard.
+    Native,
+    /// A cursor streaming rows on the connection.
+    Cursor,
+}
+
+impl<DB: Backend> SharedState<DB> {
+    fn hold(&self, holder: Holder) {
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(holder);
+    }
+
+    fn release(&self) {
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Fail instead of waiting on a `Transaction::native` guard or a streaming cursor.
+    fn ensure_free(&self) -> Result<()> {
+        let held = *self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let message = match held {
+            None => return Ok(()),
+            Some(Holder::Native) => {
+                "the transaction's connection is locked by `Transaction::native`; drop that guard before running \
+                 other queries"
+            }
+            Some(Holder::Cursor) => {
+                "a cursor is reading from the transaction's connection, so other queries in the transaction can't \
+                 run until it finishes or is dropped; read the rows with `select()` first, or page through them \
+                 by key"
+            }
+        };
+        Err(Error::msg(500, message))
+    }
 }
 
 /// Share a pooled connection for a new root transaction.
@@ -453,19 +492,22 @@ pub(super) fn share<DB: Backend>(connection: PoolConnection<DB>) -> Pinned<DB> {
             invalidated: Arc::clone(&invalidated),
         })),
         invalidated,
-        native: AtomicBool::new(false),
+        held: std::sync::Mutex::default(),
+        abandoned: std::sync::Mutex::default(),
     });
     Pinned {
         shared,
         failed: Arc::default(),
+        depth: 0,
     }
 }
 
 /// One transaction level's view of the shared connection, with its own failure state, so rolling back
-/// a failed savepoint leaves its parent usable.
+/// a failed savepoint leaves its parent usable. A newly shared connection is level zero.
 pub(super) struct Pinned<DB: Backend> {
     shared: Arc<Shared<DB>>,
     failed: Arc<AtomicBool>,
+    pub(super) depth: usize,
 }
 
 impl<DB: Backend> Clone for Pinned<DB> {
@@ -473,6 +515,7 @@ impl<DB: Backend> Clone for Pinned<DB> {
         Self {
             shared: Arc::clone(&self.shared),
             failed: Arc::clone(&self.failed),
+            depth: self.depth,
         }
     }
 }
@@ -494,18 +537,76 @@ impl<DB: Backend> Pinned<DB> {
         Ok(())
     }
 
-    /// Lock the connection for one statement. Fails instead of waiting on a `Transaction::native` guard.
+    /// Lock the connection for a statement in this level. Fails instead of waiting on a
+    /// `Transaction::native` guard or a streaming cursor, and while a savepoint inside this level is
+    /// open, because the statement would run in that savepoint.
     pub(super) async fn lock(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
-        if self.shared.native.load(Ordering::Acquire) {
-            return Err(Error::msg(
-                500,
-                "the transaction's connection is locked by `Transaction::native`; drop that guard before running \
-                 other queries",
-            ));
+        let physical = self.lock_usable().await?;
+        self.ensure_innermost(&physical)?;
+        Ok(physical)
+    }
+
+    /// Lock the connection to read from a server-side cursor this level declared. A savepoint begun
+    /// since then doesn't affect the cursor, but the level must still be open.
+    pub(super) async fn lock_for_cursor(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
+        let physical = self.lock_usable().await?;
+        if DB::TransactionManager::get_transaction_depth(&physical) < self.depth {
+            return Err(Error::msg(500, ENDED));
         }
+        Ok(physical)
+    }
+
+    async fn lock_usable(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
+        self.shared.ensure_free()?;
         let physical = Arc::clone(&self.shared.physical).lock_owned().await;
         self.ensure_usable()?;
         Ok(physical)
+    }
+
+    /// Refuse to use this level while a savepoint inside it is open, such as one that another branch
+    /// of a `join!` began. A statement would run in that savepoint, and a commit would release it.
+    fn ensure_innermost(&self, physical: &DB::Connection) -> Result<()> {
+        let depth = DB::TransactionManager::get_transaction_depth(physical);
+        match depth.cmp(&self.depth) {
+            std::cmp::Ordering::Equal => Ok(()),
+            std::cmp::Ordering::Greater => Err(Error::msg(
+                500,
+                "a nested transaction on this connection is still open; finish it first, and don't run \
+                 work in a transaction concurrently with a nested transaction, such as in `join!`",
+            )),
+            std::cmp::Ordering::Less => Err(Error::msg(500, ENDED)),
+        }
+    }
+
+    /// Mark the locked connection held beyond one statement, so other queries fail instead of waiting.
+    pub(super) fn hold(&self, holder: Holder) -> Hold<DB> {
+        self.shared.hold(holder);
+        Hold {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
+    /// Mark a statement in flight. [`Self::settle`] clears the mark once the database answers, so a
+    /// statement canceled before then leaves the transaction unusable, because it may or may not have run.
+    pub(super) fn start(&self) {
+        self.shared.invalidated.in_flight.store(true, Ordering::Release);
+    }
+
+    pub(super) fn settle(&self) {
+        self.shared.invalidated.in_flight.store(false, Ordering::Release);
+    }
+
+    /// Queue a PostgreSQL cursor dropped before it finished, to close before the next cursor opens.
+    pub(super) fn abandon_cursor(&self, name: String) {
+        self.shared
+            .abandoned
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(name);
+    }
+
+    pub(super) fn take_abandoned_cursors(&self) -> Vec<String> {
+        std::mem::take(&mut *self.shared.abandoned.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     /// Track a failed statement: some errors invalidate the physical transaction, and some fail this level.
@@ -514,6 +615,19 @@ impl<DB: Backend> Pinned<DB> {
         if DB::aborts_transaction_scope(error) {
             self.failed.store(true, Ordering::Release);
         }
+    }
+}
+
+const ENDED: &str = "this transaction already ended with an enclosing transaction";
+
+/// Releases a hold on the transaction's connection when dropped.
+pub(super) struct Hold<DB: Backend> {
+    shared: Arc<Shared<DB>>,
+}
+
+impl<DB: Backend> Drop for Hold<DB> {
+    fn drop(&mut self) {
+        self.shared.release();
     }
 }
 
@@ -528,7 +642,6 @@ struct Handle<DB: Backend> {
 /// The transaction level that a connection's queries join in the current task.
 pub(super) struct Joined<DB: Backend> {
     pub(super) pinned: Pinned<DB>,
-    pub(super) depth: usize,
     pub(super) frame: Arc<Frame>,
 }
 
@@ -540,35 +653,16 @@ impl<DB: Backend> Joined<DB> {
         let pinned = Pinned {
             shared: handle.shared.upgrade()?,
             failed: Arc::clone(&handle.failed),
+            depth: handle.depth,
         };
-        let depth = handle.depth;
-        Some(Self { pinned, depth, frame })
+        Some(Self { pinned, frame })
     }
 }
 
 /// One level of a transaction: the root, or a savepoint. An unfinished level rolls back on drop.
 struct Level<DB: Backend> {
     pinned: Pinned<DB>,
-    depth: usize,
     open: bool,
-}
-
-impl<DB: Backend> Level<DB> {
-    /// Refuse to finish this level while a savepoint inside it is open, such as one that another
-    /// branch of a `join!` began. Committing would release that savepoint instead of this level.
-    fn ensure_innermost(&self, physical: &DB::Connection) -> Result<()> {
-        let depth = DB::TransactionManager::get_transaction_depth(physical);
-        if depth == self.depth {
-            return Ok(());
-        }
-        let message = if depth > self.depth {
-            "a savepoint begun inside this transaction is still open; finish it first, and don't run \
-             transactions on one connection concurrently, such as in `join!`"
-        } else {
-            "this transaction already ended with an enclosing transaction"
-        };
-        Err(Error::msg(500, message))
-    }
 }
 
 impl<DB: Backend> Drop for Level<DB> {
@@ -586,9 +680,9 @@ impl<DB: Backend> Drop for Level<DB> {
             return;
         }
         let depth = DB::TransactionManager::get_transaction_depth(&physical);
-        if depth == self.depth {
+        if depth == self.pinned.depth {
             DB::TransactionManager::start_rollback(&mut physical);
-        } else if depth > self.depth {
+        } else if depth > self.pinned.depth {
             shared.invalidated.set();
         }
     }

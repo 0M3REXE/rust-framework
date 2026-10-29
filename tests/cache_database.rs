@@ -455,6 +455,28 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
     Ok(())
 }
 
+/// A counter incremented inside a transaction sees the latest value, even when another connection
+/// changed it after the transaction's snapshot. A snapshot read would retry the increment forever.
+async fn transaction_increment_contract() -> laravel::Result<()> {
+    cache::put("hits", 1, MINUTE).await?;
+    db::transaction(async |_| {
+        assert_eq!(cache::get::<i64>("hits").await?, Some(1));
+        db::default_connection()?
+            .outside_transaction()
+            .query("UPDATE omega_cache SET value = '5'")
+            .update()
+            .await?;
+        let incremented = tokio::time::timeout(std::time::Duration::from_secs(5), cache::increment("hits", 1))
+            .await
+            .expect("the increment must not retry a stale read forever")?;
+        assert_eq!(incremented, Some(6));
+        Ok(())
+    })
+    .await?;
+    assert_eq!(cache::get::<i64>("hits").await?, Some(6));
+    Ok(())
+}
+
 #[tokio::test]
 async fn sqlite_locks_stay_outside_transactions() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-locks");
@@ -589,7 +611,8 @@ async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
     app.scope(async || store_contract(&app).await).await?;
     app.scope(async || concurrency_contract(&app).await).await?;
     recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
-    app.scope(async || transaction_lock_contract(&app).await).await
+    app.scope(async || transaction_lock_contract(&app).await).await?;
+    app.scope(transaction_increment_contract).await
 }
 
 #[cfg(feature = "database-mysql")]
@@ -602,7 +625,8 @@ async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     app.scope(async || store_contract(&app).await).await?;
     app.scope(async || concurrency_contract(&app).await).await?;
     recreate_tables(&db_connection(&app).await?, &["omega_cache_locks"]).await?;
-    app.scope(async || transaction_lock_contract(&app).await).await
+    app.scope(async || transaction_lock_contract(&app).await).await?;
+    app.scope(transaction_increment_contract).await
 }
 
 fn server(directory: &TempDir, store: DatabaseStore) -> Application {

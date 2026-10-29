@@ -204,14 +204,13 @@ impl<DB: Backend> Connection<DB> {
     /// the one that spawned this task, runs a pending transaction of this connection.
     pub async fn begin(&self) -> Result<Transaction<'static, DB>> {
         if let Some(joined) = self.joined(None)? {
-            self.entry.before_transaction(joined.depth)?;
-            let (depth, frame) = (joined.depth + 1, Arc::clone(&joined.frame));
-            return Transaction::new(self.clone(), joined.pinned, depth, Some(frame)).await;
+            self.entry.before_transaction(joined.pinned.depth)?;
+            let frame = Arc::clone(&joined.frame);
+            return Transaction::new(self.clone(), joined.pinned, Some(frame)).await;
         }
         self.entry.before_transaction(0)?;
         for attempt in 0..2 {
-            let result =
-                Transaction::new(self.clone(), super::transaction::share(self.acquire().await?), 1, None).await;
+            let result = Transaction::new(self.clone(), super::transaction::share(self.acquire().await?), None).await;
             match result {
                 Err(error) if attempt == 0 && super::is_lost_connection(&error) => self.disconnect(),
                 result => return result,

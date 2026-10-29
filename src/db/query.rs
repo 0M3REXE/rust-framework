@@ -17,7 +17,7 @@ use tracing::Instrument;
 use crate::Result;
 
 use super::routing::RoutingState;
-use super::transaction::{Physical, Pinned};
+use super::transaction::{Holder, Physical, Pinned};
 use super::{Backend, Binding, Connection, Driver, Entry, QueryInfo};
 
 pub(super) enum Source<'c, DB: Backend> {
@@ -37,6 +37,14 @@ enum Session<DB: Backend> {
 }
 
 impl<DB: Backend> Session<DB> {
+    /// The transaction level this session runs in, if any.
+    const fn pinned(&self) -> Option<&Pinned<DB>> {
+        match self {
+            Self::Pooled(_) => None,
+            Self::Transaction(_, pinned) => Some(pinned),
+        }
+    }
+
     fn finish<T>(&self, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
         match self {
             Self::Pooled(_) => result.map_err(|error| info.error(error)),
@@ -45,8 +53,10 @@ impl<DB: Backend> Session<DB> {
     }
 }
 
-/// Locate a transaction statement's error, and record how it affects the transaction.
+/// Settle a transaction statement the database answered, locate its error, and record how the
+/// error affects the transaction.
 fn finish<DB: Backend, T>(pinned: &Pinned<DB>, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
+    pinned.settle();
     result.map_err(|error| {
         let error = info.error(error);
         pinned.record(&error);
@@ -639,6 +649,9 @@ where
             state.mark_modified(true);
         }
 
+        if let Some(pinned) = session.pinned() {
+            pinned.start();
+        }
         let started = Instant::now();
         let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
         info.elapsed = started.elapsed().into();
@@ -678,9 +691,9 @@ where
 
     /// Stream rows to an async callback sequentially, without collecting the complete result.
     /// Outside a transaction, the query keeps its pool connection checked out while callbacks run, and
-    /// releases it on completion, error or cancellation. Inside a transaction, the callback can run
-    /// other queries in the transaction between rows. [`Self::cursor`] describes how each database
-    /// reads the rows there. Routing and replay behavior match [`Self::cursor`].
+    /// releases it on completion, error or cancellation. Inside a transaction on PostgreSQL, the callback
+    /// can run other queries in the transaction. [`Self::cursor`] describes how each database reads the
+    /// rows there. Routing and replay behavior match [`Self::cursor`].
     ///
     /// ```no_run
     /// # #[cfg(feature = "database-sqlite")]
@@ -714,13 +727,15 @@ where
     /// so consumer delays do not count. The stream yields an error once and then ends.
     ///
     /// Outside a transaction, the cursor keeps one pooled connection until exhaustion or drop. Inside a
-    /// transaction, the transaction's connection stays free for other queries between rows:
+    /// transaction, it uses the transaction's connection:
     ///
-    /// - PostgreSQL declares a server-side cursor for a `SELECT`, `VALUES` or `TABLE` query and
-    ///   fetches 1000 rows at a time. The cursor reads the transaction's snapshot from when it began,
-    ///   so it doesn't see later writes.
-    /// - MySQL, SQLite, and other PostgreSQL statements read the whole result into memory first. Page
-    ///   a very large result by key instead, such as `WHERE id > ? ORDER BY id LIMIT 1000`.
+    /// - PostgreSQL declares a server-side cursor and fetches 1000 rows at a time, leaving the
+    ///   connection free for other queries in the transaction between batches. The cursor reads the
+    ///   data as it was when the cursor opened, so it doesn't see later writes.
+    /// - MySQL, SQLite, and PostgreSQL statements that can't have a cursor, such as ones that write,
+    ///   hold the connection until the cursor finishes or is dropped. Other queries in the transaction
+    ///   fail meanwhile, including ones from an [`each`](Self::each) callback. Read the rows with
+    ///   [`select`](Self::select) first, or page by key, such as `WHERE id > ? ORDER BY id LIMIT 1000`.
     pub fn cursor(self) -> BoxStream<'c, Result<DB::Row>> {
         let context = crate::context::Context::current();
         let span = self.span();
@@ -736,40 +751,30 @@ where
                 .map_err(|error| info.error(sqlx::Error::Encode(error)))?
                 .unwrap_or_default();
 
-            if let Source::Transaction { pinned, .. } = source {
-                let started = Instant::now();
-                if !declares_cursor::<DB>(&info.sql) {
-                    let rows = {
-                        let mut physical = pinned.lock().await.map_err(|error| info.locate(error))?;
-                        let rows: BoxFuture<'_, _> = Box::pin(sqlx::query_with(query.sql(), arguments).fetch_all(&mut **physical));
-                        let rows = rows.await;
-                        finish(&pinned, rows, &info)?
-                    };
-                    info.elapsed = started.elapsed().into();
-                    entry.record_query(&info);
-                    for row in rows {
-                        yield row;
-                    }
-                    return;
-                }
-
-                let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
-                {
+            let (mut session, cursor) = match source {
+                Source::Transaction { pinned, .. } => {
                     let mut physical = pinned.lock().await.map_err(|error| info.locate(error))?;
-                    let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {}", info.sql);
-                    let result: BoxFuture<'_, _> = Box::pin(sqlx::query_with(AssertSqlSafe(declare), arguments).persistent(false).execute(&mut **physical));
-                    let result = result.await;
-                    finish(&pinned, result, &info)?;
+                    let cursor = if matches!(DB::DRIVER, Driver::Postgres) {
+                        let retry = DB::clone_arguments(&arguments);
+                        let declared = declare(&pinned, &mut **physical, &info.sql, retry, &info).await?;
+                        declared.map(|name| Declared { name, pinned: pinned.clone(), open: true })
+                    } else {
+                        None
+                    };
+                    (Session::Transaction(physical, pinned), cursor)
                 }
-                let fetch = format!("FETCH {CURSOR_BATCH} FROM {name}");
+                source => (source.acquire(true, self.force_write).await.map_err(|error| info.locate(error))?.0, None),
+            };
+
+            let started = Instant::now();
+            if let Some(mut cursor) = cursor {
+                drop(session);
+                let fetch = format!("FETCH {CURSOR_BATCH} FROM {}", cursor.name);
                 let mut observed = false;
                 loop {
-                    let rows = {
-                        let mut physical = pinned.lock().await.map_err(|error| info.locate(error))?;
-                        let rows: BoxFuture<'_, _> = Box::pin(sqlx::query(AssertSqlSafe(fetch.clone())).persistent(false).fetch_all(&mut **physical));
-                        let rows = rows.await;
-                        finish(&pinned, rows, &info)?
-                    };
+                    let rows = cursor.run(&info, |connection| {
+                        Box::pin(sqlx::query(AssertSqlSafe(fetch.clone())).persistent(false).fetch_all(connection))
+                    }).await?;
                     if !observed {
                         info.elapsed = started.elapsed().into();
                         entry.record_query(&info);
@@ -783,26 +788,31 @@ where
                         break;
                     }
                 }
-                let mut physical = pinned.lock().await.map_err(|error| info.locate(error))?;
-                let result: BoxFuture<'_, _> = Box::pin(sqlx::query(AssertSqlSafe(format!("CLOSE {name}"))).persistent(false).execute(&mut **physical));
-                let result = result.await;
-                finish(&pinned, result, &info)?;
+                let close = format!("CLOSE {}", cursor.name);
+                cursor.run(&info, |connection| {
+                    Box::pin(sqlx::query(AssertSqlSafe(close.clone())).persistent(false).execute(connection))
+                }).await?;
+                cursor.open = false;
                 return;
             }
 
+            // Other queries in the transaction fail while this cursor holds its connection, instead of
+            // waiting for it forever, such as from an `each` callback.
+            let _hold = session.pinned().map(|pinned| pinned.hold(Holder::Cursor));
+            let pinned = session.pinned().cloned();
+            if let Some(pinned) = &pinned {
+                pinned.start();
+            }
             let query = sqlx::query_with(query.sql(), arguments);
-            let (mut session, _) = source
-                .acquire(true, self.force_write)
-                .await
-                .map_err(|error| info.locate(error))?;
-
-            let started = Instant::now();
             let mut observed = false;
             let mut rows = query.fetch(&mut *session);
             let error = loop {
                 match rows.try_next().await {
                     Ok(row) => {
                         if !observed {
+                            if let Some(pinned) = &pinned {
+                                pinned.settle();
+                            }
                             info.elapsed = started.elapsed().into();
                             entry.record_query(&info);
                             observed = true;
@@ -842,16 +852,97 @@ const CURSOR_BATCH: usize = 1000;
 /// Numbers server-side cursors, whose names must be unique within a transaction.
 static CURSORS: AtomicU64 = AtomicU64::new(1);
 
-/// Whether a transaction cursor can declare a PostgreSQL server-side cursor for `sql`. `DECLARE`
-/// rejects a `WITH` that modifies data, and a failed `DECLARE` aborts the transaction, so a `WITH`
-/// query reads its whole result instead.
-fn declares_cursor<DB: Backend>(sql: &str) -> bool {
-    matches!(DB::DRIVER, Driver::Postgres)
-        && sql.split_whitespace().next().is_some_and(|word| {
-            ["SELECT", "VALUES", "TABLE"]
-                .iter()
-                .any(|keyword| word.eq_ignore_ascii_case(keyword))
-        })
+/// Declare a PostgreSQL server-side cursor for `sql` in a transaction, first closing cursors dropped
+/// since the last one. Returns `None` when PostgreSQL rejects the declaration, such as for a statement
+/// that writes, so the caller reads the statement directly. A savepoint around the declaration keeps
+/// that rejection from aborting the transaction. Declaring only plans the query, so reading it
+/// afterwards doesn't run anything twice.
+async fn declare<DB: Backend>(
+    pinned: &Pinned<DB>,
+    connection: &mut DB::Connection,
+    sql: &str,
+    arguments: DB::Arguments,
+    info: &QueryInfo,
+) -> Result<Option<String>>
+where
+    for<'s> &'s mut DB::Connection: Executor<'s, Database = DB>,
+    DB::Arguments: sqlx::IntoArguments<DB>,
+{
+    async fn statement<DB: Backend>(connection: &mut DB::Connection, sql: String) -> sqlx::Result<Option<DB::Row>>
+    where
+        for<'s> &'s mut DB::Connection: Executor<'s, Database = DB>,
+        DB::Arguments: sqlx::IntoArguments<DB>,
+    {
+        sqlx::query(AssertSqlSafe(sql))
+            .persistent(false)
+            .fetch_optional(connection)
+            .await
+    }
+
+    pinned.start();
+    let result: BoxFuture<'_, sqlx::Result<Option<String>>> = Box::pin(async move {
+        for name in pinned.take_abandoned_cursors() {
+            let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
+            if statement::<DB>(connection, exists).await?.is_some() {
+                statement::<DB>(connection, format!("CLOSE {name}")).await?;
+            }
+        }
+        let name = format!("omega_cursor_{}", CURSORS.fetch_add(1, Ordering::Relaxed));
+        statement::<DB>(connection, "SAVEPOINT omega_cursor".to_owned()).await?;
+        let declare = format!("DECLARE {name} NO SCROLL CURSOR FOR {sql}");
+        let declared = sqlx::query_with(AssertSqlSafe(declare), arguments)
+            .persistent(false)
+            .execute(&mut *connection)
+            .await;
+        match declared {
+            Ok(_) => {
+                statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                Ok(Some(name))
+            }
+            Err(error) if error.as_database_error().is_some() => {
+                statement::<DB>(connection, "ROLLBACK TO SAVEPOINT omega_cursor".to_owned()).await?;
+                statement::<DB>(connection, "RELEASE SAVEPOINT omega_cursor".to_owned()).await?;
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    });
+    let result = result.await;
+    finish(pinned, result, info)
+}
+
+/// A PostgreSQL server-side cursor declared in a transaction. One dropped before it closes is closed
+/// before the next cursor opens on the connection, and the transaction's end closes it otherwise.
+struct Declared<DB: Backend> {
+    name: String,
+    pinned: Pinned<DB>,
+    open: bool,
+}
+
+impl<DB: Backend> Declared<DB> {
+    /// Run one of the cursor's own statements.
+    async fn run<T>(
+        &self,
+        info: &QueryInfo,
+        statement: impl for<'s> FnOnce(&'s mut DB::Connection) -> BoxFuture<'s, sqlx::Result<T>>,
+    ) -> Result<T> {
+        let mut physical = self
+            .pinned
+            .lock_for_cursor()
+            .await
+            .map_err(|error| info.locate(error))?;
+        self.pinned.start();
+        let result = statement(&mut physical).await;
+        finish(&self.pinned, result, info)
+    }
+}
+
+impl<DB: Backend> Drop for Declared<DB> {
+    fn drop(&mut self) {
+        if self.open {
+            self.pinned.abandon_cursor(std::mem::take(&mut self.name));
+        }
+    }
 }
 
 async fn collect_sets<DB: Backend>(

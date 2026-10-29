@@ -240,9 +240,8 @@ async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_han
             .collect::<laravel::Result<_>>()?;
         assert_eq!(ids, [1, 3]);
 
-        // A second `join!` branch nests inside the first branch's open savepoint, so the first can't
-        // release its own. The branch fails with an error that names the fix, and the transaction is
-        // discarded, because its savepoints no longer match their owners...
+        // A second `join!` branch would nest inside the first branch's savepoint. It fails with an error
+        // that names the fix, and the first branch and the transaction carry on...
         let errors = Mutex::new(Vec::new());
         let concurrent = db::transaction(async |_| {
             let (first, second) = tokio::join!(
@@ -253,19 +252,101 @@ async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_han
             errors.lock().unwrap().extend(failures.map(|error| error.to_string()));
             Ok(())
         });
-        let concurrent = tokio::time::timeout(Duration::from_secs(5), concurrent)
+        tokio::time::timeout(Duration::from_secs(5), concurrent)
             .await
-            .expect("concurrent savepoints on one connection must not hang");
-        assert!(concurrent.is_err(), "the transaction is discarded");
+            .expect("concurrent savepoints on one connection must not hang")?;
         let errors = errors.into_inner().unwrap();
+        assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(
-            errors
-                .iter()
-                .any(|error| error.contains("concurrently") && error.contains("join!")),
+            errors[0].contains("concurrently") && errors[0].contains("join!"),
             "a branch fails with an error that names the fix: {errors:?}"
         );
-        let reconnected = db::query!("SELECT 1").scalar::<i64>().await?;
-        assert_eq!(reconnected, Some(1), "the pool replaces the discarded connection");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn work_beside_a_nested_transactions_closure_fails_instead_of_rolling_back_with_it() -> laravel::Result<()> {
+    let app = application(sqlite());
+    let committed = Arc::new(Mutex::new(false));
+
+    app.scope(async || {
+        create_tables().await?;
+        let results = db::transaction(async |tx| {
+            let (nested, through_tx, joined, after_commit) = tokio::join!(
+                db::transaction(async |_| {
+                    db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    Err::<(), _>(laravel::Error::msg(409, "Discard the savepoint"))
+                }),
+                async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    db::query!(tx, "INSERT INTO sources (id) VALUES (2)").insert().await
+                },
+                async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    db::query!("INSERT INTO sources (id) VALUES (3)").insert().await
+                },
+                async {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    let committed = Arc::clone(&committed);
+                    db::after_commit(move || async move {
+                        *committed.lock().unwrap() = true;
+                        Ok(())
+                    })
+                    .await
+                },
+            );
+            assert_eq!(nested.unwrap_err().status().as_u16(), 409);
+            after_commit?;
+            Ok([through_tx.map(drop), joined.map(drop)])
+        })
+        .await?;
+
+        // Both writes would have run inside the other branch's savepoint and rolled back with it,
+        // while reporting success...
+        for result in results {
+            let error = result.expect_err("a write beside a nested transaction's closure fails");
+            assert!(error.to_string().contains("join!"), "{error}");
+        }
+        assert_eq!(count("sources").await?, 0);
+        Ok::<_, laravel::Error>(())
+    })
+    .await?;
+    assert!(
+        *committed.lock().unwrap(),
+        "after-commit work registered beside the savepoint belongs to the outer transaction"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_canceled_query_discards_the_transaction_it_joined() -> laravel::Result<()> {
+    let directory = TempDir::new("database-joining-canceled");
+    let file = directory.join("app.sqlite");
+    let app = application(ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())));
+
+    app.scope(async || {
+        create_tables().await?;
+        let result: laravel::Result<()> = db::transaction(async |_| {
+            let slow = db::query!(
+                "INSERT INTO sources (id) SELECT 1 WHERE (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL \
+                 SELECT i + 1 FROM n WHERE i < 5000000) SELECT COUNT(*) FROM n) > 0"
+            )
+            .insert();
+            tokio::time::timeout(Duration::from_millis(20), slow)
+                .await
+                .expect_err("the insert outlasts the timeout");
+
+            // The insert may or may not have run, so the transaction must not carry on as if it hadn't...
+            let error = count("sources").await.expect_err("the transaction is unusable");
+            assert!(error.to_string().contains("no longer usable"), "{error}");
+            Err(error)
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(count("sources").await?, 0, "the canceled insert rolled back");
         Ok(())
     })
     .await
@@ -313,12 +394,23 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
         create_tables().await?;
         db::default_connection_for::<db::sqlx::Sqlite>()?
             .transaction(async |tx| {
-                let native = tx.native().await;
+                let native = tx.native().await?;
                 let error = count("sources")
                     .await
                     .expect_err("a joined query can't wait for the native guard");
                 assert!(error.to_string().contains("Transaction::native"), "{error}");
                 drop(native);
+
+                db::query!("INSERT INTO sources (id) VALUES (8), (9)").insert().await?;
+                let mut cursor = db::query!("SELECT id FROM sources").cursor();
+                futures_util::TryStreamExt::try_next(&mut cursor).await?;
+                let native = tokio::time::timeout(Duration::from_secs(5), tx.native())
+                    .await
+                    .expect("native access must not wait for a streaming cursor");
+                let error = native.expect_err("a cursor holds the connection");
+                assert!(error.to_string().contains("cursor"), "{error}");
+                drop(cursor);
+                db::query!("DELETE FROM sources").delete().await?;
 
                 db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
                 let outside = db::default_connection()?.outside_transaction();
@@ -337,6 +429,8 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
 }
 
 /// Insert a row for each of `ROWS` rows a cursor streams, inside a transaction, and roll it back.
+/// On PostgreSQL, the callback's queries join the transaction. Elsewhere, the cursor holds the
+/// connection, so they fail, and reading the rows first works instead.
 async fn cursor_contract() -> laravel::Result<()> {
     create_tables().await?;
     db::query!(
@@ -353,43 +447,85 @@ async fn cursor_contract() -> laravel::Result<()> {
             let id: i64 = row.try_get(0)?;
             db::query!("INSERT INTO copies (id) VALUES ({id})").insert().await?;
             if postgres && id == 1 {
-                let open = db::query!("SELECT COUNT(*) FROM pg_cursors WHERE name LIKE 'omega_cursor_%'")
-                    .scalar::<i64>()
-                    .await?;
-                assert_eq!(open, Some(1), "PostgreSQL reads through a server-side cursor");
+                assert_eq!(
+                    open_cursors().await?,
+                    1,
+                    "PostgreSQL reads through a server-side cursor"
+                );
             }
             Ok(())
         });
-        tokio::time::timeout(Duration::from_secs(60), copied)
+        let copied = tokio::time::timeout(Duration::from_secs(60), copied)
             .await
-            .expect("a joined query inside a cursor's callback must not wait for the cursor")?;
+            .expect("a joined query inside a cursor's callback must not wait for the cursor");
+        if postgres {
+            copied?;
+        } else {
+            let error = copied.expect_err("the cursor holds the transaction's connection");
+            assert!(error.to_string().contains("select()"), "{error}");
+            assert_eq!(count("copies").await?, 0);
+            for row in db::query!(tx, "SELECT id FROM sources ORDER BY id").select().await? {
+                let id: i64 = row.try_get(0)?;
+                db::query!("INSERT INTO copies (id) VALUES ({id})").insert().await?;
+            }
+        }
         assert_eq!(count("copies").await?, ROWS);
         if postgres {
-            let mut deleted = Vec::new();
-            let mut cursor =
-                db::query!("WITH d AS (DELETE FROM copies WHERE id <= 2 RETURNING id) SELECT id FROM d ORDER BY id")
-                    .cursor();
-            while let Some(row) = futures_util::TryStreamExt::try_next(&mut cursor).await? {
-                deleted.push(row.try_get::<i64>(0)?);
-            }
-            drop(cursor);
-            assert_eq!(
-                deleted,
-                [1, 2],
-                "a cursor over a data-modifying `WITH` works in a transaction"
-            );
-        }
-        if postgres {
-            let open = db::query!("SELECT COUNT(*) FROM pg_cursors WHERE name LIKE 'omega_cursor_%'")
-                .scalar::<i64>()
-                .await?;
-            assert_eq!(open, Some(0), "the cursor closes when it finishes");
+            postgres_cursor_cases().await?;
         }
         Err(laravel::Error::msg(409, "Roll back"))
     })
     .await;
     assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
     assert_eq!(count("copies").await?, 0);
+    Ok(())
+}
+
+async fn open_cursors() -> laravel::Result<i64> {
+    let open = db::query!("SELECT COUNT(*) FROM pg_cursors WHERE name LIKE 'omega_cursor_%'")
+        .scalar::<i64>()
+        .await?;
+    Ok(open.unwrap_or_default())
+}
+
+/// Statements PostgreSQL can't declare a cursor for, and cursors dropped before they finish.
+async fn postgres_cursor_cases() -> laravel::Result<()> {
+    use futures_util::TryStreamExt;
+
+    let deleted: Vec<_> =
+        db::query!("WITH d AS (DELETE FROM copies WHERE id <= 2 RETURNING id) SELECT id FROM d ORDER BY id")
+            .cursor()
+            .and_then(async |row| row.try_get::<i64>(0))
+            .try_collect()
+            .await?;
+    assert_eq!(
+        deleted,
+        [1, 2],
+        "a cursor over a data-modifying `WITH` works in a transaction"
+    );
+    let into: Vec<_> = db::query!("SELECT id INTO TEMP copied_ids FROM copies")
+        .cursor()
+        .try_collect()
+        .await?;
+    assert!(
+        into.is_empty(),
+        "`SELECT ... INTO` streams without a server-side cursor"
+    );
+    assert_eq!(count("copied_ids").await?, ROWS - 2);
+    assert_eq!(open_cursors().await?, 0, "a cursor closes when it finishes");
+
+    for _ in 0..5 {
+        let mut cursor = db::query!("SELECT id FROM copies ORDER BY id").cursor();
+        cursor.try_next().await?.expect("a row");
+    }
+    assert_eq!(
+        open_cursors().await?,
+        1,
+        "opening a cursor closes the ones dropped before it"
+    );
+    let rows: Vec<_> = db::query!("SELECT id FROM copies").cursor().try_collect().await?;
+    assert_eq!(rows.len() as i64, ROWS - 2);
+    assert_eq!(open_cursors().await?, 0);
     Ok(())
 }
 

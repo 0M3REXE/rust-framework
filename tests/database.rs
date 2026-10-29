@@ -178,19 +178,19 @@ async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> la
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(11_i64)
-        .execute(&mut *transaction.native().await)
+        .execute(&mut *transaction.native().await?)
         .await?;
     transaction.commit().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(29_i64)
-        .execute(&mut *transaction.native().await)
+        .execute(&mut *transaction.native().await?)
         .await?;
     transaction.rollback().await?;
     let mut transaction = connection.begin().await?;
     sqlx::query("INSERT INTO records VALUES (?)")
         .bind(43_i64)
-        .execute(&mut *transaction.native().await)
+        .execute(&mut *transaction.native().await?)
         .await?;
     drop(transaction);
     let rows = tokio::time::timeout(

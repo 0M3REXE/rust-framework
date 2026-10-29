@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_util::FutureExt;
@@ -24,8 +25,9 @@ pub struct Scope {
     task: Option<tokio::task::Id>,
 }
 
-/// The innermost scoped frame, or its open savepoint when one exists. Each frame has at most one
-/// pending child, the last one begun, because a savepoint commits before its parent.
+/// The innermost scoped frame, or the savepoint begun in it with `begin` when one is open. Each
+/// frame has at most one pending child, the last one begun, because a savepoint commits before its
+/// parent.
 pub fn current() -> Option<Arc<Frame>> {
     captured().map(|scope| scope.frame)
 }
@@ -40,12 +42,35 @@ pub fn captured() -> Option<Scope> {
 }
 
 /// Run `future` in `frame`'s transaction context, as the task whose queries join it.
+///
+/// While the future is alive, code outside it no longer follows the frame from its parent, so a
+/// sibling `join!` branch keeps its own level instead of running its queries in this one.
 pub fn scope<F: Future>(frame: Option<Arc<Frame>>, future: F) -> impl Future<Output = F::Output> {
+    let entered = frame.as_ref().map(|frame| Entered::new(Arc::clone(frame)));
     let scope = frame.map(|frame| Scope {
         frame,
         task: tokio::task::try_id(),
     });
-    CURRENT.scope(scope, future)
+    async move {
+        let _entered = entered;
+        CURRENT.scope(scope, future).await
+    }
+}
+
+/// Counts a frame's live scopes for as long as it's held.
+struct Entered(Arc<Frame>);
+
+impl Entered {
+    fn new(frame: Arc<Frame>) -> Self {
+        frame.scopes.fetch_add(1, Ordering::AcqRel);
+        Self(frame)
+    }
+}
+
+impl Drop for Entered {
+    fn drop(&mut self) {
+        self.0.scopes.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 /// Restore a captured transaction context, keeping the task that joins it.
@@ -78,6 +103,10 @@ pub struct Frame {
     parent: Option<Weak<Self>>,
     enclosing: Option<Weak<Self>>,
     state: Mutex<State>,
+    /// Whether the transaction has begun on the database, so queries can run in it.
+    opened: AtomicBool,
+    /// Live closures running in this frame, with [`scope`].
+    scopes: AtomicUsize,
 }
 
 impl Frame {
@@ -96,6 +125,8 @@ impl Frame {
                 callbacks: Vec::new(),
                 children: Vec::new(),
             }),
+            opened: AtomicBool::new(false),
+            scopes: AtomicUsize::new(0),
         });
         if let Some(parent) = parent {
             let mut state = parent.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -118,6 +149,14 @@ impl Frame {
         )
     }
 
+    /// Record that the transaction has begun on the database.
+    pub(super) fn open(&self) {
+        self.opened.store(true, Ordering::Release);
+    }
+
+    /// The savepoint that code in this frame's scope runs in: one begun with `begin` and used inline.
+    /// A savepoint still beginning, or one whose closure runs in its own scope, belongs to other code,
+    /// such as another `join!` branch.
     fn open_child(&self) -> Option<Arc<Self>> {
         let child = self
             .state
@@ -126,7 +165,8 @@ impl Frame {
             .children
             .last()
             .cloned()?;
-        child.is_pending().then_some(child)
+        let inline = child.opened.load(Ordering::Acquire) && child.scopes.load(Ordering::Acquire) == 0;
+        (inline && child.is_pending()).then_some(child)
     }
 
     fn register(&self, callback: Callback) -> Result<Option<Callback>> {
