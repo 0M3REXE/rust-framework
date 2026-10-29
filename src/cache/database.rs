@@ -262,6 +262,28 @@ impl Store for DatabaseStore {
         Ok(())
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        let Some(current) = current else {
+            return self.add(key, new, ttl).await;
+        };
+
+        let connection = self.connection()?;
+        let swapped = self
+            .query(
+                &connection,
+                "UPDATE {table} SET {value} = ?, {expiration} = ? WHERE {key} = ? AND {value} = ? AND {expiration} > ?",
+            )
+            .bind(new)
+            .bind(expiration(ttl))
+            .bind(key)
+            .bind(current)
+            .bind(now())
+            .update()
+            .await?;
+
+        Ok(swapped > 0)
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         let connection = self.connection()?;
         let touched = self

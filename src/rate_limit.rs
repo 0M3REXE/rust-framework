@@ -9,11 +9,14 @@
 //! # Ok(()) }
 //! ```
 //!
-//! Limits use a sliding window. A key's count in the previous window weighs less as the current
-//! window goes on, so attempts become available again one at a time, not all at once. To limit
-//! requests to a route, use the [`Throttle`](crate::http::middleware::Throttle) middleware.
+//! A limit allows its attempts all at once, then gives them back one at a time: a limit of 60 a
+//! minute allows a burst of 60, then one more each second. To limit requests to a route, use the
+//! [`Throttle`](crate::http::middleware::Throttle) middleware.
+//!
+//! Limits need a store that can [compare and swap](crate::cache::Store::compare_and_swap), as
+//! the memory, database, and Redis stores can.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use http::{HeaderMap, HeaderValue};
 use jiff::ZonedArithmetic;
@@ -199,7 +202,7 @@ impl TooManyAttempts {
 ///
 /// Panics outside an application context.
 pub async fn attempt(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAttempts>> {
-    Ok(Window::new(key, limit).attempt().await?.map(|(quota, _)| quota))
+    Bucket::new(key, limit).take(Take::IfAllowed).await
 }
 
 /// Say whether an attempt for the key would be within the limit, without counting one. Count the
@@ -213,14 +216,7 @@ pub async fn attempt(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAtt
 ///
 /// Panics outside an application context.
 pub async fn check(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAttempts>> {
-    let window = Window::new(key, limit);
-    let (previous, current) = window.counts().await?;
-
-    if window.allows(previous, current + 1) {
-        Ok(Ok(window.quota(previous, current)))
-    } else {
-        Ok(Err(window.too_many(previous, current)))
-    }
+    Bucket::new(key, limit).take(Take::Never).await
 }
 
 /// Count an attempt for the key, whether or not it's within the limit.
@@ -233,8 +229,7 @@ pub async fn check(key: &str, limit: Limit) -> Result<Result<Quota, TooManyAttem
 ///
 /// Panics outside an application context.
 pub async fn hit(key: &str, limit: Limit) -> Result<()> {
-    let window = Window::new(key, limit);
-    cache::increment_or_add(&window.current, 1, window.ttl()).await?;
+    let _ = Bucket::new(key, limit).take(Take::Always).await?;
 
     Ok(())
 }
@@ -249,183 +244,245 @@ pub async fn hit(key: &str, limit: Limit) -> Result<()> {
 ///
 /// Panics outside an application context.
 pub async fn clear(key: &str, limit: Limit) -> Result<()> {
-    let window = Window::new(key, limit);
-    cache::forget(&window.current).await?;
-    cache::forget(&window.previous).await?;
+    cache::forget(&Bucket::new(key, limit).key).await?;
 
     Ok(())
 }
 
-/// A key's current and previous windows of a limit, at the current time.
-///
-/// Each window has its own counter in the cache, keyed by the window's number. A key's windows
-/// are offset by a phase from the key's hash, so the windows of different keys end at different
-/// times.
-pub(crate) struct Window {
-    limit: Limit,
-    current: String,
-    previous: String,
-    /// How far into the current window the current time is, in milliseconds.
-    elapsed: u64,
+/// How many times to read and swap a bucket before giving up, when other attempts keep changing it.
+const TRIES: usize = 100;
+
+/// A key's bucket for a limit, which holds up to `max` attempts and gets one back every
+/// `span / max`. The cache keeps the time at which the bucket will be full again, in nanoseconds
+/// since the Unix epoch, as the generic cell rate algorithm (GCRA) does. A key without a value
+/// has a full bucket.
+pub(crate) struct Bucket {
+    key: String,
+    rate: Rate,
 }
 
-impl Window {
+/// Whether reading a bucket takes an attempt from it.
+#[derive(Clone, Copy)]
+enum Take {
+    /// Only when the attempt is within the limit, as [`attempt`] does.
+    IfAllowed,
+    /// Never, as [`check`] does.
+    Never,
+    /// Even when it's over the limit, as [`hit`] does.
+    Always,
+}
+
+impl Bucket {
     pub(crate) fn new(key: &str, limit: Limit) -> Self {
         let hash = Sha256::digest(key.as_bytes());
-        let span = limit.millis;
-        let phase = u64::from_be_bytes(hash[..8].try_into().expect("a SHA-256 hash has 8 bytes")) % span;
-        let now = crate::clock::system_now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let shifted = u64::try_from(now).unwrap_or(u64::MAX).saturating_add(phase);
-        let number = shifted / span;
-        let id = hex::encode(&hash[..16]);
 
         Self {
-            limit,
-            current: format!("rate_limit:{id}:{}/{span}:{number}", limit.max),
-            previous: format!("rate_limit:{id}:{}/{span}:{}", limit.max, number.wrapping_sub(1)),
-            elapsed: shifted % span,
+            key: format!("rate_limit:{}:{}/{}", hex::encode(&hash[..16]), limit.max, limit.millis),
+            rate: Rate::of(limit),
         }
     }
 
-    /// Count an attempt, and take it back when it's over the limit. Returns the window, so the
-    /// caller can take back the attempt too.
+    /// Take an attempt from the bucket when it's within the limit, and return the bucket, so the
+    /// caller can [give the attempt back](Self::give_back).
     pub(crate) async fn attempt(self) -> Result<Result<(Quota, Self), TooManyAttempts>> {
-        let previous = count(&self.previous).await?;
-        let current = cache::increment_or_add(&self.current, 1, self.ttl()).await?;
-        let current = u64::try_from(current).unwrap_or(0);
-
-        if self.allows(previous, current) {
-            return Ok(Ok((self.quota(previous, current), self)));
-        }
-
-        self.take_back().await?;
-
-        Ok(Err(self.too_many(previous, current.saturating_sub(1))))
+        Ok(self.take(Take::IfAllowed).await?.map(|quota| (quota, self)))
     }
 
-    pub(crate) async fn take_back(&self) -> Result<()> {
-        cache::decrement(&self.current, 1).await?;
+    async fn take(&self, take: Take) -> Result<Result<Quota, TooManyAttempts>> {
+        let cache = cache::manager().default_store()?;
 
-        Ok(())
-    }
+        for _ in 0..TRIES {
+            let now = now();
+            let stored = cache.get::<u64>(&self.key).await?;
+            let decision = self.rate.decide(stored, now);
+            let taken = match take {
+                Take::IfAllowed => decision.is_ok(),
+                Take::Never => false,
+                Take::Always => true,
+            };
+            if !taken {
+                return Ok(decision
+                    .map(|_| self.rate.quota(stored, now))
+                    .map_err(|wait| self.too_many(wait)));
+            }
 
-    async fn counts(&self) -> Result<(u64, u64)> {
-        Ok((count(&self.previous).await?, count(&self.current).await?))
-    }
-
-    /// The counter lives through the next window, where it's the previous window's count.
-    fn ttl(&self) -> Duration {
-        Duration::from_millis(self.limit.millis.saturating_mul(2) - self.elapsed)
-    }
-
-    /// The attempts counted within the last span, in attempt-milliseconds: the current window's
-    /// count, and the previous window's count weighted by how much of it the span still covers.
-    fn used(&self, previous: u64, current: u64) -> u128 {
-        let span = u128::from(self.limit.millis);
-
-        u128::from(current) * span + u128::from(previous) * (span - u128::from(self.elapsed))
-    }
-
-    fn allows(&self, previous: u64, current: u64) -> bool {
-        self.used(previous, current) <= u128::from(self.limit.max) * u128::from(self.limit.millis)
-    }
-
-    fn quota(&self, previous: u64, current: u64) -> Quota {
-        let span = u128::from(self.limit.millis);
-        let left = (u128::from(self.limit.max) * span).saturating_sub(self.used(previous, current)) / span;
-
-        Quota {
-            limit: self.limit.max,
-            remaining: u32::try_from(left).unwrap_or(u32::MAX),
-        }
-    }
-
-    fn too_many(&self, previous: u64, current: u64) -> TooManyAttempts {
-        TooManyAttempts {
-            limit: self.limit.max,
-            retry_after: Duration::from_millis(self.retry_after(previous, current).max(1)),
-        }
-    }
-
-    /// The milliseconds until one more attempt is within the limit, if no other attempt counts
-    /// first. `current` is the current window's count without the rejected attempt.
-    fn retry_after(&self, previous: u64, current: u64) -> u64 {
-        let span = u128::from(self.limit.millis);
-        let elapsed = u128::from(self.elapsed);
-        let max = u128::from(self.limit.max);
-        let (previous, current) = (u128::from(previous), u128::from(current));
-
-        // Later in this window, once the previous window's attempts weigh little enough...
-        if current < max && previous > 0 {
-            let from = span.saturating_sub((max - current - 1) * span / previous);
-            if from < span {
-                return u64::try_from(from.saturating_sub(elapsed)).unwrap_or(u64::MAX);
+            let full_at = self.rate.after_taking(stored, now);
+            let current = stored.map(|stored| stored.to_string());
+            if cache
+                .compare_and_swap(
+                    &self.key,
+                    current.as_deref(),
+                    full_at.to_string(),
+                    lifetime(full_at, now),
+                )
+                .await?
+            {
+                return Ok(decision
+                    .map(|_| self.rate.quota(Some(full_at), now))
+                    .map_err(|wait| self.too_many(wait)));
             }
         }
 
-        // Or in the next window, where this window's attempts are the previous window's...
-        let from = match current {
-            0 => 0,
-            _ => span.saturating_sub((max - 1) * span / current),
-        };
+        Err(self.contended())
+    }
 
-        u64::try_from(span - elapsed + from).unwrap_or(u64::MAX)
+    /// Give back an attempt that [`attempt`](Self::attempt) took.
+    pub(crate) async fn give_back(&self) -> Result<()> {
+        let cache = cache::manager().default_store()?;
+
+        for _ in 0..TRIES {
+            let now = now();
+            let Some(stored) = cache.get::<u64>(&self.key).await? else {
+                return Ok(());
+            };
+            let full_at = stored.saturating_sub(self.rate.interval).max(now);
+            if cache
+                .compare_and_swap(
+                    &self.key,
+                    Some(&stored.to_string()),
+                    full_at.to_string(),
+                    lifetime(full_at, now),
+                )
+                .await?
+            {
+                return Ok(());
+            }
+        }
+
+        Err(self.contended())
+    }
+
+    fn too_many(&self, wait: u64) -> TooManyAttempts {
+        TooManyAttempts {
+            limit: self.rate.max,
+            retry_after: Duration::from_nanos(wait),
+        }
+    }
+
+    fn contended(&self) -> crate::Error {
+        crate::Error::msg(
+            500,
+            format!("the rate limit `{}` kept changing while it was counted", self.key),
+        )
     }
 }
 
-async fn count(key: &str) -> Result<u64> {
-    Ok(cache::get::<i64>(key)
-        .await?
-        .map_or(0, |count| u64::try_from(count).unwrap_or(0)))
+/// A limit's rate, in nanoseconds.
+#[derive(Debug, Clone, Copy)]
+struct Rate {
+    max: u32,
+    /// How long the bucket takes to get one attempt back.
+    interval: u64,
+    /// How long an empty bucket takes to fill.
+    span: u64,
+}
+
+impl Rate {
+    fn of(limit: Limit) -> Self {
+        let span = limit.millis.saturating_mul(1_000_000);
+
+        Self {
+            max: limit.max,
+            interval: (span / u64::from(limit.max)).max(1),
+            span,
+        }
+    }
+
+    /// When the bucket is full again, if it's taken from now.
+    fn after_taking(self, stored: Option<u64>, now: u64) -> u64 {
+        stored.unwrap_or(0).max(now).saturating_add(self.interval)
+    }
+
+    /// Whether an attempt now is within the limit, or else how many nanoseconds until one is.
+    fn decide(self, stored: Option<u64>, now: u64) -> std::result::Result<(), u64> {
+        let full_at = self.after_taking(stored, now);
+        let latest = now.saturating_add(self.span);
+
+        if full_at <= latest {
+            Ok(())
+        } else {
+            Err(full_at - latest)
+        }
+    }
+
+    /// The attempts left in a bucket that's full again at `stored`.
+    fn quota(self, stored: Option<u64>, now: u64) -> Quota {
+        let used = stored.unwrap_or(0).saturating_sub(now);
+        let left = self.span.saturating_sub(used) / self.interval;
+
+        Quota {
+            limit: self.max,
+            remaining: u32::try_from(left).unwrap_or(u32::MAX).min(self.max),
+        }
+    }
+}
+
+/// The current time, in nanoseconds since the Unix epoch.
+fn now() -> u64 {
+    let since_epoch = crate::clock::system_now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+
+    u64::try_from(since_epoch.as_nanos()).unwrap_or(u64::MAX)
+}
+
+/// How long the cache keeps a bucket: until it's full again, when it's no different from a bucket
+/// without a value.
+fn lifetime(full_at: u64, now: u64) -> Duration {
+    Duration::from_nanos(full_at.saturating_sub(now)).max(Duration::from_millis(1))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn window(max: u32, millis: u64, elapsed: u64) -> Window {
-        Window {
-            limit: Limit::new(max, millis),
-            current: String::new(),
-            previous: String::new(),
-            elapsed,
+    const SECOND: u64 = 1_000_000_000;
+
+    /// Take attempts at `now` until one is over the limit, and return the stored time and the wait.
+    fn burst(rate: Rate, mut stored: Option<u64>, now: u64) -> (usize, Option<u64>, u64) {
+        let mut allowed = 0;
+        loop {
+            match rate.decide(stored, now) {
+                Ok(()) => {
+                    stored = Some(rate.after_taking(stored, now));
+                    allowed += 1;
+                }
+                Err(wait) => return (allowed, stored, wait),
+            }
         }
     }
 
     #[test]
-    fn the_previous_window_weighs_less_as_the_current_one_goes_on() {
-        // 60 attempts last minute, 15 seconds into this one: 45 of them still count...
-        let window = window(60, 60_000, 15_000);
+    fn a_full_bucket_allows_a_burst_of_the_limit_then_one_attempt_each_interval() {
+        let rate = Rate::of(Limit::per_minute(60));
 
-        assert!(window.allows(60, 15));
-        assert!(!window.allows(60, 16));
-        assert_eq!(window.quota(60, 10).remaining, 5);
+        let (allowed, stored, wait) = burst(rate, None, 0);
+        assert_eq!((allowed, wait), (60, SECOND));
+        assert_eq!(rate.quota(stored, 0).remaining, 0);
+
+        let (allowed, stored, wait) = burst(rate, stored, SECOND);
+        assert_eq!((allowed, wait), (1, SECOND));
+
+        // A quiet minute fills the bucket again...
+        assert_eq!(rate.quota(stored, 62 * SECOND).remaining, 60);
     }
 
     #[test]
-    fn a_full_window_waits_for_its_attempts_to_age_one_at_a_time() {
-        // 60 attempts at the start of this minute: the next is allowed a second into the next...
-        assert_eq!(window(60, 60_000, 0).retry_after(0, 60), 61_000);
+    fn a_limit_of_one_waits_exactly_its_span() {
+        let rate = Rate::of(Limit::per_hour(1));
 
-        // 30 attempts last minute and 45 this one, 10 seconds in: the previous window's weight
-        // falls below 14 attempts at 32 seconds...
-        let rejected = window(60, 60_000, 10_000);
-        assert!(!rejected.allows(30, 46));
-        assert_eq!(rejected.retry_after(30, 45), 22_000);
-        assert!(window(60, 60_000, 32_000).allows(30, 46));
-        assert!(!window(60, 60_000, 31_999).allows(30, 46));
+        let (allowed, stored, wait) = burst(rate, None, 0);
+        assert_eq!((allowed, wait), (1, 3_600 * SECOND));
+        assert!(rate.decide(stored, 3_600 * SECOND - 1).is_err());
+        assert!(rate.decide(stored, 3_600 * SECOND).is_ok());
     }
 
     #[test]
-    fn the_windows_of_different_keys_end_at_different_times() {
-        let first = Window::new("first", Limit::per_minute(1));
-        let second = Window::new("second", Limit::per_minute(1));
+    fn limits_that_dont_divide_their_span_still_allow_exactly_the_limit() {
+        for max in [3, 7, 1_000] {
+            let rate = Rate::of(Limit::per_second(max));
 
-        assert_ne!(first.elapsed, second.elapsed);
-        assert!(first.current.starts_with("rate_limit:"));
-        assert!(first.current.contains(":1/60000:"));
+            assert_eq!(burst(rate, None, 0).0, max as usize, "per_second({max})");
+        }
     }
 }

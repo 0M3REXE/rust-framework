@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Omega counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
+A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Omega counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The memory, database, and Redis stores support rate limiting. A [custom store](cache.md#custom-drivers) needs `compare_and_swap`. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
 
 ```rust
 use laravel::http::middleware::Throttle;
@@ -48,11 +48,9 @@ A limit allows at least one attempt. `Limit::per_minute(0)` panics.
 <a name="how-attempts-become-available-again"></a>
 ### How attempts become available again
 
-Limits use a sliding window. A client gets its attempts back gradually, not all at once. Take a client that makes all 60 of its `per_minute(60)` attempts in a few seconds. It waits until the current window ends, at most a minute. After that, it gets about one attempt back each second. It never gets a fresh batch of 60 at once.
+Each client starts with all of a limit's attempts, and gets them back one at a time. Take a client that makes all 60 of its `per_minute(60)` attempts in a few seconds. Its next attempt is allowed a second later, and it gets one more each second after that. A client that makes no attempts for a minute has all 60 again.
 
-A small limit takes longer to recover. Attempts left from the previous span still count, so a client that uses all of `Limit::per_hour(1)` can wait up to two hours for its next attempt.
-
-The window is an estimate. Laravel Omega keeps a count for each span of time, and weighs the previous span's count by how much of the previous span the sliding window still covers. The estimate assumes that the previous span's attempts were spread evenly. A client whose attempts come in bursts can get its next attempt earlier or later than an exact record of its attempts would allow. Within any span, a client makes at most twice the limit, and only when its attempts bunch up at the end of one span and the start of the next.
+A client never makes more than the limit within any span of time. A client that uses all of `Limit::per_hour(1)` gets its next attempt exactly an hour later.
 
 An attempt over the limit doesn't count. A client that keeps retrying while it's over the limit doesn't make its own wait longer.
 

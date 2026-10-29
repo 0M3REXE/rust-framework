@@ -360,6 +360,23 @@ async fn concurrency_contract(app: &Application) -> laravel::Result<()> {
         acquired += usize::from(task.await.expect("the task doesn't panic")?);
     }
     assert_eq!(acquired, 1);
+
+    // Concurrent attempts swap the same bucket, and exactly the limit succeed...
+    let limit = laravel::rate_limit::Limit::per_minute(3);
+    let tasks =
+        (0..10).map(|_| laravel::task::spawn(async move { laravel::rate_limit::attempt("imports", limit).await }));
+    let mut allowed = 0;
+    for task in tasks {
+        allowed += usize::from(task.await.expect("the task doesn't panic")?.is_ok());
+    }
+    assert_eq!(allowed, 3);
+    let too_many = laravel::rate_limit::check("imports", limit).await?.unwrap_err();
+    let wait = *too_many.retry_after();
+    assert!(
+        wait > Duration::from_secs(19) && wait <= Duration::from_secs(20),
+        "one attempt back every 20 seconds: {wait:?}"
+    );
+
     Ok(())
 }
 

@@ -29,6 +29,17 @@ static INCREMENT_OR_ADD: LazyLock<Script> = LazyLock::new(|| {
     )
 });
 
+static COMPARE_AND_SWAP: LazyLock<Script> = LazyLock::new(|| {
+    Script::new(
+        r"local current = redis.call('get', KEYS[1])
+        if (ARGV[1] == '1' and current == ARGV[2]) or (ARGV[1] == '0' and not current) then
+            redis.call('set', KEYS[1], ARGV[3], 'PX', ARGV[4])
+            return 1
+        end
+        return 0",
+    )
+});
+
 static RELEASE_LOCK: LazyLock<Script> = LazyLock::new(|| {
     Script::new(
         r"if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
@@ -122,6 +133,19 @@ impl Store for RedisStore {
             .invoke_async(&mut connection)
             .await
             .map_err(|error| counter_error(key, error))
+    }
+
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        let swapped: i64 = COMPARE_AND_SWAP
+            .key(key)
+            .arg(u8::from(current.is_some()))
+            .arg(current.unwrap_or_default())
+            .arg(new)
+            .arg(milliseconds(ttl))
+            .invoke_async(&mut self.connection()?)
+            .await?;
+
+        Ok(swapped == 1)
     }
 
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {

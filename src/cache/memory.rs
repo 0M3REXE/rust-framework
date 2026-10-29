@@ -145,6 +145,18 @@ impl Store for MemoryStore {
         Ok(by)
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        let now = crate::clock::system_now();
+        let mut entries = self.entries();
+        if entries.live(key, now).map(|entry| entry.value.as_str()) != current {
+            return Ok(false);
+        }
+
+        entries.insert(key, new, ttl, now);
+
+        Ok(true)
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         let now = crate::clock::system_now();
         let mut entries = self.entries();

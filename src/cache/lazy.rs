@@ -103,6 +103,16 @@ impl ErasedStore for LazyStore {
         Box::pin(async move { self.store().await?.increment_or_add(key, by, ttl).await })
     }
 
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move { self.store().await?.compare_and_swap(key, current, new, ttl).await })
+    }
+
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { self.store().await?.touch(key, ttl).await })
     }

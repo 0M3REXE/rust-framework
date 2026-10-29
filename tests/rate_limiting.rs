@@ -208,12 +208,10 @@ async fn requests_over_the_limit_are_rejected_until_attempts_become_available() 
         .assert_header("x-ratelimit-limit", "3")
         .assert_header("x-ratelimit-remaining", "0")
         .assert_error::<TooManyAttempts>();
+    // Three a minute gives one attempt back every 20 seconds...
     let wait = retry_after(&rejected);
-    assert!(
-        (20..=80).contains(&wait),
-        "the rest of the window, and a third of the next: {wait}"
-    );
-    rejected.assert_header("x-ratelimit-reset", &(1_793_188_800 + wait).to_string());
+    assert_eq!(wait, 20);
+    rejected.assert_header("x-ratelimit-reset", "1793188820");
     assert_eq!(handled(&app).await, 3, "the rejected request didn't reach the handler");
 
     // Rejected requests don't count, so retrying doesn't make the wait longer...
@@ -244,10 +242,7 @@ async fn attempts_become_available_one_at_a_time_rather_than_all_at_once() {
             allowed += 1;
         }
     }
-    assert!(
-        (10..=20).contains(&allowed),
-        "about one attempt every 6 seconds, not a burst of 10: {allowed}"
-    );
+    assert_eq!(allowed, 20, "one attempt every 6 seconds, not bursts of 10");
 }
 
 #[tokio::test]
@@ -465,7 +460,7 @@ async fn check_hit_and_clear_count_only_the_attempts_the_caller_chooses() -> lar
         }
         let too_many = rate_limit::check("login:taylor", limit).await?.unwrap_err();
         assert_eq!(too_many.limit(), 3);
-        assert!(too_many.retry_after().as_secs() >= 20);
+        assert_eq!(too_many.retry_after().as_secs(), 20);
         assert!(rate_limit::check("login:other", limit).await?.is_ok());
 
         rate_limit::clear("login:taylor", limit).await?;

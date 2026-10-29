@@ -808,9 +808,9 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | `RateLimiter::attempt($key, $max, $callback)` | `rate_limit::attempt(key, limit).await??`, then your code |
 | `tooManyAttempts`, `remaining`, and `availableIn` | `rate_limit::check`, whose `Quota` or `TooManyAttempts` has every value |
 | `RateLimiter::clear($key)` | `rate_limit::clear(key, limit)` |
-| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A sliding window: attempts become available again one at a time. A client that uses all of a small limit, such as `Limit::per_hour(1)`, can wait up to two spans |
-| Concurrent requests can each pass the check before any of them counts, and get past the limit | An attempt is counted and checked in one cache operation, so concurrent requests can't get past the limit |
-| `ThrottleRequestsWithRedis` | `Throttle` works with every cache store, and the Redis store counts each attempt atomically |
+| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A token bucket: a client can use all of a limit at once, then gets its attempts back one at a time, one every `span / max` |
+| Concurrent requests can each pass the check before any of them counts, and get past the limit | An attempt is checked and counted in one atomic compare and swap, so concurrent requests can't get past the limit |
+| `ThrottleRequestsWithRedis` | `Throttle` works with the memory, database, and Redis stores, and any store that implements `compare_and_swap` |
 | A user's key is their ID, so users of different types with the same ID share a count | A user's key is their type and ID |
 | A guest's key includes the route's domain | A guest's key is the IP address |
 | `RateLimiter::increment($key, amount: 5)` and `decrement` | Not available |

@@ -131,6 +131,34 @@ pub trait Store: Send + Sync + 'static {
         }
     }
 
+    /// Store `new` for `ttl` only when the key's value is `current`, atomically, and say whether
+    /// it was stored. A `current` of `None` means the key has no value that hasn't expired, as with
+    /// [`add`](Self::add).
+    ///
+    /// [Rate limiting](crate::rate_limit) needs it. By default it fails, so a store that doesn't
+    /// implement it can't rate limit.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the store can't be read or written, or doesn't implement it.
+    fn compare_and_swap(
+        &self,
+        key: &str,
+        current: Option<&str>,
+        new: String,
+        ttl: Duration,
+    ) -> impl Future<Output = Result<bool>> + Send {
+        let _ = (current, new, ttl);
+        let key = key.to_owned();
+
+        async move {
+            Err(Error::msg(
+                500,
+                format!("the cache store can't compare and swap `{key}`, which rate limiting needs"),
+            ))
+        }
+    }
+
     /// Give a value that hasn't expired a new expiry, `ttl` from now, and say whether it had one.
     /// By default, `touch` reads the value and stores it again. A store can override `touch` to do
     /// it in one step.
@@ -322,6 +350,10 @@ impl<S: Store> Store for Arc<S> {
         self.as_ref().increment_or_add(key, by, ttl).await
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        self.as_ref().compare_and_swap(key, current, new, ttl).await
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         self.as_ref().touch(key, ttl).await
     }
@@ -399,6 +431,10 @@ impl Store for DiscardStore {
         Ok(by)
     }
 
+    async fn compare_and_swap(&self, _key: &str, current: Option<&str>, _new: String, _ttl: Duration) -> Result<bool> {
+        Ok(current.is_none())
+    }
+
     fn locks(&self) -> Option<&impl LockStore> {
         Some(self)
     }
@@ -473,6 +509,13 @@ pub(super) trait ErasedStore: Send + Sync {
     fn forget<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<bool>>;
     fn flush(&self) -> BoxFuture<'_, Result<()>>;
     fn increment_or_add<'a>(&'a self, key: &'a str, by: i64, ttl: Duration) -> BoxFuture<'a, Result<i64>>;
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>>;
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>>;
     fn many<'a>(&'a self, keys: &'a [String]) -> BoxFuture<'a, Result<Vec<Option<String>>>>;
     fn put_many(&self, values: Vec<(String, String)>, ttl: Duration) -> BoxFuture<'_, Result<()>>;
@@ -511,6 +554,16 @@ impl<S: Store> ErasedStore for S {
 
     fn increment_or_add<'a>(&'a self, key: &'a str, by: i64, ttl: Duration) -> BoxFuture<'a, Result<i64>> {
         Box::pin(Store::increment_or_add(self, key, by, ttl))
+    }
+
+    fn compare_and_swap<'a>(
+        &'a self,
+        key: &'a str,
+        current: Option<&'a str>,
+        new: String,
+        ttl: Duration,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(Store::compare_and_swap(self, key, current, new, ttl))
     }
 
     fn touch<'a>(&'a self, key: &'a str, ttl: Duration) -> BoxFuture<'a, Result<bool>> {

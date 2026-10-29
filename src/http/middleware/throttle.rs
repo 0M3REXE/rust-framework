@@ -8,7 +8,7 @@ use jiff::ZonedArithmetic;
 use super::{Middleware, Next};
 use crate::error::Result;
 use crate::http::{Request, Response};
-use crate::rate_limit::{Limit, Quota, Window};
+use crate::rate_limit::{Bucket, Limit, Quota};
 
 /// Limits how many requests each client may make, such as 60 a minute.
 ///
@@ -175,19 +175,19 @@ impl Middleware for Throttle {
     async fn handle(&self, request: Request, next: Next) -> Result<Response> {
         let key = self.key(&request).await?;
 
-        let mut counted: Vec<Window> = Vec::with_capacity(self.limits.len());
+        let mut counted: Vec<Bucket> = Vec::with_capacity(self.limits.len());
         let mut fewest: Option<Quota> = None;
         for &limit in &self.limits {
-            match Window::new(&key, limit).attempt().await? {
-                Ok((quota, window)) => {
-                    counted.push(window);
+            match Bucket::new(&key, limit).attempt().await? {
+                Ok((quota, bucket)) => {
+                    counted.push(bucket);
                     if fewest.is_none_or(|fewest| quota.remaining() < fewest.remaining()) {
                         fewest = Some(quota);
                     }
                 }
                 Err(too_many) => {
-                    for window in &counted {
-                        window.take_back().await?;
+                    for bucket in &counted {
+                        bucket.give_back().await?;
                     }
                     return Err(too_many.into());
                 }

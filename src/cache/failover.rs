@@ -136,6 +136,11 @@ impl Store for FailoverStore {
         self.attempt(|store| store.increment_or_add(key, by, ttl)).await
     }
 
+    async fn compare_and_swap(&self, key: &str, current: Option<&str>, new: String, ttl: Duration) -> Result<bool> {
+        self.attempt(|store| store.compare_and_swap(key, current, new.clone(), ttl))
+            .await
+    }
+
     async fn touch(&self, key: &str, ttl: Duration) -> Result<bool> {
         self.attempt(|store| store.touch(key, ttl)).await
     }
