@@ -5,7 +5,7 @@ use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::validation::{
-    Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
+    Field, Message, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationError, ValidationRule,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -653,4 +653,169 @@ async fn wildcard_names_keep_submitted_spelling_for_rules_decoding_and_reference
             "members.0.street_address": ["The members.0.street_address field is required when members.0.deliveryMode is ship."]
         })
     );
+}
+
+struct RequiredFor {
+    other: &'static str,
+    when: &'static str,
+}
+
+impl ValidationRule for RequiredFor {
+    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+        if field.get(self.other).and_then(Value::as_str) == Some(self.when)
+            && field
+                .value
+                .is_none_or(|value| value.is_null() || value.as_str() == Some(""))
+        {
+            return Err(field.reject(
+                Message::new("The :attribute is required when :other is :value.")
+                    .with("other", field.other_label(self.other))
+                    .with("value", self.when),
+            ));
+        }
+        Ok(())
+    }
+
+    fn implicit(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+async fn custom_templates_support_defaults_overrides_and_scoped_references() {
+    #[derive(Deserialize, Validate)]
+    struct Contact {
+        #[serde(alias = "kind")]
+        #[validate(label = "account type")]
+        _account_type: Option<String>,
+        #[serde(alias = "company")]
+        #[validate(
+            label = "company name",
+            messages(company = "Entry :position: :attribute needs :other = :value."),
+            company = RequiredFor { other: "_account_type", when: "business" }
+        )]
+        _company_name: Option<String>,
+        #[validate(RequiredFor { other: "_account_type", when: "business" }, label = "tax number")]
+        _tax: Option<String>,
+    }
+
+    #[derive(Deserialize, Validate)]
+    #[validate(public)]
+    struct Contacts {
+        contacts: Vec<Contact>,
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.api(|route: &mut Router| {
+                route.post("/contacts", |Valid(input): Valid<Contacts>| async move {
+                    input.contacts.len().to_string()
+                });
+            });
+        })
+        .create();
+    for account_name in ["kind", "_account_type"] {
+        let response = app
+            .post("/api/contacts")
+            .form([
+                (format!("contacts[7][{account_name}]"), "business"),
+                ("contacts[7][company]".to_owned(), ""),
+                (format!("contacts[2][{account_name}]"), "personal"),
+                (format!("contacts[4][{account_name}]"), "business"),
+                ("contacts[4][company]".to_owned(), "Acme"),
+                ("contacts[4][_tax]".to_owned(), "123"),
+            ])
+            .await;
+        response.assert_status(422).assert_nothing_reported();
+        assert_eq!(
+            response.json()["errors"],
+            json!({
+                "contacts.7.company": ["Entry 8: company name needs account type = business."],
+                "contacts.7._tax": ["The tax number is required when account type is business."]
+            }),
+            "{account_name}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn custom_item_messages_preserve_literals_and_rule_identity() {
+    struct Prefix(&'static str);
+    impl ValidationRule for Prefix {
+        async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+            if field
+                .value
+                .and_then(Value::as_str)
+                .is_some_and(|value| value.starts_with(self.0))
+            {
+                return Ok(());
+            }
+            Err(field.reject(
+                Message::new("The :attribute must start with :prefix.")
+                    .with("prefix", self.0)
+                    .with("prefix", "ignored")
+                    .with("attribute", "ignored")
+                    .with("position", "ignored"),
+            ))
+        }
+    }
+
+    fn prefix_rule() -> Rule {
+        Rule::custom(Prefix("a:attribute"))
+    }
+
+    #[derive(Deserialize, Validate)]
+    struct Tags {
+        #[validate(
+            label = "collection",
+            each(
+                first = prefix_rule(),
+                second = Rule::custom_named("inner", Prefix("b")),
+                Prefix("c"),
+                label = "tag :prefix",
+                messages(first = ":Attribute #:position needs :prefix (:unknown).", second = "Second :prefix.")
+            )
+        )]
+        _tags: Vec<String>,
+    }
+
+    let errors = Tags::declared_rules()
+        .validate(json!({"_tags": ["wrong", "abc"]}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(
+        errors.errors()["_tags.0"],
+        [
+            "Tag :prefix #1 needs a:attribute (:unknown).",
+            "Second b.",
+            "The tag :prefix must start with c."
+        ]
+    );
+    assert_eq!(
+        errors.errors()["_tags.1"],
+        [
+            "Tag :prefix #2 needs a:attribute (:unknown).",
+            "Second b.",
+            "The tag :prefix must start with c."
+        ]
+    );
+
+    let rules = Rules::new()
+        .field("phone", [Rule::custom_named("phone", Prefix("+44"))])
+        .label("phone", "mobile number")
+        .message("phone", "phone", "Send a :attribute starting with :prefix.");
+    let errors = rules
+        .validate(json!({"phone": "123"}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(errors.errors()["phone"], ["Send a mobile number starting with +44."]);
+    rules
+        .validate(json!({"phone": "+44123"}).as_object().unwrap())
+        .await
+        .unwrap();
 }
