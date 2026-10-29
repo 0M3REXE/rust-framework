@@ -245,7 +245,7 @@ Registering the same type again replaces it. Your application's `with_services` 
 
 ```rust
 .with_services(|app| {
-    app.instance(Mailer::fake());
+    app.instance(Stripe::fake());
 })
 ```
 
@@ -553,12 +553,12 @@ Swapping in a fake for a test takes one line. `swap` registers the fake in place
 
 ```rust
 #[laravel::test]
-async fn checkout_sends_a_receipt(app: Application) {
-    let mailer = app.swap(Mailer::fake());
+async fn checkout_charges_the_customer(app: Application) {
+    let stripe = app.swap(Stripe::fake());
 
     app.post("/checkout").await.assert_redirect();
 
-    mailer.assert_sent_to("taylor@example.com");
+    stripe.assert_charged(2_000);
 }
 ```
 

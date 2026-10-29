@@ -198,7 +198,7 @@ impl Application {
 /// making the requests that use it.
 impl Application {
     /// Register `service` in place of the application's `T`, and return
-    /// its shared handle, for assertions: `let mailer = app.swap(FakeMailer::default())`.
+    /// its shared handle, for assertions: `let stripe = app.swap(Stripe::fake())`.
     pub fn swap<T: Send + Sync + 'static>(&self, service: T) -> Arc<T> {
         let service = Arc::new(service);
         self.services().insert(Arc::clone(&service));

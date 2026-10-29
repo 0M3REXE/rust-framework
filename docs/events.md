@@ -359,15 +359,17 @@ To test one listener without the event's other listeners, pass the listener and 
 use laravel::Application;
 
 #[laravel::test]
-async fn receipts_are_sent(app: Application) -> laravel::Result<()> {
-    let mailer = app.swap(Mailer::fake());
+async fn orders_are_audited(app: Application) -> laravel::Result<()> {
+    let audit = app.swap(AuditLog::fake());
 
-    app.listener(send_receipt, OrderPlaced { order_id: 42, email: "taylor@example.com".into() }).await?;
+    app.listener(record_order, OrderPlaced { order_id: 42, email: "taylor@example.com".into() }).await?;
 
-    mailer.assert_sent_to("taylor@example.com");
+    audit.assert_recorded(42);
     Ok(())
 }
 ```
+
+A listener that sends email with [`laravel::mail`](mail.md) needs no swap. Call [`mail::fake()`](mail.md#testing) before `app.listener`, then assert on the email it records.
 
 `app.listener` returns the listener's error, or the error from resolving one of its services. It takes listener functions, closures, and [queued listeners](#queued-listeners). A queued listener pushes its job as a dispatch would. Tests use the `sync` connection, so the job runs before `app.listener` returns. The job doesn't run if the listener names another `connection` or a [queue fake](queues.md#faking-the-queue) is active.
 
