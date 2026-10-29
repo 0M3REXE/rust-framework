@@ -6,9 +6,9 @@ use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
 use super::fake::{Delivery, QueuedSms};
-use super::{Message, PhoneNumber, SentSms, Sms, SmsManager};
+use super::{Message, PhoneNumber, Sender, SentSms, Sms, SmsManager};
 use crate::context::Context;
-use crate::queue::{Attempt, Delay, Job, JobOptions};
+use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
 use crate::{Error, Result};
 
 /// A text message's recipient and sender, waiting for a message to send. Start one with
@@ -83,9 +83,7 @@ impl PendingSms {
         PendingQueue {
             sms: self,
             message: message.into(),
-            connection: None,
-            queue: None,
-            delay: None,
+            placement: Placement::default(),
             caller: Location::caller(),
         }
     }
@@ -112,12 +110,7 @@ impl IntoFuture for PendingSend {
             let sender = manager.sender(&name)?;
             let sms = self.message.render(self.sms.to, context.config().sms.from.as_deref())?;
 
-            if let Some(recording) = manager.fakes.active() {
-                recording.record(name, Delivery::Sent(sms));
-                return Ok(SentSms::default());
-            }
-
-            sender.deliver(&sms).await
+            send_checked(&manager, &sender, sms).await
         })
     }
 }
@@ -128,28 +121,26 @@ impl IntoFuture for PendingSend {
 pub struct PendingQueue {
     sms: PendingSms,
     message: Message,
-    connection: Option<String>,
-    queue: Option<String>,
-    delay: Option<Delay>,
+    placement: Placement,
     caller: &'static Location<'static>,
 }
 
 impl PendingQueue {
     /// Dispatch the delivery job to this queue connection, rather than `SMS_QUEUE_CONNECTION`.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
-        self.connection = Some(connection.into());
+        self.placement.connection = Some(connection.into());
         self
     }
 
     /// Dispatch the delivery job to this queue, rather than `SMS_QUEUE`.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
-        self.queue = Some(queue.into());
+        self.placement.queue = Some(queue.into());
         self
     }
 
     /// Wait before sending: a span or duration, or a timestamp to wait until.
     pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
-        self.delay = Some(delay.into());
+        self.placement.delay = Some(delay.into());
         self
     }
 }
@@ -167,37 +158,78 @@ impl IntoFuture for PendingQueue {
             let config = &context.config().sms;
             let sms = self.message.render(self.sms.to, config.from.as_deref())?;
 
-            let queues = crate::queue::QueueManager::of(context.services());
-            let connection = self
-                .connection
-                .or_else(|| config.queue_connection.clone())
-                .unwrap_or_else(|| queues.default_connection().to_owned());
-            let queue = queues.default_queue(self.queue.as_deref().or(config.queue.as_deref()), &connection)?;
-
-            if let Some(recording) = manager.fakes.active() {
-                let delay = self.delay.map_or(Duration::ZERO, |delay| delay.remaining());
-                let record = move || async move {
-                    recording.record(sender, Delivery::Queued(QueuedSms::new(sms, connection, queue, delay)));
-                    Ok(())
-                };
-                #[cfg(feature = "database")]
-                return crate::db::after_commit(record).await;
-                #[cfg(not(feature = "database"))]
-                return record().await;
-            }
-
-            let job = Deliver {
-                sender,
-                sms: sms.encrypt()?,
-            };
-            let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-            if let Some(delay) = self.delay {
-                dispatch = dispatch.delay(delay);
-            }
-
-            dispatch.await.map(drop)
+            queue_checked(&context, &manager, sender, sms, &self.placement).await
         })
     }
+}
+
+impl Sms {
+    /// Send the message through the default sender, now.
+    pub(crate) async fn send(self, context: &Context) -> Result<()> {
+        let manager = SmsManager::of(context);
+        let sender = manager.sender(&manager.default)?;
+
+        send_checked(&manager, &sender, self).await.map(drop)
+    }
+
+    /// Queue the message for the default sender.
+    pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
+        let manager = SmsManager::of(context);
+        manager.sender(&manager.default)?;
+        let sender = manager.default.clone();
+
+        queue_checked(context, &manager, sender, self, placement).await
+    }
+}
+
+/// Send a checked message through the sender, or record it in the active fake.
+async fn send_checked(manager: &SmsManager, sender: &Sender, sms: Sms) -> Result<SentSms> {
+    if let Some(recording) = manager.fakes.active() {
+        recording.record(sender.name.to_string(), Delivery::Sent(sms));
+        return Ok(SentSms::default());
+    }
+
+    sender.deliver(&sms).await
+}
+
+/// Dispatch a delivery job for a checked message, or record it in the active fake once the
+/// current transaction commits.
+async fn queue_checked(
+    context: &Context,
+    manager: &SmsManager,
+    sender: String,
+    sms: Sms,
+    placement: &Placement,
+) -> Result<()> {
+    let config = &context.config().sms;
+    let (connection, queue) = placement.resolve(
+        context.services(),
+        config.queue_connection.as_deref(),
+        config.queue.as_deref(),
+    )?;
+
+    if let Some(recording) = manager.fakes.active() {
+        let delay = placement.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+        let record = move || async move {
+            recording.record(sender, Delivery::Queued(QueuedSms::new(sms, connection, queue, delay)));
+            Ok(())
+        };
+        #[cfg(feature = "database")]
+        return crate::db::after_commit(record).await;
+        #[cfg(not(feature = "database"))]
+        return record().await;
+    }
+
+    let job = Deliver {
+        sender,
+        sms: sms.encrypt()?,
+    };
+    let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
+    if let Some(delay) = placement.delay {
+        dispatch = dispatch.delay(delay);
+    }
+
+    dispatch.await.map(drop)
 }
 
 /// The queued job that sends an encrypted text message through a named sender.
@@ -239,7 +271,20 @@ fn rejected(error: &Error) -> bool {
         source
             .downcast_ref::<crate::http::client::Error>()
             .and_then(crate::http::client::Error::response)
-            .is_some_and(|response| crate::mail::permanent(response.status().as_u16()))
+            .is_some_and(|response| match response.status().as_u16() {
+                409 => !in_progress(response),
+                status => crate::mail::permanent(status),
+            })
+    })
+}
+
+/// Whether a 409 from Telnyx says a request with the same idempotency key is still running,
+/// which a retry can wait out, rather than a messaging profile that can't send...
+fn in_progress(response: &crate::http::client::Response) -> bool {
+    response.json::<serde_json::Value>().is_ok_and(|body| {
+        body["errors"]
+            .as_array()
+            .is_some_and(|errors| errors.iter().any(|error| error["code"] == "10036"))
     })
 }
 
@@ -292,8 +337,16 @@ mod tests {
     async fn only_permanent_provider_rejections_skip_retries() {
         app()
             .scope(async || {
-                for (status, permanent) in [(422, true), (401, true), (409, false), (429, false), (503, false)] {
-                    let _http = client::fake().with("api.telnyx.com/*", client::response().status(status));
+                let error = |code: &str| serde_json::json!({ "errors": [{ "code": code, "title": "Conflict" }] });
+                for (status, body, permanent) in [
+                    (422, error("40002"), true),
+                    (401, error("10009"), true),
+                    (409, error("40321"), true),
+                    (409, error("10036"), false),
+                    (429, error("10011"), false),
+                    (503, error("10016"), false),
+                ] {
+                    let _http = client::fake().with("api.telnyx.com/*", client::response().status(status).json(body));
 
                     let error = super::super::to("+15555550123").send("Hi").await.unwrap_err();
 

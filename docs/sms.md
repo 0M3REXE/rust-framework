@@ -100,6 +100,8 @@ sms::to(&user.phone)
 
 `Message::from` replaces `SMS_FROM` for that message. `send` waits for the provider to accept the message and returns a `SentSms`, whose `id` is the provider's ID for the message. It doesn't wait for a database transaction to commit.
 
+A provider that accepts a message hasn't delivered it yet. Carriers can still reject it, such as a US carrier that requires a 10DLC-registered number. Those failures appear later in the message's status in the Telnyx portal, not as an error from `send`.
+
 Laravel Omega checks the message before any sender runs. The number must be valid, as the next section describes. The text can't be empty, and the `from` value can't contain control characters. Laravel Omega doesn't count or split the text. Telnyx splits a long message into parts and charges for each part.
 
 <a name="phone-numbers"></a>
@@ -126,7 +128,7 @@ sms::to("+15555550123")
 
 `queue` checks the message in the code that sends it, then dispatches a delivery job that holds the message, encrypted with the application key. Sign-in codes are safe to queue. A worker decrypts the message with the current key or a previous key.
 
-Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts, ten seconds and then a minute apart. Every attempt sends the same idempotency key. If Telnyx rejects the message with a `4xx` status other than `408`, `409`, or `429`, the job fails without another attempt. `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` choose where delivery jobs go.
+Like other jobs, the delivery job waits for the current database transaction to commit, and a rollback discards it. The job allows three attempts, ten seconds and then a minute apart. Every attempt sends the same idempotency key. If Telnyx rejects the message with a `4xx` status, the job fails without another attempt. The exceptions are `408` and `429`, and a `409` that says a request with the same idempotency key is still running. Those try again. `SMS_QUEUE_CONNECTION` and `SMS_QUEUE` choose where delivery jobs go.
 
 <a name="choosing-a-sender"></a>
 ### Choosing a sender
@@ -174,4 +176,4 @@ Each send runs in an `sms.send` span with the sender's name, its driver, the mes
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega sends SMS through Telnyx and the log. It has no other providers, failover senders, senders from packages, MMS, background sends, delivery status webhooks, or incoming messages.
+Laravel Omega sends SMS through Telnyx and the log. It has no other providers, failover senders, senders from packages, MMS, background sends, delivery status webhooks, or incoming messages. To send text messages to your users with a notification, see [Notifications](notifications.md).

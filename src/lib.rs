@@ -72,6 +72,7 @@ pub mod http;
 #[cfg(feature = "inertia")]
 pub mod inertia;
 pub mod mail;
+pub mod notification;
 pub mod numeric;
 pub mod prelude;
 pub mod process;

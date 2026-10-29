@@ -58,6 +58,7 @@ pub use self::email::{Email, SentMessage, TransportOption};
 pub use self::fake::{MailFake, QueuedEmail, fake};
 pub use self::message::{Body, Mailable, Message};
 
+pub(crate) use self::pending::Rendered;
 pub use self::pending::{PendingMail, PendingQueue, PendingSend};
 pub use self::transport::Transport;
 /// Implement [`Mailable`] for a struct whose fields are its view's data.

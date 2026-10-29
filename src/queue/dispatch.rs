@@ -358,3 +358,32 @@ impl From<&Zoned> for Delay {
         Self(Kind::Until(time.timestamp()))
     }
 }
+
+/// Where a delivery job goes and how long it waits, as `on_connection`, `on_queue`, and `delay`
+/// set them. A sender's own defaults, such as `MAIL_QUEUE`, fill in what they leave out.
+#[derive(Debug, Default)]
+pub(crate) struct Placement {
+    pub(crate) connection: Option<String>,
+    pub(crate) queue: Option<String>,
+    pub(crate) delay: Option<Delay>,
+}
+
+impl Placement {
+    /// The connection and queue: these, then the given defaults, then the queue's own defaults.
+    pub(crate) fn resolve(
+        &self,
+        services: &crate::container::Services,
+        connection: Option<&str>,
+        queue: Option<&str>,
+    ) -> crate::Result<(String, String)> {
+        let queues = super::QueueManager::of(services);
+        let connection = self
+            .connection
+            .as_deref()
+            .or(connection)
+            .map_or_else(|| queues.default_connection().to_owned(), str::to_owned);
+        let queue = queues.default_queue(self.queue.as_deref().or(queue), &connection)?;
+
+        Ok((connection, queue))
+    }
+}

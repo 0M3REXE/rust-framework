@@ -1008,6 +1008,7 @@ impl ApplicationBuilder {
         shared
             .services
             .insert(Arc::new(crate::sms::SmsManager::new(&shared.config.sms)));
+        shared.services.insert(Arc::new(crate::notification::Fakes::default()));
         if !queue_bound {
             let manager =
                 crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());

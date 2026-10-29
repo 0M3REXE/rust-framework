@@ -815,4 +815,4 @@ app.mail().extend("postmark", async |app, definition| {
 <a name="current-scope"></a>
 ## Current scope
 
-Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail, CSS inlining, mail events, batch sending, notifications, or webhooks for bounces and complaints.
+Laravel Omega sends mail through Resend, Amazon SES, the log, and transports that packages register. It doesn't include an SMTP transport. A package can add one with a crate such as `lettre`, using `email.to_mime()`. Laravel Omega has no Markdown mail, CSS inlining, mail events, batch sending, or webhooks for bounces and complaints. To notify users by email and text message, see [Notifications](notifications.md).
