@@ -1107,8 +1107,17 @@ Use `Message` to supply additional placeholders. Read another field with `field.
 use laravel::validation::{Field, Message, RuleError, ValidationRule};
 
 struct RequiredWhen {
-	other: &'static str,
-	value: &'static str,
+	other: String,
+	value: String,
+}
+
+impl RequiredWhen {
+	fn new(other: impl Into<String>, value: impl Into<String>) -> Self {
+		Self {
+			other: other.into(),
+			value: value.into(),
+		}
+	}
 }
 
 impl ValidationRule for RequiredWhen {
@@ -1119,11 +1128,11 @@ impl ValidationRule for RequiredWhen {
 				|| value.as_array().is_some_and(|items| items.is_empty())
 				|| value.as_object().is_some_and(|items| items.is_empty())
 		});
-		if empty && field.get(self.other).and_then(|value| value.as_str()) == Some(self.value) {
+		if empty && field.get(&self.other).and_then(|value| value.as_str()) == Some(self.value.as_str()) {
 			return Err(field.reject(
 				Message::new("The :attribute field is required when :other is :value.")
-					.with("other", field.other_label(self.other))
-					.with("value", self.value),
+					.with("other", field.other_label(&self.other))
+					.with("value", &self.value),
 			));
 		}
 		Ok(())
@@ -1133,7 +1142,11 @@ impl ValidationRule for RequiredWhen {
 		true
 	}
 }
+
+let rule = RequiredWhen::new("account_type", "business");
 ```
+
+The constructor accepts string literals and owned strings, so a rule can use values loaded from configuration.
 
 Both lookups are relative to the object declaring the rule. Use the referenced field's primary serde name. `field.get(...)` accepts input submitted under that name or its declared aliases, with the primary name taking precedence. Inside a list of objects, references stay in the current entry. `field.input` provides the complete input when a rule needs values outside that scope.
 
