@@ -80,14 +80,14 @@ use laravel::config::Section;
 use laravel::container::{Container, singleton};
 
 #[singleton]
-async fn mailer(config: Section<MailConfig>, app: Container) -> laravel::Result<Mailer> {
-    let mut mailer = Mailer::new(&config.sender);
+async fn search(config: Section<SearchConfig>, app: Container) -> laravel::Result<Search> {
+    let mut search = Search::new(&config.host);
 
-    if config.archive {
-        mailer.archive_to(app.resolve::<Archive>().await?);
+    if config.log_queries {
+        search.log_to(app.resolve::<QueryLog>().await?);
     }
 
-    Ok(mailer)
+    Ok(search)
 }
 ```
 
@@ -114,7 +114,7 @@ use laravel::container::Service;
 #[derive(Service)]
 #[service(as = dyn Checkouts)]
 pub struct Checkout {
-    mailer: Arc<Mailer>,
+    inventory: Arc<Inventory>,
     stripe: Arc<Stripe>,
     #[service(default)]
     orders: AtomicU64,
@@ -132,7 +132,7 @@ use laravel::container::Service;
 #[derive(Service)]
 #[service(transient)]
 pub struct Report {
-    mailer: Arc<Mailer>,
+    database: Arc<Database>,
     #[service(default)]
     rows: Mutex<Vec<String>>,
 }
@@ -203,9 +203,9 @@ Use `bind` when each consumer needs an independently initialized service, such a
 
 ```rust
 app.bind(async |app| {
-    let mailer = app.resolve::<Mailer>().await?;
+    let database = app.resolve::<Database>().await?;
 
-    Ok(Report::new(mailer))
+    Ok(Report::new(database))
 });
 ```
 
@@ -213,9 +213,9 @@ The factory has the same signature as a singleton factory. Every resolution runs
 
 ```rust
 app.bind_as(async |app| {
-    let mailer = app.resolve::<Mailer>().await?;
+    let database = app.resolve::<Database>().await?;
 
-    Ok(Arc::new(Report::new(mailer)) as Arc<dyn Reports>)
+    Ok(Arc::new(Report::new(database)) as Arc<dyn Reports>)
 });
 ```
 
@@ -232,7 +232,7 @@ A [service function](#service-functions) takes the services it depends on as arg
 app.singleton(async |app| {
     let database = app.resolve::<Database>().await?;
 
-    Ok(Mailer::new(database))
+    Ok(Orders::new(database))
 });
 ```
 
@@ -418,11 +418,11 @@ Configure a service completely in its factory, before returning it. The factory 
 
 ```rust
 app.singleton(async |app| {
-    let config = app.config().section::<MailConfig>();
-    let mut mailer = Mailer::new();
-    mailer.set_sender(&config.sender);
+    let config = app.config().section::<SearchConfig>();
+    let mut search = Search::new();
+    search.set_host(&config.host);
 
-    Ok(mailer)
+    Ok(search)
 });
 ```
 
@@ -431,7 +431,7 @@ When the application boots, each provider's async `boot` method receives a `&Con
 ```rust
 Application::configure()
     .booted(async |app| {
-        app.resolve::<Mailer>().await?.validate()?;
+        app.resolve::<Search>().await?.validate()?;
 
         Ok(())
     })
@@ -579,7 +579,7 @@ Everything that resolves the service from then on receives the fake. Services al
 
 Resolving a service fails with a message that names the problem in these cases:
 
-- **A service is missing.** "there's no `Database` service, which `Mailer` needs: register it with a `#[singleton]` function, `app.singleton(..)` or `app.instance(..)`".
+- **A service is missing.** "there's no `Database` service, which `Orders` needs: register it with a `#[singleton]` function, `app.singleton(..)` or `app.instance(..)`".
 - **Services depend on each other in a cycle.** "`A` depends on itself: A → B → A".
 - **A factory fails or panics.** The message names the service and the provider that registered it, or your application. A panic's message also says where the panic happened.
 

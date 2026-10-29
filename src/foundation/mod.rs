@@ -596,12 +596,12 @@ impl ApplicationBuilder {
     ///
     /// ```
     /// use laravel::Application;
-    /// # pub struct Mailer;
-    /// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
+    /// # pub struct Search;
+    /// # impl Search { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
     ///
     /// Application::configure()
     ///     .booted(|app| async move {
-    ///         app.resolve::<Mailer>().await?.validate()?;
+    ///         app.resolve::<Search>().await?.validate()?;
     ///         Ok(())
     ///     })
     ///     # ;

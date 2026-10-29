@@ -128,9 +128,9 @@ pub use serde as __serde;
 /// ```no_run
 /// use laravel::container::Inject;
 /// use laravel::queue::{Attempt, job};
-/// # pub struct Mailer;
-/// # impl Mailer { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
-/// # impl Mailer { async fn alert(&self, error: &laravel::Error) {} }
+/// # pub struct Invoices;
+/// # impl Invoices { async fn send(&self, id: i64) -> laravel::Result<()> { Ok(()) } }
+/// # impl Invoices { async fn alert(&self, error: &laravel::Error) {} }
 ///
 /// #[derive(serde::Serialize, serde::Deserialize)]
 /// pub struct SendInvoice {
@@ -139,12 +139,12 @@ pub use serde as __serde;
 ///
 /// #[job(name = "invoices.send", tries = 5, backoff = 1.minutes())]
 /// impl SendInvoice {
-///     async fn handle(self, mailer: Inject<Mailer>, attempt: &Attempt) -> laravel::Result<()> {
-///         mailer.send(self.invoice_id).await
+///     async fn handle(self, invoices: Inject<Invoices>, attempt: &Attempt) -> laravel::Result<()> {
+///         invoices.send(self.invoice_id).await
 ///     }
 ///
-///     async fn failed(self, error: &laravel::Error, mailer: Inject<Mailer>) {
-///         mailer.alert(error).await;
+///     async fn failed(self, error: &laravel::Error, invoices: Inject<Invoices>) {
+///         invoices.alert(error).await;
 ///     }
 /// }
 /// ```

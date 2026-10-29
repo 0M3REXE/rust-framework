@@ -81,7 +81,7 @@ The async `boot` method runs when the application boots, once every provider has
 
 ```rust
 async fn boot(&self, app: &Container) -> laravel::Result<()> {
-    app.resolve::<Mailer>().await?.validate()
+    app.resolve::<Search>().await?.validate()
 }
 ```
 
@@ -264,7 +264,7 @@ Your application runs after every provider, in every phase, so its config and se
 
 ```rust
 .booted(async |app| {
-    app.resolve::<Mailer>().await?.validate()
+    app.resolve::<Search>().await?.validate()
 })
 ```
 

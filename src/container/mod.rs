@@ -84,8 +84,8 @@ pub(crate) struct Binding {
 /// use laravel::container::Registrar;
 /// # pub struct Database;
 /// # impl Database { async fn connect(url: &str) -> laravel::Result<Self> { Ok(Database) } }
-/// # pub struct Mailer;
-/// # impl Mailer { fn new(database: Arc<Database>) -> Self { Mailer } }
+/// # pub struct Orders;
+/// # impl Orders { fn new(database: Arc<Database>) -> Self { Orders } }
 /// # pub struct Telescope;
 /// pub struct DatabaseConfig { url: String }
 /// pub struct TelescopeConfig { enabled: bool }
@@ -101,7 +101,7 @@ pub(crate) struct Binding {
 ///
 ///     app.singleton(|app| async move {
 ///         let database = app.resolve::<Database>().await?;
-///         Ok(Mailer::new(database))
+///         Ok(Orders::new(database))
 ///     });
 /// }
 /// ```
@@ -686,12 +686,12 @@ pub use laravel_omega_macros::singleton;
 /// use std::sync::atomic::AtomicU64;
 /// use laravel::container::Service;
 ///
-/// pub struct Mailer;
+/// pub struct Inventory;
 /// pub struct Stripe;
 ///
 /// #[derive(Service)]
 /// pub struct Checkout {
-///     mailer: Arc<Mailer>,
+///     inventory: Arc<Inventory>,
 ///     stripe: Arc<Stripe>,
 ///     #[service(default)]
 ///     orders: AtomicU64,
@@ -1180,11 +1180,11 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
 ///
 /// ```
 /// use laravel::container::Container;
-/// # pub struct Mailer;
-/// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
+/// # pub struct Search;
+/// # impl Search { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
 ///
 /// async fn boot(app: &Container) -> laravel::Result<()> {
-///     app.resolve::<Mailer>().await?.validate()
+///     app.resolve::<Search>().await?.validate()
 /// }
 /// ```
 ///
@@ -1193,9 +1193,9 @@ fn dependency_chain(waiting: &[(Product, Product)], from: &Product, to: &Product
 ///
 /// ```compile_fail
 /// use laravel::container::Container;
-/// struct Mailer { sender: String }
+/// struct Search { host: String }
 /// async fn boot(app: &Container) -> laravel::Result<()> {
-///     app.resolve::<Mailer>().await?.sender = "receipts@example.com".into();
+///     app.resolve::<Search>().await?.host = "search.example.com".into();
 ///     Ok(())
 /// }
 /// ```
@@ -1367,11 +1367,11 @@ impl<T: ?Sized> Clone for Inject<T> {
 /// use std::sync::Arc;
 /// use laravel::container::Inject;
 ///
-/// pub struct Mailer;
-/// pub struct Receipt { mailer: Arc<Mailer> }
+/// pub struct Stripe;
+/// pub struct Checkout { stripe: Arc<Stripe> }
 ///
-/// async fn send(mailer: Inject<Mailer>) {
-///     let receipt = Receipt { mailer: mailer.into() };
+/// async fn checkout(stripe: Inject<Stripe>) {
+///     let checkout = Checkout { stripe: stripe.into() };
 /// }
 /// ```
 impl<T: ?Sized> From<Inject<T>> for Arc<T> {

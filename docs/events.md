@@ -48,12 +48,12 @@ A listener takes an `Event<T>` as its first argument. Up to fifteen `Inject<T>` 
 ```rust
 use laravel::container::Inject;
 use laravel::event::Event;
+use laravel::mail;
 
-async fn send_receipt(
-    event: Event<OrderPlaced>,
-    mailer: Inject<Mailer>,
-) -> laravel::Result<()> {
-    mailer.send_receipt(event.order_id, &event.email).await?;
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
+    let order = orders.find(event.order_id).await?;
+
+    mail::to(&event.email).send(OrderReceipt { order }).await?;
     Ok(())
 }
 ```
@@ -162,10 +162,14 @@ When a listener does slow work, such as sending an email or calling another serv
 ```rust
 use laravel::container::Inject;
 use laravel::event::{Event, listener};
+use laravel::mail;
 
 #[listener(queued)]
-async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
-    mailer.send_receipt(event.order_id, &event.email).await
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
+    let order = orders.find(event.order_id).await?;
+
+    mail::to(&event.email).send(OrderReceipt { order }).await?;
+    Ok(())
 }
 ```
 
@@ -182,7 +186,7 @@ The event's other listeners run in the dispatch as usual. If the connection can'
 
 ```rust
 #[listener(queued, connection = "redis", queue = "emails", delay = 10.minutes(), tries = 3, backoff = 1.minutes())]
-async fn send_receipt(event: Event<OrderPlaced>, mailer: Inject<Mailer>) -> laravel::Result<()> {
+async fn send_receipt(event: Event<OrderPlaced>, orders: Inject<Orders>) -> laravel::Result<()> {
     // ...
 }
 ```

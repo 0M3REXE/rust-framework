@@ -88,14 +88,14 @@ pub trait ServiceProvider: Send + Sync + 'static {
     /// ```
     /// use laravel::container::Container;
     /// use laravel::foundation::ServiceProvider;
-    /// # pub struct Mailer;
-    /// # impl Mailer { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
+    /// # pub struct Search;
+    /// # impl Search { fn validate(&self) -> laravel::Result<()> { Ok(()) } }
     ///
-    /// pub struct MailServiceProvider;
+    /// pub struct SearchServiceProvider;
     ///
-    /// impl ServiceProvider for MailServiceProvider {
+    /// impl ServiceProvider for SearchServiceProvider {
     ///     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-    ///         app.resolve::<Mailer>().await?.validate()
+    ///         app.resolve::<Search>().await?.validate()
     ///     }
     /// }
     /// ```

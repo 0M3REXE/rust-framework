@@ -236,14 +236,17 @@ pub async fn login(auth: Auth<User>, login: ValidRequest<Login>) -> laravel::Res
 Outside a handler, match the result instead. A [queued job](queues.md) can release itself until the limit allows it to run:
 
 ```rust
-async fn handle(self, mailer: Inject<Mailer>, attempt: &Attempt) -> laravel::Result<()> {
+use laravel::mail;
+
+async fn handle(self, attempt: &Attempt) -> laravel::Result<()> {
     match rate_limit::attempt("newsletter", Limit::per_second(14)).await? {
-        Ok(_) => mailer.send(self.message).await,
-        Err(too_many) => {
-            attempt.release(too_many.retry_after());
-            Ok(())
+        Ok(_) => {
+            mail::to(&self.email).send(Newsletter { issue: self.issue }).await?;
         }
+        Err(too_many) => attempt.release(too_many.retry_after()),
     }
+
+    Ok(())
 }
 ```
 
