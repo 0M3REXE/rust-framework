@@ -50,6 +50,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                     .extend(attr.parse_args_with(syn::punctuated::Punctuated::<Entry, Token![,]>::parse_terminated)?)?;
             }
         }
+        parsed.check_messages()?;
         let has_rules = !parsed.rules.is_empty()
             || parsed.each.is_some()
             || parsed.nested
@@ -127,6 +128,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 }
                 Some(entries) => {
                     let mut entries = ParsedRules::default().with_entries(entries)?;
+                    entries.check_messages()?;
                     if entries.each.is_some() || entries.nested {
                         return Err(syn::Error::new_spanned(
                             field,
@@ -322,6 +324,7 @@ enum Entry {
     Builtin(syn::Ident, TokenStream, bool),
     Nested(Span),
     Custom(Expr),
+    NamedCustom(syn::Ident, Expr),
     Each(Span, Option<Vec<Entry>>),
     Label(LitStr),
     Messages(Vec<MessageEntry>),
@@ -333,6 +336,7 @@ impl Parse for Entry {
         if let Ok(ident) = lookahead.call(syn::Ident::parse_any)
             && !lookahead.peek(Token![::])
         {
+            let ident = ident.unraw();
             let name = ident.to_string();
             if let Some((kind, implicit)) = builtin(&name) {
                 input.call(syn::Ident::parse_any)?;
@@ -341,6 +345,19 @@ impl Parse for Entry {
             }
             if let Some(entry) = Self::parse_setting(&ident, input)? {
                 return Ok(entry);
+            }
+            if lookahead.peek(Token![=]) && !lookahead.peek(Token![==]) {
+                if DECODING_MESSAGES.contains(&name.as_str())
+                    || ["form", "public", "authorize"].contains(&name.as_str())
+                {
+                    return Err(syn::Error::new_spanned(
+                        ident,
+                        format!("`{name}` is reserved and cannot name a custom validation rule"),
+                    ));
+                }
+                input.call(syn::Ident::parse_any)?;
+                input.parse::<Token![=]>()?;
+                return Ok(Self::NamedCustom(ident, input.parse()?));
             }
             if let Some(alternative) = rule_alternative(&name)
                 && (name == "in" || !lookahead.peek(syn::token::Paren))
@@ -956,20 +973,8 @@ const DECODING_MESSAGES: [&str; 9] = [
 
 impl Parse for MessageEntry {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-        let rule = input.call(syn::Ident::parse_any)?;
+        let rule = input.call(syn::Ident::parse_any)?.unraw();
         let name = rule.to_string();
-        let rules = BUILTINS
-            .iter()
-            .map(|(name, ..)| *name)
-            .filter(|name| *name != "bail")
-            .chain(DECODING_MESSAGES);
-        if !rules.clone().any(|known| known == name) {
-            let help = closest(&name, rules).map_or_else(String::new, |known| format!("; did you mean `{known}`?"));
-            return Err(syn::Error::new_spanned(
-                rule,
-                format!("unknown validation message `{name}`{help}"),
-            ));
-        }
         let usage = |span| syn::Error::new(span, format!("expected `{name} = \"...\"`"));
         input.parse::<Token![=]>().map_err(|_| usage(rule.span()))?;
         let text = input.parse().map_err(|error: syn::Error| usage(error.span()))?;
@@ -981,6 +986,7 @@ impl Parse for MessageEntry {
 struct ParsedRules {
     rules: Vec<TokenStream>,
     builtins: std::collections::HashSet<String>,
+    custom_names: Vec<String>,
     required_position: usize,
     nested: bool,
     each: Option<Option<Vec<Entry>>>,
@@ -989,6 +995,26 @@ struct ParsedRules {
 }
 
 impl ParsedRules {
+    fn check_messages(&self) -> syn::Result<()> {
+        for message in &self.messages {
+            let name = message.rule.to_string();
+            let rules = BUILTINS
+                .iter()
+                .map(|(name, ..)| *name)
+                .filter(|name| *name != "bail")
+                .chain(DECODING_MESSAGES)
+                .chain(self.custom_names.iter().map(String::as_str));
+            if !rules.clone().any(|known| known == name) {
+                let help = closest(&name, rules).map_or_else(String::new, |known| format!("; did you mean `{known}`?"));
+                return Err(syn::Error::new_spanned(
+                    &message.rule,
+                    format!("unknown validation message `{name}`{help}"),
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn presentation(&self, name: &str, item: bool) -> TokenStream {
         let label_method = if item { quote!(item_label) } else { quote!(label) };
         let message_method = if item { quote!(item_message) } else { quote!(message) };
@@ -1031,6 +1057,15 @@ impl ParsedRules {
                 Entry::Custom(expression) => self
                     .rules
                     .push(quote!(::laravel::validation::Rule::custom(#expression))),
+                Entry::NamedCustom(ident, expression) => {
+                    let name = ident.to_string();
+                    if self.custom_names.contains(&name) {
+                        return Err(syn::Error::new_spanned(ident, "duplicate validation rule"));
+                    }
+                    self.rules
+                        .push(quote!(::laravel::validation::Rule::custom_named(#name, #expression)));
+                    self.custom_names.push(name);
+                }
                 Entry::Label(label) => {
                     if self.label.is_some() {
                         return Err(syn::Error::new_spanned(label, "duplicate validation label"));
@@ -1301,6 +1336,124 @@ mod tests {
     }
 
     #[test]
+    fn named_custom_rules_bind_messages_in_either_order_and_across_attributes() {
+        for attributes in [
+            quote!(#[validate(required, phone = PhoneNumberRule, messages(phone = "Invalid phone."))]),
+            quote!(#[validate(required, messages(phone = "Invalid phone."), phone = PhoneNumberRule)]),
+            quote!(#[validate(required, messages(phone = "Invalid phone."))] #[validate(phone = PhoneNumberRule)]),
+            quote!(#[validate(required, phone = PhoneNumberRule)] #[validate(messages(phone = "Invalid phone."))]),
+        ] {
+            let result = expand(syn::parse2(quote!(struct Input { #attributes value: String })).unwrap())
+                .unwrap()
+                .to_string();
+            assert!(
+                result.contains("Rule :: custom_named (\"phone\" , PhoneNumberRule)"),
+                "{result}"
+            );
+            assert!(
+                result.contains(". message (\"value\" , \"phone\" , \"Invalid phone.\")"),
+                "{result}"
+            );
+        }
+        let result = expand(syn::parse_quote!(
+            struct Input {
+                #[validate(phone = rules::phone().region("US"), max_lenght = CustomRule, min = CustomRule)]
+                value: String,
+            }
+        ))
+        .unwrap()
+        .to_string();
+        assert!(result.contains("Rule :: custom_named (\"phone\" , rules :: phone () . region (\"US\"))"));
+        assert!(result.contains("Rule :: custom_named (\"max_lenght\" , CustomRule)"));
+        assert!(result.contains("Rule :: custom_named (\"min\" , CustomRule)"));
+    }
+
+    #[test]
+    fn named_custom_rules_and_messages_have_independent_field_and_item_scopes() {
+        for entries in [
+            quote!(phone = ItemPhone, messages(phone = "Invalid item.")),
+            quote!(messages(phone = "Invalid item."), phone = ItemPhone),
+        ] {
+            let result = expand(
+                syn::parse2(quote!(
+                    struct Input {
+                        #[validate(messages(phone = "Invalid list."), phone = ListPhone, each(#entries))]
+                        values: Vec<String>,
+                    }
+                ))
+                .unwrap(),
+            )
+            .unwrap()
+            .to_string();
+            assert!(result.contains("Rule :: custom_named (\"phone\" , ListPhone)"));
+            assert!(result.contains("Rule :: custom_named (\"phone\" , ItemPhone)"));
+            assert!(result.contains(". message (\"values\" , \"phone\" , \"Invalid list.\")"));
+            assert!(result.contains(". item_message (\"values\" , \"phone\" , \"Invalid item.\")"));
+        }
+        for (attributes, expected) in [
+            (
+                quote!(#[validate(phone = Phone, each(messages(phone = "Invalid.")))]),
+                "unknown validation message `phone`",
+            ),
+            (
+                quote!(#[validate(messages(phone = "Invalid."), each(phone = Phone))]),
+                "unknown validation message `phone`",
+            ),
+            (
+                quote!(#[validate(phone = Phone, phone = OtherPhone)]),
+                "duplicate validation rule",
+            ),
+            (
+                quote!(#[validate(phone = Phone)] #[validate(phone = OtherPhone)]),
+                "duplicate validation rule",
+            ),
+            (
+                quote!(#[validate(each(phone = Phone, phone = OtherPhone))]),
+                "duplicate validation rule",
+            ),
+            (
+                quote!(#[validate(messages(phoen = "Invalid."))] #[validate(phone = Phone)]),
+                "unknown validation message `phoen`; did you mean `phone`?",
+            ),
+            (
+                quote!(#[validate(each(messages(phoen = "Invalid."), phone = Phone))]),
+                "unknown validation message `phoen`; did you mean `phone`?",
+            ),
+            (
+                quote!(#[validate(phone = Phone, messages(phone = "a", phone = "b"))]),
+                "duplicate validation message",
+            ),
+        ] {
+            let error = expand(syn::parse2(quote!(struct Input { #attributes values: Vec<String> })).unwrap())
+                .err()
+                .map(|error| error.to_string());
+            assert_eq!(error.as_deref(), Some(expected), "{attributes}");
+        }
+    }
+
+    #[test]
+    fn named_custom_rules_cannot_use_reserved_names() {
+        for name in BUILTINS
+            .iter()
+            .map(|(name, ..)| *name)
+            .chain(DECODING_MESSAGES)
+            .chain(SETTINGS)
+            .chain(["form", "public", "authorize"])
+        {
+            for spelling in [name.to_owned(), format!("r#{name}")] {
+                let ident: syn::Ident = syn::parse_str(&spelling).unwrap();
+                let result = expand(syn::parse_quote!(
+                    struct Input {
+                        #[validate(#ident = CustomRule)]
+                        value: String,
+                    }
+                ));
+                assert!(result.is_err(), "{spelling}");
+            }
+        }
+    }
+
+    #[test]
     fn database_rules_bind_the_field_type_and_default_to_the_rust_field_name() {
         let result = expand(syn::parse_quote!(
             #[serde(rename_all = "camelCase")]
@@ -1412,11 +1565,11 @@ mod tests {
                 "unknown validation rule `emial`; did you mean `email`?",
             ),
             (
-                quote!(#[validate(max_lenght = 10)]),
+                quote!(#[validate(max_lenght)]),
                 "unknown validation rule `max_lenght`; did you mean `max_length`?",
             ),
             (
-                quote!(#[validate(min = 3)]),
+                quote!(#[validate(min)]),
                 "unknown validation rule `min`; use `min_length`, `min_items` or `min_value`",
             ),
             (
@@ -1448,7 +1601,7 @@ mod tests {
                 "unknown validation rule `foo`; custom rules are types or expressions, such as `Slug` or `Slug::new()`",
             ),
             (
-                quote!(#[validate(Slug = 3)]),
+                quote!(#[validate(Slug::RULE = 3)]),
                 "custom rules must be Rust expressions, such as `Slug::new()`",
             ),
             (quote!(#[validate(max_length)]), "expected `max_length = 10`"),

@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use futures_util::future::BoxFuture;
+use futures_util::{FutureExt, future::BoxFuture};
 
 use serde_json::Value;
 
@@ -1243,7 +1243,29 @@ impl Rule {
     /// let rules = Rules::new().field("name", [Rule::bail(), Rule::string(), Rule::custom(Available)]);
     /// ```
     pub fn custom(rule: impl ValidationRule + 'static) -> Self {
-        Self(Kind::Custom(CustomRule(Arc::new(rule))))
+        Self(Kind::Custom(CustomRule(Arc::new(rule), None)))
+    }
+
+    /// Name a custom rule so [`super::Rules::message`] can override its template.
+    ///
+    /// The rule must reject input with [`Field::reject`] to use the override.
+    /// In a derive attribute, write `phone = PhoneNumberRule` to name a rule.
+    /// If the rule wraps another custom rule, the outer name takes precedence.
+    ///
+    /// ```
+    /// use laravel::validation::{Field, Rule, RuleError, Rules, ValidationRule};
+    /// struct Available;
+    /// impl ValidationRule for Available {
+    ///     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+    ///         Err(field.reject("The :attribute is unavailable."))
+    ///     }
+    /// }
+    /// let rules = Rules::new()
+    ///     .field("name", [Rule::custom_named("available", Available)])
+    ///     .message("name", "available", "Choose another :attribute.");
+    /// ```
+    pub fn custom_named(name: &'static str, rule: impl ValidationRule + 'static) -> Self {
+        Self(Kind::Custom(CustomRule(Arc::new(rule), Some(name))))
     }
 
     /// Require a value that no row of `table` has in `column`, such as an email address that no
@@ -1349,7 +1371,13 @@ impl Kind {
         use super::{collections, dates, files, numeric, presence, text};
         let failure = match self {
             Self::Bail => None,
-            Self::Custom(rule) => return rule.0.validate(field).await,
+            Self::Custom(rule) => {
+                let field = Field {
+                    message_key: field.message_key.or(rule.1),
+                    ..*field
+                };
+                return rule.0.validate(&field).await;
+            }
 
             Self::Required => presence::required(field),
             Self::Filled => presence::filled_when_present(field),
@@ -1450,12 +1478,12 @@ impl Kind {
             Self::Same(other) => text::same(field, other),
             Self::Different(other) => text::different(field, other),
             Self::Confirmed => text::confirmed(field),
-            // Boxed, so the auth and database futures don't nest inside every validation future.
-            Self::CurrentPassword => Box::pin(super::passwords::current_password(field)).await?,
+            // Erase auth and database futures so callers don't inherit their type depth...
+            Self::CurrentPassword => super::passwords::current_password(field).boxed().await?,
             #[cfg(feature = "database")]
-            Self::Unique(rule) => Box::pin(rule.check(field)).await?,
+            Self::Unique(rule) => rule.check(field).boxed().await?,
             #[cfg(feature = "database")]
-            Self::Exists(rule) => Box::pin(rule.check(field)).await?,
+            Self::Exists(rule) => rule.check(field).boxed().await?,
 
             Self::MinValue(min) => numeric::min_value(field, min),
             Self::MaxValue(max) => numeric::max_value(field, max),
@@ -1655,7 +1683,7 @@ impl ValidationRule for __PasswordType {
 /// `CustomRule` stores the rule behind the built-in rule enum and boxes its
 /// async future.
 #[derive(Clone)]
-pub struct CustomRule(Arc<dyn ErasedRule>);
+pub struct CustomRule(Arc<dyn ErasedRule>, Option<&'static str>);
 
 trait ErasedRule: Send + Sync {
     fn validate<'a>(&'a self, field: &'a Field<'_>) -> BoxFuture<'a, Result<(), RuleError>>;

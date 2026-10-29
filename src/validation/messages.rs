@@ -38,19 +38,34 @@ impl Message {
             .messages
             .get(self.rule)
             .map_or_else(|| default(self.rule), String::as_str);
-        let attribute = presentation.label.clone().unwrap_or_else(|| display_name(path));
-        let index = path.split('.').find_map(|part| part.parse::<usize>().ok());
-        let mut parameters = self.parameters.clone();
-        parameters.push(("attribute", attribute.clone()));
-        parameters.push(("Attribute", capitalize(&attribute)));
-        parameters.push(("ATTRIBUTE", attribute.to_uppercase()));
-        if let Some(index) = index {
-            parameters.push(("index", index.to_string()));
-            parameters.push(("position", (index as u128 + 1).to_string()));
-        }
-
-        replace_placeholders(template, &parameters)
+        render(template, path, presentation, &self.parameters)
     }
+}
+
+pub(super) fn render(
+    template: &str,
+    path: &str,
+    presentation: &Presentation,
+    replacements: &[(&str, String)],
+) -> String {
+    let attribute = presentation.label.clone().unwrap_or_else(|| display_name(path));
+    let index = path.split('.').find_map(|part| part.parse::<usize>().ok());
+    let mut parameters = Vec::new();
+    parameters.push(("attribute", attribute.clone()));
+    parameters.push(("Attribute", capitalize(&attribute)));
+    parameters.push(("ATTRIBUTE", attribute.to_uppercase()));
+    if let Some(index) = index {
+        parameters.push(("index", index.to_string()));
+        parameters.push(("position", (index as u128 + 1).to_string()));
+    }
+    parameters.extend(
+        replacements
+            .iter()
+            .filter(|(name, _)| !matches!(*name, "attribute" | "Attribute" | "ATTRIBUTE" | "index" | "position"))
+            .cloned(),
+    );
+
+    replace_placeholders(template, &parameters)
 }
 
 pub(super) fn display_name(path: &str) -> String {

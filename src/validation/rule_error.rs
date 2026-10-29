@@ -1,3 +1,51 @@
+/// A custom validation message template and its placeholder replacements.
+///
+/// Pass a message to [`super::Field::reject`] to fill in field labels and apply
+/// a named rule's message override. Replacement values are never interpolated again.
+///
+/// ```
+/// use laravel::validation::Message;
+/// let message = Message::new("The :attribute must contain :prefix.")
+///     .with("prefix", "+44");
+/// ```
+#[derive(Clone, Debug)]
+pub struct Message {
+    pub(super) template: String,
+    pub(super) replacements: Vec<(&'static str, String)>,
+}
+
+impl Message {
+    /// Set the default message template.
+    pub fn new(template: impl Into<String>) -> Self {
+        Self {
+            template: template.into(),
+            replacements: Vec::new(),
+        }
+    }
+
+    /// Supply a placeholder without its leading colon. The first value wins for repeated names.
+    ///
+    /// Field placeholders `attribute`, `Attribute`, `ATTRIBUTE`, `index`, and `position`
+    /// are reserved and cannot be overridden.
+    #[must_use]
+    pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.replacements.push((name, value.into()));
+        self
+    }
+}
+
+impl From<&str> for Message {
+    fn from(template: &str) -> Self {
+        Self::new(template)
+    }
+}
+
+impl From<String> for Message {
+    fn from(template: String) -> Self {
+        Self::new(template)
+    }
+}
+
 /// A custom rule's field failure or an error while performing its check.
 ///
 /// Use [`RuleError::invalid`] for invalid input. Service and I/O errors use

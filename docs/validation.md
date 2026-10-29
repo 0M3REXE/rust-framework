@@ -1042,7 +1042,7 @@ Rules::new()
     .item_message("tags", "required", "Tag #:position cannot be blank.");
 ```
 
-Message names must match a built-in rule or decoding key. Custom rule errors are literal messages, so use `field.label()` to build them.
+Message names match a built-in rule, a decoding key, or a named custom rule. Custom rules use `field.reject(...)` to apply templates and overrides.
 
 <a name="custom-rules"></a>
 ## Custom rules
@@ -1059,7 +1059,7 @@ impl ValidationRule for Slug {
     async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
         match field.value.and_then(|value| value.as_str()) {
             Some(value) if value.chars().all(|c| c.is_ascii_lowercase() || c == '-') => Ok(()),
-            _ => Err(RuleError::invalid(format!("The {} field must be a slug.", field.label()))),
+            _ => Err(field.reject("The :attribute field must be a slug.")),
         }
     }
 }
@@ -1073,6 +1073,23 @@ struct NewArticle {
 
 A custom rule is any Rust expression, such as a unit struct like `Slug`, a path like `my_package::Slug`, or a configured value like `my_package::Slug::new().max_length(50)`. You don't register it anywhere. Manual builders wrap it with `Rule::custom(Slug)`.
 
+To override a custom rule's message, give the rule a name:
+
+```rust
+#[derive(Deserialize, Validate)]
+struct NewArticle {
+	#[validate(
+		required,
+		slug = Slug,
+		label = "article slug",
+		messages(slug = "Choose a valid :attribute.")
+	)]
+	slug: String,
+}
+```
+
+Custom names cannot use built-in rule names, decoding message keys, or validation settings. Each name must be unique within the field's rules. Messages may appear before or after the named rule, including in separate `#[validate(...)]` attributes. Inside `each(...)`, names and overrides apply only to entries. Manual builders use `Rule::custom_named("slug", Slug)` and `.message("slug", "slug", "Choose a valid :attribute.")`.
+
 A bare lowercase name is never a custom rule. A typo like `requird` fails to compile with a suggestion, and malformed built-in arguments name the expected syntax, such as `max_length = 10`.
 
 The `Field` gives you these values:
@@ -1082,7 +1099,47 @@ The `Field` gives you these values:
 - `input`, the complete normalized request input.
 - `scope`, the current object's path, and `field.get("other")` to read a sibling field.
 
-Return `Ok(())` or `Err(RuleError::invalid(message))`. Rules must be `Send + Sync` and own their configuration. Always write `async fn validate`, even for rules that return immediately.
+Return `Ok(())` to accept the field or `Err(field.reject(template))` to reject it. Templates support `:attribute`, `:Attribute`, `:ATTRIBUTE`, `:index`, and `:position`. A named rule uses its message override when present. `RuleError::invalid(message)` returns literal text without substitutions or overrides.
+
+Use `Message` to supply additional placeholders. Read another field with `field.get(...)` and its label with `field.other_label(...)`:
+
+```rust
+use laravel::validation::{Field, Message, RuleError, ValidationRule};
+
+struct RequiredWhen {
+	other: &'static str,
+	value: &'static str,
+}
+
+impl ValidationRule for RequiredWhen {
+	async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
+		let empty = field.value.is_none_or(|value| {
+			value.is_null()
+				|| value.as_str().is_some_and(|text| text.trim().is_empty())
+				|| value.as_array().is_some_and(|items| items.is_empty())
+				|| value.as_object().is_some_and(|items| items.is_empty())
+		});
+		if empty && field.get(self.other).and_then(|value| value.as_str()) == Some(self.value) {
+			return Err(field.reject(
+				Message::new("The :attribute field is required when :other is :value.")
+					.with("other", field.other_label(self.other))
+					.with("value", self.value),
+			));
+		}
+		Ok(())
+	}
+
+	fn implicit(&self) -> bool {
+		true
+	}
+}
+```
+
+Both lookups are relative to the object declaring the rule. Use the referenced field's primary serde name. `field.get(...)` accepts input submitted under that name or its declared aliases, with the primary name taking precedence. Inside a list of objects, references stay in the current entry. `field.input` provides the complete input when a rule needs values outside that scope.
+
+Pass placeholder names without a colon to `.with(...)`. Repeated names use the first value. Field placeholders are reserved and cannot be overridden. Unknown placeholders stay literal, and replacement values are not interpolated again. Custom replacements also apply to field-specific message overrides.
+
+Rules must be `Send + Sync` and own their configuration. Always write `async fn validate`, even for rules that return immediately. Service and I/O errors can use `?` to abort validation through the application's exception handler.
 
 Like ordinary rules, custom rules skip missing fields, blank strings, and null on nullable fields. To see those values, override `fn implicit(&self) -> bool { true }`. `implicit` controls only whether the rule runs. It doesn't make the field required or stop later rules.
 
@@ -1104,7 +1161,7 @@ impl ValidationRule for UniqueEmail {
             return Ok(()); // The inferred string rule handles invalid types.
         };
         if laravel::resolve::<Users>().await?.email_exists(email).await? {
-            return Err(RuleError::invalid(format!("The {} has already been taken.", field.label())));
+            return Err(field.reject("The :attribute has already been taken."));
         }
         Ok(())
     }
