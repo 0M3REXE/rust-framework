@@ -341,7 +341,11 @@ async fn a_canceled_query_discards_the_transaction_it_joined() -> laravel::Resul
 
             // The insert may or may not have run, so the transaction must not carry on as if it hadn't...
             let error = count("sources").await.expect_err("the transaction is unusable");
-            assert!(error.to_string().contains("no longer usable"), "{error}");
+            assert!(error.to_string().contains("was canceled"), "{error}");
+            assert!(
+                error.to_string().contains("database_joining.rs"),
+                "names the canceled query: {error}"
+            );
             Err(error)
         })
         .await;
@@ -424,6 +428,96 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
                 Ok(())
             })
             .await
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_savepoint_leaves_the_outer_transaction_usable() -> laravel::Result<()> {
+    let directory = TempDir::new("database-joining-dropped-savepoint");
+    let file = directory.join("app.sqlite");
+    let app = application(ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())));
+
+    app.scope(async || {
+        create_tables().await?;
+        db::transaction(async |tx| {
+            db::query!(tx, "INSERT INTO sources (id) VALUES (0)").insert().await?;
+            // SQLite's driver rolls a dropped savepoint back later, on its worker thread, so repeat
+            // to catch the outer transaction's next query arriving first...
+            for id in 1..=200 {
+                let failed: laravel::Result<()> = async {
+                    let mut savepoint = tx.begin().await?;
+                    db::query!(savepoint, "INSERT INTO sources (id) VALUES (0)")
+                        .insert()
+                        .await?;
+                    Ok(())
+                }
+                .await;
+                assert!(failed.is_err(), "the duplicate insert fails");
+                db::query!("INSERT INTO sources (id) VALUES ({id})").insert().await?;
+            }
+            Ok(())
+        })
+        .await?;
+        assert_eq!(count("sources").await?, 201);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_commit_work_runs_exactly_when_a_canceled_transaction_committed() -> laravel::Result<()> {
+    let directory = TempDir::new("database-joining-canceled-commit");
+    let file = directory.join("app.sqlite");
+    let app = application(ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())));
+    let ran = Arc::new(Mutex::new(Vec::new()));
+
+    app.scope(async || {
+        create_tables().await?;
+        // Stop waiting for the transaction after a growing number of polls, so some stops land in
+        // its commit...
+        for id in 0..300_i64 {
+            let ran = Arc::clone(&ran);
+            let transaction = std::pin::pin!(db::transaction(async move |_| {
+                db::query!("INSERT INTO sources (id) VALUES ({id})").insert().await?;
+                db::after_commit(move || async move {
+                    ran.lock().unwrap().push(id);
+                    Ok(())
+                })
+                .await
+            }));
+            let mut transaction = transaction;
+            for _ in 0..id {
+                if futures_util::poll!(transaction.as_mut()).is_ready() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        }
+
+        let mut committed = Vec::new();
+        for _ in 0..200 {
+            committed = db::query!("SELECT id FROM sources ORDER BY id")
+                .select()
+                .await?
+                .iter()
+                .map(|row| row.try_get(0))
+                .collect::<laravel::Result<Vec<i64>>>()?;
+            let mut ran = ran.lock().unwrap().clone();
+            ran.sort_unstable();
+            if ran == committed {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let mut ran = ran.lock().unwrap().clone();
+        ran.sort_unstable();
+        assert!(!committed.is_empty(), "some transactions commit");
+        assert_eq!(
+            ran, committed,
+            "after-commit work runs for exactly the committed transactions"
+        );
+        Ok(())
     })
     .await
 }
@@ -543,6 +637,17 @@ async fn savepoint_recovery_contract() -> laravel::Result<()> {
     })
     .await?;
     assert_eq!(count("sources").await?, 2);
+
+    // PostgreSQL rejects a commit after an error the closure swallowed, and says which query failed...
+    if matches!(db::default_connection()?.driver(), db::Driver::Postgres) {
+        let refused = db::transaction(async |_| {
+            let _ = db::query!("SELECT * FROM missing_table").select().await;
+            Ok(())
+        })
+        .await
+        .expect_err("the commit is refused");
+        assert!(refused.to_string().contains("missing_table"), "{refused}");
+    }
     Ok(())
 }
 

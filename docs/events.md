@@ -148,7 +148,7 @@ order_placed.dispatch_background()?;
 
 There's no `.await`. The call schedules the work immediately with the caller's context and tracing span, and its result says only whether scheduling succeeded. The application's exception handler reports listener errors and panics, and the first failure still skips later listeners. Background dispatch requires a Tokio runtime.
 
-Inside a database transaction, [queued listeners](#queued-listeners) and [after-commit listeners](#handling-events-after-commit) wait for the commit, and a rollback discards them. The event's other listeners start immediately. During graceful shutdown, the server waits for background events up to its deadline, then cancels the rest. [Console commands](console.md#background-work) wait the same way when they finish. Once shutdown begins, `dispatch_background` rejects new events.
+Inside a database transaction, [queued listeners](#queued-listeners) and [after-commit listeners](#handling-events-after-commit) wait for the commit, and a rollback discards them. The event's other listeners start immediately, outside the transaction, so their writes stay if it rolls back. During graceful shutdown, the server waits for background events up to its deadline, then cancels the rest. [Console commands](console.md#background-work) wait the same way when they finish. Once shutdown begins, `dispatch_background` rejects new events.
 
 > [!WARNING]
 > Background events run in the current process, with no durable storage or retries. Nested command invocations, test command invocations, and custom runtimes don't wait for them, so await `dispatch` when completion matters.

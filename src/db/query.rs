@@ -650,7 +650,7 @@ where
         }
 
         if let Some(pinned) = session.pinned() {
-            pinned.start();
+            pinned.start(info.location);
         }
         let started = Instant::now();
         let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
@@ -801,7 +801,7 @@ where
             let _hold = session.pinned().map(|pinned| pinned.hold(Holder::Cursor));
             let pinned = session.pinned().cloned();
             if let Some(pinned) = &pinned {
-                pinned.start();
+                pinned.start(info.location);
             }
             let query = sqlx::query_with(query.sql(), arguments);
             let mut observed = false;
@@ -879,7 +879,7 @@ where
             .await
     }
 
-    pinned.start();
+    pinned.start(info.location);
     let result: BoxFuture<'_, sqlx::Result<Option<String>>> = Box::pin(async move {
         for name in pinned.take_abandoned_cursors() {
             let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
@@ -931,7 +931,7 @@ impl<DB: Backend> Declared<DB> {
             .lock_for_cursor()
             .await
             .map_err(|error| info.locate(error))?;
-        self.pinned.start();
+        self.pinned.start(info.location);
         let result = statement(&mut physical).await;
         finish(&self.pinned, result, info)
     }
