@@ -18,7 +18,8 @@ use crate::time::ExactDuration;
 /// | `queue` | `SMS_QUEUE` | The connection's default queue |
 /// | `senders` | | `telnyx` and `log` |
 ///
-/// The `telnyx` sender reads `TELNYX_API_KEY` and `TELNYX_MESSAGING_PROFILE_ID`. Reading
+/// The `telnyx` sender reads `TELNYX_KEY`, or `TELNYX_API_KEY` when `TELNYX_KEY` isn't set, and
+/// `TELNYX_MESSAGING_PROFILE_ID`. Reading
 /// configuration contacts no provider.
 ///
 /// ```
@@ -137,11 +138,16 @@ impl Telnyx {
         }
     }
 
-    /// A sender using `TELNYX_API_KEY` and, when it's set, `TELNYX_MESSAGING_PROFILE_ID`.
+    /// A sender using `TELNYX_KEY`, or `TELNYX_API_KEY` when `TELNYX_KEY` isn't set, and
+    /// `TELNYX_MESSAGING_PROFILE_ID` when it's set.
     pub fn from_env(env: &Env) -> Self {
         Self {
             messaging_profile_id: env.get("TELNYX_MESSAGING_PROFILE_ID"),
-            ..Self::new(env.get::<String>("TELNYX_API_KEY").unwrap_or_default())
+            ..Self::new(
+                env.get::<String>("TELNYX_KEY")
+                    .or_else(|| env.get("TELNYX_API_KEY"))
+                    .unwrap_or_default(),
+            )
         }
     }
 
@@ -187,7 +193,7 @@ mod tests {
             ("SMS_SENDER", "telnyx"),
             ("SMS_FROM", "+15555550100"),
             ("SMS_QUEUE", "sms"),
-            ("TELNYX_API_KEY", "KEY0123"),
+            ("TELNYX_KEY", "KEY0123"),
             ("TELNYX_MESSAGING_PROFILE_ID", "profile-1"),
         ]);
         let sms = Sms::from_env(&env);
@@ -203,5 +209,16 @@ mod tests {
             ("KEY0123", Some("profile-1"))
         );
         assert!(!format!("{telnyx:?}").contains("KEY0123"));
+    }
+
+    #[test]
+    fn telnyx_falls_back_to_telnyx_api_key() {
+        let key = |vars: &[(&str, &str)]| Telnyx::from_env(&Env::from_iter(vars.iter().copied())).key;
+
+        assert_eq!(key(&[("TELNYX_API_KEY", "KEY_SDK")]), "KEY_SDK");
+        assert_eq!(
+            key(&[("TELNYX_KEY", "KEY_OMEGA"), ("TELNYX_API_KEY", "KEY_SDK")]),
+            "KEY_OMEGA"
+        );
     }
 }

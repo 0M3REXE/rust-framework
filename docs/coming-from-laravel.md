@@ -1083,7 +1083,7 @@ Laravel Classic sends text messages through notification channel packages, such 
 | --- | --- |
 | A notification's `toVonage` returns a `VonageMessage` | `sms::to(number).send(text).await?`, or `send(Message::new(text).from(..))` |
 | `routeNotificationForVonage` returns the number | Pass the number to `sms::to`, in E.164 form |
-| `VONAGE_KEY`, `VONAGE_SECRET`, and `VONAGE_SMS_FROM` | `SMS_SENDER=telnyx`, `TELNYX_API_KEY`, and `SMS_FROM` |
+| `VONAGE_KEY`, `VONAGE_SECRET`, and `VONAGE_SMS_FROM` | `SMS_SENDER=telnyx`, `TELNYX_KEY`, and `SMS_FROM` |
 | `ShouldQueue` on the notification | `sms::to(..).queue(..).await?`. The job holds the checked message, encrypted with the application key |
 | `Notification::fake()` | `sms::fake()` with `assert_sent_where(\|sms\| ...)` |
 

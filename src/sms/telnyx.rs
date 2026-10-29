@@ -30,7 +30,7 @@ impl TelnyxTransport {
         if self.settings.key.is_empty() {
             return Err(Error::msg(
                 500,
-                "the Telnyx sender has no API key; set `TELNYX_API_KEY`",
+                "the Telnyx sender has no API key; set `TELNYX_KEY` or `TELNYX_API_KEY`",
             ));
         }
         let mut body = json!({ "to": sms.to().as_str(), "text": sms.text() });

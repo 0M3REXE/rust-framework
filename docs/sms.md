@@ -34,7 +34,7 @@ sms::to("+15555550123").send("Your sign-in code is 913642").await?;
 | `from` | `SMS_FROM` | None |
 | `queue_connection` | `SMS_QUEUE_CONNECTION` | The default queue connection |
 | `queue` | `SMS_QUEUE` | The connection's default queue |
-| `senders["telnyx"]` | `TELNYX_API_KEY`, `TELNYX_MESSAGING_PROFILE_ID` | No key and no messaging profile |
+| `senders["telnyx"]` | `TELNYX_KEY` or `TELNYX_API_KEY`, and `TELNYX_MESSAGING_PROFILE_ID` | No key and no messaging profile |
 
 The `log` sender is the default. It logs each message's `from` value, recipient, and ID at `info`, and its text at `debug`. It sends nothing.
 
@@ -49,8 +49,10 @@ Create an API key in the Telnyx portal, then select the sender:
 ```dotenv
 SMS_SENDER=telnyx
 SMS_FROM=+15555550100
-TELNYX_API_KEY=KEY0123
+TELNYX_KEY=KEY0123
 ```
+
+The sender also reads `TELNYX_API_KEY`, the variable that Telnyx's SDKs use, when `TELNYX_KEY` isn't set.
 
 The `telnyx` sender calls Telnyx's `POST /v2/messages` with the API key as a bearer token. Each request has a ten-second timeout. Telnyx needs to know which number the message comes from, so set at least one of these:
 

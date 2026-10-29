@@ -15,7 +15,7 @@ fn configure() -> ApplicationBuilder {
         .replace_env(Env::from_iter([
             ("SMS_SENDER", "telnyx"),
             ("SMS_FROM", "+15555550100"),
-            ("TELNYX_API_KEY", "KEY_TEST"),
+            ("TELNYX_KEY", "KEY_TEST"),
         ]))
         .with_config(|config, _| config.app.key = Some(Encrypter::generate_key(Cipher::Aes256Cbc)))
 }
@@ -115,7 +115,7 @@ async fn a_missing_telnyx_key_fails_the_send_not_the_startup() {
 
             let error = sms::to("+15555550123").send("Hi").await.unwrap_err();
 
-            assert!(error.to_string().contains("set `TELNYX_API_KEY`"), "{error}");
+            assert!(error.to_string().contains("set `TELNYX_KEY`"), "{error}");
             http.assert_sent_count(0);
         })
         .await;
