@@ -1,6 +1,5 @@
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::{Deref, DerefMut};
 use std::panic::Location;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -11,13 +10,12 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use sqlx::pool::PoolConnection;
 use sqlx::{AssertSqlSafe, Column, ColumnIndex, Decode, Either, Encode, Execute, Executor, Row, Type, ValueRef};
-use tokio::sync::OwnedMutexGuard;
 use tracing::Instrument;
 
 use crate::Result;
 
 use super::routing::RoutingState;
-use super::transaction::{Holder, Physical, Pinned};
+use super::transaction::{Holder, Locked, Pinned};
 use super::{Backend, Binding, Connection, Driver, Entry, QueryInfo};
 
 pub(super) enum Source<'c, DB: Backend> {
@@ -33,53 +31,32 @@ pub(super) enum Source<'c, DB: Backend> {
 
 enum Session<DB: Backend> {
     Pooled(PoolConnection<DB>),
-    Transaction(OwnedMutexGuard<Physical<DB>>, Pinned<DB>),
+    Transaction(Locked<DB>),
 }
 
 impl<DB: Backend> Session<DB> {
-    /// The transaction level this session runs in, if any.
-    const fn pinned(&self) -> Option<&Pinned<DB>> {
+    /// Run one statement and locate its error. In a transaction, the statement counts as running until it
+    /// returns, and its error is recorded against the transaction.
+    async fn run<T>(
+        &mut self,
+        info: &QueryInfo,
+        query: sqlx::query::Query<'static, DB, DB::Arguments>,
+        execute: &(
+             impl for<'s> Fn(
+            &'s mut DB::Connection,
+            sqlx::query::Query<'static, DB, DB::Arguments>,
+        ) -> BoxFuture<'s, sqlx::Result<T>>
+             + Sync
+         ),
+    ) -> Result<T> {
         match self {
-            Self::Pooled(_) => None,
-            Self::Transaction(_, pinned) => Some(pinned),
-        }
-    }
-
-    fn finish<T>(&self, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
-        match self {
-            Self::Pooled(_) => result.map_err(|error| info.error(error)),
-            Self::Transaction(_, pinned) => finish(pinned, result, info),
-        }
-    }
-}
-
-/// Settle a transaction statement the database answered, locate its error, and record how the
-/// error affects the transaction.
-fn finish<DB: Backend, T>(pinned: &Pinned<DB>, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
-    pinned.settle();
-    result.map_err(|error| {
-        let error = info.error(error);
-        pinned.record(&error);
-        error
-    })
-}
-
-impl<DB: Backend> Deref for Session<DB> {
-    type Target = DB::Connection;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Pooled(connection) => connection,
-            Self::Transaction(physical, _) => physical,
-        }
-    }
-}
-
-impl<DB: Backend> DerefMut for Session<DB> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Pooled(connection) => connection,
-            Self::Transaction(physical, _) => physical,
+            Self::Pooled(connection) => execute(connection, query).await.map_err(|error| info.error(error)),
+            Self::Transaction(locked) => {
+                let (connection, state) = locked.statement(info.location);
+                let result = execute(connection, query).await;
+                state.answered();
+                locked.finish(result, info)
+            }
         }
     }
 }
@@ -124,8 +101,7 @@ impl<DB: Backend> Source<'_, DB> {
                 Ok((Session::Pooled(physical), state))
             }
             Self::Transaction { pinned, entry, .. } => {
-                let physical = pinned.lock().await?;
-                Ok((Session::Transaction(physical, pinned), entry.routing()))
+                Ok((Session::Transaction(pinned.lock().await?), entry.routing()))
             }
         }
     }
@@ -601,7 +577,8 @@ where
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
         ) -> BoxFuture<'s, sqlx::Result<T>>
-        + Send,
+        + Send
+        + Sync,
     ) -> Result<T> {
         let span = self.span();
         // A type-erased future keeps SQLx's deep connection types out of every caller's future type...
@@ -618,7 +595,8 @@ where
             &'s mut DB::Connection,
             sqlx::query::Query<'static, DB, DB::Arguments>,
         ) -> BoxFuture<'s, sqlx::Result<T>>
-        + Send,
+        + Send
+        + Sync,
     ) -> Result<T> {
         let mut info = self.info(read);
         self.source = self.source.resolve(&info.sql).map_err(|error| info.locate(error))?;
@@ -649,13 +627,11 @@ where
             state.mark_modified(true);
         }
 
-        if let Some(pinned) = session.pinned() {
-            pinned.start(info.location);
-        }
         let started = Instant::now();
-        let result = execute(&mut session, sqlx::query_with(sql.clone(), arguments)).await;
+        let result = session
+            .run(&info, sqlx::query_with(sql.clone(), arguments), &execute)
+            .await;
         info.elapsed = started.elapsed().into();
-        let result = session.finish(result, &info);
         drop(session);
 
         let result = match result {
@@ -667,13 +643,10 @@ where
                     .await
                     .map_err(|error| info.locate(error))?;
                 let started = Instant::now();
-                let result = execute(
-                    &mut session,
-                    sqlx::query_with(sql, retry_arguments.expect("replay arguments were saved")),
-                )
-                .await;
+                let retry = sqlx::query_with(sql, retry_arguments.expect("replay arguments were saved"));
+                let result = session.run(&info, retry, &execute).await;
                 info.elapsed += started.elapsed();
-                session.finish(result, &info)
+                result
             }
             result => result,
         };
@@ -753,15 +726,15 @@ where
 
             let (mut session, cursor) = match source {
                 Source::Transaction { pinned, .. } => {
-                    let mut physical = pinned.lock().await.map_err(|error| info.locate(error))?;
+                    let mut locked = pinned.lock().await.map_err(|error| info.locate(error))?;
                     let cursor = if matches!(DB::DRIVER, Driver::Postgres) {
                         let retry = DB::clone_arguments(&arguments);
-                        let declared = declare(&pinned, &mut **physical, &info.sql, retry, &info).await?;
-                        declared.map(|name| Declared { name, pinned: pinned.clone(), open: true })
+                        let declared = declare(&mut locked, &info.sql, retry, &info).await?;
+                        declared.map(|name| Declared { name, pinned, open: true })
                     } else {
                         None
                     };
-                    (Session::Transaction(physical, pinned), cursor)
+                    (Session::Transaction(locked), cursor)
                 }
                 source => (source.acquire(true, self.force_write).await.map_err(|error| info.locate(error))?.0, None),
             };
@@ -798,20 +771,26 @@ where
 
             // Other queries in the transaction fail while this cursor holds its connection, instead of
             // waiting for it forever, such as from an `each` callback.
-            let _hold = session.pinned().map(|pinned| pinned.hold(Holder::Cursor));
-            let pinned = session.pinned().cloned();
-            if let Some(pinned) = &pinned {
-                pinned.start(info.location);
-            }
+            let _hold = match &session {
+                Session::Transaction(locked) => Some(locked.pinned().hold(Holder::Cursor)),
+                Session::Pooled(_) => None,
+            };
+            let (connection, mut state) = match &mut session {
+                Session::Pooled(connection) => (&mut **connection, None),
+                Session::Transaction(locked) => {
+                    let (connection, state) = locked.statement(info.location);
+                    (connection, Some(state))
+                }
+            };
             let query = sqlx::query_with(query.sql(), arguments);
             let mut observed = false;
-            let mut rows = query.fetch(&mut *session);
+            let mut rows = query.fetch(connection);
             let error = loop {
                 match rows.try_next().await {
                     Ok(row) => {
                         if !observed {
-                            if let Some(pinned) = &pinned {
-                                pinned.settle();
+                            if let Some(state) = state.take() {
+                                state.answered();
                             }
                             info.elapsed = started.elapsed().into();
                             entry.record_query(&info);
@@ -826,10 +805,16 @@ where
                 }
             };
             drop(rows);
+            if let Some(state) = state {
+                state.answered();
+            }
 
             if let Some(error) = error {
                 info.elapsed = started.elapsed().into();
-                session.finish::<()>(Err(error), &info)?;
+                match &mut session {
+                    Session::Pooled(_) => Err(info.error(error))?,
+                    Session::Transaction(locked) => locked.finish::<()>(Err(error), &info)?,
+                }
             }
         };
 
@@ -858,8 +843,7 @@ static CURSORS: AtomicU64 = AtomicU64::new(1);
 /// that rejection from aborting the transaction. Declaring only plans the query, so reading it
 /// afterwards doesn't run anything twice.
 async fn declare<DB: Backend>(
-    pinned: &Pinned<DB>,
-    connection: &mut DB::Connection,
+    locked: &mut Locked<DB>,
     sql: &str,
     arguments: DB::Arguments,
     info: &QueryInfo,
@@ -879,9 +863,10 @@ where
             .await
     }
 
-    pinned.start(info.location);
+    let unclosed = locked.pinned().take_unclosed_cursors();
+    let (connection, state) = locked.statement(info.location);
     let result: BoxFuture<'_, sqlx::Result<Option<String>>> = Box::pin(async move {
-        for name in pinned.take_abandoned_cursors() {
+        for name in unclosed {
             let exists = format!("SELECT 1 FROM pg_cursors WHERE name = '{name}'");
             if statement::<DB>(connection, exists).await?.is_some() {
                 statement::<DB>(connection, format!("CLOSE {name}")).await?;
@@ -908,7 +893,8 @@ where
         }
     });
     let result = result.await;
-    finish(pinned, result, info)
+    state.answered();
+    locked.finish(result, info)
 }
 
 /// A PostgreSQL server-side cursor declared in a transaction. One dropped before it closes is closed
@@ -926,14 +912,15 @@ impl<DB: Backend> Declared<DB> {
         info: &QueryInfo,
         statement: impl for<'s> FnOnce(&'s mut DB::Connection) -> BoxFuture<'s, sqlx::Result<T>>,
     ) -> Result<T> {
-        let mut physical = self
+        let mut locked = self
             .pinned
             .lock_for_cursor()
             .await
             .map_err(|error| info.locate(error))?;
-        self.pinned.start(info.location);
-        let result = statement(&mut physical).await;
-        finish(&self.pinned, result, info)
+        let (connection, state) = locked.statement(info.location);
+        let result = statement(connection).await;
+        state.answered();
+        locked.finish(result, info)
     }
 }
 

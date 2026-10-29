@@ -14,72 +14,61 @@ use crate::{Error, Result};
 use super::callbacks::{self, Callbacks, Frame};
 use super::query::Source;
 use super::routing::ActiveTransaction;
-use super::{Backend, Connection, Query};
+use super::{Backend, Connection, Query, QueryInfo};
 
-/// Whether the physical transaction's server state is uncertain, so it must be discarded.
-#[derive(Default)]
-pub(super) struct Invalidation {
-    /// Set by an interrupted lifecycle command, a lost connection, or an error that aborts the transaction.
-    uncertain: AtomicBool,
-    /// Set while a statement runs, so a statement canceled before the database answers leaves it set.
-    in_flight: AtomicBool,
-    /// Where the statement in flight was built.
-    in_flight_at: std::sync::Mutex<Option<&'static Location<'static>>>,
-    /// The statement error that made the transaction uncertain, such as a lost connection.
-    cause: std::sync::Mutex<Option<Error>>,
+/// Where a transaction's physical connection stands. Only code holding the connection's lock reads
+/// or changes it.
+pub(super) enum State {
+    /// Statements can run.
+    Usable,
+    /// A statement built at this location is running. A statement dropped before the database answers
+    /// leaves this behind, because it may or may not have run.
+    Running(&'static Location<'static>),
+    /// The server's transaction state is unknown, so the connection must be discarded.
+    Uncertain(Uncertainty),
 }
 
-impl Invalidation {
-    pub(super) fn is_set(&self) -> bool {
-        self.uncertain.load(Ordering::Acquire) || self.in_flight.load(Ordering::Acquire)
+pub(super) enum Uncertainty {
+    /// A command that begins, commits or rolls back a level was interrupted.
+    Lifecycle,
+    /// A statement failed in a way that leaves the transaction uncertain, such as a lost connection.
+    Failed(Error),
+    /// A level ended while its connection was busy or a savepoint inside it was open, so it couldn't roll back.
+    Abandoned,
+}
+
+impl State {
+    const fn is_usable(&self) -> bool {
+        matches!(self, Self::Usable)
     }
 
-    fn set(&self) {
-        self.uncertain.store(true, Ordering::Release);
-    }
-
-    fn clear(&self) {
-        self.uncertain.store(false, Ordering::Release);
-    }
-
-    pub(super) fn record<DB: Backend>(&self, error: &Error) {
-        if DB::invalidates_transaction(error) || super::is_lost_connection(error) {
-            *self.cause.lock().unwrap_or_else(PoisonError::into_inner) = Some(error.clone());
-            self.set();
+    /// The database answered the running statement.
+    pub(super) fn answered(&mut self) {
+        if matches!(self, Self::Running(_)) {
+            *self = Self::Usable;
         }
     }
 
-    /// The error for using an uncertain transaction, naming what made it uncertain.
-    fn error(&self) -> Error {
-        if self.in_flight.load(Ordering::Acquire) {
-            let at = *self.in_flight_at.lock().unwrap_or_else(PoisonError::into_inner);
-            let at = at.map_or_else(String::new, |at| format!(" at {at}"));
-            return Error::msg(
-                500,
-                format!(
-                    "the query{at} was canceled before the database answered, such as by a timeout, so it may \
-                     or may not have run; roll this transaction back and start again"
-                ),
-            )
-            .without_location();
-        }
-        if let Some(cause) = &*self.cause.lock().unwrap_or_else(PoisonError::into_inner) {
-            return Error::msg(
-                500,
-                format!(
-                    "an earlier query left this transaction's state uncertain; roll it back and start again. \
-                     The query {}",
-                    describe(cause)
-                ),
-            )
-            .without_location();
-        }
-        Error::msg(
-            500,
-            "a command that begins, commits or rolls back a transaction was interrupted, such as by a timeout, \
-             so this transaction's state is uncertain; roll it back and start again",
-        )
-        .without_location()
+    fn ensure_usable(&self) -> Result<()> {
+        let message = match self {
+            Self::Usable => return Ok(()),
+            Self::Running(at) => format!(
+                "the query at {at} was canceled before the database answered, such as by a timeout, so it may or \
+                 may not have run; roll this transaction back and start again"
+            ),
+            Self::Uncertain(Uncertainty::Failed(cause)) => format!(
+                "an earlier query left this transaction's state uncertain; roll it back and start again. The query {}",
+                describe(cause)
+            ),
+            Self::Uncertain(Uncertainty::Lifecycle) => "a command that begins, commits or rolls back a transaction \
+                 was interrupted, such as by a timeout, so this transaction's state is uncertain; roll it back and \
+                 start again"
+                .to_owned(),
+            Self::Uncertain(Uncertainty::Abandoned) => "a transaction level on this connection ended while the \
+                 connection was still in use, so it couldn't roll back; roll this transaction back and start again"
+                .to_owned(),
+        };
+        Err(Error::msg(500, message).without_location())
     }
 }
 
@@ -192,19 +181,7 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
 
         erased(async {
             // Locking the outer level fails while another branch of a `join!` holds a savepoint open.
-            let mut physical = outer.lock().await?;
-            // An interrupted begin leaves server state uncertain, including the parent of a savepoint...
-            shared.invalidated.set();
-            let result = DB::TransactionManager::begin(&mut physical, None)
-                .await
-                .map_err(Error::from);
-            if result.as_ref().is_ok() || result.as_ref().is_err_and(rejected_by_database) {
-                shared.invalidated.clear();
-            }
-            if result.is_ok() {
-                physical.depth = outer.depth + 1;
-            }
-            result
+            outer.lock().await?.lifecycle(Lifecycle::Begin).await
         })
         .await?;
         callbacks.frame.open();
@@ -272,9 +249,9 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// Fails when the transaction is no longer usable, when a savepoint begun inside it is still open,
     /// or when a cursor is reading from its connection.
     pub async fn native(&mut self) -> Result<NativeConnection<'_, DB>> {
-        let guard = erased(self.level.pinned.lock()).await?;
+        let locked = erased(self.level.pinned.lock()).await?;
         Ok(NativeConnection {
-            guard,
+            guard: locked.physical,
             _hold: self.level.pinned.hold(Holder::Native),
             transaction: PhantomData,
         })
@@ -374,22 +351,11 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     }
 
     async fn finish_commit(mut self) -> Result<()> {
-        let shared = Arc::clone(&self.level.pinned.shared);
         let committed = erased(async {
-            let mut physical = match self.level.pinned.lock().await {
-                Ok(physical) => physical,
-                Err(unusable) => return Ok(Err(unusable)),
-            };
-            // Interrupted lifecycle commands leave the entire physical transaction's state uncertain...
-            shared.invalidated.set();
-            let result = DB::TransactionManager::commit(&mut physical).await.map_err(Error::from);
-            if result.as_ref().is_ok() || result.as_ref().is_err_and(rejected_by_database) {
-                shared.invalidated.clear();
+            match self.level.pinned.lock().await {
+                Ok(mut locked) => locked.lifecycle(Lifecycle::Commit).await.map(Ok),
+                Err(unusable) => Ok(Err(unusable)),
             }
-            if result.is_ok() {
-                physical.depth -= 1;
-            }
-            result.map(Ok)
         })
         .await;
         match committed {
@@ -407,7 +373,6 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         }
 
         // Return the connection to its pool before after-commit work, which may need it...
-        drop(shared);
         self.level.open = false;
         drop(self.level);
         drop(self.active);
@@ -421,35 +386,37 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
     /// # Errors
     /// Fails when the database cannot roll back, or when a savepoint begun inside this transaction is
     /// still open, which leaves the physical transaction unusable.
-    pub async fn rollback(mut self) -> Result<()> {
-        let shared = Arc::clone(&self.level.pinned.shared);
+    pub async fn rollback(self) -> Result<()> {
+        self.roll_back(None).await
+    }
+
+    pub(super) async fn rollback_after_error(self, error: &Error) -> Result<()> {
+        self.roll_back(Some(error)).await
+    }
+
+    /// Roll back, first recording `error`, which ended the transaction's closure, in case it leaves the
+    /// transaction uncertain.
+    async fn roll_back(mut self, error: Option<&Error>) -> Result<()> {
         let rolled_back = erased(async {
-            if shared.ensure_free().is_err() {
-                // A cursor still holds the connection, so waiting for it could wait forever...
-                shared.invalidated.set();
+            let Some(mut locked) = self.level.pinned.lock_for_rollback().await else {
                 return Ok(());
+            };
+            if let Some(error) = error {
+                locked.record(error);
             }
-            let mut physical = shared.physical.lock().await;
-            if shared.invalidated.is_set() {
+            if !locked.state().is_usable() {
                 return Ok(());
             }
             // Rolling back past an open savepoint would leave that savepoint's owner with a dead level...
-            let innermost = self.level.pinned.ensure_innermost(&physical);
-            shared.invalidated.set();
-            innermost?;
-            DB::TransactionManager::rollback(&mut physical).await?;
-            physical.depth -= 1;
-            shared.invalidated.clear();
-            Ok(())
+            if let Err(error) = locked.ensure_innermost() {
+                locked.physical.state = State::Uncertain(Uncertainty::Abandoned);
+                return Err(error);
+            }
+            locked.lifecycle(Lifecycle::Rollback).await
         })
         .await;
         self.level.open = false;
         rolled_back
-    }
-
-    pub(super) async fn rollback_after_error(self, error: &Error) -> Result<()> {
-        self.level.pinned.shared.invalidated.record::<DB>(error);
-        self.rollback().await
     }
 }
 
@@ -530,11 +497,13 @@ impl<DB: Backend> Deref for Shared<DB> {
 
 pub(super) struct SharedState<DB: Backend> {
     physical: Arc<Mutex<Physical<DB>>>,
-    invalidated: Arc<Invalidation>,
+    /// Set when a level ends while another holder has the connection locked, so it can't record that in
+    /// the connection's [`State`]. The next lock and the connection's drop read it.
+    abandoned: Arc<AtomicBool>,
     /// What holds the connection beyond one statement, which a joined query would wait on forever.
     held: std::sync::Mutex<Option<Holder>>,
     /// PostgreSQL cursors dropped before they finished, to close before the next cursor opens.
-    abandoned: std::sync::Mutex<Vec<String>>,
+    unclosed_cursors: std::sync::Mutex<Vec<String>>,
 }
 
 /// What holds a transaction's connection beyond one statement.
@@ -576,16 +545,17 @@ impl<DB: Backend> SharedState<DB> {
 
 /// Share a pooled connection for a new root transaction.
 pub(super) fn share<DB: Backend>(connection: PoolConnection<DB>) -> Pinned<DB> {
-    let invalidated = Arc::<Invalidation>::default();
+    let abandoned = Arc::<AtomicBool>::default();
     let shared: Arc<Shared<DB>> = Arc::new(SharedState {
         physical: Arc::new(Mutex::new(Physical {
             connection,
-            invalidated: Arc::clone(&invalidated),
+            state: State::Usable,
             depth: 0,
+            abandoned: Arc::clone(&abandoned),
         })),
-        invalidated,
+        abandoned,
         held: std::sync::Mutex::default(),
-        abandoned: std::sync::Mutex::default(),
+        unclosed_cursors: std::sync::Mutex::default(),
     });
     Pinned {
         shared,
@@ -614,10 +584,29 @@ impl<DB: Backend> Clone for Pinned<DB> {
 }
 
 impl<DB: Backend> Pinned<DB> {
-    fn ensure_usable(&self) -> Result<()> {
-        if self.shared.invalidated.is_set() {
-            return Err(self.shared.invalidated.error());
+    /// Lock the connection for a statement in this level. Fails instead of waiting on a
+    /// `Transaction::native` guard or a streaming cursor, when the transaction is unusable, and while a
+    /// savepoint inside this level is open, because the statement would run in that savepoint.
+    pub(super) async fn lock(&self) -> Result<Locked<DB>> {
+        let locked = self.lock_usable().await?;
+        locked.ensure_innermost()?;
+        Ok(locked)
+    }
+
+    /// Lock the connection to read from a server-side cursor this level declared. A savepoint begun
+    /// since then doesn't affect the cursor, but the level must still be open.
+    pub(super) async fn lock_for_cursor(&self) -> Result<Locked<DB>> {
+        let locked = self.lock_usable().await?;
+        if locked.physical.depth < self.depth {
+            return Err(Error::msg(500, ENDED));
         }
+        Ok(locked)
+    }
+
+    async fn lock_usable(&self) -> Result<Locked<DB>> {
+        self.shared.ensure_free()?;
+        let mut locked = self.lock_any().await;
+        locked.state().ensure_usable()?;
         if let Some(failed) = self.failed.get() {
             return Err(Error::msg(
                 500,
@@ -629,46 +618,23 @@ impl<DB: Backend> Pinned<DB> {
             )
             .without_location());
         }
-        Ok(())
+        Ok(locked)
     }
 
-    /// Lock the connection for a statement in this level. Fails instead of waiting on a
-    /// `Transaction::native` guard or a streaming cursor, and while a savepoint inside this level is
-    /// open, because the statement would run in that savepoint.
-    pub(super) async fn lock(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
-        let physical = self.lock_usable().await?;
-        self.ensure_innermost(&physical)?;
-        Ok(physical)
-    }
-
-    /// Lock the connection to read from a server-side cursor this level declared. A savepoint begun
-    /// since then doesn't affect the cursor, but the level must still be open.
-    pub(super) async fn lock_for_cursor(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
-        let physical = self.lock_usable().await?;
-        if physical.depth < self.depth {
-            return Err(Error::msg(500, ENDED));
+    /// Lock the connection to roll this level back, whatever its state. Returns `None` when a cursor
+    /// holds the connection, which marks the transaction abandoned rather than waiting for the cursor.
+    async fn lock_for_rollback(&self) -> Option<Locked<DB>> {
+        if self.shared.ensure_free().is_err() {
+            self.shared.abandoned.store(true, Ordering::Release);
+            return None;
         }
-        Ok(physical)
+        Some(self.lock_any().await)
     }
 
-    async fn lock_usable(&self) -> Result<OwnedMutexGuard<Physical<DB>>> {
-        self.shared.ensure_free()?;
-        let physical = Arc::clone(&self.shared.physical).lock_owned().await;
-        self.ensure_usable()?;
-        Ok(physical)
-    }
-
-    /// Refuse to use this level while a savepoint inside it is open, such as one that another branch
-    /// of a `join!` began. A statement would run in that savepoint, and a commit would release it.
-    fn ensure_innermost(&self, physical: &Physical<DB>) -> Result<()> {
-        match physical.depth.cmp(&self.depth) {
-            std::cmp::Ordering::Equal => Ok(()),
-            std::cmp::Ordering::Greater => Err(Error::msg(
-                500,
-                "a nested transaction on this connection is still open; finish it first, and don't run \
-                 work in a transaction concurrently with a nested transaction, such as in `join!`",
-            )),
-            std::cmp::Ordering::Less => Err(Error::msg(500, ENDED)),
+    async fn lock_any(&self) -> Locked<DB> {
+        Locked {
+            physical: Arc::clone(&self.shared.physical).lock_owned().await,
+            pinned: self.clone(),
         }
     }
 
@@ -680,38 +646,124 @@ impl<DB: Backend> Pinned<DB> {
         }
     }
 
-    /// Mark a statement in flight. [`Self::settle`] clears the mark once the database answers, so a
-    /// statement canceled before then leaves the transaction unusable, because it may or may not have run.
-    pub(super) fn start(&self, location: &'static Location<'static>) {
-        let invalidated = &self.shared.invalidated;
-        *invalidated.in_flight_at.lock().unwrap_or_else(PoisonError::into_inner) = Some(location);
-        invalidated.in_flight.store(true, Ordering::Release);
-    }
-
-    pub(super) fn settle(&self) {
-        self.shared.invalidated.in_flight.store(false, Ordering::Release);
-    }
-
     /// Queue a PostgreSQL cursor dropped before it finished, to close before the next cursor opens.
     pub(super) fn abandon_cursor(&self, name: String) {
         self.shared
-            .abandoned
+            .unclosed_cursors
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(name);
     }
 
-    pub(super) fn take_abandoned_cursors(&self) -> Vec<String> {
-        std::mem::take(&mut *self.shared.abandoned.lock().unwrap_or_else(PoisonError::into_inner))
+    pub(super) fn take_unclosed_cursors(&self) -> Vec<String> {
+        std::mem::take(
+            &mut *self
+                .shared
+                .unclosed_cursors
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+}
+
+/// A transaction level's connection, locked. Statements reach the connection only through
+/// [`Self::statement`], which marks them running until the database answers.
+pub(super) struct Locked<DB: Backend> {
+    physical: OwnedMutexGuard<Physical<DB>>,
+    pinned: Pinned<DB>,
+}
+
+impl<DB: Backend> Locked<DB> {
+    pub(super) const fn pinned(&self) -> &Pinned<DB> {
+        &self.pinned
     }
 
-    /// Track a failed statement: some errors invalidate the physical transaction, and some fail this level.
-    pub(super) fn record(&self, error: &Error) {
-        self.shared.invalidated.record::<DB>(error);
-        if DB::aborts_transaction_scope(error) {
-            let _ = self.failed.set(error.clone());
+    /// The connection's state, counting a level that ended while another holder had the lock.
+    fn state(&mut self) -> &State {
+        let physical = &mut *self.physical;
+        if physical.state.is_usable() && physical.abandoned.swap(false, Ordering::AcqRel) {
+            physical.state = State::Uncertain(Uncertainty::Abandoned);
+        }
+        &physical.state
+    }
+
+    /// Refuse to use this level while a savepoint inside it is open, such as one that another branch
+    /// of a `join!` began. A statement would run in that savepoint, and a commit would release it.
+    fn ensure_innermost(&self) -> Result<()> {
+        match self.physical.depth.cmp(&self.pinned.depth) {
+            std::cmp::Ordering::Equal => Ok(()),
+            std::cmp::Ordering::Greater => Err(Error::msg(
+                500,
+                "a nested transaction on this connection is still open; finish it first, and don't run \
+                 work in a transaction concurrently with a nested transaction, such as in `join!`",
+            )),
+            std::cmp::Ordering::Less => Err(Error::msg(500, ENDED)),
         }
     }
+
+    /// Start a statement built at `location`. The connection counts as running it until
+    /// [`State::answered`], so a statement canceled before the database answers leaves the transaction
+    /// unusable. Pass its result to [`Self::finish`].
+    pub(super) fn statement(&mut self, location: &'static Location<'static>) -> (&mut DB::Connection, &mut State) {
+        let physical = &mut *self.physical;
+        physical.state = State::Running(location);
+        (&mut *physical.connection, &mut physical.state)
+    }
+
+    /// Locate a statement's error, and record how it affects the transaction.
+    pub(super) fn finish<T>(&mut self, result: sqlx::Result<T>, info: &QueryInfo) -> Result<T> {
+        result.map_err(|error| {
+            let error = info.error(error);
+            self.record(&error);
+            error
+        })
+    }
+
+    /// Track a failed statement: some errors make the transaction uncertain, and some fail this level.
+    fn record(&mut self, error: &Error) {
+        if DB::invalidates_transaction(error) || super::is_lost_connection(error) {
+            self.physical.state = State::Uncertain(Uncertainty::Failed(error.clone()));
+        }
+        if DB::aborts_transaction_scope(error) {
+            let _ = self.pinned.failed.set(error.clone());
+        }
+    }
+
+    /// Begin, commit or roll back the innermost level.
+    async fn lifecycle(&mut self, command: Lifecycle) -> Result<()> {
+        // An interrupted command leaves the whole physical transaction's state uncertain...
+        self.physical.state = State::Uncertain(Uncertainty::Lifecycle);
+        let connection: &mut DB::Connection = &mut self.physical.connection;
+        let result = match command {
+            Lifecycle::Begin => DB::TransactionManager::begin(connection, None).await,
+            Lifecycle::Commit => DB::TransactionManager::commit(connection).await,
+            Lifecycle::Rollback => DB::TransactionManager::rollback(connection).await,
+        }
+        .map_err(Error::from);
+        // A database that rejects a begin or commit still has the transaction open, so it can roll back.
+        // A failed rollback leaves nothing to fall back on...
+        let answered = match &result {
+            Ok(()) => true,
+            Err(error) => command != Lifecycle::Rollback && rejected_by_database(error),
+        };
+        if answered {
+            self.physical.state = State::Usable;
+        }
+        if result.is_ok() {
+            match command {
+                Lifecycle::Begin => self.physical.depth += 1,
+                Lifecycle::Commit | Lifecycle::Rollback => self.physical.depth -= 1,
+            }
+        }
+        result
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lifecycle {
+    Begin,
+    Commit,
+    Rollback,
 }
 
 const ENDED: &str = "this transaction already ended with an enclosing transaction";
@@ -768,30 +820,32 @@ impl<DB: Backend> Drop for Level<DB> {
         }
         let shared = &self.pinned.shared;
         let Ok(mut physical) = shared.physical.try_lock() else {
-            // A statement is still in flight, so the connection's state is uncertain...
-            shared.invalidated.set();
+            // A statement or cursor still has the connection, so this level can't roll back...
+            shared.abandoned.store(true, Ordering::Release);
             return;
         };
-        if shared.invalidated.is_set() {
+        if !physical.state.is_usable() || shared.abandoned.load(Ordering::Acquire) {
             return;
         }
         if physical.depth == self.pinned.depth {
-            // Some drivers, such as SQLite's, only queue the rollback here, so the level's own depth
-            // records that it ended...
+            // Some drivers, such as SQLite's, only queue the rollback here, so the connection's own depth
+            // records that the level ended...
             DB::TransactionManager::start_rollback(&mut physical);
             physical.depth -= 1;
         } else if physical.depth > self.pinned.depth {
-            shared.invalidated.set();
+            physical.state = State::Uncertain(Uncertainty::Abandoned);
         }
     }
 }
 
 pub(super) struct Physical<DB: Backend> {
     connection: PoolConnection<DB>,
-    invalidated: Arc<Invalidation>,
+    state: State,
     /// The transaction levels open on the connection. Unlike the driver's depth, it changes as soon as
     /// a dropped level queues its rollback.
     depth: usize,
+    /// See [`SharedState::abandoned`].
+    abandoned: Arc<AtomicBool>,
 }
 
 impl<DB: Backend> Deref for Physical<DB> {
@@ -810,7 +864,7 @@ impl<DB: Backend> DerefMut for Physical<DB> {
 
 impl<DB: Backend> Drop for Physical<DB> {
     fn drop(&mut self) {
-        if self.invalidated.is_set() {
+        if !self.state.is_usable() || self.abandoned.load(Ordering::Acquire) {
             // Uncertain server state cannot be repaired with the driver's current transaction depth...
             self.connection.close_on_drop();
         }
