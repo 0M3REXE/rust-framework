@@ -239,11 +239,19 @@ impl Lock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        // A commit the callback began can outlive it, so a release after the caller stops waiting
+        // waits for that commit...
+        #[cfg(feature = "database")]
+        let (commits, callback) = crate::db::callbacks::Commits::track(callback());
+        #[cfg(not(feature = "database"))]
+        let callback = callback();
         let guard = ReleaseOnDrop {
             lock: Some(self),
             context: super::repository::context(),
+            #[cfg(feature = "database")]
+            commits,
         };
-        let result = callback().await;
+        let result = callback.await;
         let released = self.release().await;
         guard.disarm();
 
@@ -270,6 +278,9 @@ impl Lock {
 struct ReleaseOnDrop<'a> {
     lock: Option<&'a Lock>,
     context: Context,
+    /// Commits the callback began, which the release waits for.
+    #[cfg(feature = "database")]
+    commits: Arc<crate::db::callbacks::Commits>,
 }
 
 impl ReleaseOnDrop<'_> {
@@ -285,8 +296,14 @@ impl Drop for ReleaseOnDrop<'_> {
         };
 
         // The future was dropped mid-callback, so release in the background, under its context...
+        #[cfg(feature = "database")]
+        let commits = Arc::clone(&self.commits);
         self.context.clone().sync_scope(|| {
-            let _ = crate::task::background(async move { lock.release().await.map(drop) });
+            let _ = crate::task::background(async move {
+                #[cfg(feature = "database")]
+                commits.finished().await;
+                lock.release().await.map(drop)
+            });
         });
     }
 }

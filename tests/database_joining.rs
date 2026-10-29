@@ -391,8 +391,11 @@ async fn spawned_tasks_fail_to_join_and_background_work_runs_outside() -> larave
 #[tokio::test]
 async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<()> {
     let directory = TempDir::new("database-joining-outside");
-    let file = directory.join("app.sqlite");
-    let app = application(ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())));
+    let options = db::sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(directory.join("app.sqlite"))
+        .create_if_missing(true)
+        .busy_timeout(Duration::from_millis(200));
+    let app = application(ConnectionConfig::sqlite(options));
 
     app.scope(async || {
         create_tables().await?;
@@ -425,6 +428,19 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
                     "the opt-out doesn't see the transaction's uncommitted row"
                 );
                 assert_eq!(count("sources").await?, 1);
+
+                // SQLite allows one writer, so a write beside the transaction waits for it, and the
+                // error says why...
+                let error = outside
+                    .query("INSERT INTO sources (id) VALUES (2)")
+                    .insert()
+                    .await
+                    .expect_err("the write waits for the transaction until the busy timeout");
+                assert!(
+                    error.to_string().starts_with("the SQLite database is locked"),
+                    "{error}"
+                );
+                assert!(error.to_string().contains("transaction open"), "{error}");
                 Ok(())
             })
             .await
@@ -517,6 +533,52 @@ async fn after_commit_work_runs_exactly_when_a_canceled_transaction_committed() 
             ran, committed,
             "after-commit work runs for exactly the committed transactions"
         );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lock_waits_for_the_commit_its_dropped_callback_began() -> laravel::Result<()> {
+    use laravel::time::ToSpan;
+
+    let app = application(sqlite());
+    let held_during_commit = Arc::new(Mutex::new(None));
+
+    app.scope(async || {
+        create_tables().await?;
+        let lock = laravel::cache::lock("payment", 1.minutes())?;
+        let held = Arc::clone(&held_during_commit);
+        let pay = lock.get(|| {
+            db::transaction(async move |_| {
+                db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
+                db::after_commit(move || async move {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let locked = laravel::cache::lock("payment", 1.minutes())?.is_locked().await?;
+                    *held.lock().unwrap() = Some(locked);
+                    Ok(())
+                })
+                .await
+            })
+        });
+        // The caller stops waiting, such as when a client disconnects, while the commit's work runs...
+        tokio::time::timeout(Duration::from_millis(50), pay)
+            .await
+            .expect_err("the caller stops waiting before the commit's work finishes");
+
+        for _ in 0..200 {
+            if held_during_commit.lock().unwrap().is_some() && !lock.is_locked().await? {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            *held_during_commit.lock().unwrap(),
+            Some(true),
+            "the lock is held until the commit and its after-commit work finish"
+        );
+        assert!(!lock.is_locked().await?, "the lock is released afterwards");
+        assert_eq!(count("sources").await?, 1);
         Ok(())
     })
     .await

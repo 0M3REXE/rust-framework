@@ -50,7 +50,9 @@ impl<DB: Backend> Session<DB> {
          ),
     ) -> Result<T> {
         match self {
-            Self::Pooled(connection) => execute(connection, query).await.map_err(|error| info.error(error)),
+            Self::Pooled(connection) => execute(connection, query)
+                .await
+                .map_err(|error| pooled_error::<DB>(info, error)),
             Self::Transaction(locked) => {
                 let (connection, state) = locked.statement(info.location);
                 let result = execute(connection, query).await;
@@ -812,7 +814,7 @@ where
             if let Some(error) = error {
                 info.elapsed = started.elapsed().into();
                 match &mut session {
-                    Session::Pooled(_) => Err(info.error(error))?,
+                    Session::Pooled(_) => Err(pooled_error::<DB>(&info, error))?,
                     Session::Transaction(locked) => locked.finish::<()>(Err(error), &info)?,
                 }
             }
@@ -829,6 +831,23 @@ where
             }
         }))
     }
+}
+
+/// Locate a pooled query's error. A SQLite busy error says which writer the query likely waited for,
+/// because SQLite's own message names only the lock.
+fn pooled_error<DB: Backend>(info: &QueryInfo, error: sqlx::Error) -> crate::Error {
+    let error = info.error(error);
+    if !matches!(DB::DRIVER, Driver::Sqlite) || !DB::retryable(&error) {
+        return error;
+    }
+    let message = if super::callbacks::current().is_some() {
+        "the SQLite database is locked by another write. This task has a transaction open, and SQLite allows one \
+         writer, so once that transaction has written, a write on another connection to the same database waits \
+         for it until the busy timeout. Run the write in the transaction, or after it"
+    } else {
+        "the SQLite database is locked by another connection's write, and the busy timeout passed"
+    };
+    error.context(message)
 }
 
 /// Rows a PostgreSQL server-side cursor fetches at a time inside a transaction.

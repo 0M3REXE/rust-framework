@@ -477,12 +477,41 @@ async fn transaction_increment_contract() -> laravel::Result<()> {
     Ok(())
 }
 
+/// SQLite allows one writer, so a lock outside a transaction that has written would wait for that
+/// transaction. A lock there joins the transaction instead, and a rollback releases it.
 #[tokio::test]
-async fn sqlite_locks_stay_outside_transactions() -> laravel::Result<()> {
+async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-locks");
     let app = application(sqlite(&directory)).await?;
 
-    app.scope(async || transaction_lock_contract(&app).await).await
+    app.scope(async || {
+        let cache = store(&app, "database").await?;
+        let rolled_back: laravel::Result<()> = db::transaction(async |tx| {
+            tx.query("INSERT INTO omega_cache (key, value, expiration) VALUES ('written', '1', 0)")
+                .insert()
+                .await?;
+            let acquired = tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                cache.lock("invoice", MINUTE).acquire(),
+            )
+            .await
+            .expect("the lock doesn't wait for the transaction it runs in")?;
+            assert!(acquired);
+            assert!(
+                !cache.lock("invoice", MINUTE).acquire().await?,
+                "the lock is held inside the transaction"
+            );
+            Err(laravel::Error::msg(409, "Roll back"))
+        })
+        .await;
+        assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
+        assert!(
+            cache.lock("invoice", MINUTE).acquire().await?,
+            "the rollback released the lock"
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

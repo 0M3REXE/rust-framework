@@ -14,6 +14,58 @@ type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
 
 tokio::task_local! {
     static CURRENT: Option<Scope>;
+    static COMMITS: Arc<Commits>;
+}
+
+/// Root commits begun while a future runs, so work that must follow them, such as releasing a cache
+/// lock after its caller stops waiting, can wait for them. A commit runs in a task of its own, so it
+/// can outlive the future that began it.
+pub(crate) struct Commits {
+    running: tokio::sync::watch::Sender<usize>,
+    parent: Option<Arc<Commits>>,
+}
+
+impl Commits {
+    /// Track the root commits that `future` begins, including in nested tracking.
+    pub(crate) fn track<F: Future>(future: F) -> (Arc<Self>, impl Future<Output = F::Output>) {
+        let commits = Arc::new(Self {
+            running: tokio::sync::watch::Sender::new(0),
+            parent: COMMITS.try_with(Arc::clone).ok(),
+        });
+        (Arc::clone(&commits), COMMITS.scope(commits, future))
+    }
+
+    /// Wait until every tracked commit and its after-commit work has finished.
+    pub(crate) async fn finished(&self) {
+        let _ = self.running.subscribe().wait_for(|running| *running == 0).await;
+    }
+
+    fn start(self: &Arc<Self>) -> Running {
+        let mut commits = Some(self);
+        while let Some(tracked) = commits {
+            tracked.running.send_modify(|running| *running += 1);
+            commits = tracked.parent.as_ref();
+        }
+        Running(Arc::clone(self))
+    }
+}
+
+/// A root commit in progress, counted by every enclosing [`Commits`] until it drops.
+pub(super) struct Running(Arc<Commits>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut commits = Some(&self.0);
+        while let Some(tracked) = commits {
+            tracked.running.send_modify(|running| *running -= 1);
+            commits = tracked.parent.as_ref();
+        }
+    }
+}
+
+/// Count a root commit beginning in the current task, for as long as the returned value lives.
+pub(super) fn commit_started() -> Option<Running> {
+    COMMITS.try_with(Commits::start).ok()
 }
 
 /// A transaction frame installed for a task, and the task that runs the transaction's closure.

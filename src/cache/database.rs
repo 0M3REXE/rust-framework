@@ -55,12 +55,18 @@ impl DatabaseStore {
         )
     }
 
-    /// Locks stay outside any open transaction, so other connections see a lock while it's held.
+    /// Locks stay outside any open transaction, so other connections see a lock while it's held. On
+    /// SQLite, which allows one writer, a lock outside would wait for a transaction that has written, so
+    /// it joins the transaction there. Other processes can't write until the transaction ends anyway.
     fn lock_connection(&self) -> Result<AnyConnection> {
-        self.lock_connection
+        let connection = self
+            .lock_connection
             .as_ref()
-            .map_or_else(|| self.connection(), |name| self.database.connection(name))
-            .map(AnyConnection::outside_transaction)
+            .map_or_else(|| self.connection(), |name| self.database.connection(name))?;
+        Ok(match connection.driver() {
+            Driver::Sqlite => connection,
+            _ => connection.outside_transaction(),
+        })
     }
 
     fn query(&self, connection: &AnyConnection, template: &str) -> AnyQuery<'static> {

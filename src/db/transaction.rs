@@ -338,8 +338,10 @@ impl<'c, DB: Backend> Transaction<'c, DB> {
         };
         let context = crate::context::Context::current();
         let work = context.as_ref().and_then(crate::context::Context::committed_work);
+        let running = callbacks::commit_started();
         let commit = async move {
             let _work = work;
+            let _running = running;
             root.finish_commit().await
         };
         let span = tracing::Span::current();

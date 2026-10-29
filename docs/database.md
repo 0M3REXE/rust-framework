@@ -679,7 +679,7 @@ db::transaction(async |tx| {
 }).await?;
 ```
 
-Database cache locks always run outside the transaction, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it.
+On PostgreSQL and MySQL, database cache locks run outside the transaction, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it. On SQLite they join it, as [the cache guide](cache.md#atomic-locks) explains.
 
 Calling `db::transaction` or `begin` on the same connection inside the closure creates a savepoint. It's released when its closure succeeds and rolled back when it fails, while the outer transaction carries on. A service can wrap its writes in `db::transaction` and work both on its own and inside a caller's transaction. Calling `transaction` or `begin` on another connection starts a separate transaction with its own commit.
 
@@ -704,7 +704,7 @@ db::transaction(async |tx| {
 
 How the rows arrive depends on the database:
 
-- PostgreSQL declares a server-side cursor and fetches 1000 rows at a time. The cursor reads the transaction's data as it was when the cursor opened, so it doesn't see later writes, including the callback's.
+- PostgreSQL declares a server-side cursor and fetches 1000 rows at a time. The cursor reads the transaction's data as it was when the cursor opened, so it doesn't see later writes, including the callback's. A cursor opened in a nested transaction keeps working after that savepoint rolls back.
 - MySQL and SQLite stream the rows on the transaction's connection and hold it until the cursor finishes or you drop it. So do PostgreSQL statements that can't have a server-side cursor, such as a `WITH` query that writes. Any other query in the transaction meanwhile, including one in the callback, returns an error rather than waiting for the cursor forever.
 
 On every database, memory stays bounded. When the callback needs to query on MySQL or SQLite, read the rows with `select()` first if they fit in memory, or page through them by key, such as `WHERE id > {last} ORDER BY id LIMIT 1000`.
@@ -802,7 +802,9 @@ connection.transaction(async |tx| {
 
 Callbacks run after the commit, once the connection is released, so they can query the committed data or start new transactions. They must be `Send + 'static`, so capture owned values. The first callback error or panic stops the rest and returns an `AfterCommitError`, but the data stays committed. The transaction helper or `commit` waits for the callbacks. If your code stops waiting once the outermost commit has begun, such as when a client disconnects, the commit and its callbacks still run to the end, so committed data never loses its callbacks. Graceful shutdown waits for them up to its deadline. They live in memory, so if the process exits or the shutdown deadline passes first, the rest are lost.
 
-Work spawned with `task::spawn` or `task::spawn_blocking` registers its callbacks with the same transaction, but raw `tokio::spawn` tasks don't. Await any spawned work that registers callbacks before the transaction finishes. Spawned work can't query through the transaction, as [Transactions](#transactions) explains. `task::background` work never belongs to the transaction it starts in, so its callbacks run immediately, and it can begin transactions of its own on the same connection.
+Work spawned with `task::spawn` or `task::spawn_blocking` registers its callbacks with the same transaction, but raw `tokio::spawn` tasks don't. Await any spawned work that registers callbacks before the transaction finishes. A callback that spawned work registers after the commit runs immediately, and one registered after a rollback returns an error. Spawned work can't query through the transaction, as [Transactions](#transactions) explains. `task::background` work never belongs to the transaction it starts in, so its callbacks run immediately, and it can begin transactions of its own on the same connection.
+
+There's no callback for a rollback. A transaction's closure returns the error that rolled it back, so handle the failure where you call `db::transaction`.
 
 To hold an event's listeners until commit, mark the event with [`#[event(after_commit)]`](events.md#dispatching-events-after-commit), or individual listeners with `#[listener(after_commit)]`.
 
