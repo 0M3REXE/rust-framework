@@ -804,17 +804,17 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | `GlobalLimit` | `Throttle::per_minute(1_000).bucket("signups").global()` |
 | `Limit::none()` | Call `next.run(request)` in a `#[middleware]` function |
 | `Limit::response(..)` | A renderer for `TooManyAttempts` in `with_exceptions` |
-| `Limit::after(..)`, which counts only some responses | `rate_limit::check` before the handler, then `rate_limit::hit` |
+| `Limit::after(..)`, which counts only some responses | `rate_limit::check` before your code, then `rate_limit::hit` for the outcomes that count |
 | `RateLimiter::attempt($key, $max, $callback)` | `rate_limit::attempt(key, limit).await??`, then your code |
-| `tooManyAttempts`, `remaining`, and `availableIn` | `rate_limit::check`, whose `Quota` or `TooManyAttempts` has every value |
+| `tooManyAttempts`, `remaining`, and `availableIn` | `rate_limit::check`, which returns a `Quota` with `remaining()` or a `TooManyAttempts` with `retry_after()` |
 | `RateLimiter::clear($key)` | `rate_limit::clear(key, limit)` |
-| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A token bucket: a client can use all of a limit at once, then gets its attempts back one at a time, one every `span / max` |
+| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A token bucket: a client can use all of a limit at once, then gets one attempt back every `span / max` |
 | Concurrent requests can each pass the check before any of them counts, and get past the limit | An attempt is checked and counted in one atomic compare and swap, so concurrent requests can't get past the limit |
 | `ThrottleRequestsWithRedis` | `Throttle` works with the memory, database, and Redis stores, and any store that implements `compare_and_swap` |
 | A user's key is their ID, so users of different types with the same ID share a count | A user's key is their type and ID |
-| A guest's key includes the route's domain | A guest's key is the IP address |
+| A guest's key includes the route's domain | A guest's key is their IP address |
 | `RateLimiter::increment($key, amount: 5)` and `decrement` | Not available |
-| `RateLimited` queue job middleware | Not yet. Match `TooManyAttempts` and call `attempt.release(..)` |
+| `RateLimited` queue job middleware | Not built yet. A job can match `TooManyAttempts` and call `attempt.release(..)` |
 
 <a name="differs-validation"></a>
 ### Validation

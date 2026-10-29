@@ -17,7 +17,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Omega counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The memory, database, and Redis stores support rate limiting. A [custom store](cache.md#custom-drivers) needs `compare_and_swap`. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
+A rate limit allows a number of attempts within a span of time, such as 60 requests a minute. Laravel Omega counts attempts in your default [cache store](cache.md), so every server that shares the store shares the counts. The memory, database, and Redis stores support rate limiting. A [custom store](cache.md#custom-drivers) supports it when it implements `compare_and_swap`. The `Throttle` middleware limits requests to a route, and the functions in `laravel::rate_limit` limit any code you write:
 
 ```rust
 use laravel::http::middleware::Throttle;
@@ -48,7 +48,7 @@ A limit allows at least one attempt. `Limit::per_minute(0)` panics.
 <a name="how-attempts-become-available-again"></a>
 ### How attempts become available again
 
-Each client starts with all of a limit's attempts, and gets them back one at a time. Take a client that makes all 60 of its `per_minute(60)` attempts in a few seconds. Its next attempt is allowed a second later, and it gets one more each second after that. A client that makes no attempts for a minute has all 60 again.
+Each client starts with all of a limit's attempts and gets them back one at a time. Take a client that makes all 60 of its `per_minute(60)` attempts in a few seconds. It gets one attempt back about a second later, and one more each second after that. A client that makes no attempts for a minute has all 60 again.
 
 A client never makes more than the limit within any span of time. A client that uses all of `Limit::per_hour(1)` gets its next attempt exactly an hour later.
 
@@ -73,20 +73,20 @@ route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
 
 A `Throttle` has the same constructors as a `Limit`: `per_second`, `per_minute`, `per_hour`, `per_day`, and `per`.
 
-Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::per_minute(60)` gets a `429` from every other route with `Throttle::per_minute(60)`, in any group. Throttles with different limits never share a count. To give a throttle its own counts, put it in a bucket:
+Routes with equal throttles share each client's count. A client that has made 60 requests to one route with `Throttle::per_minute(60)` gets a `429` from every other route with `Throttle::per_minute(60)`, in any group. To give a throttle its own counts, put it in a bucket:
 
 ```rust
 route.post("/uploads", uploads::store).middleware(Throttle::per_minute(60).bucket("uploads"));
 ```
 
-Throttles share a count only when they have the same limits and the same bucket, or no bucket. Each client still has its own count in a bucket.
+Throttles share counts only when they have the same limits and the same bucket, or no bucket. Within a bucket, each client still has its own count.
 
 When a route has throttles from several groups, each one counts the request. To keep a group's throttle off one route, use `without_middleware::<Throttle>()`.
 
 <a name="who-a-throttle-counts"></a>
 ### Who a throttle counts
 
-A throttle counts each logged-in user by their type and ID, the value of `auth_id()`, from any device or IP address. Users of different types with the same ID have their own counts. It counts each guest by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it.
+A throttle counts each logged-in user by their user type and their `auth_id()`, from any device or IP address. Users of different types with the same ID have separate counts. It counts each guest by IP address, as your [trusted proxies](middleware.md#trusting-proxies) report it.
 
 The logged-in user is the one a [request guard](authentication.md) authenticated for the route, or else the session guard's user. A route without a session or a request guard, such as an `api` route without `Authenticate::via`, has only guests. Put a throttle after `Authenticate::via` to count the user it authenticates:
 
@@ -173,7 +173,7 @@ X-RateLimit-Remaining: 0
 X-RateLimit-Reset: 1793212345
 ```
 
-The `429` is a `TooManyAttempts` [error](errors.md). Like any error, it renders as JSON for requests that expect JSON, and as an error page otherwise. To render it your own way, register a renderer. The rate limit headers are added to the renderer's response:
+The `429` is a `TooManyAttempts` [error](errors.md). Like any error, it renders as JSON for requests that expect JSON, and as an error page otherwise. To render it your own way, register a renderer. Laravel Omega adds the rate limit headers to the renderer's response:
 
 ```rust
 use laravel::rate_limit::TooManyAttempts;
@@ -191,7 +191,7 @@ use laravel::rate_limit::TooManyAttempts;
 <a name="limiting-your-own-code"></a>
 ## Limiting your own code
 
-The functions in `laravel::rate_limit` take a key that you choose and a `Limit`. `attempt` counts an attempt, and returns a `Quota` when it's within the limit or a `TooManyAttempts` when it isn't. The outer `Result` is a cache failure, so in a handler `??` turns an attempt over the limit into the same `429` that `Throttle` responds with:
+The functions in `laravel::rate_limit` take a key that you choose and a `Limit`. `attempt` counts an attempt, and returns a `Quota` when it's within the limit or a `TooManyAttempts` when it isn't. The outer `Result` reports a cache failure, so in a handler `??` turns an attempt over the limit into the same `429` that `Throttle` responds with:
 
 ```rust
 use laravel::rate_limit::{self, Limit};

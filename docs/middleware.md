@@ -367,7 +367,7 @@ route.get("/reports/export", reports::export).middleware(Timeout::after(2.minute
 <a name="rate-limiting"></a>
 ## Rate limiting
 
-To limit how many requests each client can make to a route, add a `Throttle`. It counts each logged-in user by their ID and each guest by IP address, and answers requests over the limit with a `429 Too Many Requests`:
+To limit how many requests each client can make to a route, add a `Throttle`. It counts each logged-in user by type and ID, and each guest by IP address, and answers requests over the limit with a `429 Too Many Requests`:
 
 ```rust
 use laravel::http::middleware::Throttle;
