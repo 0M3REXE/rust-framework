@@ -883,6 +883,7 @@ impl ApplicationBuilder {
         let mail_drivers = std::mem::take(&mut registrar.mail)
             .register(config)
             .map_err(StartupError::Mail)?;
+        crate::sms::validate(config).map_err(StartupError::Sms)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -1004,6 +1005,9 @@ impl ApplicationBuilder {
         }
         let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
         shared.services.insert(Arc::new(mail));
+        shared
+            .services
+            .insert(Arc::new(crate::sms::SmsManager::new(&shared.config.sms)));
         if !queue_bound {
             let manager =
                 crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
@@ -1086,6 +1090,9 @@ pub enum StartupError {
     /// mailer's list is invalid, or the mail queue connection isn't defined.
     #[error("the application's mailers are invalid: {0}")]
     Mail(String),
+    /// The default SMS sender isn't defined, or the SMS queue connection isn't defined.
+    #[error("the application's SMS senders are invalid: {0}")]
+    Sms(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),

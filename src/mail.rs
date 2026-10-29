@@ -210,7 +210,7 @@ impl std::error::Error for Rejected {}
 
 /// Whether a provider's HTTP status refuses the email for good: a 4xx other than a timeout, a
 /// conflict, or a rate limit.
-fn permanent(status: u16) -> bool {
+pub(crate) fn permanent(status: u16) -> bool {
     (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
 }
 

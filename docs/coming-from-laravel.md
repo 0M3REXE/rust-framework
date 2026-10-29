@@ -42,6 +42,7 @@
     - [Strings](#differs-strings)
     - [Broadcasting](#differs-broadcasting)
     - [Mail](#differs-mail)
+    - [SMS](#differs-sms)
 - [What isn't here yet](#what-isnt-here-yet)
 
 <a name="introduction"></a>
@@ -1072,6 +1073,19 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | Markdown mailables with `<x-mail::message>`, `<x-mail::button>`, and other components | Views extend `laravel::mail.message` and import macros from `laravel::mail.components`. `Message::view` generates the text body from the same view. There's no Markdown, no CSS inlining, and no themes. The components carry inline styles. To show a logo in the header, set `MAIL_LOGO_URL` |
 | `php artisan vendor:publish --tag=laravel-mail` | Copy a view into `resources/views/vendor/laravel/mail/` |
 | `Mail::fake()` with `assertSent(fn ($mail) => ...)` | `mail::fake()` with `assert_sent_where::<T>(\|email\| ...)`. Predicates receive the rendered `Email`, not the mailable. `assert_queued_where` predicates also read the job's `queue()`, `connection()`, and `delay()` |
+
+<a name="differs-sms"></a>
+### SMS
+
+Laravel Classic sends text messages through notification channel packages, such as `laravel/vonage-notification-channel`. Laravel Omega sends them with [`laravel::sms`](sms.md), through Telnyx.
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| A notification's `toVonage` returns a `VonageMessage` | `sms::to(number).send(text).await?`, or `send(Message::new(text).from(..))` |
+| `routeNotificationForVonage` returns the number | Pass the number to `sms::to`, in E.164 form |
+| `VONAGE_KEY`, `VONAGE_SECRET`, and `VONAGE_SMS_FROM` | `SMS_SENDER=telnyx`, `TELNYX_API_KEY`, and `SMS_FROM` |
+| `ShouldQueue` on the notification | `sms::to(..).queue(..).await?`. The job holds the checked message, encrypted with the application key |
+| `Notification::fake()` | `sms::fake()` with `assert_sent_where(\|sms\| ...)` |
 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
