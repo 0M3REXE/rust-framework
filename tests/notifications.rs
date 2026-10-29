@@ -5,7 +5,8 @@ use laravel::config::mail::Resend;
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client;
 use laravel::mail::{self, Address, Mailable};
-use laravel::notification::{self, Mail, Notification, ReceivesMail, ReceivesSms, Selected, Sms, ToMail, ToSms};
+use laravel::notification;
+use laravel::notification::{Mail, Notification, ReceivesMail, ReceivesSms, Selected, Sms, ToMail, ToSms};
 use laravel::sms::{self, PhoneNumber};
 use laravel::time::ToSpan;
 use serde_json::json;
@@ -54,33 +55,25 @@ struct InvoicePaid {
     amount: u64,
 }
 
-impl Notification<User> for InvoicePaid {
-    type Channels = (Mail, Sms);
-
-    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
-        channels.add::<Mail>();
-
-        if user.sms_alerts && self.amount >= 10_000 {
-            channels.add::<Sms>();
-        }
-    }
-}
-
-impl ToMail<User> for InvoicePaid {
+#[notification]
+impl InvoicePaid {
     fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
         Ok(InvoicePaidEmail {
             name: user.name.clone(),
             invoice_id: self.invoice_id,
         })
     }
-}
 
-impl ToSms<User> for InvoicePaid {
-    fn sms(&self, user: &User) -> laravel::Result<sms::Message> {
-        Ok(sms::Message::new(format!(
-            "{}, invoice #{} is paid.",
-            user.name, self.invoice_id
-        )))
+    fn sms(&self, user: &User) -> laravel::Result<String> {
+        Ok(format!("{}, invoice #{} is paid.", user.name, self.invoice_id))
+    }
+
+    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
+        channels.add(Mail);
+
+        if user.sms_alerts && self.amount >= 10_000 {
+            channels.add(Sms);
+        }
     }
 }
 
@@ -214,6 +207,12 @@ async fn each_notifiable_receives_the_channels_its_notification_picks() {
                 ]
             );
             assert!(notifications.sent::<InvoicePaid>().iter().all(|sent| !sent.queued()));
+            notifications
+                .assert_sent_to_where::<InvoicePaid>(&team[1], |sent| sent.mail().is_some() && sent.sms().is_none())
+                .assert_sent_to_where::<InvoicePaid>(&team[0], |sent| {
+                    sent.sms().is_some_and(|sms| sms.text().contains("#42"))
+                })
+                .assert_not_sent_to::<InvoicePaid>(&team[3]);
             notifications.assert_not_sent::<Deployed>();
         })
         .await;

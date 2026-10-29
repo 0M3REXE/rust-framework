@@ -2,7 +2,8 @@ use std::any::type_name;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::sealed::Prepared;
+use super::NotifiedBy;
+use super::sealed::{Delivery, Prepared, Route};
 use crate::context::Context;
 use crate::mail::Email;
 use crate::sms::Sms;
@@ -98,6 +99,81 @@ impl NotificationFake {
         self
     }
 
+    /// Assert a notification of this type was sent or queued to this notifiable.
+    ///
+    /// ```no_run
+    /// # use laravel::mail::{Address, Message};
+    /// # use laravel::notification::{self, Mail, Notification, ReceivesMail, ToMail};
+    /// # pub struct User { pub email: String }
+    /// # impl ReceivesMail for User {
+    /// #     fn mail_address(&self) -> Option<Address> { Some(Address::new(&self.email)) }
+    /// # }
+    /// # struct Deployed;
+    /// # impl Notification<User> for Deployed { type Channels = Mail; }
+    /// # impl ToMail<User> for Deployed {
+    /// #     fn mail(&self, _: &User) -> laravel::Result<impl laravel::mail::Mailable> { Ok(Message::new()) }
+    /// # }
+    /// # async fn example(taylor: User) -> laravel::Result<()> {
+    /// let notifications = notification::fake();
+    ///
+    /// notification::to(&taylor).send(Deployed).await?;
+    ///
+    /// notifications.assert_sent_to::<Deployed>(&taylor);
+    /// # Ok(()) }
+    /// ```
+    ///
+    /// The fake recognizes the notifiable by its address and number for each channel the
+    /// notification lists, so two notifiables with the same address and number count as one.
+    ///
+    /// # Panics
+    ///
+    /// Panics when none was, listing what the fake recorded.
+    #[track_caller]
+    pub fn assert_sent_to<T>(&self, notifiable: &impl NotifiedBy<T>) -> &Self {
+        self.assert_sent_to_where::<T>(notifiable, |_| true)
+    }
+
+    /// Assert a notification of this type, sent or queued to this notifiable, matches the
+    /// predicate, as in `|sent| sent.sms().is_none()`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when none matches, listing what the fake recorded.
+    #[track_caller]
+    pub fn assert_sent_to_where<T>(
+        &self,
+        notifiable: &impl NotifiedBy<T>,
+        predicate: impl Fn(&SentNotification) -> bool,
+    ) -> &Self {
+        let routes = notifiable.__routes();
+        assert!(
+            self.sent::<T>()
+                .iter()
+                .any(|sent| sent.routes == routes && predicate(sent)),
+            "no matching `{}` was sent to the notifiable; recorded notifications: {:?}",
+            type_name::<T>(),
+            self.recorded(),
+        );
+        self
+    }
+
+    /// Assert no notification of this type was sent or queued to this notifiable.
+    ///
+    /// # Panics
+    ///
+    /// Panics when one was, listing what the fake recorded.
+    #[track_caller]
+    pub fn assert_not_sent_to<T>(&self, notifiable: &impl NotifiedBy<T>) -> &Self {
+        let routes = notifiable.__routes();
+        assert!(
+            !self.sent::<T>().iter().any(|sent| sent.routes == routes),
+            "a `{}` was sent to the notifiable; recorded notifications: {:?}",
+            type_name::<T>(),
+            self.recorded(),
+        );
+        self
+    }
+
     /// Assert notifications of this type reached exactly this many notifiables.
     ///
     /// # Panics
@@ -183,6 +259,7 @@ pub struct SentNotification {
     mail: Option<Email>,
     sms: Option<Sms>,
     queued: bool,
+    routes: Vec<Route>,
 }
 
 impl SentNotification {
@@ -238,14 +315,15 @@ struct Record {
 impl Recording {
     /// Record each notifiable's messages under the notification's type name. Borrowed
     /// notifications have no `TypeId`, so the name identifies the type...
-    pub(super) fn record<T>(&self, deliveries: Vec<Vec<Prepared>>, queued: bool) {
-        let records = deliveries.into_iter().map(|prepared| {
+    pub(super) fn record<T>(&self, deliveries: Vec<Delivery>, queued: bool) {
+        let records = deliveries.into_iter().map(|delivery| {
             let mut sent = SentNotification {
                 mail: None,
                 sms: None,
                 queued,
+                routes: delivery.routes,
             };
-            for message in prepared {
+            for message in delivery.messages {
                 match message {
                     Prepared::Mail(rendered) => sent.mail = Some(rendered.email),
                     Prepared::Sms(sms) => sent.sms = Some(sms),

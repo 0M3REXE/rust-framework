@@ -145,6 +145,11 @@ pub use laravel_omega_macros::embed;
 /// ```
 pub use laravel_omega_macros::test;
 
+/// Make a notification from the impl holding its `mail` and `sms` methods. Importing
+/// `laravel::notification` brings in both this attribute and the module. See
+/// [`notification`](mod@notification).
+pub use laravel_omega_macros::notification;
+
 pub use crate::clock::now;
 pub use crate::config::config;
 pub use crate::container::resolve;

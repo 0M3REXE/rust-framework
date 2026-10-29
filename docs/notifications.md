@@ -4,6 +4,7 @@
 - [Writing notifications](#writing-notifications)
     - [Mail messages](#mail-messages)
     - [SMS messages](#sms-messages)
+    - [The traits underneath](#the-traits-underneath)
 - [Notifiables](#notifiables)
 - [Choosing channels for each notifiable](#choosing-channels)
 - [Sending notifications](#sending-notifications)
@@ -27,68 +28,81 @@ Each member gets messages of their own, built for them and addressed to them. Em
 <a name="writing-notifications"></a>
 ## Writing notifications
 
-A notification is a struct that implements `Notification` for the type it notifies. `Channels` lists the channels it uses: `Mail`, `Sms`, or a tuple of both:
+A notification is a struct with `#[notification]` on the `impl` that holds its messages. A `mail` method sends email, an `sms` method sends a text message, and a notification can have both:
 
 ```rust
-use laravel::notification::{Mail, Notification, Sms};
+use laravel::mail::Mailable;
+use laravel::notification;
 
 pub struct InvoicePaid {
     pub invoice: Invoice,
 }
 
-impl Notification<User> for InvoicePaid {
-    type Channels = (Mail, Sms);
+#[notification]
+impl InvoicePaid {
+    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
+        Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id })
+    }
+
+    fn sms(&self, _user: &User) -> laravel::Result<String> {
+        Ok(format!("Invoice #{} is paid. Thanks!", self.invoice.id))
+    }
 }
 ```
 
-Each listed channel needs a trait of its own: `ToMail` for `Mail`, and `ToSms` for `Sms`. If you list a channel and leave out its trait, the `impl` fails to compile. A notification that only sends email writes `type Channels = Mail;`.
+The type of the second argument, `&User`, is the notifiable the notification goes to. Every method in the `impl` takes the same notifiable. To notify teams too, write a second `#[notification]` impl whose methods take `&Team`.
 
-The notifiable type is a parameter, so a notification can implement `Notification<User>` and `Notification<Team>`, and send different messages to each.
+`mail` and `sms` run once for each notifiable, in the code that sends the notification. URLs, configuration, and [context values](context.md) come from that code. An error from either one fails the send. Neither can be `async`.
 
 <a name="mail-messages"></a>
 ### Mail messages
 
-`ToMail::mail` returns the [mailable](mail.md#writing-mailables) that one notifiable receives:
+`mail` returns the [mailable](mail.md#writing-mailables) that one notifiable receives. It can be a derived mailable, one that [builds its message itself](mail.md#building-the-message-yourself), or a `Message`:
 
 ```rust
-use laravel::mail::Mailable;
-use laravel::notification::ToMail;
-
 #[derive(Mailable)]
 #[mail(subject = "Invoice #{invoice_id} is paid")]
 pub struct InvoicePaidEmail {
     pub name: String,
     pub invoice_id: u64,
 }
-
-impl ToMail<User> for InvoicePaid {
-    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
-        Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id })
-    }
-}
 ```
 
-`mail` can return any mailable: a derived one, one that [builds its message itself](mail.md#building-the-message-yourself), or a `Message`. Laravel Omega adds the notifiable's address to the email's recipients, alongside any recipients the mailable sets.
+Laravel Omega adds the notifiable's address to the email's recipients, alongside any recipients the mailable sets.
 
 <a name="sms-messages"></a>
 ### SMS messages
 
-`ToSms::sms` returns the text message that one notifiable receives:
+`sms` returns the text as a `String` or a `&str`. To send from another number, return an `sms::Message` instead:
 
 ```rust
-use laravel::notification::ToSms;
 use laravel::sms;
 
-impl ToSms<User> for InvoicePaid {
-    fn sms(&self, _user: &User) -> laravel::Result<sms::Message> {
-        Ok(sms::Message::new(format!("Invoice #{} is paid. Thanks!", self.invoice.id)))
-    }
+fn sms(&self, _user: &User) -> laravel::Result<sms::Message> {
+    Ok(sms::Message::new("Your invoice is paid.").from("+15555550199"))
 }
 ```
 
 The message goes to the notifiable's number, from `SMS_FROM` unless the message sets `from`.
 
-`mail` and `sms` run once for each notifiable, in the code that sends the notification. URLs, configuration, and [context values](context.md) come from that code. An error from either one fails the send.
+<a name="the-traits-underneath"></a>
+### The traits underneath
+
+`#[notification]` writes three trait impls for you: `Notification<User>`, whose `Channels` lists `Mail`, `Sms`, or both, and `ToMail<User>` and `ToSms<User>` for the methods. You can write them yourself instead, such as in generic code:
+
+```rust
+use laravel::notification::{Mail, Notification, ToMail};
+
+impl Notification<User> for InvoicePaid {
+    type Channels = Mail;
+}
+
+impl ToMail<User> for InvoicePaid {
+    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> { .. }
+}
+```
+
+A hand-written `ToSms::sms` returns an `sms::Message`. If `Channels` lists a channel without its trait, the `impl` fails to compile.
 
 <a name="notifiables"></a>
 ## Notifiables
@@ -120,19 +134,20 @@ When `mail_address` or `sms_number` returns `None`, the notifiable doesn't recei
 <a name="choosing-channels"></a>
 ## Choosing channels for each notifiable
 
-By default, every notifiable receives every channel in `Channels`. To decide for each notifiable, override `channels` and add the channels it receives:
+By default, every notifiable receives every channel the notification has. To decide for each notifiable, add a `channels` method and add the channels it receives:
 
 ```rust
-use laravel::notification::Selected;
+use laravel::notification::{Mail, Selected, Sms};
 
-impl Notification<User> for InvoicePaid {
-    type Channels = (Mail, Sms);
+#[notification]
+impl InvoicePaid {
+    // `mail` and `sms` as before...
 
     fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
-        channels.add::<Mail>();
+        channels.add(Mail);
 
         if user.sms_alerts && self.invoice.amount >= 10_000 {
-            channels.add::<Sms>();
+            channels.add(Sms);
         }
     }
 }
@@ -203,20 +218,21 @@ let notifications = notification::fake();
 
 app.post("/invoices/42/pay").await.assert_ok();
 
-notifications.assert_sent_where::<InvoicePaid>(|sent| {
-    sent.mail().is_some_and(|email| email.has_to("taylor@laravel.com"))
-        && sent.sms().is_some_and(|sms| sms.to() == "+15555550123")
-});
-notifications.assert_sent_where::<InvoicePaid>(|sent| {
-    sent.mail().is_some_and(|email| email.has_to("james@laravel.com")) && sent.sms().is_none()
-});
+notifications.assert_sent_to::<InvoicePaid>(&taylor);
+notifications.assert_sent_to_where::<InvoicePaid>(&james, |sent| sent.sms().is_none());
+notifications.assert_not_sent_to::<InvoicePaid>(&guest);
 ```
 
-The fake records one `SentNotification` for each notifiable that received at least one channel. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send.
+The fake recognizes each notifiable by the address and number it returns for the notification's channels. Two notifiables with the same address and number count as one.
+
+The fake records one `SentNotification` for each notifiable that received at least one channel. Predicates receive it. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send.
 
 | Method | Asserts or returns |
 | --- | --- |
 | `assert_sent::<T>()` | A notification of type `T` was sent or queued at least once |
+| `assert_sent_to::<T>(&notifiable)` | A notification of type `T` was sent or queued to this notifiable |
+| `assert_sent_to_where::<T>(&notifiable, predicate)` | A notification of type `T` to this notifiable matches the predicate |
+| `assert_not_sent_to::<T>(&notifiable)` | No notification of type `T` was sent or queued to this notifiable |
 | `assert_sent_where::<T>(predicate)` | A notification of type `T`, for one notifiable, matches the predicate |
 | `assert_sent_times::<T>(count)` | Notifications of type `T` reached exactly `count` notifiables |
 | `assert_not_sent::<T>()` | No notification of type `T` was sent or queued |

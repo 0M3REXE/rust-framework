@@ -1,13 +1,15 @@
 //! Notify users by email and text message.
 //!
-//! A [`Notification`] names the channels it uses, such as [`Mail`] and [`Sms`], and builds a
-//! message for each one. `notification::to` names the notifiables, and `send` or `queue` delivers
+//! A notification is a struct with [`#[notification]`](macro@crate::notification) on the impl
+//! holding its `mail` and `sms` methods. The attribute implements [`Notification`], [`ToMail`],
+//! and [`ToSms`] from them. `notification::to` names the notifiables, and `send` or `queue` delivers
 //! the notification to each of them:
 //!
 //! ```no_run
 //! use laravel::mail::{Address, Mailable};
-//! use laravel::notification::{self, Mail, Notification, ReceivesMail, ReceivesSms, Sms, ToMail, ToSms};
-//! use laravel::sms::{self, PhoneNumber};
+//! use laravel::notification;
+//! use laravel::notification::{ReceivesMail, ReceivesSms};
+//! use laravel::sms::PhoneNumber;
 //!
 //! pub struct User { pub name: String, pub email: String, pub phone: Option<String> }
 //!
@@ -29,19 +31,14 @@
 //!
 //! pub struct InvoicePaid { pub invoice_id: u64 }
 //!
-//! impl Notification<User> for InvoicePaid {
-//!     type Channels = (Mail, Sms);
-//! }
-//!
-//! impl ToMail<User> for InvoicePaid {
+//! #[notification]
+//! impl InvoicePaid {
 //!     fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
 //!         Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice_id })
 //!     }
-//! }
 //!
-//! impl ToSms<User> for InvoicePaid {
-//!     fn sms(&self, _user: &User) -> laravel::Result<sms::Message> {
-//!         Ok(sms::Message::new(format!("Invoice #{} is paid.", self.invoice_id)))
+//!     fn sms(&self, _user: &User) -> laravel::Result<String> {
+//!         Ok(format!("Invoice #{} is paid.", self.invoice_id))
 //!     }
 //! }
 //!
@@ -128,10 +125,10 @@ pub trait Notification<N>: Send + Sized {
     ///     type Channels = (Mail, Sms);
     ///
     ///     fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
-    ///         channels.add::<Mail>();
+    ///         channels.add(Mail);
     ///
     ///         if user.sms_alerts && self.amount >= 10_000 {
-    ///             channels.add::<Sms>();
+    ///             channels.add(Sms);
     ///         }
     ///     }
     /// }
@@ -178,7 +175,8 @@ pub trait ToMail<N> {
 /// A notification's text message for one notifiable.
 pub trait ToSms<N> {
     /// The text message this notifiable receives, sent to its
-    /// [number](ReceivesSms::sms_number).
+    /// [number](ReceivesSms::sms_number). In a [`#[notification]`](macro@crate::notification)
+    /// impl, `sms` can return the text as a `String` or `&str` instead.
     ///
     /// # Errors
     ///
@@ -260,8 +258,14 @@ impl<T, N> Selected<T, N> {
         }
     }
 
-    /// Send this channel to the notifiable. Adding a channel twice sends it once.
-    pub fn add<C: Channel<T, N>>(&mut self) -> &mut Self {
+    /// Send this channel to the notifiable, as in `channels.add(Sms)`. Adding a channel twice
+    /// sends it once.
+    pub fn add<C: Channel<T, N> + Copy>(&mut self, channel: C) -> &mut Self {
+        let _ = channel;
+        self.push::<C>()
+    }
+
+    fn push<C: Channel<T, N>>(&mut self) -> &mut Self {
         if !self.channels.iter().any(|(name, _)| *name == C::NAME) {
             self.channels.push((C::NAME, C::prepare));
         }
@@ -273,6 +277,19 @@ impl<T, N> fmt::Debug for Selected<T, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let names: Vec<&str> = self.channels.iter().map(|(name, _)| *name).collect();
         f.debug_tuple("Selected").field(&names).finish()
+    }
+}
+
+/// A notifiable that notification `T` can reach, for [`NotificationFake::assert_sent_to`]. Every
+/// `N` for which `T` implements `Notification<N>` implements it.
+pub trait NotifiedBy<T> {
+    #[doc(hidden)]
+    fn __routes(&self) -> Vec<sealed::Route>;
+}
+
+impl<T: Notification<N>, N> NotifiedBy<T> for N {
+    fn __routes(&self) -> Vec<sealed::Route> {
+        <T::Channels as sealed::Channels<T, N>>::routes(self)
     }
 }
 
@@ -454,7 +471,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
                 recording.record::<T>(deliveries, false);
                 return Ok(());
             }
-            for prepared in deliveries.into_iter().flatten() {
+            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
                 match prepared {
                     sealed::Prepared::Mail(email) => (*email).send(&context).await?,
                     sealed::Prepared::Sms(sms) => sms.send(&context).await?,
@@ -525,7 +542,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                 #[cfg(not(feature = "database"))]
                 return record().await;
             }
-            for prepared in deliveries.into_iter().flatten() {
+            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
                 match prepared {
                     sealed::Prepared::Mail(email) => (*email).queue(&context, &self.placement).await?,
                     sealed::Prepared::Sms(sms) => sms.queue(&context, &self.placement).await?,
@@ -553,18 +570,19 @@ fn prepare<N, T: Notification<N>>(
     context: &Context,
     notification: &T,
     notifiables: &[&N],
-) -> Result<Vec<Vec<sealed::Prepared>>> {
+) -> Result<Vec<sealed::Delivery>> {
     let mut deliveries = Vec::new();
     for notifiable in notifiables {
         let mut selected = Selected::new();
         notification.channels(notifiable, &mut selected);
 
-        let mut prepared = Vec::new();
+        let mut messages = Vec::new();
         for (_, prepare) in selected.channels {
-            prepared.extend(prepare(notification, notifiable, context)?);
+            messages.extend(prepare(notification, notifiable, context)?);
         }
-        if !prepared.is_empty() {
-            deliveries.push(prepared);
+        if !messages.is_empty() {
+            let routes = <T::Channels as sealed::Channels<T, N>>::routes(notifiable);
+            deliveries.push(sealed::Delivery { routes, messages });
         }
     }
 
@@ -586,8 +604,24 @@ mod sealed {
 
     pub type Prepare<T, N> = fn(&T, &N, &Context) -> Result<Option<Prepared>>;
 
+    /// Where one channel reaches a notifiable, which the fake uses to tell notifiables apart.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Route {
+        Mail(Option<crate::mail::Address>),
+        Sms(Option<crate::sms::PhoneNumber>),
+    }
+
+    /// The messages built for one notifiable, with where each listed channel reaches it.
+    #[derive(Debug)]
+    pub struct Delivery {
+        pub routes: Vec<Route>,
+        pub messages: Vec<Prepared>,
+    }
+
     pub trait Channel<T, N> {
         const NAME: &'static str;
+
+        fn route(notifiable: &N) -> Route;
 
         /// Build the notifiable's message, or `None` when the notifiable can't receive the channel.
         fn prepare(notification: &T, notifiable: &N, context: &Context) -> Result<Option<Prepared>>;
@@ -595,6 +629,10 @@ mod sealed {
 
     impl<T: ToMail<N>, N: ReceivesMail> Channel<T, N> for Mail {
         const NAME: &'static str = "mail";
+
+        fn route(notifiable: &N) -> Route {
+            Route::Mail(notifiable.mail_address())
+        }
 
         fn prepare(notification: &T, notifiable: &N, context: &Context) -> Result<Option<Prepared>> {
             let Some(address) = notifiable.mail_address() else {
@@ -609,6 +647,10 @@ mod sealed {
     impl<T: ToSms<N>, N: ReceivesSms> Channel<T, N> for Sms {
         const NAME: &'static str = "sms";
 
+        fn route(notifiable: &N) -> Route {
+            Route::Sms(notifiable.sms_number())
+        }
+
         fn prepare(notification: &T, notifiable: &N, context: &Context) -> Result<Option<Prepared>> {
             let Some(number) = notifiable.sms_number() else {
                 return Ok(None);
@@ -622,6 +664,8 @@ mod sealed {
 
     pub trait Channels<T, N> {
         fn add_all(selected: &mut Selected<T, N>);
+
+        fn routes(notifiable: &N) -> Vec<Route>;
     }
 
     impl<T, N> Channels<T, N> for Mail
@@ -629,7 +673,11 @@ mod sealed {
         Self: super::Channel<T, N>,
     {
         fn add_all(selected: &mut Selected<T, N>) {
-            selected.add::<Self>();
+            selected.push::<Self>();
+        }
+
+        fn routes(notifiable: &N) -> Vec<Route> {
+            vec![<Self as Channel<T, N>>::route(notifiable)]
         }
     }
 
@@ -638,7 +686,11 @@ mod sealed {
         Self: super::Channel<T, N>,
     {
         fn add_all(selected: &mut Selected<T, N>) {
-            selected.add::<Self>();
+            selected.push::<Self>();
+        }
+
+        fn routes(notifiable: &N) -> Vec<Route> {
+            vec![<Self as Channel<T, N>>::route(notifiable)]
         }
     }
 
@@ -646,7 +698,11 @@ mod sealed {
         ($($channel:ident),+) => {
             impl<T, N, $($channel: super::Channel<T, N>),+> Channels<T, N> for ($($channel,)+) {
                 fn add_all(selected: &mut Selected<T, N>) {
-                    $(selected.add::<$channel>();)+
+                    $(selected.push::<$channel>();)+
+                }
+
+                fn routes(notifiable: &N) -> Vec<Route> {
+                    vec![$(<$channel as Channel<T, N>>::route(notifiable)),+]
                 }
             }
         };
