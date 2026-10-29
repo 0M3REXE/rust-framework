@@ -503,7 +503,7 @@ pub(super) struct SharedState<DB: Backend> {
     /// the connection's [`State`]. The next lock and the connection's drop read it.
     abandoned: Arc<AtomicBool>,
     /// What holds the connection beyond one statement, which a joined query would wait on forever.
-    held: std::sync::Mutex<Option<Holder>>,
+    held: tokio::sync::watch::Sender<Option<Holder>>,
     /// PostgreSQL cursors dropped before they finished, to close before the next cursor opens.
     unclosed_cursors: std::sync::Mutex<Vec<String>>,
 }
@@ -519,16 +519,16 @@ pub(super) enum Holder {
 
 impl<DB: Backend> SharedState<DB> {
     fn hold(&self, holder: Holder) {
-        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(holder);
+        self.held.send_replace(Some(holder));
     }
 
     fn release(&self) {
-        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.held.send_replace(None);
     }
 
     /// Fail instead of waiting on a `Transaction::native` guard or a streaming cursor.
     fn ensure_free(&self) -> Result<()> {
-        let held = *self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = *self.held.borrow();
         let message = match held {
             None => return Ok(()),
             Some(Holder::Native) => {
@@ -556,7 +556,7 @@ pub(super) fn share<DB: Backend>(connection: PoolConnection<DB>) -> Pinned<DB> {
             abandoned: Arc::clone(&abandoned),
         })),
         abandoned,
-        held: std::sync::Mutex::default(),
+        held: tokio::sync::watch::Sender::new(None),
         unclosed_cursors: std::sync::Mutex::default(),
     });
     Pinned {
@@ -610,8 +610,7 @@ impl<DB: Backend> Pinned<DB> {
     }
 
     async fn lock_usable(&self) -> Result<Locked<DB>> {
-        self.shared.ensure_free()?;
-        let mut locked = self.lock_any().await;
+        let mut locked = self.lock_any().await?;
         locked.state().ensure_usable()?;
         if let Some(failed) = self.failed.get() {
             return Err(Error::msg(
@@ -630,17 +629,31 @@ impl<DB: Backend> Pinned<DB> {
     /// Lock the connection to roll this level back, whatever its state. Returns `None` when a cursor
     /// holds the connection, which marks the transaction abandoned rather than waiting for the cursor.
     async fn lock_for_rollback(&self) -> Option<Locked<DB>> {
-        if self.shared.ensure_free().is_err() {
-            self.shared.abandoned.store(true, Ordering::Release);
-            return None;
+        match self.lock_any().await {
+            Ok(locked) => Some(locked),
+            Err(_) => {
+                self.shared.abandoned.store(true, Ordering::Release);
+                None
+            }
         }
-        Some(self.lock_any().await)
     }
 
-    async fn lock_any(&self) -> Locked<DB> {
-        Locked {
-            physical: Arc::clone(&self.shared.physical).lock_owned().await,
-            pinned: self.clone(),
+    async fn lock_any(&self) -> Result<Locked<DB>> {
+        let mut held = self.shared.held.subscribe();
+        let physical = Arc::clone(&self.shared.physical).lock_owned();
+        tokio::pin!(physical);
+
+        loop {
+            self.shared.ensure_free()?;
+            // Keep our place in the statement queue, but stop waiting if a cursor or native guard takes it...
+            tokio::select! {
+                biased;
+                _ = held.changed() => {}
+                physical = &mut physical => return Ok(Locked {
+                    physical,
+                    pinned: self.clone(),
+                }),
+            }
         }
     }
 

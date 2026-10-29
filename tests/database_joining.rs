@@ -208,6 +208,87 @@ async fn concurrent_joined_queries_take_turns_on_the_transactions_connection() -
 }
 
 #[tokio::test]
+async fn queued_queries_fail_when_a_cursor_takes_the_connection() -> laravel::Result<()> {
+    use futures_util::TryStreamExt;
+
+    let app = application(sqlite());
+    app.scope(async || {
+        db::transaction(async |_| {
+            let mut statement = Box::pin(db::query!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) SELECT SUM(i) FROM n"
+            ).scalar::<i64>());
+            assert!(futures_util::poll!(statement.as_mut()).is_pending());
+
+            // Queue the cursor and another query behind the running statement, in that order...
+            let mut cursor = db::query!("SELECT 1 UNION ALL SELECT 2").cursor();
+            let mut first = Box::pin(cursor.try_next());
+            assert!(futures_util::poll!(first.as_mut()).is_pending());
+            let mut queued = Box::pin(db::query!("SELECT 42").scalar::<i64>());
+            assert!(futures_util::poll!(queued.as_mut()).is_pending());
+
+            assert_eq!(statement.await?, Some(500000500000));
+            assert!(first.await?.is_some());
+            let result = tokio::time::timeout(Duration::from_secs(1), queued).await;
+            drop(cursor);
+            let error = result
+                .expect("a queued query must not wait for a cursor its caller still owns")
+                .expect_err("the cursor holds the connection");
+            assert!(error.to_string().contains("cursor"), "{error}");
+            assert_eq!(db::query!("SELECT 43").scalar::<i64>().await?, Some(43));
+            Ok(())
+        })
+        .await
+    })
+    .await
+}
+
+#[tokio::test]
+async fn queued_rollback_discards_a_transaction_when_a_cursor_takes_the_connection() -> laravel::Result<()> {
+    use futures_util::TryStreamExt;
+
+    let directory = TempDir::new("database-joining-queued-rollback");
+    let file = directory.join("app.sqlite");
+    let app = application(ConnectionConfig::new(format!("sqlite://{}?mode=rwc", file.display())));
+
+    app.scope(async || {
+        create_tables().await?;
+        let result = db::transaction(async |_| {
+            let child = db::begin().await?;
+            db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
+            let mut statement = Box::pin(db::query!(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000000) SELECT SUM(i) FROM n"
+            ).scalar::<i64>());
+            assert!(futures_util::poll!(statement.as_mut()).is_pending());
+
+            let mut cursor = db::query!("SELECT 1 UNION ALL SELECT 2").cursor();
+            let mut first = Box::pin(cursor.try_next());
+            assert!(futures_util::poll!(first.as_mut()).is_pending());
+            let mut rollback = Box::pin(child.rollback());
+            assert!(futures_util::poll!(rollback.as_mut()).is_pending());
+
+            assert_eq!(statement.await?, Some(500000500000));
+            assert!(first.await?.is_some());
+            let result = tokio::time::timeout(Duration::from_secs(1), rollback).await;
+            drop(cursor);
+            result.expect("rollback must discard the connection rather than wait for the cursor")?;
+            Ok(())
+        })
+        .await;
+
+        assert!(result.is_err(), "the abandoned physical transaction cannot commit");
+        assert_eq!(
+            count("sources").await?,
+            0,
+            "the discarded transaction did not persist its write"
+        );
+        db::query!("INSERT INTO sources (id) VALUES (2)").insert().await?;
+        assert_eq!(count("sources").await?, 1, "later queries use a healthy connection");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_hanging() -> laravel::Result<()> {
     let app = application(sqlite());
 
