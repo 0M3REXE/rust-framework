@@ -31,6 +31,7 @@
     - [Encryption](#differs-encryption)
     - [Authentication](#differs-authentication)
     - [Middleware and proxies](#differs-middleware)
+    - [Rate limiting](#differs-rate-limiting)
     - [Validation](#differs-validation)
     - [Views and templates](#differs-views)
     - [Vite and Inertia](#differs-vite-inertia)
@@ -789,6 +790,31 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | Untrusted `X-Forwarded-*` headers are ignored but readable, and `X-Forwarded-Port` and `-Prefix` shape URLs | They're removed, and only the host and scheme shape URLs |
 | `TrimStrings::except` takes wildcards, and trimming removes invisible characters too | It takes exact paths, and trimming removes only whitespace |
 
+<a name="differs-rate-limiting"></a>
+### Rate limiting
+
+[Rate limiting](rate-limiting.md) keeps the `X-RateLimit-*` and `Retry-After` headers. These differ:
+
+| Laravel Classic | Laravel Omega |
+| --- | --- |
+| `throttle:60,1` | `.middleware(Throttle::per_minute(60))` |
+| `RateLimiter::for('api', fn ($request) => ..)` and `throttle:api` | A `#[middleware]` function that builds a `Throttle` and calls its `handle` method |
+| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::per_minute(60).by(user.team_id)` in a `#[middleware]` function |
+| `GlobalLimit` | `Throttle::per_minute(1_000).global()` |
+| `Limit::none()` | Call `next.run(request)` in a `#[middleware]` function |
+| `Limit::response(..)` | A renderer for `TooManyAttempts` in `with_exceptions` |
+| `Limit::after(..)`, which counts only some responses | `rate_limit::check` before the handler, then `rate_limit::hit` |
+| `RateLimiter::attempt($key, $max, $callback)` | `rate_limit::attempt(key, limit).await??`, then your code |
+| `tooManyAttempts`, `remaining`, and `availableIn` | `rate_limit::check`, whose `Quota` or `TooManyAttempts` has every value |
+| `RateLimiter::clear($key)` | `rate_limit::clear(key, limit)` |
+| A key's window starts at its first attempt, and every attempt becomes available again when the window ends | A sliding window: attempts become available again one at a time. A client that uses all of a small limit, such as `Limit::per_hour(1)`, can wait up to two spans |
+| Concurrent requests can each pass the check before any of them counts, and get past the limit | An attempt is counted and checked in one cache operation, so concurrent requests can't get past the limit |
+| `ThrottleRequestsWithRedis` | `Throttle` works with every cache store, and the Redis store counts each attempt atomically |
+| A user's key is their ID, so users of different types with the same ID share a count | A user's key is their type and ID |
+| A guest's key includes the route's domain | A guest's key is the IP address |
+| `RateLimiter::increment($key, amount: 5)` and `decrement` | Not available |
+| `RateLimited` queue job middleware | Not yet. Match `TooManyAttempts` and call `attempt.release(..)` |
+
 <a name="differs-validation"></a>
 ### Validation
 
@@ -1041,4 +1067,4 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent and a query builder, route model binding, route parameter constraints, rate limiting, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and email verification. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent and a query builder, route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and email verification. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

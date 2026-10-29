@@ -210,6 +210,8 @@ impl Login {
 }
 ```
 
+[Rate limiting](rate-limiting.md#counting-only-some-attempts) completes this login with a limit on failed attempts.
+
 Because `ValidRequest<Login>` only derefs to `Login`, you can read its fields but not move them out. To take ownership of the input, split it with `into_parts()`, which returns the input and the request by value:
 
 ```rust

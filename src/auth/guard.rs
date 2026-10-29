@@ -54,7 +54,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
         self.redirects
     }
 
-    #[cfg(feature = "database")]
+    fn user_type(&self) -> &'static str {
+        std::any::type_name::<U>()
+    }
+
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
         Box::pin(async move {
             let id = Auth::<U>::of(request.parts()).await?.id().await?;
@@ -73,6 +76,20 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 /// [`TestRequest::acting_as`](crate::testing::TestRequest::acting_as).
 #[derive(Clone)]
 pub(crate) struct RequestUser<U>(pub(crate) U);
+
+/// The [`RequestUser`]'s type and ID, for code that doesn't know the user type, such as
+/// [`Throttle`](crate::http::middleware::Throttle).
+#[derive(Clone)]
+pub(crate) struct RequestUserId(pub(crate) String);
+
+impl<U: Authenticatable> RequestUser<U> {
+    pub(crate) fn insert(extensions: &mut http::Extensions, user: U) {
+        if let Ok(id) = serde_json::to_string(&user.auth_id()) {
+            extensions.insert(RequestUserId(format!("{}:{id}", std::any::type_name::<U>())));
+        }
+        extensions.insert(Self(user));
+    }
+}
 
 /// The request's [`Auth`]s, one for each user type, so extractors, middleware and
 /// [`Request::user`] share them. Every request gets one before its middleware run.

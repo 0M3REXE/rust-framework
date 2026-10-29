@@ -123,7 +123,7 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
             if let Some(cache) = request.extension::<AuthCache>() {
                 cache.forget::<G::User>();
             }
-            request.extensions_mut().insert(RequestUser(user));
+            RequestUser::insert(request.extensions_mut(), user);
         }
 
         Ok(next.run(request).await)
@@ -157,7 +157,7 @@ pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGua
     Ok(Arc::clone(services(request)?.resolve::<Registry>().await?.guard()?))
 }
 
-fn services(request: &Request) -> Result<&Services> {
+pub(super) fn services(request: &Request) -> Result<&Services> {
     request
         .extension::<Services>()
         .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))

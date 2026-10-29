@@ -20,6 +20,7 @@
 - [Limits](#limits)
     - [Body size](#body-size)
     - [Timeouts](#timeouts)
+- [Rate limiting](#rate-limiting)
 - [Cache headers](#cache-headers)
 
 <a name="introduction"></a>
@@ -362,6 +363,19 @@ route.get("/reports/export", reports::export).middleware(Timeout::after(2.minute
 ```
 
 `Timeout::none()` removes the limit, such as for a long poll. The timeout stops applying once your handler returns, so a [streamed response](responses.md#streamed-responses) can keep streaming past it.
+
+<a name="rate-limiting"></a>
+## Rate limiting
+
+To limit how many requests each client can make to a route, add a `Throttle`. It counts each logged-in user by their ID and each guest by IP address, and answers requests over the limit with a `429 Too Many Requests`:
+
+```rust
+use laravel::http::middleware::Throttle;
+
+route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
+```
+
+[Rate limiting](rate-limiting.md) covers several limits, limits for every client, limits chosen for each request, and the response headers.
 
 <a name="cache-headers"></a>
 ## Cache headers
