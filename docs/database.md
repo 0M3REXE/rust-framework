@@ -23,6 +23,7 @@
 - [Lost-connection recovery](#lost-connection-recovery)
 - [Transactions](#transactions)
     - [Cursors in transactions](#cursors-in-transactions)
+    - [Managing a transaction yourself](#managing-a-transaction-yourself)
     - [Retrying concurrency failures](#retrying-concurrency-failures)
     - [After-commit work](#after-commit-work-from-business-logic)
 - [Laziness and dynamic connections](#laziness-and-dynamic-connections)
@@ -583,7 +584,7 @@ for result in results {
 
 `scalar::<T>` reads the first column of the first row, which must be the only column. It returns `None` when there's no row. SQL NULL needs an optional type and returns `Some(None)`.
 
-A cursor streams rows and holds its connection until it finishes or you drop it. `each` awaits a callback for each row in turn and stops at the first error. The connection stays checked out while your callback runs, so avoid slow external work there. Inside a transaction, cursors work differently, as [cursors in transactions](#cursors-in-transactions) explains. An `each` callback can read your variables and call services, but it can't change a variable outside it, such as pushing to a `Vec`. To collect rows, keep a running total, `break` early, or transform the stream, use `cursor`.
+A cursor streams rows and holds its connection until it finishes or you drop it. `each` awaits a callback for each row in turn and stops at the first error. The connection stays checked out while your callback runs, so avoid slow external work there. Inside a transaction, see [cursors in transactions](#cursors-in-transactions). An `each` callback can read your variables and call services, but it can't change a variable outside it, such as pushing to a `Vec`. To collect rows, keep a running total, `break` early, or transform the stream, use `cursor`.
 
 `select_result_sets` returns every result set a statement produces, such as from a stored procedure, and `unprepared_result_sets` does the same for unbound batches. Both count as reads, so force the writer and mark records modified yourself for calls with side effects.
 
@@ -646,7 +647,7 @@ db::transaction(async |tx| {
 
 The async closure can borrow the transaction and your local variables across awaits, and it can return a value. To run a transaction on another connection, call `transaction` on that connection, such as `db::connection("reporting")?.transaction(..)`.
 
-While the closure runs, every query on the transaction's connection runs in the transaction, whether or not it goes through `tx`. A service, helper, or listener can use `db::query!` without a connection and still see the transaction's uncommitted rows, and its writes roll back with the transaction:
+Inside the closure, every query on the transaction's connection joins the transaction, even when it doesn't go through `tx`. That means a service or helper can use a plain `db::query!` and still see the rows you just wrote, and its writes roll back with yours:
 
 ```rust
 async fn find_by_email(email: &str) -> laravel::Result<Option<User>> {
@@ -660,37 +661,21 @@ db::transaction(async |tx| {
 }).await?;
 ```
 
-The same applies to the [`unique` and `exists` validation rules](validation.md#database-records), user providers, listeners you dispatch and await, and the database cache, session, and queue stores. Queries on other connections use their own pools. `QueryInfo::joined_transaction` tells a [query listener](#query-diagnostics) whether a query joined a transaction rather than going through `tx`.
+The [`unique` and `exists` validation rules](validation.md#database-records), user providers, listeners you dispatch and await, and the database cache, session, and queue stores join the same way. Queries on other connections run on their own.
 
-Passing `tx` still works, and it shows a reader where the query runs. Use it for queries that belong to the transaction by design, and let joining cover code that doesn't know about the transaction.
+Calling `db::transaction` again inside the closure creates a savepoint. If the inner closure fails, only its work rolls back, and the outer transaction carries on. So a service can wrap its writes in `db::transaction` and work both on its own and inside your transaction.
 
-A transaction has one database connection, which runs one statement at a time. Queries that `join!` starts inside a transaction take turns on it, so they don't run in parallel. The connection isn't locked while your code runs between statements.
+A few things to keep in mind:
 
-`task::spawn` copies the transaction into the new task, but a query there fails with an error, because the task could outlive the transaction and its queries would run inside or outside it depending on timing. Await the work inside the transaction, spawn it after the transaction, or use `task::background` to run it outside. Background tasks and [after-commit work](#after-commit-work-from-business-logic) never run in the transaction.
-
-To run a query beside the transaction instead, call `outside_transaction()` on the connection. The query uses another pooled connection. It doesn't see the transaction's uncommitted rows, and a rollback doesn't undo it. It also waits for rows the transaction has locked, and on SQLite every write waits, because SQLite allows one writer at a time:
-
-```rust
-db::transaction(async |tx| {
-    let audit = db::default_connection()?.outside_transaction();
-    audit.query("INSERT INTO audits (action) VALUES ('attempt')").insert().await?; // Kept after a rollback.
-    db::query!(tx, "UPDATE accounts SET balance = balance - 10 WHERE id = 1").update().await?;
-    Ok(())
-}).await?;
-```
-
-On PostgreSQL and MySQL, database cache locks run outside the transaction, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it. On SQLite they join it, as [the cache guide](cache.md#atomic-locks) explains.
-
-Calling `db::transaction` or `begin` on the same connection inside the closure creates a savepoint. It's released when its closure succeeds and rolled back when it fails, while the outer transaction carries on. A service can wrap its writes in `db::transaction` and work both on its own and inside a caller's transaction. Calling `transaction` or `begin` on another connection starts a separate transaction with its own commit.
-
-While a savepoint's closure runs, every other query in the transaction must wait for it, because the query would otherwise run inside the savepoint and roll back with it. Code running concurrently in another `join!` branch can't wait, so its queries and nested transactions on the connection return an error that names `join!`. Run work that uses a nested transaction one step at a time. A savepoint from `begin` that you use without a closure has no such boundary: every query in the task joins it until it finishes, so in concurrent code, prefer the closure form.
-
-Joining applies inside `transaction` closures and `tx.scope`. A query beside a transaction from `db::begin` or `begin`, outside `tx.scope`, runs on another pooled connection.
+- A transaction runs one statement at a time. Queries you start together with `join!` take turns on its connection. If one `join!` branch runs a nested `db::transaction`, queries from the other branches fail with an error until it finishes, because they'd otherwise run inside its savepoint.
+- A query from a task started with `task::spawn` fails, because the task could outlive the transaction. Await the work inside the transaction, or use `task::background` to run it outside.
+- To write something that survives a rollback, such as an audit entry, use `db::default_connection()?.outside_transaction()`. On SQLite, which allows one writer at a time, that write waits for your transaction to finish, so do it before or after.
+- If a query is canceled before the database answers, such as by a timeout, Laravel Omega can't know whether it ran. The transaction rejects further queries and rolls back.
 
 <a name="cursors-in-transactions"></a>
 ### Cursors in transactions
 
-On PostgreSQL, a cursor or `each` inside a transaction leaves the transaction's connection free between batches of rows, so its callback can run other queries in the transaction:
+A cursor inside a transaction reads from the transaction's connection. On PostgreSQL, Laravel Omega fetches 1000 rows at a time, so an `each` callback can run other queries in between:
 
 ```rust
 db::transaction(async |tx| {
@@ -702,14 +687,10 @@ db::transaction(async |tx| {
 }).await?;
 ```
 
-How the rows arrive depends on the database:
+On MySQL and SQLite, the cursor holds the connection until it finishes, and a query from the callback fails with an error that says so. Read the rows with `select()` first, or page through them by key, such as `WHERE id > {last} ORDER BY id LIMIT 1000`.
 
-- PostgreSQL declares a server-side cursor and fetches 1000 rows at a time. The cursor reads the transaction's data as it was when the cursor opened, so it doesn't see later writes, including the callback's. A cursor keeps working when a nested transaction inside its callback rolls back. A cursor opened in a nested transaction ends with that nested transaction, so read it before the nested transaction finishes.
-- MySQL and SQLite stream the rows on the transaction's connection and hold it until the cursor finishes or you drop it. So do PostgreSQL statements that can't have a server-side cursor, such as a `WITH` query that writes. Any other query in the transaction meanwhile, including one in the callback, returns an error rather than waiting for the cursor forever.
-
-On every database, memory stays bounded. When the callback needs to query on MySQL or SQLite, read the rows with `select()` first if they fit in memory, or page through them by key, such as `WHERE id > {last} ORDER BY id LIMIT 1000`.
-
-Outside a transaction, a cursor streams from its own pooled connection on every database.
+<a name="managing-a-transaction-yourself"></a>
+### Managing a transaction yourself
 
 To manage a transaction yourself, call `db::begin`, or `begin` on a connection. Calling `begin` on a transaction creates a savepoint:
 
@@ -726,9 +707,9 @@ savepoint.rollback().await?;
 transaction.commit().await?;
 ```
 
-Dropping an unfinished transaction rolls it back. Committing a savepoint releases it, and only the outermost commit makes data durable. `transaction.level()` returns the nesting level, and `before_starting_transaction` on the manager or a connection installs a guard that runs before each `BEGIN` or savepoint.
+Dropping an unfinished transaction rolls it back, and only the outermost commit makes data durable. Queries without `tx` join a manual transaction only inside `tx.scope(async |tx| { .. })`.
 
-After a failure that leaves a transaction's state uncertain, Laravel Omega rejects further queries and commits on it, even if you caught the original error. That includes a query canceled before the database answered, such as by a timeout, because it may or may not have run. Roll back and start again. A PostgreSQL statement error fails only the transaction level it ran in, so rolling back a failed savepoint, or a nested `db::transaction` closure, leaves the outer transaction usable. Because more code can reach a transaction through joining, a timeout around a helper inside a transaction can also discard it. The database keeps running a canceled statement until it finishes, so the transaction's locks stay held until then. Other writers to those rows wait, and on SQLite, every other write waits. Run schema changes outside transactions, because some statements, such as MySQL DDL, commit implicitly.
+If a statement fails in a way that leaves the transaction unusable, such as a PostgreSQL error you caught and ignored, Laravel Omega rejects further queries and the commit, and the error names the query that failed. Return the error from the closure so the transaction rolls back. Run schema changes outside transactions, because some statements, such as MySQL DDL, commit implicitly.
 
 <a name="retrying-concurrency-failures"></a>
 ### Retrying concurrency failures
@@ -742,7 +723,7 @@ db::transaction_with_attempts(3, async |tx| {
 }).await?;
 ```
 
-The number counts total attempts, including the first. Each attempt runs a fresh copy of the closure, so it must be `Clone`. It can borrow local variables but not mutate them, so count attempts with an atomic such as `AtomicUsize`. Inside another connection's transaction closure, `transaction_with_attempts` begins a separate transaction and retries it. Inside a transaction on the same connection, it runs the closure once in a savepoint, because a deadlock aborts the whole transaction, so only the outermost transaction can retry. There's no backoff between attempts. Retries cover these errors:
+The number counts total attempts, including the first. Each attempt runs a fresh copy of the closure, so it must be `Clone`. It can borrow local variables but not mutate them, so count attempts with an atomic such as `AtomicUsize`. Inside another transaction on the same connection, it runs once, because only the outermost transaction can retry. There's no backoff between attempts. Retries cover these errors:
 
 - PostgreSQL serialization failures and deadlocks, with codes `40001` and `40P01`.
 - MySQL and MariaDB deadlocks and lock wait timeouts, with codes `1213` and `1205`.
@@ -783,7 +764,7 @@ tx.after_commit(async || Ok(())).await?;
 tx.commit().await?;
 ```
 
-While a savepoint is open, `db::after_commit` registers with it, even outside its `scope`. That work waits for the outermost commit, and Laravel Omega discards it if the savepoint, or any transaction around it, rolls back. Callbacks run in registration order, with a savepoint's callbacks before its parent's.
+Inside a nested transaction, the callback waits for the outermost commit, and Laravel Omega discards it if the nested transaction rolls back. Callbacks run in the order you registered them.
 
 `db::after_commit` and held events belong to the innermost transaction whose closure or `scope` is running, or to its open savepoint, whatever its connection. A transaction you begin on another connection inside a transaction's closure commits on its own, so its callbacks run when it commits, whatever happens to the outer transaction:
 
@@ -800,11 +781,9 @@ connection.transaction(async |tx| {
 }).await?;
 ```
 
-Callbacks run after the commit, once the connection is released, so they can query the committed data or start new transactions. They must be `Send + 'static`, so capture owned values. The first callback error or panic stops the rest and returns an `AfterCommitError`, but the data stays committed. The transaction helper or `commit` waits for the callbacks. If your code stops waiting once the outermost commit has begun, such as when a client disconnects, the commit and its callbacks still run to the end, so committed data never loses its callbacks. Graceful shutdown waits for them up to its deadline. They live in memory, so if the process exits or the shutdown deadline passes first, the rest are lost.
+Callbacks run after the commit, once the connection is released, so they can query the committed data. They must be `Send + 'static`, so capture owned values. The first callback error or panic stops the rest and returns an `AfterCommitError`, but the data stays committed. The transaction helper waits for the callbacks. If a client disconnects once the commit has begun, the commit and its callbacks still finish. They live in memory, so they're lost if the process exits first. For work that must survive a crash, [queue a job](queues.md).
 
-Work spawned with `task::spawn` or `task::spawn_blocking` registers its callbacks with the same transaction, but raw `tokio::spawn` tasks don't. Await any spawned work that registers callbacks before the transaction finishes. A callback that spawned work registers after the commit runs immediately, and one registered after a rollback returns an error. Spawned work can't query through the transaction, as [Transactions](#transactions) explains. `task::background` work never belongs to the transaction it starts in, so its callbacks run immediately, and it can begin transactions of its own on the same connection.
-
-There's no callback for a rollback. A transaction's closure returns the error that rolled it back, so handle the failure where you call `db::transaction`.
+`task::background` work never belongs to the transaction it starts in, so its callbacks run immediately. There's no callback for a rollback. Handle the error that `db::transaction` returns instead.
 
 To hold an event's listeners until commit, mark the event with [`#[event(after_commit)]`](events.md#dispatching-events-after-commit), or individual listeners with `#[listener(after_commit)]`.
 
@@ -863,6 +842,6 @@ Overrides nest, and each one restores the previous default when it ends, even on
 <a name="native-sqlx-access"></a>
 ## Native SQLx access
 
-When you need something Laravel Omega doesn't wrap, such as `query_as`, `raw_sql`, or backend-specific features, use SQLx directly. `connection.pool().await?` returns the writer pool, `read_pool().await?` returns the pool the current scope would read from, and `connection.acquire().await?` checks out a writer connection. Inside a transaction, `acquire` fails, because the native connection would work outside the transaction. Call `tx.native().await?` instead, which locks the transaction's connection until you drop the guard, as in `query.execute(&mut *tx.native().await?)`. `native` belongs to a typed `Transaction`, so begin the transaction on a typed connection, such as `db::default_connection_for::<db::sqlx::Postgres>()?.transaction(..)`. A query that joins the transaction while the guard is alive fails rather than waiting for it.
+When you need something Laravel Omega doesn't wrap, such as `query_as`, `raw_sql`, or backend-specific features, use SQLx directly. `connection.pool().await?` returns the writer pool, `read_pool().await?` returns the pool the current scope would read from, and `connection.acquire().await?` checks out a writer connection. Inside a transaction, use the transaction's own connection instead: `query.execute(&mut *tx.native().await?)`. `native` is available on a typed transaction, such as one from `db::default_connection_for::<db::sqlx::Postgres>()?.transaction(..)`. Drop the guard before running other queries in the transaction.
 
 Native queries bypass Laravel Omega's modification tracking, diagnostics, retries, and host failover. Call `set_record_modification_state(true)` after a native write if you rely on sticky reads. Inside a transaction, propagate native errors rather than catching them and continuing, and use Laravel Omega's transactions and savepoints rather than SQL `BEGIN` statements when you need after-commit callbacks. To use SQLx's compile-time query macros, enable SQLx's `macros` feature and manage their offline metadata yourself.

@@ -150,7 +150,7 @@ CREATE TABLE cache (
 
 Keys include the prefix and must fit the `key` column. You can qualify the table name with its schema, such as `cache.entries`. The name can contain only letters, digits, and underscores.
 
-A store without its own `connection` uses whichever connection is the default at the time of each operation, including a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections). Inside a [transaction](database.md#transactions) on the store's connection, cache operations run in the transaction. A cache operation in a task started with `task::spawn` during the transaction returns an error, as any query there does. A value you put there is discarded if the transaction rolls back, and other processes don't see it until the commit. The [memo store](#memoizing-reads) doesn't roll back, so `cache::memo()` can return a discarded value until the scope ends. To keep cache writes apart from your transactions, give the store its own connection with `DB_CACHE_CONNECTION`, or use the `memory` or `redis` store.
+A store without its own `connection` uses whichever connection is the default at the time of each operation, including a scoped default from [`db::using_connection`](database.md#laziness-and-dynamic-connections). Inside a [transaction](database.md#transactions) on the store's connection, cache operations join the transaction. A value you put there is discarded if the transaction rolls back, and other processes don't see it until the commit. The [memo store](#memoizing-reads) doesn't roll back, so `cache::memo()` can return a discarded value until the scope ends. To keep cache writes apart from your transactions, give the store its own connection with `DB_CACHE_CONNECTION`, or use the `memory` or `redis` store.
 
 Reads can use a [read replica](database.md#read-and-write-connections) unless the connection is sticky, but `add` and counters always read from the writer.
 
@@ -465,7 +465,15 @@ CREATE TABLE cache_locks (
 );
 ```
 
-Lock names include the cache prefix. On PostgreSQL and MySQL, locks never join a database transaction you have open, so other processes see a lock as soon as you acquire it, and a rollback doesn't release it. On SQLite, which allows one writer at a time, a lock inside a transaction on the store's connection joins it, because a lock on another connection would wait for the transaction to finish. Other processes see the lock when the transaction commits, and a rollback releases it. Until then, another process trying the lock waits for the transaction, then gets `false`, or a busy error once the busy timeout passes. To hold a lock across a transaction on any database, take it before the transaction begins, such as `cache::lock(..)?.get(|| db::transaction(..))`.
+Lock names include the cache prefix. To protect a transaction with a lock, take the lock first, so it's released only after the commit:
+
+```rust
+cache::lock("orders", 10.seconds())?
+    .get(|| db::transaction(async |tx| { /* ... */ Ok(()) }))
+    .await?;
+```
+
+A lock taken inside a transaction behaves differently by database. On PostgreSQL and MySQL it stays outside the transaction, so other processes see it straight away and a rollback doesn't release it. SQLite allows one writer at a time, so there the lock joins the transaction: other processes see it once the transaction commits, and a rollback releases it.
 
 <a name="values-and-expiration"></a>
 ## Values and expiration
