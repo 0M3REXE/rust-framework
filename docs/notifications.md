@@ -225,7 +225,7 @@ notifications.assert_not_sent_to::<InvoicePaid>(&guest);
 
 The fake recognizes each notifiable by the address and number it returns for the notification's channels. Two notifiables with the same address and number count as one.
 
-The fake records one `SentNotification` for each notifiable that received at least one channel. Predicates receive it. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send.
+The fake records one `SentNotification` for each notifiable that received at least one channel, and passes it to predicates. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send.
 
 | Method | Asserts or returns |
 | --- | --- |
