@@ -35,6 +35,8 @@
 //!
 //! Then take [`Auth`] as a handler argument to log users in and out, and protect routes with the
 //! [`Authenticate`] middleware. [`Passwords`] sends password reset links and resets passwords.
+//! [`EmailVerification`] sends email verification links and verifies emails, and
+//! [`EnsureEmailIsVerified`] keeps users who haven't verified their email out of routes.
 //!
 //! To authenticate requests by something other than the session, such as an API key, implement
 //! [`RequestGuard`] and protect routes with [`Authenticate::via`].
@@ -44,10 +46,12 @@ mod middleware;
 mod pages;
 mod passwords;
 mod policy;
+mod verification;
 
 use std::any::{Any, type_name};
 use std::fmt;
 use std::future::{Future, IntoFuture};
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -60,12 +64,14 @@ use subtle::ConstantTimeEq;
 pub use self::guard::{Auth, Authenticated};
 pub(crate) use self::guard::{AuthCache, RequestUser, RequestUserId};
 pub(crate) use self::middleware::Unauthenticated;
-pub use self::middleware::{Authenticate, AuthenticateVia, RedirectIfAuthenticated};
+pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
 pub(crate) use self::pages::Pages;
 #[doc(hidden)]
 pub use self::pages::{__Page, __PageKind};
 pub use self::passwords::{Passwords, ResetPasswordEmail};
 pub use self::policy::{Ability, Access, Authorizable, Decision};
+use self::verification::Verification;
+pub use self::verification::{EmailVerification, MustVerifyEmail, VerificationEmail, VerifiesEmails};
 use crate::container::Services;
 use crate::crypt::Encrypter;
 use crate::error::Result;
@@ -76,6 +82,8 @@ use crate::routing::{HandlerId, RouteHandler};
 pub use inventory as __inventory;
 /// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
 pub use laravel_omega_macros::Authenticatable;
+/// Implement [`MustVerifyEmail`](trait@MustVerifyEmail) from a user's fields. See the trait.
+pub use laravel_omega_macros::MustVerifyEmail;
 /// Make an `impl` block's methods a policy's abilities, which
 /// [`can`](Authorizable::can) and [`authorize`](Authorizable::authorize) check.
 ///
@@ -153,6 +161,10 @@ pub use laravel_omega_macros::policy;
 ///   route needs a `{token}` parameter, and the link puts the email in the query string.
 /// - `#[auth::page(home)]`: where [`RedirectIfAuthenticated`] sends logged-in users, usually
 ///   their dashboard. Without it, they go to `/`.
+/// - `#[auth::page(verification_notice)]`: where [`EnsureEmailIsVerified`] sends users who haven't
+///   verified their email. Without it, they get a `403`.
+/// - `#[auth::page(verify_email)]`: the page that [`EmailVerification::send_link`] links to. Its
+///   route needs `{id}` and `{hash}` parameters.
 ///
 /// ```
 /// use laravel::auth;
@@ -166,7 +178,10 @@ pub use laravel_omega_macros::policy;
 /// The attribute doesn't change the function, so route it as usual. Laravel Omega finds marked
 /// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
 /// The application fails to start when two handlers are marked as the same page, when no route
-/// uses a marked handler, or when the route of the password reset page has no `{token}` parameter.
+/// uses a marked handler, or when a page's route lacks a parameter its links fill. It also fails
+/// when a verification page is marked but the session guard doesn't
+/// [verify emails](SessionGuard::verify_emails), or the guard verifies emails without a
+/// `verify_email` page.
 pub use laravel_omega_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
@@ -459,17 +474,47 @@ pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<A
 struct Entry {
     user_type: &'static str,
     build: fn() -> Arc<dyn ErasedGuard>,
+    verifies_emails: bool,
+}
+
+/// The session guard that [`AuthConfig::session`] registered, for verifying its users' emails.
+pub struct SessionGuard<'a, P> {
+    entry: &'a mut Entry,
+    provider: PhantomData<fn() -> P>,
+}
+
+impl<P> fmt::Debug for SessionGuard<'_, P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SessionGuard")
+            .field("user_type", &self.entry.user_type)
+            .field("verifies_emails", &self.entry.verifies_emails)
+            .finish()
+    }
+}
+
+impl<P: VerifiesEmails> SessionGuard<'_, P> {
+    /// Let users verify their email addresses, with [`EmailVerification`], and let
+    /// [`EnsureEmailIsVerified`] keep users who haven't out of routes. The provider stores
+    /// verifications with [`VerifiesEmails::mark_email_as_verified`].
+    ///
+    /// Mark the handler that verification links open with
+    /// [`#[auth::page(verify_email)]`](macro@page), or the application fails to start.
+    pub fn verify_emails(self) {
+        self.entry.build = build_verifying::<P>;
+        self.entry.verifies_emails = true;
+    }
 }
 
 impl AuthConfig {
     /// Log users in with the session, and remember them with a cookie, for the users a provider
-    /// finds.
+    /// finds. To let users verify their email addresses too, call
+    /// [`verify_emails`](SessionGuard::verify_emails) on the guard it returns.
     ///
     /// # Panics
     ///
     /// Panics when the application already has a session guard.
     #[track_caller]
-    pub fn session<P: UserProvider>(&mut self) -> &mut Self {
+    pub fn session<P: UserProvider>(&mut self) -> SessionGuard<'_, P> {
         if let Some(entry) = &self.guard {
             panic!(
                 "the session guard already logs in `{}`: an application has one session guard, so \
@@ -478,11 +523,15 @@ impl AuthConfig {
             );
         }
 
-        self.guard = Some(Entry {
+        let entry = self.guard.insert(Entry {
             user_type: type_name::<P::User>(),
             build: build::<P>,
+            verifies_emails: false,
         });
-        self
+        SessionGuard {
+            entry,
+            provider: PhantomData,
+        }
     }
 
     /// Add the handlers that [`#[auth::page(..)]`](macro@page) marks in another crate, such as a
@@ -510,6 +559,11 @@ impl AuthConfig {
     pub(crate) fn finish(self) -> std::result::Result<Registry, Vec<String>> {
         if !self.marks.conflicts.is_empty() {
             return Err(self.marks.conflicts);
+        }
+        let verifies_emails = self.guard.as_ref().is_some_and(|entry| entry.verifies_emails);
+        let problems = self.marks.pages.check_verification(verifies_emails);
+        if !problems.is_empty() {
+            return Err(problems);
         }
 
         Ok(Registry {
@@ -586,6 +640,10 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
         request: &'a Request,
         password: &'a crate::hash::Password,
     ) -> BoxFuture<'a, Result<bool>>;
+
+    /// Whether the request's user has verified their email, or `None` for a guest. Fails when the
+    /// guard doesn't verify emails.
+    fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>>;
 }
 
 /// The ID of the session guard's logged-in user, as JSON, for code that doesn't know the user type,
@@ -630,7 +688,22 @@ pub(crate) async fn check_password(request: &Request, password: &crate::hash::Pa
 }
 
 fn build<P: UserProvider>() -> Arc<dyn ErasedGuard> {
-    Arc::new(guard::Definition::<P::User>::new(provider::<P>))
+    Arc::new(guard::Definition::<P::User>::new(provider::<P>, None))
+}
+
+fn build_verifying<P: VerifiesEmails>() -> Arc<dyn ErasedGuard> {
+    Arc::new(guard::Definition::<P::User>::new(
+        provider::<P>,
+        Some(Verification::of::<P>()),
+    ))
+}
+
+/// A user's ID as a string, as cache keys and links hold it.
+fn id_string<Id: Serialize>(id: &Id) -> Result<String> {
+    Ok(match serde_json::to_value(id)? {
+        serde_json::Value::String(id) => id,
+        id => id.to_string(),
+    })
 }
 
 fn provider<P: UserProvider>(services: Services) -> BoxFuture<'static, Result<Arc<dyn Provider<P::User>>>> {
@@ -774,6 +847,39 @@ pub mod __private {
     impl RememberTokenField for Option<String> {
         fn remember_token(&self) -> Option<&str> {
             self.as_deref()
+        }
+    }
+
+    /// The email verification field types `#[derive(MustVerifyEmail)]` accepts.
+    #[diagnostic::on_unimplemented(
+        message = "`{Self}` can't be a `MustVerifyEmail` verification field",
+        label = "expected an `Option` of `Timestamp`, `civil::DateTime`, or `Zoned`, or a `bool`"
+    )]
+    pub trait EmailVerifiedField {
+        fn verified(&self) -> bool;
+    }
+
+    impl EmailVerifiedField for bool {
+        fn verified(&self) -> bool {
+            *self
+        }
+    }
+
+    impl EmailVerifiedField for Option<crate::time::Timestamp> {
+        fn verified(&self) -> bool {
+            self.is_some()
+        }
+    }
+
+    impl EmailVerifiedField for Option<crate::time::civil::DateTime> {
+        fn verified(&self) -> bool {
+            self.is_some()
+        }
+    }
+
+    impl EmailVerifiedField for Option<crate::time::Zoned> {
+        fn verified(&self) -> bool {
+            self.is_some()
         }
     }
 }

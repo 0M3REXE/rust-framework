@@ -276,12 +276,7 @@ impl<U: Authenticatable> Passwords<U> {
 
     /// The cache key of the user's reset token.
     fn key(&self, user: &U) -> Result<String> {
-        let id = match serde_json::to_value(user.auth_id())? {
-            serde_json::Value::String(id) => id,
-            id => id.to_string(),
-        };
-
-        Ok(format!("password_reset:web:{id}"))
+        Ok(format!("password_reset:web:{}", super::id_string(&user.auth_id())?))
     }
 }
 

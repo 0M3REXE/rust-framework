@@ -47,7 +47,7 @@ where
 {
     sign_route(
         &Context::expect("laravel::url::signed_route()"),
-        handler,
+        HandlerId::of(handler),
         parameters,
         None,
     )
@@ -82,7 +82,12 @@ where
     H: RouteHandler<T>,
 {
     let context = Context::expect("laravel::url::temporary_signed_route()");
-    sign_route(&context, handler, parameters, Some(expiration.expires_at()))
+    sign_route(
+        &context,
+        HandlerId::of(handler),
+        parameters,
+        Some(expiration.expires_at()),
+    )
 }
 
 /// When a [temporary signed URL](temporary_signed_route) expires.
@@ -136,15 +141,24 @@ impl Expiration for &jiff::Zoned {
     }
 }
 
-fn sign_route<H, T>(
+/// A [temporary signed URL](temporary_signed_route) for the handler with this ID, for framework
+/// code that finds the handler at runtime, such as a page marked `#[auth::page(..)]`.
+#[track_caller]
+pub(crate) fn temporary_signed_route_to(
+    handler: HandlerId,
+    expiration: impl Expiration,
+    parameters: impl RouteParams,
+) -> Result<String> {
+    let context = Context::expect("laravel::url::temporary_signed_route()");
+    sign_route(&context, handler, parameters, Some(expiration.expires_at()))
+}
+
+fn sign_route(
     context: &Context,
-    handler: H,
+    handler: HandlerId,
     parameters: impl RouteParams,
     expires: Option<SystemTime>,
-) -> Result<String>
-where
-    H: RouteHandler<T>,
-{
+) -> Result<String> {
     let mut params = parameters.into_params();
 
     if let Some((name, _)) = params
@@ -164,9 +178,7 @@ where
             .push((EXPIRES.to_owned(), unix_seconds(expires).to_string()));
     }
 
-    let Destination { root, path } = context
-        .routes()
-        .destination(HandlerId::of(handler), params, context.root())?;
+    let Destination { root, path } = context.routes().destination(handler, params, context.root())?;
     sign_path(&context.config().app, &root, &path)
 }
 

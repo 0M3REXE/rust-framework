@@ -1,7 +1,7 @@
 //! Laravel Omega's procedural macros. Use them through the `laravel` crate, which
 //! re-exports them:
 //!
-//! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, policy}`
+//! - `#[laravel::auth::page]` and `laravel::auth::{Authenticatable, MustVerifyEmail, policy}`
 //! - `laravel::embed!`, `#[laravel::once]` and `#[laravel::test]`
 //! - `laravel::config::Section`
 //! - `#[laravel::console::command]`
@@ -58,8 +58,18 @@ pub fn authenticatable(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Mark a handler as the page that authentication sends users to: `#[auth::page(login)]`,
-/// `#[auth::page(reset_password)]` or `#[auth::page(home)]`. Use through `laravel::auth::page`.
+/// Implement `MustVerifyEmail` from a user's `email` and `email_verified_at` fields, or the fields marked `#[auth(email)]` and `#[auth(email_verified_at)]`.
+/// Use through `laravel::auth::MustVerifyEmail`.
+#[proc_macro_derive(MustVerifyEmail, attributes(auth))]
+pub fn must_verify_email(input: TokenStream) -> TokenStream {
+    authenticatable::expand_must_verify_email(parse_macro_input!(input as syn::DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Mark a handler as a page that authentication sends users to: `#[auth::page(login)]`,
+/// `#[auth::page(reset_password)]`, `#[auth::page(home)]`, `#[auth::page(verification_notice)]`, or
+/// `#[auth::page(verify_email)]`. Use through `laravel::auth::page`.
 #[proc_macro_attribute]
 pub fn auth_page(args: TokenStream, input: TokenStream) -> TokenStream {
     let page = parse_macro_input!(args as syn::Ident);

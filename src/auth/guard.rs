@@ -11,7 +11,7 @@ use subtle::ConstantTimeEq;
 
 use super::{
     Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
-    SESSION_KEY,
+    SESSION_KEY, Verification,
 };
 use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
@@ -33,14 +33,25 @@ const FAILED: &str = "These credentials do not match our records.";
 /// The session guard's remember cookie.
 const COOKIE: &str = "remember_web";
 
-/// The session guard's provider, for its user type.
+/// The session guard's provider, for its user type, and how it verifies emails, if it does.
 pub(crate) struct Definition<U: Authenticatable> {
     pub(super) provider: ResolveProvider<U>,
+    verification: Option<Verification<U>>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(provider: ResolveProvider<U>) -> Self {
-        Self { provider }
+    pub(crate) fn new(provider: ResolveProvider<U>, verification: Option<Verification<U>>) -> Self {
+        Self { provider, verification }
+    }
+
+    /// How the guard verifies emails, or an error when it doesn't.
+    pub(super) fn verification(&self) -> Result<&Verification<U>> {
+        self.verification.as_ref().ok_or_else(|| {
+            crate::abort_with(
+                500,
+                "the session guard doesn't verify emails: register it with `auth.session::<Users>().verify_emails()`",
+            )
+        })
     }
 }
 
@@ -63,6 +74,15 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn check_password<'a>(&'a self, request: &'a Request, password: &'a Password) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check_password(password).await })
+    }
+
+    fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>> {
+        Box::pin(async move {
+            let verified = self.verification()?.verified;
+            let user = Auth::<U>::of(request.parts()).await?.user().await?;
+
+            Ok(user.as_ref().map(verified))
+        })
     }
 }
 

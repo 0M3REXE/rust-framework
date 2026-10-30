@@ -383,6 +383,8 @@ To learn more about HTTP tests, see [Testing](testing.md).
 | The `ResetPassword` notification and `ResetPassword::toMailUsing` | `laravel::auth::ResetPasswordEmail`. To change it, copy its view to `resources/views/vendor/laravel/auth/`. To send a mailable of your own, use `passwords.send_reset_link_with(&email, async \|user, token\| { .. })` |
 | `ResetPassword::createUrlUsing(..)` | `send_reset_link_with`, with a closure that queues `ResetPasswordEmail { url }` with your URL |
 | `Password::reset($credentials, fn ($user, $password) => ...)` | `passwords.reset(&email, &token, &password).await?`, which saves the password itself |
+| The `verified` middleware, and the `verification.notice` and `verification.verify` route names | `EnsureEmailIsVerified`, and `#[auth::page(verification_notice)]` and `#[auth::page(verify_email)]` on the handlers of those pages |
+| `VerifyEmail::toMailUsing` and `VerifyEmail::createUrlUsing` | Copy the `verify-email` view to `resources/views/vendor/laravel/auth/`, or queue a mailable of your own with the link from `verification.url(&user)` |
 | `$this->actingAs($user)` | `.acting_as(&user)` on a test request |
 | `max_file_uploads` and `max_input_vars` in `php.ini` | `SERVER_MAX_FILE_UPLOADS` and `SERVER_MAX_INPUT_VARS`, 20 and 1,000 by default |
 | `DB::select('select * from users where email = ?', [$email])` | `db::query!("SELECT * FROM users WHERE email = {email}").select().await?` |
@@ -785,6 +787,9 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | `sendResetLink` reports "We can't find a user with that email address." for an unknown email, and "Please wait before retrying." within the throttle window | `send_reset_link` returns the same result for every email and every request, so the response's content doesn't reveal who has an account |
 | `reset` reports "We can't find a user with that email address." for an unknown email | `reset` reports "This password reset token is invalid." for an unknown email too |
 | The reset callback saves the password and cycles the remember token | `reset` saves the password and deletes the user's stored sessions itself. It doesn't cycle the remember token, because the password fingerprint already logs out old remember cookies |
+| The `MustVerifyEmail` contract and trait on the model, which saves `email_verified_at` itself | `#[derive(MustVerifyEmail)]` on your user type reads the fields, and your provider saves the verification in [`VerifiesEmails::mark_email_as_verified`](authentication.md#setting-up-verification). Register the guard with `auth.session::<Users>().verify_emails()` |
+| The `Registered` event's listener sends the `VerifyEmail` notification | Call [`verification.send_link(&user)`](authentication.md#sending-verification-links) where the user signs up. The email is a `VerificationEmail` mailable, not a notification |
+| The `signed` middleware and `EmailVerificationRequest::fulfill` on the `verification.verify` route | [`verification.verify()`](authentication.md#verifying-the-email) checks the signature itself, so the route needs no `ValidateSignature` |
 | `Login`, `Logout`, `Failed`, `PasswordReset`, and other authentication events | Not yet |
 
 <a name="differs-middleware"></a>
@@ -1112,4 +1117,4 @@ Laravel Classic sends text messages through notification channel packages, such 
 <a name="what-isnt-here-yet"></a>
 ## What isn't here yet
 
-These aren't built yet: Eloquent and a query builder, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, maintenance mode, and email verification. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.
+These aren't built yet: Eloquent and a query builder, scoped and implicit route model binding, route parameter constraints, the rest of the validation rule catalog, unique queued jobs, shared scheduler controls such as `schedule:interrupt`, and maintenance mode. Use [the database](database.md) for raw SQL through named SQLx connections, and integrate Rust crates through services and middleware for the rest. The [documentation index](README.md#whats-next) keeps the full list.

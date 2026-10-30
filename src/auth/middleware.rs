@@ -153,6 +153,47 @@ impl Middleware for RedirectIfAuthenticated {
     }
 }
 
+/// Lets only users who have verified their email address through, once the session guard
+/// [verifies emails](super::SessionGuard::verify_emails).
+///
+/// It sends a user who hasn't verified their email to the handler marked
+/// [`#[auth::page(verification_notice)]`](macro@super::page). For a `GET` request, the session
+/// remembers the page for [`Redirect::intended`]. A request that expects JSON, or an application
+/// without a notice page, gets a `403` instead. A guest gets what [`Authenticate`] gives them.
+///
+/// ```no_run
+/// # use laravel::routing::Router;
+/// # async fn show() {}
+/// use laravel::auth::{Authenticate, EnsureEmailIsVerified};
+///
+/// # fn routes(route: &mut Router) {
+/// route.get("/billing", show).middleware(Authenticate).middleware(EnsureEmailIsVerified);
+/// # }
+/// ```
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EnsureEmailIsVerified;
+
+impl Middleware for EnsureEmailIsVerified {
+    async fn handle(&self, request: Request, next: Next) -> Result<Response> {
+        let registry = registry(&request).await?;
+
+        let notice = match registry.guard()?.email_verified(&request).await? {
+            Some(true) => return Ok(next.run(request).await),
+            None => return Err(reject_guest(&request, registry.pages)?),
+            Some(false) => registry.pages.verification_notice.filter(|_| !request.expects_json()),
+        };
+        let Some(notice) = notice else {
+            return Err(crate::abort_with(403, "Your email address is not verified."));
+        };
+
+        if *request.method() == Method::GET {
+            request.session()?.put(INTENDED, request.full_url());
+        }
+
+        Ok(Response::new(Redirect::to(route_to(notice.handler, ())?)))
+    }
+}
+
 pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGuard>> {
     Ok(Arc::clone(registry(request).await?.guard()?))
 }

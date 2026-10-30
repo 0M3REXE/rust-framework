@@ -14,6 +14,11 @@ pub enum __PageKind {
     ResetPassword,
     /// Where [`RedirectIfAuthenticated`](super::RedirectIfAuthenticated) sends logged-in users.
     Home,
+    /// Where [`EnsureEmailIsVerified`](super::EnsureEmailIsVerified) sends users who haven't verified
+    /// their email.
+    VerificationNotice,
+    /// Where verification emails link to, with the user's ID and a hash of their email in its path.
+    VerifyEmail,
 }
 
 impl __PageKind {
@@ -22,6 +27,17 @@ impl __PageKind {
             Self::Login => "#[auth::page(login)]",
             Self::ResetPassword => "#[auth::page(reset_password)]",
             Self::Home => "#[auth::page(home)]",
+            Self::VerificationNotice => "#[auth::page(verification_notice)]",
+            Self::VerifyEmail => "#[auth::page(verify_email)]",
+        }
+    }
+
+    /// The parameters the page's route needs, for the links that open it, and an example route.
+    const fn parameters(self) -> (&'static [&'static str], &'static str) {
+        match self {
+            Self::ResetPassword => (&["token"], "/reset-password/{token}"),
+            Self::VerifyEmail => (&["id", "hash"], "/verify-email/{id}/{hash}"),
+            Self::Login | Self::Home | Self::VerificationNotice => (&[], ""),
         }
     }
 }
@@ -49,6 +65,8 @@ pub(crate) struct Pages {
     pub(crate) login: Option<Page>,
     pub(crate) reset_password: Option<Page>,
     pub(crate) home: Option<Page>,
+    pub(crate) verification_notice: Option<Page>,
+    pub(crate) verify_email: Option<Page>,
 }
 
 impl Pages {
@@ -57,6 +75,8 @@ impl Pages {
             __PageKind::Login => &mut self.login,
             __PageKind::ResetPassword => &mut self.reset_password,
             __PageKind::Home => &mut self.home,
+            __PageKind::VerificationNotice => &mut self.verification_notice,
+            __PageKind::VerifyEmail => &mut self.verify_email,
         }
     }
 
@@ -65,17 +85,23 @@ impl Pages {
             (__PageKind::Login, self.login),
             (__PageKind::ResetPassword, self.reset_password),
             (__PageKind::Home, self.home),
+            (__PageKind::VerificationNotice, self.verification_notice),
+            (__PageKind::VerifyEmail, self.verify_email),
         ]
         .into_iter()
         .filter_map(|(kind, page)| Some((kind, page?)))
     }
 
-    /// The problems with the marked pages' routes: a page that no route handles, and a password
-    /// reset page whose routes have no `{token}` parameter.
+    /// The problems with the marked pages' routes: a page that no route handles, and a page whose
+    /// routes lack a parameter its links fill, such as the password reset page's `{token}`.
     pub(crate) fn check_routes(&self, routes: &RouteTable) -> Vec<String> {
         let mut problems = Vec::new();
         for (kind, page) in self.marked() {
             let uris: Vec<&str> = routes.uris_of(page.handler.type_id).collect();
+            let (parameters, example) = kind.parameters();
+            let missing = parameters
+                .iter()
+                .find(|name| !uris.iter().all(|uri| uri.contains(&format!("{{{name}}}"))));
             if uris.is_empty() {
                 problems.push(format!(
                     "`{}` is marked `{}` at {}, but no route uses it",
@@ -83,18 +109,51 @@ impl Pages {
                     kind.attribute(),
                     page.location
                 ));
-            } else if kind == __PageKind::ResetPassword && !uris.iter().all(|uri| uri.contains("{token}")) {
+            } else if let Some(name) = missing {
                 problems.push(format!(
-                    "`{}` is marked `{}` at {}, so its route needs a `{{token}}` parameter, as in \
-                     `/reset-password/{{token}}`",
+                    "`{}` is marked `{}` at {}, so its route needs a `{{{name}}}` parameter, as in `{example}`",
                     page.handler.name,
                     kind.attribute(),
-                    page.location
+                    page.location,
                 ));
             }
         }
 
         problems
+    }
+
+    /// The problems with marking the verification pages, given whether the session guard verifies
+    /// emails: a verification page without `verify_emails`, or `verify_emails` without a page for
+    /// its links to open.
+    pub(crate) fn check_verification(&self, verifies_emails: bool) -> Vec<String> {
+        let marked = [
+            (__PageKind::VerificationNotice, self.verification_notice),
+            (__PageKind::VerifyEmail, self.verify_email),
+        ];
+        if !verifies_emails {
+            return marked
+                .into_iter()
+                .filter_map(|(kind, page)| {
+                    let page = page?;
+                    Some(format!(
+                        "`{}` is marked `{}` at {}, but the session guard doesn't verify emails: register it \
+                         with `auth.session::<Users>().verify_emails()`",
+                        page.handler.name,
+                        kind.attribute(),
+                        page.location
+                    ))
+                })
+                .collect();
+        }
+        if self.verify_email.is_none() {
+            return vec![
+                "the session guard verifies emails, so verification links need a page to open: mark its handler \
+                 `#[auth::page(verify_email)]`"
+                    .to_owned(),
+            ];
+        }
+
+        Vec::new()
     }
 }
 
