@@ -357,9 +357,8 @@ impl Process {
     ///
     /// # Errors
     ///
-    /// Fails when the process can't start or there's no Tokio runtime. While
-    /// [faked](fake), it also fails for a stray process or for a sequence that
-    /// has run out.
+    /// Fails when the process can't start. While [faked](fake), it also fails
+    /// for a stray process or for a sequence that has run out.
     ///
     /// # Panics
     ///
@@ -375,8 +374,6 @@ impl Process {
             return Ok(RunningProcess::faked(invocation.command, result, receiver));
         }
 
-        tokio::runtime::Handle::try_current()
-            .map_err(|error| crate::Error::msg(500, format!("starting a process requires a Tokio runtime: {error}")))?;
         let child = spawn(&invocation)?;
         let id = child.id();
 
