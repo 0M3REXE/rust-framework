@@ -374,7 +374,6 @@ impl Task {
                 .map(|argument| argument.to_string_lossy().into_owned())
                 .collect(),
             expression: self.fields.join(" "),
-            timezone: "UTC".to_owned(),
         }
     }
 

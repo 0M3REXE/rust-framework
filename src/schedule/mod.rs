@@ -168,8 +168,6 @@ pub struct TaskInfo {
     pub arguments: Vec<String>,
     /// The five-field cron expression.
     pub expression: String,
-    /// The timezone used for calendar matching, always `UTC`.
-    pub timezone: String,
 }
 
 /// Completion information supplied to after, success and failure hooks.
