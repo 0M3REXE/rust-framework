@@ -67,9 +67,10 @@ impl Tone {
         format!("\x1b[{color}m{text}\x1b[0m")
     }
 
-    /// This tone as a `console` style, for prompts and progress.
+    /// This tone as a `console` style, for prompts and progress. `console` would otherwise decide
+    /// from stdout, and prompts and progress write to stderr.
     pub(crate) fn style(self, colors: Colors) -> console::Style {
-        let style = console::Style::new();
+        let style = console::Style::new().force_styling(colors != Colors::Plain);
         match self.code(colors) {
             Code::Rgb([red, green, blue]) => style.true_color(red, green, blue),
             Code::Indexed(index) | Code::Ansi(index) => style.color256(index),
@@ -393,5 +394,19 @@ impl cliclack::Theme for ConsoleTheme {
                 _ => format!("  {line}\n"),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_styles_follow_the_detected_colors_rather_than_stdout() {
+        let accent = Tone::Accent.style(Colors::Rgb).apply_to("›").to_string();
+        assert_eq!(accent, "\x1b[38;2;116;212;255m›\x1b[0m");
+
+        let plain = Tone::Accent.style(Colors::Plain).apply_to("›").to_string();
+        assert_eq!(plain, "›");
     }
 }

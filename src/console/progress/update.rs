@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use cliclack::Theme;
 
+use crate::console::markup::Colors;
 use crate::console::theme::ConsoleTheme;
 
 /// Updates the presentation of an automatically advanced progress bar.
@@ -112,7 +113,11 @@ impl ProgressUpdate {
         };
 
         if !hint.is_empty() {
-            let hint = console::Style::new().dim().apply_to(hint).to_string();
+            let hint = console::Style::new()
+                .dim()
+                .force_styling(Colors::stderr() != Colors::Plain)
+                .apply_to(hint)
+                .to_string();
             // Hints are literal template text, so braces must not become indicatif fields...
             let hint = hint.replace('{', "{{").replace('}', "}}");
             let hint = hint
