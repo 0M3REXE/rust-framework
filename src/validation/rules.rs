@@ -90,6 +90,8 @@ enum Kind {
     MissingWithAll(Vec<String>),
 
     String,
+    StringType,
+    Password,
     MinLength(usize),
     MaxLength(usize),
     Ascii,
@@ -1115,7 +1117,10 @@ impl Rule {
     /// let rules = Rules::new().field("name", [Rule::bail(), Rule::string(), Rule::custom(Available)]);
     /// ```
     pub fn custom(rule: impl ValidationRule + 'static) -> Self {
-        Self(Kind::Custom(CustomRule(Arc::new(rule), None)))
+        Self(Kind::Custom(CustomRule {
+            rule: Arc::new(rule),
+            name: None,
+        }))
     }
 
     /// Name a custom rule so [`super::Rules::message`] can override its template.
@@ -1137,7 +1142,10 @@ impl Rule {
     ///     .message("name", "available", "Choose another :attribute.");
     /// ```
     pub fn custom_named(name: &'static str, rule: impl ValidationRule + 'static) -> Self {
-        Self(Kind::Custom(CustomRule(Arc::new(rule), Some(name))))
+        Self(Kind::Custom(CustomRule {
+            rule: Arc::new(rule),
+            name: Some(name),
+        }))
     }
 
     /// Require a value that no row of `table` has in `column`, such as an email address that no
@@ -1183,14 +1191,31 @@ impl Rule {
         Self(Kind::Exists(super::Exists::new::<T>(table.into(), column.into())))
     }
 
+    /// The type check the derive gives a `String` field without a `string` rule. It leaves null to
+    /// decoding, which reports the non-optional field as required.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __string_type() -> Self {
+        Self(Kind::StringType)
+    }
+
+    /// The check the derive gives a [`Password`](crate::hash::Password) field: a string of at most
+    /// [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), so the password can be hashed. It marks
+    /// the field's input as a password, and leaves null to decoding.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __password() -> Self {
+        Self(Kind::Password)
+    }
+
     pub(super) const fn is_bail(&self) -> bool {
         matches!(self.0, Kind::Bail)
     }
 
     /// Whether this is the check the derive gives a [`Password`](crate::hash::Password) field,
     /// which marks the field's input as a password.
-    pub(super) fn is_password(&self) -> bool {
-        matches!(self, Self(Kind::Custom(rule)) if rule.0.as_any().is::<__PasswordType>())
+    pub(super) const fn is_password(&self) -> bool {
+        matches!(self.0, Kind::Password)
     }
 
     pub(super) fn stops_on_failure(&self) -> bool {
@@ -1245,10 +1270,10 @@ impl Kind {
             Self::Bail => None,
             Self::Custom(rule) => {
                 let field = Field {
-                    message_key: field.message_key.or(rule.1),
+                    message_key: field.message_key.or(rule.name),
                     ..*field
                 };
-                return rule.0.validate(&field).await;
+                return rule.rule.validate(&field).await;
             }
 
             Self::Required => presence::required(field),
@@ -1315,6 +1340,8 @@ impl Kind {
             }
 
             Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::new("string")),
+            Self::StringType => text::string_type(field),
+            Self::Password => text::string_type(field).or_else(|| text::password(field)),
             Self::MinLength(min) => text::min_length(field, *min),
             Self::MaxLength(max) => text::max_length(field, *max),
             Self::Ascii => text::string(field, "ascii", str::is_ascii),
@@ -1399,7 +1426,7 @@ impl Kind {
 
     fn implicit(&self) -> bool {
         match self {
-            Self::Custom(rule) => rule.0.implicit(),
+            Self::Custom(rule) => rule.rule.implicit(),
             Self::Required
             | Self::RequiredIf { .. }
             | Self::RequiredWith(_)
@@ -1434,6 +1461,8 @@ impl Kind {
             | Self::Confirmed
             | Self::CurrentPassword
             | Self::String
+            | Self::StringType
+            | Self::Password
             | Self::MinLength(_)
             | Self::MaxLength(_)
             | Self::Ascii
@@ -1507,58 +1536,15 @@ impl Kind {
     }
 }
 
-/// The type check the derive gives a `String` field without a `string` rule. It leaves null to
-/// decoding, which reports the non-optional field as required.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct __StringType;
-
-impl ValidationRule for __StringType {
-    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        match field.value {
-            Some(value) if !value.is_null() && !value.is_string() => Err(RuleError::invalid(
-                field.message(&super::messages::Message::new("string")),
-            )),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// The check the derive gives a [`Password`](crate::hash::Password) field: a string of at most
-/// [`MAX_PASSWORD_BYTES`](crate::hash::MAX_PASSWORD_BYTES), so the password can be hashed. Like
-/// [`__StringType`], it leaves null to decoding.
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct __PasswordType;
-
-impl ValidationRule for __PasswordType {
-    async fn validate(&self, field: &Field<'_>) -> Result<(), RuleError> {
-        ValidationRule::validate(&__StringType, field).await?;
-
-        match field.value.and_then(serde_json::Value::as_str) {
-            Some(password) if password.len() > crate::hash::MAX_PASSWORD_BYTES => Err(RuleError::invalid(
-                field.message(
-                    &super::messages::Message::new("max_bytes")
-                        .with("max", crate::hash::MAX_PASSWORD_BYTES.to_string()),
-                ),
-            )),
-            _ => Ok(()),
-        }
-    }
-}
-
-/// An opaque custom rule, created by [`Rule::custom`].
-///
-/// Create it with the constructor and a [`ValidationRule`] implementation.
-/// `CustomRule` stores the rule behind the built-in rule enum and boxes its
-/// async future.
 #[derive(Clone)]
-pub struct CustomRule(Arc<dyn ErasedRule>, Option<&'static str>);
+struct CustomRule {
+    rule: Arc<dyn ErasedRule>,
+    name: Option<&'static str>,
+}
 
 trait ErasedRule: Send + Sync {
     fn validate<'a>(&'a self, field: &'a Field<'_>) -> BoxFuture<'a, Result<(), RuleError>>;
     fn implicit(&self) -> bool;
-    fn as_any(&self) -> &dyn std::any::Any;
 }
 
 impl<T: ValidationRule + 'static> ErasedRule for T {
@@ -1568,10 +1554,6 @@ impl<T: ValidationRule + 'static> ErasedRule for T {
 
     fn implicit(&self) -> bool {
         ValidationRule::implicit(self)
-    }
-
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
     }
 }
 

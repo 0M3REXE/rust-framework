@@ -64,9 +64,7 @@ use messages::{Message as RuleMessage, Presentation};
 /// The [regex](https://docs.rs/regex) crate behind [`Rule::regex`], for compiling a pattern
 /// yourself to pass to `Rule::from`, and naming its errors.
 pub use regex;
-#[doc(hidden)]
-pub use rules::{__PasswordType, __StringType};
-pub use rules::{CustomRule, Rule};
+pub use rules::Rule;
 
 mod rule_error;
 pub use rule_error::{Message, RuleError};

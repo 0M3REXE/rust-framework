@@ -1120,14 +1120,12 @@ impl ParsedRules {
         if segment.ident == "Password" {
             self.rules.insert(
                 self.required_position,
-                quote!(::laravel::validation::Rule::custom(
-                    ::laravel::validation::__PasswordType
-                )),
+                quote!(::laravel::validation::Rule::__password()),
             );
         } else if segment.ident == "String" && !self.builtins.contains("string") {
             self.rules.insert(
                 self.required_position,
-                quote!(::laravel::validation::Rule::custom(::laravel::validation::__StringType)),
+                quote!(::laravel::validation::Rule::__string_type()),
             );
         }
     }
