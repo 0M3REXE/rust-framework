@@ -15,17 +15,6 @@ use crate::html::escape_into;
 
 pub(crate) type Configure = Arc<dyn Fn(&mut Environment<'static>) + Send + Sync>;
 
-/// The application's and its packages' configuration of the engine, from
-/// [`ViewConfig::minijinja`](super::ViewConfig::minijinja).
-#[derive(Clone, Default)]
-pub struct Configures(pub(crate) Arc<[Configure]>);
-
-impl fmt::Debug for Configures {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} configure callbacks", self.0.len())
-    }
-}
-
 /// Renders views in Jinja's syntax with `MiniJinja`. It is Laravel Omega's
 /// default engine, for `.html` files.
 ///
@@ -198,7 +187,7 @@ impl MiniJinja {
                 )
         });
 
-        for configure in template.minijinja.0.iter() {
+        for configure in template.minijinja {
             configure(&mut environment);
         }
 
@@ -426,7 +415,7 @@ fn hidden_helpers<'e>(
         .filter(|(_, value)| value.kind() == ValueKind::Plain)
         .map(|(name, _)| name)
         .filter(|name| {
-            [&**layers.shared, layers.request, layers.view]
+            [layers.shared, layers.request, layers.view]
                 .iter()
                 .any(|layer| layer.contains_key(*name))
                 || layers.markup.iter().any(|(markup, _)| markup == name)

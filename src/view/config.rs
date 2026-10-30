@@ -140,11 +140,6 @@ impl ViewConfig {
         self
     }
 
-    /// The extensions the finder tries for views, in order.
-    pub fn extensions(&self) -> impl Iterator<Item = &str> {
-        self.engines.iter().map(|(extension, _)| extension.as_str())
-    }
-
     pub(crate) fn build(self, config: &Config) -> Views {
         let extensions = self.engines.iter().map(|(extension, _)| extension.clone()).collect();
         let finder = ViewFinder::new(
@@ -157,9 +152,9 @@ impl ViewConfig {
         Views {
             engines: self.engines,
             finder: Arc::new(finder),
-            shared: Arc::new(self.shared),
+            shared: self.shared,
             #[cfg(feature = "minijinja")]
-            minijinja: super::jinja::Configures(self.minijinja.into()),
+            minijinja: self.minijinja.into(),
         }
     }
 }
@@ -167,7 +162,10 @@ impl ViewConfig {
 impl fmt::Debug for ViewConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ViewConfig")
-            .field("extensions", &self.extensions().collect::<Vec<_>>())
+            .field(
+                "extensions",
+                &self.engines.iter().map(|(extension, _)| extension).collect::<Vec<_>>(),
+            )
             .field("namespaces", &self.namespaces)
             .field("shared", &self.shared.keys().collect::<Vec<_>>())
             .finish()
@@ -178,9 +176,9 @@ impl fmt::Debug for ViewConfig {
 pub struct Views {
     engines: Vec<(String, Arc<dyn Engine>)>,
     pub(super) finder: Arc<ViewFinder>,
-    pub(super) shared: Arc<Map<String, Value>>,
+    pub(super) shared: Map<String, Value>,
     #[cfg(feature = "minijinja")]
-    pub(super) minijinja: super::jinja::Configures,
+    pub(super) minijinja: Box<[super::jinja::Configure]>,
 }
 
 impl Views {

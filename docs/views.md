@@ -229,8 +229,8 @@ An engine receives everything it needs through `Template`:
 
 - `source()` is the template itself. Read templates through it, and the templates they refer to through `ViewFile::contents`, never from `path()`, because package views are embedded in the binary.
 - `data()` is the view's data with shared data merged in. `data_layers()` gives the application, request, and view layers separately, for engines that can layer them without copying.
-- `finder()` finds the templates a template refers to by view name, and lists the view directories and namespaces.
-- `markup()` is the markup given with `with_html`, which the engine must display unescaped.
+- `finder()` finds the templates a template refers to by view name.
+- `data_layers().markup` is the markup given with `with_html`, which the engine must display unescaped.
 - `session()` is the request's session, for the engine's own `session(..)` helper, on routes that start one.
 - `debug()` says whether to reread templates on every render.
 
