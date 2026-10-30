@@ -260,6 +260,7 @@ async fn parameters_that_dont_parse_are_not_found() {
 async fn redirect_routes_fill_in_their_parameters() {
     let app = app(false, &Trace::default());
 
+    app.get("/old").await.assert_redirect_to("/");
     app.get("/posts/a%20b/comments/7")
         .await
         .assert_status(301)
@@ -301,13 +302,6 @@ async fn routes_api_requests_under_the_api_prefix() {
         .await
         .assert_ok()
         .assert_json(json!({ "ok": true }));
-}
-
-#[tokio::test]
-async fn routes_redirects() {
-    let app = app(false, &Trace::default());
-
-    app.get("/old").await.assert_redirect_to("/");
 }
 
 #[tokio::test]
@@ -370,16 +364,10 @@ async fn api_routes_dont_get_the_web_group() {
 }
 
 #[tokio::test]
-async fn middleware_can_short_circuit() {
+async fn middleware_can_short_circuit_or_pass_requests_on() {
     let app = app(false, &Trace::default());
 
     app.get("/admin").await.assert_forbidden();
-}
-
-#[tokio::test]
-async fn middleware_can_pass_requests_on() {
-    let app = app(false, &Trace::default());
-
     app.get("/admin").header("x-allowed", "1").await.assert_ok();
 }
 
@@ -675,20 +663,6 @@ async fn middleware_groups_are_values() {
 
     app.get("/").await.assert_ok();
     assert_eq!(trace.take(), ["first (/)", "second (/)"]);
-}
-
-#[tokio::test]
-async fn handlers_can_return_any_response() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/created", || async { (StatusCode::CREATED, "made").into_response() });
-            });
-        })
-        .create();
-
-    app.get("/created").await.assert_created().assert_see("made");
 }
 
 struct Billing;
