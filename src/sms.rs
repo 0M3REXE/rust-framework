@@ -21,23 +21,18 @@ mod message;
 mod pending;
 mod telnyx;
 
-use std::collections::BTreeMap;
-use std::fmt;
-use std::sync::Arc;
-
 use tracing::Instrument;
 
 use crate::config::Config;
-use crate::config::sms::{SenderConfig, Sms as SmsConfig};
-use crate::container::Inject;
-use crate::context::Context;
+use crate::config::sms::SenderConfig;
 use crate::foundation::logging::SMS_TARGET;
-use crate::{Error, Result};
+use crate::Result;
 
+pub(crate) use self::fake::Fakes;
 pub use self::fake::{QueuedSms, SmsFake, fake};
 pub use self::message::{Message, PhoneNumber, SentSms, Sms};
-pub(crate) use self::pending::queue_placement;
 pub use self::pending::{PendingQueue, PendingSend, PendingSms};
+pub(crate) use self::pending::{Rendered, queue_placement};
 
 /// Start a text message to this number, then `send` or `queue` it.
 ///
@@ -80,125 +75,46 @@ pub(crate) fn validate(config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-/// The application's SMS senders, by name.
-pub(crate) struct SmsManager {
-    default: String,
-    senders: BTreeMap<String, Arc<Sender>>,
-    fakes: Arc<fake::Fakes>,
-}
+/// Send the message through the named sender in an `sms.send` span...
+async fn deliver(name: &str, sender: &SenderConfig, sms: &Sms) -> Result<SentSms> {
+    let driver = match sender {
+        SenderConfig::Telnyx(_) => "telnyx",
+        SenderConfig::Log => "log",
+    };
+    let span = tracing::debug_span!(
+        target: SMS_TARGET,
+        "sms",
+        otel.name = "sms.send",
+        otel.status_code = tracing::field::Empty,
+        sms.sender = name,
+        sms.driver = driver,
+        sms.message.id = %sms.id(),
+        sms.provider.message_id = tracing::field::Empty,
+    );
+    let sent = match sender {
+        SenderConfig::Telnyx(settings) => telnyx::send(settings, sms).instrument(span.clone()).await,
+        SenderConfig::Log => Ok(span.in_scope(|| log(sms))),
+    };
 
-impl SmsManager {
-    pub(crate) fn new(config: &SmsConfig) -> Self {
-        let senders = config
-            .senders
-            .iter()
-            .map(|(name, config)| {
-                let sender = Sender {
-                    name: name.as_str().into(),
-                    driver: Driver::new(config),
-                };
-                (name.clone(), Arc::new(sender))
-            })
-            .collect();
-
-        Self {
-            default: config.default.clone(),
-            senders,
-            fakes: Arc::default(),
-        }
-    }
-
-    fn of(context: &Context) -> Inject<Self> {
-        Inject::new(
-            context
-                .services()
-                .built()
-                .expect("the application registers its SMS manager as an instance"),
-        )
-    }
-
-    fn sender(&self, name: &str) -> Result<Arc<Sender>> {
-        self.senders
-            .get(name)
-            .cloned()
-            .ok_or_else(|| Error::msg(500, format!("SMS sender `{name}` isn't defined")))
-    }
-}
-
-impl fmt::Debug for SmsManager {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SmsManager")
-            .field("default", &self.default)
-            .field("senders", &self.senders.keys().collect::<Vec<_>>())
-            .finish_non_exhaustive()
-    }
-}
-
-/// A sender by name, with the driver that sends its messages.
-struct Sender {
-    name: Arc<str>,
-    driver: Driver,
-}
-
-enum Driver {
-    Telnyx(telnyx::TelnyxTransport),
-    Log,
-}
-
-impl Driver {
-    fn new(config: &SenderConfig) -> Self {
-        match config {
-            SenderConfig::Telnyx(settings) => Self::Telnyx(telnyx::TelnyxTransport::new(settings.clone())),
-            SenderConfig::Log => Self::Log,
-        }
-    }
-
-    const fn name(&self) -> &'static str {
-        match self {
-            Self::Telnyx(_) => "telnyx",
-            Self::Log => "log",
-        }
-    }
-}
-
-impl Sender {
-    /// Send the message in an `sms.send` span...
-    async fn deliver(&self, sms: &Sms) -> Result<SentSms> {
-        let span = tracing::debug_span!(
-            target: SMS_TARGET,
-            "sms",
-            otel.name = "sms.send",
-            otel.status_code = tracing::field::Empty,
-            sms.sender = %self.name,
-            sms.driver = self.driver.name(),
-            sms.message.id = %sms.id(),
-            sms.provider.message_id = tracing::field::Empty,
-        );
-        let sent = match &self.driver {
-            Driver::Telnyx(transport) => transport.send(sms).instrument(span.clone()).await,
-            Driver::Log => Ok(span.in_scope(|| log(sms))),
-        };
-
-        match &sent {
-            Ok(sent) => {
-                if let Some(id) = sent.id() {
-                    span.record("sms.provider.message_id", id);
-                }
-                tracing::debug!(
-                    target: SMS_TARGET,
-                    sender = %self.name,
-                    id = sms.id(),
-                    provider_id = sent.id(),
-                    "SMS sent",
-                );
+    match &sent {
+        Ok(sent) => {
+            if let Some(id) = sent.id() {
+                span.record("sms.provider.message_id", id);
             }
-            Err(_) => {
-                span.record("otel.status_code", "error");
-            }
+            tracing::debug!(
+                target: SMS_TARGET,
+                sender = name,
+                id = sms.id(),
+                provider_id = sent.id(),
+                "SMS sent",
+            );
         }
-
-        sent
+        Err(_) => {
+            span.record("otel.status_code", "error");
+        }
     }
+
+    sent
 }
 
 /// Write the message to the log instead of sending it, with its text only at `debug`...

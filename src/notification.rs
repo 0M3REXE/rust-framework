@@ -634,7 +634,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
             for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
                 match prepared {
                     sealed::Prepared::Mail(email) => (*email).send(&context).await.map(drop)?,
-                    sealed::Prepared::Sms(sms) => sms.send(&context).await?,
+                    sealed::Prepared::Sms(sms) => sms.send(&context).await.map(drop)?,
                     sealed::Prepared::Channel(message) => message.send().await?,
                 }
             }
@@ -777,7 +777,7 @@ mod sealed {
     #[derive(Debug)]
     pub enum Prepared {
         Mail(Box<crate::mail::Rendered>),
-        Sms(crate::sms::Sms),
+        Sms(crate::sms::Rendered),
         Channel(Box<dyn Outgoing>),
     }
 
@@ -918,9 +918,10 @@ mod sealed {
                 return Ok(None);
             };
             let message = notification.sms(notifiable)?;
-            let sms = message.render(Some(number), context.config().sms.from.as_deref())?;
 
-            Ok(Some(Prepared::Sms(sms)))
+            crate::sms::to(number)
+                .render(context, message)
+                .map(|sms| Some(Prepared::Sms(sms)))
         }
     }
 

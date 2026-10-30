@@ -3,7 +3,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use super::{Sms, SmsManager};
+use super::Sms;
 use crate::context::Context;
 use crate::time::ExactDuration;
 
@@ -32,19 +32,15 @@ use crate::time::ExactDuration;
 /// Panics outside an application context.
 #[track_caller]
 pub fn fake() -> SmsFake {
-    let manager = SmsManager::of(&Context::expect("laravel::sms::fake()"));
+    let fakes = Fakes::of(&Context::expect("laravel::sms::fake()"));
     let recording = Arc::new(Recording::default());
-    manager
-        .fakes
+    fakes
         .0
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .push(Arc::clone(&recording));
 
-    SmsFake {
-        fakes: Arc::clone(&manager.fakes),
-        recording,
-    }
+    SmsFake { fakes, recording }
 }
 
 /// Recorded text messages, with assertions. [`fake`] returns one.
@@ -242,9 +238,16 @@ pub(super) enum Delivery {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
 
 impl Fakes {
+    pub(super) fn of(context: &Context) -> Arc<Self> {
+        context
+            .services()
+            .built()
+            .expect("the application registers its SMS fakes as an instance")
+    }
+
     pub(super) fn active(&self) -> Option<Arc<Recording>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
     }
