@@ -116,6 +116,29 @@ async fn errors_are_remembered_too() {
     assert_eq!(lookups(&app).await, 2);
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct Team(usize);
+
+impl Team {
+    #[laravel::once]
+    async fn current() -> laravel::Result<Self> {
+        let lookups = laravel::resolve::<Lookups>().await?;
+
+        Ok(Self(lookups.0.fetch_add(1, Ordering::SeqCst) + 1))
+    }
+}
+
+#[tokio::test]
+async fn associated_functions_can_name_self() {
+    let app = app();
+
+    app.scope(async || {
+        assert_eq!(Team::current().await.unwrap(), Team(1));
+        assert_eq!(Team::current().await.unwrap(), Team(1));
+    })
+    .await;
+}
+
 #[laravel::once]
 async fn slow_team() -> laravel::Result<String> {
     laravel::resolve::<Lookups>().await?.0.fetch_add(1, Ordering::SeqCst);

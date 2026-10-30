@@ -49,11 +49,6 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("doc"));
-    let conditions: Vec<TokenStream> = attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
     function.attrs = attributes;
 
     let bindings: Vec<_> = (0..extracted.len())
@@ -67,44 +62,37 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
             };
         }
     });
-    let fields: Vec<_> = (0..parameters.len()).map(syn::Index::from).collect();
     let parameter_bindings: Vec<_> = (0..parameters.len())
         .map(|index| format_ident!("__laravel_parameter_{index}"))
         .collect();
-    let clones = parameters
-        .iter()
-        .zip(&fields)
-        .zip(&parameter_bindings)
-        .map(|((ty, field), binding)| {
-            quote_spanned! {ty.span()=>
-                #[allow(clippy::clone_on_copy)]
-            let #binding: #ty = ::std::clone::Clone::clone(&self.#field);
-            }
-        });
     let call = quote_spanned! {output=>
         ::laravel::http::middleware::__MiddlewareResult::into_result(
             #name(#(#bindings,)* __laravel_request, __laravel_next, #(#parameter_bindings),*).await
         )
     };
-    let definition = if parameters.is_empty() {
-        quote! {
-            #[derive(Debug, Clone, Copy, Default)]
-            #visibility struct #name;
-        }
+    let (definition, destructure) = if parameters.is_empty() {
+        (
+            quote! {
+                #[derive(Debug, Clone, Copy, Default)]
+                #visibility struct #name;
+            },
+            quote!(),
+        )
     } else {
-        quote! {
-            #[derive(Clone)]
-            #visibility struct #name(#(#visibility #parameters),*);
-        }
+        (
+            quote! {
+                #[derive(Clone)]
+                #visibility struct #name(#(#visibility #parameters),*);
+            },
+            quote!(let Self(#(#parameter_bindings),*) = ::std::clone::Clone::clone(self);),
+        )
     };
 
     Ok(quote! {
         #(#documentation)*
-        #(#conditions)*
         #[allow(non_camel_case_types)]
         #definition
 
-        #(#conditions)*
         impl ::laravel::http::Middleware for #name {
             async fn handle(
                 &self,
@@ -113,7 +101,7 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
             ) -> ::laravel::Result<::laravel::http::Response> {
                 #function
 
-                #(#clones)*
+                #destructure
                 let mut __laravel_request = __laravel_request;
                 #(#extractions)*
                 #call

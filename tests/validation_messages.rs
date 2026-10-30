@@ -819,3 +819,24 @@ async fn custom_item_messages_preserve_literals_and_rule_identity() {
         .await
         .unwrap();
 }
+
+#[derive(Deserialize, Validate)]
+struct Login {
+    #[validate(required, messages(max_bytes = "Use at most :max bytes."))]
+    #[expect(dead_code, reason = "only the derived rules are under test")]
+    password: laravel::hash::Password,
+}
+
+#[tokio::test]
+async fn password_fields_take_a_max_bytes_message() {
+    let errors = Login::declared_rules()
+        .validate(json!({"password": "a".repeat(73)}).as_object().unwrap())
+        .await
+        .unwrap_err()
+        .invalid()
+        .clone();
+    assert_eq!(
+        serde_json::to_value(errors).unwrap(),
+        json!({"password": ["Use at most 72 bytes."]})
+    );
+}

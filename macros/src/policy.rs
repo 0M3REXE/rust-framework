@@ -1,5 +1,6 @@
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, format_ident, quote, quote_spanned};
+use syn::ext::IdentExt;
 use syn::{FnArg, Ident, ImplItem, ImplItemFn, ItemImpl, LitStr, Pat, PatType, Type};
 
 use crate::syntax::{self, option_inner};
@@ -164,7 +165,7 @@ impl Ability {
 /// Run `before` at the start of the method's body, when there's a user.
 fn run_before(method: &mut ImplItemFn, ability: &Ability, before: &Before) {
     let user = user_binding(method);
-    let name = LitStr::new(&method.sig.ident.to_string(), method.sig.ident.span());
+    let name = LitStr::new(&method.sig.ident.unraw().to_string(), method.sig.ident.span());
     let name = before.takes_ability.then(|| quote!(, #name));
     let decide = |user: &Ident| {
         quote! {

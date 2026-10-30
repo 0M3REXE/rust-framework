@@ -1,38 +1,27 @@
-use proc_macro2::{Span, TokenStream};
-use quote::{format_ident, quote, quote_spanned};
+use proc_macro2::TokenStream;
+use quote::{quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, FnArg, GenericArgument, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, Meta, PathArguments, ReturnType,
-    Signature, Token, Type,
+    Expr, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, Meta, PathArguments, Signature,
+    Token, Type,
 };
 
-use crate::job::{self, string};
-use crate::syntax::{self, is_dependency, is_reference_to};
+use crate::job;
+use crate::queue::{self, Provided};
+use crate::syntax::{self};
 
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
 
-const JOB_OPTIONS: [&str; 9] = [
-    "name",
-    "queue",
-    "tries",
-    "max_errors",
-    "backoff",
-    "timeout",
-    "retry_for",
-    "debounce_for",
-    "max_wait",
-];
-
-#[derive(Default)]
-pub(crate) struct Args {
-    after_commit: bool,
-    queued: Option<Queued>,
+pub(crate) enum Args {
+    Immediate,
+    AfterCommit,
+    Queued(Box<Queued>),
 }
 
-struct Queued {
+pub(crate) struct Queued {
     job: job::Options,
     connection: Option<syn::LitStr>,
     delay: Option<Expr>,
@@ -51,11 +40,11 @@ impl Parse for Args {
             let given = match option {
                 Meta::Path(_) if key == "after_commit" => after_commit.replace(span).is_some(),
                 Meta::Path(_) if key == "queued" => queued.replace(span).is_some(),
-                Meta::NameValue(option) if key == "connection" => {
-                    connection.replace(string(&option.value, "connection")?).is_some()
-                }
+                Meta::NameValue(option) if key == "connection" => connection
+                    .replace(syntax::string(&option.value, "connection")?)
+                    .is_some(),
                 Meta::NameValue(option) if key == "delay" => delay.replace(option.value).is_some(),
-                Meta::NameValue(_) if JOB_OPTIONS.contains(&key.as_str()) => {
+                Meta::NameValue(_) if job::NAMES.contains(&key.as_str()) => {
                     job_options.push(option);
                     false
                 }
@@ -83,9 +72,10 @@ impl Parse for Args {
                     "queue options apply to queued listeners: add `queued`, as in `#[listener(queued, tries = 3)]`",
                 ));
             }
-            return Ok(Self {
-                after_commit: after_commit.is_some(),
-                queued: None,
+            return Ok(if after_commit.is_some() {
+                Self::AfterCommit
+            } else {
+                Self::Immediate
             });
         }
         if let Some(after_commit) = after_commit {
@@ -96,19 +86,17 @@ impl Parse for Args {
         }
         let job = syn::parse2(quote!(#(#job_options),*))?;
 
-        Ok(Self {
-            after_commit: false,
-            queued: Some(Queued { job, connection, delay }),
-        })
+        Ok(Self::Queued(Box::new(Queued { job, connection, delay })))
     }
 }
 
 pub(crate) fn expand(args: Args, item: Item) -> syn::Result<TokenStream> {
-    match (args.queued, item) {
-        (Some(queued), Item::Fn(function)) => expand_queued_function(queued, function),
-        (Some(queued), Item::Impl(implementation)) => expand_queued_impl(queued, implementation),
-        (None, Item::Fn(function)) => expand_function(args.after_commit, function),
-        (None, Item::Impl(implementation)) => Err(syn::Error::new_spanned(
+    match (args, item) {
+        (Args::Queued(queued), Item::Fn(function)) => expand_queued_function(*queued, function),
+        (Args::Queued(queued), Item::Impl(implementation)) => expand_queued_impl(*queued, implementation),
+        (Args::Immediate, Item::Fn(function)) => expand_function(quote!(listen), function),
+        (Args::AfterCommit, Item::Fn(function)) => expand_function(quote!(listen_after_commit), function),
+        (_, Item::Impl(implementation)) => Err(syn::Error::new_spanned(
             implementation.impl_token,
             "a listener impl runs on the queue: add `queued`, as in `#[listener(queued)]`",
         )),
@@ -119,7 +107,7 @@ pub(crate) fn expand(args: Args, item: Item) -> syn::Result<TokenStream> {
     }
 }
 
-fn expand_function(after_commit: bool, function: ItemFn) -> syn::Result<TokenStream> {
+fn expand_function(listen: TokenStream, function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
     check_function(signature)?;
     if signature.inputs.is_empty() {
@@ -129,11 +117,6 @@ fn expand_function(after_commit: bool, function: ItemFn) -> syn::Result<TokenStr
         ));
     }
     let name = &signature.ident;
-    let listen = if after_commit {
-        quote!(listen_after_commit)
-    } else {
-        quote!(listen)
-    };
 
     Ok(quote! {
         #function
@@ -150,30 +133,26 @@ fn expand_function(after_commit: bool, function: ItemFn) -> syn::Result<TokenStr
 fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<TokenStream> {
     check_function(&function.sig)?;
     let event = event_type(&function.sig)?;
-    if let Some(max_wait) = queued.job.max_wait.filter(|_| !queued.job.debounce_for) {
-        return Err(syn::Error::new(
-            max_wait,
-            "`max_wait` limits how long a debounced listener waits: add `debounce_for`",
-        ));
-    }
-    let (resolve, arguments) = resolve_arguments(&function.sig, false)?;
     let name = function.sig.ident.clone();
-    let result = into_result(&function.sig);
+    let call = queue::call(
+        quote!(#name),
+        quote!(__laravel_event),
+        &function.sig,
+        &[Provided::Attempt],
+        quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+        "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+    )?;
 
     let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("doc"));
-    let conditions: Vec<TokenStream> = attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
     function.attrs = attributes;
     let ty: Type = syn::parse_quote!(#name);
     let listener = listener_impl(
         &queued,
         &ty,
+        &name,
         event,
         &quote! {
             async fn handle(
@@ -182,9 +161,7 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
             ) -> ::laravel::Result<()> {
                 #function
 
-                #(#resolve)*
-                let __laravel_output = #name(__laravel_event, #(#arguments),*).await;
-                #result
+                #call
             }
         },
     );
@@ -192,15 +169,12 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
 
     Ok(quote! {
         #(#documentation)*
-        #(#conditions)*
         #[expect(non_camel_case_types, reason = "queued listeners keep their function's name")]
         #[derive(Debug, Clone, Copy, Default)]
         #visibility struct #name;
 
-        #(#conditions)*
         #listener
 
-        #(#conditions)*
         #registration
     })
 }
@@ -216,12 +190,13 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         ));
     }
     let ty = &*implementation.self_ty;
-    if !matches!(ty, Type::Path(_)) {
+    let Type::Path(path) = ty else {
         return Err(syn::Error::new_spanned(
             ty,
             "`listener` goes on the impl of a unit struct",
         ));
-    }
+    };
+    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
     let handle = function(&implementation, "handle", true)?.ok_or_else(|| {
         syn::Error::new_spanned(
@@ -230,16 +205,20 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         )
     })?;
     let event = event_type(&handle.sig)?;
-    let (resolve, arguments) = resolve_arguments(&handle.sig, false)?;
-    let result = into_result(&handle.sig);
+    let call = queue::call(
+        quote!(<#ty>::handle),
+        quote!(__laravel_event),
+        &handle.sig,
+        &[Provided::Attempt],
+        quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+        "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+    )?;
     let mut methods = vec![quote! {
         async fn handle(
             __laravel_event: ::laravel::event::Event<Self::Event>,
             __laravel_attempt: &::laravel::queue::Attempt,
         ) -> ::laravel::Result<()> {
-            #(#resolve)*
-            let __laravel_output = <#ty>::handle(__laravel_event, #(#arguments),*).await;
-            #result
+            #call
         }
     }];
 
@@ -250,17 +229,21 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
                 "`failed` takes the `Event<T>` as its first argument",
             ));
         }
-        let (resolve, arguments) = resolve_arguments(&failed.sig, true)?;
-        let result = into_result(&failed.sig);
+        let call = queue::call(
+            quote!(<#ty>::failed),
+            quote!(__laravel_event),
+            &failed.sig,
+            &[Provided::Attempt, Provided::Error],
+            quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+            "after the event, `failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+        )?;
         methods.push(quote! {
             async fn failed(
                 __laravel_event: ::laravel::event::Event<Self::Event>,
                 __laravel_error: &::laravel::Error,
                 __laravel_attempt: &::laravel::queue::Attempt,
             ) -> ::laravel::Result<()> {
-                #(#resolve)*
-                let __laravel_output = <#ty>::failed(__laravel_event, #(#arguments),*).await;
-                #result
+                #call
             }
         });
     }
@@ -272,7 +255,7 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         });
     }
     if let Some(middleware) = function(&implementation, "middleware", false)? {
-        let group = quote_spanned! {output_span(&middleware.sig)=>
+        let group = quote_spanned! {syntax::output_span(&middleware.sig)=>
             ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)
         };
         methods.push(quote! {
@@ -283,22 +266,15 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         });
     }
     let debounce_id = function(&implementation, "debounce_id", false)?;
-    if !queued.job.debounce_for {
-        if let Some(max_wait) = queued.job.max_wait {
-            return Err(syn::Error::new(
-                max_wait,
-                "`max_wait` limits how long a debounced listener waits: add `debounce_for`",
-            ));
-        }
-        if let Some(debounce_id) = debounce_id {
-            return Err(syn::Error::new_spanned(
-                &debounce_id.sig.ident,
-                "`debounce_id` tells a debounced listener's jobs apart: add `debounce_for` to `#[listener(..)]`",
-            ));
-        }
+    if let Some(debounce_id) = debounce_id.filter(|_| !queued.job.debounce_for) {
+        return Err(syn::Error::new_spanned(
+            &debounce_id.sig.ident,
+            "`debounce_id` tells a debounced listener's jobs apart: add `debounce_for` to `#[listener(..)]`",
+        ));
     }
     if let Some(debounce_id) = debounce_id {
-        let id = quote_spanned! {output_span(&debounce_id.sig)=> ::std::string::ToString::to_string(&__laravel_id)};
+        let id =
+            quote_spanned! {syntax::output_span(&debounce_id.sig)=> ::std::string::ToString::to_string(&__laravel_id)};
         methods.push(quote! {
             fn debounce_id(__laravel_event: &Self::Event) -> ::std::string::String {
                 let __laravel_id = <#ty>::debounce_id(__laravel_event);
@@ -307,35 +283,20 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         });
     }
 
-    let conditions: Vec<_> = implementation
-        .attrs
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .collect();
-    let listener = listener_impl(&queued, ty, event, &quote!(#(#methods)*));
+    let listener = listener_impl(&queued, ty, ident, event, &quote!(#(#methods)*));
     let registration = registration(ty);
 
     Ok(quote! {
         #implementation
 
-        #(#conditions)*
         #listener
 
-        #(#conditions)*
         #registration
     })
 }
 
-fn listener_impl(queued: &Queued, ty: &Type, event: &Type, methods: &TokenStream) -> TokenStream {
-    let Type::Path(path) = ty else {
-        unreachable!("callers pass a listener's type path")
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
-    let name = queued.job.name.as_ref().map_or_else(
-        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-        |name| quote!(#name),
-    );
-    let setters = &queued.job.setters;
+fn listener_impl(queued: &Queued, ty: &Type, ident: &Ident, event: &Type, methods: &TokenStream) -> TokenStream {
+    let items = queued.job.items(ident);
     let connection = queued.connection.as_ref().map(|connection| {
         quote! {
             fn connection() -> ::std::option::Option<&'static str> {
@@ -359,14 +320,7 @@ fn listener_impl(queued: &Queued, ty: &Type, event: &Type, methods: &TokenStream
         impl ::laravel::event::QueuedListener for #ty {
             type Event = #event;
 
-            const NAME: &'static str = #name;
-
-            fn options() -> ::laravel::queue::JobOptions {
-                #[allow(unused_imports)]
-                use ::laravel::time::ToSpan as _;
-
-                ::laravel::queue::JobOptions::new() #(#setters)*
-            }
+            #items
 
             #connection
 
@@ -455,67 +409,6 @@ fn event_type(signature: &Signature) -> syn::Result<&Type> {
             }
         }
         _ => Err(error()),
-    }
-}
-
-fn resolve_arguments(signature: &Signature, failed: bool) -> syn::Result<(Vec<TokenStream>, Vec<TokenStream>)> {
-    let name = &signature.ident;
-    let mut attempt = false;
-    let mut error = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, argument) in signature.inputs.iter().enumerate().skip(1) {
-        let FnArg::Typed(argument) = argument else {
-            unreachable!("only the first argument can be a receiver")
-        };
-        let ty = &*argument.ty;
-        if is_reference_to(ty, "Attempt") {
-            if std::mem::replace(&mut attempt, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    format!("`{name}` takes at most one `&Attempt`"),
-                ));
-            }
-            arguments.push(quote!(__laravel_attempt));
-        } else if failed && is_reference_to(ty, "Error") {
-            if std::mem::replace(&mut error, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "`failed` takes at most one `&laravel::Error`",
-                ));
-            }
-            arguments.push(quote!(__laravel_error));
-        } else if is_dependency(ty) {
-            let binding = format_ident!("__laravel_dependency_{index}");
-            resolve.push(quote_spanned! {ty.span()=>
-                let #binding: #ty = <#ty as ::laravel::queue::__Dependency>::resolve(
-                    <Self as ::laravel::event::QueuedListener>::NAME,
-                ).await?;
-            });
-            arguments.push(quote!(#binding));
-        } else {
-            let expected = if failed {
-                "after the event, `failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config \
-                 sections and an `&Attempt`"
-            } else {
-                "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an \
-                 `&Attempt`"
-            };
-            return Err(syn::Error::new_spanned(ty, expected));
-        }
-    }
-
-    Ok((resolve, arguments))
-}
-
-fn into_result(signature: &Signature) -> TokenStream {
-    quote_spanned! {output_span(signature)=> ::laravel::queue::JobResult::into_result(__laravel_output)}
-}
-
-fn output_span(signature: &Signature) -> Span {
-    match &signature.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => signature.ident.span(),
     }
 }
 

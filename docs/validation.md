@@ -1020,6 +1020,7 @@ You may also customize errors that come from the field's type. For example, `mes
 
 - `integer`, `numeric`, `boolean`, `character`, and `array` for the matching types, and `between` for integer bounds.
 - `finite` when a number overflows `f32`.
+- `max_bytes` when a `Password` is longer than the 72 bytes a password hash can use.
 - `required` for missing or null input on a non-optional field.
 - `selected` for rejected enum choices, `prohibited` for unknown fields rejected by serde, and `invalid` for other deserialization failures.
 

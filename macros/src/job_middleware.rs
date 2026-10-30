@@ -1,9 +1,10 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
-use syn::{FnArg, ItemFn, ReturnType, Type};
+use syn::{FnArg, ItemFn, ReturnType};
 
-use crate::syntax::{self, is_dependency, is_named, is_reference_to};
+use crate::queue::{self, Provided};
+use crate::syntax::{self, is_named};
 
 pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
@@ -12,32 +13,24 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
         "job middleware must be a safe async function without generic parameters",
     )?;
 
+    let mut types = Vec::new();
     for input in &signature.inputs {
-        if let FnArg::Receiver(receiver) = input {
-            return Err(syn::Error::new_spanned(
-                receiver,
-                "a job middleware function can't take `self`",
-            ));
+        match input {
+            FnArg::Receiver(receiver) => {
+                return Err(syn::Error::new_spanned(
+                    receiver,
+                    "a job middleware function can't take `self`",
+                ));
+            }
+            FnArg::Typed(argument) => types.push(&*argument.ty),
         }
     }
-    let Some(position) = signature
-        .inputs
-        .iter()
-        .position(|input| matches!(input, FnArg::Typed(argument) if is_named(&argument.ty, "Next")))
-    else {
+    let Some(position) = types.iter().position(|ty| is_named(ty, "Next")) else {
         return Err(syn::Error::new_spanned(
             &signature.inputs,
             "a job middleware function takes `next: Next`, with services and an `&Attempt` before it and parameters after",
         ));
     };
-    let types: Vec<&Type> = signature
-        .inputs
-        .iter()
-        .filter_map(|input| match input {
-            FnArg::Typed(argument) => Some(&*argument.ty),
-            FnArg::Receiver(_) => None,
-        })
-        .collect();
     let (resolved, parameters) = (&types[..position], &types[position + 1..]);
 
     let ReturnType::Type(_, output) = &signature.output else {
@@ -47,43 +40,23 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
         ));
     };
 
-    let mut attempt = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, ty) in resolved.iter().enumerate() {
-        if is_reference_to(ty, "Attempt") {
-            if std::mem::replace(&mut attempt, true) {
-                return Err(syn::Error::new_spanned(
-                    ty,
-                    "job middleware take at most one `&Attempt`",
-                ));
-            }
-            arguments.push(quote!(__laravel_attempt));
-        } else if is_dependency(ty) {
-            let binding = format_ident!("__laravel_dependency_{index}");
-            resolve.push(quote_spanned! {ty.span()=>
-                let #binding: #ty = <#ty as ::laravel::queue::__Dependency>::resolve(__laravel_attempt.name()).await?;
-            });
-            arguments.push(quote!(#binding));
-        } else {
-            return Err(syn::Error::new_spanned(
-                ty,
-                "before `next`, job middleware take `Inject<T>` services, `Section<T>` config sections and an \
-                 `&Attempt`: put parameters after `next`",
-            ));
-        }
-    }
+    let queue::Arguments {
+        resolve,
+        values: arguments,
+    } = queue::arguments(
+        &signature.ident,
+        resolved.iter().copied(),
+        &[Provided::Attempt],
+        &quote!(__laravel_attempt.name()),
+        "before `next`, job middleware take `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: \
+         put parameters after `next`",
+    )?;
 
     let name = signature.ident.clone();
     let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
         .into_iter()
         .partition(|attribute| attribute.path().is_ident("doc"));
-    let conditions: Vec<TokenStream> = attributes
-        .iter()
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
-        .map(|attribute| quote!(#attribute))
-        .collect();
     function.attrs = attributes;
 
     let fields: Vec<_> = (0..parameters.len())
@@ -111,11 +84,9 @@ pub(crate) fn expand(mut function: ItemFn) -> syn::Result<TokenStream> {
 
     Ok(quote! {
         #(#documentation)*
-        #(#conditions)*
         #[allow(non_camel_case_types)]
         #definition
 
-        #(#conditions)*
         impl ::laravel::queue::Middleware for #name {
             async fn handle(
                 self,

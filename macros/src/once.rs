@@ -13,6 +13,8 @@ pub(crate) fn expand(function: ItemFn) -> syn::Result<TokenStream> {
 
     let mut parameters = Vec::new();
     let mut bindings = Vec::new();
+    let mut patterns = Vec::new();
+    let mut types = Vec::new();
     for (index, input) in signature.inputs.iter().enumerate() {
         let FnArg::Typed(argument) = input else {
             return Err(syn::Error::new_spanned(
@@ -33,29 +35,26 @@ pub(crate) fn expand(function: ItemFn) -> syn::Result<TokenStream> {
         let ty = &argument.ty;
         parameters.push(quote!(#binding: #ty));
         bindings.push(binding);
+        patterns.push(&argument.pat);
+        types.push(ty);
     }
 
     let attributes = &function.attrs;
     let visibility = &function.vis;
     let name = &signature.ident;
     let output = &signature.output;
-    let inputs = &signature.inputs;
     let body = &function.block;
 
-    let compute = quote! {
-        async fn __laravel_compute(#inputs) #output #body
-    };
+    // A closure rather than a nested function, so the body can still name the impl's `Self`.
     let call = if bindings.is_empty() {
-        quote!(::laravel::once(|| __laravel_compute()).await)
+        quote!(::laravel::once(async || #output #body).await)
     } else {
-        quote!(::laravel::once_for((#(#bindings,)*), |(#(#bindings,)*)| __laravel_compute(#(#bindings),*)).await)
+        quote!(::laravel::once_for((#(#bindings,)*), async |(#(#patterns,)*): (#(#types,)*)| #output #body).await)
     };
 
     Ok(quote! {
         #(#attributes)*
         #visibility async fn #name(#(#parameters),*) #output {
-            #compute
-
             #call
         }
     })

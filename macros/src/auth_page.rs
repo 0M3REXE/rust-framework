@@ -6,7 +6,7 @@ use crate::syntax;
 
 const PAGES: &str = "`login`, `reset_password`, `home`, `verification_notice`, or `verify_email`";
 
-pub(crate) fn expand(page: &Ident, function: &ItemFn) -> syn::Result<TokenStream> {
+pub(crate) fn expand(page: Ident, function: ItemFn) -> syn::Result<TokenStream> {
     let variant = match page.to_string().as_str() {
         "login" => quote!(Login),
         "reset_password" => quote!(ResetPassword),

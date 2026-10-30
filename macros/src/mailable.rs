@@ -1,8 +1,7 @@
-use std::collections::HashSet;
-
 use proc_macro2::TokenStream;
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::ext::IdentExt;
+use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Ident, LitStr};
 
 pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
@@ -21,20 +20,24 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
     let mut inserts = Vec::new();
     let mut recipients = Vec::new();
     let mut attachments = Vec::new();
-    let mut names = HashSet::new();
     for field in fields {
         let ident = field.ident.as_ref().expect("the struct has named fields");
-        names.insert(ident.unraw().to_string());
+        let span = field.ty.span();
         let role = Role::parse(field)?;
         if let Role::Attach = role {
-            attachments.push(quote!(.attach(self.#ident)));
+            attachments.push(quote_spanned!(span=> .attach(self.#ident)));
             continue;
         }
 
         let key = ident.unraw().to_string();
-        inserts.push(quote!(data.insert(#key, &self.#ident);));
+        // Spanned at the field, so a type that isn't `Serialize` is reported there; the borrow is
+        // needed for fields that aren't `Copy`.
+        inserts.push(quote_spanned! {span=>
+            #[allow(clippy::needless_borrows_for_generic_args)]
+            data.insert(#key, &self.#ident);
+        });
         if let Role::Recipient(method) = role {
-            recipients.push(quote!(.#method(&self.#ident)));
+            recipients.push(quote_spanned!(span=> .#method(&self.#ident)));
         }
     }
 
@@ -48,7 +51,20 @@ pub(crate) fn expand(mailable: DeriveInput) -> syn::Result<TokenStream> {
         }}
     };
     let words = words(&name.unraw().to_string());
-    let subject = subject(options.subject, &words, &names, name)?;
+    let subject = match options.subject {
+        Some(subject) => {
+            let fields = fields.iter().map(|field| &field.ident);
+            quote! {{
+                #[allow(unused_variables)]
+                let Self { #(#fields),* } = &self;
+                ::std::format!(#subject)
+            }}
+        }
+        None => {
+            let subject = words.join(" ");
+            quote!(#subject)
+        }
+    };
     let body = match (options.view, options.text) {
         (view, None) => {
             let view =
@@ -144,66 +160,6 @@ impl Role {
     }
 }
 
-/// The subject: the given one with its `{field}` placeholders filled in, or the struct's name as
-/// words, such as `Order Shipped`.
-fn subject(
-    subject: Option<LitStr>,
-    words: &[String],
-    fields: &HashSet<String>,
-    name: &Ident,
-) -> syn::Result<TokenStream> {
-    let Some(subject) = subject else {
-        let subject = words.join(" ");
-        return Ok(quote!(#subject));
-    };
-
-    let mut arguments = Vec::new();
-    let mut seen = HashSet::new();
-    for placeholder in placeholders(&subject.value()) {
-        if placeholder.is_empty() || placeholder.starts_with(|c: char| c.is_ascii_digit()) {
-            return Err(syn::Error::new_spanned(
-                &subject,
-                "name a field in each subject placeholder, such as `{order_id}`",
-            ));
-        }
-        if !fields.contains(placeholder) {
-            return Err(syn::Error::new_spanned(
-                &subject,
-                format!("`{name}` has no field `{placeholder}` for the subject"),
-            ));
-        }
-        if seen.insert(placeholder) {
-            let ident = Ident::new_raw(placeholder, subject.span());
-            let argument = Ident::new(placeholder, subject.span());
-            arguments.push(quote!(#argument = self.#ident));
-        }
-    }
-
-    Ok(quote!(::std::format!(#subject, #(#arguments),*)))
-}
-
-/// The argument names in a format string's placeholders, such as `total` in `{total:.2}`.
-fn placeholders(format: &str) -> Vec<&str> {
-    let mut names = Vec::new();
-    let mut rest = format;
-    while let Some(start) = rest.find(['{', '}']) {
-        let brace = rest.as_bytes()[start];
-        if rest[start + 1..].starts_with(brace as char) {
-            rest = &rest[start + 2..];
-            continue;
-        }
-        rest = &rest[start + 1..];
-        if brace == b'{' {
-            let end = rest.find('}').unwrap_or(rest.len());
-            let name = rest[..end].split(':').next().unwrap_or_default();
-            names.push(name.trim());
-            rest = &rest[end..];
-        }
-    }
-
-    names
-}
-
 /// A type's name split into words: `OrderShipped` is `Order` and `Shipped`, and `HTTPError` is
 /// `HTTP` and `Error`.
 fn words(name: &str) -> Vec<String> {
@@ -250,12 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn placeholders_skip_escaped_braces_and_format_specs() {
-        assert_eq!(placeholders("{{literal}} #{id} for {total:.2} }}"), vec!["id", "total"]);
-        assert_eq!(placeholders("{} and {0}"), vec!["", "0"]);
-    }
-
-    #[test]
     fn invalid_mailables_have_actionable_errors() {
         for (input, message) in [
             ("struct Example(u64);", "named fields, or a unit struct"),
@@ -268,11 +218,6 @@ mod tests {
                 "#[mail(view = \"a\", view = \"b\")] struct Example;",
                 "duplicate mail option",
             ),
-            (
-                "#[mail(subject = \"#{id}\")] struct Example { order: u64 }",
-                "has no field `id`",
-            ),
-            ("#[mail(subject = \"#{}\")] struct Example { id: u64 }", "name a field"),
             ("struct Example { #[mail(from)] user: u64 }", "expected `to`, `cc`"),
             ("struct Example { #[mail(to, cc)] user: u64 }", "one mail option"),
         ] {

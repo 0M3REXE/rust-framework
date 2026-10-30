@@ -284,11 +284,15 @@ struct ProjectPolicy;
 #[policy]
 impl ProjectPolicy {
     fn before(team: &Team, ability: &str) -> Option<bool> {
-        (ability == "create" && team.plan_limit == usize::MAX).then_some(true)
+        (matches!(ability, "create" | "move") && team.plan_limit == usize::MAX).then_some(true)
     }
 
     fn create(team: &Team) -> bool {
         team.projects < team.plan_limit
+    }
+
+    fn r#move(_team: &Team) -> bool {
+        false
     }
 
     fn transfer(team: &Team, projects: usize, to: &Team) -> laravel::Result<bool> {
@@ -309,6 +313,11 @@ async fn types_other_than_users_check_their_own_policies() {
 
     assert!(!full.can(ProjectPolicy::create, ()).await.unwrap());
     assert!(unlimited.can(ProjectPolicy::create, ()).await.unwrap());
+    assert!(!full.can(ProjectPolicy::r#move, ()).await.unwrap());
+    assert!(
+        unlimited.can(ProjectPolicy::r#move, ()).await.unwrap(),
+        "`before` sees a raw identifier's plain name"
+    );
     assert!(full.can(ProjectPolicy::transfer, (2, &unlimited)).await.unwrap());
     assert!(!unlimited.can(ProjectPolicy::transfer, (1, &full)).await.unwrap());
     assert_eq!(
