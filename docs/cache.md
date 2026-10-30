@@ -117,7 +117,7 @@ When a store fails, the failover store skips it for the next 10 seconds, then tr
 
 Only failures of the store itself fail over. An error about the value, such as incrementing a value that isn't an integer, comes back from the store that holds the value.
 
-Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible once the first store is back. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
+Laravel Omega doesn't copy values between stores. Anything written to the fallback during an outage is invisible while the first store works, and can reappear during a later outage, even after you forget or flush it. Fail over to a store that all your servers share, or accept that each server caches on its own during an outage.
 
 [Locks](#atomic-locks) don't fail over. They always use the first store, so while the first store is down, lock operations return its error. Values do fail over, so `add` can claim a key in the fallback during an outage. When only one process may do the work, use a lock rather than `add`.
 
