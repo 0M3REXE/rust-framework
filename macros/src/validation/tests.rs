@@ -509,298 +509,296 @@ fn patterns_are_checked_at_compile_time_and_cached_in_generated_rules() {
 
 #[test]
 fn rejects_rules_it_cannot_apply_reliably() {
+    for (field, expected) in [
+        (
+            quote!(#[validate(accepted, accepted)] value: bool),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[validate(present_with())] value: Option<String>),
+            "expected `present_with(\"other_field\", ...)`",
+        ),
+        (
+            quote!(#[validate(missing_if("items.*.name", "x"))] value: Option<String>),
+            "use a concrete input path relative to the current object",
+        ),
+        (
+            quote!(#[validate(same("other", "another"))] value: Option<String>),
+            "expected `same(\"other_field\")`",
+        ),
+        (quote!(#[validate(gt(1))] value: u32), "expected `gt(\"other_field\")`"),
+        (
+            quote!(#[validate(date("Y-m-d"))] value: String),
+            "`date` takes no arguments",
+        ),
+        (
+            quote!(#[validate(datetime("rfc3339"))] value: String),
+            "`datetime` takes no arguments",
+        ),
+        (
+            quote!(#[validate(decimal())] value: String),
+            "expected `decimal(2)` or `decimal(2, 4)`",
+        ),
+        (
+            quote!(#[validate(decimal(4, 2))] value: String),
+            "expected inclusive decimal bounds with min <= max",
+        ),
+        (
+            quote!(#[validate(decimal(1, 2, 3))] value: String),
+            "expected `decimal(2)` or `decimal(2, 4)`",
+        ),
+        (
+            quote!(#[validate(decimal(-1))] value: String),
+            "expected `decimal(2)` or `decimal(2, 4)`",
+        ),
+        (
+            quote!(#[validate(multiple_of = "0.01")] value: String),
+            "expected a finite numeric literal",
+        ),
+        (
+            quote!(#[validate(after(""))] value: String),
+            "use a concrete input path relative to the current object",
+        ),
+        (
+            quote!(#[validate(after_or_equal("entries.*.starts_on"))] value: String),
+            "use a concrete input path relative to the current object",
+        ),
+        (
+            quote!(#[validate(before(2024))] value: String),
+            "expected `before(\"other_field\")`",
+        ),
+        (
+            quote!(#[validate(before_or_equal("first", "second"))] value: String),
+            "expected `before_or_equal(\"other_field\")`",
+        ),
+        (
+            quote!(#[validate(gte("items.*.minimum"))] value: u32),
+            "use a concrete input path relative to the current object",
+        ),
+        (quote!(#[validate(lt())] value: u32), "expected `lt(\"other_field\")`"),
+        (
+            quote!(#[validate(lte("first", "second"))] value: u32),
+            "expected `lte(\"other_field\")`",
+        ),
+        (
+            quote!(#[validate(min_value = "1")] value: u32),
+            "expected a finite numeric literal",
+        ),
+        (
+            quote!(#[validate(max_value = true)] value: u32),
+            "expected a finite numeric literal",
+        ),
+        (
+            quote!(#[validate(min_value = 1e400)] value: f64),
+            "expected a finite numeric literal",
+        ),
+        (quote!(#[validate(between(1))] value: u32), "expected `between(1, 10)`"),
+        (
+            quote!(#[validate(between(1, 2, 3))] value: u32),
+            "expected `between(1, 10)`",
+        ),
+        (
+            quote!(#[validate(between("1", 2))] value: u32),
+            "expected a finite numeric literal",
+        ),
+        (
+            quote!(#[validate(url())] value: String),
+            "expected `url` or `url(\"https\", ...)`",
+        ),
+        (
+            quote!(#[validate(url(""))] value: String),
+            "expected a scheme such as `https`, without `://`",
+        ),
+        (
+            quote!(#[validate(url("https://"))] value: String),
+            "expected a scheme such as `https`, without `://`",
+        ),
+        (
+            quote!(#[validate(url("1http"))] value: String),
+            "expected a scheme such as `https`, without `://`",
+        ),
+        (
+            quote!(#[validate(url("http", "http scheme"))] value: String),
+            "expected a scheme such as `https`, without `://`",
+        ),
+        (
+            quote!(#[validate(email("dns"))] value: String),
+            "`email` takes no arguments",
+        ),
+        (
+            quote!(#[validate(one_of())] value: String),
+            "expected `one_of(\"value\", ...)`",
+        ),
+        (
+            quote!(#[validate(digits_between(4, 2))] value: String),
+            "expected inclusive digit bounds with min <= max",
+        ),
+        (
+            quote!(#[validate(min_length = -1)] value: String),
+            "expected `min_length = 10`",
+        ),
+        (
+            quote!(#[validate(present_if("other", "a", "b"))] value: Option<String>),
+            "expected `present_if(\"other_field\", value)`",
+        ),
+        (
+            quote!(#[validate(messages(one_of = "a", one_of = "b"))] value: String),
+            "duplicate validation message",
+        ),
+        (
+            quote!(#[validate(bail, bail)] name: String),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[validate(each(bail, bail))] names: Vec<String>),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[validate(messages(bail = "No."))] name: String),
+            "unknown validation message `bail`",
+        ),
+        (
+            quote!(#[validate(label = "a", label = "b")] name: String),
+            "duplicate validation label",
+        ),
+        (
+            quote!(#[validate(messages(required = "a", required = "b"))] name: String),
+            "duplicate validation message",
+        ),
+        (
+            quote!(#[validate(messages(unknown = "a"))] name: String),
+            "unknown validation message `unknown`",
+        ),
+        (
+            quote!(#[validate(messages(required = 3))] name: String),
+            "expected `required = \"...\"`",
+        ),
+        (
+            quote!(#[validate(label = "a")] #[validate(label = "b")] name: String),
+            "duplicate validation label",
+        ),
+        (
+            quote!(#[validate(messages(required = "a"))] #[validate(messages(required = "b"))] name: String),
+            "duplicate validation message",
+        ),
+        (
+            quote!(#[validate(each(messages(typo = "a")))] tags: Vec<String>),
+            "unknown validation message `typo`",
+        ),
+        (
+            quote!(#[validate(each(label = "a", label = "b"))] tags: Vec<String>),
+            "duplicate validation label",
+        ),
+        (
+            quote!(#[serde(skip)] #[validate(label = "a")] name: String),
+            "a skipped input field cannot have validation rules",
+        ),
+        (
+            quote!(#[validate(email = 3)] email: String),
+            "`email` takes no arguments",
+        ),
+        (
+            quote!(#[validate(required, required)] name: String),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[validate(max_length = -1)] name: String),
+            "expected `max_length = 10`",
+        ),
+        (quote!(#[validate(each)] value: String), "`each` requires a `Vec` field"),
+        (
+            quote!(#[validate(each, each)] values: Vec<Item>),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[validate(each(required, required))] values: Vec<String>),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[validate(each(each))] values: Vec<Vec<String>>),
+            "use a validated item struct for nested `each` rules",
+        ),
+        (
+            quote!(#[serde(skip)] #[validate(each)] values: Vec<Item>),
+            "a skipped input field cannot have validation rules",
+        ),
+        (
+            quote!(#[validate(nested, each)] values: Vec<Item>),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[validate(nested, nested)] value: Item),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[validate] #[validate] value: Item),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[validate] #[validate(nested)] value: Item),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[validate] #[validate(each)] values: Vec<Item>),
+            "a field takes one `nested`, `each`, or bare `#[validate]`",
+        ),
+        (
+            quote!(#[serde(skip)] #[validate] value: Item),
+            "a skipped input field cannot have validation rules",
+        ),
+        (
+            quote!(#[validate(each(nested))] values: Vec<Item>),
+            "use a validated item struct for nested `each` rules",
+        ),
+        (
+            quote!(#[validate(required_if("mode"))] value: Option<String>),
+            "expected `required_if(\"other_field\", value)`",
+        ),
+        (
+            quote!(#[validate(required_if("mode", "a", "b"))] value: Option<String>),
+            "expected `required_if(\"other_field\", value)`",
+        ),
+        (
+            quote!(#[validate(required_with())] value: Option<String>),
+            "expected `required_with(\"other_field\", ...)`",
+        ),
+        (
+            quote!(#[validate(required_with("items.*.name"))] value: Option<String>),
+            "use a concrete input path relative to the current object",
+        ),
+        (
+            quote!(#[validate(min_items = -1)] values: Vec<String>),
+            "expected `min_items = 10`",
+        ),
+        (
+            quote!(#[validate(distinct, distinct)] values: Vec<String>),
+            "duplicate validation rule",
+        ),
+        (
+            quote!(#[serde(skip)] #[validate(nested)] value: Item),
+            "a skipped input field cannot have validation rules",
+        ),
+        (
+            quote!(#[serde(flatten)] fields: Fields),
+            "`Validate` can't infer input rules for this serde transformation; implement `Validate` manually",
+        ),
+        (
+            quote!(#[serde(deserialize_with = "custom")] name: String),
+            "`Validate` can't infer input rules for this serde transformation; implement `Validate` manually",
+        ),
+        (
+            quote!(#[serde(skip)] #[validate(required)] name: String),
+            "a skipped input field cannot have validation rules",
+        ),
+    ] {
+        let error = expand(syn::parse2(quote!(struct Input { #field })).unwrap()).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some(expected),
+            "{field}"
+        );
+    }
     for input in [
-        quote!(
-            struct Input {
-                #[validate(accepted, accepted)]
-                value: bool,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(present_with())]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(missing_if("items.*.name", "x"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(same("other", "another"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(gt(1))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(date("Y-m-d"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(datetime("rfc3339"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(decimal())]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(decimal(4, 2))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(decimal(1, 2, 3))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(decimal(-1))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(multiple_of = "0.01")]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(after(""))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(after_or_equal("entries.*.starts_on"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(before(2024))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(before_or_equal("first", "second"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(gte("items.*.minimum"))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(lt())]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(lte("first", "second"))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(min_value = "1")]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(max_value = true)]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(min_value = 1e400)]
-                value: f64,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(between(1))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(between(1, 2, 3))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(between("1", 2))]
-                value: u32,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(url())]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(url(""))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(url("https://"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(url("1http"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(url("http", "http scheme"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(email("dns"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(one_of())]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(digits_between(4, 2))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(min_length = -1)]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(present_if("other", "a", "b"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(one_of = "a", one_of = "b"))]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(bail, bail)]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(bail, bail))]
-                names: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(bail = "No."))]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(label = "a", label = "b")]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(required = "a", required = "b"))]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(unknown = "a"))]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(required = 3))]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(label = "a")]
-                #[validate(label = "b")]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(messages(required = "a"))]
-                #[validate(messages(required = "b"))]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(messages(typo = "a")))]
-                tags: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(label = "a", label = "b"))]
-                tags: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(skip)]
-                #[validate(label = "a")]
-                name: String,
-            }
-        ),
         quote!(
             enum Input {
                 One,
@@ -809,164 +807,11 @@ fn rejects_rules_it_cannot_apply_reliably() {
         quote!(
             struct Input(String);
         ),
-        quote!(
-            struct Input {
-                #[validate(email = 3)]
-                email: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(required, required)]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(max_length = -1)]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each)]
-                value: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each, each)]
-                values: Vec<Item>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(required, required))]
-                values: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(each))]
-                values: Vec<Vec<String>>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(skip)]
-                #[validate(each)]
-                values: Vec<Item>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(nested, each)]
-                values: Vec<Item>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(nested, nested)]
-                value: Item,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate]
-                #[validate]
-                value: Item,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate]
-                #[validate(nested)]
-                value: Item,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate]
-                #[validate(each)]
-                values: Vec<Item>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(skip)]
-                #[validate]
-                value: Item,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(each(nested))]
-                values: Vec<Item>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(required_if("mode"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(required_if("mode", "a", "b"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(required_with())]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(required_with("items.*.name"))]
-                value: Option<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(min_items = -1)]
-                values: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[validate(distinct, distinct)]
-                values: Vec<String>,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(skip)]
-                #[validate(nested)]
-                value: Item,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(flatten)]
-                fields: Fields,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(deserialize_with = "custom")]
-                name: String,
-            }
-        ),
-        quote!(
-            struct Input {
-                #[serde(skip)]
-                #[validate(required)]
-                name: String,
-            }
-        ),
     ] {
-        assert!(expand(syn::parse2(input).unwrap()).is_err());
+        let error = expand(syn::parse2(input).unwrap()).err();
+        assert_eq!(
+            error.map(|error| error.to_string()).as_deref(),
+            Some("`Validate` requires a struct with named fields")
+        );
     }
 }
