@@ -1,6 +1,5 @@
-use std::collections::VecDeque;
 use std::fmt;
-use std::future::Future;
+use std::future::{self, Future};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -38,10 +37,10 @@ use super::{ConnectionError, Error, Response};
 /// # Ok(()) }
 /// ```
 pub struct StreamedResponse {
-    status: StatusCode,
-    headers: HeaderMap,
-    url: Url,
-    body: Body,
+    pub(super) status: StatusCode,
+    pub(super) headers: HeaderMap,
+    pub(super) url: Url,
+    pub(super) body: Body,
 }
 
 pub(super) enum Body {
@@ -50,15 +49,6 @@ pub(super) enum Body {
 }
 
 impl StreamedResponse {
-    pub(super) fn new(status: StatusCode, headers: HeaderMap, url: Url, body: Body) -> Self {
-        Self {
-            status,
-            headers,
-            url,
-            body,
-        }
-    }
-
     /// The response's status. It compares with numbers: `response.status() == 404`.
     pub fn status(&self) -> StatusCode {
         self.status
@@ -109,24 +99,17 @@ impl StreamedResponse {
     /// The stream ends with the body, or after an error, such as
     /// [`Error::Connection`] when no more arrives in time.
     pub fn chunks(self) -> impl Stream<Item = Result<Bytes, Error>> + Send + Unpin + 'static {
-        let url = self.url;
-        let chunks = match self.body {
-            Body::Read(body) => Chunks::Read(lines(&body)),
-            Body::Network(response, idle) => Chunks::Network(response, idle),
-        };
-
-        stream::unfold(Some(chunks), move |chunks| {
-            let url = url.clone();
-            async move {
-                let mut chunks = chunks?;
-                match chunks.next(&url).await {
-                    Ok(Some(chunk)) => Some((Ok(chunk), Some(chunks))),
-                    Ok(None) => None,
-                    Err(error) => Some((Err(error), None)),
+        match self.body {
+            Body::Read(body) => stream::iter(lines(&body).into_iter().map(Ok)).boxed(),
+            Body::Network(response, idle) => stream::try_unfold(response, move |mut response| {
+                let url = self.url.clone();
+                async move {
+                    let chunk = within(idle, &url, response.chunk()).await?;
+                    Ok(chunk.map(|chunk| (chunk, response)))
                 }
-            }
-        })
-        .boxed()
+            })
+            .boxed(),
+        }
     }
 
     /// The body as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html),
@@ -158,24 +141,16 @@ impl StreamedResponse {
     /// # Ok(()) }
     /// ```
     pub fn events(self) -> impl Stream<Item = Result<ServerSentEvent, Error>> + Send + Unpin + 'static {
-        let state = (self.chunks(), EventParser::default(), VecDeque::new(), false);
-
-        stream::unfold(state, |(mut chunks, mut parser, mut ready, mut ended)| async move {
-            loop {
-                if let Some(event) = ready.pop_front() {
-                    return Some((Ok(event), (chunks, parser, ready, ended)));
-                }
-                if ended {
-                    return None;
-                }
-                match chunks.next().await {
-                    Some(Ok(chunk)) => ready.extend(parser.feed(&chunk)),
-                    Some(Err(error)) => return Some((Err(error), (chunks, parser, ready, true))),
-                    None => ended = true,
-                }
-            }
-        })
-        .boxed()
+        self.chunks()
+            .scan(EventParser::default(), |parser, chunk| {
+                let events: Vec<_> = match chunk {
+                    Ok(chunk) => parser.feed(&chunk).into_iter().map(Ok).collect(),
+                    Err(error) => vec![Err(error)],
+                };
+                future::ready(Some(stream::iter(events)))
+            })
+            .flatten()
+            .boxed()
     }
 
     /// Read the rest of the body into an ordinary [`Response`].
@@ -184,14 +159,39 @@ impl StreamedResponse {
     ///
     /// Fails when the body stops arriving, or no more arrives in time.
     pub async fn into_response(self) -> Result<Response, Error> {
-        let (status, headers, url) = (self.status, self.headers.clone(), self.url.clone());
-        let mut body = BytesMut::new();
-        let mut chunks = self.chunks();
-        while let Some(chunk) = chunks.next().await {
-            body.extend_from_slice(&chunk?);
-        }
+        let body = match self.body {
+            Body::Read(body) => body,
+            Body::Network(mut response, idle) => {
+                let mut body = BytesMut::new();
+                while let Some(chunk) = within(idle, &self.url, response.chunk()).await? {
+                    body.extend_from_slice(&chunk);
+                }
+                body.freeze()
+            }
+        };
 
-        Ok(Response::new(status, headers, body.freeze(), url))
+        Ok(Response::new(self.status, self.headers, body, self.url))
+    }
+
+    /// The response as far as it's been read: without its body while that's still on the network.
+    pub(super) fn so_far(&self) -> Response {
+        let body = match &self.body {
+            Body::Read(body) => body.clone(),
+            Body::Network(..) => Bytes::new(),
+        };
+
+        Response::new(self.status, self.headers.clone(), body, self.url.clone())
+    }
+}
+
+impl From<Response> for StreamedResponse {
+    fn from(response: Response) -> Self {
+        Self {
+            status: response.status,
+            headers: response.headers,
+            url: response.url,
+            body: Body::Read(response.body),
+        }
     }
 }
 
@@ -202,20 +202,6 @@ impl fmt::Debug for StreamedResponse {
             .field("url", &redact(&self.url))
             .field("headers", &self.headers)
             .finish_non_exhaustive()
-    }
-}
-
-enum Chunks {
-    Read(VecDeque<Bytes>),
-    Network(reqwest::Response, Duration),
-}
-
-impl Chunks {
-    async fn next(&mut self, url: &Url) -> Result<Option<Bytes>, Error> {
-        match self {
-            Self::Read(chunks) => Ok(chunks.pop_front()),
-            Self::Network(response, idle) => within(*idle, url, response.chunk()).await,
-        }
     }
 }
 
@@ -235,17 +221,17 @@ pub(super) async fn within<T>(
     outcome.map_err(|error| Error::Connection(ConnectionError::new(url, error)))
 }
 
-fn lines(body: &Bytes) -> VecDeque<Bytes> {
-    let mut lines = VecDeque::new();
+fn lines(body: &Bytes) -> Vec<Bytes> {
+    let mut lines = Vec::new();
     let mut start = 0;
     for (index, byte) in body.iter().enumerate() {
         if *byte == b'\n' {
-            lines.push_back(body.slice(start..=index));
+            lines.push(body.slice(start..=index));
             start = index + 1;
         }
     }
     if start < body.len() {
-        lines.push_back(body.slice(start..));
+        lines.push(body.slice(start..));
     }
 
     lines

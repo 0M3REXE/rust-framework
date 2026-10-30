@@ -6,7 +6,7 @@ use http::header::{self, HeaderMap};
 use reqwest::multipart::{self, Form};
 
 use super::attachment::{Attachment, Source};
-use super::request::SentFile;
+use super::request::{SentBody, SentFile};
 use super::{Error, InvalidRequest, Request};
 
 #[derive(Clone, Default)]
@@ -127,29 +127,33 @@ impl Outgoing {
     }
 
     pub(super) async fn snapshot(&self, mut request: Request) -> Result<Request, Error> {
-        match self {
-            Self::Bytes(body) => request.body = body.clone(),
-            Self::File(path) => request.body = read(path).await?,
+        request.body = match self {
+            Self::Bytes(body) => SentBody::Bytes(body.clone()),
+            Self::File(path) => SentBody::Bytes(read(path).await?),
             Self::Multipart { fields, parts } => {
                 request
                     .headers
                     .insert(header::CONTENT_TYPE, HeaderValue::from_static("multipart/form-data"));
-                request.fields.clone_from(fields);
+                let mut files = Vec::with_capacity(parts.len());
                 for part in parts {
                     let attachment = &part.attachment;
                     let contents = match &attachment.source {
                         Source::Data(bytes) => bytes.clone(),
                         Source::Path(path) => read(path).await?,
                     };
-                    request.files.push(SentFile {
+                    files.push(SentFile {
                         name: part.name.clone(),
                         file_name: attachment.file_name.clone(),
                         content_type: attachment.content_type(),
                         contents,
                     });
                 }
+                SentBody::Multipart {
+                    fields: fields.clone(),
+                    files,
+                }
             }
-        }
+        };
 
         Ok(request)
     }

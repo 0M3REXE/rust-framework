@@ -12,9 +12,16 @@ pub struct Request {
     pub(super) method: Method,
     pub(super) url: Url,
     pub(super) headers: HeaderMap,
-    pub(super) body: Bytes,
-    pub(super) fields: Vec<(String, String)>,
-    pub(super) files: Vec<SentFile>,
+    pub(super) body: SentBody,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum SentBody {
+    Bytes(Bytes),
+    Multipart {
+        fields: Vec<(String, String)>,
+        files: Vec<SentFile>,
+    },
 }
 
 impl Request {
@@ -46,7 +53,10 @@ impl Request {
     /// The raw body: empty when there was none, and for a multipart form, whose fields are in
     /// [`data`](Self::data) and files in [`files`](Self::files).
     pub fn body(&self) -> &[u8] {
-        &self.body
+        match &self.body {
+            SentBody::Bytes(body) => body,
+            SentBody::Multipart { .. } => &[],
+        }
     }
 
     /// The body decoded as JSON.
@@ -55,7 +65,7 @@ impl Request {
     ///
     /// Fails when the body isn't JSON of this type.
     pub fn json<T: DeserializeOwned>(&self) -> serde_json::Result<T> {
-        serde_json::from_slice(&self.body)
+        serde_json::from_slice(self.body())
     }
 
     /// The JSON or form body's data, including a multipart form's text fields, for quick checks
@@ -67,43 +77,32 @@ impl Request {
     /// # }
     /// ```
     pub fn data(&self) -> Value {
-        if self.is_multipart() {
-            let fields: Map<String, Value> = self
-                .fields
-                .iter()
-                .map(|(name, value)| (name.clone(), Value::String(value.clone())))
-                .collect();
+        let fields: Vec<(String, String)> = match &self.body {
+            SentBody::Multipart { fields, .. } => fields.clone(),
+            SentBody::Bytes(body) if self.is_form() => serde_urlencoded::from_bytes(body).unwrap_or_default(),
+            SentBody::Bytes(body) => return serde_json::from_slice(body).unwrap_or(Value::Null),
+        };
+        let fields: Map<String, Value> = fields
+            .into_iter()
+            .map(|(name, value)| (name, Value::String(value)))
+            .collect();
 
-            return Value::Object(fields);
-        }
-        if self.is_form() {
-            let fields: Vec<(String, String)> = serde_urlencoded::from_bytes(&self.body).unwrap_or_default();
-            let fields: Map<String, Value> = fields
-                .into_iter()
-                .map(|(name, value)| (name, Value::String(value)))
-                .collect();
-
-            return Value::Object(fields);
-        }
-
-        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+        Value::Object(fields)
     }
 
     /// The files attached to a multipart form, in order.
     pub fn files(&self) -> &[SentFile] {
-        &self.files
+        match &self.body {
+            SentBody::Bytes(_) => &[],
+            SentBody::Multipart { files, .. } => files,
+        }
     }
 
     /// Whether a file was attached under this field name, with this file name.
     pub fn has_file(&self, name: &str, file_name: &str) -> bool {
-        self.files
+        self.files()
             .iter()
             .any(|file| file.name == name && file.file_name == file_name)
-    }
-
-    fn is_multipart(&self) -> bool {
-        self.header(header::CONTENT_TYPE.as_str())
-            .is_some_and(|content_type| content_type.starts_with("multipart/form-data"))
     }
 
     fn is_form(&self) -> bool {

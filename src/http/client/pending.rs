@@ -17,7 +17,7 @@ use url::Url;
 
 use super::body::{FilePart, Payload, encode};
 use super::retry::{Backoff, Retry, RetryWhen};
-use super::service::ConfigureTransport;
+use super::service::{ConfigureTransport, open};
 use super::template;
 use super::{Attachment, Client, Error, InvalidRequest, Response, StreamedResponse};
 use crate::clock::exact_duration;
@@ -38,7 +38,7 @@ pub struct PendingRequest {
     pub(super) base_url: Option<String>,
     pub(super) url: Option<String>,
     pub(super) query: Vec<String>,
-    pub(super) url_parameters: Vec<(String, String)>,
+    pub(super) url_parameters: Option<Vec<(String, String)>>,
     pub(super) headers: HeaderMap,
     pub(super) payload: Payload,
     pub(super) attachments: Vec<FilePart>,
@@ -59,7 +59,7 @@ impl PendingRequest {
             base_url: None,
             url: None,
             query: Vec::new(),
-            url_parameters: Vec::new(),
+            url_parameters: None,
             headers: HeaderMap::new(),
             payload: Payload::Empty,
             attachments: Vec::new(),
@@ -101,7 +101,7 @@ impl PendingRequest {
             }
             _ => url.to_owned(),
         };
-        let expanded = template::expand(&joined, &self.url_parameters)
+        let expanded = template::expand(&joined, self.url_parameters.as_deref())
             .map_err(|message| Error::Invalid(InvalidRequest::new(message)))?;
         let mut url = Url::parse(&expanded).map_err(|error| match error {
             url::ParseError::RelativeUrlWithoutBase => Error::Invalid(InvalidRequest::new(format!(
@@ -340,7 +340,7 @@ impl PendingRequest {
     /// ```
     pub fn url_parameters(mut self, parameters: impl Serialize) -> Self {
         match text_pairs(parameters) {
-            Ok(pairs) => self.url_parameters.extend(pairs),
+            Ok(pairs) => self.url_parameters.get_or_insert_default().extend(pairs),
             Err(error) => self.invalidate(InvalidRequest::new(format!(
                 "the URL parameters can't be encoded: {error}"
             ))),
@@ -481,10 +481,10 @@ impl PendingRequest {
     /// ```
     pub fn retry(mut self, times: u32, backoff: impl Into<Backoff>) -> Self {
         self.retry = Some(Retry {
-            times: times.max(1),
+            times,
             backoff: backoff.into(),
         });
-        self
+        self.ensure_successful()
     }
 
     /// Retry only when this returns `true`, given the failed attempt's error and its number,
@@ -526,14 +526,10 @@ impl PendingRequest {
     /// Panics outside the application, or when no explicit client was selected and the
     /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn send(mut self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
+    pub fn send(self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
         let caller = Location::caller();
 
-        async move {
-            Client::current("laravel::http::client", caller, self.client.take())
-                .send(self)
-                .await
-        }
+        async move { open(self, caller, false).await?.into_response().await }
     }
 
     /// Send the request, and return its response once it begins, to read its body as it
@@ -555,14 +551,8 @@ impl PendingRequest {
     /// Panics outside the application, or when no explicit client was selected and the
     /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn stream(mut self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
-        let caller = Location::caller();
-
-        async move {
-            Client::current("laravel::http::client", caller, self.client.take())
-                .stream(self)
-                .await
-        }
+    pub fn stream(self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
+        open(self, Location::caller(), true)
     }
 
     fn invalidate(&mut self, error: InvalidRequest) {
