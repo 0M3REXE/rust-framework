@@ -29,8 +29,9 @@ pub use self::hosts::TrustHosts;
 pub use self::input::{ConvertEmptyStringsToNull, TrimStrings};
 use self::limits::Limits;
 pub use self::limits::{LimitBody, LimitUploads, TimedOut, Timeout};
+pub use self::proxies::InvalidProxy;
+pub(crate) use self::proxies::TrustProxies;
 pub(crate) use self::proxies::TrustedClient;
-pub use self::proxies::{InvalidProxy, TrustProxies};
 pub use self::signature::ValidateSignature;
 pub use self::spoofing::SpoofMethods;
 pub use self::throttle::Throttle;
@@ -298,8 +299,20 @@ impl<M: Middleware> IntoMiddleware for M {
 }
 
 impl MiddlewareGroup {
+    /// A limit, which routing reads instead of running it.
+    fn of_limits<M: 'static>(limits: Limits) -> Self {
+        Self {
+            entries: vec![Entry {
+                ids: [TypeId::of::<M>(); 2],
+                name: type_name::<M>(),
+                limits,
+                route: Arc::new(|route| route),
+                router: Arc::new(|router| router),
+            }],
+        }
+    }
+
     pub(crate) fn of<M: Middleware>(middleware: M, ids: [TypeId; 2], name: &'static str) -> Self {
-        let limits = Limits::of(&middleware);
         let middleware = Arc::new(middleware);
 
         let handle = move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -319,7 +332,7 @@ impl MiddlewareGroup {
             entries: vec![Entry {
                 ids,
                 name,
-                limits,
+                limits: Limits::default(),
                 route: Arc::new(move |route| route.route_layer(axum::middleware::from_fn(for_route.clone()))),
                 router: Arc::new(move |router| router.layer(axum::middleware::from_fn(handle.clone()))),
             }],
@@ -388,8 +401,8 @@ tuple_middleware!(A, B, C, D, E, F);
 /// The default middleware are:
 ///
 /// - global, in order: [`TrustHosts`], [`HandleCors`], [`SpoofMethods`],
-///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after
-///   [`TrustProxies`], which runs first of all;
+///   [`TrimStrings`] and [`ConvertEmptyStringsToNull`], after the
+///   [trusted proxies](Self::trust_proxies) are applied, first of all;
 /// - `web`: [`EncryptCookies`], [`StartSession`] and [`PreventRequestForgery`].
 ///
 /// Every route also has a [`LimitBody`] of 2 MB for a body read into memory,

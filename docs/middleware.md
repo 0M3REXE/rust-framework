@@ -259,7 +259,7 @@ Laravel Omega sets up the middleware most applications need, so sessions, cookie
 
 | Middleware | Where | What it does |
 | --- | --- | --- |
-| `TrustProxies` | Before all others | Removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](#trusting-proxies). |
+| Trusted proxies | Before all others | Removes `X-Forwarded-*` headers unless the request came through a [trusted proxy](#trusting-proxies). |
 | `TrustHosts` | Global | Rejects requests for hosts your application doesn't serve. See [Trusting hosts](#trusting-hosts). |
 | `HandleCors` | Global | Answers cross-origin requests to your API. See [CORS](routing.md#cors). |
 | `SpoofMethods` | Global | Lets HTML forms send `PUT`, `PATCH`, and `DELETE`. See [Form method spoofing](routing.md#form-method-spoofing). |

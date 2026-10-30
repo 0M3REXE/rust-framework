@@ -109,18 +109,6 @@ impl IntoResponse for Response {
     }
 }
 
-impl From<http::Response<Body>> for Response {
-    fn from(response: http::Response<Body>) -> Self {
-        Self(response)
-    }
-}
-
-impl From<Response> for http::Response<Body> {
-    fn from(response: Response) -> Self {
-        response.0
-    }
-}
-
 impl fmt::Debug for Response {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)

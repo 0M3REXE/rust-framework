@@ -94,7 +94,7 @@ impl FileResponse {
         let disposition = if self.attachment { "attachment" } else { "inline" };
         response.headers_mut().insert(
             header::CONTENT_DISPOSITION,
-            HeaderValue::try_from(content_disposition(disposition, &self.name))?,
+            content_disposition(disposition, &self.name),
         );
 
         let selected = range.map(|value| byte_range(value, size)).transpose();

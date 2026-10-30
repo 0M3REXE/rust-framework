@@ -43,7 +43,7 @@ pub struct File {
 }
 
 impl File {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     pub(crate) const fn headers(&self) -> &HeaderMap {
         self.headers.map()
@@ -140,7 +140,7 @@ impl File {
             None => return None,
         };
 
-        HeaderValue::try_from(content_disposition(kind, &name)).ok()
+        Some(content_disposition(kind, &name))
     }
 }
 
@@ -200,7 +200,7 @@ impl IntoResponse for File {
 ///
 /// The ASCII name is transliterated, so "Résumé" becomes "Resume". It has no
 /// `%`, which some browsers decode. Control characters, quotes and path separators become `_`.
-pub fn content_disposition(kind: &str, name: &str) -> String {
+pub fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let fallback: String = deunicode::deunicode(name)
         .chars()
         .filter(|&c| c != '%')
@@ -226,7 +226,7 @@ pub fn content_disposition(kind: &str, name: &str) -> String {
         }
     }
 
-    value
+    HeaderValue::try_from(value).expect("the disposition is visible ASCII")
 }
 
 #[cfg(test)]
@@ -256,5 +256,3 @@ mod tests {
         assert_eq!(file.disposition().unwrap(), r#"attachment; filename="q3.pdf""#);
     }
 }
-
-crate::http::response_headers::pending_headers!(File);
