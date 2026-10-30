@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::batch::{BatchId, BatchSpec};
 use super::callback::{ChainCatch, EncodedCallback, Point};
 use super::dispatch::{Delay, send};
-use super::job::Registered;
+use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
@@ -265,7 +265,7 @@ impl Chain {
         let queue = match &self.queue {
             Some(queue) => queue.clone(),
             None => {
-                let own = Registered::find(job)
+                let own = __Registration::find(job)
                     .ok()
                     .and_then(|registered| registered.options().queue);
                 manager.default_queue(own, &connection)?

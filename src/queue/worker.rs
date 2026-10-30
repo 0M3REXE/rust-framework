@@ -9,7 +9,7 @@ use tracing::Instrument;
 #[cfg(feature = "database")]
 use super::database::{self, FailedJob};
 use super::events::{JobFailed, JobInfo, JobOutcome, JobProcessed};
-use super::job::Registered;
+use super::job::__Registration;
 use super::payload::{ContextValues, Outcome, Payload, Place, Ran, unix_now};
 use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager, Reservation};
 use crate::context::Context;
@@ -66,7 +66,7 @@ impl Worker {
             Ok(payload) => payload,
             Err(error) => return self.unreadable(&job, error, started).await,
         };
-        let options = Registered::find(&payload.job)
+        let options = __Registration::find(&payload.job)
             .map(|registered| registered.options())
             .unwrap_or_default();
         let run = Run {

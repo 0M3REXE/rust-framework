@@ -70,15 +70,12 @@ use crate::context::Context;
 use crate::{Error, Result};
 
 pub use self::attempt::Attempt;
-#[doc(hidden)]
-pub use self::batch::BatchSpec;
 pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch, cancel_batch, find_batch};
 #[doc(hidden)]
 pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
-#[doc(hidden)]
-pub use self::chain::{Chain, EncodedJob, Iterable, Link};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
+pub(crate) use self::chain::{EncodedJob, Link};
 pub(crate) use self::dispatch::Placement;
 pub use self::dispatch::{Delay, PendingBulk, PendingDispatch};
 pub use self::driver::{

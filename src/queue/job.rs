@@ -271,6 +271,38 @@ impl __Registration {
     }
 }
 
+impl __Registration {
+    pub(crate) fn find(name: &str) -> Result<&'static Self> {
+        registry().get(name).copied().ok_or_else(|| {
+            Error::msg(
+                500,
+                format!("no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
+            )
+        })
+    }
+
+    pub(crate) const fn name(&self) -> &'static str {
+        self.name
+    }
+
+    pub(crate) fn options(&self) -> JobOptions {
+        (self.options)()
+    }
+
+    pub(crate) fn run(&self, data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
+        (self.run)(data, attempt)
+    }
+
+    pub(crate) fn failed<'a>(
+        &self,
+        data: Value,
+        error: &'a Error,
+        attempt: &'a Attempt,
+    ) -> Result<BoxFuture<'a, Result<()>>> {
+        (self.failed)(data, error, attempt)
+    }
+}
+
 inventory::collect!(__Registration);
 
 fn run<J: Job>(data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
@@ -301,40 +333,6 @@ fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Re
 fn decode<J: Job>(data: Value) -> Result<J> {
     serde_json::from_value(data)
         .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be decoded: {error}", J::NAME)))
-}
-
-pub(crate) struct Registered(&'static __Registration);
-
-impl Registered {
-    pub(crate) fn find(name: &str) -> Result<Self> {
-        registry().get(name).copied().map(Self).ok_or_else(|| {
-            Error::msg(
-                500,
-                format!("no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
-            )
-        })
-    }
-
-    pub(crate) const fn name(&self) -> &'static str {
-        self.0.name
-    }
-
-    pub(crate) fn options(&self) -> JobOptions {
-        (self.0.options)()
-    }
-
-    pub(crate) fn run(&self, data: Value, attempt: Arc<Attempt>) -> Result<BoxFuture<'static, Result<()>>> {
-        (self.0.run)(data, attempt)
-    }
-
-    pub(crate) fn failed<'a>(
-        &self,
-        data: Value,
-        error: &'a Error,
-        attempt: &'a Attempt,
-    ) -> Result<BoxFuture<'a, Result<()>>> {
-        (self.0.failed)(data, error, attempt)
-    }
 }
 
 fn registry() -> &'static HashMap<&'static str, &'static __Registration> {

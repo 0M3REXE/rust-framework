@@ -8,7 +8,7 @@ use tracing::Instrument;
 use super::attempt::Requested;
 use super::batch::{self, BatchChanges, BatchId, Ended};
 use super::chain::{Chain, EncodedJob};
-use super::job::Registered;
+use super::job::__Registration;
 use super::{Attempt, JobId};
 use crate::context::{Context, Values};
 use crate::{Error, Result};
@@ -128,7 +128,7 @@ impl Payload {
         }
 
         self.in_context(async {
-            let registered = match Registered::find(&self.job) {
+            let registered = match __Registration::find(&self.job) {
                 Ok(registered) => registered,
                 Err(error) => return Ran::failed(error),
             };
@@ -272,7 +272,7 @@ impl Payload {
             self.chain.call_catch(error, &context).await;
         })
         .await;
-        let Ok(registered) = Registered::find(&self.job) else {
+        let Ok(registered) = __Registration::find(&self.job) else {
             return;
         };
 
