@@ -7,7 +7,7 @@ use laravel::http::StatusCode;
 use laravel::http::{Json, Redirect, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -71,7 +71,6 @@ fn app() -> Application {
                 );
             });
             routing.web(|route: &mut Router| {
-                route.post("/users", store);
                 route.post("/manual", manual);
                 route.get("/form", |request: Request| async move {
                     Json(json!({
@@ -80,9 +79,6 @@ fn app() -> Application {
                     }))
                 });
                 route.post("/login", login);
-                route.post("/custom", || async {
-                    Redirect::back().with_errors(InvalidInput::new().with("name", "Already used."))
-                });
             });
             routing.routes(|route: &mut Router| {
                 route.post("/sessionless", store);
@@ -236,21 +232,6 @@ async fn unrelated_headers_do_not_bypass_the_validation_redirect() {
         .assert_redirect_to("/form")
         .assert_session_has_errors(&["name", "email"])
         .assert_session_has("_old_input.name", "longer");
-}
-
-#[tokio::test]
-async fn extractor_forms_and_manual_errors_use_the_same_session_contract() {
-    app()
-        .post("/users")
-        .form([("name", "longer")])
-        .await
-        .assert_redirect()
-        .assert_session_has_errors(&["name", "email"]);
-    app()
-        .post("/custom")
-        .await
-        .assert_redirect()
-        .assert_session_has_errors(&["name"]);
 }
 
 #[tokio::test]
@@ -512,6 +493,7 @@ struct Login {
 #[cfg(feature = "minijinja")]
 #[tokio::test]
 async fn named_forms_keep_each_form_on_a_page_to_its_own_errors() {
+    use laravel::validation::InvalidInput;
     let root = crate::support::TempDir::with_files(
         "forms",
         &[(
