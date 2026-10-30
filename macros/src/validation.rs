@@ -5,7 +5,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
 use syn::{Attribute, Data, DeriveInput, Expr, Fields, LitInt, LitStr, Token, Type};
 
-use crate::syntax::option_inner;
+use crate::syntax::{is_named, option_inner};
 
 #[derive(Default)]
 struct Names {
@@ -42,7 +42,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
             field,
             ty,
         };
-        let mut parsed = ParsedRules::default();
+        let mut entries = Vec::new();
         for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
             if matches!(&attr.meta, syn::Meta::Path(_)) {
                 let children = if item.is_some() {
@@ -50,12 +50,12 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 } else {
                     Children::Nested
                 };
-                parsed.extend([Entry::Children(attr.path().span(), children)])?;
+                entries.push(Entry::Children(attr.path().span(), children));
             } else {
-                parsed.extend(attr.parse_args_with(|input: ParseStream<'_>| Entry::parse_list(input, target))?)?;
+                entries.extend(attr.parse_args_with(|input: ParseStream<'_>| Entry::parse_list(input, target))?);
             }
         }
-        parsed.check_messages()?;
+        let parsed = ParsedRules::new(entries)?;
         let has_rules = !parsed.rules.is_empty()
             || parsed.children.is_some()
             || parsed.label.is_some()
@@ -94,9 +94,8 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 format!("`{lookup}` checks one value; check each item of a list with `each({lookup}(..))`"),
             ));
         }
-        parsed.infer_string(ty);
-        let presentation = parsed.presentation(&field_name, false);
-        let rules = rule_list(&parsed.rules);
+        let presentation = parsed.presentation(&field_name, Scope::Field);
+        let rules = parsed.rule_list(ty);
         let nullable = nullable.then(|| quote!(.nullable(#field_name)));
         let aliases = names_field
             .aliases
@@ -128,11 +127,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 quote!(let rules = #field_rules .each::<#item>(#field_name) #nullable_items #presentation;)
             }
             (Some(Children::Values(entries)), Some((_, item))) => {
-                let mut entries = ParsedRules::default().with_entries(entries)?;
-                entries.check_messages()?;
-                entries.infer_string(item);
-                let item_presentation = entries.presentation(&field_name, true);
-                let item_rules = rule_list(&entries.rules);
+                let entries = ParsedRules::new(entries)?;
+                let item_presentation = entries.presentation(&field_name, Scope::Item);
+                let item_rules = entries.rule_list(item);
                 quote! {
                     let rules = #field_rules .each_value(#field_name, #item_rules) #item_presentation #nullable_items
                         #presentation;
@@ -198,16 +195,6 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
 
         #authorize
     })
-}
-
-/// A field's rules as a list `Rules::field` accepts. An empty list names its type, which Rust
-/// can't infer from no elements.
-fn rule_list(rules: &[TokenStream]) -> TokenStream {
-    if rules.is_empty() {
-        quote!(::std::iter::empty::<::laravel::validation::Rule>())
-    } else {
-        quote!([#(#rules),*])
-    }
 }
 
 /// The struct's own `#[validate(...)]` settings.
@@ -1037,6 +1024,66 @@ struct ParsedRules {
 }
 
 impl ParsedRules {
+    /// Collect a field's or an item's entries.
+    fn new(entries: impl IntoIterator<Item = Entry>) -> syn::Result<Self> {
+        let mut parsed = Self::default();
+        for entry in entries {
+            match entry {
+                Entry::Builtin(name, tokens, implicit) => {
+                    let repeated = matches!(
+                        builtin(&name.to_string()),
+                        Some((Arguments::Conditional | Arguments::References, _))
+                    );
+                    if !parsed.builtins.insert(name.to_string()) && !repeated {
+                        return Err(syn::Error::new_spanned(name, "duplicate validation rule"));
+                    }
+                    parsed.rules.push(tokens);
+                    if implicit {
+                        parsed.required_position = parsed.rules.len();
+                    }
+                }
+                Entry::Custom(expression) => parsed
+                    .rules
+                    .push(quote!(::laravel::validation::Rule::custom(#expression))),
+                Entry::NamedCustom(ident, expression) => {
+                    let name = ident.to_string();
+                    if parsed.custom_names.contains(&name) {
+                        return Err(syn::Error::new_spanned(ident, "duplicate validation rule"));
+                    }
+                    parsed
+                        .rules
+                        .push(quote!(::laravel::validation::Rule::custom_named(#name, #expression)));
+                    parsed.custom_names.push(name);
+                }
+                Entry::Label(label) => {
+                    if parsed.label.is_some() {
+                        return Err(syn::Error::new_spanned(label, "duplicate validation label"));
+                    }
+                    parsed.label = Some(label);
+                }
+                Entry::Messages(messages) => {
+                    for message in messages {
+                        if parsed.messages.iter().any(|existing| existing.rule == message.rule) {
+                            return Err(syn::Error::new_spanned(message.rule, "duplicate validation message"));
+                        }
+                        parsed.messages.push(message);
+                    }
+                }
+                Entry::Children(span, children) => {
+                    if parsed.children.is_some() {
+                        return Err(syn::Error::new(
+                            span,
+                            "a field takes one `nested`, `each`, or bare `#[validate]`",
+                        ));
+                    }
+                    parsed.children = Some(children);
+                }
+            }
+        }
+        parsed.check_messages()?;
+        Ok(parsed)
+    }
+
     fn check_messages(&self) -> syn::Result<()> {
         for message in &self.messages {
             let name = message.rule.to_string();
@@ -1057,9 +1104,36 @@ impl ParsedRules {
         Ok(())
     }
 
-    fn presentation(&self, name: &str, item: bool) -> TokenStream {
-        let label_method = if item { quote!(item_label) } else { quote!(label) };
-        let message_method = if item { quote!(item_message) } else { quote!(message) };
+    /// The rules for a value of type `ty` as a list `Rules::field` accepts, with the type check that a `String`
+    /// or `Password` needs after the presence rules. An empty list names its type, which Rust can't infer from
+    /// no elements.
+    fn rule_list(&self, ty: &Type) -> TokenStream {
+        let mut rules = self.rules.clone();
+        if is_named(ty, "Password") {
+            rules.insert(
+                self.required_position,
+                quote!(::laravel::validation::Rule::custom(
+                    ::laravel::validation::__PasswordType
+                )),
+            );
+        } else if is_named(ty, "String") && !self.builtins.contains("string") {
+            rules.insert(
+                self.required_position,
+                quote!(::laravel::validation::Rule::custom(::laravel::validation::__StringType)),
+            );
+        }
+        if rules.is_empty() {
+            quote!(::std::iter::empty::<::laravel::validation::Rule>())
+        } else {
+            quote!([#(#rules),*])
+        }
+    }
+
+    fn presentation(&self, name: &str, scope: Scope) -> TokenStream {
+        let (label_method, message_method) = match scope {
+            Scope::Field => (quote!(label), quote!(message)),
+            Scope::Item => (quote!(item_label), quote!(item_message)),
+        };
         let label = self.label.as_ref().map(|label| quote!(.#label_method(#name, #label)));
         let messages = self.messages.iter().map(|message| {
             let rule = message.rule.to_string();
@@ -1067,88 +1141,6 @@ impl ParsedRules {
             quote!(.#message_method(#name, #rule, #text))
         });
         quote!(#label #(#messages)*)
-    }
-
-    fn with_entries(mut self, entries: impl IntoIterator<Item = Entry>) -> syn::Result<Self> {
-        self.extend(entries)?;
-        Ok(self)
-    }
-
-    fn extend(&mut self, entries: impl IntoIterator<Item = Entry>) -> syn::Result<()> {
-        for entry in entries {
-            match entry {
-                Entry::Builtin(name, tokens, implicit) => {
-                    let repeated = matches!(
-                        builtin(&name.to_string()),
-                        Some((Arguments::Conditional | Arguments::References, _))
-                    );
-                    if !self.builtins.insert(name.to_string()) && !repeated {
-                        return Err(syn::Error::new_spanned(name, "duplicate validation rule"));
-                    }
-                    self.rules.push(tokens);
-                    if implicit {
-                        self.required_position = self.rules.len();
-                    }
-                }
-                Entry::Custom(expression) => self
-                    .rules
-                    .push(quote!(::laravel::validation::Rule::custom(#expression))),
-                Entry::NamedCustom(ident, expression) => {
-                    let name = ident.to_string();
-                    if self.custom_names.contains(&name) {
-                        return Err(syn::Error::new_spanned(ident, "duplicate validation rule"));
-                    }
-                    self.rules
-                        .push(quote!(::laravel::validation::Rule::custom_named(#name, #expression)));
-                    self.custom_names.push(name);
-                }
-                Entry::Label(label) => {
-                    if self.label.is_some() {
-                        return Err(syn::Error::new_spanned(label, "duplicate validation label"));
-                    }
-                    self.label = Some(label);
-                }
-                Entry::Messages(messages) => {
-                    for message in messages {
-                        if self.messages.iter().any(|existing| existing.rule == message.rule) {
-                            return Err(syn::Error::new_spanned(message.rule, "duplicate validation message"));
-                        }
-                        self.messages.push(message);
-                    }
-                }
-                Entry::Children(span, children) => {
-                    if self.children.is_some() {
-                        return Err(syn::Error::new(
-                            span,
-                            "a field takes one `nested`, `each`, or bare `#[validate]`",
-                        ));
-                    }
-                    self.children = Some(children);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn infer_string(&mut self, ty: &Type) {
-        let Type::Path(path) = ty else { return };
-        let Some(segment) = path.path.segments.last() else {
-            return;
-        };
-
-        if segment.ident == "Password" {
-            self.rules.insert(
-                self.required_position,
-                quote!(::laravel::validation::Rule::custom(
-                    ::laravel::validation::__PasswordType
-                )),
-            );
-        } else if segment.ident == "String" && !self.builtins.contains("string") {
-            self.rules.insert(
-                self.required_position,
-                quote!(::laravel::validation::Rule::custom(::laravel::validation::__StringType)),
-            );
-        }
     }
 }
 
