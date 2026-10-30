@@ -508,6 +508,9 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
                     Some(0),
                     "the opt-out doesn't see the transaction's uncommitted row"
                 );
+                let typed = outside.typed::<db::sqlx::Sqlite>()?;
+                let rows = typed.query("SELECT COUNT(*) FROM sources").scalar::<i64>().await?;
+                assert_eq!(rows, Some(0), "a typed handle keeps the opt-out");
                 assert_eq!(count("sources").await?, 1);
 
                 // SQLite allows one writer, so a write beside the transaction waits for it, and the

@@ -176,7 +176,7 @@ impl AnyConnection {
     /// # Errors
     /// Fails if the selected driver does not match `DB`.
     pub fn typed<DB: Backend>(&self) -> Result<Connection<DB>> {
-        dispatch!(self, AnyConnection, connection => Connection::new(Arc::clone(&connection.entry)))
+        dispatch!(self, AnyConnection, connection => connection.retyped())
     }
 
     /// Prepare SQL with this connection's native positional placeholders.

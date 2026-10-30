@@ -36,6 +36,14 @@ impl<DB: Backend> Connection<DB> {
         })
     }
 
+    /// The same handle for another backend, keeping its transaction opt-out.
+    pub(super) fn retyped<Other: Backend>(&self) -> Result<Connection<Other>> {
+        Ok(Connection {
+            outside_transaction: self.outside_transaction,
+            ..Connection::new(Arc::clone(&self.entry))?
+        })
+    }
+
     /// A handle whose queries don't join an open transaction on this connection. They run on another
     /// pooled connection, so they don't see the transaction's uncommitted rows, and a transaction's
     /// rollback doesn't undo them. The database cache's locks use this, so other processes see a lock
