@@ -74,6 +74,7 @@ pub use self::batch::{Batch, BatchId, IntoBatchJob, IntoBatchJobs, PendingBatch,
 #[doc(hidden)]
 pub use self::callback::__CallbackRegistration;
 pub use self::callback::{Callback, Catch, ChainCatch, Finally, Then};
+pub(crate) use self::callback::{EncodedCallback, Point};
 pub use self::chain::{ChainDispatched, IntoJobs, PendingChain};
 pub(crate) use self::chain::{EncodedJob, Link};
 pub(crate) use self::dispatch::Placement;

@@ -62,6 +62,14 @@ impl EncodedCallback {
     }
 
     pub(crate) async fn call(&self, point: Point<'_>, context: &Context) {
+        if let Err(error) = self.run(point).await {
+            context.report(error);
+        }
+    }
+
+    /// Decode and call the callback at `point`, as [`call`](Self::call) does, without reporting
+    /// its error.
+    pub(crate) async fn run(&self, point: Point<'_>) -> Result<()> {
         let called = match registry().get(self.callback.as_str()) {
             Some(registration) => registration.call(self.data.clone(), point),
             None => Err(Error::msg(
@@ -72,13 +80,9 @@ impl EncodedCallback {
                 ),
             )),
         };
-        let result = match called {
+        match called {
             Ok(future) => super::catch(future).await,
             Err(error) => Err(error),
-        };
-
-        if let Err(error) = result {
-            context.report(error);
         }
     }
 }
