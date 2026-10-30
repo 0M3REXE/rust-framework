@@ -138,15 +138,7 @@ async fn retry_from_cloud(manager: &QueueManager, url: &str, console: &mut Conso
     let events = Events::new(&cloud.events);
     let mut retried = true;
     for job in jobs {
-        let pushed = async {
-            let mut payload = Payload::decode(&job.payload)?;
-            payload.dispatched_at = unix_now();
-            payload.deduplication_id = None;
-            manager
-                .push(&job.connection, &job.queue, &payload, Duration::ZERO)
-                .await
-        };
-        match pushed.await {
+        match requeue(manager, &job.connection, &job.queue, &job.payload).await {
             Ok(()) => {
                 events.retried(&job).await;
                 console.success(format!("Failed job `{}` retried.", job.id));
@@ -180,16 +172,19 @@ pub(super) async fn retry_and_report(
 }
 
 async fn retry(manager: &QueueManager, failed: &Failed, job: &FailedJob) -> Result<()> {
-    let mut payload = Payload::decode(&job.payload)?;
-    payload.dispatched_at = unix_now();
-    payload.deduplication_id = None;
-    manager
-        .push(&job.connection, &job.queue, &payload, Duration::ZERO)
-        .await?;
-
+    requeue(manager, &job.connection, &job.queue, &job.payload).await?;
     failed.forget(job.id).await?;
 
     Ok(())
+}
+
+/// Push a failed job's payload back to its queue as though it were just dispatched.
+async fn requeue(manager: &QueueManager, connection: &str, queue: &str, payload: &str) -> Result<()> {
+    let mut payload = Payload::decode(payload)?;
+    payload.dispatched_at = unix_now();
+    payload.deduplication_id = None;
+
+    manager.push(connection, queue, &payload, Duration::ZERO).await
 }
 
 /// Delete a failed queue job.
