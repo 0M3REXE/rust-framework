@@ -864,3 +864,85 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
     connection.close().await;
     Ok(())
 }
+
+#[cfg(feature = "database-postgres")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
+async fn postgres_replaces_connections_to_a_read_only_or_unavailable_server() -> laravel::Result<()> {
+    use sqlx::Postgres;
+    let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
+    let manager = DatabaseManager::new(&Database::default(), "/tmp");
+    let mut config = ConnectionConfig::new(url.clone());
+    config.max_connections = 1;
+    let connection = manager.connect(config)?.typed::<Postgres>()?;
+    let backend = async || connection.query("SELECT pg_backend_pid()").scalar::<i32>().await;
+
+    let first = backend().await?;
+    let error = connection.query("SELECT 1 / 0").scalar::<i32>().await.unwrap_err();
+    assert!(!db::is_lost_connection(&error));
+    assert_eq!(backend().await?, first, "an ordinary error keeps the connection");
+
+    let error = connection
+        .query("DO $$ BEGIN RAISE EXCEPTION 'no primary available for branch'; END $$")
+        .statement()
+        .await
+        .unwrap_err();
+    assert!(db::is_lost_connection(&error), "{error}");
+    assert_ne!(
+        backend().await?,
+        first,
+        "PlanetScale's lost primary replaces the connection"
+    );
+    connection.close().await;
+
+    let read_only = manager
+        .connect(ConnectionConfig::new(url).initialize("SET default_transaction_read_only = on"))?
+        .typed::<Postgres>()?;
+    let error = read_only
+        .query("CREATE TEMPORARY TABLE omega_read_only (id integer)")
+        .statement()
+        .await
+        .unwrap_err();
+    assert!(
+        db::is_lost_connection(&error),
+        "a read-only server is a lost primary: {error}"
+    );
+    read_only.close().await;
+    Ok(())
+}
+
+#[cfg(feature = "database-mysql")]
+#[tokio::test]
+#[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
+async fn mysql_treats_a_read_only_or_unavailable_server_as_a_lost_connection() -> laravel::Result<()> {
+    use sqlx::MySql;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?
+        .typed::<MySql>()?;
+    let signal = async |number: u16, message: &str| {
+        connection
+            .query(sqlx::AssertSqlSafe(format!(
+                "SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = {number}, MESSAGE_TEXT = '{message}'"
+            )))
+            .unprepared()
+            .await
+            .unwrap_err()
+    };
+
+    let demoted = signal(
+        1290,
+        "The MySQL server is running with the --super-read-only option so it cannot execute this statement",
+    )
+    .await;
+    assert!(db::is_lost_connection(&demoted), "{demoted:?}");
+    let vitess = signal(1105, "target: shop.-80.primary: no healthy tablet available").await;
+    assert!(db::is_lost_connection(&vitess), "{vitess}");
+    let secure_file = signal(
+        1290,
+        "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement",
+    )
+    .await;
+    assert!(!db::is_lost_connection(&secure_file), "{secure_file}");
+    connection.close().await;
+    Ok(())
+}
