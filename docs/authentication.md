@@ -194,14 +194,13 @@ pub async fn show_login() -> laravel::Result<Response> {
 
 The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
 
-The application fails to start in these cases:
+The application fails to start when you mark two handlers as the same page. It also refuses to serve requests, from `serve` or from a test request, in these cases:
 
-- You mark two handlers as the same page.
 - No route uses a marked handler.
 - The route of the `reset_password` page has no `{token}` parameter, or the route of the `verify_email` page lacks `{id}` or `{hash}`.
 - You mark a verification page, but your user type doesn't [derive `MustVerifyEmail`](#setting-up-verification), or your user type derives it and no handler is marked `#[auth::page(verify_email)]`.
 
-The error names the file and line of each attribute.
+The error names the file and line of each attribute. Console commands such as `migrate` and `route:list` still run, so you can set up your database before the pages exist.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -828,15 +827,15 @@ The notice page asks the user to open the link, and its form asks for a new one.
 
 ```rust
 use laravel::auth::{self, Authenticated, EmailVerification, MustVerifyEmail};
-use laravel::http;
+use laravel::http::Response;
 
 #[auth::page(verification_notice)]
-pub async fn notice(user: Authenticated<User>) -> laravel::Result<http::Response> {
+pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
     if user.has_verified_email() {
-        return Ok(Redirect::intended(dashboard::show, ()).into_response());
+        return Ok(Response::new(Redirect::intended(dashboard::show, ())));
     }
 
-    Ok(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?.into_response())
+    Ok(Response::new(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?))
 }
 
 pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
@@ -850,7 +849,7 @@ pub async fn resend(user: Authenticated<User>, verification: EmailVerification<U
 }
 ```
 
-`send_link` [queues](mail.md#queueing-mail) an email to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. It sends nothing to a user who has already verified their email.
+The notice returns a [`Response`](responses.md) because its two branches return different kinds of responses. `send_link` [queues](mail.md#queueing-mail) an email to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. It sends nothing to a user who has already verified their email.
 
 A link is a [temporary signed URL](urls.md#signed-urls) to the page marked `#[auth::page(verify_email)]`, such as `https://acme.test/verify-email/1/8d0c…?expires=…&signature=…`. It holds the user's ID and a hash of their address, and works for 60 minutes. It stops working when the user changes their address. Links need no storage, so a new link leaves earlier ones working until they expire.
 
@@ -882,7 +881,11 @@ When the link doesn't check out, `verify` fails:
 A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
 
 ```rust
-let user = users.update_email(&user, &form.email).await?; // also sets email_verified_at = NULL
+let (id, email) = (user.id, &form.email);
+let user = db::query!("UPDATE users SET email = {email}, email_verified_at = NULL WHERE id = {id} RETURNING *")
+    .update_returning_as::<User>()
+    .await?
+    .or_abort(404)?;
 
 verification.send_link(&user).await?;
 ```

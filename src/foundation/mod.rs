@@ -288,6 +288,16 @@ impl Application {
     pub(crate) const fn router(&self) -> &axum::Router {
         &self.router
     }
+
+    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from serving
+    /// requests. Console commands run without checking them, so `migrate` works before the pages
+    /// exist.
+    pub(crate) fn check_auth_pages(&self) -> Result<(), StartupError> {
+        match self.shared.auth_problems.as_slice() {
+            [] => Ok(()),
+            problems => Err(StartupError::Auth(problems.to_vec())),
+        }
+    }
 }
 
 type ConfigFile = Box<dyn FnOnce(&mut Config, &Env)>;
@@ -852,8 +862,9 @@ impl ApplicationBuilder {
         for configure in std::mem::take(&mut self.auth) {
             configure(&mut auth, config);
         }
-        let auth = auth.finish().map_err(StartupError::Auth)?;
+        let (auth, auth_problems) = auth.finish().map_err(StartupError::Auth)?;
         registrar.auth_pages = auth.pages;
+        registrar.auth_problems = auth_problems;
         registrar.instance(auth);
 
         for configure in std::mem::take(&mut self.sessions) {
@@ -958,6 +969,7 @@ impl ApplicationBuilder {
             exceptions,
             commands,
             auth_pages,
+            mut auth_problems,
             ..
         } = registrar;
         let views = views.build(&config);
@@ -972,10 +984,7 @@ impl ApplicationBuilder {
         let files = routing.collect();
         let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
             .map_err(StartupError::Routes)?;
-        let unrouted = auth_pages.check_routes(&table);
-        if !unrouted.is_empty() {
-            return Err(StartupError::Auth(unrouted));
-        }
+        auth_problems.extend(auth_pages.check_routes(&table));
         if let Some(health) = &health_path {
             let shadowed = shadowed_by_health_check(&table, health);
             if !shadowed.is_empty() {
@@ -998,6 +1007,7 @@ impl ApplicationBuilder {
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
             broadcast_fakes: Arc::default(),
+            auth_problems,
         });
         if let Some(factories) = drivers.cache {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
@@ -1097,8 +1107,9 @@ pub enum StartupError {
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),
-    /// Two handlers are marked as the same `#[auth::page(..)]`, no route uses a marked handler,
-    /// or the password reset page's route has no `{token}` parameter.
+    /// Two handlers are marked as the same `#[auth::page(..)]`. Serving requests also fails when no
+    /// route uses a marked handler, a page's route lacks a parameter its links fill, or the
+    /// verification pages and `MustVerifyEmail` don't come together.
     #[error("the application's authentication pages are invalid:\n  - {}", .0.join("\n  - "))]
     Auth(Vec<String>),
     /// Routes are invalid, such as two for the same method and URI.

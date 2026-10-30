@@ -131,7 +131,7 @@ impl Pages {
                 Some(_) => Vec::new(),
                 None => vec![
                     "the session guard's user type derives `MustVerifyEmail`, so verification links need a page \
-                     to open: mark the handler of `/verify-email/{id}/{hash}` `#[auth::page(verify_email)]`"
+                     to open: mark the handler of a route such as `/verify-email/{id}/{hash}` `#[auth::page(verify_email)]`"
                         .to_owned(),
                 ],
             };
@@ -230,11 +230,12 @@ mod tests {
             .try_create()
     }
 
+    /// The problems that stop the application from creating or serving, as `StartupError::Auth`.
     fn problems(result: Result<crate::Application, StartupError>) -> Vec<String> {
-        match result {
+        match result.and_then(|app| app.check_auth_pages()) {
             Err(StartupError::Auth(problems)) => problems,
             Err(error) => panic!("expected invalid pages, got {error}"),
-            Ok(_) => panic!("expected invalid pages, but the application started"),
+            Ok(()) => panic!("expected invalid pages, but the application serves"),
         }
     }
 
@@ -266,11 +267,13 @@ mod tests {
     }
 
     #[test]
-    fn marked_pages_with_routes_start() {
+    fn marked_pages_with_routes_serve() {
         start("pages", |route| {
             route.get("/login", login);
             route.get("/reset-password/{token}", reset);
         })
+        .unwrap()
+        .check_auth_pages()
         .unwrap();
     }
 }

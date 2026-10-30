@@ -167,7 +167,7 @@ pub struct EmailVerification<U: MustVerifyEmail> {
     request: Request,
     pages: Pages,
     /// The handler marked `#[auth::page(verify_email)]`, which links open.
-    verify_page: HandlerId,
+    verify_page: Option<HandlerId>,
 }
 
 impl<U: MustVerifyEmail> fmt::Debug for EmailVerification<U> {
@@ -193,11 +193,7 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
             provider: (definition.provider)(services).await?,
             request: Request::from_http(http::Request::from_parts(parts.clone(), Body::empty())),
             pages: registry.pages,
-            verify_page: registry
-                .pages
-                .verify_email
-                .expect("the application starts only when a user type that verifies emails has a `verify_email` page")
-                .handler,
+            verify_page: registry.pages.verify_email.map(|page| page.handler),
         })
     }
 }
@@ -229,11 +225,19 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     ///
     /// # Errors
     ///
-    /// Fails when there's no `APP_KEY` to sign the link with, or when the user's ID can't be
-    /// serialized.
+    /// Fails when no handler is marked `#[auth::page(verify_email)]`, when there's no `APP_KEY` to
+    /// sign the link with, or when the user's ID can't be serialized.
     pub fn url(&self, user: &U) -> Result<String> {
+        let page = self.verify_page.ok_or_else(|| {
+            crate::abort_with(
+                500,
+                "verification links need a page to open: mark the handler that verifies emails \
+                 `#[auth::page(verify_email)]`",
+            )
+        })?;
+
         temporary_signed_route_to(
-            self.verify_page,
+            page,
             LIFETIME,
             [
                 ("id", super::id_string(&user.auth_id())?),

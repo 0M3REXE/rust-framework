@@ -11,7 +11,7 @@ use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
 use laravel::cache::{CacheManager, MemoryStore};
 use laravel::crypt::{Cipher, Encrypter};
-use laravel::foundation::{ApplicationBuilder, StartupError};
+use laravel::foundation::ApplicationBuilder;
 use laravel::hash::{self, Password, PasswordHash};
 use laravel::http::NoContent;
 use laravel::mail::{self, Address};
@@ -1500,13 +1500,22 @@ async fn users_whose_type_doesnt_verify_emails_pass_ensure_email_is_verified() {
         .assert_see("Settings for 7");
 }
 
-#[test]
-fn verification_pages_and_the_derive_need_each_other() {
-    let problems = |result: Result<Application, StartupError>| match result {
-        Err(StartupError::Auth(problems)) => problems.join("\n"),
-        Err(error) => panic!("expected invalid auth pages, got {error}"),
-        Ok(_) => String::new(),
-    };
+/// The panic a test request gets from an application whose auth pages are invalid, or an empty
+/// string when the request is served.
+async fn serving_problems(app: Application) -> String {
+    let served = tokio::spawn(async move {
+        app.get("/login").await;
+    })
+    .await;
+
+    match served {
+        Ok(()) => String::new(),
+        Err(error) => *error.into_panic().downcast::<String>().expect("the panic is a message"),
+    }
+}
+
+#[tokio::test]
+async fn verification_pages_and_the_derive_need_each_other_to_serve_requests() {
     let routes = |verify_route: &'static str| {
         move |routing: &mut laravel::foundation::Routing, _: &laravel::config::Config| {
             routing.web(|route| {
@@ -1528,8 +1537,8 @@ fn verification_pages_and_the_derive_need_each_other() {
             auth.session::<Members>().discover(env!("CARGO_CRATE_NAME"));
         })
         .with_routing(routes("/verify-email/{id}/{hash}"))
-        .try_create();
-    let members = problems(members);
+        .create();
+    let members = serving_problems(members).await;
     assert!(
         members.contains("::verify_email` is marked `#[auth::page(verify_email)]`")
             && members.contains("::verification_notice` is marked `#[auth::page(verification_notice)]`")
@@ -1539,39 +1548,40 @@ fn verification_pages_and_the_derive_need_each_other() {
 
     let users = |verify_route| {
         let users = Arc::new(Users::default());
-        problems(
-            Application::configure()
-                .for_testing(env!("CARGO_MANIFEST_DIR"))
-                .with_services(move |app| {
-                    app.instance_as(users);
-                })
-                .with_auth(|auth, _| {
-                    auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
-                })
-                .with_routing(routes(verify_route))
-                .try_create(),
-        )
-    };
-    assert!(
-        users("/verify-email/{id}")
-            .contains("so its route needs the `{hash}` parameter, as in `/verify-email/{id}/{hash}`")
-    );
-    assert_eq!(users("/verify-email/{id}/{hash}"), "");
-
-    let without_pages = Arc::new(Users::default());
-    let without_pages = problems(
         Application::configure()
             .for_testing(env!("CARGO_MANIFEST_DIR"))
             .with_services(move |app| {
-                app.instance_as(without_pages);
+                app.instance_as(users);
             })
             .with_auth(|auth, _| {
-                auth.session::<Users>();
+                auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
             })
-            .try_create(),
-    );
+            .with_routing(routes(verify_route))
+            .create()
+    };
+    let missing_hash = serving_problems(users("/verify-email/{id}")).await;
     assert!(
-        without_pages.contains("derives `MustVerifyEmail`, so verification links need a page to open"),
-        "{without_pages}"
+        missing_hash.contains("so its route needs the `{hash}` parameter, as in `/verify-email/{id}/{hash}`"),
+        "{missing_hash}"
+    );
+    assert_eq!(serving_problems(users("/verify-email/{id}/{hash}")).await, "");
+
+    let without_pages = Arc::new(Users::default());
+    let without_pages = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(move |app| {
+            app.instance_as(without_pages);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .create();
+    without_pages.command("route:list").await.assert_successful();
+    let problems = serving_problems(without_pages).await;
+    assert!(
+        problems.contains(
+            "derives `MustVerifyEmail`, so verification links need a page to open: mark the handler of a route such as"
+        ),
+        "{problems}"
     );
 }

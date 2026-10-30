@@ -111,6 +111,9 @@ pub(crate) struct Shared {
     pub(crate) process_fakes: Arc<crate::process::Fakes>,
     pub(crate) http_client_fakes: Arc<crate::http::client::Fakes>,
     pub(crate) broadcast_fakes: Arc<crate::broadcast::Fakes>,
+    /// The problems with the `#[auth::page(..)]` handlers, which stop the application from
+    /// serving requests but not from running console commands.
+    pub(crate) auth_problems: Vec<String>,
 }
 
 pub(crate) struct RequestState {
@@ -495,6 +498,7 @@ impl Shared {
             process_fakes: Arc::default(),
             http_client_fakes: Arc::default(),
             broadcast_fakes: Arc::default(),
+            auth_problems: Vec::new(),
             config,
         })
     }

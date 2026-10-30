@@ -177,11 +177,11 @@ pub use laravel_omega_macros::policy;
 ///
 /// The attribute doesn't change the function, so route it as usual. Laravel Omega finds marked
 /// handlers in the application's `app` library crate. [`AuthConfig::discover`] adds other crates.
-/// The application fails to start when two handlers are marked as the same page, when no route
-/// uses a marked handler, or when a page's route lacks a parameter its links fill. It also fails
-/// when a verification page is marked but the session guard's user type doesn't derive
-/// [`MustVerifyEmail`](trait@MustVerifyEmail), or the type derives it without a `verify_email`
-/// page.
+/// The application fails to start when two handlers are marked as the same page. It refuses to
+/// serve requests, including test requests, when no route uses a marked handler, when a page's
+/// route lacks a parameter its links fill, when a verification page is marked but the session
+/// guard's user type doesn't derive [`MustVerifyEmail`](trait@MustVerifyEmail), or when the type
+/// derives it without a `verify_email` page. Console commands still run.
 pub use laravel_omega_macros::auth_page as page;
 
 /// The session key of the page a guest tried to visit before logging in.
@@ -577,21 +577,21 @@ impl AuthConfig {
         self.marks.mark(kind, HandlerId::of(handler), location);
     }
 
-    /// The registry, or the pages marked more than once.
-    pub(crate) fn finish(self) -> std::result::Result<Registry, Vec<String>> {
+    /// The registry and the problems with the verification pages, or the pages marked more than
+    /// once.
+    pub(crate) fn finish(self) -> std::result::Result<(Registry, Vec<String>), Vec<String>> {
         if !self.marks.conflicts.is_empty() {
             return Err(self.marks.conflicts);
         }
         let verifies_emails = self.guard.as_ref().is_some_and(|entry| entry.verifies_emails);
         let problems = self.marks.pages.check_verification(verifies_emails);
-        if !problems.is_empty() {
-            return Err(problems);
-        }
 
-        Ok(Registry {
+        let registry = Registry {
             guard: self.guard.map(|entry| (entry.build)()),
             pages: self.marks.pages,
-        })
+        };
+
+        Ok((registry, problems))
     }
 }
 

@@ -498,6 +498,10 @@ impl TestRequest {
         }
         request.extensions_mut().insert(self.plaintext_cookies());
 
+        if let Err(problems) = self.application.check_auth_pages() {
+            panic!("{problems}");
+        }
+
         let response = self
             .application
             .router()
