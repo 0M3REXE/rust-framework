@@ -628,10 +628,10 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
             let deliveries = prepare(&context, &self.notification, &self.notifiables)?;
 
             if let Some(recording) = Fakes::of(&context).active() {
-                recording.record::<T>(deliveries, false);
+                recording.record::<T>(with_routes::<N, T>(deliveries), false);
                 return Ok(());
             }
-            for message in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
+            for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
                 message.send(&context).await?;
             }
 
@@ -691,9 +691,12 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
             let deliveries = prepare(&context, &self.notification, &self.notifiables)?;
 
             if let Some(recording) = Fakes::of(&context).active() {
-                for prepared in deliveries.iter().flat_map(|delivery| &delivery.messages) {
-                    prepared.queue_placement(&context, &self.placement)?;
+                for (_, messages) in &deliveries {
+                    for message in messages {
+                        message.queue_placement(&context, &self.placement)?;
+                    }
                 }
+                let deliveries = with_routes::<N, T>(deliveries);
                 let record = move || async move {
                     recording.record::<T>(deliveries, true);
                     Ok(())
@@ -703,7 +706,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                 #[cfg(not(feature = "database"))]
                 return record().await;
             }
-            for message in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
+            for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
                 message.queue(&context, &self.placement).await?;
             }
 
@@ -724,11 +727,11 @@ impl<N, T> fmt::Debug for PendingQueue<'_, N, T> {
 
 /// Pick each notifiable's channels and build their messages, leaving out notifiables that
 /// receive none...
-fn prepare<N, T: Notification<N>>(
+fn prepare<'n, N, T: Notification<N>>(
     context: &Context,
     notification: &T,
-    notifiables: &[&N],
-) -> Result<Vec<sealed::Delivery>> {
+    notifiables: &[&'n N],
+) -> Result<Vec<(&'n N, Vec<sealed::Prepared>)>> {
     let mut deliveries = Vec::new();
     for notifiable in notifiables {
         let mut selected = Selected::new();
@@ -739,12 +742,22 @@ fn prepare<N, T: Notification<N>>(
             messages.extend(prepare(notification, notifiable, context)?);
         }
         if !messages.is_empty() {
-            let routes = <T::Channels as sealed::Channels<T, N>>::routes(notifiable);
-            deliveries.push(sealed::Delivery { routes, messages });
+            deliveries.push((*notifiable, messages));
         }
     }
 
     Ok(deliveries)
+}
+
+/// Each notifiable's messages, with where each listed channel reaches the notifiable, for the fake.
+fn with_routes<N, T: Notification<N>>(deliveries: Vec<(&N, Vec<sealed::Prepared>)>) -> Vec<sealed::Delivery> {
+    deliveries
+        .into_iter()
+        .map(|(notifiable, messages)| sealed::Delivery {
+            routes: <T::Channels as sealed::Channels<T, N>>::routes(notifiable),
+            messages,
+        })
+        .collect()
 }
 
 /// What a channel does: `Mail` and `Sms` implement it directly, and package channels through
