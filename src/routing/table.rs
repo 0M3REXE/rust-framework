@@ -40,7 +40,7 @@ pub enum Group {
 #[derive(Debug, Clone)]
 pub struct CurrentRoute {
     route: Arc<RouteIdentity>,
-    params: Vec<(String, String)>,
+    pub(crate) params: Vec<(String, String)>,
 }
 
 #[derive(Debug)]

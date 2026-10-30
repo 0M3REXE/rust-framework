@@ -21,7 +21,7 @@ pub use self::handler::{__debug, Handler, RouteHandler};
 pub(crate) use self::model::find as find_model;
 pub use self::model::{Bound, RouteModel};
 pub use self::params::Params;
-pub(crate) use self::params::{CapturedParams, parse as parse_params};
+pub(crate) use self::params::parse as parse_params;
 #[doc(hidden)]
 pub use self::resource::{__AddAction, __Missing, __Probe, __SkipAction};
 pub use self::resource::{Action, Actions, Resource, ResourceRoutes};
