@@ -575,9 +575,6 @@ listener!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14);
 listener!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15);
 
 #[doc(hidden)]
-pub use inventory as __inventory;
-
-#[doc(hidden)]
 #[derive(Debug)]
 pub struct __AfterCommit {
     pub type_id: fn() -> TypeId,

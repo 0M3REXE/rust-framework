@@ -143,9 +143,6 @@ pub use clap;
 /// ```
 pub use laravel_omega_macros::command;
 
-#[doc(hidden)]
-pub use inventory as __inventory;
-
 /// A discovered command, which [`Commands::discover`] registers for its crate.
 #[doc(hidden)]
 #[derive(Debug)]

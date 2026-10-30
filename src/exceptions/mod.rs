@@ -61,9 +61,6 @@ pub(crate) use self::boundary::ResponseBoundary;
 pub use laravel_omega_macros::Status;
 
 #[doc(hidden)]
-pub use inventory as __inventory;
-
-#[doc(hidden)]
 #[derive(Debug)]
 pub struct __Status {
     pub of: fn(&Error) -> Option<StatusCode>,

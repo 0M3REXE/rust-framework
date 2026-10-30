@@ -68,7 +68,7 @@ pub(crate) fn expand(error: DeriveInput) -> syn::Result<TokenStream> {
                 #body
             }
 
-            ::laravel::exceptions::__inventory::submit! {
+            ::laravel::__inventory::submit! {
                 ::laravel::exceptions::__Status {
                     of: |error| error.downcast_ref::<#name>().and_then(status),
                 }
