@@ -1,15 +1,14 @@
 use std::fmt;
 use std::panic::Location;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::{Bytes, BytesMut};
 use http::header::{self, HeaderValue};
-use http::{HeaderMap, Method, StatusCode};
+use http::{Method, StatusCode};
 use jiff::ZonedArithmetic;
 use tracing::Instrument;
-use url::Url;
 
 use super::body::Outgoing;
 use super::error::redact;
@@ -17,7 +16,7 @@ use super::fake::{Answer, Fakes, Recording};
 use super::stream::{Body, StreamedResponse, within};
 use super::{ConnectionError, Error, InvalidRequest, PendingRequest, Request, Response};
 use crate::clock::exact_duration;
-use crate::container::{Inject, Registrar};
+use crate::container::Registrar;
 use crate::context::Context;
 use crate::foundation::ServiceProvider;
 
@@ -239,34 +238,18 @@ impl Client {
         self
     }
 
-    pub(super) fn current(helper: &str, caller: &Location<'_>, client: Option<Arc<Client>>) -> Sender {
-        let Some(context) = Context::current() else {
-            panic!(
-                "`{helper}` can only be used inside the application: while it handles a request, \
-                 or in `Application::scope` (called at {caller})"
-            )
-        };
-        let Some(client) = client.or_else(|| context.services().built()) else {
-            panic!(
-                "`{helper}` needs `laravel::http::client::Client` registered with `app.instance(..)` \
-                 (called at {caller})"
-            )
-        };
-
-        Sender {
-            client: Inject::new(client),
-            fakes: Arc::clone(context.http_client_fakes()),
-            base_path: context.config().app.base_path.clone(),
-        }
-    }
-
-    async fn open(&self, pending: PendingRequest, sender: &Sender, streaming: bool) -> Result<Opened, Error> {
+    async fn open(
+        &self,
+        pending: PendingRequest,
+        context: &Context,
+        streaming: bool,
+    ) -> Result<StreamedResponse, Error> {
         let pending = self.before_sending.iter().fold(pending, |pending, hook| hook(pending));
         #[cfg_attr(
             not(feature = "opentelemetry"),
             expect(unused_mut, reason = "only propagating traces changes it")
         )]
-        let mut request = self.prepare(&pending, &sender.base_path)?;
+        let mut request = self.prepare(&pending, &context.config().app.base_path)?;
         let (method, url) = (&request.head.method, &request.head.url);
         let span = tracing::info_span!(
             target: "laravel::http::client",
@@ -287,14 +270,10 @@ impl Client {
         crate::foundation::opentelemetry::propagate(&span, &mut request.head.headers);
 
         let outcome = self
-            .attempts(&pending, &request, &sender.fakes, streaming)
+            .attempts(&pending, &request, context.http_client_fakes(), streaming)
             .instrument(span.clone())
             .await;
-        let failed = match &outcome {
-            Ok(opened) => opened.status.is_client_error() || opened.status.is_server_error(),
-            Err(_) => true,
-        };
-        if failed {
+        if outcome.as_ref().map_or(true, StreamedResponse::failed) {
             span.record("otel.status_code", "error");
         }
 
@@ -337,7 +316,7 @@ impl Client {
         request: &Prepared,
         fakes: &Fakes,
         streaming: bool,
-    ) -> Result<Opened, Error> {
+    ) -> Result<StreamedResponse, Error> {
         let times = pending.retry.map_or(1, |retry| retry.times);
         let timeout = pending.timeout.unwrap_or(self.timeout);
         let check_status = pending.ensure_successful || pending.retry.is_some();
@@ -376,7 +355,7 @@ impl Client {
         fake: Option<&Recording>,
         streaming: bool,
         check_status: bool,
-    ) -> Result<Opened, Error> {
+    ) -> Result<StreamedResponse, Error> {
         let started = Instant::now();
         let outcome = match fake {
             None => self.dispatch(request, timeout, streaming, check_status).await,
@@ -384,7 +363,7 @@ impl Client {
                 let sent = request.body.snapshot(request.head.clone()).await?;
                 let outcome = match recording.answer(&sent) {
                     Answer::Faked(outcome) => outcome.map(|response| {
-                        let mut opened = Opened::from(response);
+                        let mut opened = StreamedResponse::from(response);
                         if streaming
                             && check_status
                             && !opened.status.is_success()
@@ -397,7 +376,7 @@ impl Client {
                     Answer::Allowed => self.dispatch(request, timeout, streaming, check_status).await,
                     Answer::Stray(error) => return Err(error),
                 };
-                recording.record(&sent, outcome.as_ref().ok().map(Opened::so_far));
+                recording.record(&sent, outcome.as_ref().ok().map(StreamedResponse::so_far));
                 outcome
             }
         };
@@ -421,7 +400,7 @@ impl Client {
         timeout: Duration,
         streaming: bool,
         check_status: bool,
-    ) -> Result<Opened, Error> {
+    ) -> Result<StreamedResponse, Error> {
         let url = &request.head.url;
         let transport = self
             .transport(request)
@@ -460,7 +439,7 @@ impl Client {
             Body::Read(within(timeout, url, response.bytes()).await?)
         };
 
-        Ok(Opened {
+        Ok(StreamedResponse {
             status,
             headers,
             url: final_url,
@@ -494,6 +473,22 @@ impl Client {
     }
 }
 
+pub(super) async fn open(
+    mut pending: PendingRequest,
+    caller: &'static Location<'static>,
+    streaming: bool,
+) -> Result<StreamedResponse, Error> {
+    let context = Context::expect_for("laravel::http::client", caller);
+    let Some(client) = pending.client.take().or_else(|| context.services().built::<Client>()) else {
+        panic!(
+            "`laravel::http::client` needs `laravel::http::client::Client` registered with `app.instance(..)` \
+             (called at {caller})"
+        )
+    };
+
+    client.open(pending, &context, streaming).await
+}
+
 impl Default for Client {
     fn default() -> Self {
         Self::new()
@@ -512,31 +507,6 @@ impl fmt::Debug for Client {
     }
 }
 
-pub(super) struct Sender {
-    client: Inject<Client>,
-    fakes: Arc<Fakes>,
-    base_path: PathBuf,
-}
-
-impl Sender {
-    pub(super) async fn send(self, pending: PendingRequest) -> Result<Response, Error> {
-        let opened = self.client.open(pending, &self, false).await?;
-
-        Ok(opened.into_response())
-    }
-
-    pub(super) async fn stream(self, pending: PendingRequest) -> Result<StreamedResponse, Error> {
-        let Opened {
-            status,
-            headers,
-            url,
-            body,
-        } = self.client.open(pending, &self, true).await?;
-
-        Ok(StreamedResponse::new(status, headers, url, body))
-    }
-}
-
 struct Prepared {
     head: Request,
     body: Outgoing,
@@ -544,46 +514,7 @@ struct Prepared {
     transport: OnceLock<Result<reqwest::Client, String>>,
 }
 
-struct Opened {
-    status: StatusCode,
-    headers: HeaderMap,
-    url: Url,
-    body: Body,
-}
-
-impl Opened {
-    fn so_far(&self) -> Response {
-        let body = match &self.body {
-            Body::Read(body) => body.clone(),
-            Body::Network(..) => Bytes::new(),
-        };
-
-        Response::new(self.status, self.headers.clone(), body, self.url.clone())
-    }
-
-    fn into_response(self) -> Response {
-        let Body::Read(body) = self.body else {
-            unreachable!("buffered requests read their body before returning");
-        };
-
-        Response::new(self.status, self.headers, body, self.url)
-    }
-}
-
-impl From<Response> for Opened {
-    fn from(response: Response) -> Self {
-        let (status, headers, body, url) = response.into_parts();
-
-        Self {
-            status,
-            headers,
-            url,
-            body: Body::Read(body),
-        }
-    }
-}
-
-fn should_retry(pending: &PendingRequest, outcome: &Result<Opened, Error>, attempt: u32) -> bool {
+fn should_retry(pending: &PendingRequest, outcome: &Result<StreamedResponse, Error>, attempt: u32) -> bool {
     let status;
     let error = match outcome {
         Ok(opened) if opened.status.is_success() => return false,

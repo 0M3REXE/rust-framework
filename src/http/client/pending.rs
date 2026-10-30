@@ -17,7 +17,7 @@ use url::Url;
 
 use super::body::{FilePart, Payload, encode};
 use super::retry::{Backoff, Retry, RetryWhen};
-use super::service::ConfigureTransport;
+use super::service::{ConfigureTransport, open};
 use super::template;
 use super::{Attachment, Client, Error, InvalidRequest, Response, StreamedResponse};
 use crate::clock::exact_duration;
@@ -526,14 +526,10 @@ impl PendingRequest {
     /// Panics outside the application, or when no explicit client was selected and the
     /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn send(mut self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
+    pub fn send(self) -> impl Future<Output = Result<Response, Error>> + Send + 'static {
         let caller = Location::caller();
 
-        async move {
-            Client::current("laravel::http::client", caller, self.client.take())
-                .send(self)
-                .await
-        }
+        async move { open(self, caller, false).await?.into_response().await }
     }
 
     /// Send the request, and return its response once it begins, to read its body as it
@@ -555,14 +551,8 @@ impl PendingRequest {
     /// Panics outside the application, or when no explicit client was selected and the
     /// application's [`Client`] isn't registered as an instance.
     #[track_caller]
-    pub fn stream(mut self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
-        let caller = Location::caller();
-
-        async move {
-            Client::current("laravel::http::client", caller, self.client.take())
-                .stream(self)
-                .await
-        }
+    pub fn stream(self) -> impl Future<Output = Result<StreamedResponse, Error>> + Send + 'static {
+        open(self, Location::caller(), true)
     }
 
     fn invalidate(&mut self, error: InvalidRequest) {

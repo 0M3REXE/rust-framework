@@ -826,8 +826,9 @@ fn debug_output_hides_credentials() {
 
 #[tokio::test]
 #[should_panic(
-    expected = "`laravel::http::client` can only be used inside the application: while it handles a \
-                           request, or in `Application::scope` (called at tests/http_client.rs:"
+    expected = "`laravel::http::client` can only be used inside the application: while it handles a request or \
+                runs a command, in `Application::scope`, or in a task spawned with `laravel::task::spawn` (called at \
+                tests/http_client.rs:"
 )]
 async fn sending_outside_the_application_panics() {
     let _ = client::get("https://example.com").await;

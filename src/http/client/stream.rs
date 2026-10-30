@@ -38,10 +38,10 @@ use super::{ConnectionError, Error, Response};
 /// # Ok(()) }
 /// ```
 pub struct StreamedResponse {
-    status: StatusCode,
-    headers: HeaderMap,
-    url: Url,
-    body: Body,
+    pub(super) status: StatusCode,
+    pub(super) headers: HeaderMap,
+    pub(super) url: Url,
+    pub(super) body: Body,
 }
 
 pub(super) enum Body {
@@ -50,15 +50,6 @@ pub(super) enum Body {
 }
 
 impl StreamedResponse {
-    pub(super) fn new(status: StatusCode, headers: HeaderMap, url: Url, body: Body) -> Self {
-        Self {
-            status,
-            headers,
-            url,
-            body,
-        }
-    }
-
     /// The response's status. It compares with numbers: `response.status() == 404`.
     pub fn status(&self) -> StatusCode {
         self.status
@@ -184,14 +175,39 @@ impl StreamedResponse {
     ///
     /// Fails when the body stops arriving, or no more arrives in time.
     pub async fn into_response(self) -> Result<Response, Error> {
-        let (status, headers, url) = (self.status, self.headers.clone(), self.url.clone());
-        let mut body = BytesMut::new();
-        let mut chunks = self.chunks();
-        while let Some(chunk) = chunks.next().await {
-            body.extend_from_slice(&chunk?);
-        }
+        let body = match self.body {
+            Body::Read(body) => body,
+            Body::Network(mut response, idle) => {
+                let mut body = BytesMut::new();
+                while let Some(chunk) = within(idle, &self.url, response.chunk()).await? {
+                    body.extend_from_slice(&chunk);
+                }
+                body.freeze()
+            }
+        };
 
-        Ok(Response::new(status, headers, body.freeze(), url))
+        Ok(Response::new(self.status, self.headers, body, self.url))
+    }
+
+    /// The response as far as it's been read: without its body while that's still on the network.
+    pub(super) fn so_far(&self) -> Response {
+        let body = match &self.body {
+            Body::Read(body) => body.clone(),
+            Body::Network(..) => Bytes::new(),
+        };
+
+        Response::new(self.status, self.headers.clone(), body, self.url.clone())
+    }
+}
+
+impl From<Response> for StreamedResponse {
+    fn from(response: Response) -> Self {
+        Self {
+            status: response.status,
+            headers: response.headers,
+            url: response.url,
+            body: Body::Read(response.body),
+        }
     }
 }
 
