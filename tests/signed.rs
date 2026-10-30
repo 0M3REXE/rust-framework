@@ -1,4 +1,4 @@
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use laravel::Application;
 use laravel::config::Env;
@@ -105,8 +105,7 @@ async fn temporary_urls_expire() {
         .scope(async || {
             (
                 laravel::url::temporary_signed_route(unsubscribe, Duration::from_secs(60), 1).unwrap(),
-                laravel::url::temporary_signed_route(unsubscribe, SystemTime::now() - Duration::from_secs(60), 1)
-                    .unwrap(),
+                laravel::url::temporary_signed_route(unsubscribe, laravel::now() - Duration::from_secs(60), 1).unwrap(),
             )
         })
         .await;

@@ -1,10 +1,10 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
 use crate::clock::system_now;
 
-/// A moment after now, given as a span from now or as a time. A queued job's delay and a
+/// A point in time, given as a span from now or as the time itself. A queued job's delay and a
 /// temporary URL's expiration take one.
 ///
 /// Spans such as `10.minutes()`, durations, timestamps and `Zoned` times convert into one. Calendar
@@ -40,6 +40,16 @@ impl Moment {
 
                 Duration::try_from(time.duration_since(now)).unwrap_or(Duration::ZERO)
             }
+        }
+    }
+
+    /// The time of the moment, counting a span from now.
+    pub(crate) fn time(self) -> SystemTime {
+        match self.0 {
+            Kind::After(duration) => system_now()
+                .checked_add(duration)
+                .unwrap_or_else(|| Timestamp::MAX.into()),
+            Kind::At(time) => time.into(),
         }
     }
 }

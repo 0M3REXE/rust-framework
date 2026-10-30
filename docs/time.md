@@ -109,6 +109,8 @@ config.session.lifetime = 2.hours().into();
 
 An `ExactDuration` adds and subtracts with another one or a `Duration`, so `total += query.elapsed` works, and it serializes the same way a `Duration` does. Pass it to a library that takes a `Duration`, such as Tokio's `sleep`, with `*` or `into`.
 
+A job's delay and a temporary URL's expiration also take the time to wait or last until, such as `laravel::now().end_of_day()?` or a `Timestamp`. Their parameters take a `Moment`, which is either a span from now or a time.
+
 To set a config field, or to compare an `Option`, convert the span with `into`. An `Option` only compares with an `Option` of the same type, so write `options.timeout == Some(2.minutes().into())`.
 
 <a name="comparing-dates"></a>

@@ -146,7 +146,7 @@ let url = laravel::url::temporary_signed_route(invoices::download, 30.minutes(),
 let url = laravel::url::temporary_signed_route(invoices::download, laravel::now().end_of_day()?, invoice.id)?;
 ```
 
-A `std::time::Duration` or `SystemTime` works too. Laravel Omega signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
+A `std::time::Duration` or a `Timestamp` works too. Laravel Omega signs URLs with your application's `APP_KEY`, so signing fails without one. The `signature` and `expires` query parameters are reserved, so don't use those names for your own parameters.
 
 <a name="validating-signed-route-requests"></a>
 ### Validating signed route requests
