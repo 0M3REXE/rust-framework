@@ -122,6 +122,15 @@ fn app() -> Application {
                 })
                 .routes(|route| {
                     route.get("/plain/cookies/theme", theme);
+                    route.post("/plain/body", |request: Request| async move {
+                        format!(
+                            "{} {} {}",
+                            request.header("content-type").unwrap_or_default(),
+                            request.header("accept").unwrap_or_default(),
+                            request.input("name").and_then(Value::as_str).unwrap_or_default()
+                        )
+                    });
+                    route.get("/plain/long", || async { format!("a{}", "é".repeat(2000)) });
                 });
         })
         .with_middleware(|middleware, _| {
@@ -960,4 +969,42 @@ async fn test_callbacks_see_a_batch_whose_jobs_have_all_run_as_finished() {
         .finally()
         .await;
     assert!(unfinished.is_err());
+}
+
+#[tokio::test]
+async fn json_and_form_bodies_arrive_with_their_content_types() {
+    let app = app();
+    let json = json!({ "name": "Taylor & Abigail" });
+
+    for response in [
+        app.post("/plain/body").json(&json).await,
+        app.post("/plain/body").json(json).await,
+    ] {
+        response.assert_see("application/json application/json Taylor & Abigail");
+    }
+
+    let form = vec![("name".to_owned(), "Taylor & Abigail".to_owned())];
+    for response in [
+        app.post("/plain/body").form(&form).await,
+        app.post("/plain/body").form(form).await,
+    ] {
+        response.assert_see("application/x-www-form-urlencoded  Taylor & Abigail");
+    }
+}
+
+#[tokio::test]
+async fn failures_show_short_bodies_whole_and_cut_long_ones_at_a_character() {
+    let app = app();
+
+    let short = app.get("/plain/cookies/theme").await;
+    let message = failure(|| {
+        short.assert_not_found();
+    });
+    assert!(message.ends_with("\n\n200 OK\nnone"), "{message}");
+
+    let long = app.get("/plain/long").await;
+    let message = failure(|| {
+        long.assert_not_found();
+    });
+    assert!(message.ends_with("é…"), "{message}");
 }

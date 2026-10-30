@@ -691,36 +691,3 @@ impl IntoFuture for TestRequest {
         Box::pin(self.send())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::MakesHttpRequests;
-
-    #[test]
-    fn request_bodies_accept_owned_and_borrowed_values() {
-        let app = Application::configure()
-            .replace_env(crate::config::Env::default())
-            .create();
-        let json = serde_json::json!({"name": "Taylor & Abigail", "count": 2});
-        let borrowed = app.post("/").json(&json);
-        let owned = app.post("/").json(json);
-        for request in [borrowed, owned] {
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert_eq!(body, serde_json::json!({"name": "Taylor & Abigail", "count": 2}));
-            assert_eq!(request.headers[header::CONTENT_TYPE], "application/json");
-            assert_eq!(request.headers[header::ACCEPT], "application/json");
-        }
-
-        let form = vec![("name".to_owned(), "Taylor & Abigail".to_owned())];
-        let borrowed = app.post("/").form(&form);
-        let owned = app.post("/").form(form);
-        for request in [borrowed, owned] {
-            assert_eq!(request.body.as_ref(), b"name=Taylor+%26+Abigail");
-            assert_eq!(
-                request.headers[header::CONTENT_TYPE],
-                "application/x-www-form-urlencoded"
-            );
-        }
-    }
-}
