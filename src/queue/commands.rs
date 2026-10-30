@@ -67,10 +67,9 @@ impl Work {
             .connection
             .clone()
             .unwrap_or_else(|| manager.default_connection().to_owned());
-        let (worker, queue) = Worker::new(&manager, &connection).await?;
-        let worker = Arc::new(worker);
+        let worker = Arc::new(Worker::new(&manager, &connection).await?);
         let queues = if self.queue.is_empty() {
-            vec![queue]
+            vec![manager.default_queue(None, &connection)?]
         } else {
             self.queue.clone()
         };
@@ -248,9 +247,11 @@ impl Clear {
         let connection = self
             .connection
             .unwrap_or_else(|| manager.default_connection().to_owned());
-        let (driver, queue) = manager.worked(&connection).await?;
-        let queue = self.queue.unwrap_or(queue);
-        let deleted = driver.clear(&queue).await?;
+        let queue = match self.queue {
+            Some(queue) => queue,
+            None => manager.default_queue(None, &connection)?,
+        };
+        let deleted = manager.driver(&connection).await?.clear(&queue).await?;
 
         match deleted {
             0 => console.info(format!("No jobs found on `{connection}:{queue}`.")),

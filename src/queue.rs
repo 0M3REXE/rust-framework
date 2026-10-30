@@ -409,12 +409,6 @@ impl QueueManager {
         self.driver(connection).await?.sizes(queue).await
     }
 
-    pub(crate) async fn worked(&self, connection: &str) -> Result<(Arc<dyn ErasedDriver>, String)> {
-        let driver = self.driver(connection).await?;
-
-        Ok((driver, self.connection(connection)?.queue().to_owned()))
-    }
-
     async fn driver(&self, name: &str) -> Result<Arc<dyn ErasedDriver>> {
         let config = self.connection(name)?;
         if matches!(config, ConnectionConfig::Sync | ConnectionConfig::Discard) {

@@ -40,21 +40,20 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
-    pub(crate) async fn new(manager: &QueueManager, connection: &str) -> Result<(Self, String)> {
-        let (driver, queue) = manager.worked(connection).await?;
+    pub(crate) async fn new(manager: &QueueManager, connection: &str) -> Result<Self> {
+        let driver = manager.driver(connection).await?;
         #[cfg_attr(
             not(feature = "database"),
             expect(unused_variables, reason = "failed jobs need a database")
         )]
         let failed = manager.failed()?;
-        let worker = Self {
+
+        Ok(Self {
             connection: connection.to_owned(),
             driver,
             #[cfg(feature = "database")]
             failed,
-        };
-
-        Ok((worker, queue))
+        })
     }
 
     pub(crate) async fn reserve(&self, queues: &[String]) -> Result<Option<Reserved>> {
@@ -70,208 +69,57 @@ impl Worker {
         let options = Registered::find(&payload.job)
             .map(|registered| registered.options())
             .unwrap_or_default();
-        let place = Place {
-            connection: &self.connection,
-            queue: job.queue(),
-            number: job.attempts(),
+        let run = Run {
+            worker: self,
+            job: &job,
+            payload: &payload,
+            place: Place {
+                connection: &self.connection,
+                queue: job.queue(),
+                number: job.attempts(),
+            },
+            timeout: options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from),
+            errors: options.max_errors.map(|max| Errors::new(payload.id, max)),
+            options,
         };
-        let span = payload.span(place);
+        let span = payload.span(run.place);
         #[cfg(feature = "opentelemetry")]
         crate::foundation::opentelemetry::continue_from(&span, &payload.trace);
 
-        self.run(&job, &payload, place, &options, started)
-            .instrument(span)
-            .await
-    }
+        async {
+            let (outcome, context) = run.attempt().await;
+            let error = match &outcome {
+                Outcome::Failed { error, .. } => Some(error.to_string()),
+                _ => None,
+            };
+            let outcome = run.settle(outcome, context.as_ref()).await;
+            if matches!(outcome, Err(_) | Ok(JobOutcome::Failed | JobOutcome::Retrying)) {
+                tracing::Span::current().record("otel.status_code", "error");
+            }
+            let outcome = outcome?;
+            let duration = started.elapsed();
 
-    async fn run(
-        &self,
-        job: &Reserved,
-        payload: &Payload,
-        place: Place<'_>,
-        options: &JobOptions,
-        started: Instant,
-    ) -> Result<Processed> {
-        let timeout = options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from);
-        let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
-
-        let (outcome, context) = match exhausted(job, payload, options, errors.as_ref()).await {
-            Some(error) => (Outcome::Failed { error, retry: false }, None),
-            None => {
-                let ran = self
-                    .with_heartbeat(job, async {
-                        match tokio::time::timeout(timeout, payload.attempt(place)).await {
-                            Ok(Ran {
-                                outcome,
-                                chain,
-                                batch,
-                                context,
-                            }) => {
-                                // The job stays queued until its batch and chain have it, so neither is lost...
-                                let outcome = match payload.finish(&outcome, chain, batch, context.as_ref()).await {
-                                    Ok(()) => outcome,
-                                    Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
-                                        payload.report(error).await;
-                                        outcome
-                                    }
-                                    Err(error) => Outcome::Failed { error, retry: true },
-                                };
-                                (outcome, context)
-                            }
-                            Err(_) => (
-                                Outcome::Failed {
-                                    error: JobTimedOut::new(timeout).into(),
-                                    retry: true,
-                                },
-                                None,
-                            ),
-                        }
+            payload
+                .in_context(async {
+                    tracing::debug!(target: "laravel::queue", %outcome, duration_ms = duration.as_millis(), "Job processed");
+                    emit(JobProcessed {
+                        job: info(&payload, run.place),
+                        outcome,
+                        duration: duration.into(),
                     })
                     .await;
-                if let Some(errors) = &errors {
-                    errors.finished().await;
-                }
-                ran
-            }
-        };
-        let error = match &outcome {
-            Outcome::Failed { error, .. } => Some(error.to_string()),
-            _ => None,
-        };
-        let outcome = self
-            .settle(job, payload, place, options, outcome, context.as_ref())
-            .await
-            .inspect_err(|_| {
-                tracing::Span::current().record("otel.status_code", "error");
-            })?;
-        let duration = started.elapsed();
-        if matches!(outcome, JobOutcome::Failed | JobOutcome::Retrying) {
-            tracing::Span::current().record("otel.status_code", "error");
-        }
-
-        payload
-            .in_context(async {
-                tracing::debug!(target: "laravel::queue", %outcome, duration_ms = duration.as_millis(), "Job processed");
-                emit(JobProcessed {
-                    job: info(payload, place),
-                    outcome,
-                    duration: duration.into(),
                 })
                 .await;
+
+            Ok(Processed {
+                name: payload.job.clone(),
+                outcome,
+                duration,
+                error,
             })
-            .await;
-
-        Ok(Processed {
-            name: payload.job.clone(),
-            outcome,
-            duration,
-            error: error.filter(|_| matches!(outcome, JobOutcome::Failed | JobOutcome::Retrying)),
-        })
-    }
-
-    async fn with_heartbeat<F: Future>(&self, job: &Reserved, future: F) -> F::Output {
-        let renewals = heartbeat(Arc::clone(job)).instrument(crate::foundation::logging::untraced());
-        let _heartbeat = AbortOnDrop(crate::task::spawn(renewals));
-
-        future.await
-    }
-
-    async fn settle(
-        &self,
-        job: &Reserved,
-        payload: &Payload,
-        place: Place<'_>,
-        options: &JobOptions,
-        outcome: Outcome,
-        context: Option<&ContextValues>,
-    ) -> Result<JobOutcome> {
-        let errors = options.max_errors.map(|max| Errors::new(payload.id, max));
-        let outcome = match outcome {
-            Outcome::Succeeded => {
-                self.finish(job.delete().await?);
-                JobOutcome::Succeeded
-            }
-            Outcome::Deleted => {
-                self.finish(job.delete().await?);
-                JobOutcome::Deleted
-            }
-            Outcome::Debounced => {
-                self.finish(job.delete().await?);
-                JobOutcome::Debounced
-            }
-            Outcome::Skipped => {
-                self.finish(job.delete().await?);
-                JobOutcome::Deleted
-            }
-            Outcome::Released(delay) => {
-                self.finish(job.release(delay).await?);
-                return Ok(JobOutcome::Released);
-            }
-            Outcome::Failed { error, retry } => {
-                let out_of_tries = match options.retry_for {
-                    Some(_) => expired(payload, options),
-                    None => job.attempts() >= options.tries.unwrap_or(DEFAULT_TRIES),
-                };
-                let done = !retry
-                    || out_of_tries
-                    || match &errors {
-                        Some(errors) => errors.exceeded().await,
-                        None => false,
-                    };
-                if done {
-                    let timeout = options.timeout.map_or(DEFAULT_TIMEOUT, Duration::from);
-                    self.fail(job, payload, place, timeout, error, context).await?
-                } else {
-                    payload
-                        .in_context(async { Context::expect("a failed job").report_rendered(&error) })
-                        .await;
-                    self.finish(job.release(backoff(&options.backoff, job.attempts())).await?);
-                    return Ok(JobOutcome::Retrying);
-                }
-            }
-        };
-        if let Some(errors) = &errors {
-            errors.forget().await;
         }
-
-        Ok(outcome)
-    }
-
-    async fn fail(
-        &self,
-        job: &Reserved,
-        payload: &Payload,
-        place: Place<'_>,
-        timeout: Duration,
-        error: Error,
-        context: Option<&ContextValues>,
-    ) -> Result<JobOutcome> {
-        match job.fail(&error).await? {
-            Failed::Lost => {
-                self.finish(Reservation::Lost);
-                return Ok(JobOutcome::Failed);
-            }
-            Failed::Removed => self.record(job, payload.id, &error).await,
-            Failed::Kept => {}
-        }
-        if tokio::time::timeout(timeout, payload.run_failed_hook(place, &error, context))
-            .await
-            .is_err()
-        {
-            payload.report(JobTimedOut::new(timeout).into()).await;
-        }
-        payload
-            .in_context(async {
-                emit(JobFailed {
-                    job: info(payload, place),
-                    error: error.clone(),
-                })
-                .await;
-                Context::expect("a failed job").report_rendered(&error);
-            })
-            .await;
-
-        Ok(JobOutcome::Failed)
+        .instrument(span)
+        .await
     }
 
     async fn unreadable(&self, job: &Reserved, error: Error, started: Instant) -> Result<Processed> {
@@ -341,6 +189,140 @@ impl Worker {
         }
 
         reservation == Reservation::Held
+    }
+}
+
+/// One reserved job on its way through the worker: its attempt, then how the worker settles it.
+struct Run<'a> {
+    worker: &'a Worker,
+    job: &'a Reserved,
+    payload: &'a Payload,
+    place: Place<'a>,
+    options: JobOptions,
+    timeout: Duration,
+    errors: Option<Errors>,
+}
+
+impl Run<'_> {
+    async fn attempt(&self) -> (Outcome, Option<ContextValues>) {
+        if let Some(error) = exhausted(self.job, self.payload, &self.options, self.errors.as_ref()).await {
+            return (Outcome::Failed { error, retry: false }, None);
+        }
+        let renewals = heartbeat(Arc::clone(self.job)).instrument(crate::foundation::logging::untraced());
+        let heartbeat = AbortOnDrop(crate::task::spawn(renewals));
+
+        let ran = match tokio::time::timeout(self.timeout, self.payload.attempt(self.place)).await {
+            Ok(Ran {
+                outcome,
+                chain,
+                batch,
+                context,
+            }) => {
+                // The job stays queued until its batch and chain have it, so neither is lost...
+                let outcome = match self.payload.finish(&outcome, chain, batch, context.as_ref()).await {
+                    Ok(()) => outcome,
+                    Err(error) if matches!(outcome, Outcome::Failed { .. }) => {
+                        self.payload.report(error).await;
+                        outcome
+                    }
+                    Err(error) => Outcome::Failed { error, retry: true },
+                };
+                (outcome, context)
+            }
+            Err(_) => (
+                Outcome::Failed {
+                    error: JobTimedOut::new(self.timeout).into(),
+                    retry: true,
+                },
+                None,
+            ),
+        };
+        drop(heartbeat);
+        if let Some(errors) = &self.errors {
+            errors.finished().await;
+        }
+
+        ran
+    }
+
+    async fn settle(&self, outcome: Outcome, context: Option<&ContextValues>) -> Result<JobOutcome> {
+        let outcome = match outcome {
+            Outcome::Succeeded => self.delete(JobOutcome::Succeeded).await?,
+            Outcome::Deleted | Outcome::Skipped => self.delete(JobOutcome::Deleted).await?,
+            Outcome::Debounced => self.delete(JobOutcome::Debounced).await?,
+            Outcome::Released(delay) => {
+                self.worker.finish(self.job.release(delay).await?);
+                return Ok(JobOutcome::Released);
+            }
+            Outcome::Failed { error, retry } => {
+                if !retry || self.out_of_retries().await {
+                    self.fail(error, context).await?
+                } else {
+                    self.payload
+                        .in_context(async { Context::expect("a failed job").report_rendered(&error) })
+                        .await;
+                    let delay = backoff(&self.options.backoff, self.job.attempts());
+                    self.worker.finish(self.job.release(delay).await?);
+                    return Ok(JobOutcome::Retrying);
+                }
+            }
+        };
+        if let Some(errors) = &self.errors {
+            errors.forget().await;
+        }
+
+        Ok(outcome)
+    }
+
+    async fn delete(&self, outcome: JobOutcome) -> Result<JobOutcome> {
+        self.worker.finish(self.job.delete().await?);
+
+        Ok(outcome)
+    }
+
+    async fn out_of_retries(&self) -> bool {
+        let out_of_tries = match self.options.retry_for {
+            Some(_) => expired(self.payload, &self.options),
+            None => self.job.attempts() >= self.options.tries.unwrap_or(DEFAULT_TRIES),
+        };
+        if out_of_tries {
+            return true;
+        }
+
+        match &self.errors {
+            Some(errors) => errors.exceeded().await,
+            None => false,
+        }
+    }
+
+    async fn fail(&self, error: Error, context: Option<&ContextValues>) -> Result<JobOutcome> {
+        let (job, payload, place) = (self.job, self.payload, self.place);
+        match job.fail(&error).await? {
+            Failed::Lost => {
+                self.worker.finish(Reservation::Lost);
+                return Ok(JobOutcome::Failed);
+            }
+            Failed::Removed => self.worker.record(job, payload.id, &error).await,
+            Failed::Kept => {}
+        }
+        if tokio::time::timeout(self.timeout, payload.run_failed_hook(place, &error, context))
+            .await
+            .is_err()
+        {
+            payload.report(JobTimedOut::new(self.timeout).into()).await;
+        }
+        payload
+            .in_context(async {
+                emit(JobFailed {
+                    job: info(payload, place),
+                    error: error.clone(),
+                })
+                .await;
+                Context::expect("a failed job").report_rendered(&error);
+            })
+            .await;
+
+        Ok(JobOutcome::Failed)
     }
 }
 
