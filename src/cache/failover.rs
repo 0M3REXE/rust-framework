@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 
-use super::store::{ErasedStore, LockStore, Store, UnusableValue};
+use super::store::{ErasedStore, Store, UnusableValue};
 use crate::error::{Error, Result};
 
 /// How long a store that failed is skipped before an operation tries it again.
@@ -157,12 +157,6 @@ impl Store for FailoverStore {
         self.attempt(|store| store.prune()).await
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for FailoverStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.lock_store().acquire_lock(name, owner, ttl).await
     }
