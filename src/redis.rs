@@ -41,11 +41,11 @@ pub use ::redis::AsyncTypedCommands as Commands;
 
 /// The application's Redis connections. Registration and lookup never open a connection.
 pub struct RedisManager {
+    default: String,
     registry: Mutex<Registry>,
 }
 
 struct Registry {
-    default: String,
     definitions: BTreeMap<String, ConnectionConfig>,
     connections: BTreeMap<String, Connection>,
 }
@@ -54,8 +54,8 @@ impl RedisManager {
     /// Build a manager from configuration, without connecting.
     pub fn new(config: &RedisConfig) -> Self {
         Self {
+            default: config.default.clone(),
             registry: Mutex::new(Registry {
-                default: config.default.clone(),
                 definitions: config.connections.clone(),
                 connections: BTreeMap::new(),
             }),
@@ -67,9 +67,7 @@ impl RedisManager {
     /// # Errors
     /// Fails when the default connection isn't defined, or its configuration is invalid.
     pub fn default_connection(&self) -> Result<Connection> {
-        let default = self.lock().default.clone();
-
-        self.connection(&default)
+        self.connection(&self.default)
     }
 
     /// Get a connection by name, without opening it. Every lookup of a name shares one connection.
@@ -122,15 +120,9 @@ impl RedisManager {
 
 impl std::fmt::Debug for RedisManager {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let (default, names) = {
-            let registry = self.lock();
-            (
-                registry.default.clone(),
-                registry.definitions.keys().cloned().collect::<Vec<_>>(),
-            )
-        };
+        let names: Vec<String> = self.lock().definitions.keys().cloned().collect();
         f.debug_struct("RedisManager")
-            .field("default", &default)
+            .field("default", &self.default)
             .field("connections", &names)
             .finish()
     }
