@@ -201,12 +201,7 @@ async fn queue_checked(
     sms: Sms,
     placement: &Placement,
 ) -> Result<()> {
-    let config = &context.config().sms;
-    let (connection, queue) = placement.resolve(
-        context.services(),
-        config.queue_connection.as_deref(),
-        config.queue.as_deref(),
-    )?;
+    let (connection, queue) = queue_placement(context, placement)?;
 
     if let Some(recording) = manager.fakes.active() {
         let delay = placement.delay.map_or(Duration::ZERO, |delay| delay.remaining());
@@ -230,6 +225,18 @@ async fn queue_checked(
     }
 
     dispatch.await.map(drop)
+}
+
+/// The connection and queue, after `SMS_QUEUE_CONNECTION`, `SMS_QUEUE`, and the queue defaults
+/// apply.
+pub(crate) fn queue_placement(context: &Context, placement: &Placement) -> Result<(String, String)> {
+    let config = &context.config().sms;
+
+    placement.resolve(
+        context.services(),
+        config.queue_connection.as_deref(),
+        config.queue.as_deref(),
+    )
 }
 
 /// The queued job that sends an encrypted text message through a named sender.

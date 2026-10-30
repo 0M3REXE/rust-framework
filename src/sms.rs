@@ -36,6 +36,7 @@ use crate::{Error, Result};
 
 pub use self::fake::{QueuedSms, SmsFake, fake};
 pub use self::message::{Message, PhoneNumber, SentSms, Sms};
+pub(crate) use self::pending::queue_placement;
 pub use self::pending::{PendingQueue, PendingSend, PendingSms};
 
 /// Start a text message to this number, then `send` or `queue` it.

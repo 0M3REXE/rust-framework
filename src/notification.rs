@@ -695,6 +695,9 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
             let deliveries = prepare(&context, &self.notification, &self.notifiables)?;
 
             if let Some(recording) = Fakes::of(&context).active() {
+                for prepared in deliveries.iter().flat_map(|delivery| &delivery.messages) {
+                    prepared.queue_placement(&context, &self.placement)?;
+                }
                 let record = move || async move {
                     recording.record::<T>(deliveries, true);
                     Ok(())
@@ -768,7 +771,7 @@ mod sealed {
     use super::{Mail, Receives, ReceivesMail, ReceivesSms, Selected, Sms, ToChannel, ToMail, ToSms};
     use crate::Result;
     use crate::context::Context;
-    use crate::queue::Delay;
+    use crate::queue::{Delay, Placement};
 
     /// A message one channel built for one notifiable.
     #[derive(Debug)]
@@ -776,6 +779,17 @@ mod sealed {
         Mail(Box<crate::mail::Rendered>),
         Sms(crate::sms::Sms),
         Channel(Box<dyn Outgoing>),
+    }
+
+    impl Prepared {
+        /// The connection and queue the message's channel queues it on.
+        pub(crate) fn queue_placement(&self, context: &Context, placement: &Placement) -> Result<(String, String)> {
+            match self {
+                Self::Mail(_) => crate::mail::queue_placement(context, placement),
+                Self::Sms(_) => crate::sms::queue_placement(context, placement),
+                Self::Channel(_) => placement.resolve(context.services(), None, None),
+            }
+        }
     }
 
     /// A package channel's message with its route, which hides the channel's types...

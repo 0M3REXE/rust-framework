@@ -264,7 +264,7 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
             let mailer = self.mail.mailer.unwrap_or_else(|| manager.default.clone());
             manager.mailer(&mailer)?;
             let email = prepare(&context, self.mailable, self.mail.envelope)?;
-            let (connection, queue) = resolve(&context, &self.placement)?;
+            let (connection, queue) = queue_placement(&context, &self.placement)?;
 
             queue_rendered(
                 &manager,
@@ -314,7 +314,7 @@ impl Rendered {
     pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
         let manager = MailManager::of(context);
         manager.mailer(&manager.default)?;
-        let (connection, queue) = resolve(context, placement)?;
+        let (connection, queue) = queue_placement(context, placement)?;
         let mailer = manager.default.clone();
 
         queue_rendered(
@@ -332,7 +332,7 @@ impl Rendered {
 
 /// The connection and queue, after `MAIL_QUEUE_CONNECTION`, `MAIL_QUEUE`, and the queue defaults
 /// apply.
-fn resolve(context: &Context, placement: &Placement) -> Result<(String, String)> {
+pub(crate) fn queue_placement(context: &Context, placement: &Placement) -> Result<(String, String)> {
     let config = &context.config().mail;
 
     placement.resolve(
