@@ -337,7 +337,7 @@ enum Children {
 }
 
 enum Entry {
-    Builtin(syn::Ident, TokenStream, bool),
+    Builtin(&'static Builtin, syn::Ident, TokenStream),
     Custom(Expr),
     NamedCustom(syn::Ident, Expr),
     Children(Span, Children),
@@ -366,10 +366,10 @@ impl Entry {
         {
             let ident = ident.unraw();
             let name = ident.to_string();
-            if let Some((kind, implicit)) = builtin(&name) {
+            if let Some(rule) = BUILTINS.iter().find(|rule| rule.name == name) {
                 input.call(syn::Ident::parse_any)?;
-                let tokens = kind.parse(&ident, input, target)?;
-                return Ok(Self::Builtin(ident, tokens, implicit));
+                let tokens = rule.arguments.parse(&ident, input, target)?;
+                return Ok(Self::Builtin(rule, ident, tokens));
             }
             if let Some(entry) = Self::parse_setting(&ident, input, target)? {
                 return Ok(entry);
@@ -484,7 +484,7 @@ fn unknown_rule_name(expression: &Expr) -> Option<&syn::Ident> {
 
 fn unknown_rule(ident: &syn::Ident) -> syn::Error {
     let name = ident.to_string();
-    let help = match closest(&name, BUILTINS.iter().map(|(name, ..)| *name).chain(SETTINGS)) {
+    let help = match closest(&name, BUILTINS.iter().map(|rule| rule.name).chain(SETTINGS)) {
         Some(candidate) => format!("did you mean `{candidate}`?"),
         None => "custom rules are types or expressions, such as `Slug` or `Slug::new()`".to_owned(),
     };
@@ -873,120 +873,136 @@ fn check_scheme(scheme: &LitStr) -> syn::Result<()> {
 
 const SETTINGS: [&str; 4] = ["nested", "each", "label", "messages"];
 
-fn builtin(name: &str) -> Option<(Arguments, bool)> {
-    BUILTINS
-        .iter()
-        .find(|(builtin, ..)| *builtin == name)
-        .map(|&(_, arguments, implicit)| (arguments, implicit))
+/// A built-in rule.
+struct Builtin {
+    /// The rule's attribute, which is also its `Rule` constructor.
+    name: &'static str,
+    arguments: Arguments,
+    /// Whether the rule is implicit: it runs for a missing or empty value too.
+    implicit: bool,
 }
 
-/// Each built-in rule's attribute, which is also its `Rule` constructor, its arguments, and
-/// whether it's implicit.
-const BUILTINS: &[(&str, Arguments, bool)] = {
+const fn rule(name: &'static str, arguments: Arguments) -> Builtin {
+    Builtin {
+        name,
+        arguments,
+        implicit: false,
+    }
+}
+
+const fn implicit(name: &'static str, arguments: Arguments) -> Builtin {
+    Builtin {
+        name,
+        arguments,
+        implicit: true,
+    }
+}
+
+const BUILTINS: &[Builtin] = {
     use Arguments::*;
     &[
-        ("bail", Bare, false),
-        ("required", Bare, true),
-        ("string", Bare, false),
-        ("min_value", Number, false),
-        ("max_value", Number, false),
-        ("between", Bounds, false),
-        ("decimal", Places, false),
-        ("multiple_of", Number, false),
-        ("gt", Reference, false),
-        ("gte", Reference, false),
-        ("lt", Reference, false),
-        ("lte", Reference, false),
-        ("date", Bare, false),
-        ("datetime", Bare, false),
-        ("timezone", Bare, false),
-        ("date_equals", Reference, false),
-        ("date_format", DateFormats, false),
-        ("after", Reference, false),
-        ("after_or_equal", Reference, false),
-        ("before", Reference, false),
-        ("before_or_equal", Reference, false),
-        ("max_length", Count, false),
-        ("min_items", Count, false),
-        ("max_items", Count, false),
-        ("list", Bare, false),
-        ("allowed_keys", Choices, false),
-        ("required_keys", Choices, false),
-        ("contains", Values, false),
-        ("doesnt_contain", Values, false),
-        ("distinct", Bare, false),
-        ("confirmed", Bare, false),
-        ("current_password", Bare, false),
-        ("unique", UniqueLookup, false),
-        ("exists", Lookup, false),
-        ("required_if", Conditional, true),
-        ("prohibited_if", Conditional, false),
-        ("required_with", References, true),
-        ("filled", Bare, true),
-        ("present", Bare, true),
-        ("missing", Bare, true),
-        ("prohibited", Bare, false),
-        ("accepted", Bare, true),
-        ("declined", Bare, true),
-        ("ascii", Bare, false),
-        ("alpha", Bare, false),
-        ("alpha_dash", Bare, false),
-        ("alpha_num", Bare, false),
-        ("lowercase", Bare, false),
-        ("uppercase", Bare, false),
-        ("email", Bare, false),
-        ("url", Schemes, false),
-        ("hex_color", Bare, false),
-        ("ip", Bare, false),
-        ("ipv4", Bare, false),
-        ("ipv6", Bare, false),
-        ("mac_address", Bare, false),
-        ("json", Bare, false),
-        ("uuid", Uuid, false),
-        ("ulid", Bare, false),
-        ("regex", Pattern, false),
-        ("not_regex", Pattern, false),
-        ("base64", Bare, false),
-        ("min_length", Count, false),
-        ("digits", Count, false),
-        ("min_digits", Count, false),
-        ("max_digits", Count, false),
-        ("accepted_if", Conditional, true),
-        ("declined_if", Conditional, true),
-        ("present_if", Conditional, true),
-        ("present_unless", Conditional, true),
-        ("missing_if", Conditional, true),
-        ("missing_unless", Conditional, true),
-        ("required_unless", Conditional, true),
-        ("prohibited_unless", Conditional, false),
-        ("required_if_accepted", Reference, true),
-        ("required_if_declined", Reference, true),
-        ("prohibited_if_accepted", Reference, false),
-        ("prohibited_if_declined", Reference, false),
-        ("same", Reference, false),
-        ("different", Reference, false),
-        ("required_with_all", References, true),
-        ("required_without", References, true),
-        ("required_without_all", References, true),
-        ("present_with", References, true),
-        ("present_with_all", References, true),
-        ("missing_with", References, true),
-        ("missing_with_all", References, true),
-        ("prohibits", References, false),
-        ("starts_with", Choices, false),
-        ("ends_with", Choices, false),
-        ("doesnt_start_with", Choices, false),
-        ("doesnt_end_with", Choices, false),
-        ("one_of", Choices, false),
-        ("not_one_of", Choices, false),
-        ("digits_between", Range, false),
-        ("file", Bare, false),
-        ("image", Bare, false),
-        ("mimes", Choices, false),
-        ("mime_types", Choices, false),
-        ("extensions", Choices, false),
-        ("min_kilobytes", Count, false),
-        ("max_kilobytes", Count, false),
+        rule("bail", Bare),
+        implicit("required", Bare),
+        rule("string", Bare),
+        rule("min_value", Number),
+        rule("max_value", Number),
+        rule("between", Bounds),
+        rule("decimal", Places),
+        rule("multiple_of", Number),
+        rule("gt", Reference),
+        rule("gte", Reference),
+        rule("lt", Reference),
+        rule("lte", Reference),
+        rule("date", Bare),
+        rule("datetime", Bare),
+        rule("timezone", Bare),
+        rule("date_equals", Reference),
+        rule("date_format", DateFormats),
+        rule("after", Reference),
+        rule("after_or_equal", Reference),
+        rule("before", Reference),
+        rule("before_or_equal", Reference),
+        rule("max_length", Count),
+        rule("min_items", Count),
+        rule("max_items", Count),
+        rule("list", Bare),
+        rule("allowed_keys", Choices),
+        rule("required_keys", Choices),
+        rule("contains", Values),
+        rule("doesnt_contain", Values),
+        rule("distinct", Bare),
+        rule("confirmed", Bare),
+        rule("current_password", Bare),
+        rule("unique", UniqueLookup),
+        rule("exists", Lookup),
+        implicit("required_if", Conditional),
+        rule("prohibited_if", Conditional),
+        implicit("required_with", References),
+        implicit("filled", Bare),
+        implicit("present", Bare),
+        implicit("missing", Bare),
+        rule("prohibited", Bare),
+        implicit("accepted", Bare),
+        implicit("declined", Bare),
+        rule("ascii", Bare),
+        rule("alpha", Bare),
+        rule("alpha_dash", Bare),
+        rule("alpha_num", Bare),
+        rule("lowercase", Bare),
+        rule("uppercase", Bare),
+        rule("email", Bare),
+        rule("url", Schemes),
+        rule("hex_color", Bare),
+        rule("ip", Bare),
+        rule("ipv4", Bare),
+        rule("ipv6", Bare),
+        rule("mac_address", Bare),
+        rule("json", Bare),
+        rule("uuid", Uuid),
+        rule("ulid", Bare),
+        rule("regex", Pattern),
+        rule("not_regex", Pattern),
+        rule("base64", Bare),
+        rule("min_length", Count),
+        rule("digits", Count),
+        rule("min_digits", Count),
+        rule("max_digits", Count),
+        implicit("accepted_if", Conditional),
+        implicit("declined_if", Conditional),
+        implicit("present_if", Conditional),
+        implicit("present_unless", Conditional),
+        implicit("missing_if", Conditional),
+        implicit("missing_unless", Conditional),
+        implicit("required_unless", Conditional),
+        rule("prohibited_unless", Conditional),
+        implicit("required_if_accepted", Reference),
+        implicit("required_if_declined", Reference),
+        rule("prohibited_if_accepted", Reference),
+        rule("prohibited_if_declined", Reference),
+        rule("same", Reference),
+        rule("different", Reference),
+        implicit("required_with_all", References),
+        implicit("required_without", References),
+        implicit("required_without_all", References),
+        implicit("present_with", References),
+        implicit("present_with_all", References),
+        implicit("missing_with", References),
+        implicit("missing_with_all", References),
+        rule("prohibits", References),
+        rule("starts_with", Choices),
+        rule("ends_with", Choices),
+        rule("doesnt_start_with", Choices),
+        rule("doesnt_end_with", Choices),
+        rule("one_of", Choices),
+        rule("not_one_of", Choices),
+        rule("digits_between", Range),
+        rule("file", Bare),
+        rule("image", Bare),
+        rule("mimes", Choices),
+        rule("mime_types", Choices),
+        rule("extensions", Choices),
+        rule("min_kilobytes", Count),
+        rule("max_kilobytes", Count),
     ]
 };
 
@@ -1022,7 +1038,7 @@ impl Parse for MessageEntry {
 #[derive(Default)]
 struct ParsedRules {
     rules: Vec<TokenStream>,
-    builtins: std::collections::HashSet<String>,
+    builtins: std::collections::HashSet<&'static str>,
     custom_names: Vec<String>,
     required_position: usize,
     children: Option<Children>,
@@ -1036,16 +1052,13 @@ impl ParsedRules {
         let mut parsed = Self::default();
         for entry in entries {
             match entry {
-                Entry::Builtin(name, tokens, implicit) => {
-                    let repeated = matches!(
-                        builtin(&name.to_string()),
-                        Some((Arguments::Conditional | Arguments::References, _))
-                    );
-                    if !parsed.builtins.insert(name.to_string()) && !repeated {
-                        return Err(syn::Error::new_spanned(name, "duplicate validation rule"));
+                Entry::Builtin(rule, ident, tokens) => {
+                    let repeatable = matches!(rule.arguments, Arguments::Conditional | Arguments::References);
+                    if !parsed.builtins.insert(rule.name) && !repeatable {
+                        return Err(syn::Error::new_spanned(ident, "duplicate validation rule"));
                     }
                     parsed.rules.push(tokens);
-                    if implicit {
+                    if rule.implicit {
                         parsed.required_position = parsed.rules.len();
                     }
                 }
@@ -1096,7 +1109,7 @@ impl ParsedRules {
             let name = message.rule.to_string();
             let rules = BUILTINS
                 .iter()
-                .map(|(name, ..)| *name)
+                .map(|rule| rule.name)
                 .filter(|name| *name != "bail")
                 .chain(DECODING_MESSAGES)
                 .chain(self.custom_names.iter().map(String::as_str));
@@ -1458,7 +1471,7 @@ mod tests {
     fn named_custom_rules_cannot_use_reserved_names() {
         for name in BUILTINS
             .iter()
-            .map(|(name, ..)| *name)
+            .map(|rule| rule.name)
             .chain(DECODING_MESSAGES)
             .chain(SETTINGS)
             .chain(["form", "public", "authorize"])
