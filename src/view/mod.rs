@@ -45,7 +45,7 @@ use std::fmt;
 use std::panic::Location;
 use std::sync::Arc;
 
-use axum::response::{IntoResponse, Response};
+use crate::http::{IntoResponse, Response};
 #[cfg(feature = "minijinja")]
 pub use minijinja;
 use serde::Serialize;

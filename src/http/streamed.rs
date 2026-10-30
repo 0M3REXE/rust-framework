@@ -1,8 +1,8 @@
 use std::fmt;
 use std::panic::AssertUnwindSafe;
 
+use crate::http::{IntoResponse, Response};
 use axum::body::{Body, Bytes};
-use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use futures_util::{FutureExt, Stream, StreamExt, stream};
 use http::{HeaderValue, header};

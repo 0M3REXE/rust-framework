@@ -413,7 +413,7 @@ impl ExceptionHandler {
         if status == StatusCode::UNAUTHORIZED
             && let Some(crate::auth::Unauthenticated { login: Some(login) }) = error.downcast_ref()
         {
-            return crate::http::Redirect::to(login.clone()).into_response();
+            return crate::http::IntoResponse::into_response(crate::http::Redirect::to(login.clone())).into_http();
         }
 
         if status == StatusCode::UNPROCESSABLE_ENTITY
@@ -428,10 +428,8 @@ impl ExceptionHandler {
                 _ => Cow::Borrowed(invalid),
             };
 
-            return crate::http::Redirect::back()
-                .with_errors(errors)
-                .with_input(input)
-                .into_response();
+            let redirect = crate::http::Redirect::back().with_errors(errors).with_input(input);
+            return crate::http::IntoResponse::into_response(redirect).into_http();
         }
 
         if request.expects_json() {
@@ -467,7 +465,7 @@ impl ExceptionHandler {
 
         error_view(status, &message).map_or_else(
             || (status, Html(page::simple(status, &message))).into_response(),
-            |page| (status, page).into_response(),
+            |page| crate::http::IntoResponse::into_response((status, page)).into_http(),
         )
     }
 }

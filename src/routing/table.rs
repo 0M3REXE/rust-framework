@@ -641,7 +641,7 @@ fn compile_paths(
             let static_files = static_files.clone();
             async move {
                 match crate::storage::web::serve(request).await {
-                    Ok(response) => response,
+                    Ok(response) => response.into_http(),
                     Err(request) => static_files
                         .oneshot(request)
                         .await

@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::routing::{any, get};
 use laravel::Application;
 use laravel::config::Env;
-use laravel::http::Json;
 use laravel::http::client::{self, Backoff, Client, Error, Request};
 use laravel::http::sse::EventStream;
 use laravel::stream::StreamExt;

@@ -131,7 +131,7 @@ async fn serve_pending_file(mut response: Response, request: &http::request::Par
         match file.serve(request).await {
             Some(mut served) => {
                 crate::http::response_headers::apply(served.headers_mut(), file.headers());
-                return in_place_of(&response, served);
+                return in_place_of(&response, served.into_http());
             }
             None => {
                 response.extensions_mut().insert(PendingError(abort(404)));
@@ -141,7 +141,7 @@ async fn serve_pending_file(mut response: Response, request: &http::request::Par
 
     if let Some(crate::storage::web::PendingStorage(file)) = response.extensions_mut().remove() {
         match file.serve(&request.method, &request.headers).await {
-            Ok(served) => return in_place_of(&response, served),
+            Ok(served) => return in_place_of(&response, served.into_http()),
             Err(error) => {
                 response.extensions_mut().insert(PendingError(error));
             }

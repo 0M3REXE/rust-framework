@@ -1,8 +1,8 @@
 use std::ops::{Deref, DerefMut};
 
+use crate::http::{IntoResponse, Response};
 use axum::body::Body;
 use axum::extract::FromRequest;
-use axum::response::{IntoResponse, Response};
 use http::{HeaderValue, StatusCode, header};
 use serde::Serialize;
 use serde::de::DeserializeOwned;

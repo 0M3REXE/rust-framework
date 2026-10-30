@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::Multipart;
 use axum::http::{HeaderMap, StatusCode};
@@ -9,8 +10,8 @@ use axum::routing::{post, put};
 use laravel::Application;
 use laravel::OrAbort;
 use laravel::config::Env;
+use laravel::http::Request;
 use laravel::http::client::{self, Attachment, Error};
-use laravel::http::{Json, Request};
 use laravel::testing::MakesHttpRequests;
 use laravel::time::ToSpan;
 use serde_json::{Value, json};

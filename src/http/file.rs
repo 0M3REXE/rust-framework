@@ -2,8 +2,8 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::http::{IntoResponse, Response};
 use axum::body::Body;
-use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, Method, header};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -129,7 +129,7 @@ impl File {
             response = response.map(|body| Body::new(DeleteAfterSend { body, path }));
         }
 
-        Some(response)
+        Some(Response::from_http(response))
     }
 
     fn disposition(&self) -> Option<HeaderValue> {

@@ -1,5 +1,5 @@
+use crate::http::{IntoResponse, Response};
 use axum::body::{Body, Bytes};
-use axum::response::{IntoResponse, Response};
 use futures_util::{Stream, StreamExt};
 use http::{HeaderValue, header};
 

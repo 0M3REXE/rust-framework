@@ -161,27 +161,11 @@ from_axum!(
     Bytes,
     BytesMut,
     axum::response::Redirect,
-    super::Redirect,
-    super::File,
-    super::Download,
-    super::Streamed,
-    super::JsonStream,
-    super::NoContent,
-    super::sse::EventStream,
     crate::Error,
-    crate::view::View,
-    crate::view::Html,
-    crate::storage::web::FileResponse,
 );
 
 #[cfg(feature = "inertia")]
 from_axum!(::inertia::Response);
-
-impl<T: Serialize> IntoResponse for super::Json<T> {
-    fn into_response(self) -> Response {
-        from_axum(self)
-    }
-}
 
 impl<T: Serialize> IntoResponse for axum::Json<T> {
     fn into_response(self) -> Response {
@@ -217,12 +201,6 @@ impl<S> IntoResponse for axum::response::Sse<S>
 where
     axum::response::Sse<S>: axum::response::IntoResponse,
 {
-    fn into_response(self) -> Response {
-        from_axum(self)
-    }
-}
-
-impl<T: Serialize> IntoResponse for super::Created<T> {
     fn into_response(self) -> Response {
         from_axum(self)
     }

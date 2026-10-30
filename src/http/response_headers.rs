@@ -3,8 +3,6 @@ use std::sync::Arc;
 
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
-use axum::response::Response as HttpResponse;
-
 use crate::error::Error;
 
 /// Send a header in `target`, replacing any of the same name, or fail the
@@ -65,9 +63,9 @@ impl PendingHeaders {
             .map(|failure| Error::msg(500, failure.to_owned()))
     }
 
-    pub(crate) fn finish(&self, mut response: HttpResponse) -> HttpResponse {
+    pub(crate) fn finish(&self, mut response: crate::http::Response) -> crate::http::Response {
         if let Some(error) = self.failure() {
-            return axum::response::IntoResponse::into_response(error);
+            return crate::http::IntoResponse::into_response(error);
         }
         apply(response.headers_mut(), &self.map);
         response
