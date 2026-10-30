@@ -268,6 +268,8 @@ impl Session {
     /// when a user logs in, to prevent session fixation. `StartSession`
     /// destroys the old ID's stored data, so a cookie holding the old ID
     /// starts an empty session.
+    /// The `cookie` driver stores nothing on the server, so a copy of an
+    /// earlier cookie still works until it expires.
     ///
     /// # Errors
     ///
@@ -280,7 +282,8 @@ impl Session {
     }
 
     /// Remove all data and give the session a new ID, as when a user logs
-    /// out. `StartSession` destroys the old ID's stored data.
+    /// out. `StartSession` destroys the old ID's stored data, except with the
+    /// `cookie` driver, which stores nothing on the server.
     ///
     /// # Errors
     ///
