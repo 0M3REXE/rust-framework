@@ -270,7 +270,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
 
         #(#impls)*
 
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__CallbackRegistration::new::<#ty>() #(#registrations)*
         }
     })

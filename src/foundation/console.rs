@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Application, LoggingError};
 use crate::config::dotenv;
 use crate::console::Console;
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
 use crate::exceptions::panic;
 use futures_util::{FutureExt, future::FusedFuture};
 
@@ -95,7 +95,7 @@ impl Application {
         console: &mut Console,
         interrupted: impl Future<Output = ()>,
     ) -> u8 {
-        let code = self.run_command(program, Ok(arguments), console).await;
+        let code = self.run_command(program, arguments, console).await;
         finish(&self.shared, interrupted).await;
         code
     }
@@ -103,7 +103,7 @@ impl Application {
     pub(crate) async fn run_command(
         &self,
         program: OsString,
-        arguments: Result<Vec<OsString>, String>,
+        mut arguments: Vec<OsString>,
         console: &mut Console,
     ) -> u8 {
         let started = std::time::Instant::now();
@@ -113,18 +113,10 @@ impl Application {
             .scope(async {
                 let result = panic::catch(async {
                     self.boot().await?;
-                    match arguments {
-                        Ok(mut arguments) => {
-                            default_to_serve(&mut arguments);
-                            let code = self.shared.commands.run(self, program, arguments, console).await?;
-                            console.ensure_written()?;
-                            Ok(code)
-                        }
-                        Err(error) => {
-                            console.error(error);
-                            Ok(2)
-                        }
-                    }
+                    default_to_serve(&mut arguments);
+                    let code = self.shared.commands.run(self, program, arguments, console).await?;
+                    console.ensure_written()?;
+                    Ok(code)
                 })
                 .await;
 
@@ -265,7 +257,7 @@ impl Application {
     }
 }
 
-fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
+fn close_database(shared: &App) -> impl Future<Output = ()> + Send + use<> {
     #[cfg(feature = "database")]
     let closing = shared
         .services
@@ -281,7 +273,7 @@ fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
     }
 }
 
-async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
+async fn finish(shared: &App, interrupted: impl Future<Output = ()>) {
     if shared.shutdown.is_stopping() {
         return;
     }
@@ -573,7 +565,7 @@ mod tests {
         let code = app
             .run_command(
                 "app".into(),
-                Ok(vec!["route:list".into(), "--json".into()]),
+                vec!["route:list".into(), "--json".into()],
                 &mut Console::with_closed_stdout(),
             )
             .await;
@@ -698,7 +690,7 @@ mod tests {
 
         let code = tokio::time::timeout(
             Duration::from_secs(5),
-            app.run_command("app".into(), Ok(vec!["work".into()]), &mut Console::captured()),
+            app.run_command("app".into(), vec!["work".into()], &mut Console::captured()),
         )
         .await
         .expect("nested commands do not wait for background work");

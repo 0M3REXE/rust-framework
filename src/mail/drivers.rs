@@ -7,10 +7,10 @@ use futures_util::future::BoxFuture;
 
 use super::Transport;
 use super::transport::ErasedTransport;
-use crate::config::Config;
 use crate::config::mail::{CustomMailer, MailerConfig};
+use crate::config::{Config, DriverSettings};
 use crate::container::Container;
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 pub(super) type Factory =
     Arc<dyn Fn(Container, MailerDefinition) -> BoxFuture<'static, Result<Arc<dyn ErasedTransport>>> + Send + Sync>;
@@ -182,31 +182,11 @@ impl MailerDefinition {
     ///
     /// Fails when the mailer wasn't given settings, or the settings are of another type.
     pub fn settings<T: 'static>(&self) -> Result<&T> {
-        let MailerConfig::Custom(CustomMailer {
-            settings: Some(settings),
-            ..
-        }) = &self.config
-        else {
-            return Err(Error::msg(
-                500,
-                format!(
-                    "mailer `{}` has no settings, but its driver expects `{}`",
-                    self.name,
-                    std::any::type_name::<T>(),
-                ),
-            ));
+        let settings = match &self.config {
+            MailerConfig::Custom(CustomMailer { settings, .. }) => settings.as_ref(),
+            _ => None,
         };
 
-        settings.get().ok_or_else(|| {
-            Error::msg(
-                500,
-                format!(
-                    "mailer `{}` has settings of type `{}`, but its driver expects `{}`",
-                    self.name,
-                    settings.type_name(),
-                    std::any::type_name::<T>(),
-                ),
-            )
-        })
+        DriverSettings::downcast(settings, format_args!("mailer `{}`", self.name))
     }
 }

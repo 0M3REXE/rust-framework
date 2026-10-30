@@ -255,7 +255,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
             }
         }
 
-        ::laravel::console::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::console::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#path>(),

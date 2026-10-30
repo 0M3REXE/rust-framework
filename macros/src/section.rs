@@ -55,7 +55,7 @@ pub(crate) fn expand(input: DeriveInput) -> syn::Result<TokenStream> {
             }
         }
 
-        ::laravel::config::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::config::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),

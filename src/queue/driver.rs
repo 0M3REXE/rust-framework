@@ -7,6 +7,7 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::Timestamp;
 
+use crate::config::DriverSettings;
 use crate::config::queue::{ConnectionConfig, CustomConnection};
 use crate::container::{Container, Registrar};
 use crate::{Error, Result};
@@ -468,31 +469,11 @@ impl ConnectionDefinition {
     ///
     /// Fails when the connection wasn't given settings, or the settings are of another type.
     pub fn settings<T: 'static>(&self) -> Result<&T> {
-        let ConnectionConfig::Custom(CustomConnection {
-            settings: Some(settings),
-            ..
-        }) = &self.config
-        else {
-            return Err(Error::msg(
-                500,
-                format!(
-                    "queue connection `{}` has no settings, but its driver expects `{}`",
-                    self.name,
-                    std::any::type_name::<T>(),
-                ),
-            ));
+        let settings = match &self.config {
+            ConnectionConfig::Custom(CustomConnection { settings, .. }) => settings.as_ref(),
+            _ => None,
         };
 
-        settings.get().ok_or_else(|| {
-            Error::msg(
-                500,
-                format!(
-                    "queue connection `{}` has settings of type `{}`, but its driver expects `{}`",
-                    self.name,
-                    settings.type_name(),
-                    std::any::type_name::<T>(),
-                ),
-            )
-        })
+        DriverSettings::downcast(settings, format_args!("queue connection `{}`", self.name))
     }
 }

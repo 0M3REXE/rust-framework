@@ -7,6 +7,7 @@ use futures_util::future::BoxFuture;
 
 use super::store::ErasedStore;
 use super::{CacheManager, Store};
+use crate::config::DriverSettings;
 use crate::config::cache::{CustomStore, StoreConfig};
 use crate::container::{Container, Registrar};
 use crate::error::{Error, Result};
@@ -169,31 +170,11 @@ impl StoreDefinition {
     ///
     /// Fails when the store wasn't given settings, or the settings are of another type.
     pub fn settings<T: 'static>(&self) -> Result<&T> {
-        let StoreConfig::Custom(CustomStore {
-            settings: Some(settings),
-            ..
-        }) = &self.config
-        else {
-            return Err(Error::msg(
-                500,
-                format!(
-                    "cache store `{}` has no settings, but its driver expects `{}`",
-                    self.name,
-                    std::any::type_name::<T>(),
-                ),
-            ));
+        let settings = match &self.config {
+            StoreConfig::Custom(CustomStore { settings, .. }) => settings.as_ref(),
+            _ => None,
         };
 
-        settings.get().ok_or_else(|| {
-            Error::msg(
-                500,
-                format!(
-                    "cache store `{}` has settings of type `{}`, but its driver expects `{}`",
-                    self.name,
-                    settings.type_name(),
-                    std::any::type_name::<T>(),
-                ),
-            )
-        })
+        DriverSettings::downcast(settings, format_args!("cache store `{}`", self.name))
     }
 }

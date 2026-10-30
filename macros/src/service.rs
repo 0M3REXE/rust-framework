@@ -42,7 +42,7 @@ pub(crate) fn expand_singleton(args: TokenStream, function: ItemFn) -> syn::Resu
 
     Ok(quote! {
         #function
-        ::laravel::container::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name_of_val(&#name),
@@ -112,7 +112,7 @@ pub(crate) fn expand_derive(input: DeriveInput) -> syn::Result<TokenStream> {
     let register = register(quote!(::laravel::Result::Ok(#name #fields)), &contracts, transient);
 
     Ok(quote! {
-        ::laravel::container::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::container::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name::<#name>(),

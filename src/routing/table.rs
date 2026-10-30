@@ -385,9 +385,10 @@ struct DomainRoutes {
     fallbacks: Vec<(usize, Route)>,
 }
 
-/// Validate the routes and compile them into an Axum router.
+/// Validate the routes, and that the health check at `health` hides none, then compile them into an Axum router.
 pub fn compile(
     files: RouteFiles,
+    health: Option<&str>,
     middleware: &MiddlewareConfig,
     boundary: &ResponseBoundary,
     public_path: &Path,
@@ -403,11 +404,33 @@ pub fn compile(
             Err(mut host_problems) => problems.append(&mut host_problems),
         }
     }
+    if let Some(health) = health {
+        problems.extend(shadowed_by_health_check(&table, health));
+    }
     if !problems.is_empty() {
         return Err(problems);
     }
 
     Ok((super::dispatch::router(hosts), table))
+}
+
+/// The routes the health check answers before routing can reach them, as problems.
+fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
+    table
+        .iter()
+        .filter(|route| route.uri == health)
+        .filter_map(|route| {
+            let method = route
+                .methods
+                .iter()
+                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
+
+            Some(format!(
+                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
+                 give one of them another path"
+            ))
+        })
+        .collect()
 }
 
 fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, IndexMap<Option<String>, DomainRoutes>) {

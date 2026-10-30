@@ -9,7 +9,7 @@ use http::{HeaderValue, Method, StatusCode, header};
 use tracing::Instrument;
 
 use super::logging::REQUEST_TARGET;
-use crate::context::{Context, InContext, RequestState, Shared};
+use crate::context::{App, Context, InContext, RequestState};
 use crate::exceptions::{RecordReports, ResponseBoundary};
 use crate::http::RequestId;
 use crate::http::middleware::TrustProxies;
@@ -18,7 +18,7 @@ use crate::http::request_id;
 use crate::session::Flash;
 
 pub(super) struct Kernel {
-    pub(super) app: Arc<Shared>,
+    pub(super) app: Arc<App>,
     pub(super) proxies: TrustProxies,
     pub(super) health: Option<String>,
 }
@@ -39,7 +39,7 @@ pub(super) fn wrap(router: axum::Router, kernel: Kernel, boundary: ResponseBound
         ))
 }
 
-async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc<Shared>) -> Response {
+async fn with_services(mut request: axum::extract::Request, next: Next, app: Arc<App>) -> Response {
     match app.boot.run().await {
         Ok(()) => {
             request.extensions_mut().insert(app.services.clone());
@@ -198,7 +198,7 @@ async fn trim_trailing_slashes(request: &mut axum::extract::Request, config: &cr
     }
 }
 
-async fn health(app: &Shared) -> Response {
+async fn health(app: &App) -> Response {
     match app.boot.run().await {
         Ok(()) => Html(HEALTHY).into_response(),
         Err(error) => {

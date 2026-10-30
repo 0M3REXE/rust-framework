@@ -97,6 +97,8 @@ pub mod validation;
 pub mod view;
 
 pub use axum;
+#[doc(hidden)]
+pub use inventory as __inventory;
 /// Embed a directory's files in the binary, relative to the crate's
 /// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
 pub use laravel_omega_macros::embed;

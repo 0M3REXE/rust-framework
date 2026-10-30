@@ -66,7 +66,7 @@ struct Route {
 
 /// Private and presence channel routes, also usable as an ordinary POST handler.
 ///
-/// Register with [`Routing::channels`](crate::foundation::Routing::channels) to install
+/// Register with [`Routing::channels`](crate::routing::Routing::channels) to install
 /// `POST /broadcasting/auth` in the `web` group. Applications authenticate requests
 /// and make access decisions in their handlers or middleware.
 ///

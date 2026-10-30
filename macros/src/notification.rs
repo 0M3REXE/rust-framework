@@ -258,7 +258,7 @@ pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) 
             }
         }
 
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__Registration::new::<::laravel::notification::__Deliver<#ty>>()
         }
     })

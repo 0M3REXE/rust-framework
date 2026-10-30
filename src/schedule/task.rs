@@ -545,9 +545,7 @@ impl Task {
                     .into_iter()
                     .chain(self.arguments.iter().cloned())
                     .collect();
-                let code = app
-                    .run_command(OsString::from("app"), Ok(arguments), &mut captured)
-                    .await;
+                let code = app.run_command(OsString::from("app"), arguments, &mut captured).await;
                 if let Some(mut file) = file {
                     use tokio::io::AsyncWriteExt;
 

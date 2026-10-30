@@ -590,7 +590,7 @@ mod tests {
                 let task = tokio::spawn(async move {
                     app.run_command(
                         "child".into(),
-                        Ok(vec!["signals".into(), "--wait".into()]),
+                        vec!["signals".into(), "--wait".into()],
                         &mut Console::terminal(),
                     )
                     .await
@@ -609,7 +609,7 @@ mod tests {
                     arguments.push("--fail".into());
                 }
                 let code = app
-                    .run_command("child".into(), Ok(arguments), &mut Console::terminal())
+                    .run_command("child".into(), arguments, &mut Console::terminal())
                     .await;
                 assert_eq!(code, u8::from(case == "failed"));
                 if case != "failed" {

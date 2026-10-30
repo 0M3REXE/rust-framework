@@ -32,15 +32,14 @@ use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
 use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
 use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
-use crate::embed::Embedded;
 use crate::error::Result;
 use crate::event::Dispatcher;
 use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
 use crate::http::MiddlewareConfig;
 use crate::routing::assets::Assets;
-use crate::routing::{Group, Route, RouteFiles, RouteTable, Router, join, table};
+use crate::routing::{RouteTable, Routing, table};
 use crate::schedule::Schedule;
 use crate::session::Drivers;
 use crate::task::Ticks;
@@ -74,7 +73,7 @@ use crate::view::ViewConfig;
 #[derive(Debug, Clone)]
 pub struct Application {
     router: axum::Router,
-    shared: Arc<Shared>,
+    shared: Arc<App>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
     dotenv: DotEnv,
@@ -905,17 +904,18 @@ fn assemble(
     let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
     crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
     let files = routing.collect();
-    let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
-        .map_err(StartupError::Routes)?;
+    let (router, table) = table::compile(
+        files,
+        health_path.as_deref(),
+        &middleware,
+        &boundary,
+        &config.app.public_path(""),
+        &assets,
+    )
+    .map_err(StartupError::Routes)?;
     auth_problems.extend(auth_pages.check_routes(&table));
-    if let Some(health) = &health_path {
-        let shadowed = shadowed_by_health_check(&table, health);
-        if !shadowed.is_empty() {
-            return Err(StartupError::Routes(shadowed));
-        }
-    }
 
-    let shared = Arc::new_cyclic(|shared| Shared {
+    let shared = Arc::new_cyclic(|shared| App {
         commands,
         routes: Arc::new(table),
         services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
@@ -960,25 +960,6 @@ fn assemble(
         log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
         dotenv,
     })
-}
-
-/// The routes the health check answers before routing can reach them, as problems.
-fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
-    table
-        .iter()
-        .filter(|route| route.uri == health)
-        .filter_map(|route| {
-            let method = route
-                .methods
-                .iter()
-                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
-
-            Some(format!(
-                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
-                 give one of them another path"
-            ))
-        })
-        .collect()
 }
 
 /// What the providers and the application registered, checked and ready to assemble.
@@ -1054,124 +1035,6 @@ impl std::fmt::Debug for ApplicationBuilder {
         f.debug_struct("ApplicationBuilder")
             .field("env", &self.env)
             .field("providers", &self.providers)
-            .finish_non_exhaustive()
-    }
-}
-
-type RouteFile = Box<dyn FnOnce(&mut Router)>;
-
-/// The application's route files.
-#[derive(Default)]
-pub struct Routing {
-    files: Vec<(Option<Group>, RouteFile)>,
-    api_prefix: Option<String>,
-    health: Option<String>,
-    assets: Vec<(String, Embedded)>,
-}
-
-impl Routing {
-    /// Register channel authorization routes and `POST /broadcasting/auth` in the `web` group.
-    /// The channel handlers own identity and access checks. An empty registry denies all channels.
-    /// For a custom path, middleware, or connection, register [`crate::broadcast::Channels`]
-    /// directly as an ordinary POST handler instead.
-    pub fn channels(&mut self, register: impl FnOnce(&mut crate::broadcast::Channels) + 'static) -> &mut Self {
-        self.web(move |routes| {
-            let mut channels = crate::broadcast::Channels::default();
-            register(&mut channels);
-            routes.post("/broadcasting/auth", channels);
-        })
-    }
-
-    /// Register web routes: pages and forms, with the `web` middleware group.
-    pub fn web(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
-        self.files.push((Some(Group::Web), Box::new(routes)));
-        self
-    }
-
-    /// Register API routes, prefixed with `/api`, with the `api` middleware group.
-    pub fn api(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
-        self.files.push((Some(Group::Api), Box::new(routes)));
-        self
-    }
-
-    /// Register routes without a middleware group.
-    pub fn routes(&mut self, routes: impl FnOnce(&mut Router) + 'static) -> &mut Self {
-        self.files.push((None, Box::new(routes)));
-        self
-    }
-
-    /// Serve a package's assets, embedded with [`embed!`](crate::embed!),
-    /// at `/vendor/<namespace>/<path>`.
-    /// Link to them with [`url::vendor_asset`](crate::url::vendor_asset).
-    ///
-    /// A file in the application's `public/vendor/<namespace>` takes the
-    /// place of the package's, and registering a namespace again replaces
-    /// its assets.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the namespace isn't a plain name like `inspire`, such as
-    /// when it contains a `/`.
-    #[track_caller]
-    pub fn assets(&mut self, namespace: &str, files: Embedded) -> &mut Self {
-        assert!(
-            crate::embed::is_plain_path(namespace) && !namespace.contains('/'),
-            "`{namespace}` isn't an asset namespace: namespaces are plain names, like `inspire`"
-        );
-        self.assets.push((namespace.to_owned(), files));
-        self
-    }
-
-    /// Answer health checks, such as a load balancer's, at this path. The
-    /// response is `200 OK` once the application has booted, and `503 Service
-    /// Unavailable` if it can't boot.
-    ///
-    /// The health check runs before any middleware, since load balancers often
-    /// probe by IP address. The application logs it at the `debug` level, so
-    /// frequent probes don't hide other requests in the log.
-    pub fn health(&mut self, path: &str) -> &mut Self {
-        self.health = Some(join("", path));
-        self
-    }
-
-    /// Change the prefix of API routes. The default prefix is `/api`.
-    pub fn api_prefix(&mut self, prefix: &str) -> &mut Self {
-        self.api_prefix = Some(prefix.to_owned());
-        self
-    }
-
-    fn collect(self) -> RouteFiles {
-        let api_prefix = self.api_prefix.unwrap_or_else(|| "/api".to_owned());
-        let mut files = RouteFiles {
-            routes: Vec::new(),
-            fallbacks: Vec::new(),
-        };
-
-        for (group, register) in self.files {
-            let mut router = Router::default();
-
-            match group {
-                Some(Group::Api) => router.prefix(&api_prefix).group(register),
-                _ => register(&mut router),
-            }
-
-            let (routes, fallbacks) = router.into_parts();
-            files
-                .routes
-                .extend(routes.into_iter().map(|route| Route { group, ..route }));
-            files
-                .fallbacks
-                .extend(fallbacks.into_iter().map(|fallback| Route { group, ..fallback }));
-        }
-
-        files
-    }
-}
-
-impl std::fmt::Debug for Routing {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Routing")
-            .field("files", &self.files.len())
             .finish_non_exhaustive()
     }
 }
