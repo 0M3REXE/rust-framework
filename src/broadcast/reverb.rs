@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 use hmac::{Hmac, KeyInit, Mac};
 use md5::{Digest, Md5};
 use serde::Serialize;
+use serde_json::{Value, json};
 use sha2::Sha256;
 
 use crate::config::broadcast::Reverb;
@@ -66,11 +67,34 @@ fn signed_query(settings: &Reverb, path: &str, body: &[u8], timestamp: i64) -> V
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join("&");
-    let mut mac = Hmac::<Sha256>::new_from_slice(settings.secret.as_bytes()).expect("HMAC accepts keys of any length");
-    mac.update(format!("POST\n{path}\n{canonical}").as_bytes());
-    query.push(("auth_signature", hex::encode(mac.finalize().into_bytes())));
+    query.push((
+        "auth_signature",
+        sign(&settings.secret, &format!("POST\n{path}\n{canonical}")),
+    ));
 
     query
+}
+
+/// The channel authorization response that lets `socket` subscribe to `channel`, with a
+/// presence member's `channel_data`.
+pub(super) fn grant(settings: &Reverb, socket: &str, channel: &str, channel_data: Option<String>) -> Value {
+    let signed = match &channel_data {
+        Some(data) => format!("{socket}:{channel}:{data}"),
+        None => format!("{socket}:{channel}"),
+    };
+    let mut response = json!({"auth": format!("{}:{}", settings.key, sign(&settings.secret, &signed))});
+    if let Some(data) = channel_data {
+        response["channel_data"] = Value::String(data);
+    }
+
+    response
+}
+
+fn sign(secret: &str, message: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).expect("HMAC accepts keys of any length");
+    mac.update(message.as_bytes());
+
+    hex::encode(mac.finalize().into_bytes())
 }
 
 fn transport_error(error: &client::Error) -> crate::Error {
@@ -112,6 +136,24 @@ mod tests {
                 "auth_signature",
                 "da454824c97ba181a32ccc17a72625ba02771f50b50e1e7430e47a1f3f457e6c".into()
             )
+        );
+    }
+
+    #[test]
+    fn grants_the_official_channel_authorization_examples() {
+        let settings = Reverb::new("3", "278d425bdf160c739803", "7ad3773142a6692b25b8");
+
+        assert_eq!(
+            grant(&settings, "1234.1234", "private-foobar", None),
+            json!({"auth": "278d425bdf160c739803:58df8b0c36d6982b82c3ecf6b4662e34fe8c25bba48f5369f135bf843651c3a4"})
+        );
+        let data = r#"{"user_id":10,"user_info":{"name":"Mr. Channel"}}"#;
+        assert_eq!(
+            grant(&settings, "1234.1234", "presence-foobar", Some(data.into())),
+            json!({
+                "auth": "278d425bdf160c739803:fc92c2263fd5b72721e20dd1a06a900e6b3c4fbfac6cb9b098d68eb7911498a2",
+                "channel_data": data,
+            })
         );
     }
 

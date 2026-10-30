@@ -6,10 +6,8 @@ use axum::extract::{FromRequest, FromRequestParts};
 use axum::handler::Handler;
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::Sha256;
 
 use crate::config::broadcast::ConnectionConfig;
 use crate::http::Request;
@@ -261,18 +259,7 @@ impl Channels {
                 }))
             })
             .transpose()?;
-        let mut signed = format!("{socket}:{wire}");
-        if let Some(data) = &channel_data {
-            signed.push(':');
-            signed.push_str(data);
-        }
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(settings.secret.as_bytes()).expect("HMAC accepts keys of any length");
-        mac.update(signed.as_bytes());
-        let mut response = json!({"auth": format!("{}:{}", settings.key, hex::encode(mac.finalize().into_bytes()))});
-        if let Some(data) = channel_data {
-            response["channel_data"] = Value::String(data);
-        }
+        let response = super::reverb::grant(settings, &socket, &wire, channel_data);
         Ok(axum::Json(response).into_response())
     }
 }
