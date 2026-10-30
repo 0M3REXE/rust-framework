@@ -1,28 +1,26 @@
 //! Reporting and rendering errors.
 
+mod boundary;
 mod page;
 pub(crate) mod panic;
 
 use std::borrow::Cow;
-use std::convert::Infallible;
 use std::error::Error as StdError;
 use std::fmt;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 
-use axum::body::Body;
 use axum::response::{Html, IntoResponse, Response};
-use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
-use http::{HeaderMap, HeaderName, header};
+use http::{HeaderMap, HeaderName};
 use serde_json::{Value, json};
-use tower::{Layer, Service};
 
-use crate::error::{Error, abort};
-use crate::http::file::PendingFile;
+use self::boundary::PendingError;
+use crate::error::Error;
 use crate::http::{IntoStatusCode, Request, StatusCode};
 use crate::validation::InvalidInput;
+
+#[cfg(feature = "inertia")]
+pub(crate) use self::boundary::RenderRequest;
+pub(crate) use self::boundary::ResponseBoundary;
 
 /// Give an error type a response status, or give each of an enum's variants one, with
 /// `#[status(..)]`. When `?` converts an error of the type, the error responds with its status,
@@ -80,7 +78,8 @@ fn derived_status(error: &Error) -> Option<StatusCode> {
 
 type Renderer = Arc<dyn Fn(&Error, &Request, StatusCode) -> Option<Response> + Send + Sync>;
 type Reporter = Arc<dyn Fn(&Error) + Send + Sync>;
-type Matches = Arc<dyn Fn(&Error) -> bool + Send + Sync>;
+/// Whether an error is of a type, as [`Error::is`] tells.
+type Matches = fn(&Error) -> bool;
 type Responder = Arc<dyn Fn(Response, &Error, &Request) -> Response + Send + Sync>;
 
 /// How the application reports and renders errors, configured with
@@ -165,7 +164,7 @@ impl Exceptions {
     #[track_caller]
     pub fn status<E: StdError + Send + Sync + 'static>(&mut self, status: impl IntoStatusCode) -> &mut Self {
         let status = status.into_status_code();
-        self.statuses.push((Arc::new(Error::is::<E>), status));
+        self.statuses.push((Error::is::<E>, status));
         self
     }
 
@@ -242,7 +241,7 @@ impl Exceptions {
     /// Never report errors of a type. The handler neither logs them nor
     /// passes them to the reporters.
     pub fn dont_report<E: StdError + Send + Sync + 'static>(&mut self) -> &mut Self {
-        self.ignored.push(Arc::new(Error::is::<E>));
+        self.ignored.push(Error::is::<E>);
         self
     }
 
@@ -305,7 +304,7 @@ impl ExceptionHandler {
         &self.exceptions.dont_flash
     }
 
-    pub(crate) fn respond(&self, error: Arc<Error>, request: &Request) -> Response {
+    pub(crate) fn respond(&self, error: Error, request: &Request) -> Response {
         let status = self.status_of(&error);
         let reported = self.report_with(&error, status, false);
 
@@ -336,11 +335,14 @@ impl ExceptionHandler {
             .iter()
             .fold(response, |response, respond| respond(response, &error, request));
 
-        response.extensions_mut().insert(Handled { error, reported });
+        response.extensions_mut().insert(Handled {
+            error: Arc::new(error),
+            reported,
+        });
         response
     }
 
-    pub(crate) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
+    pub(super) fn render_failed_renderer(&self, failed: &Error, request: &Request) -> Response {
         let status = self.status_of(failed);
         self.report_with(failed, status, false);
 
@@ -396,8 +398,8 @@ impl ExceptionHandler {
         self.report_with(error, self.status_of(error), false)
     }
 
-    pub(crate) fn report_for_console(&self, error: &Error) -> bool {
-        self.report_with(error, self.status_of(error), true)
+    pub(crate) fn report_for_console(&self, error: &Error) {
+        self.report_with(error, self.status_of(error), true);
     }
 
     fn render(&self, error: &Error, status: StatusCode, request: &Request) -> Response {
@@ -470,37 +472,6 @@ impl ExceptionHandler {
     }
 }
 
-/// Report a failure and carry on, for an error that the application can
-/// recover from but someone should know about.
-///
-/// ```no_run
-/// # struct Product;
-/// # async fn fetch_recommendations() -> anyhow::Result<Vec<Product>> { Ok(vec![]) }
-/// async fn recommendations() -> Vec<Product> {
-///     fetch_recommendations().await.unwrap_or_else(|error| {
-///         laravel::report(error);
-///         Vec::new()
-///     })
-/// }
-/// ```
-///
-/// `report` treats the error as it treats a failed request's error. It logs
-/// the error with the request's fields and [context](crate::context::add),
-/// and passes it to the [reporters](Exceptions::report_all). It skips
-/// expected outcomes, such as a `404`, and types that the application
-/// [doesn't report](Exceptions::dont_report). Outside the application, such
-/// as in a task spawned without its [`Context`](crate::context::Context),
-/// `report` only logs the error.
-#[track_caller]
-pub fn report(error: impl Into<Error>) {
-    let error = error.into();
-
-    match crate::context::Context::current() {
-        Some(context) => context.report(error),
-        None => log(&error, false),
-    }
-}
-
 fn origin(error: &Error) -> Option<(&str, u32)> {
     if let Some(location) = error.location() {
         return Some((location.file(), location.line()));
@@ -511,7 +482,7 @@ fn origin(error: &Error) -> Option<(&str, u32)> {
     Some((&location.file, location.line))
 }
 
-fn log(error: &Error, console_rendered: bool) {
+pub(crate) fn log(error: &Error, console_rendered: bool) {
     let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
     tracing::error!(
         error = %error,
@@ -556,169 +527,7 @@ pub(crate) struct Handled {
 #[derive(Clone, Default)]
 pub(crate) struct RecordReports(pub(crate) Arc<std::sync::Mutex<Vec<Arc<Error>>>>);
 
-#[cfg(feature = "inertia")]
-#[derive(Clone)]
-pub(crate) struct RenderRequest(pub(crate) Arc<http::request::Parts>);
-
-/// An error waiting to be rendered by the nearest [`ResponseBoundary`].
-/// Response extensions must be `Clone`, hence the `Arc`.
-#[derive(Clone)]
-struct PendingError(Arc<Error>);
-
-/// Returning an error from a handler responds with its status. The error
-/// boundary around the handler then reports and renders the error.
-impl IntoResponse for Error {
-    fn into_response(self) -> Response {
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = self.status();
-        response.extensions_mut().insert(PendingError(Arc::new(self)));
-        response
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ResponseBoundary {
-    handler: Arc<ExceptionHandler>,
-}
-
-impl ResponseBoundary {
-    pub(crate) const fn new(handler: Arc<ExceptionHandler>) -> Self {
-        Self { handler }
-    }
-}
-
-impl<S> Layer<S> for ResponseBoundary {
-    type Service = ResponseBoundaryService<S>;
-
-    fn layer(&self, inner: S) -> Self::Service {
-        ResponseBoundaryService {
-            inner,
-            handler: Arc::clone(&self.handler),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct ResponseBoundaryService<S> {
-    inner: S,
-    handler: Arc<ExceptionHandler>,
-}
-
-impl<S> Service<axum::extract::Request> for ResponseBoundaryService<S>
-where
-    S: Service<axum::extract::Request, Response = Response, Error = Infallible> + Clone + Send + 'static,
-    S::Future: Send + 'static,
-{
-    type Response = Response;
-    type Error = Infallible;
-    type Future = BoxFuture<'static, Result<Response, Infallible>>;
-
-    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
-        self.inner.poll_ready(cx)
-    }
-
-    fn call(&mut self, request: axum::extract::Request) -> Self::Future {
-        let ready = self.inner.clone();
-        let mut inner = std::mem::replace(&mut self.inner, ready);
-        let handler = Arc::clone(&self.handler);
-
-        Box::pin(async move {
-            let (parts, body) = request.into_parts();
-            let snapshot = parts.clone();
-
-            let request = axum::extract::Request::from_parts(parts, body);
-            let handled = AssertUnwindSafe(async move { inner.call(request).await })
-                .catch_unwind()
-                .await;
-            let response = match handled {
-                Ok(response) => response?,
-                Err(panic) => panic::into_error(&*panic).into_response(),
-            };
-            let mut response = serve_pending_file(response, &snapshot).await;
-
-            let Some(PendingError(error)) = response.extensions_mut().remove::<PendingError>() else {
-                #[cfg(feature = "inertia")]
-                if ::inertia::axum::is_render(&response) && response.extensions().get::<RenderRequest>().is_none() {
-                    response.extensions_mut().insert(RenderRequest(Arc::new(snapshot)));
-                }
-
-                return Ok(response);
-            };
-
-            let request = Request::from_http(axum::extract::Request::from_parts(snapshot.clone(), Body::empty()));
-            // Renderers and responders are application code, and nothing outside this boundary catches their panics...
-            let mut rendered = std::panic::catch_unwind(AssertUnwindSafe(|| handler.respond(error, &request)))
-                .unwrap_or_else(|panic| handler.render_panic(panic::into_error(&*panic), &request));
-            keep_headers(response.headers(), rendered.headers_mut());
-
-            let mut rendered = serve_pending_file(rendered, &snapshot).await;
-            if let Some(PendingError(failed)) = rendered.extensions_mut().remove::<PendingError>() {
-                let mut built_in = handler.render_failed_renderer(&failed, &request);
-                keep_handled(&rendered, &mut built_in);
-                rendered = built_in;
-            }
-
-            Ok(rendered)
-        })
-    }
-}
-
-async fn serve_pending_file(mut response: Response, request: &http::request::Parts) -> Response {
-    if let Some(PendingFile(file)) = response.extensions_mut().remove::<PendingFile>() {
-        let request = axum::extract::Request::from_parts(request.clone(), Body::empty());
-
-        match file.serve(request).await {
-            Some(mut served) => {
-                crate::http::response_headers::apply(served.headers_mut(), file.headers());
-                return in_place_of(&response, served);
-            }
-            None => {
-                response.extensions_mut().insert(PendingError(Arc::new(abort(404))));
-            }
-        }
-    }
-
-    if let Some(crate::storage::web::PendingStorage(file)) = response.extensions_mut().remove() {
-        match file.serve(&request.method, &request.headers).await {
-            Ok(served) => return in_place_of(&response, served),
-            Err(error) => {
-                response.extensions_mut().insert(PendingError(Arc::new(error)));
-            }
-        }
-    }
-
-    response
-}
-
-fn in_place_of(placeholder: &Response, mut served: Response) -> Response {
-    if served.status() == StatusCode::OK {
-        *served.status_mut() = placeholder.status();
-    }
-    keep_headers(placeholder.headers(), served.headers_mut());
-    keep_handled(placeholder, &mut served);
-
-    served
-}
-
-fn keep_handled(rendered: &Response, response: &mut Response) {
-    if let Some(handled) = rendered.extensions().get::<Handled>() {
-        response.extensions_mut().insert(handled.clone());
-    }
-}
-
-fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
-    const BODY_HEADERS: [HeaderName; 5] = [
-        header::CONTENT_TYPE,
-        header::CONTENT_LENGTH,
-        header::CONTENT_ENCODING,
-        header::CONTENT_RANGE,
-        header::TRANSFER_ENCODING,
-    ];
-
-    append_missing(placeholder, response, &BODY_HEADERS);
-}
-
-fn append_missing(headers: &HeaderMap, response: &mut HeaderMap, skipped: &[HeaderName]) {
+pub(super) fn append_missing(headers: &HeaderMap, response: &mut HeaderMap, skipped: &[HeaderName]) {
     for name in headers.keys() {
         if !response.contains_key(name) && !skipped.contains(name) {
             for value in headers.get_all(name) {

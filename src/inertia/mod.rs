@@ -359,7 +359,7 @@ fn render_prop_failure(error: Error, request: Option<&Arc<http::request::Parts>>
     match (Context::current(), request) {
         (Some(context), Some(parts)) => {
             let request = Request::from_http(http::Request::from_parts(Parts::clone(parts), Body::empty()));
-            context.exceptions().respond(Arc::new(error), &request)
+            context.exceptions().respond(error, &request)
         }
         _ => error.into_response(),
     }
