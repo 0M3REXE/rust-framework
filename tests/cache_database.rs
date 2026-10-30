@@ -456,22 +456,37 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
 /// A counter incremented inside a transaction sees the latest value, even when another connection
 /// changed it after the transaction's snapshot. A snapshot read would retry the increment forever.
 #[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
+/// MariaDB 11.6+ refuses a locking read of a row changed since the transaction's snapshot, so there
+/// the transaction retries, and its second attempt reads the changed row.
 async fn transaction_increment_contract() -> laravel::Result<()> {
+    let connection = db::default_connection()?;
+    let mariadb = connection.driver() == Driver::MySql
+        && connection
+            .query("SELECT VERSION() LIKE '%MariaDB%'")
+            .scalar::<i64>()
+            .await?
+            == Some(1);
     cache::put("hits", 1, MINUTE).await?;
-    db::transaction(async |_| {
-        assert_eq!(cache::get::<i64>("hits").await?, Some(1));
-        db::default_connection()?
-            .outside_transaction()
-            .query("UPDATE omega_cache SET value = '5'")
-            .update()
-            .await?;
-        let incremented = tokio::time::timeout(std::time::Duration::from_secs(5), cache::increment("hits", 1))
-            .await
-            .expect("the increment must not retry a stale read forever")?;
-        assert_eq!(incremented, Some(6));
-        Ok(())
-    })
-    .await?;
+    let attempts = std::sync::atomic::AtomicU32::new(0);
+    connection
+        .transaction_with_attempts(2, async |_| {
+            let first = attempts.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0;
+            assert_eq!(cache::get::<i64>("hits").await?, Some(if first { 1 } else { 5 }));
+            if first {
+                db::default_connection()?
+                    .outside_transaction()
+                    .query("UPDATE omega_cache SET value = '5'")
+                    .update()
+                    .await?;
+            }
+            let incremented = tokio::time::timeout(std::time::Duration::from_secs(5), cache::increment("hits", 1))
+                .await
+                .expect("the increment must not retry a stale read forever")?;
+            assert_eq!(incremented, Some(6));
+            Ok(())
+        })
+        .await?;
+    assert_eq!(attempts.into_inner(), if mariadb { 2 } else { 1 });
     assert_eq!(cache::get::<i64>("hits").await?, Some(6));
     Ok(())
 }
