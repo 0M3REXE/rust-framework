@@ -747,202 +747,218 @@ impl ApplicationBuilder {
     /// routes for the same method and URI. Each error lists every problem of
     /// its kind. Building also checks console commands, scheduled tasks, log
     /// channels, the session driver, and cache stores. See [`StartupError`].
-    pub fn try_create(mut self) -> Result<Application, StartupError> {
+    pub fn try_create(self) -> Result<Application, StartupError> {
         crate::exceptions::panic::capture_locations();
         crate::tls::install_crypto_provider();
 
-        let mut providers = std::mem::take(&mut self.framework_providers);
-        providers.extend(self.providers.clone());
+        let Self {
+            env,
+            env_vars,
+            config_files,
+            registrations,
+            booted,
+            providers: application_providers,
+            framework_providers: mut providers,
+        } = self;
+        providers.extend(application_providers.clone());
 
-        let (config, dotenv) = self.read_config(&providers)?;
-        let (registrar, drivers) = self.register(&providers, &config)?;
+        let mut env = env.unwrap_or_else(Env::from_process);
+        env.set(env_vars);
+        let (config, dotenv) = read_config(env, config_files, &providers)?;
+        let registered = register(registrations, &providers, &config)?;
 
-        self.assemble(registrar, drivers, providers, config, dotenv)
+        assemble(registered, providers, application_providers, booted, config, dotenv)
+    }
+}
+
+fn read_config(
+    mut env: Env,
+    config_files: Vec<ConfigFile>,
+    providers: &Providers,
+) -> Result<(Arc<Config>, Option<Arc<str>>), StartupError> {
+    let mut config = Config::from_env(&env);
+    for provider in providers.iter() {
+        provider.provider.config(&mut config, &env);
+    }
+    config.discover("app", &env);
+    for configure in config_files {
+        configure(&mut config, &env);
     }
 
-    fn read_config(&mut self, providers: &Providers) -> Result<(Arc<Config>, Option<Arc<str>>), StartupError> {
-        let mut env = self.env.take().unwrap_or_else(Env::from_process);
-        env.set(std::mem::take(&mut self.env_vars));
-        let mut config = Config::from_env(&env);
-        for provider in providers.iter() {
-            provider.provider.config(&mut config, &env);
-        }
-        config.discover("app", &env);
-        for configure in std::mem::take(&mut self.config_files) {
-            configure(&mut config, &env);
-        }
-
-        config.validate_env(&env)?;
-        if let Some(destination) = config.logging.duplicate_destination() {
-            return Err(StartupError::DuplicateLogChannel(destination.name()));
-        }
-
-        Ok((Arc::new(config), env.take_dotenv().map(Arc::from)))
+    config.validate_env(&env)?;
+    if let Some(destination) = config.logging.duplicate_destination() {
+        return Err(StartupError::DuplicateLogChannel(destination.name()));
     }
 
-    fn register(
-        &mut self,
-        providers: &Providers,
-        config: &Arc<Config>,
-    ) -> Result<(Registrar, RegisteredDrivers), StartupError> {
-        let mut registrar = Registrar::new(Arc::clone(config));
-        for provider in providers.iter() {
-            registrar.provider(Some(provider.name));
-            provider.provider.register(&mut registrar);
-        }
-        registrar.provider(None);
-        registrar.discover_services("app");
-        registrar.events.discover("app");
-        registrar.auth.discover("app");
-        registrar.commands.discover("app");
-        for register in std::mem::take(&mut self.registrations) {
-            register(&mut registrar, config);
-        }
-        if !registrar.conflicts.is_empty() {
-            return Err(StartupError::Services(std::mem::take(&mut registrar.conflicts)));
-        }
+    Ok((Arc::new(config), env.take_dotenv().map(Arc::from)))
+}
 
-        let (auth, auth_problems) = std::mem::take(&mut registrar.auth)
-            .finish()
-            .map_err(StartupError::Auth)?;
-        registrar.auth_pages = auth.pages;
-        registrar.auth_problems = auth_problems;
-        registrar.instance(auth);
-
-        std::mem::take(&mut registrar.sessions)
-            .register(&mut registrar)
-            .map_err(|error| StartupError::Session(error.to_string()))?;
-        let cache_drivers = std::mem::take(&mut registrar.cache)
-            .register(&registrar)
-            .map_err(|error| StartupError::Cache(error.to_string()))?;
-        let queue_drivers = std::mem::take(&mut registrar.queue)
-            .register(&registrar)
-            .map_err(StartupError::Queue)?;
-        crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
-        crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
-        let mail_drivers = std::mem::take(&mut registrar.mail)
-            .register(config)
-            .map_err(StartupError::Mail)?;
-        crate::sms::validate(config).map_err(StartupError::Sms)?;
-
-        registrar.commands.validate().map_err(StartupError::Commands)?;
-        registrar
-            .schedule
-            .validate(&registrar.commands)
-            .map_err(StartupError::Schedule)?;
-        let schedule = std::mem::take(&mut registrar.schedule);
-        registrar.instance(schedule);
-        registrar.ticks.validate().map_err(StartupError::Ticks)?;
-        let ticks = std::mem::take(&mut registrar.ticks);
-        registrar.instance(ticks);
-        #[cfg(feature = "database")]
-        {
-            let migrations = std::mem::take(&mut registrar.migrations);
-            migrations.validate().map_err(StartupError::Migrations)?;
-            registrar.instance(migrations);
-        }
-        registrar.register_events();
-
-        Ok((
-            registrar,
-            RegisteredDrivers {
-                cache: cache_drivers,
-                mail: mail_drivers,
-                queue: queue_drivers,
-            },
-        ))
+fn register(
+    registrations: Vec<Registration>,
+    providers: &Providers,
+    config: &Arc<Config>,
+) -> Result<Registered, StartupError> {
+    let mut registrar = Registrar::new(Arc::clone(config));
+    for provider in providers.iter() {
+        registrar.provider(Some(provider.name));
+        provider.provider.register(&mut registrar);
+    }
+    registrar.provider(None);
+    registrar.discover_services("app");
+    registrar.events.discover("app");
+    registrar.auth.discover("app");
+    registrar.commands.discover("app");
+    for register in registrations {
+        register(&mut registrar, config);
+    }
+    if !registrar.conflicts.is_empty() {
+        return Err(StartupError::Services(std::mem::take(&mut registrar.conflicts)));
     }
 
-    fn assemble(
-        self,
-        registrar: Registrar,
-        drivers: RegisteredDrivers,
-        providers: Providers,
-        config: Arc<Config>,
-        dotenv: Option<Arc<str>>,
-    ) -> Result<Application, StartupError> {
-        let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
-        let Registrar {
-            bindings,
-            middleware,
-            mut routing,
-            views,
-            logging: log_layers,
-            exceptions,
-            commands,
-            auth_pages,
-            mut auth_problems,
-            ..
-        } = registrar;
-        let views = views.build(&config);
+    let (auth, auth_problems) = std::mem::take(&mut registrar.auth)
+        .finish()
+        .map_err(StartupError::Auth)?;
+    let auth_pages = auth.pages;
+    registrar.instance(auth);
 
-        let encrypter = Encrypter::from_config(&config.app);
-        let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
-        let boundary = ResponseBoundary::new(Arc::clone(&handler));
+    std::mem::take(&mut registrar.sessions)
+        .register(&mut registrar)
+        .map_err(|error| StartupError::Session(error.to_string()))?;
+    let cache_drivers = std::mem::take(&mut registrar.cache)
+        .register(&registrar)
+        .map_err(|error| StartupError::Cache(error.to_string()))?;
+    let queue_drivers = std::mem::take(&mut registrar.queue)
+        .register(&registrar)
+        .map_err(StartupError::Queue)?;
+    crate::queue::validate(&config.queue).map_err(StartupError::Queue)?;
+    crate::broadcast::validate(config).map_err(StartupError::Broadcast)?;
+    let mail_drivers = std::mem::take(&mut registrar.mail)
+        .register(config)
+        .map_err(StartupError::Mail)?;
+    crate::sms::validate(config).map_err(StartupError::Sms)?;
 
-        let health_path = routing.health.clone();
-        let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
-        crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
-        let files = routing.collect();
-        let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
-            .map_err(StartupError::Routes)?;
-        auth_problems.extend(auth_pages.check_routes(&table));
-        if let Some(health) = &health_path {
-            let shadowed = shadowed_by_health_check(&table, health);
-            if !shadowed.is_empty() {
-                return Err(StartupError::Routes(shadowed));
-            }
-        }
-
-        let shared = Arc::new_cyclic(|shared| Shared {
-            commands,
-            routes: Arc::new(table),
-            services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
-            boot: Arc::new(Boot::new(Weak::clone(shared), providers, self.booted)),
-            encrypter: AppEncrypter::new(encrypter),
-            config,
-            views,
-            assets,
-            exceptions: handler,
-            shutdown: Shutdown::new(),
-            clock: Clock::default(),
-            process_fakes: Arc::default(),
-            http_client_fakes: Arc::default(),
-            broadcast_fakes: Arc::default(),
-            auth_problems,
-        });
-        if let Some(factories) = drivers.cache {
-            let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
-            shared.services.insert(Arc::new(manager));
-        }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
-        shared.services.insert(Arc::new(mail));
-        shared
-            .services
-            .insert(Arc::new(crate::sms::SmsManager::new(&shared.config.sms)));
-        shared.services.insert(Arc::new(crate::notification::Fakes::default()));
-        if !queue_bound {
-            let manager =
-                crate::queue::QueueManager::new(&shared.config.queue, drivers.queue, shared.services.container());
-            shared.services.insert(Arc::new(manager));
-        }
-        crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
-        let router = middleware.global.apply_to_router(router);
-        let kernel = Kernel {
-            app: Arc::clone(&shared),
-            proxies: middleware.proxies.on_laravel_cloud(shared.config.app.laravel_cloud),
-            health: health_path,
-        };
-        let router = kernel::wrap(router, kernel, boundary);
-
-        Ok(Application {
-            router,
-            shared,
-            providers: self.providers,
-            log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
-            dotenv,
-        })
+    registrar.commands.validate().map_err(StartupError::Commands)?;
+    registrar
+        .schedule
+        .validate(&registrar.commands)
+        .map_err(StartupError::Schedule)?;
+    let schedule = std::mem::take(&mut registrar.schedule);
+    registrar.instance(schedule);
+    registrar.ticks.validate().map_err(StartupError::Ticks)?;
+    let ticks = std::mem::take(&mut registrar.ticks);
+    registrar.instance(ticks);
+    #[cfg(feature = "database")]
+    {
+        let migrations = std::mem::take(&mut registrar.migrations);
+        migrations.validate().map_err(StartupError::Migrations)?;
+        registrar.instance(migrations);
     }
+    registrar.register_events();
+
+    Ok(Registered {
+        registrar,
+        auth_pages,
+        auth_problems,
+        cache: cache_drivers,
+        mail: mail_drivers,
+        queue: queue_drivers,
+    })
+}
+
+fn assemble(
+    registered: Registered,
+    providers: Providers,
+    application_providers: Providers,
+    booted: Vec<boot::Booted>,
+    config: Arc<Config>,
+    dotenv: Option<Arc<str>>,
+) -> Result<Application, StartupError> {
+    let Registered {
+        registrar,
+        auth_pages,
+        mut auth_problems,
+        cache,
+        mail,
+        queue,
+    } = registered;
+    let queue_bound = registrar.is_bound::<crate::queue::QueueManager>();
+    let Registrar {
+        bindings,
+        middleware,
+        mut routing,
+        views,
+        logging: log_layers,
+        exceptions,
+        commands,
+        ..
+    } = registrar;
+    let views = views.build(&config);
+
+    let encrypter = Encrypter::from_config(&config.app);
+    let handler = Arc::new(ExceptionHandler::new(exceptions, config.app.debug));
+    let boundary = ResponseBoundary::new(Arc::clone(&handler));
+
+    let health_path = routing.health.clone();
+    let assets = Arc::new(Assets::new(std::mem::take(&mut routing.assets), config.app.debug));
+    crate::storage::web::validate(&config.filesystems).map_err(StartupError::Routes)?;
+    let files = routing.collect();
+    let (router, table) = table::compile(files, &middleware, &boundary, &config.app.public_path(""), &assets)
+        .map_err(StartupError::Routes)?;
+    auth_problems.extend(auth_pages.check_routes(&table));
+    if let Some(health) = &health_path {
+        let shadowed = shadowed_by_health_check(&table, health);
+        if !shadowed.is_empty() {
+            return Err(StartupError::Routes(shadowed));
+        }
+    }
+
+    let shared = Arc::new_cyclic(|shared| Shared {
+        commands,
+        routes: Arc::new(table),
+        services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
+        boot: Arc::new(Boot::new(Weak::clone(shared), providers, booted)),
+        encrypter: AppEncrypter::new(encrypter),
+        config,
+        views,
+        assets,
+        exceptions: handler,
+        shutdown: Shutdown::new(),
+        clock: Clock::default(),
+        process_fakes: Arc::default(),
+        http_client_fakes: Arc::default(),
+        broadcast_fakes: Arc::default(),
+        auth_problems,
+    });
+    if let Some(factories) = cache {
+        let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
+        shared.services.insert(Arc::new(manager));
+    }
+    let mail = crate::mail::MailManager::new(&shared.config.mail, mail, shared.services.container());
+    shared.services.insert(Arc::new(mail));
+    shared
+        .services
+        .insert(Arc::new(crate::sms::SmsManager::new(&shared.config.sms)));
+    shared.services.insert(Arc::new(crate::notification::Fakes::default()));
+    if !queue_bound {
+        let manager = crate::queue::QueueManager::new(&shared.config.queue, queue, shared.services.container());
+        shared.services.insert(Arc::new(manager));
+    }
+    crate::task::ticks::check_dependencies(&shared).map_err(StartupError::Ticks)?;
+    let router = middleware.global.apply_to_router(router);
+    let kernel = Kernel {
+        app: Arc::clone(&shared),
+        proxies: middleware.proxies.on_laravel_cloud(shared.config.app.laravel_cloud),
+        health: health_path,
+    };
+    let router = kernel::wrap(router, kernel, boundary);
+
+    Ok(Application {
+        router,
+        shared,
+        providers: application_providers,
+        log_layers: Arc::new(logging::PendingLayers::new(log_layers)),
+        dotenv,
+    })
 }
 
 /// The routes the health check answers before routing can reach them, as problems.
@@ -964,7 +980,11 @@ fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
         .collect()
 }
 
-struct RegisteredDrivers {
+/// What the providers and the application registered, checked and ready to assemble.
+struct Registered {
+    registrar: Registrar,
+    auth_pages: crate::auth::Pages,
+    auth_problems: Vec<String>,
     cache: Option<crate::cache::Factories>,
     mail: crate::mail::Factories,
     queue: crate::queue::Factories,
