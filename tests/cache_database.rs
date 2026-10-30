@@ -9,6 +9,7 @@ use laravel::config::database::ConnectionConfig;
 use laravel::db::{self, AnyConnection, DatabaseManager, Driver};
 use laravel::testing::MakesConsoleRequests;
 
+use crate::cache::eventually;
 use crate::support::TempDir;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -685,17 +686,6 @@ fn server(directory: &TempDir, store: DatabaseStore) -> Application {
                 .add_store("database", store.table("omega_cache").lock_table("omega_cache_locks"));
         })
         .create()
-}
-
-async fn eventually(mut done: impl AsyncFnMut() -> laravel::Result<bool>) -> laravel::Result<bool> {
-    for _ in 0..200 {
-        if done().await? {
-            return Ok(true);
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-
-    Ok(false)
 }
 
 #[tokio::test]
