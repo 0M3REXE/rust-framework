@@ -157,24 +157,13 @@ impl JobOptions {
 pub struct JobId(uuid::Uuid);
 
 impl JobId {
-    pub(crate) fn generate() -> Result<Self> {
-        time_ordered_uuid().map(Self)
+    pub(crate) fn generate() -> Self {
+        Self(crate::str::uuid7())
     }
 
     pub(crate) const fn into_uuid(self) -> uuid::Uuid {
         self.0
     }
-}
-
-pub(crate) fn time_ordered_uuid() -> Result<uuid::Uuid> {
-    let mut random = [0_u8; 10];
-    getrandom::fill(&mut random).map_err(|error| Error::msg(500, format!("couldn't generate an ID: {error}")))?;
-    let millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-
-    Ok(uuid::Builder::from_unix_timestamp_millis(u64::try_from(millis).unwrap_or(u64::MAX), &random).into_uuid())
 }
 
 impl fmt::Display for JobId {
@@ -420,9 +409,9 @@ mod tests {
 
     #[test]
     fn job_ids_are_ordered_by_time_and_round_trip_as_text() {
-        let first = JobId::generate().unwrap();
+        let first = JobId::generate();
         std::thread::sleep(Duration::from_millis(2));
-        let second = JobId::generate().unwrap();
+        let second = JobId::generate();
 
         assert!(first < second);
         assert_eq!(first.to_string().parse::<JobId>().unwrap(), first);

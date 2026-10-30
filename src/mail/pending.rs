@@ -400,7 +400,7 @@ fn prepare<M: Mailable>(context: &Context, mailable: M, envelope: Envelope) -> R
 
 /// Build and render a mailable in a `mail.render` span...
 pub(super) fn render<M: Mailable>(context: &Context, mailable: M, envelope: Envelope) -> Result<Email> {
-    let id = crate::queue::time_ordered_uuid()?.to_string();
+    let id = crate::str::uuid7().to_string();
     let span = tracing::debug_span!(
         target: MAIL_TARGET,
         "mail",

@@ -31,8 +31,8 @@ use self::unsupported::Store;
 pub struct BatchId(uuid::Uuid);
 
 impl BatchId {
-    pub(crate) fn generate() -> Result<Self> {
-        super::job::time_ordered_uuid().map(Self)
+    pub(crate) fn generate() -> Self {
+        Self(crate::str::uuid7())
     }
 
     pub(crate) const fn into_uuid(self) -> uuid::Uuid {
@@ -795,13 +795,11 @@ pub struct PendingBatch {
 impl PendingBatch {
     #[track_caller]
     pub(super) fn new<Kind>(jobs: impl IntoBatchJobs<Kind>) -> Self {
-        let spec = BatchId::generate().and_then(|id| {
-            Ok(BatchSpec {
-                id,
-                name: None,
-                jobs: jobs.into_chains()?,
-                options: Options::default(),
-            })
+        let spec = jobs.into_chains().map(|jobs| BatchSpec {
+            id: BatchId::generate(),
+            name: None,
+            jobs,
+            options: Options::default(),
         });
 
         Self {

@@ -36,7 +36,7 @@ impl EncodedJob {
             .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
-            id: JobId::generate()?,
+            id: JobId::generate(),
             job: J::NAME.to_owned(),
             data,
             debounce_id,

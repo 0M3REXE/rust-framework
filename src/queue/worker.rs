@@ -133,10 +133,9 @@ impl Worker {
 
         let failed = job.fail(&error).await?;
         if failed == Failed::Removed {
-            let id = match field("id").and_then(|id| id.parse().ok()) {
-                Some(id) => id,
-                None => JobId::generate()?,
-            };
+            let id = field("id")
+                .and_then(|id| id.parse().ok())
+                .unwrap_or_else(JobId::generate);
             self.record(job, id, &error).await;
         }
         let reservation = match failed {
