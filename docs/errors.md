@@ -417,7 +417,7 @@ Packages configure their own errors through `app.exceptions()` in their service 
 In renderers, reporters, and tests, you can look inside an `Error`:
 
 ```rust
-error.status();                         // its explicit status, or 500; type statuses are resolved when rendered
+error.status();                         // its explicit status, else its type's #[status], else 500
 error.is::<PaymentFailed>();            // whether it's of a type
 error.downcast_ref::<PaymentFailed>();  // the error, as its type
 error.chain();                          // its context, then the error and the errors that caused it
