@@ -39,7 +39,7 @@ async fn the_application_returns_a_successful_response(app: Application) {
 
 `get` makes a `GET` request, and `assert_ok` asserts a `200` status code. Requests go through middleware, routing, and error handling without opening a socket or running a server.
 
-The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for commands and `RunsJobs` for [testing jobs](queues.md#testing-a-job). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
+The request methods come from the `MakesHttpRequests` trait. `laravel::testing::prelude` brings it in with everything in the [prelude](README.md#the-prelude), along with `MakesConsoleRequests` for commands, `RunsJobs` for [testing jobs](queues.md#testing-a-job), and `InteractsWithDatabase` for [the database](#testing-the-database). The examples on this page assume it. Without it, import the traits from `laravel::testing`.
 
 <a name="testing-console-commands"></a>
 ## Testing console commands
