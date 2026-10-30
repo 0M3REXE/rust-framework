@@ -148,38 +148,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
     });
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
-    let authorize = authorize.map(|authorize| {
-        let body = match authorize {
-            Authorize::Public => quote!(::core::future::ready(::core::result::Result::Ok(true))),
-            Authorize::Policy { ability, models } => {
-                let bindings: Vec<_> = (0..models.len())
-                    .map(|index| quote::format_ident!("__laravel_model_{index}"))
-                    .collect();
-                let arguments = match bindings.as_slice() {
-                    [] => quote!(()),
-                    [model] => quote!(&#model),
-                    models => quote!((#(&#models),*)),
-                };
-                quote! {
-                    async move {
-                        #(let #bindings = request.model(#models).await?;)*
-                        request.authorize(#ability, #arguments).await?;
-                        ::core::result::Result::Ok(true)
-                    }
-                }
-            }
-        };
-        quote! {
-            impl #impl_generics ::laravel::validation::ValidatesRequest for #name #ty_generics #where_clause {
-                fn authorize(
-                    request: &::laravel::http::Request,
-                ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
-                    let _ = request;
-                    #body
-                }
-            }
-        }
-    });
+    let authorize = authorize.map(|authorize| authorize.implementation(&input));
     Ok(quote! {
         impl #impl_generics ::laravel::validation::Validate for #name #ty_generics #where_clause {
             fn declared_rules() -> ::laravel::validation::Rules {
@@ -239,6 +208,44 @@ impl Parse for Authorize {
         }
 
         Ok(Self::Policy { ability, models })
+    }
+}
+
+impl Authorize {
+    /// The `ValidatesRequest` impl that authorizes the input's submitter.
+    fn implementation(&self, input: &DeriveInput) -> TokenStream {
+        let name = &input.ident;
+        let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+        let body = match self {
+            Self::Public => quote!(::core::future::ready(::core::result::Result::Ok(true))),
+            Self::Policy { ability, models } => {
+                let bindings: Vec<_> = (0..models.len())
+                    .map(|index| quote::format_ident!("__laravel_model_{index}"))
+                    .collect();
+                let arguments = match bindings.as_slice() {
+                    [] => quote!(()),
+                    [model] => quote!(&#model),
+                    models => quote!((#(&#models),*)),
+                };
+                quote! {
+                    async move {
+                        #(let #bindings = request.model(#models).await?;)*
+                        request.authorize(#ability, #arguments).await?;
+                        ::core::result::Result::Ok(true)
+                    }
+                }
+            }
+        };
+        quote! {
+            impl #impl_generics ::laravel::validation::ValidatesRequest for #name #ty_generics #where_clause {
+                fn authorize(
+                    request: &::laravel::http::Request,
+                ) -> impl ::core::future::Future<Output = ::laravel::Result<bool>> + ::core::marker::Send {
+                    let _ = request;
+                    #body
+                }
+            }
+        }
     }
 }
 
