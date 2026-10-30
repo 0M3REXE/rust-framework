@@ -77,7 +77,7 @@ impl<J: Job> PendingDispatch<J> {
     }
 
     /// Keep the job from running for a while, as `10.minutes()`, or until a time, as a
-    /// [`Timestamp`]. The `sync` connection runs the job straight away regardless, and an SQS FIFO
+    /// [`Timestamp`](crate::time::Timestamp). The `sync` connection runs the job straight away regardless, and an SQS FIFO
     /// queue refuses a delayed job.
     pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
