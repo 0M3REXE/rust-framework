@@ -8,7 +8,7 @@ use comfy_table::{
 use super::Verbosity;
 use super::markup::Colors;
 use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, PasswordPrompt, Prompt};
-use super::theme::Tone;
+use super::theme::{Status, Tone};
 
 /// A command's output and interactive input.
 ///
@@ -338,7 +338,7 @@ impl Console {
     /// Display an informational message on stderr with a blue dot.
     /// Captured and redirected output is a plain line.
     pub fn info(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), "●", Tone::Info);
+        self.message(Status::Info, message.as_ref());
     }
 
     /// Display a successful operation on stderr with a green solid diamond.
@@ -350,7 +350,7 @@ impl Console {
     /// # }
     /// ```
     pub fn success(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), "◆", Tone::Success);
+        self.message(Status::Success, message.as_ref());
     }
 
     /// Display a step in a process on stderr with a green hollow diamond.
@@ -361,19 +361,19 @@ impl Console {
     /// # }
     /// ```
     pub fn step(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), "◇", Tone::Success);
+        self.message(Status::Step, message.as_ref());
     }
 
     /// Display a warning on stderr with an amber triangle.
     /// Captured and redirected output is a plain line.
     pub fn warn(&mut self, message: impl AsRef<str>) {
-        self.message(message.as_ref(), "▲", Tone::Warning);
+        self.message(Status::Warning, message.as_ref());
     }
 
     /// Display an error on stderr with a rose square, including in quiet mode.
     /// Captured and redirected output is a plain line.
     pub fn error(&mut self, message: impl AsRef<str>) {
-        self.message_at(message.as_ref(), "■", Tone::Error, Verbosity::Quiet);
+        self.message(Status::Error, message.as_ref());
     }
 
     pub(crate) fn argument_error(&mut self, error: &clap::Error) {
@@ -441,17 +441,18 @@ impl Console {
         self.failure.take()
     }
 
-    fn message(&mut self, message: &str, marker: &str, tone: Tone) {
-        self.message_at(message, marker, tone, Verbosity::Normal);
-    }
-
-    fn message_at(&mut self, message: &str, marker: &str, tone: Tone, minimum: Verbosity) {
+    fn message(&mut self, status: Status, message: &str) {
+        let minimum = if status == Status::Error {
+            Verbosity::Quiet
+        } else {
+            Verbosity::Normal
+        };
         if self.verbosity < minimum || self.closed.contains(Stream::Stderr) {
             return;
         }
 
         let result = if self.marks_stderr() {
-            let marker = tone.paint(marker, self.stderr_colors());
+            let marker = status.paint(self.stderr_colors());
             self.try_write_line(Stream::Stderr, &marked(&marker, message))
         } else {
             self.try_write_line(Stream::Stderr, message)

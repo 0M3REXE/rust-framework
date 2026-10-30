@@ -96,6 +96,42 @@ impl Tone {
     }
 }
 
+/// A console message's kind, which picks its marker and tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Status {
+    Info,
+    Success,
+    Step,
+    Warning,
+    Error,
+}
+
+impl Status {
+    const fn marker(self) -> &'static str {
+        match self {
+            Self::Info => "●",
+            Self::Success => "◆",
+            Self::Step => "◇",
+            Self::Warning => "▲",
+            Self::Error => "■",
+        }
+    }
+
+    const fn tone(self) -> Tone {
+        match self {
+            Self::Info => Tone::Info,
+            Self::Success | Self::Step => Tone::Success,
+            Self::Warning => Tone::Warning,
+            Self::Error => Tone::Error,
+        }
+    }
+
+    /// This status's marker, in its tone.
+    pub(crate) fn paint(self, colors: Colors) -> String {
+        self.tone().paint(self.marker(), colors)
+    }
+}
+
 /// How long something took, as `12.3ms` or `1.25s`.
 pub(crate) fn elapsed(duration: std::time::Duration) -> String {
     if duration < std::time::Duration::from_secs(1) {
@@ -147,6 +183,10 @@ impl ConsoleTheme {
     fn marker(tone: Tone, marker: &str) -> String {
         style(tone).apply_to(marker).to_string()
     }
+
+    fn status(status: Status) -> String {
+        Self::marker(status.tone(), status.marker())
+    }
 }
 
 impl cliclack::Theme for ConsoleTheme {
@@ -184,40 +224,20 @@ impl cliclack::Theme for ConsoleTheme {
         }
     }
 
-    fn remark_symbol(&self) -> String {
-        Self::marker(Tone::Muted, "›")
-    }
-
     fn info_symbol(&self) -> String {
-        Self::marker(Tone::Info, "●")
+        Self::status(Status::Info)
     }
 
     fn warning_symbol(&self) -> String {
-        Self::marker(Tone::Warning, "▲")
+        Self::status(Status::Warning)
     }
 
     fn error_symbol(&self) -> String {
-        Self::marker(Tone::Error, "■")
+        Self::status(Status::Error)
     }
 
     fn active_symbol(&self) -> String {
-        Self::marker(Tone::Success, "◆")
-    }
-
-    fn submit_symbol(&self) -> String {
-        Self::marker(Tone::Success, "◇")
-    }
-
-    fn format_intro(&self, title: &str) -> String {
-        format!("{} {title}\n", self.remark_symbol())
-    }
-
-    fn format_outro(&self, message: &str) -> String {
-        format!("{} {message}\n", self.active_symbol())
-    }
-
-    fn format_outro_cancel(&self, message: &str) -> String {
-        format!("{} {message}\n", self.error_symbol())
+        Self::status(Status::Success)
     }
 
     fn format_header(&self, state: &cliclack::ThemeState, prompt: &str) -> String {

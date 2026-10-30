@@ -2,7 +2,7 @@ use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use super::Console;
-use super::theme::Tone;
+use super::theme::Status;
 
 mod update;
 pub use update::ProgressUpdate;
@@ -485,21 +485,21 @@ impl<'a> ProgressGroup<'a> {
 
         if let Some(display) = &self.display {
             let outcome = *self.outcome.get_mut().unwrap_or_else(PoisonError::into_inner);
-            let (marker, tone) = match outcome {
+            let status = match outcome {
                 End::Success => {
                     display.stop();
-                    ("◆", Tone::Success)
+                    Status::Success
                 }
                 End::Cancelled => {
                     display.cancel();
-                    ("▲", Tone::Warning)
+                    Status::Warning
                 }
                 End::Failed => {
                     display.cancel();
-                    ("■", Tone::Error)
+                    Status::Error
                 }
             };
-            let marker = tone.paint(marker, super::markup::Colors::stderr());
+            let marker = status.paint(super::markup::Colors::stderr());
             console::Term::stderr().write_line(&format!("{marker} {message}"))
         } else {
             self.write(message)
