@@ -13,7 +13,6 @@ use super::{
     Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
     SESSION_KEY,
 };
-use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
@@ -53,6 +52,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn user_type(&self) -> &'static str {
         std::any::type_name::<U>()
+    }
+
+    fn verifies_emails(&self) -> bool {
+        self.verified.is_some()
     }
 
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
@@ -284,10 +287,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
 
 /// The error a guest gets from `Authenticated<U>`.
 async fn guest(parts: &Parts) -> Result<Error> {
-    let services = parts
-        .extensions
-        .get::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
+    let services = super::services(&parts.extensions)?;
     let pages = services.resolve::<Registry>().await?.pages;
     let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
 
@@ -322,10 +322,7 @@ impl<U: Authenticatable> Auth<U> {
             extensions, headers, ..
         } = parts;
 
-        let services = extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`Auth` needs the application's services"))?;
+        let services = super::services(extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let preset = extensions.get::<RequestUser<U>>().map(|user| user.0.clone());
 

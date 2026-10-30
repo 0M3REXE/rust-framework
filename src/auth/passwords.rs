@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Authenticatable, Provider, Registry};
 use crate::cache::{CacheManager, Repository};
-use crate::container::Services;
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::hash::{self, Password};
@@ -97,11 +96,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
-        let services = parts
-            .extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`Passwords` needs the application's services"))?;
+        let services = super::services(&parts.extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let definition = registry.definition::<U>()?;
         let provider = (definition.provider)(services.clone()).await?;

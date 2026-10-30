@@ -517,19 +517,12 @@ pub trait RequestGuard: Send + Sync + 'static {
 /// some other way, such as by an API key, implement a [`RequestGuard`] instead.
 #[derive(Default)]
 pub struct AuthConfig {
-    guard: Option<Entry>,
+    guard: Option<Arc<dyn ErasedGuard>>,
     marks: pages::Marks,
 }
 
 /// Resolves a guard's provider from the container.
 pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<Arc<dyn Provider<U>>>>;
-
-struct Entry {
-    user_type: &'static str,
-    build: fn() -> Arc<dyn ErasedGuard>,
-    /// Whether the user type derives [`MustVerifyEmail`].
-    verifies_emails: bool,
-}
 
 impl AuthConfig {
     /// Log users in with the session, and remember them with a cookie, for the users a provider
@@ -541,19 +534,18 @@ impl AuthConfig {
     /// Panics when the application already has a session guard.
     #[track_caller]
     pub fn session<P: UserProvider>(&mut self) -> &mut Self {
-        if let Some(entry) = &self.guard {
+        if let Some(guard) = &self.guard {
             panic!(
                 "the session guard already logs in `{}`: an application has one session guard, so \
                  authenticate other users with a `RequestGuard`",
-                entry.user_type
+                guard.user_type()
             );
         }
 
-        self.guard = Some(Entry {
-            user_type: type_name::<P::User>(),
-            build: build::<P>,
-            verifies_emails: verification::verified_of::<P::User>().is_some(),
-        });
+        self.guard = Some(Arc::new(guard::Definition::<P::User>::new(
+            provider::<P>,
+            verification::verified_of::<P::User>(),
+        )));
         self
     }
 
@@ -584,11 +576,11 @@ impl AuthConfig {
         if !self.marks.conflicts.is_empty() {
             return Err(self.marks.conflicts);
         }
-        let verifies_emails = self.guard.as_ref().is_some_and(|entry| entry.verifies_emails);
+        let verifies_emails = self.guard.as_ref().is_some_and(|guard| guard.verifies_emails());
         let problems = self.marks.pages.check_verification(verifies_emails);
 
         let registry = Registry {
-            guard: self.guard.map(|entry| (entry.build)()),
+            guard: self.guard,
             pages: self.marks.pages,
         };
 
@@ -599,7 +591,7 @@ impl AuthConfig {
 impl fmt::Debug for AuthConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthConfig")
-            .field("session", &self.guard.as_ref().map(|entry| entry.user_type))
+            .field("session", &self.guard.as_ref().map(|guard| guard.user_type()))
             .field("pages", &self.marks.pages)
             .finish()
     }
@@ -654,6 +646,9 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// The name of the guard's user type.
     fn user_type(&self) -> &'static str;
 
+    /// Whether the user type derives [`MustVerifyEmail`].
+    fn verifies_emails(&self) -> bool;
+
     /// The ID of the request's user, as JSON, or `None` for a guest.
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>>;
 
@@ -692,7 +687,7 @@ pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>>
     if request.extension::<crate::session::Session>().is_none() {
         return Ok(None);
     }
-    let Some(guard) = middleware::services(request)?
+    let Some(guard) = services(&request.parts().extensions)?
         .resolve::<Registry>()
         .await?
         .guard
@@ -723,11 +718,11 @@ pub(crate) async fn check_password(request: &Request, password: &crate::hash::Pa
         .await
 }
 
-fn build<P: UserProvider>() -> Arc<dyn ErasedGuard> {
-    Arc::new(guard::Definition::<P::User>::new(
-        provider::<P>,
-        verification::verified_of::<P::User>(),
-    ))
+/// The application's services, which authentication resolves its guard and provider from.
+fn services(extensions: &http::Extensions) -> Result<&Services> {
+    extensions
+        .get::<Services>()
+        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
 }
 
 /// A user's ID as a string, as cache keys and links hold it.
