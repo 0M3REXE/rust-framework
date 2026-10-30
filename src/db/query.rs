@@ -864,7 +864,17 @@ pub(super) fn explain_busy<DB: Backend>(error: crate::Error, waiting: Waiting) -
     if !matches!(DB::DRIVER, Driver::Sqlite) || !DB::retryable(&error) {
         return error;
     }
+    // SQLITE_BUSY_SNAPSHOT: SQLite fails it at once, without waiting for the busy timeout...
+    let snapshot = error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(sqlx::error::DatabaseError::code)
+        .is_some_and(|code| code == "517");
     let message = match waiting {
+        _ if snapshot => {
+            "another connection wrote to the SQLite database after this transaction read it, so this transaction \
+             can't write. Retry the transaction, such as with `transaction_with_attempts`"
+        }
         Waiting::Pooled { in_transaction: true } => {
             "the SQLite database is locked by another write. This task has a transaction open, and SQLite allows \
              one writer, so once that transaction has written, a write on another connection to the same database \

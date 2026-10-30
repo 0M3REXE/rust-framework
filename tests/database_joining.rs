@@ -529,6 +529,41 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
     .await
 }
 
+#[tokio::test]
+async fn a_sqlite_write_after_another_connection_committed_says_to_retry() -> laravel::Result<()> {
+    let directory = TempDir::new("database-joining-snapshot");
+    let options = db::sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(directory.join("app.sqlite"))
+        .create_if_missing(true)
+        .journal_mode(db::sqlx::sqlite::SqliteJournalMode::Wal);
+    let app = application(ConnectionConfig::sqlite(options));
+
+    app.scope(async || {
+        create_tables().await?;
+        let error = db::transaction(async |_| {
+            assert_eq!(count("sources").await?, 0, "the read starts the transaction's snapshot");
+            db::default_connection()?
+                .outside_transaction()
+                .query("INSERT INTO sources (id) VALUES (1)")
+                .insert()
+                .await?;
+            db::query!("INSERT INTO sources (id) VALUES (2)").insert().await?;
+            Ok(())
+        })
+        .await
+        .expect_err("the transaction's snapshot is stale");
+        assert!(
+            error
+                .to_string()
+                .starts_with("another connection wrote to the SQLite database"),
+            "{error}"
+        );
+        assert!(error.to_string().contains("transaction_with_attempts"), "{error}");
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_dropped_savepoint_leaves_the_outer_transaction_usable() -> laravel::Result<()> {
     let directory = TempDir::new("database-joining-dropped-savepoint");

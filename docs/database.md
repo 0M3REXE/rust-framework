@@ -764,7 +764,7 @@ tx.after_commit(async || Ok(())).await?;
 tx.commit().await?;
 ```
 
-Inside a nested transaction, the callback waits for the outermost commit, and Laravel Omega discards it if the nested transaction rolls back. Callbacks run in the order you registered them.
+Inside a nested transaction, the callback waits for the outermost commit, and Laravel Omega discards it if the nested transaction rolls back. A transaction's callbacks run in the order you registered them, after those of the transactions nested in it.
 
 `db::after_commit` and held events belong to the innermost transaction whose closure or `scope` is running, or to its open savepoint, whatever its connection. A transaction you begin on another connection inside a transaction's closure commits on its own, so its callbacks run when it commits, whatever happens to the outer transaction:
 

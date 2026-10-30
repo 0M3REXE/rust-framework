@@ -132,11 +132,13 @@ impl Lock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
     {
+        let (guard, callback) = self.release_on_drop(callback);
         if !self.acquire().await? {
+            guard.disarm();
             return Ok(None);
         }
 
-        self.run_and_release(callback).await.map(Some)
+        self.run_and_release(guard, callback).await.map(Some)
     }
 
     /// Wait up to `wait` for the lock, trying again every [`between_attempts`](Self::between_attempts).
@@ -234,7 +236,10 @@ impl Lock {
         self.store.as_ref()
     }
 
-    async fn run_and_release<T, F, Fut>(&self, callback: F) -> Result<T>
+    /// Arm the release for a caller that stops waiting, before it takes the lock, because the store
+    /// can take the lock before the caller stops waiting for its answer. Releasing a lock this owner
+    /// never took does nothing. Returns the callback's future, which isn't run until awaited.
+    fn release_on_drop<T, F, Fut>(&self, callback: F) -> (ReleaseOnDrop<'_>, impl Future<Output = Result<T>>)
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<T>>,
@@ -242,15 +247,23 @@ impl Lock {
         // A commit the callback began can outlive it, so a release after the caller stops waiting
         // waits for that commit...
         #[cfg(feature = "database")]
-        let (commits, callback) = crate::db::callbacks::Commits::track(callback());
+        let (commits, callback) = crate::db::callbacks::Commits::track(async move { callback().await });
         #[cfg(not(feature = "database"))]
-        let callback = callback();
+        let callback = async move { callback().await };
         let guard = ReleaseOnDrop {
             lock: Some(self),
             context: super::repository::context(),
             #[cfg(feature = "database")]
             commits,
         };
+        (guard, callback)
+    }
+
+    async fn run_and_release<T>(
+        &self,
+        guard: ReleaseOnDrop<'_>,
+        callback: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
         let result = callback.await;
         let released = self.release().await;
         guard.disarm();
@@ -341,9 +354,10 @@ impl Block<'_> {
         Fut: Future<Output = Result<T>>,
     {
         let lock = self.lock;
+        let (guard, callback) = lock.release_on_drop(callback);
         self.await?;
 
-        lock.run_and_release(callback).await
+        lock.run_and_release(guard, callback).await
     }
 
     async fn acquire(self) -> Result<()> {

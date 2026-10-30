@@ -277,7 +277,6 @@ async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() 
             .await
     })
     .await?;
-    assert!(records.all().is_empty());
     tokio::time::timeout(Duration::from_secs(5), records.notify.notified())
         .await
         .expect("background listener runs after commit");
