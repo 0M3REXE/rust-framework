@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::http::{IntoResponse, Response};
 use axum::body::Body;
-use http::{HeaderMap, HeaderValue, Method, header};
+use http::{HeaderValue, Method, header};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
@@ -44,10 +44,6 @@ pub struct File {
 
 impl File {
     super::response_headers::header_methods!(headers);
-
-    pub(crate) const fn headers(&self) -> &HeaderMap {
-        self.headers.map()
-    }
 
     /// A file to show in the browser, such as an image or a PDF.
     pub fn new(path: impl Into<PathBuf>) -> Self {
@@ -185,13 +181,11 @@ impl Drop for DeleteAfterSend {
 pub struct PendingFile(pub(crate) Arc<File>);
 
 impl IntoResponse for File {
-    fn into_response(self) -> Response {
-        if let Some(error) = self.headers.failure() {
-            return error.into_response();
-        }
+    fn into_response(mut self) -> Response {
+        let headers = std::mem::take(&mut self.headers);
         let mut response = Response::new(Body::empty());
         response.extensions_mut().insert(PendingFile(Arc::new(self)));
-        response
+        headers.finish(response)
     }
 }
 

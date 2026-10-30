@@ -28,7 +28,7 @@ use crate::validation::InvalidInput;
 pub struct Redirect {
     target: Result<String>,
     status: StatusCode,
-    flash: Vec<(String, Value)>,
+    flash: Flash,
     headers: PendingHeaders,
 }
 
@@ -40,7 +40,7 @@ impl Redirect {
         Self {
             target: Ok(uri.into()),
             status: StatusCode::FOUND,
-            flash: Vec::new(),
+            flash: Flash::default(),
             headers: PendingHeaders::default(),
         }
     }
@@ -144,12 +144,7 @@ impl Redirect {
     /// serialized as JSON is logged as an error and not flashed, as with
     /// [`Session::flash`](crate::session::Session::flash).
     pub fn with(mut self, key: impl Into<String>, value: impl Serialize) -> Self {
-        let key = key.into();
-
-        match serde_json::to_value(value) {
-            Ok(value) => self.flash.push((key, value)),
-            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a redirect"),
-        }
+        self.flash.push(key, value);
         self
     }
 
@@ -163,7 +158,7 @@ impl Redirect {
         let errors = errors.borrow();
         let messages = serde_json::json!(errors.errors());
 
-        if let Some((_, Value::Object(forms))) = self.flash.iter_mut().find(|(key, _)| key == "errors") {
+        if let Some((_, Value::Object(forms))) = self.flash.0.iter_mut().find(|(key, _)| key == "errors") {
             forms.insert(errors.form().to_owned(), messages);
             return self;
         }
@@ -193,8 +188,8 @@ impl IntoResponse for Redirect {
                 let mut response = self
                     .headers
                     .finish((self.status, [(header::LOCATION, location)]).into_response());
-                if !self.flash.is_empty() {
-                    response.extensions_mut().insert(Flash(self.flash));
+                if !self.flash.0.is_empty() {
+                    response.extensions_mut().insert(self.flash);
                 }
                 response
             }

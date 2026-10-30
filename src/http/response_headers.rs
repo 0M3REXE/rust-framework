@@ -44,10 +44,6 @@ pub struct PendingHeaders {
 }
 
 impl PendingHeaders {
-    pub(crate) const fn map(&self) -> &HeaderMap {
-        &self.map
-    }
-
     pub(crate) fn content_type(&mut self, content_type: &str) {
         match HeaderValue::from_str(content_type) {
             Ok(value) => {

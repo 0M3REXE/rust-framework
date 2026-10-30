@@ -18,7 +18,6 @@ use crate::cookie::PlaintextCookies;
 use crate::exceptions::{Handled, RecordReports};
 use crate::foundation::{Application, RecordRoot};
 use crate::http::client::Attachment;
-use crate::http::client::attachment::Source;
 use crate::session::{Session, SessionSeed};
 use crate::view::RenderedView;
 
@@ -446,20 +445,15 @@ impl TestRequest {
         }
         for (name, attachment) in std::mem::take(&mut self.attachments) {
             let (file_name, content_type) = (&attachment.file_name, attachment.content_type());
-            let contents = match &attachment.source {
-                Source::Data(contents) => contents.clone(),
-                Source::Path(path) => {
-                    let path = self.application.config().app.base_path.join(path);
-                    match tokio::fs::read(&path).await {
-                        Ok(contents) => Bytes::from(contents),
-                        Err(error) => panic!(
-                            "the attachment `{}` can't be read: {error}\n\nat {}",
-                            path.display(),
-                            self.location
-                        ),
-                    }
-                }
-            };
+            let contents = attachment
+                .read(&self.application.config().app.base_path)
+                .await
+                .unwrap_or_else(|error| {
+                    let reason = std::error::Error::source(&error)
+                        .map(ToString::to_string)
+                        .unwrap_or_default();
+                    panic!("{error}: {reason}\n\nat {}", self.location)
+                });
             body.extend_from_slice(
                 format!(
                     "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file_name}\"\r\nContent-Type: {content_type}\r\n\r\n"

@@ -129,10 +129,7 @@ async fn serve_pending_file(mut response: Response, request: &http::request::Par
         let request = axum::extract::Request::from_parts(request.clone(), Body::empty());
 
         match file.serve(request).await {
-            Some(mut served) => {
-                crate::http::response_headers::apply(served.headers_mut(), file.headers());
-                return in_place_of(&response, served.into_http());
-            }
+            Some(served) => return in_place_of(response, served),
             None => {
                 response.extensions_mut().insert(PendingError(abort(404)));
             }
@@ -141,7 +138,7 @@ async fn serve_pending_file(mut response: Response, request: &http::request::Par
 
     if let Some(crate::storage::web::PendingStorage(file)) = response.extensions_mut().remove() {
         match file.serve(&request.method, &request.headers).await {
-            Ok(served) => return in_place_of(&response, served.into_http()),
+            Ok(served) => return in_place_of(response, served),
             Err(error) => {
                 response.extensions_mut().insert(PendingError(error));
             }
@@ -151,14 +148,23 @@ async fn serve_pending_file(mut response: Response, request: &http::request::Par
     response
 }
 
-fn in_place_of(placeholder: &Response, mut served: Response) -> Response {
-    if served.status() == StatusCode::OK {
-        *served.status_mut() = placeholder.status();
-    }
-    keep_headers(placeholder.headers(), served.headers_mut());
-    keep_handled(placeholder, &mut served);
+/// The placeholder a handler returned, with the served file's body. The placeholder keeps its extensions,
+/// such as flash data, and its headers win over the file's, except those that frame the file's body.
+fn in_place_of(placeholder: Response, served: crate::http::Response) -> Response {
+    let (served, body) = served.into_http().into_parts();
+    let (mut parts, _) = placeholder.into_parts();
 
-    served
+    if served.status != StatusCode::OK {
+        parts.status = served.status;
+    }
+    for name in FRAMING_HEADERS {
+        parts.headers.remove(name);
+    }
+    let mut headers = served.headers;
+    crate::http::response_headers::apply(&mut headers, &parts.headers);
+    parts.headers = headers;
+
+    Response::from_parts(parts, body)
 }
 
 fn keep_handled(rendered: &Response, response: &mut Response) {
@@ -167,14 +173,16 @@ fn keep_handled(rendered: &Response, response: &mut Response) {
     }
 }
 
-fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
-    const BODY_HEADERS: [HeaderName; 5] = [
-        header::CONTENT_TYPE,
-        header::CONTENT_LENGTH,
-        header::CONTENT_ENCODING,
-        header::CONTENT_RANGE,
-        header::TRANSFER_ENCODING,
-    ];
+const FRAMING_HEADERS: [HeaderName; 4] = [
+    header::CONTENT_LENGTH,
+    header::CONTENT_ENCODING,
+    header::CONTENT_RANGE,
+    header::TRANSFER_ENCODING,
+];
 
-    append_missing(placeholder, response, &BODY_HEADERS);
+fn keep_headers(placeholder: &HeaderMap, response: &mut HeaderMap) {
+    let mut body_headers = FRAMING_HEADERS.to_vec();
+    body_headers.push(header::CONTENT_TYPE);
+
+    append_missing(placeholder, response, &body_headers);
 }

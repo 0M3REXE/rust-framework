@@ -45,8 +45,20 @@ use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
+
+impl Flash {
+    /// Flash a value for the next request, or log an error when it can't be serialized as JSON.
+    pub(crate) fn push(&mut self, key: impl Into<String>, value: impl Serialize) {
+        let key = key.into();
+
+        match serde_json::to_value(value) {
+            Ok(value) => self.0.push((key, value)),
+            Err(error) => tracing::error!(%error, key, "failed to serialize data flashed with a response"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
