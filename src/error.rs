@@ -155,12 +155,14 @@ impl Error {
     }
 
     /// The status the error was given, such as by [`abort`] or [`Error::new`],
-    /// or else a `500`. If the application maps the error's type to a status,
-    /// that status applies when the error is rendered. The response then has
-    /// the mapped status, not this one.
+    /// or else its type's [`#[status(..)]`](crate::exceptions::Status), or else a `500`.
+    /// If the application maps the error's type to a status, that status applies
+    /// when the error is rendered. The response then has the mapped status, not this one.
     #[must_use]
     pub fn status(&self) -> StatusCode {
-        self.status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+        self.status
+            .or_else(|| crate::exceptions::derived_status(self))
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
     }
 
     pub(crate) const fn given_status(&self) -> Option<StatusCode> {

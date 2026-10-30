@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::error::Error;
+use crate::exceptions::Status;
 use crate::http::{Redirect, Request};
 
 /// Input validation failures, with messages by field, such as `user.email`.
@@ -34,8 +35,9 @@ use crate::http::{Redirect, Request};
 /// The errors belong to the page's `default` form unless you name another with
 /// [`for_form`](Self::for_form), so a page with several forms can show each
 /// form's errors on their own.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Status)]
 #[serde(transparent)]
+#[status(422)]
 pub struct InvalidInput {
     errors: IndexMap<String, Vec<String>>,
     #[serde(skip, default = "default_form")]

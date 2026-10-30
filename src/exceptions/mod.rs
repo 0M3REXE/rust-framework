@@ -16,7 +16,6 @@ use self::boundary::PendingError;
 use crate::error::Error;
 use crate::http::{IntoStatusCode, Request, StatusCode};
 use crate::rate_limit::TooManyAttempts;
-use crate::validation::InvalidInput;
 
 #[cfg(feature = "inertia")]
 pub(crate) use self::boundary::RenderRequest;
@@ -70,7 +69,7 @@ pub struct __Status {
 }
 inventory::collect!(__Status);
 
-fn derived_status(error: &Error) -> Option<StatusCode> {
+pub(crate) fn derived_status(error: &Error) -> Option<StatusCode> {
     inventory::iter::<__Status>
         .into_iter()
         .find_map(|status| (status.of)(error))
@@ -135,7 +134,6 @@ impl Default for Exceptions {
             responders: Vec::new(),
             dont_flash: Vec::new(),
         };
-        exceptions.status::<InvalidInput>(StatusCode::UNPROCESSABLE_ENTITY);
         exceptions.renderers.push(Arc::new(crate::auth::redirect_guest));
         exceptions
             .renderers

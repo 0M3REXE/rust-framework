@@ -1004,6 +1004,20 @@ async fn derived_statuses_respond_by_type_and_variant_unless_the_application_map
         .assert_nothing_reported();
 }
 
+#[test]
+fn errors_report_their_types_derived_status_before_they_are_rendered() {
+    let statuses = [
+        laravel::Error::from(BookingConflict).status(),
+        laravel::Error::from(Refund::BelowMinimum(10)).status(),
+        laravel::Error::from(Refund::Closed).status(),
+        laravel::Error::from(Ledger::Unreachable).status(),
+        laravel::Error::from(InvalidInput::new().with("email", "Taken.")).status(),
+        laravel::Error::new(418, BookingConflict).status(),
+    ];
+
+    assert_eq!(statuses.map(|status| status.as_u16()), [409, 422, 400, 500, 422, 418]);
+}
+
 #[tokio::test]
 async fn variants_without_a_status_are_server_errors() {
     let app = Application::configure()
