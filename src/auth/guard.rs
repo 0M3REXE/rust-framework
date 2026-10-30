@@ -17,7 +17,7 @@ use crate::container::Services;
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
-use crate::hash::{self, MAX_PASSWORD_BYTES, Password};
+use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
 use crate::http::Request;
 use crate::session::Session;
 use crate::str::try_random;
@@ -82,15 +82,23 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 #[derive(Clone)]
 pub(crate) struct RequestUser<U>(pub(crate) U);
 
-/// The [`RequestUser`]'s type and ID, for code that doesn't know the user type, such as
-/// [`Throttle`](crate::http::middleware::Throttle).
+/// The [`RequestUser`] without its type, for code that doesn't know the user type, such as
+/// [`Throttle`](crate::http::middleware::Throttle) and the `current_password` validation rule.
 #[derive(Clone)]
-pub(crate) struct RequestUserId(pub(crate) String);
+pub(crate) struct ErasedRequestUser {
+    pub(crate) user_type: &'static str,
+    pub(crate) id: serde_json::Value,
+    pub(crate) password: Option<PasswordHash>,
+}
 
 impl<U: Authenticatable> RequestUser<U> {
     pub(crate) fn insert(extensions: &mut http::Extensions, user: U) {
-        if let Ok(id) = serde_json::to_string(&user.auth_id()) {
-            extensions.insert(RequestUserId(format!("{}:{id}", std::any::type_name::<U>())));
+        if let Ok(id) = serde_json::to_value(user.auth_id()) {
+            extensions.insert(ErasedRequestUser {
+                user_type: std::any::type_name::<U>(),
+                id,
+                password: user.auth_password().cloned(),
+            });
         }
         extensions.insert(Self(user));
     }

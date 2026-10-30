@@ -60,8 +60,9 @@ use serde::de::DeserializeOwned;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
+use self::guard::ErasedRequestUser;
 pub use self::guard::{Auth, Authenticated};
-pub(crate) use self::guard::{AuthCache, RequestUser, RequestUserId};
+pub(crate) use self::guard::{AuthCache, RequestUser};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
 pub(crate) use self::pages::Pages;
@@ -668,10 +669,15 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>>;
 }
 
-/// The ID of the session guard's logged-in user, as JSON, for code that doesn't know the user type,
-/// such as the `unique` validation rule.
+/// The ID of the request's user, as JSON, for code that doesn't know the user type, such as the
+/// `unique` validation rule. The user is the one a request guard authenticated, or else the session
+/// guard's.
 #[cfg(feature = "database")]
 pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Value>> {
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(Some(user.id.clone()));
+    }
+
     middleware::session_guard(request).await?.user_id(request).await
 }
 
@@ -680,8 +686,8 @@ pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Valu
 /// The user is the one a request guard authenticated, or else the session guard's. A request
 /// without either, such as one to an API route without a guard, is a guest's.
 pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>> {
-    if let Some(RequestUserId(id)) = request.extension() {
-        return Ok(Some(id.clone()));
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(Some(format!("{}:{}", user.user_type, user.id)));
     }
     if request.extension::<crate::session::Session>().is_none() {
         return Ok(None);
@@ -700,9 +706,17 @@ pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>>
     Ok(id.map(|id| format!("{}:{id}", guard.user_type())))
 }
 
-/// Whether the password matches the session guard's logged-in user's, for code that doesn't know
-/// the user type, such as the `current_password` validation rule.
+/// Whether the password matches the request's user's, for code that doesn't know the user type,
+/// such as the `current_password` validation rule. The user is the one a request guard
+/// authenticated, or else the session guard's.
 pub(crate) async fn check_password(request: &Request, password: &crate::hash::Password) -> Result<bool> {
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(match &user.password {
+            Some(hash) => crate::hash::check(password, hash).await,
+            None => false,
+        });
+    }
+
     middleware::session_guard(request)
         .await?
         .check_password(request, password)
