@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::fake::{Delivery, Fakes, QueuedSms};
 use super::{Message, PhoneNumber, SentSms, Sms};
 use crate::context::Context;
-use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::time::Moment;
 use crate::{Error, Result};
 
@@ -205,22 +205,14 @@ impl Rendered {
                 recording.record(self.sender, Delivery::Queued(queued));
                 Ok(())
             };
-            #[cfg(feature = "database")]
-            return crate::db::after_commit(record).await;
-            #[cfg(not(feature = "database"))]
-            return record().await;
+            return delivery::record(record).await;
         }
 
         let job = Deliver {
             sender: self.sender,
             sms: self.sms.encrypt()?,
         };
-        let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-        if let Some(delay) = placement.delay {
-            dispatch = dispatch.delay(delay);
-        }
-
-        dispatch.await.map(drop)
+        delivery::dispatch(job, connection, queue, placement.delay).await
     }
 }
 
@@ -247,9 +239,7 @@ impl Job for Deliver {
     const NAME: &'static str = "laravel.sms.deliver.v1";
 
     fn options() -> JobOptions {
-        JobOptions::new()
-            .tries(3)
-            .backoff([Duration::from_secs(10), Duration::from_secs(60)])
+        delivery::options()
     }
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
@@ -257,14 +247,7 @@ impl Job for Deliver {
         let config = crate::config();
         let sender = config.sms.sender(&self.sender)?;
 
-        match super::deliver(&self.sender, sender, &sms).await {
-            Ok(_) => Ok(()),
-            Err(error) if rejected(&error) => {
-                attempt.fail(error);
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        delivery::settle(attempt, super::deliver(&self.sender, sender, &sms).await, rejected)
     }
 }
 
@@ -278,7 +261,7 @@ fn rejected(error: &Error) -> bool {
             .and_then(crate::http::client::Error::response)
             .is_some_and(|response| match response.status().as_u16() {
                 409 => !in_progress(response),
-                status => crate::mail::permanent(status),
+                status => crate::http::client::is_permanent_status(status),
             })
     })
 }

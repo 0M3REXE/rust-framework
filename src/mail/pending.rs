@@ -15,7 +15,7 @@ use super::{Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
 use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
-use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::time::Moment;
 use crate::{Error, Result};
 
@@ -312,22 +312,14 @@ impl Rendered {
                 recording.record(self.kind, mailer, Delivery::Queued(queued));
                 Ok(())
             };
-            #[cfg(feature = "database")]
-            return crate::db::after_commit(record).await;
-            #[cfg(not(feature = "database"))]
-            return record().await;
+            return delivery::record(record).await;
         }
 
         let job = Deliver {
             mailer,
             email: self.email.encrypt()?,
         };
-        let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-        if let Some(delay) = placement.delay {
-            dispatch = dispatch.delay(delay);
-        }
-
-        dispatch.await.map(drop)
+        delivery::dispatch(job, connection, queue, placement.delay).await
     }
 }
 
@@ -377,23 +369,14 @@ impl Job for Deliver {
     const NAME: &'static str = "laravel.mail.deliver.v1";
 
     fn options() -> JobOptions {
-        JobOptions::new()
-            .tries(3)
-            .backoff([Duration::from_secs(10), Duration::from_secs(60)])
+        delivery::options()
     }
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
         let email = Email::decrypt(&self.email)?;
         let manager = MailManager::of(&Context::expect("laravel::mail delivery"));
 
-        match manager.mailer(&self.mailer)?.deliver(email).await {
-            Ok(_) => Ok(()),
-            Err(error) if rejected(&error) => {
-                attempt.fail(error);
-                Ok(())
-            }
-            Err(error) => Err(error),
-        }
+        delivery::settle(attempt, manager.mailer(&self.mailer)?.deliver(email).await, rejected)
     }
 }
 
@@ -406,8 +389,7 @@ fn rejected(error: &Error) -> bool {
         source.is::<super::Rejected>()
             || source
                 .downcast_ref::<crate::http::client::Error>()
-                .and_then(crate::http::client::Error::response)
-                .is_some_and(|response| super::permanent(response.status().as_u16()))
+                .is_some_and(crate::http::client::Error::is_permanent)
     })
 }
 
