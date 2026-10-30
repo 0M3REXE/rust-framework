@@ -1104,36 +1104,6 @@ async fn fakes_give_sequences_callbacks_and_failed_connections() {
     .await;
 }
 
-#[test]
-fn replacing_a_sequences_fallback_drops_it_outside_the_lock() {
-    /// Reads its sequence when dropped, as a value a fake's callback captures might.
-    struct ReadsWhenDropped(client::Sequence);
-
-    impl Drop for ReadsWhenDropped {
-        fn drop(&mut self) {
-            let _ = self.0.is_empty();
-        }
-    }
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let sequence = client::sequence();
-        let reads = ReadsWhenDropped(sequence.clone());
-        let sequence = sequence
-            .when_empty(move |_: &Request| {
-                let _ = &reads;
-                500
-            })
-            .when_empty(204);
-        sender.send(sequence.is_empty()).unwrap();
-    });
-
-    let empty = receiver
-        .recv_timeout(Duration::from_secs(5))
-        .expect("replacing the fallback must drop the old one after releasing the sequence's lock");
-    assert!(empty);
-}
-
 #[tokio::test]
 async fn faked_retries_run_without_waiting() {
     let app = application();

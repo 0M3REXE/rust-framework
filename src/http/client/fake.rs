@@ -327,55 +327,25 @@ impl Default for FakeResponse {
     }
 }
 
-/// Fake responses given in order. Clones share their place in the sequence.
-#[derive(Clone, Default)]
+/// Fake responses given in order.
+#[derive(Debug, Clone, Default)]
 #[must_use = "a sequence does nothing unless it's given to a fake's `with`"]
-pub struct Sequence(Arc<Mutex<SequenceState>>);
-
-#[derive(Default)]
-struct SequenceState {
+pub struct Sequence {
     responses: VecDeque<FakeHandler>,
     when_empty: Option<FakeHandler>,
 }
 
 impl Sequence {
     /// Give this response next, after those already pushed.
-    pub fn push(self, response: impl Into<FakeHandler>) -> Self {
-        let response = response.into();
-        self.lock().responses.push_back(response);
+    pub fn push(mut self, response: impl Into<FakeHandler>) -> Self {
+        self.responses.push_back(response.into());
         self
     }
 
     /// Give this response once every pushed one is used, rather than failing.
-    pub fn when_empty(self, response: impl Into<FakeHandler>) -> Self {
-        let response = response.into();
-        let replaced = self.lock().when_empty.replace(response);
-        // Drop a replaced response after the lock, since a callback's captures can run application code...
-        drop(replaced);
+    pub fn when_empty(mut self, response: impl Into<FakeHandler>) -> Self {
+        self.when_empty = Some(response.into());
         self
-    }
-
-    /// Whether every pushed response was used.
-    pub fn is_empty(&self) -> bool {
-        self.lock().responses.is_empty()
-    }
-
-    fn next(&self) -> Option<FakeHandler> {
-        let mut state = self.lock();
-
-        state.responses.pop_front().or_else(|| state.when_empty.clone())
-    }
-
-    fn lock(&self) -> MutexGuard<'_, SequenceState> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl fmt::Debug for Sequence {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Sequence")
-            .field("remaining", &self.lock().responses.len())
-            .finish_non_exhaustive()
     }
 }
 
@@ -389,7 +359,7 @@ type Respond = Arc<dyn Fn(&Request) -> FakeHandler + Send + Sync>;
 #[derive(Clone)]
 enum Kind {
     Response(FakeResponse),
-    Sequence(Sequence),
+    Sequence(Arc<Mutex<Sequence>>),
     FailedConnection,
     Callback(Respond),
 }
@@ -402,7 +372,7 @@ impl FakeHandler {
             Kind::Response(response) => Ok(response.into_response(request)),
             Kind::FailedConnection => Err(Error::Connection(ConnectionError::faked(&request.url))),
             Kind::Callback(respond) => respond(request).respond(request),
-            Kind::Sequence(sequence) => match sequence.next() {
+            Kind::Sequence(sequence) => match next(&sequence) {
                 Some(handler) => handler.respond(request),
                 None => Err(Error::Invalid(InvalidRequest::new(format!(
                     "the fake response sequence for {} {} has no responses left: add more, or one \
@@ -419,7 +389,7 @@ impl fmt::Debug for FakeHandler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             Kind::Response(response) => f.debug_tuple("FakeHandler").field(response).finish(),
-            Kind::Sequence(sequence) => f.debug_tuple("FakeHandler").field(sequence).finish(),
+            Kind::Sequence(_) => f.write_str("FakeHandler(Sequence)"),
             Kind::FailedConnection => f.write_str("FakeHandler(FailedConnection)"),
             Kind::Callback(_) => f.write_str("FakeHandler(Callback)"),
         }
@@ -434,8 +404,15 @@ impl From<FakeResponse> for FakeHandler {
 
 impl From<Sequence> for FakeHandler {
     fn from(sequence: Sequence) -> Self {
-        Self(Kind::Sequence(sequence))
+        Self(Kind::Sequence(Arc::new(Mutex::new(sequence))))
     }
+}
+
+/// The sequence's next response, taken without holding its lock while it answers.
+fn next(sequence: &Mutex<Sequence>) -> Option<FakeHandler> {
+    let mut sequence = sequence.lock().unwrap_or_else(PoisonError::into_inner);
+
+    sequence.responses.pop_front().or_else(|| sequence.when_empty.clone())
 }
 
 /// An empty response with this status.
