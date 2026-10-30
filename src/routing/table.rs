@@ -310,7 +310,7 @@ impl RouteTable {
 }
 
 #[derive(Debug)]
-pub struct Destination {
+pub(crate) struct Destination {
     pub(crate) root: String,
     pub(crate) path: String,
 }
@@ -327,7 +327,7 @@ impl Destination {
 
 /// Why [`fill`] couldn't fill a URI's parameters.
 #[derive(Debug)]
-pub enum Unfilled<'a> {
+enum Unfilled<'a> {
     /// A required parameter has no value.
     Missing(&'a str),
     /// An optional parameter has a value, but one before it doesn't, so the URL would read it as that one.
@@ -340,7 +340,7 @@ pub enum Unfilled<'a> {
 /// # Errors
 ///
 /// Fails for the first parameter that can't be filled.
-pub fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Unfilled<'a>> {
+fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Unfilled<'a>> {
     let mut path = String::new();
     let mut omitted = None;
 

@@ -480,7 +480,7 @@ impl Route {
     }
 }
 
-pub const ANY: &[Method] = &[
+pub(super) const ANY: &[Method] = &[
     Method::GET,
     Method::HEAD,
     Method::POST,
@@ -492,7 +492,7 @@ pub const ANY: &[Method] = &[
 
 /// The filter matching every given method, or `None` when one of the methods
 /// can't be routed or there are none.
-pub fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
+pub(super) fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
     methods
         .iter()
         .map(|method| MethodFilter::try_from(method.clone()).ok())
@@ -501,7 +501,7 @@ pub fn method_filter(methods: &[Method]) -> Option<MethodFilter> {
 }
 
 /// Join a prefix and a URI, without trailing slashes: `/admin` and `/` make `/admin`.
-pub fn join(prefix: &str, uri: &str) -> String {
+pub(crate) fn join(prefix: &str, uri: &str) -> String {
     let joined = format!("{}/{}", prefix.trim_end_matches('/'), uri.trim_start_matches('/'));
     let joined = joined.trim_end_matches('/');
 
