@@ -10,11 +10,9 @@ use sha1::{Digest, Sha1};
 use subtle::ConstantTimeEq;
 
 use super::{Auth, Authenticatable, Pages, Provider, Registry};
-use crate::container::Services;
 use crate::error::{Error, Result};
 use crate::http::Request;
 use crate::mail::{self, Address, Mailable, Message};
-use crate::routing::HandlerId;
 use crate::routing::signed::temporary_signed_route_to;
 use crate::view::{data, view};
 
@@ -166,8 +164,6 @@ pub struct EmailVerification<U: MustVerifyEmail> {
     provider: Arc<dyn Provider<U>>,
     request: Request,
     pages: Pages,
-    /// The handler marked `#[auth::page(verify_email)]`, which links open.
-    verify_page: Option<HandlerId>,
 }
 
 impl<U: MustVerifyEmail> fmt::Debug for EmailVerification<U> {
@@ -180,11 +176,7 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
-        let services = parts
-            .extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`EmailVerification` needs the application's services"))?;
+        let services = super::services(&parts.extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let definition = registry.definition::<U>()?;
 
@@ -193,7 +185,6 @@ impl<U: MustVerifyEmail, S: Send + Sync> FromRequestParts<S> for EmailVerificati
             provider: (definition.provider)(services).await?,
             request: Request::from_http(http::Request::from_parts(parts.clone(), Body::empty())),
             pages: registry.pages,
-            verify_page: registry.pages.verify_email.map(|page| page.handler),
         })
     }
 }
@@ -228,7 +219,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     /// Fails when no handler is marked `#[auth::page(verify_email)]`, when there's no `APP_KEY` to
     /// sign the link with, or when the user's ID can't be serialized.
     pub fn url(&self, user: &U) -> Result<String> {
-        let page = self.verify_page.ok_or_else(|| {
+        let page = self.pages.verify_email.ok_or_else(|| {
             crate::abort_with(
                 500,
                 "verification links need a page to open: mark the handler that verifies emails \
@@ -237,7 +228,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
         })?;
 
         temporary_signed_route_to(
-            page,
+            page.handler,
             LIFETIME,
             [
                 ("id", super::id_string(&user.auth_id())?),

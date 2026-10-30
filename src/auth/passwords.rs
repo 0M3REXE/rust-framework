@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 
 use super::{Authenticatable, Provider, Registry};
 use crate::cache::{CacheManager, Repository};
-use crate::container::Services;
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::hash::{self, Password};
@@ -72,7 +71,7 @@ const INVALID: &str = "This password reset token is invalid.";
 pub struct Passwords<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     cache: Repository,
-    encrypter: Arc<Encrypter>,
+    encrypter: Encrypter,
     session: Option<Session>,
     /// The handler marked `#[auth::page(reset_password)]`, which reset links open.
     reset_page: Option<HandlerId>,
@@ -97,11 +96,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self> {
-        let services = parts
-            .extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`Passwords` needs the application's services"))?;
+        let services = super::services(&parts.extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let definition = registry.definition::<U>()?;
         let provider = (definition.provider)(services.clone()).await?;
@@ -110,7 +105,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             .extensions
             .get::<AppEncrypter>()
             .ok_or(KeyError::Missing)?
-            .shared()?;
+            .get()?
+            .clone();
 
         Ok(Self {
             provider,

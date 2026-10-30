@@ -9,15 +9,11 @@ use http::request::Parts;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{
-    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
-    SESSION_KEY,
-};
-use crate::container::Services;
+use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
-use crate::hash::{self, MAX_PASSWORD_BYTES, Password};
+use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
 use crate::http::Request;
 use crate::session::Session;
 use crate::str::try_random;
@@ -55,6 +51,10 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
         std::any::type_name::<U>()
     }
 
+    fn verifies_emails(&self) -> bool {
+        self.verified.is_some()
+    }
+
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>> {
         Box::pin(async move {
             let id = Auth::<U>::of(request.parts()).await?.id().await?;
@@ -82,15 +82,23 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 #[derive(Clone)]
 pub(crate) struct RequestUser<U>(pub(crate) U);
 
-/// The [`RequestUser`]'s type and ID, for code that doesn't know the user type, such as
-/// [`Throttle`](crate::http::middleware::Throttle).
+/// The [`RequestUser`] without its type, for code that doesn't know the user type, such as
+/// [`Throttle`](crate::http::middleware::Throttle) and the `current_password` validation rule.
 #[derive(Clone)]
-pub(crate) struct RequestUserId(pub(crate) String);
+pub(crate) struct ErasedRequestUser {
+    pub(crate) user_type: &'static str,
+    pub(crate) id: serde_json::Value,
+    pub(crate) password: Option<PasswordHash>,
+}
 
 impl<U: Authenticatable> RequestUser<U> {
     pub(crate) fn insert(extensions: &mut http::Extensions, user: U) {
-        if let Ok(id) = serde_json::to_string(&user.auth_id()) {
-            extensions.insert(RequestUserId(format!("{}:{id}", std::any::type_name::<U>())));
+        if let Ok(id) = serde_json::to_value(user.auth_id()) {
+            extensions.insert(ErasedRequestUser {
+                user_type: std::any::type_name::<U>(),
+                id,
+                password: user.auth_password().cloned(),
+            });
         }
         extensions.insert(Self(user));
     }
@@ -162,7 +170,7 @@ struct State<U: Authenticatable> {
 struct Stateful<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     session: Session,
-    encrypter: Arc<Encrypter>,
+    encrypter: Encrypter,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
 }
@@ -276,10 +284,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
 
 /// The error a guest gets from `Authenticated<U>`.
 async fn guest(parts: &Parts) -> Result<Error> {
-    let services = parts
-        .extensions
-        .get::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "`Authenticated` needs the application's services"))?;
+    let services = super::services(&parts.extensions)?;
     let pages = services.resolve::<Registry>().await?.pages;
     let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
 
@@ -314,10 +319,7 @@ impl<U: Authenticatable> Auth<U> {
             extensions, headers, ..
         } = parts;
 
-        let services = extensions
-            .get::<Services>()
-            .cloned()
-            .ok_or_else(|| crate::abort_with(500, "`Auth` needs the application's services"))?;
+        let services = super::services(extensions)?.clone();
         let registry = services.resolve::<Registry>().await?;
         let preset = extensions.get::<RequestUser<U>>().map(|user| user.0.clone());
 
@@ -332,7 +334,11 @@ impl<U: Authenticatable> Auth<U> {
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
+                let encrypter = extensions
+                    .get::<AppEncrypter>()
+                    .ok_or(KeyError::Missing)?
+                    .get()?
+                    .clone();
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<CookiesDecrypted>()
@@ -595,7 +601,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
+    async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
         let state = self.stateful("login")?;
         self.start_session(state, user)?;
 
@@ -617,7 +623,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
+    async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
         let Some(user) = self.validate(login, password).await? else {
             return Err(InvalidInput::new().with("email", FAILED).into());
         };
@@ -744,6 +750,74 @@ impl<U: Authenticatable> Auth<U> {
         let replaced = std::mem::replace(&mut self.current().user, user);
         // Drop the replaced user after the lock, since the user type's `Drop` is application code...
         drop(replaced);
+    }
+}
+
+/// A login, from [`Auth::login`]. Await it to log the user in.
+#[must_use = "a login does nothing unless awaited"]
+pub struct PendingLogin<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    user: &'a U,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingLogin<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'a, Result<()>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.log_in(self.user, self.remember))
+    }
+}
+
+/// A login attempt, from [`Auth::attempt`]. Await it to check the credentials and log the user in.
+#[must_use = "a login attempt does nothing unless awaited"]
+pub struct PendingAttempt<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    login: &'a str,
+    password: &'a crate::hash::Password,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingAttempt")
+            .field("login", &self.login)
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingAttempt<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
+    type Output = Result<U>;
+    type IntoFuture = BoxFuture<'a, Result<U>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
     }
 }
 

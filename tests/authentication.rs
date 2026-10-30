@@ -962,6 +962,48 @@ async fn session_methods_fail_for_users_from_a_request_guard() {
         .assert_see("needs a session guard");
 }
 
+#[tokio::test]
+async fn validation_checks_the_password_of_a_user_from_a_request_guard() {
+    async fn confirm(Valid(form): Valid<UpdatePassword>) -> NoContent {
+        let _ = form;
+        NoContent
+    }
+
+    let users = Arc::new(Users::default());
+    let shared = Arc::clone(&users);
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(move |app| {
+            app.instance_as(shared);
+            app.singleton(|app| async move {
+                Ok(EmailTokens {
+                    users: app.resolve::<Users>().await?,
+                })
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.api(|route| {
+                route
+                    .post("/password", confirm)
+                    .middleware(Authenticate::via::<EmailTokens>());
+            });
+        })
+        .create();
+    let password = app.scope(async || hash::make("secret-password").await).await.unwrap();
+    users.add("taylor@example.com", Some(password));
+
+    app.post("/api/password")
+        .header("authorization", "Bearer taylor@example.com")
+        .json(json!({ "current_password": "secret-password", "password": "new-password" }))
+        .await
+        .assert_no_content();
+    app.post("/api/password")
+        .header("authorization", "Bearer taylor@example.com")
+        .json(json!({ "current_password": "wrong-password", "password": "new-password" }))
+        .await
+        .assert_invalid_messages(&[("current_password", "The password is incorrect.")]);
+}
+
 /// Ask for a reset link for `email`, open it, and return the token and the email its page shows.
 /// `None` when no link was sent.
 async fn reset_link(app: &Application, email: &str) -> Option<(String, String)> {
