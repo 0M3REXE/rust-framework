@@ -85,11 +85,11 @@ pub fn current() -> Option<Arc<Frame>> {
 
 /// The current frame with the task that runs its transaction, for a context to restore elsewhere.
 pub fn captured() -> Option<Scope> {
-    let Scope { mut frame, task } = CURRENT.try_with(Clone::clone).ok().flatten()?;
-    while let Some(child) = frame.open_child() {
-        frame = child;
-    }
-    Some(Scope { frame, task })
+    let Scope { frame, task } = CURRENT.try_with(Clone::clone).ok().flatten()?;
+    Some(Scope {
+        frame: frame.innermost(),
+        task,
+    })
 }
 
 /// Run `future` in `frame`'s transaction context, as the task whose queries join it.
@@ -203,6 +203,15 @@ impl Frame {
     /// Record that the transaction has begun on the database.
     pub(super) fn open(&self) {
         self.opened.store(true, Ordering::Release);
+    }
+
+    /// This frame, or the savepoint that code in its scope runs in, followed through nested savepoints.
+    fn innermost(self: Arc<Self>) -> Arc<Self> {
+        let mut frame = self;
+        while let Some(child) = frame.open_child() {
+            frame = child;
+        }
+        frame
     }
 
     /// The savepoint that code in this frame's scope runs in: one begun with `begin` and used inline.
@@ -357,12 +366,13 @@ pub(super) fn enclosing(connection: u64) -> Enclosing {
                 Enclosing::OtherTask
             };
         }
-        match frame
-            .parent
-            .as_ref()
-            .or(frame.enclosing.as_ref())
-            .and_then(Weak::upgrade)
-        {
+        // A savepoint's parent is the level it nests in. An enclosing transaction on another connection is...
+        // entered at its innermost open savepoint, where this task's queries on that connection run...
+        let outer = match &frame.parent {
+            Some(parent) => parent.upgrade(),
+            None => frame.enclosing.as_ref().and_then(Weak::upgrade).map(Frame::innermost),
+        };
+        match outer {
             Some(outer) => frame = outer,
             None => return Enclosing::Outside,
         }
