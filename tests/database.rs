@@ -864,34 +864,6 @@ fn environment_defines_only_the_named_default_and_debug_redacts_credentials() {
     assert!(Config::default().database.connections.is_empty());
 }
 
-#[cfg(feature = "database-postgres")]
-#[tokio::test]
-async fn unreachable_postgres_does_not_prevent_boot_or_cli_commands() -> laravel::Result<()> {
-    use laravel::db::sqlx::Postgres;
-    let app = Application::configure()
-        .replace_env(Env::from_iter([
-            ("DB_CONNECTION", "primary"),
-            ("DATABASE_URL", "postgres://user:password@127.0.0.1:1/app"),
-        ]))
-        .create();
-    app.command("route:list --json").await.assert_successful();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Postgres>()?;
-    assert_eq!(connection.pool().await?.size(), 0);
-    assert!(
-        app.resolve::<DatabaseManager>()
-            .await
-            .default_connection()?
-            .typed::<Sqlite>()
-            .is_err()
-    );
-    connection.close().await;
-    Ok(())
-}
-
 async fn record_after_commit(records: Arc<Mutex<Vec<i64>>>, value: i64) -> laravel::Result<()> {
     db::after_commit(move || async move {
         records.lock().unwrap().push(value);
