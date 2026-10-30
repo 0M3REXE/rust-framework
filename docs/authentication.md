@@ -137,7 +137,7 @@ impl UserProvider for Users {
 }
 ```
 
-`find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie.
+`find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie. If your users [verify their email](#setting-up-verification), the provider also implements `mark_email_as_verified`.
 
 To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
 
