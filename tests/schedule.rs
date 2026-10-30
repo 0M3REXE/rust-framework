@@ -327,7 +327,7 @@ async fn one_server_elects_one_invocation_per_minute_and_keeps_claims_after_fail
             schedule
                 .call(|records: Inject<Records>| async move {
                     records.add("first");
-                    Err(laravel::Error::msg(500, "task failed"))
+                    Err(laravel::abort_with(500, "task failed"))
                 })
                 .name("report")
                 .on_one_runner();
@@ -864,7 +864,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .name("before-error")
                 .without_overlapping()
                 .sequential()
-                .before(|| async { Err(laravel::Error::msg(500, "before failed")) })
+                .before(|| async { Err(laravel::abort_with(500, "before failed")) })
                 .after(|_: Event<TaskResult>, records: Inject<Records>| async move {
                     records.add("after-before");
                 });
@@ -873,7 +873,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .name("hook-error")
                 .without_overlapping()
                 .sequential()
-                .after(|_: Event<TaskResult>| async { Err(laravel::Error::msg(500, "after failed")) })
+                .after(|_: Event<TaskResult>| async { Err(laravel::abort_with(500, "after failed")) })
                 .on_success(|result: Event<TaskResult>, records: Inject<Records>| async move {
                     assert!(result.succeeded());
                     records.add("success-after-hook-error");
@@ -882,7 +882,7 @@ async fn failures_and_panics_do_not_stop_later_tasks_or_completion_hooks() {
                 .call(|| async {})
                 .name("filter-error")
                 .sequential()
-                .when(|| async { Err(laravel::Error::msg(500, "filter failed")) });
+                .when(|| async { Err(laravel::abort_with(500, "filter failed")) });
             schedule
                 .call(|records: Inject<Records>| async move {
                     records.add("last");
@@ -932,7 +932,7 @@ async fn lifecycle_events_observe_execution_and_listener_failures_do_not_prevent
                 .sequential()
                 .when(|| async { false });
             schedule
-                .call(|| async { Err(laravel::Error::msg(500, "failed")) })
+                .call(|| async { Err(laravel::abort_with(500, "failed")) })
                 .name("failure");
         })
         .with_events(|events, _| {
@@ -940,7 +940,7 @@ async fn lifecycle_events_observe_execution_and_listener_failures_do_not_prevent
                 |event: Event<ScheduledTaskStarting>, records: Inject<Records>| async move {
                     records.add(format!("start:{}", event.task.name));
                     if event.task.name == "success" {
-                        return Err(laravel::Error::msg(500, "observer failed"));
+                        return Err(laravel::abort_with(500, "observer failed"));
                     }
                     Ok(())
                 },
@@ -1187,7 +1187,7 @@ async fn json_listing_matches_classic_fixtures_without_evaluating_tasks_or_filte
         let seconds = fixture["repeat_seconds"].as_u64();
         let app = configure()
             .with_schedule(move |schedule, _| {
-                let task = schedule.call(|| async { Err(laravel::Error::msg(500, "must not execute")) });
+                let task = schedule.call(|| async { Err(laravel::abort_with(500, "must not execute")) });
                 match seconds {
                     Some(1) => task.every_second(),
                     Some(2) => task.every_two_seconds(),
@@ -1202,7 +1202,7 @@ async fn json_listing_matches_classic_fixtures_without_evaluating_tasks_or_filte
                 .name("probe")
                 .cron(expression)
                 .environments(["production", "staging"])
-                .when(|| async { Err(laravel::Error::msg(500, "must not evaluate")) });
+                .when(|| async { Err(laravel::abort_with(500, "must not evaluate")) });
             })
             .create();
         at(&app, fixture["now"].as_str().unwrap());
@@ -1407,7 +1407,7 @@ async fn repeat_filters_recheck_injected_services_and_continue_after_skips_and_e
                         records.add(format!("check:{attempt}"));
                         match attempt {
                             0 => Ok(false),
-                            1 => Err(laravel::Error::msg(500, "filter failed")),
+                            1 => Err(laravel::abort_with(500, "filter failed")),
                             _ => Ok(true),
                         }
                     }
@@ -1440,7 +1440,7 @@ async fn task_failures_allow_later_repeats_but_no_attempt_starts_at_the_minute_b
                     async move {
                         records.add(format!("attempt:{attempt}"));
                         if attempt == 0 {
-                            Err(laravel::Error::msg(500, "first attempt failed"))
+                            Err(laravel::abort_with(500, "first attempt failed"))
                         } else {
                             Ok(())
                         }
@@ -1632,7 +1632,7 @@ async fn concurrent_failures_preserve_all_console_diagnostics_and_quiet_suppress
         .with_schedule(|schedule, _| {
             for index in 0..80 {
                 schedule
-                    .call(move || async move { Err(laravel::Error::msg(500, format!("failure-{index}"))) })
+                    .call(move || async move { Err(laravel::abort_with(500, format!("failure-{index}"))) })
                     .name(format!("task-{index}"));
             }
         })

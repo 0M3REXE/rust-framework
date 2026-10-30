@@ -145,7 +145,7 @@ fn shared_store(console: &mut Console) -> Result<Repository> {
     let cache = &crate::config().cache;
     match cache.stores.get(&cache.default) {
         Some(StoreConfig::Discard) => {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the default cache store `{}` keeps nothing, so no worker would see this; set `CACHE_STORE` \

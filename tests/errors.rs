@@ -455,7 +455,7 @@ async fn failures_say_where_they_happened_in_debug_mode() {
 #[tokio::test]
 async fn debug_pages_highlight_the_callers_source_from_the_app_base_path() {
     let line = line!() + 1;
-    let error = laravel::Error::msg(500, "Cannot render <script> markup");
+    let error = laravel::abort_with(500, "Cannot render <script> markup");
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join(file!());
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -591,7 +591,7 @@ fn fallback_injection_routes(route: &mut Router) {
 #[tokio::test]
 async fn missing_services_point_to_the_application_call() {
     let factory_line = line!() + 1;
-    let factory_error = laravel::Error::msg(500, "gateway credentials are invalid");
+    let factory_error = laravel::abort_with(500, "gateway credentials are invalid");
     let app = Application::configure()
         .replace_env(Env::from_iter([
             ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
@@ -811,7 +811,7 @@ async fn context_is_reported_with_its_causes() {
     assert_eq!(reported.lock().unwrap()[0], "the disk is full");
 }
 
-fn checkout_routes(routing: &mut laravel::foundation::Routing, _: &Config) {
+fn checkout_routes(routing: &mut laravel::routing::Routing, _: &Config) {
     routing.api(|route: &mut Router| {
         route.post("/checkout", checkout);
     });
@@ -1004,6 +1004,20 @@ async fn derived_statuses_respond_by_type_and_variant_unless_the_application_map
         .assert_nothing_reported();
 }
 
+#[test]
+fn errors_report_their_types_derived_status_before_they_are_rendered() {
+    let statuses = [
+        laravel::Error::from(BookingConflict).status(),
+        laravel::Error::from(Refund::BelowMinimum(10)).status(),
+        laravel::Error::from(Refund::Closed).status(),
+        laravel::Error::from(Ledger::Unreachable).status(),
+        laravel::Error::from(InvalidInput::new().with("email", "Taken.")).status(),
+        laravel::Error::new(418, BookingConflict).status(),
+    ];
+
+    assert_eq!(statuses.map(|status| status.as_u16()), [409, 422, 400, 500, 422, 418]);
+}
+
 #[tokio::test]
 async fn variants_without_a_status_are_server_errors() {
     let app = Application::configure()
@@ -1083,29 +1097,38 @@ async fn error_assertions_fail_without_an_error() {
     bookings().post("/paid").await.assert_error::<BookingConflict>();
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("There's no such page")]
+struct NoSuchPage;
+
+fn no_such_page_routes(route: &mut Router) {
+    route.get("/missing", || async {
+        Err::<(), _>(laravel::Error::new(404, NoSuchPage))
+    });
+    route.get("/also-missing", || async {
+        Err::<(), _>(laravel::Error::new(404, NoSuchPage))
+    });
+}
+
 #[tokio::test]
 async fn a_renderer_that_fails_is_rendered_and_reported_in_its_place() {
     let reported = Arc::new(Mutex::new(Vec::new()));
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
         .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
-            });
+            routing.routes(no_such_page_routes);
         })
         .with_exceptions({
             let reported = Arc::clone(&reported);
             move |exceptions, _| {
                 exceptions
-                    .render(|_: &laravel::HttpError, _request, status| {
-                        (status == 404).then(|| laravel::view("errors.no-such-view", ()))
-                    })
+                    .render(|_: &NoSuchPage, _request, _status| Some(laravel::view("errors.no-such-view", ())))
                     .report_all(move |error| reported.lock().unwrap().push(error.to_string()));
             }
         })
         .create();
 
-    for uri in ["/missing", "/no-such-route"] {
+    for uri in ["/missing", "/also-missing"] {
         let response = app.get(uri).await;
         response.assert_server_error();
         assert!(!response.text().is_empty(), "{uri} rendered an empty page");
@@ -1147,19 +1170,15 @@ async fn renderers_can_render_errors_with_a_file() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
         .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
-            });
+            routing.routes(no_such_page_routes);
         })
         .with_exceptions(move |exceptions, _| {
-            exceptions.render(move |_: &laravel::HttpError, _request, status| {
-                (status == 404).then(|| (status, File::new(page.clone())))
-            });
+            exceptions.render(move |_: &NoSuchPage, _request, status| Some((status, File::new(page.clone()))));
         })
         .create();
     let app = WithDir::new(app, pages);
 
-    for uri in ["/missing", "/no-such-route"] {
+    for uri in ["/missing", "/also-missing"] {
         app.get(uri)
             .await
             .assert_not_found()
@@ -1173,52 +1192,55 @@ async fn a_renderer_that_panics_gets_the_built_in_page() {
     let reported = Arc::new(Mutex::new(Vec::new()));
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
+        .with_routing(|routing, _| {
+            routing.routes(no_such_page_routes);
+        })
         .with_exceptions({
             let reported = Arc::clone(&reported);
             move |exceptions, _| {
                 exceptions
-                    .render(|_: &laravel::HttpError, request, status| {
-                        request.current_route().expect("a route");
-                        Some((status, "unreachable"))
-                    })
+                    .render(|_: &NoSuchPage, _request, _status| -> Option<&str> { panic!("the renderer failed") })
                     .report_all(move |error| reported.lock().unwrap().push(error.to_string()));
             }
         })
         .create();
 
-    app.get("/no-such-route")
+    app.get("/missing")
         .await
         .assert_server_error()
         .assert_see("Server Error");
-    app.get("/no-such-route")
+    app.get("/missing")
         .header("accept", "application/json")
         .await
         .assert_server_error()
         .assert_exact_json(json!({ "message": "Server Error" }));
     let reported = reported.lock().unwrap();
     assert_eq!(reported.len(), 2, "{reported:?}");
-    assert!(reported.iter().all(|error| error.contains("a route")), "{reported:?}");
+    assert!(
+        reported.iter().all(|error| error.contains("the renderer failed")),
+        "{reported:?}"
+    );
 }
 
 #[tokio::test]
 async fn a_renderer_that_panics_in_debug_mode_answers_json_with_the_panic() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "true")]))
+        .with_routing(|routing, _| {
+            routing.routes(no_such_page_routes);
+        })
         .with_exceptions(|exceptions, _| {
-            exceptions.render(|_: &laravel::HttpError, request, status| {
-                request.current_route().expect("a route");
-                Some((status, "unreachable"))
-            });
+            exceptions.render(|_: &NoSuchPage, _request, _status| -> Option<&str> { panic!("the renderer failed") });
         })
         .create();
 
-    let response = app.get("/no-such-route").header("accept", "text/html").await;
+    let response = app.get("/missing").header("accept", "text/html").await;
     response
         .assert_server_error()
         .assert_header("content-type", "application/json");
     let message = response.json()["message"].as_str().unwrap().to_owned();
     assert!(message.starts_with("panic at tests/errors.rs:"), "{message}");
-    assert!(message.ends_with(": a route"), "{message}");
+    assert!(message.ends_with(": the renderer failed"), "{message}");
     assert_eq!(response.json().as_object().unwrap().len(), 1, "{}", response.text());
 }
 
@@ -1299,4 +1321,56 @@ async fn invalid_input_from_web_group_middleware_redirects_back_with_errors() {
         .await
         .assert_redirect_to("http://localhost/posts/create")
         .assert_session_has_errors(&["terms"]);
+}
+
+#[tokio::test]
+async fn application_renderers_replace_the_built_in_responses_for_invalid_input_and_rate_limits() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+            config.session.driver = laravel::config::session::Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/invite", invite);
+                route.get("/limited", || async {
+                    laravel::rate_limit::attempt("pin", laravel::rate_limit::Limit::per_minute(1)).await??;
+                    Ok::<_, laravel::Error>("allowed")
+                });
+            });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions
+                .render(|_: &InvalidInput, _request, status| Some((status, "Please check the form")))
+                .render(|_: &laravel::rate_limit::TooManyAttempts, _request, status| {
+                    Some((status, "Please slow down"))
+                });
+        })
+        .create();
+
+    app.post("/invite")
+        .header("sec-fetch-site", "same-origin")
+        .header("referer", "http://localhost/invitations")
+        .form([("email", "taylor@example.com")])
+        .await
+        .assert_status(422)
+        .assert_see("Please check the form")
+        .assert_session_missing("errors");
+    app.post("/invite")
+        .header("accept", "application/json")
+        .await
+        .assert_status(422)
+        .assert_see("Please check the form");
+
+    app.get("/limited").await.assert_ok();
+    app.get("/limited")
+        .await
+        .assert_status(429)
+        .assert_see("Please slow down")
+        .assert_header("retry-after", "60")
+        .assert_header("x-ratelimit-limit", "1")
+        .assert_header("x-ratelimit-remaining", "0");
 }

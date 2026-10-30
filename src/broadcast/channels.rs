@@ -9,10 +9,10 @@ use futures_util::future::BoxFuture;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use crate::Result;
 use crate::config::broadcast::ConnectionConfig;
 use crate::http::Request;
 use crate::routing::CurrentRoute;
-use crate::{Error, Result};
 
 /// A presence member's server-selected identity and public information.
 /// Other subscribers can read this information.
@@ -31,7 +31,7 @@ impl Member {
     pub fn new(id: impl Into<String>, info: impl Serialize) -> Result<Self> {
         let id = id.into();
         if id.is_empty() {
-            return Err(Error::msg(500, "a presence member requires a nonempty ID"));
+            return Err(crate::abort_with(500, "a presence member requires a nonempty ID"));
         }
         Ok(Self {
             id,
@@ -66,7 +66,7 @@ struct Route {
 
 /// Private and presence channel routes, also usable as an ordinary POST handler.
 ///
-/// Register with [`Routing::channels`](crate::foundation::Routing::channels) to install
+/// Register with [`Routing::channels`](crate::routing::Routing::channels) to install
 /// `POST /broadcasting/auth` in the `web` group. Applications authenticate requests
 /// and make access decisions in their handlers or middleware.
 ///
@@ -210,19 +210,19 @@ impl Channels {
         let socket = request
             .input("socket_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `socket_id` string."))?;
+            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `socket_id` string."))?;
         super::validate_socket(socket)?;
         let wire = request
             .input("channel_name")
             .and_then(Value::as_str)
-            .ok_or_else(|| Error::msg(400, "Broadcast authorization requires a `channel_name` string."))?;
+            .ok_or_else(|| crate::abort_with(400, "Broadcast authorization requires a `channel_name` string."))?;
         let (kind, logical) = if wire.starts_with("private-encrypted-") {
             return Err(crate::abort(403));
         } else if let Some(name) = wire.strip_prefix("private-") {
-            super::Channel::private(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
+            super::Channel::private(name).map_err(|_| crate::abort_with(400, "Invalid broadcast channel name."))?;
             (Kind::Private, name)
         } else if let Some(name) = wire.strip_prefix("presence-") {
-            super::Channel::presence(name).map_err(|_| Error::msg(400, "Invalid broadcast channel name."))?;
+            super::Channel::presence(name).map_err(|_| crate::abort_with(400, "Invalid broadcast channel name."))?;
             (Kind::Presence, name)
         } else {
             return Err(crate::abort(403));
@@ -238,7 +238,7 @@ impl Channels {
         let settings = match config
             .broadcast
             .connection(connection)
-            .map_err(|error| Error::msg(500, error))?
+            .map_err(|error| crate::abort_with(500, error))?
         {
             ConnectionConfig::Reverb(settings) => settings,
             ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),

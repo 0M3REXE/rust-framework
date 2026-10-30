@@ -214,7 +214,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             }
         }
 
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__Registration::new::<#ty>()
         }
     })

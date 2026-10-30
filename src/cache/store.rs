@@ -126,7 +126,7 @@ pub trait Store: Send + Sync + 'static {
                 }
             }
 
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 format!("the cached value of `{key}` kept changing while it was incremented"),
             ))
@@ -154,7 +154,7 @@ pub trait Store: Send + Sync + 'static {
         let key = key.to_owned();
 
         async move {
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 format!("the cache store can't compare and swap `{key}`, which rate limiting needs"),
             ))
@@ -401,7 +401,7 @@ impl Store for DiscardStore {
 }
 
 fn locks_unsupported() -> Error {
-    Error::msg(500, "this cache store doesn't support locks")
+    crate::abort_with(500, "this cache store doesn't support locks")
 }
 
 pub(super) fn add_to_integer(key: &str, value: &str, by: i64) -> Result<i64> {

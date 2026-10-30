@@ -392,7 +392,7 @@ mod database {
             let rolled_back = db::default_connection()?
                 .transaction(async |_| {
                     Reindex::new(2, "rolled back").dispatch().await?;
-                    Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                    Err::<(), _>(laravel::abort_with(500, "rolled back"))
                 })
                 .await;
             assert!(rolled_back.is_err());

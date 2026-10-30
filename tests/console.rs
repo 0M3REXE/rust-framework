@@ -307,7 +307,6 @@ async fn boot_failures_prevent_execution_and_help() {
         "mail:send",
         "mail:send 42 --unknown",
         "unknown",
-        "mail:send '",
     ] {
         let result = app.command(command).await;
         result
@@ -728,7 +727,6 @@ async fn invalid_arguments_and_unknown_commands_have_status_two() {
         "unknown",
         "help unknown",
         "list -q -v",
-        "mail:send '",
     ] {
         let result = app.command(command).await;
         result.assert_exit_code(2);
@@ -1254,6 +1252,12 @@ async fn noninteractive_prompts_use_explicit_defaults_or_fail_without_waiting() 
         .await
         .assert_exit_code(2)
         .assert_error_output_contains("expected a whole number");
+}
+
+#[tokio::test]
+#[should_panic(expected = "`mail:send 'Taylor` has an unmatched quote or escape")]
+async fn command_lines_with_an_unmatched_quote_panic() {
+    let _ = configure().create().command("mail:send 'Taylor").await;
 }
 
 #[tokio::test]

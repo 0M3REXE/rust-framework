@@ -55,7 +55,6 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::panic::Location;
-use std::time::Duration;
 
 use futures_util::future::BoxFuture;
 use serde::de::DeserializeOwned;
@@ -65,7 +64,7 @@ use crate::Result;
 use crate::auth::Authenticated;
 use crate::context::Context;
 use crate::mail::{Address, Mailable};
-use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement, delivery};
 use crate::sms::PhoneNumber;
 use crate::time::Moment;
 
@@ -141,7 +140,7 @@ pub trait Notification<N>: Send + Sized {
     /// #     fn mail(&self, _: &User) -> laravel::Result<impl laravel::mail::Mailable> { Ok(Message::new()) }
     /// # }
     /// # impl ToSms<User> for InvoicePaid {
-    /// #     fn sms(&self, _: &User) -> laravel::Result<sms::Message> { Ok(sms::Message::new("Paid")) }
+    /// #     fn sms(&self, _: &User) -> laravel::Result<impl Into<sms::Message>> { Ok("Paid") }
     /// # }
     /// ```
     ///
@@ -180,14 +179,14 @@ pub trait ToMail<N> {
 /// A notification's text message for one notifiable.
 pub trait ToSms<N> {
     /// The text message this notifiable receives, sent to its
-    /// [number](ReceivesSms::sms_number). In a [`#[notification]`](macro@crate::notification)
-    /// impl, `sms` can return the text as a `String` or `&str` instead.
+    /// [number](ReceivesSms::sms_number). It can be an [`sms::Message`](crate::sms::Message)
+    /// or the text as a `String` or `&str`.
     ///
     /// # Errors
     ///
     /// Return any error that keeps the message from being built. The send fails with it, before
     /// any message is sent.
-    fn sms(&self, notifiable: &N) -> Result<crate::sms::Message>;
+    fn sms(&self, notifiable: &N) -> Result<impl Into<crate::sms::Message>>;
 }
 
 /// A notifiable that receives notification email, such as a user.
@@ -293,15 +292,16 @@ pub trait Receives<C: Channel> {
 
 /// A notification's message on a package [`Channel`], for one notifiable. In a
 /// [`#[notification]`](macro@crate::notification) impl, write it as a method marked
-/// `#[via(Channel)]`, which can return anything that converts into the message.
+/// `#[via(Channel)]`.
 pub trait ToChannel<C: Channel, N> {
-    /// The message this notifiable receives, sent to its [route](Receives::route).
+    /// The message this notifiable receives, sent to its [route](Receives::route). It can be
+    /// anything that converts into the channel's [`Message`](Channel::Message).
     ///
     /// # Errors
     ///
     /// Return any error that keeps the message from being built. The send fails with it, before
     /// any message is sent.
-    fn message(&self, notifiable: &N) -> Result<C::Message>;
+    fn message(&self, notifiable: &N) -> Result<impl Into<C::Message>>;
 }
 
 /// Make a package notification [`Channel`] from the impl holding its async `send` function:
@@ -355,21 +355,13 @@ impl<C: Channel> Job for __Deliver<C> {
     const NAME: &'static str = C::NAME;
 
     fn options() -> JobOptions {
-        JobOptions::new()
-            .tries(3)
-            .backoff([Duration::from_secs(10), Duration::from_secs(60)])
+        delivery::options()
     }
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
         let (route, message): (C::Route, C::Message) = crate::crypt::decrypt(&self.payload)?;
 
-        match C::send(route, message).await {
-            Err(error) if rejected(&error) => {
-                attempt.fail(error);
-                Ok(())
-            }
-            sent => sent,
-        }
+        delivery::settle(attempt, C::send(route, message).await, rejected)
     }
 }
 
@@ -378,8 +370,7 @@ fn rejected(error: &crate::Error) -> bool {
     error.chain().any(|source| {
         source
             .downcast_ref::<crate::http::client::Error>()
-            .and_then(crate::http::client::Error::response)
-            .is_some_and(|response| crate::mail::permanent(response.status().as_u16()))
+            .is_some_and(crate::http::client::Error::is_permanent)
     })
 }
 
@@ -702,10 +693,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                     recording.record::<T>(deliveries, true);
                     Ok(())
                 };
-                #[cfg(feature = "database")]
-                return crate::db::after_commit(record).await;
-                #[cfg(not(feature = "database"))]
-                return record().await;
+                return delivery::record(record).await;
             }
             for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
                 message.queue(&context, &self.placement).await?;
@@ -863,12 +851,7 @@ mod sealed {
                     payload: crate::crypt::encrypt((&self.route, &self.message))?,
                     channel: PhantomData,
                 };
-                let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-                if let Some(delay) = delay {
-                    dispatch = dispatch.delay(delay);
-                }
-
-                dispatch.await.map(drop)
+                super::delivery::dispatch(job, connection, queue, delay).await
             })
         }
 
@@ -943,7 +926,7 @@ mod sealed {
             let message = notification.sms(notifiable)?;
 
             crate::sms::to(number)
-                .render(context, message)
+                .render(context, message.into())
                 .map(|sms| Some(Prepared::Sms(sms)))
         }
     }
@@ -961,7 +944,7 @@ mod sealed {
             let Some(route) = <N as Receives<C>>::route(notifiable) else {
                 return Ok(None);
             };
-            let message = <T as ToChannel<C, N>>::message(notification, notifiable)?;
+            let message = <T as ToChannel<C, N>>::message(notification, notifiable)?.into();
 
             Ok(Some(Prepared::Channel(Box::new(Message::<C> { route, message }))))
         }

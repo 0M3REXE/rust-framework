@@ -418,7 +418,7 @@ impl Fakes {
         // Run callbacks outside the lock, since they may reenter the fake...
         let result = match handler {
             Some((pattern, fake)) => fake.resolve(&pattern, process),
-            None if prevent_stray_processes => Err(crate::Error::msg(
+            None if prevent_stray_processes => Err(crate::abort_with(
                 500,
                 format!("attempted to run `{}` without a matching process fake", process.command),
             )),
@@ -446,7 +446,7 @@ impl FakeHandler {
                 .unwrap_or_else(PoisonError::into_inner)
                 .pop_front()
                 .ok_or_else(|| {
-                    crate::Error::msg(
+                    crate::abort_with(
                         500,
                         format!(
                             "the process fake sequence for `{pattern}` has no results left for `{}`",

@@ -395,7 +395,7 @@ struct JsonListing<'a> {
 impl<'a> JsonListing<'a> {
     fn new(task: &'a Task, now: Timestamp, has_mutex: bool) -> Result<Self> {
         let next = task.next_run(now).ok_or_else(|| {
-            crate::Error::msg(
+            crate::abort_with(
                 500,
                 format!(
                     "scheduled task `{}` has no occurrence within four years",

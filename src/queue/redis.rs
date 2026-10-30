@@ -17,7 +17,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::{Driver, LEASE, QueueSizes, Reservation, ReservedJob};
 use crate::config::queue::RedisQueue;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::redis::client::Script;
 use crate::redis::client::aio::MultiplexedConnection;
 use crate::redis::{Commands, Connection, RedisManager};
@@ -222,7 +222,7 @@ impl RedisDriver {
             tokio::time::timeout(block_for + BLOCK_SLACK, blocking.blpop(notify, block_for.as_secs_f64()))
                 .await
                 .map_err(|_| {
-                    Error::msg(
+                    crate::abort_with(
                         500,
                         format!("Redis connection `{}` didn't answer `BLPOP` in time", self.connection),
                     )

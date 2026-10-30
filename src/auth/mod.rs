@@ -63,8 +63,8 @@ use subtle::ConstantTimeEq;
 use self::guard::ErasedRequestUser;
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
 pub(crate) use self::guard::{AuthCache, RequestUser};
-pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
+pub(crate) use self::middleware::{redirect_guest, unauthenticated};
 pub(crate) use self::pages::Pages;
 #[doc(hidden)]
 pub use self::pages::{__Page, __PageKind};
@@ -79,8 +79,6 @@ use crate::error::Result;
 use crate::hash::PasswordHash;
 use crate::http::Request;
 use crate::routing::{HandlerId, RouteHandler};
-#[doc(hidden)]
-pub use inventory as __inventory;
 /// Implement [`Authenticatable`](trait@Authenticatable) from a user's fields. See the trait.
 pub use laravel_omega_macros::Authenticatable;
 /// Implement [`MustVerifyEmail`](trait@MustVerifyEmail) from a user's fields. See the trait.

@@ -105,7 +105,7 @@ impl ToMail<User> for InvoicePaid {
 }
 ```
 
-A hand-written `ToSms::sms` returns an `sms::Message`. If `Channels` lists a channel without its trait, the `impl` fails to compile.
+A hand-written `ToSms::sms` returns `laravel::Result<impl Into<sms::Message>>`, so it can return the text or an `sms::Message`, as the `#[notification]` method can. If `Channels` lists a channel without its trait, the `impl` fails to compile.
 
 <a name="notifiables"></a>
 ## Notifiables
@@ -210,7 +210,19 @@ A notifiable implements `Receives` once for each package channel it receives, so
 
 A `channels` method adds package channels like any other, as in `channels.add(Slack)`. Sending and queueing work the same way too. Each queued message gets its own delivery job on the default queue connection and queue, unless you call `on_connection` or `on_queue`.
 
-Outside `#[notification]`, implement `ToChannel<Slack, User>`, whose `message` method returns the channel's message, and list `Slack` in `Notification::Channels`.
+Outside `#[notification]`, implement `ToChannel<Slack, User>` and list `Slack` in `Notification::Channels`. Its `message` method returns anything that converts into the channel's message:
+
+```rust
+use laravel::notification::ToChannel;
+
+impl ToChannel<Slack, User> for InvoicePaid {
+    fn message(&self, _user: &User) -> laravel::Result<impl Into<SlackMessage>> {
+        Ok(SlackMessage::new(format!("Invoice #{} is paid.", self.invoice.id)))
+    }
+}
+```
+
+A `#[via]` method becomes this trait's `message` method, so call it through the trait rather than by its own name.
 
 <a name="writing-a-channel"></a>
 ### Writing a channel

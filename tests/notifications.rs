@@ -119,8 +119,8 @@ impl Notification<User> for Pinged {
 }
 
 impl ToChannel<Webhook, User> for Pinged {
-    fn message(&self, _: &User) -> laravel::Result<WebhookMessage> {
-        Ok(WebhookMessage { text: "Ping".into() })
+    fn message(&self, _: &User) -> laravel::Result<impl Into<WebhookMessage>> {
+        Ok(String::from("Ping"))
     }
 }
 
@@ -172,7 +172,7 @@ impl ToMail<User> for Deployed {
 }
 
 impl ToSms<User> for Deployed {
-    fn sms(&self, _: &User) -> laravel::Result<sms::Message> {
+    fn sms(&self, _: &User) -> laravel::Result<impl Into<sms::Message>> {
         Ok(sms::Message::new("Deployed."))
     }
 }
@@ -195,7 +195,7 @@ impl ToMail<User> for BrokenFor {
 }
 
 impl ToSms<User> for BrokenFor {
-    fn sms(&self, _: &User) -> laravel::Result<sms::Message> {
+    fn sms(&self, _: &User) -> laravel::Result<impl Into<sms::Message>> {
         Ok(sms::Message::new("Hi"))
     }
 }

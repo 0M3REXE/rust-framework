@@ -337,7 +337,7 @@ impl TestJobResult {
 /// impl ImportFinished {
 ///     async fn finally(self, batch: &Batch) -> laravel::Result<()> {
 ///         if batch.has_failures() {
-///             return Err(laravel::Error::msg(500, "the import has failures"));
+///             return Err(laravel::abort_with(500, "the import has failures"));
 ///         }
 ///         Ok(())
 ///     }

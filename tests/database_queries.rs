@@ -139,7 +139,7 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
                     assert_eq!(info.bindings.len(), 4);
                     assert!(info.bindings.iter().all(|binding| binding.value.is_none()));
                     observed.fetch_add(1, Ordering::SeqCst);
-                    Err(laravel::Error::msg(403, "guard prevented execution"))
+                    Err(laravel::abort_with(403, "guard prevented execution"))
                 }
             });
             let value = 11_i64;
@@ -270,7 +270,7 @@ async fn query_listeners_and_guards_preserve_context_and_reject_queries() -> lar
     .await?;
     connection.before_executing(|info| {
         if info.sql == "SELECT 999" {
-            Err(laravel::Error::msg(403, "query forbidden"))
+            Err(laravel::abort_with(403, "query forbidden"))
         } else {
             Ok(())
         }
@@ -310,7 +310,7 @@ async fn each_streams_sequentially_stops_on_errors_and_releases_its_connection()
                 let value = row.try_get::<i64, _>(0)?;
                 values.lock().unwrap().push(value);
                 if value == 31 {
-                    return Err(laravel::Error::msg(403, "callback rejected row"));
+                    return Err(laravel::abort_with(403, "callback rejected row"));
                 }
                 Ok(())
             }
@@ -337,7 +337,7 @@ async fn each_streams_sequentially_stops_on_errors_and_releases_its_connection()
 
     connection
         .query("SELECT 1 WHERE 0")
-        .each(|_| async { Err(laravel::Error::msg(500, "an empty query must not invoke the callback")) })
+        .each(|_| async { Err(laravel::abort_with(500, "an empty query must not invoke the callback")) })
         .await?;
 
     let mut transaction = connection.begin().await?;
@@ -493,7 +493,7 @@ async fn before_transaction_guards_observe_physical_depth_and_can_prevent_begin(
     child.rollback().await?;
     root.commit().await?;
     assert_eq!(*levels.lock().unwrap(), [0, 1]);
-    connection.before_starting_transaction(|_, _| Err(laravel::Error::msg(403, "begin forbidden")));
+    connection.before_starting_transaction(|_, _| Err(laravel::abort_with(403, "begin forbidden")));
     assert!(connection.begin().await.is_err());
     assert_eq!(connection.query("SELECT 5").scalar::<i64>().await?, Some(5));
     Ok(())

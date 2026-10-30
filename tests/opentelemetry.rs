@@ -96,7 +96,7 @@ struct SendReceipt;
 impl SendReceipt {
     async fn handle(self) -> laravel::Result<()> {
         laravel::cache::put("receipt:7", "sending", Duration::from_secs(60)).await?;
-        Err(laravel::Error::msg(500, "The mail server is down"))
+        Err(laravel::abort_with(500, "The mail server is down"))
     }
 }
 

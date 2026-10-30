@@ -33,10 +33,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::Result;
 use crate::config::database::{ConnectionConfig, Database as DatabaseConfig};
 use crate::container::{Inject, Registrar};
 use crate::foundation::ServiceProvider;
-use crate::{Error, Result};
 
 use self::diagnostics::Diagnostics;
 use self::pools::{Lifecycle, Pools};
@@ -411,7 +411,10 @@ impl DatabaseManager {
 
         match entry {
             Some(entry) => Ok(entry),
-            None => Err(Error::msg(500, format!("database connection `{name}` isn't defined"))),
+            None => Err(crate::abort_with(
+                500,
+                format!("database connection `{name}` isn't defined"),
+            )),
         }
     }
 

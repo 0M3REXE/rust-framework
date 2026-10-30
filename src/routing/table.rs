@@ -216,12 +216,12 @@ impl RouteTable {
                     format!("did you mean {}?", similar.join(", "))
                 };
 
-                Err(Error::msg(
+                Err(crate::abort_with(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("no route's handler is `{name}`: {hint}"),
                 ))
             }
-            _ => Err(Error::msg(
+            _ => Err(crate::abort_with(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!(
                     "`{name}` could be the handler of more than one route: name more of its path, such as {}",
@@ -246,7 +246,12 @@ impl RouteTable {
 
         let (uri, domain) = match destinations.as_slice() {
             [(uri, domain)] => (*uri, *domain),
-            [] => return Err(Error::msg(500, format!("`{handler_name}` doesn't handle any route"))),
+            [] => {
+                return Err(crate::abort_with(
+                    500,
+                    format!("`{handler_name}` doesn't handle any route"),
+                ));
+            }
             _ => {
                 let routes = destinations
                     .iter()
@@ -257,7 +262,7 @@ impl RouteTable {
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "`{handler_name}` handles more than one route ({routes}): give each its own handler, \
@@ -269,7 +274,7 @@ impl RouteTable {
 
         let root = match domain {
             Some(pattern) => Domain::parse(pattern)
-                .map_err(|error| Error::msg(500, error))?
+                .map_err(|error| crate::abort_with(500, error))?
                 .root(root, &mut params)?,
             None => root.to_owned(),
         };
@@ -280,11 +285,11 @@ impl RouteTable {
                     "parameter `{param}` for `{handler_name}` ({uri}) can't be filled while `{omitted}` before it is left out"
                 ),
             };
-            Error::msg(500, message)
+            crate::abort_with(500, message)
         })?;
 
         if let Some(unused) = params.positional.first() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("unused parameter `{unused}` for `{handler_name}` ({uri})"),
             ));
@@ -385,9 +390,10 @@ struct DomainRoutes {
     fallbacks: Vec<(usize, Route)>,
 }
 
-/// Validate the routes and compile them into an Axum router.
+/// Validate the routes, and that the health check at `health` hides none, then compile them into an Axum router.
 pub fn compile(
     files: RouteFiles,
+    health: Option<&str>,
     middleware: &MiddlewareConfig,
     boundary: &ResponseBoundary,
     public_path: &Path,
@@ -403,11 +409,33 @@ pub fn compile(
             Err(mut host_problems) => problems.append(&mut host_problems),
         }
     }
+    if let Some(health) = health {
+        problems.extend(shadowed_by_health_check(&table, health));
+    }
     if !problems.is_empty() {
         return Err(problems);
     }
 
     Ok((super::dispatch::router(hosts), table))
+}
+
+/// The routes the health check answers before routing can reach them, as problems.
+fn shadowed_by_health_check(table: &RouteTable, health: &str) -> Vec<String> {
+    table
+        .iter()
+        .filter(|route| route.uri == health)
+        .filter_map(|route| {
+            let method = route
+                .methods
+                .iter()
+                .find(|method| matches!(method.as_str(), "GET" | "HEAD" | "ANY"))?;
+
+            Some(format!(
+                "`{method} {health}` can't be reached, since the health check answers `{health}`: \
+                 give one of them another path"
+            ))
+        })
+        .collect()
 }
 
 fn partition(files: RouteFiles, middleware: &MiddlewareConfig) -> (RouteTable, IndexMap<Option<String>, DomainRoutes>) {

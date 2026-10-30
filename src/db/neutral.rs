@@ -50,8 +50,8 @@ mod value;
 
 use std::sync::Arc;
 
+use crate::Result;
 use crate::config::database::ConnectionConfig;
-use crate::{Error, Result};
 
 use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 
@@ -124,7 +124,7 @@ impl AnyConnection {
             return Connection::<sqlx::Sqlite>::new(entry).map(Into::into);
         }
 
-        Err(Error::msg(
+        Err(crate::abort_with(
             500,
             format!(
                 "database connection `{}` uses an unsupported or disabled driver",

@@ -228,7 +228,7 @@ async fn primitive_and_transaction_contract(connection: AnyConnection) -> larave
     let error = connection
         .transaction(async move |tx| {
             tx.query("DELETE FROM neutral_records").delete().await?;
-            Err::<(), _>(laravel::Error::msg(422, "cancel operation"))
+            Err::<(), _>(laravel::abort_with(422, "cancel operation"))
         })
         .await
         .unwrap_err();

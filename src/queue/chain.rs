@@ -33,7 +33,7 @@ impl EncodedJob {
     pub(crate) fn new<J: Job>(job: J) -> Result<Self> {
         let debounce_id = J::options().debounce_for.map(|_| job.debounce_id());
         let data = serde_json::to_value(job)
-            .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
+            .map_err(|error| crate::abort_with(500, format!("the job `{}` couldn't be encoded: {error}", J::NAME)))?;
 
         Ok(Self {
             id: JobId::generate(),
@@ -368,10 +368,10 @@ impl PendingChain {
     pub(super) fn into_chain(self) -> Result<Chain> {
         let chain = self.chain?;
         if chain.jobs.is_empty() {
-            return Err(Error::msg(500, "the chain has no jobs to dispatch"));
+            return Err(crate::abort_with(500, "the chain has no jobs to dispatch"));
         }
         if self.delay.is_some() {
-            return Err(Error::msg(500, "a chain in a batch can't have a delay"));
+            return Err(crate::abort_with(500, "a chain in a batch can't have a delay"));
         }
 
         Ok(chain)
@@ -382,7 +382,7 @@ impl PendingChain {
         let context = Context::expect_for("laravel::queue::chain()", self.caller);
         let delay = self.delay.map(|delay| delay.remaining());
         if rest.jobs.is_empty() {
-            return Err(Error::msg(500, "the chain has no jobs to dispatch"));
+            return Err(crate::abort_with(500, "the chain has no jobs to dispatch"));
         }
         let first = rest.jobs.remove(0);
 
@@ -393,7 +393,10 @@ impl PendingChain {
                 .map(ChainDispatched::Job),
             Link::Batch { batch } => {
                 if delay.is_some() {
-                    return Err(Error::msg(500, "a chain starting with a batch can't have a delay"));
+                    return Err(crate::abort_with(
+                        500,
+                        "a chain starting with a batch can't have a delay",
+                    ));
                 }
 
                 batch

@@ -206,7 +206,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         let batch = takes_batch.then(|| {
             quote! {
                 let ::std::option::Option::Some(__laravel_batch) = __laravel_batch else {
-                    return ::std::result::Result::Err(::laravel::Error::msg(
+                    return ::std::result::Result::Err(::laravel::abort_with(
                         500,
                         ::std::format!(
                             "the callback `{}` takes a `&Batch`, so only a batch can call its `catch`",
@@ -270,7 +270,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
 
         #(#impls)*
 
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__CallbackRegistration::new::<#ty>() #(#registrations)*
         }
     })

@@ -13,7 +13,7 @@ struct Work(bool);
 impl Work {
     async fn handle(self) -> laravel::Result<()> {
         if self.0 {
-            return Err(laravel::Error::msg(500, "import failed"));
+            return Err(laravel::abort_with(500, "import failed"));
         }
 
         Ok(())

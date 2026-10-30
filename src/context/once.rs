@@ -255,10 +255,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::context::Shared;
+    use crate::context::App;
 
     fn context() -> Context {
-        Context::new(Shared::empty(), None)
+        Context::new(App::empty(), None)
     }
 
     static CALLS: AtomicUsize = AtomicUsize::new(0);

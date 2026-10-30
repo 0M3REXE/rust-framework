@@ -21,7 +21,7 @@ pub struct Boot {
 }
 
 impl Boot {
-    pub(crate) fn new(app: Weak<context::Shared>, providers: Providers, booted: Vec<Booted>) -> Self {
+    pub(crate) fn new(app: Weak<context::App>, providers: Providers, booted: Vec<Booted>) -> Self {
         let boot = panic::catch(boot(app, providers, booted).map(Ok)).map(|caught| {
             caught.unwrap_or_else(|error| Err(error.for_boot("booting the application failed".to_owned())))
         });
@@ -36,7 +36,7 @@ impl Boot {
     }
 }
 
-async fn boot(app: Weak<context::Shared>, providers: Providers, booted: Vec<Booted>) -> Result<()> {
+async fn boot(app: Weak<context::App>, providers: Providers, booted: Vec<Booted>) -> Result<()> {
     let app = app
         .upgrade()
         .ok_or_else(|| boot_error("the application was dropped before it booted"))?;

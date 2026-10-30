@@ -70,7 +70,7 @@ impl State {
                  connection was still in use, so it couldn't roll back; roll this transaction back and start again"
                 .to_owned(),
         };
-        Err(Error::msg(500, message).without_location())
+        Err(crate::abort_with(500, message).without_location())
     }
 }
 
@@ -116,7 +116,7 @@ where
     F: AsyncFnOnce(&mut Tx) -> Result<T> + Clone,
 {
     if attempts == 0 {
-        return Err(Error::msg(500, "transaction attempts must be positive"));
+        return Err(crate::abort_with(500, "transaction attempts must be positive"));
     }
     for attempt in 1..=attempts {
         match run_once(begin(), callback.clone()).await {
@@ -547,7 +547,7 @@ impl<DB: Backend> SharedState<DB> {
                  by key"
             }
         };
-        Err(Error::msg(500, message))
+        Err(crate::abort_with(500, message))
     }
 }
 
@@ -606,7 +606,7 @@ impl<DB: Backend> Pinned<DB> {
     pub(super) async fn lock_for_cursor(&self) -> Result<Locked<DB>> {
         let locked = self.lock_usable().await?;
         if locked.physical.depth < self.depth {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "the nested transaction this cursor was opened in has ended, which closed the cursor; read the \
                  cursor before the nested transaction finishes, or open it in the enclosing transaction",
@@ -619,7 +619,7 @@ impl<DB: Backend> Pinned<DB> {
         let mut locked = self.lock_any().await?;
         locked.state().ensure_usable()?;
         if let Some(failed) = self.failed.get() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the database rejects further statements in this transaction until it rolls back to before \
@@ -717,12 +717,12 @@ impl<DB: Backend> Locked<DB> {
     fn ensure_innermost(&self) -> Result<()> {
         match self.physical.depth.cmp(&self.pinned.depth) {
             std::cmp::Ordering::Equal => Ok(()),
-            std::cmp::Ordering::Greater => Err(Error::msg(
+            std::cmp::Ordering::Greater => Err(crate::abort_with(
                 500,
                 "a nested transaction on this connection is still open; finish it first, and don't run \
                  work in a transaction concurrently with a nested transaction, such as in `join!`",
             )),
-            std::cmp::Ordering::Less => Err(Error::msg(500, ENDED)),
+            std::cmp::Ordering::Less => Err(crate::abort_with(500, ENDED)),
         }
     }
 

@@ -357,13 +357,13 @@ impl<T> Drop for AbortOnDrop<T> {
 async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, errors: Option<&Errors>) -> Option<Error> {
     let tries = options.tries.unwrap_or(DEFAULT_TRIES);
     if expired(payload, options) {
-        return Some(Error::msg(
+        return Some(crate::abort_with(
             500,
             format!("`{}` has run past its `retry_for`", payload.job),
         ));
     }
     if options.retry_for.is_none() && job.attempts() > tries {
-        return Some(Error::msg(
+        return Some(crate::abort_with(
             500,
             format!(
                 "`{}` has been attempted more than its {tries} `tries` allow",
@@ -382,7 +382,7 @@ async fn exhausted(job: &Reserved, payload: &Payload, options: &JobOptions, erro
         "The worker running this job stopped before it finished, which counts as an error"
     );
     errors.exceeded().await.then(|| {
-        Error::msg(
+        crate::abort_with(
             500,
             format!(
                 "`{}` stopped its worker, and that was the last of its {} `max_errors`",

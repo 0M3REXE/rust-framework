@@ -204,7 +204,7 @@ impl JsonStream {
             .map(|(index, item)| {
                 let json = serde_json::to_vec(&item).map_err(|error| {
                     if let Some(context) = Context::current() {
-                        context.report(Error::msg(
+                        context.report(crate::abort_with(
                             500,
                             format!("a streamed JSON item can't be serialized: {error}"),
                         ));

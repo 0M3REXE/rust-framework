@@ -685,7 +685,7 @@ app.command("mail:send 42 --queue=high")
 
 Each run boots normally with a fresh context and captures stdout and stderr separately. It doesn't start a subprocess, install logging, handle real signals, export `.env` into the environment, or wait for [background work](#background-work).
 
-The runner splits the string with shell-style quoting, without running a shell or expanding variables. For exact arguments, including non-UTF-8 paths, use `command_args(["mail:send", "42", "--queue=high"])`.
+The runner splits the string with shell-style quoting, without running a shell or expanding variables. An unmatched quote or escape panics, naming the command line. For exact arguments, including non-UTF-8 paths, use `command_args(["mail:send", "42", "--queue=high"])`.
 
 Results provide `output`, `error_output`, `exit_code`, `assert_exit_code`, `assert_failed`, `assert_output_contains`, and `assert_error_output_contains`. `line` and tables go to stdout, while `info`, `warn`, `error`, `step`, `success`, notes, and progress go to stderr.
 

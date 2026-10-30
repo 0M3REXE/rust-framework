@@ -19,7 +19,7 @@ static CLIENT: LazyLock<Client> = LazyLock::new(|| {
 /// Send the message with Telnyx's `POST /v2/messages`.
 pub(super) async fn send(settings: &Telnyx, sms: &Sms) -> Result<SentSms> {
     if settings.key.is_empty() {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             "the Telnyx sender has no API key; set `TELNYX_KEY` or `TELNYX_API_KEY`",
         ));
@@ -32,7 +32,7 @@ pub(super) async fn send(settings: &Telnyx, sms: &Sms) -> Result<SentSms> {
     match &settings.messaging_profile_id {
         Some(profile) => fields.insert("messaging_profile_id".into(), profile.as_str().into()),
         None if sms.from().is_none() => {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "the Telnyx sender needs a `from` number or a messaging profile; set `SMS_FROM` or \
                  `TELNYX_MESSAGING_PROFILE_ID`",

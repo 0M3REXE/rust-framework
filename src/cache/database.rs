@@ -6,7 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use super::store::{Store, add_to_integer};
 use crate::config::cache::DatabaseStore as DatabaseStoreConfig;
 use crate::db::{AnyConnection, AnyQuery, DatabaseManager, Driver};
-use crate::error::{Error, Result};
+use crate::error::Result;
 
 pub(super) struct DatabaseStore {
     database: Arc<DatabaseManager>,
@@ -27,7 +27,7 @@ impl DatabaseStore {
     pub(super) fn new(database: Arc<DatabaseManager>, config: &DatabaseStoreConfig) -> Result<Arc<Self>> {
         for table in [&config.table, &config.lock_table] {
             if !crate::db::template::is_identifier_path(table) {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "the cache table `{table}` must be letters, digits and underscores, optionally schema-qualified"

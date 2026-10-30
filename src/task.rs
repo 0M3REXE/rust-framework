@@ -125,9 +125,9 @@ pub(crate) fn admit(
     work: &str,
 ) -> Result<(Handle, Background)> {
     let runtime = Handle::try_current()
-        .map_err(|error| crate::Error::msg(500, format!("{work} can't run without a Tokio runtime: {error}")))?;
+        .map_err(|error| crate::abort_with(500, format!("{work} can't run without a Tokio runtime: {error}")))?;
     let admitted = admission(context).ok_or_else(|| {
-        crate::Error::msg(
+        crate::abort_with(
             503,
             format!("{work} can't start while the application is shutting down"),
         )

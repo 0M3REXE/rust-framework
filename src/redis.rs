@@ -21,10 +21,10 @@ mod subscription;
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
+use crate::Result;
 use crate::config::redis::{ConnectionConfig, Redis as RedisConfig};
 use crate::container::{Inject, Registrar};
 use crate::foundation::ServiceProvider;
-use crate::{Error, Result};
 
 pub use self::connection::Connection;
 pub use self::message::Message;
@@ -83,7 +83,7 @@ impl RedisManager {
         let config = registry
             .definitions
             .get(name)
-            .ok_or_else(|| Error::msg(500, format!("Redis connection `{name}` isn't defined")))?;
+            .ok_or_else(|| crate::abort_with(500, format!("Redis connection `{name}` isn't defined")))?;
         let connection = Connection::new(name, config)?;
         registry.connections.insert(name.to_owned(), connection.clone());
 

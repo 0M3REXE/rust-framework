@@ -24,7 +24,7 @@ pub(crate) fn expand(page: Ident, function: ItemFn) -> syn::Result<TokenStream> 
 
     Ok(quote! {
         #function
-        ::laravel::auth::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::auth::__Page {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 register: |auth| { auth.__page(::laravel::auth::__PageKind::#variant, #name, #location); },

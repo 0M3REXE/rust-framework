@@ -32,7 +32,7 @@ impl Make {
     async fn handle(self, console: &mut Console) -> Result<()> {
         let name = self.name.snake();
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "migration name `{}` can only have letters, digits and underscores",
@@ -219,7 +219,7 @@ async fn create_missing_database(
     };
     if !force {
         if console.no_interaction {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "database `{}` doesn't exist on the `{}` connection; use `--force` to create it",

@@ -31,7 +31,7 @@ impl FlakyStore {
     fn check(&self) -> laravel::Result<()> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.down.load(Ordering::SeqCst) {
-            return Err(laravel::Error::msg(503, "The flaky store is down"));
+            return Err(laravel::abort_with(503, "The flaky store is down"));
         }
         Ok(())
     }

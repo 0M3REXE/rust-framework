@@ -182,11 +182,8 @@ mod sealed {
     impl<T: Send + Sync + 'static> Injectable for crate::config::Section<T> {}
 }
 
-#[doc(hidden)]
-pub use inventory as __inventory;
-
 pub(crate) fn boot_error(message: impl Into<String>) -> Error {
-    Error::msg(StatusCode::INTERNAL_SERVER_ERROR, message)
+    crate::abort_with(StatusCode::INTERNAL_SERVER_ERROR, message)
 }
 
 /// A service from the container, from anywhere the application runs.

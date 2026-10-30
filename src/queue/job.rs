@@ -274,7 +274,7 @@ impl __Registration {
 impl __Registration {
     pub(crate) fn find(name: &str) -> Result<&'static Self> {
         registry().get(name).copied().ok_or_else(|| {
-            Error::msg(
+            crate::abort_with(
                 500,
                 format!("no job named `{name}` is registered: was it renamed, or removed, after it was dispatched?"),
             )
@@ -332,7 +332,7 @@ fn failed<'a, J: Job>(data: Value, error: &'a Error, attempt: &'a Attempt) -> Re
 
 fn decode<J: Job>(data: Value) -> Result<J> {
     serde_json::from_value(data)
-        .map_err(|error| Error::msg(500, format!("the job `{}` couldn't be decoded: {error}", J::NAME)))
+        .map_err(|error| crate::abort_with(500, format!("the job `{}` couldn't be decoded: {error}", J::NAME)))
 }
 
 fn registry() -> &'static HashMap<&'static str, &'static __Registration> {

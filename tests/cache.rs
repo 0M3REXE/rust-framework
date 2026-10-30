@@ -183,7 +183,7 @@ async fn remember_stores_what_the_callback_returns() -> laravel::Result<()> {
             assert_eq!(calls.load(Ordering::SeqCst), 1);
 
             let failed = cache::remember("failing", MINUTE, || async {
-                Err::<User, _>(laravel::Error::msg(503, "unavailable"))
+                Err::<User, _>(laravel::abort_with(503, "unavailable"))
             })
             .await;
             assert_eq!(failed.unwrap_err().status(), 503);
@@ -383,7 +383,7 @@ async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
         })
         .with_cache(|cache, _| {
             cache.extend("unreachable", |_app, _definition| async {
-                Err::<MemoryStore, _>(laravel::Error::msg(503, "the cache server is down"))
+                Err::<MemoryStore, _>(laravel::abort_with(503, "the cache server is down"))
             });
         })
         .create();
@@ -573,7 +573,7 @@ async fn get_runs_the_callback_holding_the_lock_and_releases_it() -> laravel::Re
             assert!(!lock.is_locked().await?);
 
             let failed = lock
-                .get(|| async { Err::<(), _>(laravel::Error::msg(503, "unavailable")) })
+                .get(|| async { Err::<(), _>(laravel::abort_with(503, "unavailable")) })
                 .await;
             assert_eq!(failed.unwrap_err().status(), 503);
             assert!(!lock.is_locked().await?, "a failing callback still releases the lock");

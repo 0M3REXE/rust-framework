@@ -46,11 +46,11 @@ use jiff::ZonedArithmetic;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use crate::Result;
 use crate::config::cache::{Cache as CacheConfig, StoreConfig};
 use crate::console::{Console, clap};
 use crate::container::{Container, Inject, Registrar};
 use crate::foundation::ServiceProvider;
-use crate::{Error, Result};
 
 use self::store::ErasedStore;
 
@@ -126,7 +126,7 @@ impl CacheManager {
 
     fn resolve(&self, name: &str) -> Result<(u64, Arc<dyn ErasedStore>)> {
         let config = match self.stores.lock().unwrap_or_else(PoisonError::into_inner).get(name) {
-            None => return Err(Error::msg(500, format!("cache store `{name}` isn't defined"))),
+            None => return Err(crate::abort_with(500, format!("cache store `{name}` isn't defined"))),
             Some(Slot::Created { id, store }) => return Ok((*id, Arc::clone(store))),
             Some(Slot::Defined(config)) => config.clone(),
         };
@@ -188,7 +188,7 @@ impl CacheManager {
             name => format!("default cache store `{name}` isn't defined"),
         };
 
-        Err(Error::msg(500, message))
+        Err(crate::abort_with(500, message))
     }
 
     /// Add or replace a store of your own, such as one a package provides. Repositories
@@ -252,7 +252,7 @@ impl CacheManager {
 
                 Ok(Arc::new(failover::FailoverStore::new(name, stores)))
             }
-            StoreConfig::Custom(store) => Err(Error::msg(
+            StoreConfig::Custom(store) => Err(crate::abort_with(
                 500,
                 format!(
                     "cache store `{name}` uses driver `{}`, which isn't registered",
@@ -265,7 +265,10 @@ impl CacheManager {
     #[cfg(feature = "database")]
     fn create_database_store(&self, config: &crate::config::cache::DatabaseStore) -> Result<Arc<dyn ErasedStore>> {
         let Some(database) = self.services.built::<crate::db::DatabaseManager>() else {
-            return Err(Error::msg(500, "the database cache store needs the database manager"));
+            return Err(crate::abort_with(
+                500,
+                "the database cache store needs the database manager",
+            ));
         };
 
         Ok(database::DatabaseStore::new(database, config)?)
@@ -274,7 +277,7 @@ impl CacheManager {
     #[cfg(feature = "redis")]
     fn create_redis_store(&self, config: &crate::config::cache::RedisStore) -> Result<Arc<dyn ErasedStore>> {
         let Some(redis) = self.services.built::<crate::redis::RedisManager>() else {
-            return Err(Error::msg(500, "the redis cache store needs the Redis manager"));
+            return Err(crate::abort_with(500, "the redis cache store needs the Redis manager"));
         };
 
         Ok(Arc::new(redis::RedisStore::new(redis, config)))
@@ -284,7 +287,7 @@ impl CacheManager {
     fn unavailable(&self, name: &str, config: &StoreConfig, message: &'static str) -> Arc<dyn ErasedStore> {
         Arc::new(lazy::LazyStore::new(
             StoreDefinition::new(name, config.clone()),
-            Arc::new(move |_, _| Box::pin(std::future::ready(Err(Error::msg(500, message))))),
+            Arc::new(move |_, _| Box::pin(std::future::ready(Err(crate::abort_with(500, message))))),
             self.services.clone(),
         ))
     }

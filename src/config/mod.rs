@@ -60,8 +60,6 @@ pub use self::section::Section;
 use self::section::Sections;
 #[doc(hidden)]
 pub use self::section::{__Minutes, __Registration, __Seconds, __configure, __split};
-#[doc(hidden)]
-pub use inventory as __inventory;
 
 pub use self::unknown_value::UnknownValue;
 /// Read a config section from the environment, over defaults declared on its fields.

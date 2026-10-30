@@ -2,7 +2,6 @@ use std::fmt;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use axum::body::Body;
 use axum::extract::FromRequestParts;
 use futures_util::future::BoxFuture;
 use http::request::Parts;
@@ -278,17 +277,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Authenticated<U
             return Ok(Self(user));
         }
 
-        Err(guest(parts).await?)
+        Err(super::unauthenticated())
     }
-}
-
-/// The error a guest gets from `Authenticated<U>`.
-async fn guest(parts: &Parts) -> Result<Error> {
-    let services = super::services(&parts.extensions)?;
-    let pages = services.resolve::<Registry>().await?.pages;
-    let request = Request::from_http(http::Request::from_parts(parts.clone(), Body::empty()));
-
-    super::middleware::reject_guest(&request, pages)
 }
 
 impl<U: Authenticatable> Auth<U> {
@@ -577,11 +567,13 @@ impl<U: Authenticatable> Auth<U> {
     ///
     /// # Errors
     ///
-    /// Fails with a `401` for a guest. Fails when the password can't be hashed, such as one over
-    /// [`MAX_PASSWORD_BYTES`], or the provider fails.
+    /// A guest gets what [`Authenticate`](super::Authenticate) gives them. Fails when the password
+    /// can't be hashed, such as one over [`MAX_PASSWORD_BYTES`], or the provider fails.
     pub async fn update_password(&self, password: &Password) -> Result<()> {
         let state = self.stateful("update_password")?;
-        let user = self.user().await?.ok_or_else(unauthenticated)?;
+        let Some(user) = self.user().await? else {
+            return Err(super::unauthenticated());
+        };
         let hash = hash::make(password).await?;
         state.provider.update_password(&user, &hash).await?;
 
@@ -832,8 +824,4 @@ fn fingerprint_matches<U: Authenticatable>(state: &Stateful<U>, user: &U, finger
 
 fn password_hash<U: Authenticatable>(user: &U) -> &[u8] {
     user.auth_password().map_or("", |hash| hash.as_str()).as_bytes()
-}
-
-fn unauthenticated() -> Error {
-    crate::abort_with(401, "Unauthenticated.")
 }

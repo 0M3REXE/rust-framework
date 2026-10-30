@@ -8,7 +8,6 @@ use serde::Serialize;
 
 use super::response_headers::{HeaderTarget, header_methods};
 use super::status::IntoStatusCode;
-use crate::error::Error;
 use crate::session::Flash;
 
 /// An HTTP response: anything a handler returns becomes one, and middleware
@@ -78,7 +77,7 @@ impl HeaderTarget for Response {
     }
 
     fn fail(&mut self, failure: String) {
-        self.0 = Error::msg(500, failure).into_response();
+        self.0 = crate::abort_with(500, failure).into_response();
     }
 }
 

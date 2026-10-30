@@ -56,7 +56,7 @@ impl PendingHeaders {
     pub(crate) fn failure(&self) -> Option<Error> {
         self.failure
             .as_deref()
-            .map(|failure| Error::msg(500, failure.to_owned()))
+            .map(|failure| crate::abort_with(500, failure.to_owned()))
     }
 
     pub(crate) fn finish(&self, mut response: crate::http::Response) -> crate::http::Response {

@@ -17,7 +17,7 @@ pub(crate) fn expand(event: DeriveInput) -> syn::Result<TokenStream> {
     let predicates = where_clause.map(|clause| &clause.predicates);
     let held = after_commit.then(|| {
         quote! {
-            ::laravel::event::__inventory::submit! {
+            ::laravel::__inventory::submit! {
                 ::laravel::event::__AfterCommit {
                     type_id: || ::std::any::TypeId::of::<#name>(),
                 }
@@ -238,7 +238,7 @@ impl Broadcast {
                 }
             }
             #implementation
-            ::laravel::event::__inventory::submit! {
+            ::laravel::__inventory::submit! {
                 ::laravel::broadcast::__Registration::new::<#name>(#now)
             }
         })

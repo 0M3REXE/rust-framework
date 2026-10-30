@@ -206,7 +206,7 @@ pub(crate) fn expand_must_verify_email(user: DeriveInput) -> syn::Result<TokenSt
         #[automatically_derived]
         impl ::laravel::auth::__private::DerivedMustVerifyEmail for #name {}
 
-        ::laravel::auth::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::auth::__VerifiedUser {
                 user: ::core::any::TypeId::of::<#name>,
                 verified: |user| {

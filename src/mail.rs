@@ -45,10 +45,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
+use crate::Result;
 use crate::config::mail::{Mail as MailConfig, MailerConfig};
 use crate::container::{Container, Inject};
 use crate::context::Context;
-use crate::{Error, Result};
 
 pub use self::address::{Address, Recipients};
 pub use self::attachment::Attachment;
@@ -209,16 +209,10 @@ impl fmt::Display for Rejected {
 
 impl std::error::Error for Rejected {}
 
-/// Whether a provider's HTTP status refuses the email for good: a 4xx other than a timeout, a
-/// conflict, or a rate limit.
-pub(crate) fn permanent(status: u16) -> bool {
-    (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
-}
-
 /// Reject text that would break a header onto another line...
 fn check_line(value: &str, what: &str) -> Result<()> {
     if value.chars().any(|c| c.is_control() && c != '\t') {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!(
                 "{what} `{}` can't contain line breaks or control characters",
@@ -238,7 +232,7 @@ fn check_token(value: &str, what: &str) -> Result<()> {
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'));
     if !valid {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!(
                 "{what} `{}` must be 1 to 256 ASCII letters, digits, `_`, or `-`",
@@ -284,7 +278,7 @@ impl MailManager {
     fn mailer(&self, name: &str) -> Result<&Mailer> {
         self.mailers
             .get(name)
-            .ok_or_else(|| Error::msg(500, format!("mailer `{name}` isn't defined")))
+            .ok_or_else(|| crate::abort_with(500, format!("mailer `{name}` isn't defined")))
     }
 }
 

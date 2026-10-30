@@ -46,8 +46,8 @@ where
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let params =
-            params_of(parts).ok_or_else(|| Error::msg(500, "`Params` can only be extracted for a route's handler"))?;
+        let params = params_of(parts)
+            .ok_or_else(|| crate::abort_with(500, "`Params` can only be extracted for a route's handler"))?;
 
         parse(params, |error| {
             format!("the route's parameters don't fit the handler's `Params`: {error}")
@@ -70,7 +70,7 @@ pub(crate) fn parse<T: DeserializeOwned>(
     let caller = std::panic::Location::caller();
     T::deserialize(Parameters(params)).map_err(|error| {
         if error.programmer_error {
-            Error::msg(500, describe(&error)).at(caller)
+            crate::abort_with(500, describe(&error)).at(caller)
         } else {
             abort(404)
         }

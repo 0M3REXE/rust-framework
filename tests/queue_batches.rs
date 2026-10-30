@@ -56,7 +56,7 @@ impl Item {
         records.push(self.name.clone());
         match self.then.as_deref().unwrap_or_default() {
             "fail" if !repaired.0.load(Ordering::SeqCst) => {
-                return Err(laravel::Error::msg(500, format!("{} broke", self.name)));
+                return Err(laravel::abort_with(500, format!("{} broke", self.name)));
             }
             "cancel" => attempt.cancel_batch(),
             "tenant" => records.push(format!("tenant {:?}", laravel::context::get::<String>("tenant"))),
@@ -700,7 +700,7 @@ async fn a_batch_dispatched_in_a_transaction_waits_for_the_commit() {
             let rolled_back = connection
                 .transaction(async |_| {
                     queue::batch([item("never")]).await?;
-                    Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                    Err::<(), _>(laravel::abort_with(500, "rolled back"))
                 })
                 .await;
             assert!(rolled_back.is_err());
@@ -736,7 +736,7 @@ async fn a_leading_batch_and_its_continuation_wait_for_commit_and_are_discarded_
                 queue::chain(queue::batch([item("never")]))
                     .then(item("also never"))
                     .await?;
-                Err::<(), _>(laravel::Error::msg(500, "rolled back"))
+                Err::<(), _>(laravel::abort_with(500, "rolled back"))
             })
             .await;
         assert!(rollback.is_err());
@@ -847,7 +847,7 @@ async fn test_callbacks_run_against_a_batch_shaped_for_their_point() {
 
     app.callback(Note("then".into())).then().await.unwrap();
     app.callback(Note("catch".into()))
-        .catch(laravel::Error::msg(500, "row 812 is invalid"))
+        .catch(laravel::abort_with(500, "row 812 is invalid"))
         .await
         .unwrap();
     app.callback(Note("finally".into()))
@@ -883,7 +883,7 @@ impl Picky {
     async fn then(self, batch: &Batch) -> laravel::Result<()> {
         assert!(!batch.is_cancelled(), "a cancelled batch never calls then");
         if !batch.is_finished() {
-            return Err(laravel::Error::msg(
+            return Err(laravel::abort_with(
                 500,
                 format!(
                     "{} of {} jobs processed, unfinished",

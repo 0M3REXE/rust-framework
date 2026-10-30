@@ -504,7 +504,7 @@ impl Task {
                         || "the process exited with a signal".to_owned(),
                         |code| format!("the process exited with status {code}"),
                     );
-                    let error = crate::Error::msg(500, message);
+                    let error = crate::abort_with(500, message);
                     Context::expect("scheduled process failure").report_rendered(&error);
                     result.error = Some(error);
                 }
@@ -545,9 +545,7 @@ impl Task {
                     .into_iter()
                     .chain(self.arguments.iter().cloned())
                     .collect();
-                let code = app
-                    .run_command(OsString::from("app"), Ok(arguments), &mut captured)
-                    .await;
+                let code = app.run_command(OsString::from("app"), arguments, &mut captured).await;
                 if let Some(mut file) = file {
                     use tokio::io::AsyncWriteExt;
 

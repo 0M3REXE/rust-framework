@@ -31,7 +31,7 @@ use sha1::Sha1;
 
 pub use self::builder::{Cookie, Removal, SameSite};
 use crate::crypt::Encrypter;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
@@ -145,7 +145,7 @@ impl EncryptCookies {
             cookie.set_value(encrypt_value(cookie.name(), cookie.value(), encrypter)?);
 
             let encrypted = to_header(&cookie).ok_or_else(|| {
-                Error::msg(
+                crate::abort_with(
                     http::StatusCode::INTERNAL_SERVER_ERROR,
                     format!("the encrypted `{}` cookie isn't a valid header", cookie.name()),
                 )

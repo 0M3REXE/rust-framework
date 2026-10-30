@@ -254,7 +254,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
     /// when the provider fails.
     pub async fn verify(&self) -> Result<U> {
         let Some(user) = self.auth.user().await? else {
-            return Err(super::middleware::reject_guest(&self.request, self.pages)?);
+            return Err(super::unauthenticated());
         };
         self.request
             .validate_signature(&[])
@@ -276,7 +276,7 @@ impl<U: MustVerifyEmail> EmailVerification<U> {
         self.provider.mark_email_as_verified(&user).await?;
         match self.provider.find(&user.auth_id()).await? {
             Some(user) => Ok(user),
-            None => Err(super::middleware::reject_guest(&self.request, self.pages)?),
+            None => Err(super::unauthenticated()),
         }
     }
 }

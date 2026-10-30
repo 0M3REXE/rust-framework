@@ -97,6 +97,8 @@ pub mod validation;
 pub mod view;
 
 pub use axum;
+#[doc(hidden)]
+pub use inventory as __inventory;
 /// Embed a directory's files in the binary, relative to the crate's
 /// `Cargo.toml`: `laravel::embed!("resources/views")`. See [`embed::Embedded`].
 pub use laravel_omega_macros::embed;
@@ -154,7 +156,7 @@ pub use crate::clock::now;
 pub use crate::config::config;
 pub use crate::container::resolve;
 pub use crate::context::{once, once_for};
-pub use crate::error::{Error, HttpError, OrAbort, Result, abort, abort_if, abort_unless, abort_with, report};
+pub use crate::error::{Error, OrAbort, Result, abort, abort_if, abort_unless, abort_with, report};
 pub use crate::foundation::Application;
 pub use crate::view::view;
 /// Remember an async function's result for the rest of the [context](crate::context::Context),

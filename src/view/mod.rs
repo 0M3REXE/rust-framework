@@ -61,7 +61,7 @@ pub use self::finder::{ViewError, ViewFile, ViewFinder, ViewSource};
 pub use self::jinja::MiniJinja;
 use crate::config::Config;
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::http::response_headers::PendingHeaders;
 use crate::session::Session;
 
@@ -384,7 +384,7 @@ impl ViewData {
     pub(crate) fn values(&self) -> Result<&Map<String, Value>> {
         self.error
             .as_ref()
-            .map_or_else(|| Ok(&self.values), |error| Err(Error::msg(500, &**error)))
+            .map_or_else(|| Ok(&self.values), |error| Err(crate::abort_with(500, &**error)))
     }
 }
 

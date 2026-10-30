@@ -341,7 +341,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "a scalar database query must return exactly one column",
                     ));
@@ -371,7 +371,7 @@ where
     /// Fails on bindings, acquisition or execution errors.
     pub async fn unprepared_result_sets(self) -> Result<Vec<ResultSet<DB>>> {
         if !self.bindings.is_empty() {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "unprepared database statements don't accept bindings",
             ));
@@ -399,7 +399,7 @@ where
     /// Fails on bindings, connection, or SQL execution errors.
     pub async fn unprepared(self) -> Result<DB::QueryResult> {
         if !self.bindings.is_empty() {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 "unprepared database statements don't accept bindings",
             ));
@@ -536,7 +536,7 @@ where
             .await?
             .map(|row| {
                 if row.columns().len() != 1 {
-                    return Err(crate::Error::msg(
+                    return Err(crate::abort_with(
                         500,
                         "an insert returning ID must return exactly one column",
                     ));

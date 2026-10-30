@@ -2,8 +2,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::Result;
 use crate::auth::Authenticated;
-use crate::{Error, Result};
 
 /// An email address, with an optional display name.
 ///
@@ -76,7 +76,7 @@ impl Address {
 
     pub(super) fn check(&self, role: &str) -> Result<()> {
         if !crate::validation::valid_email(&self.email) {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "the {role} address `{}` isn't a valid email address",

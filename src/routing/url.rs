@@ -100,7 +100,7 @@ fn is_url(path: &str) -> bool {
 }
 
 /// The URL of a package's asset, registered with
-/// [`Routing::assets`](crate::foundation::Routing::assets):
+/// [`Routing::assets`](crate::routing::Routing::assets):
 /// `vendor_asset("inspire", "inspire.css")` is
 /// `http://localhost/vendor/inspire/inspire.css?id=3f9a…`.
 ///

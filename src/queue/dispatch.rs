@@ -9,11 +9,11 @@ use super::debounce;
 use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
+use crate::Result;
 use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
 use crate::time::Moment;
-use crate::{Error, Result};
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
 ///
@@ -207,7 +207,7 @@ impl PendingBulk {
             .into_iter()
             .map(|link| match link {
                 Link::Job(job) => Ok(job),
-                Link::Batch { .. } => Err(Error::msg(500, "bulk dispatches take jobs, not batches")),
+                Link::Batch { .. } => Err(crate::abort_with(500, "bulk dispatches take jobs, not batches")),
             })
             .collect::<Result<Vec<_>>>()?;
         let context = Context::expect_for("laravel::queue::bulk()", self.caller);
@@ -290,28 +290,4 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     }
 
     payload.run_once("sync", queue).await
-}
-
-/// Where a delivery job goes and how long it waits, as `on_connection`, `on_queue`, and `delay`
-/// set them. A sender's own defaults, such as `MAIL_QUEUE`, fill in what they leave out.
-#[derive(Debug, Default)]
-pub(crate) struct Placement {
-    pub(crate) connection: Option<String>,
-    pub(crate) queue: Option<String>,
-    pub(crate) delay: Option<Moment>,
-}
-
-impl Placement {
-    /// The connection and queue: these, then the given defaults, then the queue's own defaults.
-    pub(crate) fn resolve(
-        &self,
-        services: &crate::container::Services,
-        connection: Option<&str>,
-        queue: Option<&str>,
-    ) -> crate::Result<(String, String)> {
-        super::QueueManager::of(services).route(
-            self.connection.as_deref().or(connection),
-            self.queue.as_deref().or(queue),
-        )
-    }
 }

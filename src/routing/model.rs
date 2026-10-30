@@ -88,13 +88,13 @@ impl<T> DerefMut for Bound<T> {
 /// The `T` that the route parameter `name` holds the key of, found once per request.
 pub(crate) async fn find<T: RouteModel>(parts: &Parts, name: &str) -> Result<T> {
     let params = params_of(parts).ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             500,
             format!("can't find a `{}`: no route has matched", type_name::<T>()),
         )
     })?;
     let Some((name, value)) = params.iter().find(|(key, _)| key == name).cloned() else {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!(
                 "can't find a `{}`: the route has no `{name}` parameter; to find it by another parameter, \

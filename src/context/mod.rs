@@ -82,7 +82,7 @@ pub struct Context {
 }
 
 struct State {
-    app: Arc<Shared>,
+    app: Arc<App>,
     console_definition: OnceLock<clap::Command>,
     command_span: OnceLock<tracing::Span>,
     command_signals: OnceLock<crate::console::signals::Callbacks>,
@@ -95,8 +95,9 @@ struct State {
     request: Option<RequestState>,
 }
 
+/// The application-wide half of the context, which every request and command of one application shares.
 #[derive(Debug)]
-pub(crate) struct Shared {
+pub(crate) struct App {
     pub(crate) commands: Commands,
     pub(crate) routes: Arc<RouteTable>,
     pub(crate) config: Arc<Config>,
@@ -154,7 +155,7 @@ impl RequestState {
 }
 
 impl Context {
-    pub(crate) fn new(app: Arc<Shared>, request: Option<RequestState>) -> Self {
+    pub(crate) fn new(app: Arc<App>, request: Option<RequestState>) -> Self {
         Self {
             state: Arc::new(State {
                 app,
@@ -177,7 +178,7 @@ impl Context {
         }
     }
 
-    pub(crate) fn building(app: Arc<Shared>, scope: BuildScope) -> Self {
+    pub(crate) fn building(app: Arc<App>, scope: BuildScope) -> Self {
         Self {
             building: Some(scope),
             ..Self::new(app, None)
@@ -476,7 +477,7 @@ impl Context {
 }
 
 #[cfg(test)]
-impl Shared {
+impl App {
     pub(crate) fn empty() -> Arc<Self> {
         let config = Arc::new(Config::default());
 

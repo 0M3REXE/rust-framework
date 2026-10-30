@@ -172,10 +172,10 @@ impl Context {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::context::Shared;
+    use crate::context::App;
 
     fn context() -> Context {
-        Context::new(Shared::empty(), None)
+        Context::new(App::empty(), None)
     }
 
     #[test]

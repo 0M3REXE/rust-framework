@@ -411,7 +411,7 @@ async fn cache_writes_join_a_transaction_on_their_connection_and_roll_back_with_
         let rolled_back: laravel::Result<()> = db::transaction(async |_| {
             cache::put("rolled-back", 2, MINUTE).await?;
             assert_eq!(cache::get::<i64>("rolled-back").await?, Some(2));
-            Err(laravel::Error::msg(409, "Roll back"))
+            Err(laravel::abort_with(409, "Roll back"))
         })
         .await;
         assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
@@ -443,7 +443,7 @@ async fn transaction_lock_contract(app: &Application) -> laravel::Result<()> {
             Some(1),
             "other connections see the lock before the commit"
         );
-        Err(laravel::Error::msg(409, "Roll back"))
+        Err(laravel::abort_with(409, "Roll back"))
     })
     .await;
     let error = rolled_back.unwrap_err();
@@ -500,7 +500,7 @@ async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel
                 !cache.lock("invoice", MINUTE).acquire().await?,
                 "the lock is held inside the transaction"
             );
-            Err(laravel::Error::msg(409, "Roll back"))
+            Err(laravel::abort_with(409, "Roll back"))
         })
         .await;
         assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);

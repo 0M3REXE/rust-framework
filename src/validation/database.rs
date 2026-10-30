@@ -114,7 +114,7 @@ impl Unique {
                 .transpose()?,
             Some(Ignore::Route(parameter)) => {
                 let id = field.request("unique")?.route(parameter).ok_or_else(|| {
-                    crate::Error::msg(
+                    crate::abort_with(
                         500,
                         format!("the `unique` rule ignores the route's `{parameter}` parameter, which it doesn't have"),
                     )
@@ -174,7 +174,7 @@ impl Lookup {
         let ignore_column = ignored.as_ref().map(|(column, _)| *column);
         for identifier in [self.table.as_str(), &self.column].into_iter().chain(ignore_column) {
             if !is_identifier_path(identifier) {
-                return Err(crate::Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("`{identifier}` isn't a table or column name for a database validation rule"),
                 ));
@@ -230,7 +230,7 @@ fn id_text(id: &Value) -> crate::Result<String> {
     match id {
         Value::String(id) => Ok(id.clone()),
         Value::Number(id) => Ok(id.to_string()),
-        _ => Err(crate::Error::msg(
+        _ => Err(crate::abort_with(
             500,
             "the `unique` rule ignores the user's row by ID, so the ID must serialize as a number or string",
         )),

@@ -120,7 +120,7 @@ fn expand_function(listen: TokenStream, function: ItemFn) -> syn::Result<TokenSt
 
     Ok(quote! {
         #function
-        ::laravel::event::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: || ::std::any::type_name_of_val(&#name),
@@ -330,10 +330,10 @@ fn listener_impl(queued: &Queued, ty: &Type, ident: &Ident, event: &Type, method
 
 fn registration(ty: &Type) -> TokenStream {
     quote! {
-        ::laravel::queue::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::queue::__Registration::new::<::laravel::event::Queued<#ty>>()
         }
-        ::laravel::event::__inventory::submit! {
+        ::laravel::__inventory::submit! {
             ::laravel::event::__Registration {
                 crate_name: ::core::env!("CARGO_CRATE_NAME"),
                 name: ::std::any::type_name::<#ty>,

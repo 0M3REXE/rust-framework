@@ -222,7 +222,7 @@ fn ensure_browsers_keep(name: &str, value: &str, encrypter: &Encrypter, config: 
         return Ok(());
     }
 
-    let error = crate::Error::msg(
+    let error = crate::abort_with(
         500,
         format!(
             "the encrypted session cookie is {size} bytes, and browsers ignore cookies over \

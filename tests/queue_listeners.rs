@@ -19,7 +19,7 @@ struct OrderPlaced {
 #[listener(queued, queue = "emails", delay = 10.minutes(), tries = 3)]
 async fn send_receipt(event: Event<OrderPlaced>, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
     if event.order_id == 0 {
-        return Err(laravel::Error::msg(500, "the order has no ID"));
+        return Err(laravel::abort_with(500, "the order has no ID"));
     }
     records.push(format!(
         "receipt for {} on {}/{} as attempt {}",
@@ -46,7 +46,7 @@ impl RewardGiftCard {
 
     async fn handle(event: Event<OrderPlaced>, records: Inject<Records>) -> laravel::Result<()> {
         records.push(format!("gift card for {}", event.order_id));
-        Err(laravel::Error::msg(500, "the gift card service is down"))
+        Err(laravel::abort_with(500, "the gift card service is down"))
     }
 
     async fn failed(event: Event<OrderPlaced>, error: &laravel::Error, records: Inject<Records>) {
@@ -430,7 +430,7 @@ async fn background_dispatch_queues_listeners_once_the_transaction_commits() {
                     total: 100,
                 }
                 .dispatch_background()?;
-                Err::<(), _>(laravel::Error::msg(409, "payment declined"))
+                Err::<(), _>(laravel::abort_with(409, "payment declined"))
             })
             .await;
             assert!(rolled_back.is_err(), "{rolled_back:?}");
