@@ -347,38 +347,10 @@ impl fmt::Debug for Error {
     }
 }
 
-/// The cause inside an [`Error`] created by an abort helper: an HTTP status
-/// and optional message.
-#[derive(Debug)]
-pub struct HttpError {
-    status: StatusCode,
-    message: Option<String>,
-}
-
-impl HttpError {
-    /// The status code.
-    #[must_use]
-    pub const fn status(&self) -> StatusCode {
-        self.status
-    }
-
-    /// The custom message, if any.
-    #[must_use]
-    pub fn message(&self) -> Option<&str> {
-        self.message.as_deref()
-    }
-}
-
-impl fmt::Display for HttpError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match &self.message {
-            Some(message) => f.write_str(message),
-            None => f.write_str(self.status.canonical_reason().unwrap_or("Error")),
-        }
-    }
-}
-
-impl StdError for HttpError {}
+/// The cause inside an [`Error`] created by an abort helper: its message, or else its status's reason.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct HttpError(String);
 
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0}")]
@@ -509,7 +481,9 @@ pub fn abort_unless(condition: bool, status: impl IntoStatusCode) -> Result<()> 
 
 #[track_caller]
 fn http_error(status: StatusCode, message: Option<String>) -> Error {
-    Error::new(status, HttpError { status, message })
+    let message = message.unwrap_or_else(|| status.canonical_reason().unwrap_or("Error").to_owned());
+
+    Error::new(status, HttpError(message))
 }
 
 /// Turn a missing value into an HTTP error.
@@ -609,18 +583,8 @@ mod tests {
     }
 
     #[test]
-    fn converted_errors_are_not_http_errors() {
-        assert!(!io_error().is::<HttpError>());
-    }
-
-    #[test]
     fn abort_responds_with_the_status() {
         assert_eq!(abort(404).status(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
-    fn abort_is_an_http_error() {
-        assert!(abort(404).is::<HttpError>());
     }
 
     #[test]

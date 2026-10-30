@@ -1097,29 +1097,38 @@ async fn error_assertions_fail_without_an_error() {
     bookings().post("/paid").await.assert_error::<BookingConflict>();
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("There's no such page")]
+struct NoSuchPage;
+
+fn no_such_page_routes(route: &mut Router) {
+    route.get("/missing", || async {
+        Err::<(), _>(laravel::Error::new(404, NoSuchPage))
+    });
+    route.get("/also-missing", || async {
+        Err::<(), _>(laravel::Error::new(404, NoSuchPage))
+    });
+}
+
 #[tokio::test]
 async fn a_renderer_that_fails_is_rendered_and_reported_in_its_place() {
     let reported = Arc::new(Mutex::new(Vec::new()));
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
         .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
-            });
+            routing.routes(no_such_page_routes);
         })
         .with_exceptions({
             let reported = Arc::clone(&reported);
             move |exceptions, _| {
                 exceptions
-                    .render(|_: &laravel::HttpError, _request, status| {
-                        (status == 404).then(|| laravel::view("errors.no-such-view", ()))
-                    })
+                    .render(|_: &NoSuchPage, _request, _status| Some(laravel::view("errors.no-such-view", ())))
                     .report_all(move |error| reported.lock().unwrap().push(error.to_string()));
             }
         })
         .create();
 
-    for uri in ["/missing", "/no-such-route"] {
+    for uri in ["/missing", "/also-missing"] {
         let response = app.get(uri).await;
         response.assert_server_error();
         assert!(!response.text().is_empty(), "{uri} rendered an empty page");
@@ -1161,19 +1170,15 @@ async fn renderers_can_render_errors_with_a_file() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
         .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/missing", || async { Err::<(), _>(laravel::abort(404)) });
-            });
+            routing.routes(no_such_page_routes);
         })
         .with_exceptions(move |exceptions, _| {
-            exceptions.render(move |_: &laravel::HttpError, _request, status| {
-                (status == 404).then(|| (status, File::new(page.clone())))
-            });
+            exceptions.render(move |_: &NoSuchPage, _request, status| Some((status, File::new(page.clone()))));
         })
         .create();
     let app = WithDir::new(app, pages);
 
-    for uri in ["/missing", "/no-such-route"] {
+    for uri in ["/missing", "/also-missing"] {
         app.get(uri)
             .await
             .assert_not_found()
@@ -1187,52 +1192,55 @@ async fn a_renderer_that_panics_gets_the_built_in_page() {
     let reported = Arc::new(Mutex::new(Vec::new()));
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "false")]))
+        .with_routing(|routing, _| {
+            routing.routes(no_such_page_routes);
+        })
         .with_exceptions({
             let reported = Arc::clone(&reported);
             move |exceptions, _| {
                 exceptions
-                    .render(|_: &laravel::HttpError, request, status| {
-                        request.current_route().expect("a route");
-                        Some((status, "unreachable"))
-                    })
+                    .render(|_: &NoSuchPage, _request, _status| -> Option<&str> { panic!("the renderer failed") })
                     .report_all(move |error| reported.lock().unwrap().push(error.to_string()));
             }
         })
         .create();
 
-    app.get("/no-such-route")
+    app.get("/missing")
         .await
         .assert_server_error()
         .assert_see("Server Error");
-    app.get("/no-such-route")
+    app.get("/missing")
         .header("accept", "application/json")
         .await
         .assert_server_error()
         .assert_exact_json(json!({ "message": "Server Error" }));
     let reported = reported.lock().unwrap();
     assert_eq!(reported.len(), 2, "{reported:?}");
-    assert!(reported.iter().all(|error| error.contains("a route")), "{reported:?}");
+    assert!(
+        reported.iter().all(|error| error.contains("the renderer failed")),
+        "{reported:?}"
+    );
 }
 
 #[tokio::test]
 async fn a_renderer_that_panics_in_debug_mode_answers_json_with_the_panic() {
     let app = Application::configure()
         .replace_env(Env::from_iter([("APP_DEBUG", "true")]))
+        .with_routing(|routing, _| {
+            routing.routes(no_such_page_routes);
+        })
         .with_exceptions(|exceptions, _| {
-            exceptions.render(|_: &laravel::HttpError, request, status| {
-                request.current_route().expect("a route");
-                Some((status, "unreachable"))
-            });
+            exceptions.render(|_: &NoSuchPage, _request, _status| -> Option<&str> { panic!("the renderer failed") });
         })
         .create();
 
-    let response = app.get("/no-such-route").header("accept", "text/html").await;
+    let response = app.get("/missing").header("accept", "text/html").await;
     response
         .assert_server_error()
         .assert_header("content-type", "application/json");
     let message = response.json()["message"].as_str().unwrap().to_owned();
     assert!(message.starts_with("panic at tests/errors.rs:"), "{message}");
-    assert!(message.ends_with(": a route"), "{message}");
+    assert!(message.ends_with(": the renderer failed"), "{message}");
     assert_eq!(response.json().as_object().unwrap().len(), 1, "{}", response.text());
 }
 
