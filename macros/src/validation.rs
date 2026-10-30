@@ -609,103 +609,87 @@ impl Arguments {
         let rule = quote!(::laravel::validation::Rule);
         let usage = |span| syn::Error::new(span, self.usage(&ident.to_string()));
         let fix = |error: syn::Error| usage(error.span());
-        let assigned = input.peek(Token![=]);
-        let listed = input.peek(syn::token::Paren);
         let span = input
             .cursor()
             .group(proc_macro2::Delimiter::Parenthesis)
             .map_or_else(|| input.span(), |(_, group, _)| group.join());
-        if !assigned && !listed {
-            match self {
-                Self::Bare => return Ok(quote!(#rule::#ident())),
-                Self::Uuid => return Ok(quote!(#rule::uuid(::core::option::Option::None))),
-                Self::Schemes => return Ok(quote!(#rule::url(["http", "https"]))),
-                _ => {}
+        Ok(match (self, Shape::parse(input)?) {
+            (Self::Bare, Shape::Bare) => quote!(#rule::#ident()),
+            (Self::Bare, _) => return Err(usage(span)),
+            (Self::Uuid, Shape::Bare) => quote!(#rule::uuid(::core::option::Option::None)),
+            (Self::Uuid, Shape::Assigned) => {
+                let version: LitInt = input.parse().map_err(fix)?;
+                let version: u8 = version.base10_parse().map_err(fix)?;
+                if version > 8 {
+                    return Err(syn::Error::new(ident.span(), "expected UUID version 0 through 8"));
+                }
+                quote!(#rule::uuid(#version))
             }
-        }
-        if matches!(self, Self::Bare) {
-            return Err(usage(span));
-        }
-        let expects_assignment = matches!(self, Self::Uuid | Self::Pattern | Self::Count | Self::Number);
-        if assigned != expects_assignment || (!assigned && !listed) {
-            return Err(usage(ident.span()));
-        }
-
-        if assigned {
-            input.parse::<Token![=]>()?;
-            return Ok(match self {
-                Self::Uuid => {
-                    let version: LitInt = input.parse().map_err(fix)?;
-                    let version: u8 = version.base10_parse().map_err(fix)?;
-                    if version > 8 {
-                        return Err(syn::Error::new(ident.span(), "expected UUID version 0 through 8"));
-                    }
-                    quote!(#rule::uuid(#version))
-                }
-                Self::Pattern => {
-                    let pattern: LitStr = input.parse().map_err(fix)?;
-                    regex::Regex::new(&pattern.value())
-                        .map_err(|error| syn::Error::new_spanned(&pattern, error.to_string()))?;
-                    quote!({
-                        static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
-                            ::std::sync::LazyLock::new(|| {
-                                #rule::#ident(#pattern).expect("validation pattern checked at compile time")
-                            });
-                        RULE.clone()
-                    })
-                }
-                Self::Count => {
-                    let count: LitInt = input.parse().map_err(fix)?;
-                    let count: usize = count.base10_parse().map_err(fix)?;
-                    quote!(#rule::#ident(#count))
-                }
-                _ => {
-                    let value = numeric_literal(input)?;
-                    quote!(#rule::#ident(#value))
-                }
-            });
-        }
-
-        let content;
-        syn::parenthesized!(content in input);
-        Ok(match self {
-            Self::DateFormats | Self::Schemes | Self::Reference | Self::References | Self::Choices => {
-                let values: Vec<LitStr> = content
-                    .parse_terminated(|input| input.parse::<LitStr>(), Token![,])
-                    .map_err(fix)?
-                    .into_iter()
-                    .collect();
-                if values.is_empty() || (matches!(self, Self::Reference) && values.len() != 1) {
+            (Self::Pattern, Shape::Assigned) => {
+                let pattern: LitStr = input.parse().map_err(fix)?;
+                regex::Regex::new(&pattern.value())
+                    .map_err(|error| syn::Error::new_spanned(&pattern, error.to_string()))?;
+                quote!({
+                    static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
+                        ::std::sync::LazyLock::new(|| {
+                            #rule::#ident(#pattern).expect("validation pattern checked at compile time")
+                        });
+                    RULE.clone()
+                })
+            }
+            (Self::Count, Shape::Assigned) => {
+                let count: LitInt = input.parse().map_err(fix)?;
+                let count: usize = count.base10_parse().map_err(fix)?;
+                quote!(#rule::#ident(#count))
+            }
+            (Self::Number, Shape::Assigned) => {
+                let value = numeric_literal(input)?;
+                quote!(#rule::#ident(#value))
+            }
+            (Self::Schemes, Shape::Bare) => quote!(#rule::url(["http", "https"])),
+            (Self::Schemes, Shape::Listed(content)) => {
+                let schemes = strings(&content).map_err(fix)?;
+                if schemes.is_empty() {
                     return Err(usage(span));
                 }
-                match self {
-                    Self::DateFormats => {
-                        values.iter().try_for_each(check_date_format)?;
-                        quote!({
-                            static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
-                                ::std::sync::LazyLock::new(|| {
-                                    #rule::date_format([#(#values),*]).expect("date formats checked at compile time")
-                                });
-                            RULE.clone()
-                        })
-                    }
-                    Self::Schemes => {
-                        values.iter().try_for_each(check_scheme)?;
-                        quote!(#rule::url([#(#values),*]))
-                    }
-                    Self::Reference => {
-                        check_reference(&values[0])?;
-                        let value = &values[0];
-                        quote!(#rule::#ident(#value))
-                    }
-                    Self::References => {
-                        values.iter().try_for_each(check_reference)?;
-                        quote!(#rule::#ident([#(#values),*]))
-                    }
-                    _ => quote!(#rule::#ident([#(#values),*])),
-                }
+                schemes.iter().try_for_each(check_scheme)?;
+                quote!(#rule::url([#(#schemes),*]))
             }
-            Self::Conditional => {
+            (Self::DateFormats, Shape::Listed(content)) => {
+                let formats = strings(&content).map_err(fix)?;
+                if formats.is_empty() {
+                    return Err(usage(span));
+                }
+                formats.iter().try_for_each(check_date_format)?;
+                quote!({
+                    static RULE: ::std::sync::LazyLock<::laravel::validation::Rule> =
+                        ::std::sync::LazyLock::new(|| {
+                            #rule::date_format([#(#formats),*]).expect("date formats checked at compile time")
+                        });
+                    RULE.clone()
+                })
+            }
+            (Self::Reference, Shape::Listed(content)) => {
+                let [other] = strings(&content).map_err(fix)?.try_into().map_err(|_| usage(span))?;
+                check_reference(&other)?;
+                quote!(#rule::#ident(#other))
+            }
+            (Self::References, Shape::Listed(content)) => {
+                let others = strings(&content).map_err(fix)?;
+                if others.is_empty() {
+                    return Err(usage(span));
+                }
+                others.iter().try_for_each(check_reference)?;
+                quote!(#rule::#ident([#(#others),*]))
+            }
+            (Self::Choices, Shape::Listed(content)) => {
+                let choices = strings(&content).map_err(fix)?;
+                if choices.is_empty() {
+                    return Err(usage(span));
+                }
+                quote!(#rule::#ident([#(#choices),*]))
+            }
+            (Self::Conditional, Shape::Listed(content)) => {
                 let whole = |_| usage(span);
                 let other: LitStr = content.parse().map_err(whole)?;
                 content.parse::<Token![,]>().map_err(whole)?;
@@ -717,7 +701,7 @@ impl Arguments {
                 check_reference(&other)?;
                 quote!(#rule::#ident(#other, #value))
             }
-            Self::Values => {
+            (Self::Values, Shape::Listed(content)) => {
                 let values = content.parse_terminated(Expr::parse, Token![,]).map_err(fix)?;
                 if values.is_empty() {
                     return Err(usage(span));
@@ -725,18 +709,18 @@ impl Arguments {
                 let values = values.iter();
                 quote!(#rule::#ident([#(::laravel::validation::__private::value(#values)),*]))
             }
-            Self::Lookup | Self::UniqueLookup => {
+            (Self::Lookup | Self::UniqueLookup, Shape::Listed(content)) => {
                 let table: LitStr = content.parse().map_err(|_| usage(span))?;
                 check_identifier(&table)?;
                 let mut column = None;
-                let mut ignore = quote!();
+                let mut ignore = None;
                 while content.parse::<Option<Token![,]>>()?.is_some() && !content.is_empty() {
-                    if column.is_none() && ignore.is_empty() && content.peek(LitStr) {
+                    if column.is_none() && ignore.is_none() && content.peek(LitStr) {
                         let name: LitStr = content.parse()?;
                         check_identifier(&name)?;
                         column = Some(quote!(#name));
-                    } else if matches!(self, Self::UniqueLookup) && ignore.is_empty() {
-                        ignore = parse_ignore(&content).map_err(|_| usage(span))?;
+                    } else if matches!(self, Self::UniqueLookup) && ignore.is_none() && content.peek(kw::ignore) {
+                        ignore = Some(parse_ignore(&content)?);
                     } else {
                         return Err(usage(span));
                     }
@@ -763,7 +747,7 @@ impl Arguments {
                     _ => quote_spanned!(at=> ::laravel::validation::Rule::exists::<#ty>(#table, #column)),
                 }
             }
-            Self::Bounds => {
+            (Self::Bounds, Shape::Listed(content)) => {
                 let bounds: Vec<Expr> = content
                     .parse_terminated(numeric_literal, Token![,])?
                     .into_iter()
@@ -773,49 +757,79 @@ impl Arguments {
                 };
                 quote!(#rule::between(#min, #max))
             }
-            _ => {
-                let counts: Vec<usize> = content
-                    .parse_terminated(|input| input.parse::<LitInt>()?.base10_parse::<usize>(), Token![,])
-                    .map_err(fix)?
-                    .into_iter()
-                    .collect();
-                match (self, counts.as_slice()) {
-                    (Self::Places, [places]) => quote!(#rule::decimal(#places)),
-                    (Self::Places, [min, max]) if min <= max => quote!(#rule::decimal_between(#min, #max)),
-                    (Self::Places, [_, _]) => {
-                        return Err(syn::Error::new(
-                            span,
-                            "expected inclusive decimal bounds with min <= max",
-                        ));
-                    }
-                    (Self::Range, [min, max]) if min <= max => quote!(#rule::#ident(#min, #max)),
-                    (Self::Range, [_, _]) => {
-                        return Err(syn::Error::new(span, "expected inclusive digit bounds with min <= max"));
-                    }
-                    _ => return Err(usage(span)),
+            (Self::Range, Shape::Listed(content)) => match counts(&content).map_err(fix)?.as_slice() {
+                [min, max] if min <= max => quote!(#rule::#ident(#min, #max)),
+                [_, _] => return Err(syn::Error::new(span, "expected inclusive digit bounds with min <= max")),
+                _ => return Err(usage(span)),
+            },
+            (Self::Places, Shape::Listed(content)) => match counts(&content).map_err(fix)?.as_slice() {
+                [places] => quote!(#rule::decimal(#places)),
+                [min, max] if min <= max => quote!(#rule::decimal_between(#min, #max)),
+                [_, _] => {
+                    return Err(syn::Error::new(
+                        span,
+                        "expected inclusive decimal bounds with min <= max",
+                    ));
                 }
-            }
+                _ => return Err(usage(span)),
+            },
+            _ => return Err(usage(ident.span())),
         })
     }
+}
+
+/// How a rule's arguments are written: not at all, as `= value`, or as `(a, b)`.
+enum Shape<'a> {
+    Bare,
+    Assigned,
+    Listed(syn::parse::ParseBuffer<'a>),
+}
+
+impl<'a> Shape<'a> {
+    fn parse(input: ParseStream<'a>) -> syn::Result<Self> {
+        if input.peek(Token![=]) {
+            input.parse::<Token![=]>()?;
+            return Ok(Self::Assigned);
+        }
+        if input.peek(syn::token::Paren) {
+            let content;
+            syn::parenthesized!(content in input);
+            return Ok(Self::Listed(content));
+        }
+        Ok(Self::Bare)
+    }
+}
+
+fn strings(input: ParseStream<'_>) -> syn::Result<Vec<LitStr>> {
+    Ok(input
+        .parse_terminated(<LitStr as Parse>::parse, Token![,])?
+        .into_iter()
+        .collect())
+}
+
+fn counts(input: ParseStream<'_>) -> syn::Result<Vec<usize>> {
+    let counts = input.parse_terminated(|input| input.parse::<LitInt>()?.base10_parse::<usize>(), Token![,])?;
+    Ok(counts.into_iter().collect())
+}
+
+mod kw {
+    syn::custom_keyword!(ignore);
 }
 
 /// Parse `ignore = user`, `ignore = user("column")`, `ignore = route("parameter")`, or
 /// `ignore = route("parameter", "column")` into `Unique` builder calls.
 fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
-    let keyword = input.call(syn::Ident::parse_any)?;
-    if keyword != "ignore" {
-        return Err(syn::Error::new(keyword.span(), "expected `ignore`"));
-    }
+    let expected = |span| syn::Error::new(span, "expected `user` or `route(\"parameter\")`");
+    input.parse::<kw::ignore>()?;
     input.parse::<Token![=]>()?;
-    let source = input.call(syn::Ident::parse_any)?;
+    let source = input
+        .call(syn::Ident::parse_any)
+        .map_err(|error| expected(error.span()))?;
     let mut arguments = Vec::new();
     if input.peek(syn::token::Paren) {
         let content;
         syn::parenthesized!(content in input);
-        arguments = content
-            .parse_terminated(|input| input.parse::<LitStr>(), Token![,])?
-            .into_iter()
-            .collect();
+        arguments = strings(&content)?;
     }
     let (ignore, column) = match (source.to_string().as_str(), arguments.as_slice()) {
         ("user", []) => (quote!(.ignore_user()), None),
@@ -823,12 +837,7 @@ fn parse_ignore(input: ParseStream<'_>) -> syn::Result<TokenStream> {
         ("route", [parameter, rest @ ..]) if rest.len() <= 1 && !parameter.value().is_empty() => {
             (quote!(.ignore_route(#parameter)), rest.first())
         }
-        _ => {
-            return Err(syn::Error::new(
-                source.span(),
-                "expected `user` or `route(\"parameter\")`",
-            ));
-        }
+        _ => return Err(expected(source.span())),
     };
     let column = column
         .map(|column| {
@@ -1609,6 +1618,14 @@ mod tests {
             ),
             (
                 quote!(#[validate(unique("users", ignore = request))]),
+                "expected `user` or `route(\"parameter\")`",
+            ),
+            (
+                quote!(#[validate(unique("users", ignore = user("")))]),
+                "expected a table or column name, optionally qualified, such as `users` or `app.users`",
+            ),
+            (
+                quote!(#[validate(unique("users", 5))]),
                 "expected `unique(\"table\")`, `unique(\"table\", \"column\")`, and optionally `ignore = user`, `ignore = user(\"column\")`, or `ignore = route(\"parameter\", \"column\")`",
             ),
             (
