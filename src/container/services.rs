@@ -5,11 +5,8 @@ use std::any::{TypeId, type_name};
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
-
-use futures_util::FutureExt;
 
 use super::Lazy;
 use super::registrar::{Binding, Factory, Lifetime, Source};
@@ -358,10 +355,7 @@ async fn run_factory<T>(
 
     let _finish = FinishBuild { scope: scope.clone() };
     let context = Context::building(app, scope);
-    context
-        .scope(AssertUnwindSafe(factory).catch_unwind())
-        .await
-        .unwrap_or_else(|panic| Err(panic::into_error(&*panic)))
+    context.scope(panic::catch(factory)).await
 }
 
 pub(crate) fn wait_for_work(context: &Context, work: &str) -> Result<Option<Waiting>> {

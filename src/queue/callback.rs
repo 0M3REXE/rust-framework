@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::Batch;
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 /// A type a batch or chain calls once it reaches a point, rather than queueing: a serializable
@@ -73,7 +74,7 @@ impl EncodedCallback {
             )),
         };
         let result = match called {
-            Ok(future) => super::catch(future).await,
+            Ok(future) => panic::catch(future).await,
             Err(error) => Err(error),
         };
 

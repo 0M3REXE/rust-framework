@@ -1,11 +1,14 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::Once;
 
+use futures_util::FutureExt;
 use http::StatusCode;
 
-use crate::error::Error;
+use crate::error::{Error, Result};
 
 thread_local! {
     /// The latest panic on this thread: where it happened, and its message.
@@ -40,6 +43,14 @@ pub(crate) fn capture_locations() {
             previous(info);
         }));
     });
+}
+
+/// Runs `future`, turning a panic into an error that points to where it panicked.
+pub(crate) async fn catch<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
+    AssertUnwindSafe(future)
+        .catch_unwind()
+        .await
+        .unwrap_or_else(|panic| Err(into_error(&*panic)))
 }
 
 pub(crate) fn into_error(panic: &(dyn Any + Send)) -> Error {

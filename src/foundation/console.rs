@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::net::SocketAddr;
-use std::panic::AssertUnwindSafe;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -8,6 +7,7 @@ use super::{Application, LoggingError};
 use crate::config::dotenv;
 use crate::console::Console;
 use crate::context::{Context, Shared};
+use crate::exceptions::panic;
 use futures_util::{FutureExt, future::FusedFuture};
 
 impl Application {
@@ -111,7 +111,7 @@ impl Application {
         context
             .clone()
             .scope(async {
-                let result = AssertUnwindSafe(async {
+                let result = panic::catch(async {
                     self.boot().await?;
                     match arguments {
                         Ok(mut arguments) => {
@@ -125,9 +125,7 @@ impl Application {
                         }
                     }
                 })
-                .catch_unwind()
-                .await
-                .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
+                .await;
 
                 let span = context.command_span().entered();
                 let code = match result {

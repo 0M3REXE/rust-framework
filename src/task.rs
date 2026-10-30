@@ -7,15 +7,13 @@
 
 pub(crate) mod ticks;
 
-use std::panic::AssertUnwindSafe;
-
-use futures_util::FutureExt;
 use tokio::runtime::Handle;
 use tokio::task::JoinHandle;
 use tracing::Instrument;
 
 use crate::Result;
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::foundation::Background;
 
 pub use self::ticks::{Tick, Ticks};
@@ -157,9 +155,8 @@ pub(crate) fn run_background(
                 let result = tokio::select! {
                     biased;
                     () = cut_off => return,
-                    result = AssertUnwindSafe(future).catch_unwind() => result,
+                    result = panic::catch(future) => result,
                 };
-                let result = result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)));
 
                 if let Err(error) = result {
                     context.report(error);

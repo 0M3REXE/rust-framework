@@ -6,6 +6,7 @@ use jiff::ZonedArithmetic;
 use tracing::Instrument;
 
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::queue::{
     Batch, BatchId, Callback, Catch, EncodedJob, Finally, Job, JobList, Link, Outcome, Payload, Place, Ran, Then,
 };
@@ -437,7 +438,7 @@ impl<C: Callback> TestCallback<C> {
                     .map_err(|error| {
                         Error::msg(500, format!("the callback `{}` couldn't be decoded: {error}", C::NAME))
                     })?;
-                crate::queue::catch(call(callback, batch)).await
+                panic::catch(call(callback, batch)).await
             })
             .await
     }
