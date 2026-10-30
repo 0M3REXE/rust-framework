@@ -1,14 +1,11 @@
 use super::Task;
 use super::task::parse_time;
 
-macro_rules! frequency {
-    ($name:ident, $description:literal, $field:expr, $value:literal) => {
-        #[doc = $description]
-        pub fn $name(&mut self) -> &mut Self {
-            self.field($field, $value)
-        }
-    };
-}
+const MINUTE: usize = 0;
+const HOUR: usize = 1;
+const DAY_OF_MONTH: usize = 2;
+const MONTH: usize = 3;
+const DAY_OF_WEEK: usize = 4;
 
 impl Task {
     /// Replace the five-field minute cron expression. Seconds and years are not accepted.
@@ -33,7 +30,11 @@ impl Task {
         self
     }
 
-    frequency!(every_minute, "Run every minute.", 0, "*");
+    /// Run every minute.
+    pub fn every_minute(&mut self) -> &mut Self {
+        self.field(MINUTE, "*")
+    }
+
     /// Repeat every second within each eligible minute.
     ///
     /// ```
@@ -80,67 +81,85 @@ impl Task {
         self.every_minute()
     }
 
-    frequency!(
-        every_two_minutes,
-        "Run every two minutes, starting at minute zero.",
-        0,
-        "*/2"
-    );
-    frequency!(
-        every_three_minutes,
-        "Run every three minutes, starting at minute zero.",
-        0,
-        "*/3"
-    );
-    frequency!(
-        every_four_minutes,
-        "Run every four minutes, starting at minute zero.",
-        0,
-        "*/4"
-    );
-    frequency!(
-        every_five_minutes,
-        "Run every five minutes, starting at minute zero.",
-        0,
-        "*/5"
-    );
-    frequency!(
-        every_ten_minutes,
-        "Run every ten minutes, starting at minute zero.",
-        0,
-        "*/10"
-    );
-    frequency!(
-        every_fifteen_minutes,
-        "Run every fifteen minutes, starting at minute zero.",
-        0,
-        "*/15"
-    );
-    frequency!(
-        every_thirty_minutes,
-        "Run every thirty minutes, starting at minute zero.",
-        0,
-        "*/30"
-    );
-    frequency!(
-        weekdays,
-        "Restrict the day-of-week field to Monday through Friday.",
-        4,
-        "1-5"
-    );
-    frequency!(
-        weekends,
-        "Restrict the day-of-week field to Saturday and Sunday.",
-        4,
-        "0,6"
-    );
-    frequency!(sundays, "Restrict the day-of-week field to Sunday.", 4, "0");
-    frequency!(mondays, "Restrict the day-of-week field to Monday.", 4, "1");
-    frequency!(tuesdays, "Restrict the day-of-week field to Tuesday.", 4, "2");
-    frequency!(wednesdays, "Restrict the day-of-week field to Wednesday.", 4, "3");
-    frequency!(thursdays, "Restrict the day-of-week field to Thursday.", 4, "4");
-    frequency!(fridays, "Restrict the day-of-week field to Friday.", 4, "5");
-    frequency!(saturdays, "Restrict the day-of-week field to Saturday.", 4, "6");
+    /// Run every two minutes, starting at minute zero.
+    pub fn every_two_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/2")
+    }
+
+    /// Run every three minutes, starting at minute zero.
+    pub fn every_three_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/3")
+    }
+
+    /// Run every four minutes, starting at minute zero.
+    pub fn every_four_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/4")
+    }
+
+    /// Run every five minutes, starting at minute zero.
+    pub fn every_five_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/5")
+    }
+
+    /// Run every ten minutes, starting at minute zero.
+    pub fn every_ten_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/10")
+    }
+
+    /// Run every fifteen minutes, starting at minute zero.
+    pub fn every_fifteen_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/15")
+    }
+
+    /// Run every thirty minutes, starting at minute zero.
+    pub fn every_thirty_minutes(&mut self) -> &mut Self {
+        self.field(MINUTE, "*/30")
+    }
+
+    /// Restrict the day-of-week field to Monday through Friday.
+    pub fn weekdays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "1-5")
+    }
+
+    /// Restrict the day-of-week field to Saturday and Sunday.
+    pub fn weekends(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "0,6")
+    }
+
+    /// Restrict the day-of-week field to Sunday.
+    pub fn sundays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "0")
+    }
+
+    /// Restrict the day-of-week field to Monday.
+    pub fn mondays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "1")
+    }
+
+    /// Restrict the day-of-week field to Tuesday.
+    pub fn tuesdays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "2")
+    }
+
+    /// Restrict the day-of-week field to Wednesday.
+    pub fn wednesdays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "3")
+    }
+
+    /// Restrict the day-of-week field to Thursday.
+    pub fn thursdays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "4")
+    }
+
+    /// Restrict the day-of-week field to Friday.
+    pub fn fridays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "5")
+    }
+
+    /// Restrict the day-of-week field to Saturday.
+    pub fn saturdays(&mut self) -> &mut Self {
+        self.field(DAY_OF_WEEK, "6")
+    }
 
     /// Run at the start of every hour.
     pub fn hourly(&mut self) -> &mut Self {
@@ -149,27 +168,27 @@ impl Task {
 
     /// Run every hour at this minute, from 0 to 59.
     pub fn hourly_at(&mut self, minute: u8) -> &mut Self {
-        self.field(0, minute.to_string()).field(1, "*")
+        self.field(MINUTE, minute.to_string()).field(HOUR, "*")
     }
 
     /// Run every two hours, at minute zero.
     pub fn every_two_hours(&mut self) -> &mut Self {
-        self.field(0, "0").field(1, "*/2")
+        self.field(MINUTE, "0").field(HOUR, "*/2")
     }
 
     /// Run every three hours, at minute zero.
     pub fn every_three_hours(&mut self) -> &mut Self {
-        self.field(0, "0").field(1, "*/3")
+        self.field(MINUTE, "0").field(HOUR, "*/3")
     }
 
     /// Run every four hours, at minute zero.
     pub fn every_four_hours(&mut self) -> &mut Self {
-        self.field(0, "0").field(1, "*/4")
+        self.field(MINUTE, "0").field(HOUR, "*/4")
     }
 
     /// Run every six hours, at minute zero.
     pub fn every_six_hours(&mut self) -> &mut Self {
-        self.field(0, "0").field(1, "*/6")
+        self.field(MINUTE, "0").field(HOUR, "*/6")
     }
 
     /// Run daily at midnight.
@@ -186,8 +205,8 @@ impl Task {
     pub fn at(&mut self, time: impl AsRef<str>) -> &mut Self {
         match parse_time(time.as_ref()) {
             Ok(time) => {
-                self.field(0, time.minute().to_string())
-                    .field(1, time.hour().to_string());
+                self.field(MINUTE, time.minute().to_string())
+                    .field(HOUR, time.hour().to_string());
             }
             Err(error) => self.invalid = Some(error),
         }
@@ -201,7 +220,8 @@ impl Task {
 
     /// Run at two hours each day, at the given minute, from 0 to 59.
     pub fn twice_daily_at(&mut self, first: u8, second: u8, minute: u8) -> &mut Self {
-        self.field(0, minute.to_string()).field(1, format!("{first},{second}"))
+        self.field(MINUTE, minute.to_string())
+            .field(HOUR, format!("{first},{second}"))
     }
 
     /// Run every Sunday at midnight.
@@ -216,7 +236,7 @@ impl Task {
 
     /// Replace the day-of-week field. Days are 0 to 6, and 7 also represents Sunday.
     pub fn days(&mut self, days: impl IntoIterator<Item = u8>) -> &mut Self {
-        self.field(4, list(days))
+        self.field(DAY_OF_WEEK, list(days))
     }
 
     /// Run on the first day of each month at midnight.
@@ -226,7 +246,7 @@ impl Task {
 
     /// Run monthly on a day from 1 to 31, at a UTC `HH:MM` time.
     pub fn monthly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
-        self.field(2, day.to_string()).at(time)
+        self.field(DAY_OF_MONTH, day.to_string()).at(time)
     }
 
     /// Run at midnight on the given days of each month, from 1 to 31. Chain [`at`](Self::at) for another time.
@@ -237,7 +257,7 @@ impl Task {
     /// });
     /// ```
     pub fn days_of_month(&mut self, days: impl IntoIterator<Item = u8>) -> &mut Self {
-        self.daily().field(2, list(days))
+        self.daily().field(DAY_OF_MONTH, list(days))
     }
 
     /// Run on two days of each month, at a UTC `HH:MM` time.
@@ -247,7 +267,7 @@ impl Task {
 
     /// Run on the last day of each month, at a UTC `HH:MM` time.
     pub fn last_day_of_month(&mut self, time: impl AsRef<str>) -> &mut Self {
-        self.field(2, "L").at(time)
+        self.field(DAY_OF_MONTH, "L").at(time)
     }
 
     /// Run on the first day of January, April, July and October, at midnight.
@@ -257,7 +277,7 @@ impl Task {
 
     /// Run on a day of January, April, July and October, at a UTC `HH:MM` time.
     pub fn quarterly_on(&mut self, day: u8, time: impl AsRef<str>) -> &mut Self {
-        self.monthly_on(day, time).field(3, "1,4,7,10")
+        self.monthly_on(day, time).field(MONTH, "1,4,7,10")
     }
 
     /// Run on January 1st at midnight.
@@ -267,7 +287,7 @@ impl Task {
 
     /// Run yearly on a month from 1 to 12 and a day from 1 to 31, at a UTC `HH:MM` time.
     pub fn yearly_on(&mut self, month: u8, day: u8, time: impl AsRef<str>) -> &mut Self {
-        self.monthly_on(day, time).field(3, month.to_string())
+        self.monthly_on(day, time).field(MONTH, month.to_string())
     }
 
     fn field(&mut self, field: usize, value: impl Into<String>) -> &mut Self {
