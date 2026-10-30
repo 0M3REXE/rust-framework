@@ -7,6 +7,7 @@ use super::Invocation;
 use crate::Result;
 use crate::context::Context;
 use crate::str::resembles;
+use crate::testing::{FakeGuard, FakeStack};
 
 /// Fake this application's processes. No process runs, and the fake records each one for assertions.
 ///
@@ -38,15 +39,10 @@ use crate::str::resembles;
 #[track_caller]
 pub fn fake() -> ProcessFake {
     let context = Context::expect("laravel::process::fake()");
-    let fakes = Arc::clone(context.process_fakes());
-    let recording = Arc::new(Recording::default());
-    fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
-    ProcessFake { fakes, recording }
+    ProcessFake {
+        recording: context.process_fakes().push(),
+    }
 }
 
 /// A faked process's result, for [`ProcessFake::with`]. The result succeeds with no output unless you change it.
@@ -86,8 +82,7 @@ where
 /// The handle is not cloneable, because its lifetime determines when the fake is active.
 #[must_use = "bind the process fake to a name, as in `let processes = process::fake();`, because dropping it lets processes run, and `let _ = ..` drops it straight away"]
 pub struct ProcessFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl ProcessFake {
@@ -243,16 +238,6 @@ impl ProcessFake {
         );
 
         self
-    }
-}
-
-impl Drop for ProcessFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
     }
 }
 
@@ -415,12 +400,11 @@ impl fmt::Debug for FakeHandler {
     }
 }
 
-#[derive(Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
+pub(crate) type Fakes = FakeStack<Recording>;
 
 impl Fakes {
     pub(super) fn intercept(&self, process: &Invocation) -> Option<Result<FakeResult>> {
-        let recording = self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()?;
+        let recording = self.active()?;
         let (handler, prevent_stray_processes) = {
             let state = recording.lock();
             let handler = state
@@ -451,13 +435,6 @@ impl Fakes {
     }
 }
 
-impl fmt::Debug for Fakes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let active = self.0.lock().unwrap_or_else(PoisonError::into_inner).len();
-        f.debug_struct("Fakes").field("active", &active).finish()
-    }
-}
-
 impl FakeHandler {
     fn resolve(&self, pattern: &str, process: &Invocation) -> Result<FakeResult> {
         match &*self.0 {
@@ -482,7 +459,7 @@ impl FakeHandler {
 }
 
 #[derive(Default)]
-struct Recording(Mutex<State>);
+pub(crate) struct Recording(Mutex<State>);
 
 impl Recording {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
