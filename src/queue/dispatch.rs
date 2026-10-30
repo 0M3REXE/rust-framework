@@ -3,7 +3,6 @@ use std::panic::Location;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
 use super::chain::{EncodedJob, IntoJobs, Link};
 use super::debounce;
@@ -13,6 +12,7 @@ use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
@@ -44,7 +44,7 @@ pub struct PendingDispatch<J> {
     job: J,
     connection: Option<String>,
     queue: Option<String>,
-    delay: Option<Delay>,
+    delay: Option<Moment>,
     group: Option<String>,
     deduplication_id: Option<String>,
     caller: &'static Location<'static>,
@@ -79,7 +79,7 @@ impl<J: Job> PendingDispatch<J> {
     /// Keep the job from running for a while, as `10.minutes()`, or until a time, as a
     /// [`Timestamp`]. The `sync` connection runs the job straight away regardless, and an SQS FIFO
     /// queue refuses a delayed job.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.delay = Some(delay.into());
         self
     }
@@ -292,76 +292,13 @@ pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) 
     payload.run_once("sync", queue).await
 }
 
-/// How long a dispatched job waits before it may run: for a while, or until a time.
-///
-/// Spans such as `10.minutes()`, durations and timestamps convert into one. The queue and mail
-/// fakes report the delay a job was pushed with as an
-/// [`ExactDuration`](crate::time::ExactDuration), which compares with spans.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Delay(Kind);
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Kind {
-    For(Duration),
-    Until(Timestamp),
-}
-
-impl Delay {
-    pub(crate) fn remaining(&self) -> Duration {
-        match &self.0 {
-            Kind::For(duration) => *duration,
-            Kind::Until(time) => {
-                let now = Timestamp::try_from(crate::clock::system_now()).unwrap_or(Timestamp::UNIX_EPOCH);
-
-                Duration::try_from(time.duration_since(now)).unwrap_or(Duration::ZERO)
-            }
-        }
-    }
-}
-
-impl From<Span> for Delay {
-    fn from(span: Span) -> Self {
-        Self(Kind::For(crate::clock::exact_duration(span)))
-    }
-}
-
-impl From<SignedDuration> for Delay {
-    fn from(duration: SignedDuration) -> Self {
-        Self(Kind::For(Duration::try_from(duration).unwrap_or(Duration::ZERO)))
-    }
-}
-
-impl From<Duration> for Delay {
-    fn from(duration: Duration) -> Self {
-        Self(Kind::For(duration))
-    }
-}
-
-impl From<Timestamp> for Delay {
-    fn from(time: Timestamp) -> Self {
-        Self(Kind::Until(time))
-    }
-}
-
-impl From<Zoned> for Delay {
-    fn from(time: Zoned) -> Self {
-        Self(Kind::Until(time.timestamp()))
-    }
-}
-
-impl From<&Zoned> for Delay {
-    fn from(time: &Zoned) -> Self {
-        Self(Kind::Until(time.timestamp()))
-    }
-}
-
 /// Where a delivery job goes and how long it waits, as `on_connection`, `on_queue`, and `delay`
 /// set them. A sender's own defaults, such as `MAIL_QUEUE`, fill in what they leave out.
 #[derive(Debug, Default)]
 pub(crate) struct Placement {
     pub(crate) connection: Option<String>,
     pub(crate) queue: Option<String>,
-    pub(crate) delay: Option<Delay>,
+    pub(crate) delay: Option<Moment>,
 }
 
 impl Placement {

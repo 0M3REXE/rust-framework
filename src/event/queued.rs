@@ -9,7 +9,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::{Event, Listener};
-use crate::queue::{Attempt, Delay, Job, JobOptions, MiddlewareGroup};
+use crate::queue::{Attempt, Job, JobOptions, MiddlewareGroup};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// A listener that the queue runs, rather than the dispatch that raised its event.
@@ -40,7 +41,7 @@ pub trait QueuedListener: Send + Sync + 'static {
     /// How long to keep the job from running after it's pushed, or `None` to run it when a
     /// worker is free.
     #[must_use]
-    fn delay() -> Option<Delay> {
+    fn delay() -> Option<Moment> {
         None
     }
 

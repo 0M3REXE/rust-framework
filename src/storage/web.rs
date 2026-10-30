@@ -14,7 +14,7 @@ use crate::context::Context;
 use crate::foundation::ServiceProvider;
 use crate::http::file::content_disposition;
 use crate::routing::{signed, url::encode_segment};
-use crate::url::Expiration;
+use crate::time::Moment;
 
 /// A temporary upload's URL and the method and headers the client must send unchanged.
 #[derive(Debug, Clone)]
@@ -164,19 +164,23 @@ impl Disk {
     ///
     /// # Errors
     /// Fails when signing, configuration, path validation, or read-through selection fails.
-    pub async fn temporary_url(&self, path: &str, expiration: impl Expiration) -> crate::Result<String> {
+    pub async fn temporary_url(&self, path: &str, expiration: impl Into<Moment>) -> crate::Result<String> {
         let path = normalize(path, false)?;
         let store = self.read_store(&path).await?;
-        Ok(signed_request(store, &path, expiration.expires_at(), false).await?.url)
+        Ok(signed_request(store, &path, expiration.into().time(), false).await?.url)
     }
 
     /// Generate a temporary PUT capability. A read-through disk always uploads to its primary.
     ///
     /// # Errors
     /// Fails when signing, configuration, or path validation fails.
-    pub async fn temporary_upload_url(&self, path: &str, expiration: impl Expiration) -> crate::Result<SignedRequest> {
+    pub async fn temporary_upload_url(
+        &self,
+        path: &str,
+        expiration: impl Into<Moment>,
+    ) -> crate::Result<SignedRequest> {
         let path = normalize(path, false)?;
-        signed_request(self.write_store(), &path, expiration.expires_at(), true).await
+        signed_request(self.write_store(), &path, expiration.into().time(), true).await
     }
 
     /// Send a stored file as a download, with a filename derived from its key.

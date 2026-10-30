@@ -15,7 +15,8 @@ use super::{Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
 use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
-use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
+use crate::queue::{Attempt, Job, JobOptions, Placement};
+use crate::time::Moment;
 use crate::{Error, Result};
 
 /// An email's recipients and mailer, waiting for a mailable to send. Start one with
@@ -254,7 +255,7 @@ impl<M> PendingQueue<M> {
     }
 
     /// Wait before sending: a span or duration, or a timestamp to wait until.
-    pub fn delay(mut self, delay: impl Into<Delay>) -> Self {
+    pub fn delay(mut self, delay: impl Into<Moment>) -> Self {
         self.placement.delay = Some(delay.into());
         self
     }
