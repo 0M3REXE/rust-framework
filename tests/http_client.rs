@@ -1254,6 +1254,14 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
             matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("`login` can't be `..`")),
             "{error}"
         );
+        let error = client::get("https://example.com/users/{login}")
+            .url_parameters([("login", None::<&str>)])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("`{login}` placeholder")),
+            "{error}"
+        );
     })
     .await;
 }

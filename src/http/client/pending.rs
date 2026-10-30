@@ -38,7 +38,7 @@ pub struct PendingRequest {
     pub(super) base_url: Option<String>,
     pub(super) url: Option<String>,
     pub(super) query: Vec<String>,
-    pub(super) url_parameters: Vec<(String, String)>,
+    pub(super) url_parameters: Option<Vec<(String, String)>>,
     pub(super) headers: HeaderMap,
     pub(super) payload: Payload,
     pub(super) attachments: Vec<FilePart>,
@@ -59,7 +59,7 @@ impl PendingRequest {
             base_url: None,
             url: None,
             query: Vec::new(),
-            url_parameters: Vec::new(),
+            url_parameters: None,
             headers: HeaderMap::new(),
             payload: Payload::Empty,
             attachments: Vec::new(),
@@ -101,7 +101,7 @@ impl PendingRequest {
             }
             _ => url.to_owned(),
         };
-        let expanded = template::expand(&joined, &self.url_parameters)
+        let expanded = template::expand(&joined, self.url_parameters.as_deref())
             .map_err(|message| Error::Invalid(InvalidRequest::new(message)))?;
         let mut url = Url::parse(&expanded).map_err(|error| match error {
             url::ParseError::RelativeUrlWithoutBase => Error::Invalid(InvalidRequest::new(format!(
@@ -340,7 +340,7 @@ impl PendingRequest {
     /// ```
     pub fn url_parameters(mut self, parameters: impl Serialize) -> Self {
         match text_pairs(parameters) {
-            Ok(pairs) => self.url_parameters.extend(pairs),
+            Ok(pairs) => self.url_parameters.get_or_insert_default().extend(pairs),
             Err(error) => self.invalidate(InvalidRequest::new(format!(
                 "the URL parameters can't be encoded: {error}"
             ))),
