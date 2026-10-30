@@ -28,16 +28,13 @@ pub use update::ProgressUpdate;
 #[must_use = "keep the progress handle alive until the operation completes"]
 pub struct Progress<'a> {
     output: ProgressOutput<'a>,
-    display: Option<cliclack::ProgressBar>,
     updates: ProgressUpdate,
-    finished: bool,
 }
 
 impl std::fmt::Debug for Progress<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Progress")
             .field("updates", &self.updates)
-            .field("finished", &self.finished)
             .finish_non_exhaustive()
     }
 }
@@ -192,9 +189,7 @@ impl<'a> Progress<'a> {
 
         Ok(Self {
             output: ProgressOutput::Console(console),
-            updates: ProgressUpdate::new(display.clone(), length, message),
-            display,
-            finished: false,
+            updates: ProgressUpdate::new(display, length, message),
         })
     }
 
@@ -273,14 +268,15 @@ impl<'a> Progress<'a> {
     }
 
     fn end(&mut self, message: &str, end: End) -> io::Result<()> {
-        self.finished = true;
-        self.updates.close();
+        if !self.updates.close() {
+            return Ok(());
+        }
 
         if let ProgressOutput::Group(group) = &self.output {
             group.record(end);
         }
 
-        if let Some(display) = &self.display {
+        if let Some(display) = self.updates.display() {
             match end {
                 End::Success => display.stop(message),
                 End::Cancelled => display.cancel(message),
@@ -295,10 +291,8 @@ impl<'a> Progress<'a> {
 
 impl Drop for Progress<'_> {
     fn drop(&mut self) {
-        if !self.finished {
-            let message = format!("Cancelled: {}", self.updates.current_message());
-            let _ = self.end(&message, End::Cancelled);
-        }
+        let message = format!("Cancelled: {}", self.updates.current_message());
+        let _ = self.end(&message, End::Cancelled);
     }
 }
 
@@ -418,9 +412,7 @@ impl<'a> ProgressGroup<'a> {
 
         Ok(Progress {
             output: ProgressOutput::Group(self),
-            updates: ProgressUpdate::new(display.clone(), length, message),
-            display,
-            finished: false,
+            updates: ProgressUpdate::new(display, length, message),
         })
     }
 
