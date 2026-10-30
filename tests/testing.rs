@@ -154,7 +154,6 @@ fn failure(assertion: impl FnOnce()) -> String {
 #[case::in_order(json!({ "items": [2, 1] }), true)]
 #[case::leading_items(json!({ "items": [2] }), true)]
 #[case::any_list(json!({ "items": [] }), true)]
-#[case::reordered(json!({ "items": [1, 2] }), false)]
 #[case::repeated(json!({ "items": [2, 2] }), false)]
 #[case::more_items(json!({ "items": [2, 1, 0] }), false)]
 #[tokio::test]

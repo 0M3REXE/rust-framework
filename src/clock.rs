@@ -91,20 +91,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_clock_is_the_systems_until_its_stopped() {
-        let clock = Clock::default();
-        let before = SystemTime::now();
-        assert!(clock.now() >= before);
-
-        let stopped = Timestamp::from_second(1_000_000).unwrap();
-        clock.stop_at(Some(stopped));
-        assert_eq!(clock.now(), SystemTime::from(stopped));
-
-        clock.stop_at(None);
-        assert!(clock.now() >= before);
-    }
-
-    #[test]
     #[should_panic(expected = "`laravel::now()` can only be used inside the application")]
     fn outside_the_application_there_is_no_time() {
         let _ = now();

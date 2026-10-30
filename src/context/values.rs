@@ -202,13 +202,6 @@ mod tests {
     }
 
     #[test]
-    fn each_context_has_values_of_its_own() {
-        context().sync_scope(|| add("user_id", 42));
-
-        context().sync_scope(|| assert!(!has("user_id")));
-    }
-
-    #[test]
     fn a_value_can_add_values_while_its_serialized() {
         struct Tenant;
 

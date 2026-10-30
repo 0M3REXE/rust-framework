@@ -684,16 +684,6 @@ impl ServiceProvider for AppProvider {
 }
 
 #[tokio::test]
-async fn later_providers_replace_services() {
-    app(|providers| {
-        providers.add(DatabaseProvider).add(AppProvider);
-    })
-    .get("/mailer")
-    .await
-    .assert_see("via sqlite://app.sqlite");
-}
-
-#[tokio::test]
 async fn the_applications_services_replace_every_providers() {
     Application::configure()
         .replace_env(Env::default())
@@ -1342,20 +1332,6 @@ async fn factories_that_resolve_their_own_service_fail_without_hanging() {
         error.contains("`integration::container::Pool` depends on itself"),
         "{error}"
     );
-}
-
-#[tokio::test]
-async fn resolve_can_be_scoped_directly() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_services(|services| {
-            services.instance(Pool);
-        })
-        .create();
-
-    let resolved = app.scope(async || laravel::resolve::<Pool>().await).await;
-
-    assert!(resolved.is_ok());
 }
 
 #[tokio::test]

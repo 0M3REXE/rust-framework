@@ -104,6 +104,15 @@ fn app(env: Env) -> Application {
         .create()
 }
 
+fn daily_log(root: &std::path::Path) -> String {
+    let file = std::fs::read_dir(root.join("storage/logs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|extension| extension == "log"))
+        .expect("a log file");
+    std::fs::read_to_string(file).unwrap()
+}
+
 #[tokio::test]
 async fn responses_carry_their_request_id() {
     let response = app(Env::default()).get("/users/1").await;
@@ -229,12 +238,7 @@ async fn the_logger_writes_to_every_channel_and_layer() {
     }
     drop(guard);
 
-    let file = std::fs::read_dir(root.join("storage/logs"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-        .expect("a log file");
-    let file = std::fs::read_to_string(file).unwrap();
+    let file = daily_log(&root);
     assert!(file.contains("a warning"));
     assert!(!file.contains("an info line"), "the daily channel only takes warnings");
 
@@ -455,12 +459,7 @@ fn local_request_lines_are_concise_without_changing_other_logs() {
             .unwrap();
         assert_eq!(warning["context"]["tenant"], "acme");
 
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let file = std::fs::read_to_string(file).unwrap();
+        let file = daily_log(&root);
         let request = file.lines().find(|line| line.contains("GET /users/7 200 ")).unwrap();
         assert!(request.contains("laravel::request:"), "{request}");
         assert!(request.contains("status=200"), "{request}");
@@ -541,12 +540,7 @@ fn piped_logs_respect_color_overrides() {
                 );
             }
         }
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let file = std::fs::read_to_string(file).unwrap();
+        let file = daily_log(&root);
         assert!(file.contains("color probe"));
         assert!(!file.contains('\x1b'), "file logs must never contain ANSI colors");
     }
@@ -629,12 +623,7 @@ fn command_errors_are_reported_without_duplicate_console_logs() {
             assert!(output.contains("reporter diagnostic"), "{output}");
             assert!(output.contains("separate reported failure"), "{output}");
         }
-        let file = std::fs::read_dir(root.join("storage/logs"))
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "log"))
-            .unwrap();
-        let output = std::fs::read_to_string(file).unwrap();
+        let output = daily_log(&root);
         assert_eq!(output.matches("missing-store").count(), 3, "{output}");
         assert!(output.contains("separate reported failure"), "{output}");
     }
