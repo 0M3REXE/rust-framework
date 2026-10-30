@@ -51,7 +51,9 @@ async fn recreate_tables(connection: &AnyConnection, tables: &[&str]) -> laravel
     Ok(())
 }
 
-async fn application(connection: ConnectionConfig) -> laravel::Result<Application> {
+/// An application whose default `database` store is `store` on `omega_cache`, beside a `reports` store on
+/// `omega_report_cache`. Both share `omega_cache_locks`, and every table starts empty.
+async fn application(connection: ConnectionConfig, store: DatabaseStore) -> laravel::Result<Application> {
     let app = Application::configure()
         .replace_env(Env::from_iter([("CACHE_STORE", "database")]))
         .with_config(move |config, _| {
@@ -59,14 +61,7 @@ async fn application(connection: ConnectionConfig) -> laravel::Result<Applicatio
             config.database.add_connection("cache", connection);
             config
                 .cache
-                .add_store(
-                    "database",
-                    DatabaseStore::new()
-                        .connection("cache")
-                        .table("omega_cache")
-                        .lock_table("omega_cache_locks")
-                        .without_pruning(),
-                )
+                .add_store("database", store.table("omega_cache").lock_table("omega_cache_locks"))
                 .add_store(
                     "reports",
                     DatabaseStore::new()
@@ -77,8 +72,11 @@ async fn application(connection: ConnectionConfig) -> laravel::Result<Applicatio
         })
         .create();
 
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_report_cache", "omega_cache_locks"]).await?;
+    recreate_tables(
+        &db_connection(&app).await?,
+        &["omega_cache", "omega_report_cache", "omega_cache_locks"],
+    )
+    .await?;
 
     Ok(app)
 }
@@ -90,7 +88,6 @@ fn sqlite(directory: &TempDir) -> ConnectionConfig {
     ))
 }
 
-#[cfg(any(feature = "database-postgres", feature = "database-mysql"))]
 async fn db_connection(app: &Application) -> laravel::Result<AnyConnection> {
     app.resolve::<DatabaseManager>().await.default_connection()
 }
@@ -159,8 +156,8 @@ async fn store_contract(app: &Application) -> laravel::Result<()> {
 }
 
 async fn count_rows(app: &Application, table: &str) -> laravel::Result<i64> {
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    let count = connection
+    let count = db_connection(app)
+        .await?
         .query(db::sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
         .scalar::<i64>()
         .await?;
@@ -170,7 +167,7 @@ async fn count_rows(app: &Application, table: &str) -> laravel::Result<i64> {
 
 async fn count_expired(app: &Application, table: &str) -> laravel::Result<i64> {
     let now = app.scope(async || laravel::now().timestamp().as_second()).await;
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
+    let connection = db_connection(app).await?;
     let placeholder = if connection.driver() == Driver::Postgres {
         "$1"
     } else {
@@ -389,7 +386,7 @@ async fn concurrency_contract(app: &Application) -> laravel::Result<()> {
 #[tokio::test]
 async fn sqlite_stores_values_in_their_tables() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await
 }
@@ -397,7 +394,7 @@ async fn sqlite_stores_values_in_their_tables() -> laravel::Result<()> {
 #[tokio::test]
 async fn cache_writes_join_a_transaction_on_their_connection_and_roll_back_with_it() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-transaction");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || {
         db::transaction(async |tx| {
@@ -497,7 +494,7 @@ async fn transaction_increment_contract() -> laravel::Result<()> {
 #[tokio::test]
 async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-locks");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || {
         let cache = store(&app, "database").await?;
@@ -532,7 +529,7 @@ async fn sqlite_locks_join_transactions_instead_of_waiting_for_them() -> laravel
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn sqlite_counters_and_claims_are_atomic() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-concurrency");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || concurrency_contract(&app).await).await
 }
@@ -540,7 +537,7 @@ async fn sqlite_counters_and_claims_are_atomic() -> laravel::Result<()> {
 #[tokio::test]
 async fn rows_hold_prefixed_keys_json_values_and_unix_expirations() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-rows");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
     app.travel_to("2026-10-12T12:00:00Z".parse::<laravel::time::Timestamp>()?);
 
     let cache = store(&app, "database").await?;
@@ -552,10 +549,8 @@ async fn rows_hold_prefixed_keys_json_values_and_unix_expirations() -> laravel::
     })
     .await?;
 
-    let rows = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
+    let rows = db_connection(&app)
+        .await?
         .query("SELECT \"key\", \"value\", expiration FROM omega_cache ORDER BY \"key\"")
         .select()
         .await?;
@@ -581,7 +576,7 @@ async fn rows_hold_prefixed_keys_json_values_and_unix_expirations() -> laravel::
 #[tokio::test]
 async fn the_connection_is_chosen_for_each_operation() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-scoped");
-    let app = application(sqlite(&directory)).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
     let manager = app.resolve::<DatabaseManager>().await;
     let tenant = TempDir::new("cache-sqlite-tenant");
     manager.add_connection("tenant", sqlite(&tenant));
@@ -650,7 +645,7 @@ async fn missing_tables_and_invalid_table_names_are_errors() -> laravel::Result<
 #[ignore = "requires OMEGA_TEST_POSTGRES_URL pointing to a disposable database"]
 async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
-    let app = application(ConnectionConfig::new(url)).await?;
+    let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
     app.scope(async || concurrency_contract(&app).await).await?;
@@ -664,7 +659,7 @@ async fn postgres_stores_values_in_their_tables() -> laravel::Result<()> {
 #[ignore = "requires OMEGA_TEST_MYSQL_URL pointing to a disposable database"]
 async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     let url = std::env::var("OMEGA_TEST_MYSQL_URL")?;
-    let app = application(ConnectionConfig::new(url)).await?;
+    let app = application(ConnectionConfig::new(url), DatabaseStore::new().without_pruning()).await?;
 
     app.scope(async || store_contract(&app).await).await?;
     app.scope(async || concurrency_contract(&app).await).await?;
@@ -673,27 +668,10 @@ async fn mysql_stores_values_in_their_tables() -> laravel::Result<()> {
     app.scope(transaction_increment_contract).await
 }
 
-fn server(directory: &TempDir, store: DatabaseStore) -> Application {
-    let connection = sqlite(directory);
-
-    Application::configure()
-        .replace_env(Env::from_iter([("CACHE_STORE", "database")]))
-        .with_config(move |config, _| {
-            config.database.add_connection("sqlite", connection);
-            config.database.default = "sqlite".into();
-            config
-                .cache
-                .add_store("database", store.table("omega_cache").lock_table("omega_cache_locks"));
-        })
-        .create()
-}
-
 #[tokio::test]
 async fn cache_prune_deletes_expired_values_and_locks() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-prune");
-    let app = server(&directory, DatabaseStore::new().without_pruning());
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
     app.freeze_time();
 
     app.scope(async || {
@@ -720,10 +698,9 @@ async fn cache_prune_deletes_expired_values_and_locks() -> laravel::Result<()> {
 #[tokio::test]
 async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-background-prune");
-    let first = server(&directory, DatabaseStore::new());
-    let second = server(&directory, DatabaseStore::new());
-    let connection = first.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let first = application(sqlite(&directory), DatabaseStore::new()).await?;
+    let second = application(sqlite(&directory), DatabaseStore::new()).await?;
+    let connection = db_connection(&first).await?;
     let start = "2026-10-12T12:00:00Z".parse::<laravel::time::Timestamp>()?;
     let travel = |offset: Duration| {
         first.travel_to(start + offset);
@@ -775,9 +752,7 @@ async fn servers_sharing_the_tables_prune_once_per_interval() -> laravel::Result
 #[tokio::test]
 async fn stores_without_pruning_leave_expired_rows() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-no-prune");
-    let app = server(&directory, DatabaseStore::new().without_pruning());
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
     app.freeze_time();
 
     app.scope(async || laravel::cache::put("old", 1, Duration::from_secs(1)).await)
@@ -794,9 +769,7 @@ async fn stores_without_pruning_leave_expired_rows() -> laravel::Result<()> {
 #[tokio::test]
 async fn background_pruning_clears_a_backlog_in_one_pass() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-prune-backlog");
-    let app = server(&directory, DatabaseStore::new());
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new()).await?;
     app.freeze_time();
 
     app.scope(async || {
@@ -822,9 +795,7 @@ async fn background_pruning_clears_a_backlog_in_one_pass() -> laravel::Result<()
 #[tokio::test]
 async fn values_and_locks_last_at_least_their_lifetime() -> laravel::Result<()> {
     let directory = TempDir::new("cache-sqlite-whole-lifetime");
-    let app = server(&directory, DatabaseStore::new().without_pruning());
-    let connection = app.resolve::<DatabaseManager>().await.default_connection()?;
-    recreate_tables(&connection, &["omega_cache", "omega_cache_locks"]).await?;
+    let app = application(sqlite(&directory), DatabaseStore::new().without_pruning()).await?;
     let start = "2026-10-28T12:00:00.990Z".parse::<laravel::time::Timestamp>()?;
 
     app.travel_to(start);
