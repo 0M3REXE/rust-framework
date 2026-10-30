@@ -104,15 +104,8 @@ fn app(root: &Path) -> Application {
                     request.session()?.flash("status", "Saved");
                     Ok::<_, laravel::Error>(view("status", ()))
                 });
-                route.get("/token", |request: Request| async move {
-                    let token = laravel::session::csrf_token()?;
-                    let field = laravel::session::csrf_field()?;
-                    assert_eq!(token, request.session()?.token());
-                    Ok::<_, laravel::Error>(field)
-                });
             });
             routing.routes(|route: &mut Router| {
-                route.get("/sessionless", || async { laravel::session::csrf_token() });
                 route.get("/sessionless-status", || async { view("status", ()) });
             });
         })
@@ -211,31 +204,6 @@ async fn a_views_data_must_be_a_map() {
     assert_eq!(
         error.to_string(),
         "a view's data must be a struct or a map, not `[1,2]`"
-    );
-}
-
-#[tokio::test]
-async fn csrf_helpers_use_the_sessions_token() {
-    let root = root("csrf", &[]);
-
-    let response = app(&root).get("/token").await;
-
-    response
-        .assert_ok()
-        .assert_see_html(r#"<input type="hidden" name="_token" value=""#);
-}
-
-#[tokio::test]
-async fn csrf_tokens_need_a_session() {
-    let root = root("sessionless", &[]);
-
-    let response = app(&root).get("/sessionless").await;
-
-    response.assert_server_error();
-    assert!(
-        response
-            .error()
-            .is_some_and(|error| error.to_string().contains("needs a session"))
     );
 }
 

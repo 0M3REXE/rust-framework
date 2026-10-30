@@ -513,28 +513,15 @@ mod tests {
     }
 
     #[test]
-    fn gets_values_by_dot_notation() {
+    fn dot_notation_nests_values_and_reaches_list_items() {
         let session = session();
         session.put("user.name", "Taylor");
-
-        assert_eq!(session.get::<String>("user.name").as_deref(), Some("Taylor"));
-    }
-
-    #[test]
-    fn dot_notation_reaches_list_items() {
-        let session = session();
         session.put("cart.items", [1, 2]);
 
+        assert_eq!(session.get::<String>("user.name").as_deref(), Some("Taylor"));
+        assert_eq!(session.get::<Value>("user"), Some(json!({ "name": "Taylor" })));
         assert_eq!(session.get::<u64>("cart.items.1"), Some(2));
         assert!(session.has("cart.items.0"));
-    }
-
-    #[test]
-    fn dot_notation_nests_values() {
-        let session = session();
-        session.put("user.name", "Taylor");
-
-        assert_eq!(session.get::<Value>("user"), Some(json!({ "name": "Taylor" })));
     }
 
     #[test]
@@ -564,22 +551,13 @@ mod tests {
     }
 
     #[test]
-    fn flash_data_is_there_on_the_next_request() {
+    fn flash_data_lasts_until_the_next_request() {
         let session = session();
         session.flash("status", "Saved!");
+        let next = next_request(&session);
 
-        assert_eq!(
-            next_request(&session).get::<String>("status").as_deref(),
-            Some("Saved!")
-        );
-    }
-
-    #[test]
-    fn flash_data_is_gone_the_request_after() {
-        let session = session();
-        session.flash("status", "Saved!");
-
-        assert!(!next_request(&next_request(&session)).has("status"));
+        assert_eq!(next.get::<String>("status").as_deref(), Some("Saved!"));
+        assert!(!next_request(&next).has("status"));
     }
 
     #[test]
@@ -593,37 +571,27 @@ mod tests {
     }
 
     #[test]
-    fn starts_with_a_csrf_token() {
-        assert_eq!(session().token().len(), ID_LENGTH);
-    }
-
-    #[test]
     fn regenerating_the_token_changes_it() {
         let session = session();
         let token = session.token();
         session.regenerate_token().unwrap();
 
+        assert_eq!(token.len(), ID_LENGTH);
         assert_ne!(session.token(), token);
     }
 
     #[test]
-    fn regenerating_keeps_the_data() {
+    fn regenerating_changes_the_id_and_token_and_keeps_the_data() {
         let session = session();
         session.put("user", 1);
-        session.regenerate().unwrap();
-
-        assert!(session.has("user"));
-    }
-
-    #[test]
-    fn regenerating_changes_the_id_and_token() {
-        let session = session();
         let (id, token) = (session.id(), session.token());
         session.regenerate().unwrap();
 
         assert_ne!(session.id(), id);
         assert_ne!(session.token(), token);
         assert_eq!(session.id().len(), ID_LENGTH);
+        assert!(session.has("user"));
+        assert_eq!(session.save().destroy, Some(id));
     }
 
     #[test]
@@ -711,20 +679,14 @@ mod tests {
     }
 
     #[test]
-    fn invalidating_changes_the_id() {
+    fn invalidating_destroys_the_session_and_its_data_under_a_new_id() {
         let session = session();
+        session.put("user", 1);
         let old = session.id();
         session.invalidate().unwrap();
 
         assert_ne!(session.id(), old);
-    }
-
-    #[test]
-    fn invalidating_destroys_the_old_session() {
-        let session = session();
-        let old = session.id();
-        session.invalidate().unwrap();
-
+        assert!(!session.has("user"));
         assert_eq!(session.save().destroy, Some(old));
     }
 
@@ -829,23 +791,5 @@ mod tests {
         let session = session();
 
         assert!(!format!("{session:?}").contains(&session.id()));
-    }
-
-    #[test]
-    fn regenerating_destroys_the_old_session() {
-        let session = session();
-        let old = session.id();
-        session.regenerate().unwrap();
-
-        assert_eq!(session.save().destroy, Some(old));
-    }
-
-    #[test]
-    fn invalidating_removes_the_data() {
-        let session = session();
-        session.put("user", 1);
-        session.invalidate().unwrap();
-
-        assert!(!session.has("user"));
     }
 }

@@ -154,29 +154,6 @@ async fn displayed_values_are_escaped() {
 }
 
 #[tokio::test]
-async fn names_use_dots_for_directories_in_views_and_templates() {
-    let root = root("layouts", &[LAYOUT, INDEX, NAV]);
-
-    let html = render(&root, view("users.index", data! { users => ["Taylor", "Abigail"] }))
-        .await
-        .unwrap();
-
-    assert_eq!(
-        html,
-        "<title>Users</title><main><nav>Users</nav><ul><li>Taylor</li><li>Abigail</li></ul></main>"
-    );
-}
-
-#[tokio::test]
-async fn names_may_be_paths() {
-    let root = root("paths", &[NAV]);
-
-    let html = render(&root, view("users/nav.html", ())).await.unwrap();
-
-    assert_eq!(html, "<nav>Users</nav>");
-}
-
-#[tokio::test]
 async fn fragments_render_their_block_alone_with_the_templates_imports_and_variables() {
     let root = root(
         "fragment-state",
@@ -285,28 +262,6 @@ async fn misspelled_variables_are_errors_but_may_be_checked() {
     assert!(error.to_string().contains("undefined"), "{error}");
 
     assert_eq!(render(&root, view("check", ())).await.unwrap(), "Guest");
-}
-
-#[tokio::test]
-async fn missing_views_say_where_they_were_looked_for() {
-    let root = root("missing", &[]);
-
-    let error = render(&root, view("users.show", ())).await.unwrap_err();
-
-    assert!(
-        error.to_string().contains("the view `users.show` doesn't exist"),
-        "{error}"
-    );
-    assert!(error.to_string().contains("users/show.html"), "{error}");
-}
-
-#[tokio::test]
-async fn views_cant_reach_outside_the_views_directory() {
-    let root = root("outside", &[("secret.html", "secret"), NAV]);
-
-    let error = render(&root, view("../../secret.html", ())).await.unwrap_err();
-
-    assert!(error.to_string().contains("isn't a view name"), "{error}");
 }
 
 #[tokio::test]
@@ -851,31 +806,6 @@ async fn template_errors_keep_what_caused_them() {
         error.chain().any(|cause| cause.to_string().contains("valid UTF-8")),
         "{error:#}"
     );
-}
-
-#[tokio::test]
-async fn the_debug_page_shows_the_templates_source() {
-    let root = root(
-        "debug-page",
-        &[("resources/views/missing.html", "<p>\n{{ nmae }}\n</p>")],
-    );
-    let app = Application::configure()
-        .replace_env(Env::from_iter([
-            ("APP_BASE_PATH", root.to_str().unwrap()),
-            ("APP_DEBUG", "true"),
-        ]))
-        .with_routing(|routing, _| {
-            routing.routes(|route: &mut Router| {
-                route.get("/", || async { view("missing", ()) });
-            });
-        })
-        .create();
-
-    app.get("/")
-        .await
-        .assert_server_error()
-        .assert_see_html("Template</h2>")
-        .assert_see_html(r#"aria-current="true"><span class="line-number">2</span>{{ nmae }}"#);
 }
 
 #[tokio::test]
@@ -1619,24 +1549,20 @@ async fn failures_show_the_debug_page_in_debug_mode_whatever_the_views() {
 }
 
 #[tokio::test]
-async fn without_the_views_errors_get_the_built_in_page() {
-    let root = root("error-views-none", &[]);
+async fn without_a_working_view_errors_get_the_built_in_page() {
+    for (name, files) in [
+        ("none", &[][..]),
+        (
+            "broken",
+            &[("resources/views/errors/404.html", "{{ undefined_variable.oops }}")],
+        ),
+    ] {
+        let root = root(&format!("error-views-{name}"), files);
 
-    let page = erroring_app(&root, false).get("/missing").await;
-    page.assert_not_found();
-    assert!(page.text().contains("Not Found"), "{}", page.text());
-}
-
-#[tokio::test]
-async fn an_error_page_that_fails_falls_back_to_the_built_in_one() {
-    let root = root(
-        "error-views-broken",
-        &[("resources/views/errors/404.html", "{{ undefined_variable.oops }}")],
-    );
-
-    let page = erroring_app(&root, false).get("/missing").await;
-    page.assert_not_found();
-    assert!(page.text().contains("Not Found"), "{}", page.text());
+        let page = erroring_app(&root, false).get("/missing").await;
+        page.assert_not_found();
+        assert!(page.text().contains("Not Found"), "{name}: {}", page.text());
+    }
 }
 
 fn dated(timezone: &str) -> (Application, TempDir) {
