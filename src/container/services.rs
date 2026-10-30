@@ -300,9 +300,20 @@ impl Services {
                 State::Idle => {
                     let scope = BuildScope::new(slot.product.clone(), Lifetime::Singleton, None);
                     let build = tokio::spawn(self.construct(slot, factory, scope).in_current_span());
-                    let build = async move { build.await.unwrap_or_else(|error| Err(error.into())) }
-                        .boxed()
-                        .shared();
+                    let slot = Arc::downgrade(slot);
+                    let build = async move {
+                        // A build its runtime cancelled never published a result, so the next caller starts another...
+                        build.await.unwrap_or_else(|cancelled| {
+                            if let Some(slot) = slot.upgrade()
+                                && let Kind::Singleton(_, state) = &slot.kind
+                            {
+                                *state.lock().unwrap_or_else(PoisonError::into_inner) = State::Idle;
+                            }
+                            Err(cancelled.into())
+                        })
+                    }
+                    .boxed()
+                    .shared();
                     *state = State::Building(build.clone());
 
                     build
