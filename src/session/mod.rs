@@ -337,7 +337,7 @@ pub(crate) struct Saved {
 
 impl Store {
     fn get(&self, key: &str) -> Option<&Value> {
-        lookup(&self.attributes, key)
+        crate::http::input::get(&self.attributes, key)
     }
 
     fn migrate(&mut self, id: String, token: String) {
@@ -405,17 +405,6 @@ fn push_unique(keys: &mut Vec<String>, key: &str) {
     if !keys.iter().any(|existing| existing == key) {
         keys.push(key.to_owned());
     }
-}
-
-fn lookup<'a>(attributes: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    let mut segments = key.split('.');
-    let mut value = attributes.get(segments.next()?)?;
-
-    for segment in segments {
-        value = value.as_object()?.get(segment)?;
-    }
-
-    Some(value)
 }
 
 fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
@@ -512,6 +501,15 @@ mod tests {
         session.put("user.name", "Taylor");
 
         assert_eq!(session.get::<String>("user.name").as_deref(), Some("Taylor"));
+    }
+
+    #[test]
+    fn dot_notation_reaches_list_items() {
+        let session = session();
+        session.put("cart.items", [1, 2]);
+
+        assert_eq!(session.get::<u64>("cart.items.1"), Some(2));
+        assert!(session.has("cart.items.0"));
     }
 
     #[test]

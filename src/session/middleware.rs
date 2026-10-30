@@ -97,7 +97,7 @@ impl Middleware for StartSession {
 
         let mut saved = session.save();
         let destroy_others = saved.destroy_others.take();
-        identity.user_id = super::lookup(&saved.attributes, crate::auth::USER_ID_KEY)
+        identity.user_id = crate::http::input::get(&saved.attributes, crate::auth::USER_ID_KEY)
             .filter(|id| !id.is_null())
             .cloned();
         if record {
