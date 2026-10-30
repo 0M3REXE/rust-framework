@@ -133,10 +133,10 @@ Like other jobs, the delivery job waits for the current database transaction to 
 <a name="choosing-a-sender"></a>
 ### Choosing a sender
 
-To send through a sender other than the default, start with `sms::sender`:
+To send through a sender other than the default, name it with `sender`:
 
 ```rust
-sms::sender("alerts").to("+15555550123").send("The deploy finished.").await?;
+sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
 ```
 
 An unknown sender name fails the send.

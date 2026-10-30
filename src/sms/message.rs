@@ -130,10 +130,8 @@ impl Message {
     }
 
     /// Check the message and address it to one number...
-    pub(crate) fn render(self, to: Option<PhoneNumber>, default_from: Option<&str>) -> Result<Sms> {
-        let to = to
-            .ok_or_else(|| Error::msg(500, "the SMS has no recipient; start it with `sms::to(number)`"))?
-            .normalized()?;
+    pub(crate) fn render(self, to: &PhoneNumber, default_from: Option<&str>) -> Result<Sms> {
+        let to = to.normalized()?;
         if self.text.is_empty() {
             return Err(Error::msg(500, "the SMS has no text"));
         }

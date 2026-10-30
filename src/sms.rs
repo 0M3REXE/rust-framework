@@ -9,7 +9,7 @@
 //! # async fn example() -> laravel::Result<()> {
 //! sms::to("+15555550123").send("Your sign-in code is 913642").await?;
 //! sms::to("+15555550123").queue("Your order shipped.").delay(5.minutes()).await?;
-//! sms::sender("alerts").to("+15555550123").send("The deploy finished.").await?;
+//! sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
 //! # Ok(()) }
 //! ```
 //!
@@ -23,10 +23,10 @@ mod telnyx;
 
 use tracing::Instrument;
 
+use crate::Result;
 use crate::config::Config;
 use crate::config::sms::SenderConfig;
 use crate::foundation::logging::SMS_TARGET;
-use crate::Result;
 
 pub(crate) use self::fake::Fakes;
 pub use self::fake::{QueuedSms, SmsFake, fake};
@@ -44,20 +44,7 @@ pub(crate) use self::pending::{Rendered, queue_placement};
 /// # Ok(()) }
 /// ```
 pub fn to(number: impl Into<PhoneNumber>) -> PendingSms {
-    PendingSms::new().to(number)
-}
-
-/// Start a text message that a named sender sends, rather than the default sender.
-///
-/// ```no_run
-/// use laravel::sms;
-///
-/// # async fn example() -> laravel::Result<()> {
-/// sms::sender("alerts").to("+15555550123").send("The deploy finished.").await?;
-/// # Ok(()) }
-/// ```
-pub fn sender(name: impl Into<String>) -> PendingSms {
-    PendingSms::new().sender(name)
+    PendingSms::new(number.into())
 }
 
 /// Check that the default sender is defined and the SMS queue connection exists, at startup.

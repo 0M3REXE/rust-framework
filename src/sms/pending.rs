@@ -12,26 +12,28 @@ use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
 use crate::{Error, Result};
 
 /// A text message's recipient and sender, waiting for a message to send. Start one with
-/// [`sms::to`](super::to) or [`sms::sender`](super::sender).
+/// [`sms::to`](super::to).
 #[must_use = "a text message is sent only by `send` or `queue`"]
 #[derive(Debug)]
 pub struct PendingSms {
+    to: PhoneNumber,
     sender: Option<String>,
-    to: Option<PhoneNumber>,
 }
 
 impl PendingSms {
-    pub(super) const fn new() -> Self {
-        Self { sender: None, to: None }
-    }
-
-    /// Send to this number. A message has one recipient, so this replaces any number set before.
-    pub fn to(mut self, number: impl Into<PhoneNumber>) -> Self {
-        self.to = Some(number.into());
-        self
+    pub(super) const fn new(to: PhoneNumber) -> Self {
+        Self { to, sender: None }
     }
 
     /// Send through this named sender, rather than the default one.
+    ///
+    /// ```no_run
+    /// use laravel::sms;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
+    /// # Ok(()) }
+    /// ```
     pub fn sender(mut self, name: impl Into<String>) -> Self {
         self.sender = Some(name.into());
         self
@@ -165,7 +167,7 @@ impl PendingSms {
         config.sender(&sender)?;
 
         Ok(Rendered {
-            sms: message.render(self.to, config.from.as_deref())?,
+            sms: message.render(&self.to, config.from.as_deref())?,
             sender,
         })
     }
