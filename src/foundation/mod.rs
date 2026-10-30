@@ -77,7 +77,7 @@ pub struct Application {
     shared: Arc<Shared>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
-    dotenv: Option<Arc<str>>,
+    dotenv: DotEnv,
 }
 
 impl Application {
@@ -284,6 +284,8 @@ impl Application {
     }
 }
 
+/// The `.env` file's variables, which [`Application::run`] exports to the process.
+type DotEnv = Arc<[(String, String)]>;
 type ConfigFile = Box<dyn FnOnce(&mut Config, &Env)>;
 type Registration = Box<dyn FnOnce(&mut Registrar, &Config)>;
 
@@ -775,7 +777,7 @@ fn read_config(
     mut env: Env,
     config_files: Vec<ConfigFile>,
     providers: &Providers,
-) -> Result<(Arc<Config>, Option<Arc<str>>), StartupError> {
+) -> Result<(Arc<Config>, DotEnv), StartupError> {
     let mut config = Config::from_env(&env);
     for provider in providers.iter() {
         provider.provider.config(&mut config, &env);
@@ -790,7 +792,7 @@ fn read_config(
         return Err(StartupError::DuplicateLogChannel(destination.name()));
     }
 
-    Ok((Arc::new(config), env.take_dotenv().map(Arc::from)))
+    Ok((Arc::new(config), env.take_dotenv().into()))
 }
 
 fn register(
@@ -871,7 +873,7 @@ fn assemble(
     application_providers: Providers,
     booted: Vec<boot::Booted>,
     config: Arc<Config>,
-    dotenv: Option<Arc<str>>,
+    dotenv: DotEnv,
 ) -> Result<Application, StartupError> {
     let Registered {
         registrar,

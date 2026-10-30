@@ -58,10 +58,8 @@ impl Application {
         }
 
         // Export `.env` for external libraries before the runtime and logging threads can read it...
-        if let Some(contents) = &self.dotenv {
-            // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
-            unsafe { dotenv::export(contents) };
-        }
+        // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
+        unsafe { dotenv::export(&self.dotenv) };
 
         let _logs = match self.init_logging() {
             Ok(logs) => Some(logs),
