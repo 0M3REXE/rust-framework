@@ -145,7 +145,8 @@ pub use laravel_omega_macros::migrations;
 /// stays mutably borrowed until the returned query is executed or dropped.
 /// Without a receiver, the macro resolves the effective default connection at construction. If
 /// that fails, running the query returns the error, so the caller doesn't need to return a
-/// `Result`. The query never implicitly joins an active transaction.
+/// `Result`. Inside a transaction on the same connection, the query joins it. Use
+/// `outside_transaction()` on a connection to run beside the transaction instead.
 /// The database checks the SQL at execution. Nothing checks it against a schema at compilation.
 /// The macro rejects manual `?` and `$1` parameters. Use ordinary `query().bind()` for SQL
 /// containing `?` operators or dialect syntax outside the template lexer.
