@@ -198,19 +198,10 @@ async fn session_flash_data_survives_an_outdated_assets_reload() {
 }
 
 #[tokio::test]
-async fn failed_submissions_redirect_back() {
-    app()
-        .post("/")
-        .header("x-inertia", "true")
-        .header("referer", "/")
-        .await
-        .assert_redirect_to("/");
-}
-
-#[tokio::test]
-async fn flash_data_and_errors_survive_a_redirect_through_the_session() {
+async fn failed_submissions_redirect_back_with_flash_data_and_errors() {
     let app = app();
     let response = app.post("/").header("x-inertia", "true").header("referer", "/").await;
+    response.assert_redirect_to("/");
 
     app.get("/")
         .header("x-inertia", "true")
