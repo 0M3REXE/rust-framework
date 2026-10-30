@@ -85,10 +85,6 @@ impl S3 {
             .await
     }
 
-    pub async fn read(&self, path: &str) -> Result<ReadFile> {
-        self.read_range(path, None).await
-    }
-
     pub async fn read_range(&self, path: &str, range: Option<&str>) -> Result<ReadFile> {
         let client = self.client().await;
         let mut request = client.get_object().bucket(&self.config.bucket).key(path);

@@ -46,9 +46,7 @@ impl fmt::Debug for ReadFile {
 pub struct Disk(pub(crate) Arc<Backend>);
 
 pub(crate) enum Backend {
-    Local(Arc<Local>),
-    #[cfg(feature = "s3")]
-    S3(super::s3::S3),
+    Store(Store),
     ReadThrough {
         primary: Disk,
         fallback: Disk,
@@ -56,16 +54,17 @@ pub(crate) enum Backend {
     },
 }
 
+/// Where files are actually kept. Writes and promotions always land in one.
+pub(crate) enum Store {
+    Local(Arc<Local>),
+    #[cfg(feature = "s3")]
+    S3(super::s3::S3),
+}
+
 impl fmt::Debug for Backend {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local(local) => f
-                .debug_struct("Local")
-                .field("root", &local.root)
-                .field("fake", &local.fake.as_ref().map(|fake| &fake.name))
-                .finish_non_exhaustive(),
-            #[cfg(feature = "s3")]
-            Self::S3(s3) => f.debug_struct("S3").field("config", &s3.config).finish_non_exhaustive(),
+            Self::Store(store) => store.fmt(f),
             Self::ReadThrough {
                 primary,
                 fallback,
@@ -76,6 +75,20 @@ impl fmt::Debug for Backend {
                 .field("fallback", fallback)
                 .field("promotion", promotion)
                 .finish(),
+        }
+    }
+}
+
+impl fmt::Debug for Store {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Local(local) => f
+                .debug_struct("Local")
+                .field("root", &local.root)
+                .field("fake", &local.fake.as_ref().map(|fake| &fake.name))
+                .finish_non_exhaustive(),
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => f.debug_struct("S3").field("config", &s3.config).finish_non_exhaustive(),
         }
     }
 }
@@ -94,9 +107,7 @@ impl Disk {
     fn read<'a>(&'a self, path: &'a str) -> futures_util::future::BoxFuture<'a, Result<ReadFile>> {
         Box::pin(async move {
             match &*self.0 {
-                Backend::Local(local) => local.read(path).await,
-                #[cfg(feature = "s3")]
-                Backend::S3(s3) => s3.read(path).await,
+                Backend::Store(store) => store.read_range(path, None).await,
                 Backend::ReadThrough {
                     primary,
                     fallback,
@@ -148,12 +159,7 @@ impl Disk {
     /// Returns path, source stream, or backend failures.
     pub async fn write_stream(&self, path: &str, stream: ByteStream) -> Result<()> {
         let path = normalize(path, false)?;
-        match &*self.write_disk().0 {
-            Backend::Local(local) => local.write(&path, stream).await,
-            #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.write(&path, stream).await,
-            Backend::ReadThrough { .. } => unreachable!(),
-        }
+        self.write_store().write(&path, stream).await
     }
 
     /// Write bytes to a file.
@@ -241,13 +247,7 @@ impl Disk {
     /// Fails with [`NotFound`](super::NotFound) for a missing file, or with path or backend failures.
     pub async fn metadata(&self, path: &str) -> Result<Metadata> {
         let path = normalize(path, false)?;
-        let disk = self.read_disk(&path).await?;
-        match &*disk.0 {
-            Backend::Local(local) => local.metadata(&path).await,
-            #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.metadata(&path).await,
-            Backend::ReadThrough { .. } => unreachable!(),
-        }
+        self.read_store(&path).await?.metadata(&path).await
     }
 
     /// Check existence without promotion. Backend errors are not treated as missing files.
@@ -302,9 +302,7 @@ impl Disk {
     fn delete_inner<'a>(&'a self, path: &'a str) -> futures_util::future::BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             match &*self.0 {
-                Backend::Local(local) => local.delete(path).await,
-                #[cfg(feature = "s3")]
-                Backend::S3(s3) => s3.delete(path).await,
+                Backend::Store(store) => store.delete(path).await,
                 Backend::ReadThrough { primary, fallback, .. } => {
                     if fallback.exists(path).await? {
                         fallback.delete_inner(path).await?;
@@ -340,7 +338,7 @@ impl Disk {
             let path = normalize(path, false)?;
             let destination = normalize(destination, false)?;
             if self
-                .deletes_destination(&path, &primary.write_disk(), &destination)
+                .deletes_destination(&path, primary.write_store(), &destination)
                 .await?
             {
                 return Err(error::invalid_path(&destination, "can't move a file onto itself"));
@@ -398,11 +396,10 @@ impl Disk {
             Ok(path) => path,
             Err(e) => return Box::pin(futures_util::stream::once(async { Err(e) })),
         };
-        match &*self.write_disk().0 {
-            Backend::Local(local) => local.clone().list(path, recursive, directories),
+        match self.write_store() {
+            Store::Local(local) => local.clone().list(path, recursive, directories),
             #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.clone().list(path, recursive, directories),
-            Backend::ReadThrough { .. } => unreachable!(),
+            Store::S3(s3) => s3.clone().list(path, recursive, directories),
         }
     }
     /// Create a directory on the primary disk.
@@ -411,11 +408,10 @@ impl Disk {
     /// Returns path or backend failures.
     pub async fn make_directory(&self, path: &str) -> Result<()> {
         let path = normalize(path, false)?;
-        match &*self.write_disk().0 {
-            Backend::Local(local) => local.make_directory(&path).await,
+        match self.write_store() {
+            Store::Local(local) => local.make_directory(&path).await,
             #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.make_directory(&path).await,
-            Backend::ReadThrough { .. } => unreachable!(),
+            Store::S3(s3) => s3.make_directory(&path).await,
         }
     }
     /// Check for a directory on either side of a read-through disk, without promotion.
@@ -425,9 +421,9 @@ impl Disk {
     pub async fn directory_exists(&self, path: &str) -> Result<bool> {
         let path = normalize(path, false)?;
         match &*self.0 {
-            Backend::Local(local) => local.directory_exists(&path).await,
+            Backend::Store(Store::Local(local)) => local.directory_exists(&path).await,
             #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.directory_exists(&path).await,
+            Backend::Store(Store::S3(s3)) => s3.directory_exists(&path).await,
             Backend::ReadThrough { primary, fallback, .. } => {
                 Ok(Box::pin(primary.directory_exists(&path)).await?
                     || Box::pin(fallback.directory_exists(&path)).await?)
@@ -442,9 +438,9 @@ impl Disk {
     pub async fn delete_directory(&self, path: &str) -> Result<()> {
         let path = normalize(path, false)?;
         match &*self.0 {
-            Backend::Local(local) => local.delete_directory(&path).await,
+            Backend::Store(Store::Local(local)) => local.delete_directory(&path).await,
             #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.delete_directory(&path).await,
+            Backend::Store(Store::S3(s3)) => s3.delete_directory(&path).await,
             Backend::ReadThrough { primary, fallback, .. } => {
                 if fallback.directory_exists(&path).await? {
                     Box::pin(fallback.delete_directory(&path)).await?;
@@ -454,98 +450,33 @@ impl Disk {
         }
     }
 
-    pub(crate) fn write_disk(&self) -> Disk {
+    pub(crate) fn write_store(&self) -> &Store {
         match &*self.0 {
-            Backend::ReadThrough { primary, .. } => primary.write_disk(),
-            _ => self.clone(),
+            Backend::Store(store) => store,
+            Backend::ReadThrough { primary, .. } => primary.write_store(),
         }
     }
-    pub(crate) fn read_disk<'a>(&'a self, path: &'a str) -> futures_util::future::BoxFuture<'a, Result<Disk>> {
+
+    /// The store holding a file now: a read-through disk's primary when it has it, else its fallback.
+    pub(crate) fn read_store<'a>(&'a self, path: &'a str) -> futures_util::future::BoxFuture<'a, Result<&'a Store>> {
         Box::pin(async move {
             match &*self.0 {
+                Backend::Store(store) => Ok(store),
                 Backend::ReadThrough { primary, fallback, .. } => {
                     if primary.exists(path).await? {
-                        primary.read_disk(path).await
+                        primary.read_store(path).await
                     } else {
-                        fallback.read_disk(path).await
+                        fallback.read_store(path).await
                     }
                 }
-                _ => Ok(self.clone()),
             }
         })
-    }
-    pub(crate) fn local_mount(&self) -> Option<&str> {
-        match &*self.0 {
-            Backend::Local(local) => local.mount.as_deref(),
-            Backend::ReadThrough { primary, .. } => primary.local_mount(),
-            #[cfg(feature = "s3")]
-            Backend::S3(_) => None,
-        }
-    }
-    pub(crate) fn fake_without_mount(&self) -> Option<&str> {
-        match &*self.0 {
-            Backend::Local(local) if local.mount.is_none() => local.fake.as_ref().map(|fake| fake.name.as_str()),
-            _ => None,
-        }
-    }
-    pub(crate) fn public_url(&self) -> Result<Option<String>> {
-        match &*self.0 {
-            Backend::Local(local) if local.public => Ok(local.mount.clone()),
-            #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.public_url().map(Some),
-            Backend::ReadThrough { primary, .. } => primary.public_url(),
-            _ => Ok(None),
-        }
-    }
-    pub(crate) async fn presign(
-        &self,
-        path: &str,
-        expires: SystemTime,
-        upload: bool,
-    ) -> Result<super::web::SignedRequest> {
-        let path = normalize(path, false)?;
-        let disk = if upload {
-            self.write_disk()
-        } else {
-            self.read_disk(&path).await?
-        };
-        match &*disk.0 {
-            #[cfg(feature = "s3")]
-            Backend::S3(s3) => s3.presign(&path, expires, upload).await,
-            _ => {
-                let _ = (expires, path);
-                Err(error::unsupported("local disks use application-signed URLs"))
-            }
-        }
-    }
-
-    async fn same_backend(&self, other: &Disk) -> Result<bool> {
-        if Arc::ptr_eq(&self.0, &other.0) {
-            return Ok(true);
-        }
-        match (&*self.0, &*other.0) {
-            (Backend::Local(a), Backend::Local(b)) => a.same_root(b).await,
-            #[cfg(feature = "s3")]
-            // Different endpoints and signing regions may still address the same bucket...
-            (Backend::S3(a), Backend::S3(b)) => Ok(a.config.bucket == b.config.bucket),
-            _ => Ok(false),
-        }
-    }
-
-    async fn same_object(&self, path: &str, other: &Disk, destination: &str) -> Result<bool> {
-        if path == destination && self.same_backend(other).await? {
-            return Ok(true);
-        }
-        match (&*self.0, &*other.0) {
-            (Backend::Local(a), Backend::Local(b)) => a.same_file(path, b, destination).await,
-            _ => Ok(false),
-        }
     }
 
     fn deletes_destination<'a>(
         &'a self,
         path: &'a str,
-        other: &'a Disk,
+        other: &'a Store,
         destination: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
@@ -554,17 +485,96 @@ impl Disk {
                     Ok(primary.deletes_destination(path, other, destination).await?
                         || fallback.deletes_destination(path, other, destination).await?)
                 }
-                _ => {
-                    if path == destination && self.same_backend(other).await? {
+                Backend::Store(store) => {
+                    if path == destination && store.same_backend(other).await? {
                         return Ok(true);
                     }
                     if !self.exists(path).await? {
                         return Ok(false);
                     }
-                    self.same_object(path, other, destination).await
+                    store.same_object(path, other, destination).await
                 }
             }
         })
+    }
+}
+
+impl Store {
+    pub(crate) async fn read_range(&self, path: &str, range: Option<&str>) -> Result<ReadFile> {
+        match self {
+            Self::Local(local) => local.read_range(path, range).await,
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => s3.read_range(path, range).await,
+        }
+    }
+
+    async fn write(&self, path: &str, stream: ByteStream) -> Result<()> {
+        match self {
+            Self::Local(local) => local.write(path, stream).await,
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => s3.write(path, stream).await,
+        }
+    }
+
+    async fn metadata(&self, path: &str) -> Result<Metadata> {
+        match self {
+            Self::Local(local) => local.metadata(path).await,
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => s3.metadata(path).await,
+        }
+    }
+
+    async fn delete(&self, path: &str) -> Result<()> {
+        match self {
+            Self::Local(local) => local.delete(path).await,
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => s3.delete(path).await,
+        }
+    }
+
+    pub(crate) fn local_mount(&self) -> Option<&str> {
+        match self {
+            Self::Local(local) => local.mount.as_deref(),
+            #[cfg(feature = "s3")]
+            Self::S3(_) => None,
+        }
+    }
+
+    pub(crate) fn fake_without_mount(&self) -> Option<&str> {
+        match self {
+            Self::Local(local) if local.mount.is_none() => local.fake.as_ref().map(|fake| fake.name.as_str()),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn public_url(&self) -> Result<Option<String>> {
+        match self {
+            Self::Local(local) => Ok(if local.public { local.mount.clone() } else { None }),
+            #[cfg(feature = "s3")]
+            Self::S3(s3) => s3.public_url().map(Some),
+        }
+    }
+
+    async fn same_backend(&self, other: &Store) -> Result<bool> {
+        match (self, other) {
+            (Self::Local(a), Self::Local(b)) => a.same_root(b).await,
+            #[cfg(feature = "s3")]
+            // Different endpoints and signing regions may still address the same bucket...
+            (Self::S3(a), Self::S3(b)) => Ok(a.config.bucket == b.config.bucket),
+            #[cfg(feature = "s3")]
+            _ => Ok(false),
+        }
+    }
+
+    async fn same_object(&self, path: &str, other: &Store, destination: &str) -> Result<bool> {
+        if path == destination && self.same_backend(other).await? {
+            return Ok(true);
+        }
+        match (self, other) {
+            (Self::Local(a), Self::Local(b)) => a.same_file(path, b, destination).await,
+            #[cfg(feature = "s3")]
+            _ => Ok(false),
+        }
     }
 }
 
@@ -598,19 +608,19 @@ impl Transfer {
     pub async fn to(self, destination: &str) -> Result<()> {
         let path = normalize(&self.path, false)?;
         let destination = normalize(destination, false)?;
-        let source_disk = self.source.read_disk(&path).await?;
-        let destination_disk = self.destination.write_disk();
-        if source_disk.same_object(&path, &destination_disk, &destination).await?
+        let source_store = self.source.read_store(&path).await?;
+        let destination_store = self.destination.write_store();
+        if source_store.same_object(&path, destination_store, &destination).await?
             || (self.delete
                 && self
                     .source
-                    .deletes_destination(&path, &destination_disk, &destination)
+                    .deletes_destination(&path, destination_store, &destination)
                     .await?)
         {
             return Err(error::invalid_path(&destination, "can't transfer a file onto itself"));
         }
         #[cfg(feature = "s3")]
-        if let (Backend::S3(source), Backend::S3(target)) = (&*self.source.0, &*destination_disk.0)
+        if let (Backend::Store(Store::S3(source)), Store::S3(target)) = (&*self.source.0, destination_store)
             && target.copy_from(source, &path, &destination).await?
         {
             if self.delete {
@@ -619,7 +629,7 @@ impl Transfer {
             return Ok(());
         }
         if self.delete
-            && let (Backend::Local(source), Backend::Local(target)) = (&*self.source.0, &*destination_disk.0)
+            && let (Backend::Store(Store::Local(source)), Store::Local(target)) = (&*self.source.0, destination_store)
             && source.same_root(target).await?
             && source.rename(&path, &destination).await?
         {

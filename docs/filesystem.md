@@ -219,7 +219,7 @@ Anyone with the URL can use it until it expires, so check the user's permission 
 
 S3 temporary URLs send the browser directly to the S3 endpoint, which the browser must be able to reach. Replacing the hostname with a CDN hostname invalidates the signature.
 
-To check permission on every download, return `disk.download("invoice.pdf").await?` from a handler. The response supports `.name("Invoice.pdf")` and `.content_type("application/pdf")`. `disk.response(...)` sends the file inline instead of as a download.
+To check permission on every download, return `disk.download("invoice.pdf")?` from a handler. The response supports `.name("Invoice.pdf")` and `.content_type("application/pdf")`. `disk.response(...)` sends the file inline instead of as a download.
 
 These responses support HEAD requests and requests for a single range of bytes. On S3, if the object changes between the size check and the read, the request fails rather than returning bytes with incorrect range headers. Read-through disks read and discard the bytes before the requested range. When promotion is enabled, they copy the complete file to the primary disk, even for a range request.
 

@@ -18,7 +18,7 @@ mod s3;
 mod testing;
 pub(crate) mod web;
 
-use self::disk::Backend;
+use self::disk::{Backend, Store};
 pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile, Transfer};
 pub use self::error::{InvalidPath, NotFound, TooLarge};
 use self::local::{Fake, Local};
@@ -96,7 +96,7 @@ impl StorageManager {
         self.disk(&self.config.default)
     }
 
-    pub(crate) fn owns_mount(&self, disk: &Disk, path: &str) -> bool {
+    pub(crate) fn owns_mount(&self, store: &Store, path: &str) -> bool {
         let Some((name, _)) = web::mounted_disk(&self.config, path) else {
             return false;
         };
@@ -104,7 +104,9 @@ impl StorageManager {
         registry
             .disks
             .get(name)
-            .is_some_and(|registered| Arc::ptr_eq(&registered.0, &disk.0))
+            .is_some_and(|registered| {
+                matches!((&*registered.0, store), (Backend::Store(Store::Local(a)), Store::Local(b)) if Arc::ptr_eq(a, b))
+            })
     }
 
     /// Build an on-demand disk without registering a name.
@@ -121,7 +123,10 @@ impl StorageManager {
                 if config.root.as_os_str().is_empty() {
                     return Err(error::config("the local disk's root is empty"));
                 }
-                Backend::Local(Arc::new(Local::new(self.base_path.join(&config.root), config)))
+                Backend::Store(Store::Local(Arc::new(Local::new(
+                    self.base_path.join(&config.root),
+                    config,
+                ))))
             }
             DiskConfig::S3(config) => {
                 if config.bucket.is_empty() || config.region.is_empty() {
@@ -136,7 +141,7 @@ impl StorageManager {
                 }
                 #[cfg(feature = "s3")]
                 {
-                    Backend::S3(s3::S3::new(config.clone()))
+                    Backend::Store(Store::S3(s3::S3::new(config.clone())))
                 }
                 #[cfg(not(feature = "s3"))]
                 {
@@ -171,7 +176,7 @@ impl StorageManager {
             _ => None,
         };
         let local = Local::fake(Fake::new(name)?, config);
-        let disk = Disk(Arc::new(Backend::Local(Arc::new(local))));
+        let disk = Disk(Arc::new(Backend::Store(Store::Local(Arc::new(local)))));
         registry.disks.insert(name.into(), disk.clone());
         Ok(FakeDisk(disk))
     }
@@ -278,10 +283,6 @@ default_disk_operation! {
     fn temporary_url(path: &str, expiration: impl crate::url::Expiration) -> Result<String>;
     /// Generate a temporary upload URL with its required method and headers on the default disk.
     fn temporary_upload_url(path: &str, expiration: impl crate::url::Expiration) -> Result<SignedRequest>;
-    /// Send a default-disk file as a download. Read errors are handled by the HTTP response boundary.
-    fn download(path: &str) -> Result<FileResponse>;
-    /// Send a default-disk file inline. Read errors are handled by the HTTP response boundary.
-    fn response(path: &str) -> Result<FileResponse>;
 }
 
 macro_rules! default_disk_listing {
@@ -307,6 +308,26 @@ default_disk_listing! {
     fn directories;
     /// List directories recursively on the default disk.
     fn all_directories;
+}
+
+/// Send a default-disk file as a download. Read errors are handled by the HTTP response boundary.
+///
+/// # Errors
+/// Returns disk configuration errors or an invalid path.
+/// # Panics
+/// Panics outside an application context.
+pub fn download(path: &str) -> Result<FileResponse> {
+    default_disk()?.download(path)
+}
+
+/// Send a default-disk file inline. Read errors are handled by the HTTP response boundary.
+///
+/// # Errors
+/// Returns disk configuration errors or an invalid path.
+/// # Panics
+/// Panics outside an application context.
+pub fn response(path: &str) -> Result<FileResponse> {
+    default_disk()?.response(path)
 }
 
 /// Decode a JSON file on the default disk.

@@ -80,10 +80,6 @@ impl Local {
             .cloned()
     }
 
-    pub async fn read(&self, path: &str) -> Result<ReadFile> {
-        self.read_range(path, None).await
-    }
-
     pub async fn read_range(&self, path: &str, range: Option<&str>) -> Result<ReadFile> {
         let dir = self.dir().await?;
         let path = path.to_owned();
