@@ -10,6 +10,7 @@ use laravel::testing::MakesHttpRequests;
 use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::borrow::Borrow;
 
 use crate::support::Invalid;
 
@@ -802,4 +803,12 @@ async fn a_generic_field_applies_its_types_rules_only_when_the_struct_requires_v
         errors.errors()["value.name"],
         ["The value.name field must not be greater than 5 characters."]
     );
+}
+
+/// The rules' errors for the input as JSON, or `{}` when it passes.
+pub(crate) async fn errors(rules: impl Borrow<Rules>, input: impl Borrow<Value>) -> Value {
+    match rules.borrow().validate(input.borrow().as_object().unwrap()).await {
+        Ok(()) => json!({}),
+        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
+    }
 }

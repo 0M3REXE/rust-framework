@@ -11,14 +11,7 @@ use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, Valida
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::support::Invalid;
-
-async fn errors(rules: &Rules, input: &Value) -> Value {
-    match rules.validate(input.as_object().unwrap()).await {
-        Ok(()) => json!({}),
-        Err(error) => serde_json::to_value(error.invalid().errors()).unwrap(),
-    }
-}
+use crate::validation::errors;
 
 #[tokio::test]
 async fn membership_matches_classic_with_explicit_strict_contains_differences() {
