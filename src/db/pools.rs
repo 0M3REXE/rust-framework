@@ -168,7 +168,7 @@ impl Group {
 
         (&**pools as &dyn Any)
             .downcast_ref::<Vec<Pool<DB>>>()
-            .ok_or_else(|| Error::msg(500, "database pool backend mismatch"))
+            .ok_or_else(|| crate::abort_with(500, "database pool backend mismatch"))
     }
 
     fn preferred(&self, state: Option<&RoutingState>, count: usize) -> Result<usize> {
@@ -258,13 +258,16 @@ fn lazy_pools<DB: Backend>(entry: &Entry, endpoint: Option<&Endpoint>) -> Result
         None => Cow::Borrowed(&config.source),
     };
     if !DB::accepts(&source) {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             500,
             format!("database endpoint for `{}` doesn't use {}", entry.name, DB::NAME),
         ));
     }
     if config.max_connections == 0 {
-        return Err(Error::msg(500, "database `max_connections` must be greater than zero"));
+        return Err(crate::abort_with(
+            500,
+            "database `max_connections` must be greater than zero",
+        ));
     }
 
     shuffled_hosts(endpoint)?
@@ -304,6 +307,6 @@ fn random_index(count: usize) -> Result<usize> {
         return Ok(0);
     }
     let mut bytes = [0; size_of::<usize>()];
-    getrandom::fill(&mut bytes).map_err(|_| Error::msg(500, "couldn't randomize database hosts"))?;
+    getrandom::fill(&mut bytes).map_err(|_| crate::abort_with(500, "couldn't randomize database hosts"))?;
     Ok(usize::from_ne_bytes(bytes) % count)
 }

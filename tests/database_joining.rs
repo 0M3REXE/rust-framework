@@ -299,7 +299,7 @@ async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_han
             let failed: laravel::Result<()> = db::transaction(async |tx| {
                 assert_eq!(tx.level(), 2);
                 db::query!("INSERT INTO sources (id) VALUES (2)").insert().await?;
-                Err(laravel::Error::msg(409, "Discard the savepoint"))
+                Err(laravel::abort_with(409, "Discard the savepoint"))
             })
             .await;
             assert_eq!(failed.unwrap_err().status().as_u16(), 409);
@@ -382,7 +382,7 @@ async fn work_beside_a_nested_transactions_closure_fails_instead_of_rolling_back
                 db::transaction(async |_| {
                     db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
                     tokio::time::sleep(Duration::from_millis(50)).await;
-                    Err::<(), _>(laravel::Error::msg(409, "Discard the savepoint"))
+                    Err::<(), _>(laravel::abort_with(409, "Discard the savepoint"))
                 }),
                 async {
                     tokio::time::sleep(Duration::from_millis(10)).await;
@@ -476,7 +476,7 @@ async fn spawned_tasks_fail_to_join_and_background_work_runs_outside() -> larave
                 db::query!("INSERT INTO sources (id) VALUES (7)").insert().await?;
                 Ok(())
             })?;
-            Err(laravel::Error::msg(409, "Roll back"))
+            Err(laravel::abort_with(409, "Roll back"))
         })
         .await;
         assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
@@ -771,7 +771,7 @@ async fn cursor_contract() -> laravel::Result<()> {
         if postgres {
             postgres_cursor_cases().await?;
         }
-        Err(laravel::Error::msg(409, "Roll back"))
+        Err(laravel::abort_with(409, "Roll back"))
     })
     .await;
     assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
@@ -827,7 +827,7 @@ async fn postgres_cursor_cases() -> laravel::Result<()> {
         let mut cursor = db::query!("SELECT id FROM copies ORDER BY id").cursor();
         cursor.try_next().await?.expect("a row");
         opened = Some(cursor);
-        Err(laravel::Error::msg(409, "Roll back the savepoint"))
+        Err(laravel::abort_with(409, "Roll back the savepoint"))
     })
     .await;
     assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);

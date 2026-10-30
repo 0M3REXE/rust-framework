@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::Result;
 
 /// A phone number in E.164 form, such as `+15555550123`.
 ///
@@ -43,7 +43,7 @@ impl PhoneNumber {
             && digits.bytes().all(|byte| byte.is_ascii_digit())
             && !digits.starts_with('0');
         if !valid {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "phone number `{}` must be in E.164 form, such as `+15555550123`",
@@ -133,13 +133,13 @@ impl Message {
     pub(crate) fn render(self, to: &PhoneNumber, default_from: Option<&str>) -> Result<Sms> {
         let to = to.normalized()?;
         if self.text.is_empty() {
-            return Err(Error::msg(500, "the SMS has no text"));
+            return Err(crate::abort_with(500, "the SMS has no text"));
         }
         let from = self.from.or_else(|| default_from.map(str::to_owned));
         if let Some(from) = &from
             && (from.is_empty() || from.chars().any(char::is_control))
         {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("SMS sender `{}` must be a number or a sender ID", from.escape_debug()),
             ));

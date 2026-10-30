@@ -236,10 +236,10 @@ impl Frame {
                 .parent
                 .as_ref()
                 .and_then(Weak::upgrade)
-                .ok_or_else(|| Error::msg(500, "transaction parent is no longer available"))?
+                .ok_or_else(|| crate::abort_with(500, "transaction parent is no longer available"))?
                 .register(callback),
             Status::Committed => Ok(Some(callback)),
-            Status::Aborted => Err(Error::msg(
+            Status::Aborted => Err(crate::abort_with(
                 500,
                 "can't register after-commit work in a rolled-back transaction context",
             )),
@@ -307,7 +307,7 @@ pub(super) fn run_committed(
         let result = match cut_off {
             Some(cut_off) => tokio::select! {
                 biased;
-                () = cut_off => Err(Error::msg(500, "the application shut down before after-commit work finished")),
+                () = cut_off => Err(crate::abort_with(500, "the application shut down before after-commit work finished")),
                 result = run => result,
             },
             None => run.await,

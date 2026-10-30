@@ -209,7 +209,7 @@ async fn returning_early_only_skips_that_listeners_work() {
                     if event.id == 0 {
                         return Ok(());
                     }
-                    Err(laravel::Error::msg(500, "unexpected order"))
+                    Err(laravel::abort_with(500, "unexpected order"))
                 })
                 .listen(record);
         })
@@ -636,7 +636,7 @@ async fn testing_runs_one_listener_with_swapped_services() {
 
     let error = app
         .listener(
-            |_: Event<OrderPlaced>| async { Err::<(), _>(laravel::Error::msg(500, "listener failed")) },
+            |_: Event<OrderPlaced>| async { Err::<(), _>(laravel::abort_with(500, "listener failed")) },
             OrderPlaced { id: 1 },
         )
         .await

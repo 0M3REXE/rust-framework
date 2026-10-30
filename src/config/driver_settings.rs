@@ -4,7 +4,7 @@ use std::any::{Any, type_name};
 use std::fmt;
 use std::sync::Arc;
 
-use crate::{Error, Result};
+use crate::Result;
 
 /// A custom driver's settings, of the driver's own type. Clones share them.
 ///
@@ -38,7 +38,7 @@ impl DriverSettings {
     pub(crate) fn downcast<T: 'static>(settings: Option<&Self>, owner: impl fmt::Display) -> Result<&T> {
         let expected = type_name::<T>();
         let Some(settings) = settings else {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("{owner} has no settings, but its driver expects `{expected}`"),
             ));
@@ -46,7 +46,7 @@ impl DriverSettings {
         let value: &dyn Any = &*settings.value;
 
         value.downcast_ref().ok_or_else(|| {
-            Error::msg(
+            crate::abort_with(
                 500,
                 format!(
                     "{owner} has settings of type `{}`, but its driver expects `{expected}`",

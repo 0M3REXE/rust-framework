@@ -407,7 +407,8 @@ async fn fire(id: BatchId, reached: Reached, error: Option<&Error>, context: &Co
                 let error = match error {
                     Some(error) => error,
                     None => {
-                        fallback = Error::msg(500, format!("a batch in a chain of the batch `{id}` was cancelled"));
+                        fallback =
+                            crate::abort_with(500, format!("a batch in a chain of the batch `{id}` was cancelled"));
                         &fallback
                     }
                 };
@@ -931,13 +932,13 @@ mod unsupported {
     use super::{Batch, BatchId, BatchSpec, Created, Ended, Options, Reached};
     use crate::queue::QueueManager;
 
-    use crate::{Error, Result};
+    use crate::Result;
 
     pub(crate) struct Store(Infallible);
 
     impl Store {
         pub(crate) fn open(_manager: &QueueManager) -> Result<Self> {
-            Err(Error::msg(
+            Err(crate::abort_with(
                 500,
                 "batches are kept in database tables, which need a database driver feature: \
                  `database-sqlite`, `database-postgres` or `database-mysql`",

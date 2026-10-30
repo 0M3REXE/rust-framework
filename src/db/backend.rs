@@ -65,7 +65,7 @@ fn connect_options<DB: Backend>(source: &Source) -> Result<<DB::Connection as sq
         Source::Url(url) => Ok(url.parse()?),
         native => DB::native(native)
             .cloned()
-            .ok_or_else(|| Error::msg(500, format!("database options don't use {}", DB::NAME))),
+            .ok_or_else(|| crate::abort_with(500, format!("database options don't use {}", DB::NAME))),
     }
 }
 
@@ -187,7 +187,7 @@ impl Backend for sqlx::Sqlite {
     }
     fn options(source: &Source, base_path: &Path, host: Option<&str>) -> Result<sqlx::sqlite::SqliteConnectOptions> {
         if host.is_some() {
-            return Err(Error::msg(500, "SQLite doesn't support database host overrides"));
+            return Err(crate::abort_with(500, "SQLite doesn't support database host overrides"));
         }
         let options = connect_options::<Self>(source)?;
         let path = options.get_filename();

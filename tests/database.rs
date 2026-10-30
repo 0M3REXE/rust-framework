@@ -556,7 +556,7 @@ async fn transactions_pin_the_writer_and_savepoints_do_not_commit_the_outer_tran
         let result = connection
             .transaction(async |tx| {
                 tx.query("UPDATE records SET value = 70 WHERE id = 1").update().await?;
-                Err::<(), _>(laravel::Error::msg(409, "cancel transfer"))
+                Err::<(), _>(laravel::abort_with(409, "cancel transfer"))
             })
             .await;
         assert!(result.unwrap_err().to_string().contains("cancel transfer"));
@@ -982,7 +982,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
                     })
                     .await?;
                 child.commit().await?;
-                Err(laravel::Error::msg(400, "Rollback outer transaction"))
+                Err(laravel::abort_with(400, "Rollback outer transaction"))
             }
         })
         .await;
@@ -1370,7 +1370,7 @@ async fn a_query_without_tx_joins_the_transaction_that_holds_the_only_connection
 
         let rolled_back: laravel::Result<()> = db::transaction(async |_| {
             db::query!("INSERT INTO notes VALUES ('rolled back')").insert().await?;
-            Err(laravel::Error::msg(409, "Roll back"))
+            Err(laravel::abort_with(409, "Roll back"))
         })
         .await;
         assert_eq!(rolled_back.unwrap_err().status().as_u16(), 409);
@@ -1430,7 +1430,7 @@ async fn transactions_begun_inside_another_transactions_closure_keep_their_own_c
                     assert_nests_in_a_savepoint().await?;
 
                     record_after_commit(Arc::clone(&records), 4).await?;
-                    Err(laravel::Error::msg(409, "Roll back the outer transaction"))
+                    Err(laravel::abort_with(409, "Roll back the outer transaction"))
                 }
             })
             .await;
@@ -1621,7 +1621,7 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
                         42
                     );
                     record_after_commit(Arc::clone(&records), 1).await?;
-                    Err(laravel::Error::msg(500, "Deferred work failed"))
+                    Err(laravel::abort_with(500, "Deferred work failed"))
                 })
                 .await?;
                 db::after_commit(|| async { panic!("Must stop at first callback failure") }).await?;
@@ -1823,7 +1823,7 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
                 let nested = connection.transaction_with_attempts(3, async |tx| {
                     runs.fetch_add(1, Ordering::SeqCst);
                     assert_eq!(tx.level(), 2, "a nested transaction is a savepoint");
-                    Err::<(), _>(laravel::Error::msg(409, "Fail the savepoint"))
+                    Err::<(), _>(laravel::abort_with(409, "Fail the savepoint"))
                 });
                 let nested = tokio::time::timeout(Duration::from_secs(5), nested)
                     .await
@@ -1869,7 +1869,7 @@ async fn module_helpers_run_transactions_and_listen_on_the_default_connection() 
                 async move |tx| {
                     db::query!(tx, "INSERT INTO records VALUES (29)").insert().await?;
                     record_after_commit(records, 2).await?;
-                    Err::<(), _>(laravel::Error::msg(409, "roll back"))
+                    Err::<(), _>(laravel::abort_with(409, "roll back"))
                 }
             })
             .await

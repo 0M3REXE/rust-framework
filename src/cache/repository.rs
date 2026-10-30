@@ -365,7 +365,7 @@ impl Repository {
     /// Fails when the store can't be written, when the value isn't an integer, or on overflow.
     pub async fn decrement(&self, key: &str, by: i64) -> Result<Option<i64>> {
         let Some(by) = by.checked_neg() else {
-            return Err(crate::Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("decrementing `{key}` by {by} overflows"),
             ));

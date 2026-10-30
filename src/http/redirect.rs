@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::IntoStatusCode;
 use super::response_headers::PendingHeaders;
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::routing::RouteHandler;
 use crate::session::Flash;
 use crate::url::{RouteParams, route};
@@ -193,7 +193,7 @@ impl IntoResponse for Redirect {
                 }
                 response
             }
-            Err(_) => Error::msg(
+            Err(_) => crate::abort_with(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("can't redirect to `{target}`: it isn't a valid header value"),
             )

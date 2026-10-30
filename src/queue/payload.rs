@@ -96,12 +96,13 @@ impl Payload {
     }
 
     pub(crate) fn encode(&self) -> Result<String> {
-        serde_json::to_string(self).map_err(|error| Error::msg(500, format!("a job couldn't be encoded: {error}")))
+        serde_json::to_string(self)
+            .map_err(|error| crate::abort_with(500, format!("a job couldn't be encoded: {error}")))
     }
 
     pub(crate) fn decode(payload: &str) -> Result<Self> {
         serde_json::from_str(payload)
-            .map_err(|error| Error::msg(500, format!("a queued job couldn't be read: {error}")))
+            .map_err(|error| crate::abort_with(500, format!("a queued job couldn't be read: {error}")))
     }
 
     pub(crate) async fn attempt(&self, place: Place<'_>) -> Ran {
@@ -119,7 +120,7 @@ impl Payload {
 
     pub(crate) async fn run(&self, place: Place<'_>) -> Ran {
         if self.version != VERSION {
-            return Ran::failed(Error::msg(
+            return Ran::failed(crate::abort_with(
                 500,
                 format!(
                     "the job `{}` was queued in payload format {}, which this application can't read",

@@ -470,7 +470,7 @@ fn remove(attributes: &mut Map<String, Value>, key: &str) -> Option<Value> {
 pub fn csrf_token() -> Result<String> {
     let context = crate::context::Context::expect("laravel::session::csrf_token()");
     context.session().map(|session| session.token()).ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             http::StatusCode::INTERNAL_SERVER_ERROR,
             "`csrf_token()` needs a session: use it in routes of the `web` group, which start one",
         )

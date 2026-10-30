@@ -309,7 +309,7 @@ impl Attachment {
                 url.scheme() == "https" && url.has_host() && url.username().is_empty() && url.password().is_none()
             });
             if !secure {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "the attachment URL `{}` must use HTTPS and can't include credentials",

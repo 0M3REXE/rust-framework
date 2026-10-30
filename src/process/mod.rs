@@ -548,7 +548,7 @@ pub enum OutputKind {
 
 fn spawn(invocation: &Invocation) -> Result<tokio::process::Child> {
     if invocation.program.is_empty() {
-        return Err(crate::Error::msg(500, "a process needs a program to run"));
+        return Err(crate::abort_with(500, "a process needs a program to run"));
     }
 
     let mut command = tokio::process::Command::new(&invocation.program);

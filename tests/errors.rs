@@ -455,7 +455,7 @@ async fn failures_say_where_they_happened_in_debug_mode() {
 #[tokio::test]
 async fn debug_pages_highlight_the_callers_source_from_the_app_base_path() {
     let line = line!() + 1;
-    let error = laravel::Error::msg(500, "Cannot render <script> markup");
+    let error = laravel::abort_with(500, "Cannot render <script> markup");
     let root = tempfile::tempdir().unwrap();
     let file = root.path().join(file!());
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -591,7 +591,7 @@ fn fallback_injection_routes(route: &mut Router) {
 #[tokio::test]
 async fn missing_services_point_to_the_application_call() {
     let factory_line = line!() + 1;
-    let factory_error = laravel::Error::msg(500, "gateway credentials are invalid");
+    let factory_error = laravel::abort_with(500, "gateway credentials are invalid");
     let app = Application::configure()
         .replace_env(Env::from_iter([
             ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),

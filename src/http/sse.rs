@@ -12,7 +12,6 @@ use jiff::ZonedArithmetic;
 
 use super::response_headers::PendingHeaders;
 use crate::context::Context;
-use crate::error::Error;
 use crate::view::{Html, View};
 
 /// A stream of server-sent events, as a response.
@@ -184,7 +183,7 @@ impl Event {
             if let Some(value) = value
                 && value.contains(['\n', '\r', '\0'])
             {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("an event's {field} can't contain line breaks: `{value}`"),
                 ));
@@ -195,7 +194,7 @@ impl Event {
             Data::Text(text) => text,
             Data::Html(html) => html.into_string(),
             Data::View(view) => view.render()?.into_string(),
-            Data::Json(json) => json.map_err(|error| Error::msg(500, error))?,
+            Data::Json(json) => json.map_err(|error| crate::abort_with(500, error))?,
         };
         // Axum splits at both CR and LF, so normalize CRLF to avoid adding blank data lines...
         if data.contains("\r\n") {

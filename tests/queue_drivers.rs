@@ -26,7 +26,7 @@ impl Flaky {
     async fn handle(self, records: Inject<Records>, attempt: &Attempt) -> laravel::Result<()> {
         records.push(format!("flaky {} ran as attempt {}", self.id, attempt.number()));
         if attempt.number() <= self.failures {
-            return Err(laravel::Error::msg(500, format!("flaky {} broke", self.id)));
+            return Err(laravel::abort_with(500, format!("flaky {} broke", self.id)));
         }
 
         Ok(())

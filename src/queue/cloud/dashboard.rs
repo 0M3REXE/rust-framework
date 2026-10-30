@@ -54,7 +54,7 @@ pub(crate) async fn jobs(url: &str) -> Result<Vec<Job>> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|error| Error::msg(500, format!("Laravel Cloud's client couldn't be built: {error}")))?;
+        .map_err(|error| crate::abort_with(500, format!("Laravel Cloud's client couldn't be built: {error}")))?;
 
     let mut jobs = Vec::new();
     let mut next = Some(url.to_owned());
@@ -72,8 +72,9 @@ pub(crate) async fn jobs(url: &str) -> Result<Vec<Job>> {
 /// Read a page of failed jobs in the format Laravel Cloud's `Cloud-Payload-Version` names. Without
 /// a version, the body is a single job.
 fn read_page(version: Option<&str>, body: &str) -> Result<Page> {
-    let invalid =
-        |error: serde_json::Error| Error::msg(500, format!("Laravel Cloud's failed jobs couldn't be read: {error}"));
+    let invalid = |error: serde_json::Error| {
+        crate::abort_with(500, format!("Laravel Cloud's failed jobs couldn't be read: {error}"))
+    };
 
     match version.unwrap_or_default() {
         "1" => serde_json::from_str(body).map_err(invalid),
@@ -81,7 +82,10 @@ fn read_page(version: Option<&str>, body: &str) -> Result<Page> {
             data: vec![serde_json::from_str(body).map_err(invalid)?],
             links: Links { next: None },
         }),
-        version => Err(Error::msg(500, format!("unsupported payload version: {version}"))),
+        version => Err(crate::abort_with(
+            500,
+            format!("unsupported payload version: {version}"),
+        )),
     }
 }
 
@@ -117,7 +121,7 @@ async fn fetch(client: &reqwest::Client, url: &str, cipher: &str) -> Result<(Opt
 }
 
 fn fetch_failed(url: &str, error: &reqwest::Error) -> Error {
-    Error::msg(
+    crate::abort_with(
         500,
         format!("Laravel Cloud's failed jobs couldn't be fetched from `{url}`: {error}"),
     )

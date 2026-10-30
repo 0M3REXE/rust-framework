@@ -920,7 +920,7 @@ struct Lossy {
 #[laravel::queue::callback]
 impl Lossy {
     async fn then(self, _batch: &laravel::queue::Batch) -> laravel::Result<()> {
-        Err(laravel::Error::msg(500, self.note))
+        Err(laravel::abort_with(500, self.note))
     }
 }
 
@@ -944,7 +944,7 @@ impl FinishedCheck {
         if batch.is_finished() {
             Ok(())
         } else {
-            Err(laravel::Error::msg(500, "unfinished"))
+            Err(laravel::abort_with(500, "unfinished"))
         }
     }
 }

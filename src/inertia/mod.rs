@@ -239,7 +239,7 @@ pub fn flash(key: impl Into<String>, value: impl serde::Serialize) -> Result<()>
     let inertia = current("laravel::inertia::flash()")?;
     let key = key.into();
     let value = serde_json::to_value(value).map_err(|error| {
-        Error::msg(
+        crate::abort_with(
             500,
             format!("the Inertia flash data `{key}` can't be serialized: {error}"),
         )
@@ -267,7 +267,7 @@ pub fn location(url: impl AsRef<str>) -> Result<HttpResponse> {
 #[track_caller]
 fn current(helper: &str) -> Result<Inertia> {
     Context::expect(helper).inertia().ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             http::StatusCode::INTERNAL_SERVER_ERROR,
             format!("`{helper}` needs Inertia's middleware: use it in routes of the `web` group, which has it"),
         )

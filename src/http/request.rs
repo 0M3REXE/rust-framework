@@ -287,7 +287,10 @@ impl Request {
         if let Some(loaded) = &self.loaded {
             // Global middleware may have read the body under a larger limit than the route's...
             if loaded.length() > limit {
-                return Err(Error::msg(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded"));
+                return Err(crate::abort_with(
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "length limit exceeded",
+                ));
             }
             return Ok(());
         }
@@ -309,7 +312,7 @@ impl Request {
 
         let bytes = axum::body::to_bytes(body, limit).await.map_err(|error| {
             if is_over_limit(&error) {
-                Error::msg(StatusCode::PAYLOAD_TOO_LARGE, error.to_string())
+                crate::abort_with(StatusCode::PAYLOAD_TOO_LARGE, error.to_string())
             } else {
                 Error::new(StatusCode::BAD_REQUEST, error)
             }
@@ -864,7 +867,7 @@ impl Request {
     pub fn route_as<T: DeserializeOwned>(&self, name: &str) -> Result<T> {
         let caller = std::panic::Location::caller();
         let route = self.current_route().ok_or_else(|| {
-            Error::msg(
+            crate::abort_with(
                 500,
                 format!("can't read the `{name}` route parameter: no route has matched"),
             )
@@ -971,10 +974,13 @@ impl Request {
         let bytes = match &self.loaded {
             Some(Loaded::Bytes(bytes)) => bytes,
             Some(Loaded::Multipart { .. }) => {
-                return Err(Error::msg(StatusCode::BAD_REQUEST, "A multipart body isn't JSON."));
+                return Err(crate::abort_with(
+                    StatusCode::BAD_REQUEST,
+                    "A multipart body isn't JSON.",
+                ));
             }
             None => {
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "the body hasn't been read: call `load_input` first in a middleware",
                 ));
@@ -982,7 +988,7 @@ impl Request {
         };
 
         let value: Value = serde_json::from_slice(bytes)
-            .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
+            .map_err(|error| crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid JSON body: {error}")))?;
 
         super::typed::deserialize(&value, &[]).map_err(|invalid| Error::new(StatusCode::UNPROCESSABLE_ENTITY, invalid))
     }
@@ -1270,7 +1276,7 @@ fn body_input(kind: BodyKind, bytes: &[u8], max_fields: usize) -> Result<Map<Str
         BodyKind::Json if !bytes.is_empty() => match serde_json::from_slice(bytes) {
             Ok(Value::Object(object)) => Ok(object),
             Ok(_) => Ok(Map::new()),
-            Err(error) => Err(Error::msg(
+            Err(error) => Err(crate::abort_with(
                 StatusCode::BAD_REQUEST,
                 format!("Invalid JSON body: {error}"),
             )),
@@ -1310,7 +1316,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
     match serde_json::to_value(value)? {
         Value::Object(object) => Ok(object),
         Value::Null => Ok(Map::new()),
-        other => Err(Error::msg(
+        other => Err(crate::abort_with(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("input must be a JSON object, not `{other}`"),
         )),

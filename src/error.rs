@@ -99,16 +99,6 @@ impl Error {
         }
     }
 
-    /// An error with a message, responding with the given status.
-    ///
-    /// # Panics
-    ///
-    /// Panics when the number isn't a status code.
-    #[track_caller]
-    pub fn msg(status: impl IntoStatusCode, message: impl Into<String>) -> Self {
-        Self::new(status, Message(message.into()))
-    }
-
     /// Send a header with the error's response, such as `Retry-After` with
     /// a `429`, or `WWW-Authenticate` with a `401`:
     ///
@@ -683,7 +673,7 @@ mod tests {
             (read().unwrap_err(), line - 4),
             (abort(404), line + 3),
             (None::<u8>.or_abort(404).unwrap_err(), line + 4),
-            (Error::msg(500, "broken"), line + 5),
+            (crate::abort_with(500, "broken"), line + 5),
         ];
 
         for (error, line) in errors {

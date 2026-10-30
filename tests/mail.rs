@@ -1173,7 +1173,7 @@ async fn queued_and_background_email_waits_for_the_commit_and_rollbacks_discard_
                 if commit {
                     Ok(())
                 } else {
-                    Err(laravel::Error::msg(409, "Roll back"))
+                    Err(laravel::abort_with(409, "Roll back"))
                 }
             })
             .await;

@@ -9,7 +9,7 @@ use super::table::Destination;
 use super::url::RouteParams;
 use crate::config::app::App;
 use crate::context::Context;
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::time::Moment;
 use crate::url::InvalidSignature;
 
@@ -111,7 +111,7 @@ fn sign_route(
         .iter()
         .find(|(name, _)| [SIGNATURE, EXPIRES].contains(&name.as_str()))
     {
-        return Err(Error::msg(
+        return Err(crate::abort_with(
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("`{name}` is reserved in signed URLs: give the parameter another name"),
         ));
@@ -133,7 +133,7 @@ pub(crate) fn sign_path(app: &App, root: &str, path: &str) -> Result<String> {
         .map_or((path, None), |(path, query)| (path, Some(query)));
 
     let key = signing_key(app).ok_or_else(|| {
-        Error::msg(
+        crate::abort_with(
             StatusCode::INTERNAL_SERVER_ERROR,
             "URLs can't be signed without an `APP_KEY`: run `cargo run -- key:generate`",
         )

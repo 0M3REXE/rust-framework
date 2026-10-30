@@ -23,7 +23,7 @@ pub struct Connection<DB: Backend> {
 impl<DB: Backend> Connection<DB> {
     pub(super) fn new(entry: Arc<Entry>) -> Result<Self> {
         if !DB::accepts(&entry.config.source) {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("database connection `{}` doesn't use {}", entry.name, DB::NAME),
             ));
@@ -136,7 +136,7 @@ impl<DB: Backend> Connection<DB> {
     /// [`Self::outside_transaction`] for a connection beside the transaction.
     pub async fn acquire(&self) -> Result<PoolConnection<DB>> {
         if self.joined(None)?.is_some() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!(
                     "database connection `{}` has a transaction open, and a native connection from its pool \
@@ -167,7 +167,7 @@ impl<DB: Backend> Connection<DB> {
             Enclosing::Joins(frame) => Ok(Joined::from_frame(frame)),
             Enclosing::OtherTask => {
                 let query = sql.map_or_else(|| "this query".to_owned(), |sql| format!("the query `{sql}`"));
-                Err(Error::msg(
+                Err(crate::abort_with(
                     500,
                     format!(
                         "database connection `{}` has a transaction open in another task, such as the one that \
@@ -360,7 +360,7 @@ impl<DB: Backend> Connection<DB> {
             .use_write_connection()
             .scalar()
             .await?
-            .ok_or_else(|| Error::msg(500, "database server returned no version"))
+            .ok_or_else(|| crate::abort_with(500, "database server returned no version"))
     }
 }
 

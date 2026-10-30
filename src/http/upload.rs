@@ -302,7 +302,7 @@ pub async fn read(
     server: &crate::config::server::Server,
 ) -> Result<(Map<String, Value>, Files, usize)> {
     let boundary = multer::parse_boundary(content_type)
-        .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")))?;
+        .map_err(|error| crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")))?;
     let stream = http_body_util::BodyExt::into_data_stream(http_body_util::Limited::new(body, limit));
     let mut multipart = multer::Multipart::new(stream, boundary);
 
@@ -324,7 +324,7 @@ pub async fn read(
             while let Some(chunk) = next_chunk(&mut field).await? {
                 text_read += chunk.len();
                 if text_read > text_limit {
-                    return Err(Error::msg(
+                    return Err(crate::abort_with(
                         StatusCode::PAYLOAD_TOO_LARGE,
                         "The form's text fields are over the body limit.",
                     ));
@@ -344,7 +344,7 @@ pub async fn read(
 
         // Check the file count before writing so many tiny files can't fill the temporary directory first...
         if files.len() >= server.max_file_uploads {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 format!(
                     "The form uploads more than {} files (`SERVER_MAX_FILE_UPLOADS`).",
@@ -367,7 +367,7 @@ async fn store(mut field: multer::Field<'_>, first_chunk: Option<Bytes>, client_
         .prefix("laravel-upload-")
         .tempfile()
         .map_err(|error| {
-            Error::msg(
+            crate::abort_with(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("can't store the upload: {error}"),
             )
@@ -437,9 +437,9 @@ fn multipart_error(error: &multer::Error) -> Error {
     let too_large = matches!(error, multer::Error::StreamReadFailed(source) if is_over_limit(&**source));
 
     if too_large {
-        Error::msg(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded")
+        crate::abort_with(StatusCode::PAYLOAD_TOO_LARGE, "length limit exceeded")
     } else {
-        Error::msg(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}"))
+        crate::abort_with(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}"))
     }
 }
 

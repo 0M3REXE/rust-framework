@@ -392,11 +392,11 @@ async fn denial_and_callback_errors_never_fall_through_to_later_matches() {
     channels.presence("rooms.{id}", || async { Ok(None) });
     channels.presence("rooms.73", || async { Ok(Some(Member::new("admin", json!({}))?)) });
     channels.private("errors.{id}", || async {
-        Err::<bool, _>(laravel::Error::msg(503, "Authorization service unavailable"))
+        Err::<bool, _>(laravel::abort_with(503, "Authorization service unavailable"))
     });
     channels.private("errors.73", || async { Ok(true) });
     channels.presence("failures.{id}", || async {
-        Err::<Option<Member>, _>(laravel::Error::msg(503, "Membership service unavailable"))
+        Err::<Option<Member>, _>(laravel::abort_with(503, "Membership service unavailable"))
     });
     channels.presence("failures.73", || async { Ok(Some(Member::new("admin", json!({}))?)) });
     let app = application(channels);

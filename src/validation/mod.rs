@@ -374,7 +374,7 @@ impl<'a> Field<'a> {
     /// The request being validated, for rules that read the logged-in user or the route.
     fn request(&self, rule: &str) -> crate::Result<&'a Request> {
         self.request.ok_or_else(|| {
-            crate::Error::msg(
+            crate::abort_with(
                 500,
                 format!("the `{rule}` rule needs the request: validate with `Valid` or `request.validate()`"),
             )
@@ -776,7 +776,7 @@ impl Rules {
     ) -> crate::Result<()> {
         for (declared_name, definition) in &self.0 {
             if definition.has_item_settings() && definition.each().is_none() {
-                return Err(crate::Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!("the `{declared_name}` field has list entry settings but no `each` or `each_value` rules"),
                 ));

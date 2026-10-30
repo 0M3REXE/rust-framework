@@ -992,7 +992,7 @@ mod tests {
                         .every(20.milliseconds(), |ticked: Inject<Ticked>| async move {
                             crate::context::add("job", "count");
                             ticked.0.fetch_add(1, Ordering::SeqCst);
-                            Err::<(), _>(crate::Error::msg(500, "tick error"))
+                            Err::<(), _>(crate::abort_with(500, "tick error"))
                         })
                         .immediately();
                     ticks

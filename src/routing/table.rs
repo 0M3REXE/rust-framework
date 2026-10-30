@@ -216,12 +216,12 @@ impl RouteTable {
                     format!("did you mean {}?", similar.join(", "))
                 };
 
-                Err(Error::msg(
+                Err(crate::abort_with(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("no route's handler is `{name}`: {hint}"),
                 ))
             }
-            _ => Err(Error::msg(
+            _ => Err(crate::abort_with(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!(
                     "`{name}` could be the handler of more than one route: name more of its path, such as {}",
@@ -246,7 +246,12 @@ impl RouteTable {
 
         let (uri, domain) = match destinations.as_slice() {
             [(uri, domain)] => (*uri, *domain),
-            [] => return Err(Error::msg(500, format!("`{handler_name}` doesn't handle any route"))),
+            [] => {
+                return Err(crate::abort_with(
+                    500,
+                    format!("`{handler_name}` doesn't handle any route"),
+                ));
+            }
             _ => {
                 let routes = destinations
                     .iter()
@@ -257,7 +262,7 @@ impl RouteTable {
                     .collect::<Vec<_>>()
                     .join(", ");
 
-                return Err(Error::msg(
+                return Err(crate::abort_with(
                     500,
                     format!(
                         "`{handler_name}` handles more than one route ({routes}): give each its own handler, \
@@ -269,7 +274,7 @@ impl RouteTable {
 
         let root = match domain {
             Some(pattern) => Domain::parse(pattern)
-                .map_err(|error| Error::msg(500, error))?
+                .map_err(|error| crate::abort_with(500, error))?
                 .root(root, &mut params)?,
             None => root.to_owned(),
         };
@@ -280,11 +285,11 @@ impl RouteTable {
                     "parameter `{param}` for `{handler_name}` ({uri}) can't be filled while `{omitted}` before it is left out"
                 ),
             };
-            Error::msg(500, message)
+            crate::abort_with(500, message)
         })?;
 
         if let Some(unused) = params.positional.first() {
-            return Err(Error::msg(
+            return Err(crate::abort_with(
                 500,
                 format!("unused parameter `{unused}` for `{handler_name}` ({uri})"),
             ));

@@ -98,7 +98,7 @@ impl Sms {
     pub(crate) fn sender(&self, name: &str) -> crate::Result<&SenderConfig> {
         self.senders
             .get(name)
-            .ok_or_else(|| crate::Error::msg(500, format!("SMS sender `{name}` isn't defined")))
+            .ok_or_else(|| crate::abort_with(500, format!("SMS sender `{name}` isn't defined")))
     }
 }
 

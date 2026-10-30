@@ -116,7 +116,7 @@ async fn fail_order() -> laravel::Result<&'static str> {
     db::default_connection_for::<Sqlite>()?
         .transaction(async |tx| {
             insert_and_dispatch(tx, 2).await?;
-            Err(laravel::Error::msg(409, "Order rejected"))
+            Err(laravel::abort_with(409, "Order rejected"))
         })
         .await
 }
@@ -178,7 +178,7 @@ async fn events_held_by_another_connections_transaction_dispatch_when_it_commits
                         .transaction(async |_| event::dispatch(ReportFiled { id: 1 }).await)
                         .await?;
                     event::dispatch(ReportFiled { id: 2 }).await?;
-                    Err(laravel::Error::msg(409, "Roll back the outer transaction"))
+                    Err(laravel::abort_with(409, "Roll back the outer transaction"))
                 })
                 .await
         })
@@ -231,7 +231,7 @@ async fn listener_failures_after_commit_keep_committed_data() -> laravel::Result
             config.database.connections.insert("primary".into(), connection);
         })
         .with_events(|events, _| {
-            events.listen(|_: Event<Rejected>| async { Err(laravel::Error::msg(500, "Listener failed")) });
+            events.listen(|_: Event<Rejected>| async { Err(laravel::abort_with(500, "Listener failed")) });
         })
         .create();
     app.scope(async || {
@@ -263,7 +263,7 @@ async fn background_dispatch_is_scheduled_at_commit_and_discarded_on_rollback() 
             .transaction(async |tx| {
                 tx.query("INSERT INTO orders (id) VALUES (7)").insert().await?;
                 OrderPlaced { id: 7 }.dispatch_background()?;
-                Err(laravel::Error::msg(409, "Order rejected"))
+                Err(laravel::abort_with(409, "Order rejected"))
             })
             .await;
         assert!(rejected.is_err());
@@ -295,7 +295,7 @@ async fn fakes_record_marked_events_when_the_transaction_commits() -> laravel::R
             .transaction(async |tx| {
                 insert_and_dispatch(tx, 9).await?;
                 event::dispatch_background(OrderPlaced { id: 10 })?;
-                Err(laravel::Error::msg(409, "Order rejected"))
+                Err(laravel::abort_with(409, "Order rejected"))
             })
             .await;
         assert!(rejected.is_err());
@@ -372,7 +372,7 @@ async fn after_commit_listeners_wait_while_the_others_run_immediately() -> larav
     let records = app.resolve::<Records>().await;
     app.scope(async || {
         assert!(
-            ship(1, Err(laravel::Error::msg(409, "Shipment rejected")))
+            ship(1, Err(laravel::abort_with(409, "Shipment rejected")))
                 .await
                 .is_err()
         );
@@ -405,7 +405,7 @@ async fn tagged_after_commit_listeners_are_discovered_and_failures_follow_the_co
     let app = shipping_application(|events| {
         events.discover(env!("CARGO_CRATE_NAME"));
         events.listen_after_commit(|_: Event<OrderShipped>| async {
-            Err(laravel::Error::msg(500, "Notification failed"))
+            Err(laravel::abort_with(500, "Notification failed"))
         });
     });
     let error = app.scope(async || ship(4, Ok(())).await).await.unwrap_err();
@@ -438,7 +438,7 @@ async fn background_after_commit_listeners_are_scheduled_separately_at_commit() 
             .transaction(async move |_| {
                 event::dispatch_background(OrderShipped { id: 5 })?;
                 shipped.await;
-                Err(laravel::Error::msg(409, "Shipment rejected"))
+                Err(laravel::abort_with(409, "Shipment rejected"))
             })
             .await;
         assert!(rejected.is_err());

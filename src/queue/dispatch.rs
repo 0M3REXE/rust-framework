@@ -9,11 +9,11 @@ use super::debounce;
 use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
+use crate::Result;
 use crate::config::queue::ConnectionConfig;
 use crate::container::Inject;
 use crate::context::Context;
 use crate::time::Moment;
-use crate::{Error, Result};
 
 /// A job on its way to the queue. Await it to push the job, after choosing where it goes.
 ///
@@ -207,7 +207,7 @@ impl PendingBulk {
             .into_iter()
             .map(|link| match link {
                 Link::Job(job) => Ok(job),
-                Link::Batch { .. } => Err(Error::msg(500, "bulk dispatches take jobs, not batches")),
+                Link::Batch { .. } => Err(crate::abort_with(500, "bulk dispatches take jobs, not batches")),
             })
             .collect::<Result<Vec<_>>>()?;
         let context = Context::expect_for("laravel::queue::bulk()", self.caller);
