@@ -278,7 +278,7 @@ fn rejected(error: &Error) -> bool {
             .and_then(crate::http::client::Error::response)
             .is_some_and(|response| match response.status().as_u16() {
                 409 => !in_progress(response),
-                status => crate::mail::permanent(status),
+                status => crate::http::client::is_permanent_status(status),
             })
     })
 }

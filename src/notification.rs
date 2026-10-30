@@ -378,8 +378,7 @@ fn rejected(error: &crate::Error) -> bool {
     error.chain().any(|source| {
         source
             .downcast_ref::<crate::http::client::Error>()
-            .and_then(crate::http::client::Error::response)
-            .is_some_and(|response| crate::mail::permanent(response.status().as_u16()))
+            .is_some_and(crate::http::client::Error::is_permanent)
     })
 }
 

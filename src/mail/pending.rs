@@ -406,8 +406,7 @@ fn rejected(error: &Error) -> bool {
         source.is::<super::Rejected>()
             || source
                 .downcast_ref::<crate::http::client::Error>()
-                .and_then(crate::http::client::Error::response)
-                .is_some_and(|response| super::permanent(response.status().as_u16()))
+                .is_some_and(crate::http::client::Error::is_permanent)
     })
 }
 
