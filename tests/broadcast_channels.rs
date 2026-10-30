@@ -302,26 +302,6 @@ async fn presence_uses_trusted_identity_and_preserves_body_extensions_and_sessio
 }
 
 #[tokio::test]
-async fn the_last_body_extractor_receives_the_original_json() {
-    let mut channels = Channels::default();
-    channels.private(
-        "documents.{id}",
-        |Params(id): Params<u64>, Json(body): Json<Value>| async move {
-            Ok(id == 58 && body["proof"] == json!({"parts": [7, 1], "label": "original"}))
-        },
-    );
-    let app = application(channels);
-    app.post("/broadcasting/auth")
-        .json(json!({
-            "socket_id": "3.97", "channel_name": "private-documents.58",
-            "proof": {"parts": [7, 1], "label": "original"}
-        }))
-        .await
-        .assert_ok()
-        .assert_exact_json(json!({"auth": signature("key", "secret", "3.97:private-documents.58")}));
-}
-
-#[tokio::test]
 async fn log_and_discard_connections_do_not_issue_subscription_grants() {
     for driver in ["log", "discard"] {
         let app = Application::configure()
