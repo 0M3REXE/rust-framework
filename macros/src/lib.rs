@@ -92,7 +92,7 @@ pub fn json(input: TokenStream) -> TokenStream {
     expand(input, |input| Ok(binding::expand_json(input)))
 }
 
-#[proc_macro_derive(Enum, attributes(serde))]
+#[proc_macro_derive(Enum)]
 pub fn database_enum(input: TokenStream) -> TokenStream {
     expand(input, binding::expand_enum)
 }
