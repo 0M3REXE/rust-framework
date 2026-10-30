@@ -82,19 +82,20 @@ fn parse_uri(uri: &str) -> http::Uri {
     parsed.unwrap_or_else(|error| panic!("the test request URI `{uri}` is invalid: {error}"))
 }
 
-fn host(uri: &http::Uri, app_url: &str) -> HeaderValue {
-    let host = match uri.authority() {
-        Some(authority) => authority.as_str(),
-        None => app_url
-            .split_once("://")
-            .map_or(app_url, |(_, rest)| rest)
-            .split('/')
-            .next()
-            .filter(|host| !host.is_empty())
-            .unwrap_or("localhost"),
+fn app_url(application: &Application) -> Option<Url> {
+    Url::parse(&application.config().app.url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+}
+
+fn host(uri: &http::Uri, app_url: Option<&Url>) -> HeaderValue {
+    let host = match (uri.authority(), app_url) {
+        (Some(authority), _) => authority.as_str(),
+        (None, Some(url)) => &url[::url::Position::BeforeHost..::url::Position::AfterPort],
+        (None, None) => "localhost",
     };
 
-    HeaderValue::try_from(host).unwrap_or_else(|_| HeaderValue::from_static("localhost"))
+    HeaderValue::try_from(host).expect("a parsed host is a valid header")
 }
 
 /// A request to send to the application. Await it to boot the application if needed, send the
@@ -132,7 +133,7 @@ impl TestRequest {
     fn new(application: Application, method: Method, uri: &str) -> Self {
         let uri = parse_uri(uri);
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, host(&uri, &application.config().app.url));
+        headers.insert(header::HOST, host(&uri, app_url(&application).as_ref()));
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
 
         Self {
@@ -587,9 +588,7 @@ impl TestRequest {
     }
 
     fn url(&self, headers: &HeaderMap) -> http::Uri {
-        let app_url = Url::parse(&self.application.config().app.url)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https"));
+        let app_url = app_url(&self.application);
         let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
 
         match (app_url, host) {
