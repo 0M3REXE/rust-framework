@@ -1,9 +1,9 @@
-//! Notify users by email and text message.
+//! Notify users by email, text message, and package [channels](Channel).
 //!
 //! A notification is a struct with [`#[notification]`](macro@crate::notification) on the impl
-//! holding its `mail` and `sms` methods. The attribute implements [`Notification`], [`ToMail`],
-//! and [`ToSms`] from them. `notification::to` names the notifiables, and `send` or `queue` delivers
-//! the notification to each of them:
+//! holding its `mail`, `sms`, and `#[via(Channel)]` methods. The attribute implements
+//! [`Notification`], [`ToMail`], [`ToSms`], and [`ToChannel`] from them. `notification::to`
+//! names the notifiables, and `send` or `queue` delivers the notification to each of them:
 //!
 //! ```no_run
 //! use laravel::mail::{Address, Mailable};
@@ -50,19 +50,22 @@
 
 mod fake;
 
-use std::any::type_name;
+use std::any::{TypeId, type_name};
 use std::fmt;
-use std::future::IntoFuture;
+use std::future::{Future, IntoFuture};
 use std::marker::PhantomData;
 use std::panic::Location;
+use std::time::Duration;
 
 use futures_util::future::BoxFuture;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::Result;
 use crate::auth::Authenticated;
 use crate::context::Context;
 use crate::mail::{Address, Mailable};
-use crate::queue::{Delay, Placement};
+use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
 use crate::sms::PhoneNumber;
 
 pub(crate) use self::fake::Fakes;
@@ -71,9 +74,10 @@ pub use self::fake::{NotificationFake, SentNotification, fake};
 /// Something the application tells a notifiable about, such as a paid invoice.
 ///
 /// `Channels` lists the channels each notifiable receives: one channel, such as [`Mail`], or a
-/// tuple, such as `(Mail, Sms)`. Each listed channel needs its own trait: [`ToMail`] for `Mail`
-/// and [`ToSms`] for `Sms`. The notifiable needs [`ReceivesMail`] or [`ReceivesSms`] too. If
-/// either is missing, the `impl` fails to compile.
+/// tuple, such as `(Mail, Sms)`. Each listed channel needs its own trait: [`ToMail`] for `Mail`,
+/// [`ToSms`] for `Sms`, and [`ToChannel`] for a package [`Channel`]. The notifiable needs
+/// [`ReceivesMail`], [`ReceivesSms`], or [`Receives`] too. If either is missing, the `impl`
+/// fails to compile.
 ///
 /// ```
 /// use laravel::mail::{Address, Message};
@@ -231,12 +235,167 @@ pub trait ReceivesSms {
     fn sms_number(&self) -> Option<PhoneNumber>;
 }
 
-/// A channel a notification can use: [`Mail`] or [`Sms`].
-pub trait Channel<T, N>: sealed::Channel<T, N> {}
+/// A notification channel that a package adds, such as Slack. Implement it with
+/// [`#[notification::channel]`](macro@channel) on the channel's `impl`, which also registers its
+/// queued delivery job.
+///
+/// The channel sends a [`Message`](Self::Message) to a [`Route`](Self::Route): where one
+/// notifiable receives the channel, such as a webhook URL. Notifications build the message with
+/// [`ToChannel`], and notifiables give the route with [`Receives`].
+pub trait Channel: Copy + Send + Sync + 'static {
+    /// The name the queue stores the channel's delivery jobs under, which is the name
+    /// `#[notification::channel(name = "..")]` gives or the type's path. Renaming it orphans
+    /// deliveries already queued.
+    const NAME: &'static str;
 
-impl<T: ToMail<N>, N: ReceivesMail> Channel<T, N> for Mail {}
+    /// Where one notifiable receives the channel.
+    type Route: Serialize + DeserializeOwned + Send + Sync + 'static;
 
-impl<T: ToSms<N>, N: ReceivesSms> Channel<T, N> for Sms {}
+    /// What the channel sends to a route.
+    type Message: Serialize + DeserializeOwned + Send + Sync + 'static;
+
+    /// Send the message to the route.
+    ///
+    /// # Errors
+    ///
+    /// Returns the error that kept the message from being sent. A queued delivery retries it,
+    /// unless an HTTP client error carries a 4xx response other than 408, 409, or 429.
+    fn send(route: Self::Route, message: Self::Message) -> impl Future<Output = Result<()>> + Send;
+}
+
+/// A notifiable that receives a package [`Channel`], such as a user with a Slack webhook.
+///
+/// ```
+/// # use laravel::notification::{self, Channel};
+/// # #[derive(Clone, Copy)]
+/// # pub struct Slack;
+/// # #[notification::channel]
+/// # impl Slack {
+/// #     async fn send(_webhook: String, _text: String) -> laravel::Result<()> { Ok(()) }
+/// # }
+/// use laravel::notification::Receives;
+///
+/// pub struct User {
+///     pub slack_webhook: Option<String>,
+/// }
+///
+/// impl Receives<Slack> for User {
+///     fn route(&self) -> Option<String> {
+///         self.slack_webhook.clone()
+///     }
+/// }
+/// ```
+pub trait Receives<C: Channel> {
+    /// Where this notifiable receives the channel. `None` skips the channel for this notifiable.
+    fn route(&self) -> Option<C::Route>;
+}
+
+/// A notification's message on a package [`Channel`], for one notifiable. In a
+/// [`#[notification]`](macro@crate::notification) impl, write it as a method marked
+/// `#[via(Channel)]`, which can return anything that converts into the message.
+pub trait ToChannel<C: Channel, N> {
+    /// The message this notifiable receives, sent to its [route](Receives::route).
+    ///
+    /// # Errors
+    ///
+    /// Return any error that keeps the message from being built. The send fails with it, before
+    /// any message is sent.
+    fn message(&self, notifiable: &N) -> Result<C::Message>;
+}
+
+/// Make a package notification [`Channel`] from the impl holding its async `send` function:
+/// `#[notification::channel]` or `#[notification::channel(name = "slack")]`.
+///
+/// `send` takes the route and the message, and its argument types become the channel's
+/// [`Route`](Channel::Route) and [`Message`](Channel::Message). The attribute registers the
+/// channel's delivery job, which allows three attempts, ten seconds and then a minute apart.
+///
+/// ```
+/// use laravel::http::client;
+/// use laravel::notification;
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Clone, Copy)]
+/// pub struct Slack;
+///
+/// #[derive(Serialize, Deserialize)]
+/// pub struct SlackMessage {
+///     pub text: String,
+/// }
+///
+/// impl From<String> for SlackMessage {
+///     fn from(text: String) -> Self {
+///         Self { text }
+///     }
+/// }
+///
+/// #[notification::channel(name = "slack")]
+/// impl Slack {
+///     async fn send(webhook: String, message: SlackMessage) -> laravel::Result<()> {
+///         client::post(webhook).json(&message).ensure_successful().await?;
+///
+///         Ok(())
+///     }
+/// }
+/// ```
+pub use laravel_omega_macros::notification_channel as channel;
+
+/// The queued job that sends one message on a package channel...
+#[doc(hidden)]
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(bound = "")]
+pub struct __Deliver<C> {
+    payload: String,
+    #[serde(skip)]
+    channel: PhantomData<fn() -> C>,
+}
+
+impl<C: Channel> Job for __Deliver<C> {
+    const NAME: &'static str = C::NAME;
+
+    fn options() -> JobOptions {
+        JobOptions::new()
+            .tries(3)
+            .backoff([Duration::from_secs(10), Duration::from_secs(60)])
+    }
+
+    async fn handle(self, attempt: &Attempt) -> Result<()> {
+        let (route, message): (C::Route, C::Message) = crate::crypt::decrypt(&self.payload)?;
+
+        match C::send(route, message).await {
+            Err(error) if rejected(&error) => {
+                attempt.fail(error);
+                Ok(())
+            }
+            sent => sent,
+        }
+    }
+}
+
+/// Whether a provider refused the message in a way that retrying can't change...
+fn rejected(error: &crate::Error) -> bool {
+    error.chain().any(|source| {
+        source
+            .downcast_ref::<crate::http::client::Error>()
+            .and_then(crate::http::client::Error::response)
+            .is_some_and(|response| crate::mail::permanent(response.status().as_u16()))
+    })
+}
+
+/// A channel that delivers notification `T` to notifiable `N`: [`Mail`] when `T` implements
+/// [`ToMail<N>`] and `N` implements [`ReceivesMail`], [`Sms`] likewise, and a package
+/// [`Channel`] `C` when `T` implements [`ToChannel<C, N>`] and `N` implements [`Receives<C>`].
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` can't deliver `{T}` to `{N}`",
+    note = "the notification needs a message for this channel, such as `ToMail<{N}>` or `#[via({Self})]`, and `{N}` needs somewhere to receive it, such as `ReceivesMail` or `Receives<{Self}>`"
+)]
+pub trait Delivers<T, N>: sealed::Channel<T, N> {}
+
+impl<T: ToMail<N>, N: ReceivesMail> Delivers<T, N> for Mail {}
+
+impl<T: ToSms<N>, N: ReceivesSms> Delivers<T, N> for Sms {}
+
+impl<C: Channel, T: ToChannel<C, N>, N: Receives<C>> Delivers<T, N> for C {}
 
 /// The channels a notification lists in [`Notification::Channels`]: one channel, or a tuple of
 /// up to four.
@@ -246,7 +405,7 @@ impl<T, N, C: sealed::Channels<T, N>> Channels<T, N> for C {}
 
 /// The channels one notifiable receives, which [`Notification::channels`] picks.
 pub struct Selected<T, N> {
-    channels: Vec<(&'static str, sealed::Prepare<T, N>)>,
+    channels: Vec<(TypeId, &'static str, sealed::Prepare<T, N>)>,
     notification: PhantomData<fn(&T, &N)>,
 }
 
@@ -260,14 +419,15 @@ impl<T, N> Selected<T, N> {
 
     /// Send this channel to the notifiable, as in `channels.add(Sms)`. Adding a channel twice
     /// sends it once.
-    pub fn add<C: Channel<T, N> + Copy>(&mut self, channel: C) -> &mut Self {
+    pub fn add<C: Delivers<T, N> + Copy>(&mut self, channel: C) -> &mut Self {
         let _ = channel;
         self.push::<C>()
     }
 
-    fn push<C: Channel<T, N>>(&mut self) -> &mut Self {
-        if !self.channels.iter().any(|(name, _)| *name == C::NAME) {
-            self.channels.push((C::NAME, C::prepare));
+    fn push<C: Delivers<T, N>>(&mut self) -> &mut Self {
+        let channel = TypeId::of::<C>();
+        if !self.channels.iter().any(|(added, ..)| *added == channel) {
+            self.channels.push((channel, C::NAME, C::prepare));
         }
         self
     }
@@ -275,7 +435,7 @@ impl<T, N> Selected<T, N> {
 
 impl<T, N> fmt::Debug for Selected<T, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let names: Vec<&str> = self.channels.iter().map(|(name, _)| *name).collect();
+        let names: Vec<&str> = self.channels.iter().map(|(_, name, _)| *name).collect();
         f.debug_tuple("Selected").field(&names).finish()
     }
 }
@@ -475,6 +635,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
                 match prepared {
                     sealed::Prepared::Mail(email) => (*email).send(&context).await?,
                     sealed::Prepared::Sms(sms) => sms.send(&context).await?,
+                    sealed::Prepared::Channel(message) => message.send().await?,
                 }
             }
 
@@ -503,14 +664,15 @@ pub struct PendingQueue<'a, N, T> {
 }
 
 impl<N, T> PendingQueue<'_, N, T> {
-    /// Dispatch the delivery jobs to this queue connection, rather than `MAIL_QUEUE_CONNECTION`
-    /// and `SMS_QUEUE_CONNECTION`.
+    /// Dispatch the delivery jobs to this queue connection, rather than `MAIL_QUEUE_CONNECTION`,
+    /// `SMS_QUEUE_CONNECTION`, and the default connection for package channels.
     pub fn on_connection(mut self, connection: impl Into<String>) -> Self {
         self.placement.connection = Some(connection.into());
         self
     }
 
-    /// Dispatch the delivery jobs to this queue, rather than `MAIL_QUEUE` and `SMS_QUEUE`.
+    /// Dispatch the delivery jobs to this queue, rather than `MAIL_QUEUE`, `SMS_QUEUE`, and the
+    /// connection's default queue for package channels.
     pub fn on_queue(mut self, queue: impl Into<String>) -> Self {
         self.placement.queue = Some(queue.into());
         self
@@ -546,6 +708,10 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                 match prepared {
                     sealed::Prepared::Mail(email) => (*email).queue(&context, &self.placement).await?,
                     sealed::Prepared::Sms(sms) => sms.queue(&context, &self.placement).await?,
+                    sealed::Prepared::Channel(message) => {
+                        let (connection, queue) = self.placement.resolve(context.services(), None, None)?;
+                        message.queue(connection, queue, self.placement.delay).await?;
+                    }
                 }
             }
 
@@ -577,7 +743,7 @@ fn prepare<N, T: Notification<N>>(
         notification.channels(notifiable, &mut selected);
 
         let mut messages = Vec::new();
-        for (_, prepare) in selected.channels {
+        for (.., prepare) in selected.channels {
             messages.extend(prepare(notification, notifiable, context)?);
         }
         if !messages.is_empty() {
@@ -589,17 +755,96 @@ fn prepare<N, T: Notification<N>>(
     Ok(deliveries)
 }
 
-/// What a channel does, which only Laravel Omega implements for now...
+/// What a channel does: `Mail` and `Sms` implement it directly, and package channels through
+/// [`Channel`](super::Channel)...
 mod sealed {
-    use super::{Mail, ReceivesMail, ReceivesSms, Selected, Sms, ToMail, ToSms};
+    use std::any::Any;
+    use std::fmt;
+    use std::marker::PhantomData;
+    use std::sync::Arc;
+
+    use futures_util::future::BoxFuture;
+
+    use super::{Mail, Receives, ReceivesMail, ReceivesSms, Selected, Sms, ToChannel, ToMail, ToSms};
     use crate::Result;
     use crate::context::Context;
+    use crate::queue::Delay;
 
     /// A message one channel built for one notifiable.
     #[derive(Debug)]
     pub enum Prepared {
         Mail(Box<crate::mail::Rendered>),
         Sms(crate::sms::Sms),
+        Channel(Box<dyn Outgoing>),
+    }
+
+    /// A package channel's message with its route, which hides the channel's types...
+    pub trait Outgoing: fmt::Debug + Send {
+        fn channel(&self) -> &'static str;
+
+        fn send(self: Box<Self>) -> BoxFuture<'static, Result<()>>;
+
+        fn queue(
+            self: Box<Self>,
+            connection: String,
+            queue: String,
+            delay: Option<Delay>,
+        ) -> BoxFuture<'static, Result<()>>;
+
+        /// The message, for the fake, with a summary that lists it in assertion failures.
+        fn into_recorded(self: Box<Self>) -> (Arc<dyn Any + Send + Sync>, String);
+    }
+
+    struct Message<C: super::Channel> {
+        route: C::Route,
+        message: C::Message,
+    }
+
+    impl<C: super::Channel> fmt::Debug for Message<C> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_tuple("Message").field(&C::NAME).finish_non_exhaustive()
+        }
+    }
+
+    impl<C: super::Channel> Outgoing for Message<C> {
+        fn channel(&self) -> &'static str {
+            C::NAME
+        }
+
+        fn send(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
+            Box::pin(C::send(self.route, self.message))
+        }
+
+        fn queue(
+            self: Box<Self>,
+            connection: String,
+            queue: String,
+            delay: Option<Delay>,
+        ) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async move {
+                let job = super::__Deliver::<C> {
+                    payload: crate::crypt::encrypt((&self.route, &self.message))?,
+                    channel: PhantomData,
+                };
+                let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
+                if let Some(delay) = delay {
+                    dispatch = dispatch.delay(delay);
+                }
+
+                dispatch.await.map(drop)
+            })
+        }
+
+        fn into_recorded(self: Box<Self>) -> (Arc<dyn Any + Send + Sync>, String) {
+            let summary = format!(
+                "{} to {}: {}",
+                C::NAME,
+                serde_json::to_string(&self.route).unwrap_or_default(),
+                serde_json::to_string(&self.message).unwrap_or_default(),
+            );
+
+            (Arc::new(self.message), summary)
+        }
     }
 
     pub type Prepare<T, N> = fn(&T, &N, &Context) -> Result<Option<Prepared>>;
@@ -609,6 +854,7 @@ mod sealed {
     pub enum Route {
         Mail(Option<crate::mail::Address>),
         Sms(Option<crate::sms::PhoneNumber>),
+        Channel(&'static str, serde_json::Value),
     }
 
     /// The messages built for one notifiable, with where each listed channel reaches it.
@@ -618,7 +864,7 @@ mod sealed {
         pub messages: Vec<Prepared>,
     }
 
-    pub trait Channel<T, N> {
+    pub trait Channel<T, N>: 'static {
         const NAME: &'static str;
 
         fn route(notifiable: &N) -> Route;
@@ -662,6 +908,25 @@ mod sealed {
         }
     }
 
+    impl<C: super::Channel, T: ToChannel<C, N>, N: Receives<C>> Channel<T, N> for C {
+        const NAME: &'static str = C::NAME;
+
+        fn route(notifiable: &N) -> Route {
+            let route = serde_json::to_value(<N as Receives<C>>::route(notifiable)).unwrap_or_default();
+
+            Route::Channel(C::NAME, route)
+        }
+
+        fn prepare(notification: &T, notifiable: &N, _: &Context) -> Result<Option<Prepared>> {
+            let Some(route) = <N as Receives<C>>::route(notifiable) else {
+                return Ok(None);
+            };
+            let message = <T as ToChannel<C, N>>::message(notification, notifiable)?;
+
+            Ok(Some(Prepared::Channel(Box::new(Message::<C> { route, message }))))
+        }
+    }
+
     pub trait Channels<T, N> {
         fn add_all(selected: &mut Selected<T, N>);
 
@@ -670,7 +935,7 @@ mod sealed {
 
     impl<T, N> Channels<T, N> for Mail
     where
-        Self: super::Channel<T, N>,
+        Self: super::Delivers<T, N>,
     {
         fn add_all(selected: &mut Selected<T, N>) {
             selected.push::<Self>();
@@ -683,7 +948,20 @@ mod sealed {
 
     impl<T, N> Channels<T, N> for Sms
     where
-        Self: super::Channel<T, N>,
+        Self: super::Delivers<T, N>,
+    {
+        fn add_all(selected: &mut Selected<T, N>) {
+            selected.push::<Self>();
+        }
+
+        fn routes(notifiable: &N) -> Vec<Route> {
+            vec![<Self as Channel<T, N>>::route(notifiable)]
+        }
+    }
+
+    impl<C: super::Channel, T, N> Channels<T, N> for C
+    where
+        Self: super::Delivers<T, N>,
     {
         fn add_all(selected: &mut Selected<T, N>) {
             selected.push::<Self>();
@@ -696,7 +974,7 @@ mod sealed {
 
     macro_rules! tuples {
         ($($channel:ident),+) => {
-            impl<T, N, $($channel: super::Channel<T, N>),+> Channels<T, N> for ($($channel,)+) {
+            impl<T, N, $($channel: super::Delivers<T, N>),+> Channels<T, N> for ($($channel,)+) {
                 fn add_all(selected: &mut Selected<T, N>) {
                     $(selected.push::<$channel>();)+
                 }
@@ -712,4 +990,37 @@ mod sealed {
     tuples!(A, B);
     tuples!(A, B, C);
     tuples!(A, B, C, D);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rejected;
+    use crate::http::client;
+
+    #[tokio::test]
+    async fn only_permanent_provider_rejections_skip_retries() {
+        crate::Application::configure()
+            .replace_env(crate::config::Env::default())
+            .create()
+            .scope(async || {
+                for (status, permanent) in [
+                    (400, true),
+                    (404, true),
+                    (422, true),
+                    (409, false),
+                    (429, false),
+                    (503, false),
+                ] {
+                    let _http = client::fake().with("hooks.example.com/*", client::response().status(status));
+
+                    let error = client::post("https://hooks.example.com/1")
+                        .ensure_successful()
+                        .await
+                        .unwrap_err();
+
+                    assert_eq!(rejected(&error.into()), permanent, "HTTP {status}");
+                }
+            })
+            .await;
+    }
 }

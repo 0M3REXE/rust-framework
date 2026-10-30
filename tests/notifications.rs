@@ -6,9 +6,12 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client;
 use laravel::mail::{self, Address, Mailable};
 use laravel::notification;
-use laravel::notification::{Mail, Notification, ReceivesMail, ReceivesSms, Selected, Sms, ToMail, ToSms};
+use laravel::notification::{
+    Mail, Notification, Receives, ReceivesMail, ReceivesSms, Selected, Sms, ToChannel, ToMail, ToSms,
+};
 use laravel::sms::{self, PhoneNumber};
 use laravel::time::ToSpan;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::support::TempDir;
@@ -18,6 +21,7 @@ struct User {
     email: Option<String>,
     phone: Option<String>,
     sms_alerts: bool,
+    webhook: Option<String>,
 }
 
 impl User {
@@ -27,7 +31,13 @@ impl User {
             email: email.map(Into::into),
             phone: phone.map(Into::into),
             sms_alerts: true,
+            webhook: None,
         }
+    }
+
+    fn with_webhook(mut self, webhook: &str) -> Self {
+        self.webhook = Some(webhook.into());
+        self
     }
 }
 
@@ -40,6 +50,77 @@ impl ReceivesMail for User {
 impl ReceivesSms for User {
     fn sms_number(&self) -> Option<PhoneNumber> {
         self.phone.as_deref().map(PhoneNumber::new)
+    }
+}
+
+impl Receives<Webhook> for User {
+    fn route(&self) -> Option<String> {
+        self.webhook.clone()
+    }
+}
+
+// A channel as a package would write it: posts the message's JSON to the notifiable's URL. It
+// shares the built-in mail channel's name, so notifications that pick both must still send both...
+#[derive(Clone, Copy)]
+struct Webhook;
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct WebhookMessage {
+    text: String,
+}
+
+impl From<String> for WebhookMessage {
+    fn from(text: String) -> Self {
+        Self { text }
+    }
+}
+
+#[notification::channel(name = "mail")]
+impl Webhook {
+    async fn send(url: String, message: WebhookMessage) -> laravel::Result<()> {
+        client::post(url).json(&message).ensure_successful().await?;
+
+        Ok(())
+    }
+}
+
+// Sends the webhook to everyone who has one, and email only to admins, which is decided at runtime...
+struct ServerDown {
+    host: &'static str,
+}
+
+#[notification]
+impl ServerDown {
+    #[via(Webhook)]
+    fn webhook(&self, user: &User) -> laravel::Result<String> {
+        Ok(format!("{}, {} is down.", user.name, self.host))
+    }
+
+    fn mail(&self, _: &User) -> laravel::Result<impl Mailable> {
+        Ok(mail::Message::new()
+            .subject(format!("{} is down", self.host))
+            .text("Down."))
+    }
+
+    fn channels(&self, user: &User, channels: &mut Selected<Self, User>) {
+        channels.add(Webhook);
+
+        if user.name == "Taylor" {
+            channels.add(Mail);
+        }
+    }
+}
+
+// Implements the traits by hand, which `#[via]` generates...
+struct Pinged;
+
+impl Notification<User> for Pinged {
+    type Channels = Webhook;
+}
+
+impl ToChannel<Webhook, User> for Pinged {
+    fn message(&self, _: &User) -> laravel::Result<WebhookMessage> {
+        Ok(WebhookMessage { text: "Ping".into() })
     }
 }
 
@@ -329,6 +410,93 @@ async fn the_notification_fake_records_queued_notifications_instead_of_the_mail_
 
             notification::to(&user).queue(Deployed).await.unwrap();
             mail.assert_queued_times::<mail::Message>(1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn package_channels_send_to_each_notifiable_route() {
+    let root = views();
+    app(&root)
+        .scope(async || {
+            let http = client::fake().with("hooks.example.com/*", client::response()).with(
+                "api.resend.com/emails",
+                client::response().json(json!({ "id": "re_1" })),
+            );
+            let team = [
+                User::new("Taylor", Some("taylor@laravel.com"), None).with_webhook("https://hooks.example.com/taylor"),
+                User::new("James", Some("james@laravel.com"), None).with_webhook("https://hooks.example.com/james"),
+                User::new("No Hook", Some("nohook@laravel.com"), None),
+            ];
+
+            notification::to(&team[..])
+                .send(ServerDown { host: "forge" })
+                .await
+                .unwrap();
+            notification::to(&team[1])
+                .queue(Pinged)
+                .on_connection("sync")
+                .await
+                .unwrap();
+
+            let sent: Vec<(String, serde_json::Value)> = http
+                .sent()
+                .iter()
+                .map(|request| (request.url().to_string(), request.json().unwrap_or_default()))
+                .collect();
+            let hook = |url: &str, text: &str| (format!("https://hooks.example.com/{url}"), json!({ "text": text }));
+            assert_eq!(sent.len(), 4, "{sent:?}");
+            assert_eq!(sent[0], hook("taylor", "Taylor, forge is down."));
+            assert_eq!(sent[1].0, "https://api.resend.com/emails");
+            assert_eq!(sent[2], hook("james", "James, forge is down."));
+            assert_eq!(sent[3], hook("james", "Ping"));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn package_channel_failures_fail_the_send() {
+    let root = views();
+    app(&root)
+        .scope(async || {
+            let _http = client::fake().with("hooks.example.com/*", client::response().status(500));
+            let user = User::new("James", None, None).with_webhook("https://hooks.example.com/james");
+
+            let error = notification::to(&user).send(Pinged).await.unwrap_err();
+
+            assert!(error.to_string().contains("500"), "{error}");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn the_notification_fake_records_package_channel_messages_by_route() {
+    let root = views();
+    app(&root)
+        .scope(async || {
+            let notifications = notification::fake();
+            let taylor =
+                User::new("Taylor", Some("taylor@laravel.com"), None).with_webhook("https://hooks.example.com/taylor");
+            let other_hook =
+                User::new("Taylor", Some("taylor@laravel.com"), None).with_webhook("https://hooks.example.com/other");
+            let james = User::new("James", None, None).with_webhook("https://hooks.example.com/james");
+
+            notification::to(vec![&taylor, &james])
+                .queue(ServerDown { host: "forge" })
+                .await
+                .unwrap();
+
+            notifications
+                .assert_sent_to_where::<ServerDown>(&taylor, |sent| {
+                    sent.queued()
+                        && sent.mail().is_some()
+                        && sent.message::<Webhook>()
+                            == Some(&WebhookMessage {
+                                text: "Taylor, forge is down.".into(),
+                            })
+                })
+                .assert_sent_to_where::<ServerDown>(&james, |sent| sent.mail().is_none())
+                .assert_not_sent_to::<ServerDown>(&other_hook);
         })
         .await;
 }

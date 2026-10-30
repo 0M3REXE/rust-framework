@@ -7,6 +7,9 @@
     - [The traits underneath](#the-traits-underneath)
 - [Notifiables](#notifiables)
 - [Choosing channels for each notifiable](#choosing-channels)
+- [Package channels](#package-channels)
+    - [Sending through a package channel](#sending-through-a-package-channel)
+    - [Writing a channel](#writing-a-channel)
 - [Sending notifications](#sending-notifications)
     - [Queueing notifications](#queueing-notifications)
 - [Testing](#testing)
@@ -15,7 +18,7 @@
 <a name="introduction"></a>
 ## Introduction
 
-A notification tells your users that something happened, such as an invoice that was paid. It can reach each user by email, by text message, or both:
+A notification tells your users that something happened, such as an invoice that was paid. It can reach each user by email, by text message, or through a [channel that a package adds](#package-channels), such as Slack:
 
 ```rust
 use laravel::notification;
@@ -165,6 +168,92 @@ notification::to(&members).send(InvoicePaid { invoice }).await?;
 
 One query loads every member's preferences, however many members the team has.
 
+<a name="package-channels"></a>
+## Package channels
+
+Packages can add notification channels, such as Slack or Discord. As with `Mail` and `Sms`, the compiler checks that the notification builds the channel's message and that the notifiable has somewhere to receive it.
+
+<a name="sending-through-a-package-channel"></a>
+### Sending through a package channel
+
+To send through a package channel, mark a method in your `#[notification]` impl with `#[via(..)]` and the channel's type. The method can have any name, and it returns the channel's message or anything that converts into it:
+
+```rust
+use slack_notifications::{Slack, SlackMessage};
+
+#[notification]
+impl InvoicePaid {
+    fn mail(&self, user: &User) -> laravel::Result<impl Mailable> {
+        Ok(InvoicePaidEmail { name: user.name.clone(), invoice_id: self.invoice.id })
+    }
+
+    #[via(Slack)]
+    fn slack(&self, _user: &User) -> laravel::Result<SlackMessage> {
+        Ok(SlackMessage::new(format!("Invoice #{} is paid.", self.invoice.id)))
+    }
+}
+```
+
+The notifiable implements `Receives<Slack>`. Its `route` method returns where the notifiable receives the channel, such as a webhook URL. The package decides the route's type:
+
+```rust
+use laravel::notification::Receives;
+
+impl Receives<Slack> for User {
+    fn route(&self) -> Option<String> {
+        self.slack_webhook_url.clone()
+    }
+}
+```
+
+A notifiable implements `Receives` once for each package channel it receives, so `User` can implement `Receives<Slack>` and `Receives<Discord>` side by side. When `route` returns `None`, the send skips the channel for that notifiable, as it does for an address or a number.
+
+A `channels` method adds package channels like any other, as in `channels.add(Slack)`. Sending and queueing work the same way too. Each queued message gets its own delivery job on the default queue connection and queue, unless you call `on_connection` or `on_queue`.
+
+Outside `#[notification]`, implement `ToChannel<Slack, User>`, whose `message` method returns the channel's message, and list `Slack` in `Notification::Channels`.
+
+<a name="writing-a-channel"></a>
+### Writing a channel
+
+A channel is a unit struct with `#[notification::channel]` on its `impl`. The `impl` holds an async `send` function that takes a route and a message, and returns once the message is sent:
+
+```rust
+use laravel::http::client;
+use laravel::notification;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy)]
+pub struct Slack;
+
+#[derive(Serialize, Deserialize)]
+pub struct SlackMessage {
+    pub text: String,
+}
+
+impl SlackMessage {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self { text: text.into() }
+    }
+}
+
+#[notification::channel(name = "slack")]
+impl Slack {
+    async fn send(webhook_url: String, message: SlackMessage) -> laravel::Result<()> {
+        client::post(webhook_url).json(&message).ensure_successful().await?;
+
+        Ok(())
+    }
+}
+```
+
+`send`'s argument types become the channel's route and message types. Here, a notifiable gives a `String` webhook URL, and each notification builds a `SlackMessage`. Both types implement `Serialize` and `Deserialize`, because a queued delivery job stores them, encrypted with the application key.
+
+`send` runs in the application's context, both in the code that sends the notification and in the queue worker. It can read configuration and resolve services, such as a [config section](configuration.md#your-own-config-sections) that holds an API token.
+
+The queue stores the channel's delivery jobs under the channel's name. Give the name with `name = ".."`, or let it default to the type's path. Choose a name that stays the same when you move the type. Renaming the channel orphans its deliveries already in the queue. The application fails to boot when two channels or jobs share a name.
+
+A delivery job allows three attempts, ten seconds and then a minute apart. When `send` fails with an [HTTP client](http-client.md) error whose response is a 4xx other than 408, 409, or 429, the job fails at once, because a retry would get the same response.
+
 <a name="sending-notifications"></a>
 ## Sending notifications
 
@@ -223,9 +312,17 @@ notifications.assert_sent_to_where::<InvoicePaid>(&james, |sent| sent.sms().is_n
 notifications.assert_not_sent_to::<InvoicePaid>(&guest);
 ```
 
-The fake recognizes each notifiable by the address and number it returns for the notification's channels. Two notifiables with the same address and number count as one.
+The fake recognizes each notifiable by the address, number, and routes it returns for the notification's channels. Two notifiables that return the same ones count as one.
 
-The fake records one `SentNotification` for each notifiable that received at least one channel, and passes it to predicates. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send.
+The fake records one `SentNotification` for each notifiable that received at least one channel, and passes it to predicates. `mail()` returns the rendered `Email` and `sms()` the checked `Sms`, so your assertions cover channel choices and templates together. A template error or an invalid number fails the test as it would fail a real send. `message::<Slack>()` returns a package channel's message:
+
+```rust
+notifications.assert_sent_to_where::<InvoicePaid>(&taylor, |sent| {
+    sent.message::<Slack>().is_some_and(|message| message.text.contains("#42"))
+});
+```
+
+The fake doesn't call a package channel's `send`.
 
 | Method | Asserts or returns |
 | --- | --- |
@@ -246,4 +343,4 @@ While the notification fake is active, notifications don't reach the [mail fake]
 <a name="current-scope"></a>
 ## Current scope
 
-Notifications send email and text messages. There are no database or broadcast channels, and packages can't add channels yet. Notifications always use the default mailer and the default SMS sender.
+Notifications send email, text messages, and messages on package channels. There are no database or broadcast channels. Notifications always use the default mailer and the default SMS sender.

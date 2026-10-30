@@ -9,6 +9,7 @@
 //! - `laravel::db::{query!, FromRow, Json, Enum}`
 //! - `#[laravel::event::listener]` and `laravel::event::Event`
 //! - `laravel::mail::Mailable`
+//! - `#[laravel::notification]` and `#[laravel::notification::channel]`
 //! - `laravel::exceptions::Status`
 //! - `#[laravel::http::middleware]`
 //! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
@@ -178,8 +179,8 @@ pub fn debug_handler(args: TokenStream, input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Make a notification from the impl holding its `mail` and `sms` methods, and optionally its
-/// `channels` method. Use through `laravel::notification`.
+/// Make a notification from the impl holding its `mail`, `sms`, and `#[via(Channel)]` methods,
+/// and optionally its `channels` method. Use through `laravel::notification`.
 #[proc_macro_attribute]
 pub fn notification(args: TokenStream, input: TokenStream) -> TokenStream {
     if !args.is_empty() {
@@ -188,6 +189,16 @@ pub fn notification(args: TokenStream, input: TokenStream) -> TokenStream {
             .into();
     }
     notification::expand(parse_macro_input!(input as syn::ItemImpl))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+/// Make a package notification channel from the impl holding its async `send` function:
+/// `#[channel]` or `#[channel(name = "slack")]`. Use through `laravel::notification::channel`.
+#[proc_macro_attribute]
+pub fn notification_channel(args: TokenStream, input: TokenStream) -> TokenStream {
+    let options = parse_macro_input!(args as notification::ChannelOptions);
+    notification::expand_channel(options, parse_macro_input!(input as syn::ItemImpl))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
 }

@@ -2,9 +2,6 @@ use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, Type, Visibility};
 
-/// The methods `#[notification]` turns into trait impls, in the order their channels are listed.
-const CHANNELS: [(&str, &str, &str); 2] = [("mail", "Mail", "ToMail"), ("sms", "Sms", "ToSms")];
-
 pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     if implementation.trait_.is_some() {
         return Err(syn::Error::new_spanned(
@@ -23,11 +20,17 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
             continue;
         };
         let name = method.sig.ident.to_string();
-        let channel = CHANNELS.iter().find(|(method, ..)| *method == name);
-        if channel.is_none() && name != "channels" {
-            remaining.push(ImplItem::Fn(method));
-            continue;
-        }
+        let via = take_via(&mut method)?;
+        let message = match via {
+            Some(channel) => Some(Message::Via(channel)),
+            None if name == "mail" => Some(Message::Mail),
+            None if name == "sms" => Some(Message::Sms),
+            None if name == "channels" => None,
+            None => {
+                remaining.push(ImplItem::Fn(method));
+                continue;
+            }
+        };
 
         let ty = notifiable_of(&method)?;
         match &notifiable {
@@ -43,17 +46,22 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
             }
         }
         method.vis = Visibility::Inherited;
-        match channel {
-            Some(channel) => messages.push((*channel, method)),
+        match message {
+            Some(message) => messages.push((message, method)),
             None => channels = Some(method),
         }
     }
 
-    messages.sort_by_key(|((name, ..), _)| CHANNELS.iter().position(|(method, ..)| method == name));
+    // Mail and SMS come first, then package channels in the order they're written...
+    messages.sort_by_key(|(message, _)| match message {
+        Message::Mail => 0,
+        Message::Sms => 1,
+        Message::Via(_) => 2,
+    });
     let Some(notifiable) = notifiable.filter(|_| !messages.is_empty()) else {
         return Err(syn::Error::new_spanned(
             &implementation.self_ty,
-            "a notification needs a `mail` method, an `sms` method, or both",
+            "a notification needs a `mail` method, an `sms` method, or a `#[via(Channel)]` method",
         ));
     };
 
@@ -69,9 +77,10 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
         .collect();
     let listed: Vec<TokenStream> = messages
         .iter()
-        .map(|((_, channel, _), _)| {
-            let channel = syn::Ident::new(channel, proc_macro2::Span::call_site());
-            quote!(::laravel::notification::#channel)
+        .map(|(message, _)| match message {
+            Message::Mail => quote!(::laravel::notification::Mail),
+            Message::Sms => quote!(::laravel::notification::Sms),
+            Message::Via(channel) => channel.clone(),
         })
         .collect();
     let listed = match listed.as_slice() {
@@ -80,31 +89,41 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     };
     let traits: Vec<TokenStream> = messages
         .into_iter()
-        .map(|((name, _, to), mut method)| {
-            let to = syn::Ident::new(to, proc_macro2::Span::call_site());
-            // `sms` may return anything that converts into a message, so it stays on the type
-            // under a private name and the trait method converts its result...
-            let method = if name == "sms" {
-                let renamed = syn::Ident::new("__laravel_sms", method.sig.ident.span());
-                method.sig.ident = renamed.clone();
-                // The trait fixes the `Result`, so a body that can't fail mustn't trip the lint...
-                method
-                    .attrs
-                    .push(syn::parse_quote!(#[allow(clippy::unnecessary_wraps)]));
-                method.attrs.push(syn::parse_quote!(#[doc(hidden)]));
-                inherent.push(ImplItem::Fn(method));
-                quote! {
-                    fn sms(&self, notifiable: &#notifiable) -> ::laravel::Result<::laravel::sms::Message> {
-                        Self::#renamed(self, notifiable).map(::core::convert::Into::into)
-                    }
+        .map(|(message, mut method)| {
+            let (to, method) = match message {
+                Message::Mail => (quote!(ToMail<#notifiable>), quote!(#method)),
+                // `sms` may return anything that converts into a message, so it stays on the
+                // type under a private name and the trait method converts its result...
+                Message::Sms => {
+                    let renamed = syn::Ident::new("__laravel_sms", method.sig.ident.span());
+                    method.sig.ident = renamed.clone();
+                    method.attrs.push(syn::parse_quote!(#[doc(hidden)]));
+                    inherent.push(ImplItem::Fn(converted(method)));
+                    let method = quote! {
+                        fn sms(&self, notifiable: &#notifiable) -> ::laravel::Result<::laravel::sms::Message> {
+                            Self::#renamed(self, notifiable).map(::core::convert::Into::into)
+                        }
+                    };
+                    (quote!(ToSms<#notifiable>), method)
                 }
-            } else {
-                quote!(#method)
+                Message::Via(channel) => {
+                    let name = method.sig.ident.clone();
+                    inherent.push(ImplItem::Fn(converted(method)));
+                    let method = quote! {
+                        fn message(
+                            &self,
+                            notifiable: &#notifiable,
+                        ) -> ::laravel::Result<<#channel as ::laravel::notification::Channel>::Message> {
+                            Self::#name(self, notifiable).map(::core::convert::Into::into)
+                        }
+                    };
+                    (quote!(ToChannel<#channel, #notifiable>), method)
+                }
             };
             quote! {
                 #(#conditions)*
                 #[allow(refining_impl_trait)]
-                impl #impl_generics ::laravel::notification::#to<#notifiable> for #ty #where_clause {
+                impl #impl_generics ::laravel::notification::#to for #ty #where_clause {
                     #method
                 }
             }
@@ -129,7 +148,153 @@ pub(crate) fn expand(mut implementation: ItemImpl) -> syn::Result<TokenStream> {
     })
 }
 
-/// The notifiable type that a `mail`, `sms`, or `channels` method takes as `&N`, after `&self`...
+/// The message a `#[notification]` method builds.
+enum Message {
+    Mail,
+    Sms,
+    /// A package channel, from `#[via(Slack)]`.
+    Via(TokenStream),
+}
+
+/// Remove the method's `#[via(Channel)]` attribute, returning the channel...
+fn take_via(method: &mut ImplItemFn) -> syn::Result<Option<TokenStream>> {
+    let mut channel = None;
+    let mut error = None;
+    method.attrs.retain(|attribute| {
+        if !attribute.path().is_ident("via") {
+            return true;
+        }
+        match (attribute.parse_args::<syn::Path>(), &channel) {
+            (Ok(path), None) => channel = Some(path.to_token_stream()),
+            (Ok(_), Some(_)) => {
+                error = Some(syn::Error::new_spanned(attribute, "a method sends one channel"));
+            }
+            (Err(_), _) => {
+                error = Some(syn::Error::new_spanned(
+                    attribute,
+                    "`via` names one channel, as in `#[via(Slack)]`",
+                ));
+            }
+        }
+        false
+    });
+
+    error.map_or(Ok(channel), Err)
+}
+
+/// A method kept on the type for a trait method that converts its result. The trait fixes the
+/// `Result`, so a body that can't fail mustn't trip the lint...
+fn converted(mut method: ImplItemFn) -> ImplItemFn {
+    method
+        .attrs
+        .push(syn::parse_quote!(#[allow(clippy::unnecessary_wraps)]));
+    method
+}
+
+/// The channel's name and the impl holding its `send` function.
+#[derive(Default)]
+pub(crate) struct ChannelOptions {
+    name: Option<syn::LitStr>,
+}
+
+impl syn::parse::Parse for ChannelOptions {
+    fn parse(input: syn::parse::ParseStream) -> syn::Result<Self> {
+        if input.is_empty() {
+            return Ok(Self::default());
+        }
+        let option: syn::MetaNameValue = input.parse()?;
+        if !option.path.is_ident("name") || !input.is_empty() {
+            return Err(syn::Error::new_spanned(
+                option.path,
+                "`channel` takes one option, as in `#[channel(name = \"slack\")]`",
+            ));
+        }
+
+        Ok(Self {
+            name: Some(crate::job::string(&option.value, "name")?),
+        })
+    }
+}
+
+pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) -> syn::Result<TokenStream> {
+    if implementation.trait_.is_some()
+        || !implementation.generics.params.is_empty()
+        || implementation.generics.where_clause.is_some()
+    {
+        return Err(syn::Error::new_spanned(
+            &implementation,
+            "`channel` requires an inherent impl without generic parameters",
+        ));
+    }
+    let ty = &implementation.self_ty;
+    let Type::Path(path) = &**ty else {
+        return Err(syn::Error::new_spanned(
+            ty,
+            "`channel` goes on the impl of a named struct",
+        ));
+    };
+    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
+    let send = implementation
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ImplItem::Fn(method) if method.sig.ident == "send" => Some(method),
+            _ => None,
+        })
+        .ok_or_else(|| syn::Error::new_spanned(ty, "a channel requires an async `send(route, message)` function"))?;
+    let usage = "`send` is an async function that takes the route and the message, as in `async fn send(webhook: String, message: SlackMessage) -> laravel::Result<()>`";
+    crate::syntax::require_async(&send.sig, usage)?;
+    let arguments: Vec<&Type> = send
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            FnArg::Typed(argument) => Some(&*argument.ty),
+            FnArg::Receiver(_) => None,
+        })
+        .collect();
+    let [route, message] = arguments.as_slice() else {
+        return Err(syn::Error::new_spanned(&send.sig, usage));
+    };
+    if send.sig.inputs.len() != 2 {
+        return Err(syn::Error::new_spanned(&send.sig, usage));
+    }
+
+    let name = options.name.map_or_else(
+        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
+        |name| quote!(#name),
+    );
+    let conditions: Vec<_> = implementation
+        .attrs
+        .iter()
+        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"))
+        .collect();
+
+    Ok(quote! {
+        #implementation
+
+        #(#conditions)*
+        impl ::laravel::notification::Channel for #ty {
+            const NAME: &'static str = #name;
+            type Route = #route;
+            type Message = #message;
+
+            fn send(
+                route: Self::Route,
+                message: Self::Message,
+            ) -> impl ::core::future::Future<Output = ::laravel::Result<()>> + ::core::marker::Send {
+                <#ty>::send(route, message)
+            }
+        }
+
+        #(#conditions)*
+        ::laravel::queue::__inventory::submit! {
+            ::laravel::queue::__Registration::new::<::laravel::notification::__Deliver<#ty>>()
+        }
+    })
+}
+
+/// The notifiable type that a `mail`, `sms`, `#[via]`, or `channels` method takes as `&N`, after `&self`...
 fn notifiable_of(method: &ImplItemFn) -> syn::Result<&Type> {
     let name = &method.sig.ident;
     if let Some(asyncness) = &method.sig.asyncness {
