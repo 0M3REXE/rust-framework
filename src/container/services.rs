@@ -10,9 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak};
 
 use futures_util::FutureExt;
-use futures_util::future::{self, BoxFuture};
-use tracing::Instrument;
 
+use super::Lazy;
 use super::registrar::{Binding, Factory, Lifetime, Source};
 use super::{boot_error, unregistered};
 use crate::config::Config;
@@ -29,20 +28,9 @@ struct Slot {
 
 enum Kind {
     Instance(Erased),
-    Singleton(Factory, Mutex<State>),
+    Singleton(Factory, Lazy<Erased>),
     Transient(Factory),
 }
-
-enum State {
-    Idle,
-    /// Every caller awaits the same build, which runs as a task of its own. A caller that stops
-    /// waiting doesn't cancel it for the others, and a build nobody awaits still finishes, which
-    /// lets go of the application its factory's context holds.
-    Building(Build),
-    Built(Erased),
-}
-
-type Build = future::Shared<BoxFuture<'static, Result<Erased>>>;
 
 impl Slot {
     fn new(binding: Binding) -> Self {
@@ -54,7 +42,7 @@ impl Slot {
             provider: binding.provider,
             kind: match binding.source {
                 Source::Instance(service) => Kind::Instance(service),
-                Source::Singleton(factory) => Kind::Singleton(factory, Mutex::new(State::Idle)),
+                Source::Singleton(factory) => Kind::Singleton(factory, Lazy::default()),
                 Source::Transient(factory) => Kind::Transient(factory),
             },
         }
@@ -63,10 +51,7 @@ impl Slot {
     fn built(&self) -> Option<Erased> {
         match &self.kind {
             Kind::Instance(service) => Some(Arc::clone(service)),
-            Kind::Singleton(_, state) => match &*state.lock().unwrap_or_else(PoisonError::into_inner) {
-                State::Built(service) => Some(Arc::clone(service)),
-                State::Idle | State::Building(_) => None,
-            },
+            Kind::Singleton(_, service) => service.get(),
             Kind::Transient(_) => None,
         }
     }
@@ -246,13 +231,18 @@ impl Services {
                 let scope = BuildScope::new(slot.product.clone(), Lifetime::Transient, scope.cloned());
                 self.construct(&slot, factory, scope).await?
             }
-            Kind::Singleton(factory, state) => {
+            Kind::Singleton(factory, service) => {
                 let _waiting = match scope.and_then(BuildScope::shared_owner) {
                     Some(dependent) => Some(self.wait_for(dependent.clone(), slot.product.clone())?),
                     None => None,
                 };
 
-                self.build(&slot, factory, state).await?
+                service
+                    .get_or_try_init(|| {
+                        let scope = BuildScope::new(slot.product.clone(), Lifetime::Singleton, None);
+                        self.construct(&slot, factory, scope)
+                    })
+                    .await?
             }
         };
 
@@ -290,40 +280,6 @@ impl Services {
         drop(replaced);
     }
 
-    async fn build(&self, slot: &Arc<Slot>, factory: &Factory, state: &Mutex<State>) -> Result<Erased> {
-        let build = {
-            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
-
-            match &*state {
-                State::Built(service) => return Ok(Arc::clone(service)),
-                State::Building(build) => build.clone(),
-                State::Idle => {
-                    let scope = BuildScope::new(slot.product.clone(), Lifetime::Singleton, None);
-                    let build = tokio::spawn(self.construct(slot, factory, scope).in_current_span());
-                    let slot = Arc::downgrade(slot);
-                    let build = async move {
-                        // A build its runtime cancelled never published a result, so the next caller starts another...
-                        build.await.unwrap_or_else(|cancelled| {
-                            if let Some(slot) = slot.upgrade()
-                                && let Kind::Singleton(_, state) = &slot.kind
-                            {
-                                *state.lock().unwrap_or_else(PoisonError::into_inner) = State::Idle;
-                            }
-                            Err(cancelled.into())
-                        })
-                    }
-                    .boxed()
-                    .shared();
-                    *state = State::Building(build.clone());
-
-                    build
-                }
-            }
-        };
-
-        build.await
-    }
-
     fn wait_for(&self, dependent: Product, dependency: Product) -> Result<Waiting> {
         let mut waiting = self.0.waiting.lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -353,7 +309,7 @@ impl Services {
 
     fn construct(
         &self,
-        slot: &Arc<Slot>,
+        slot: &Slot,
         factory: &Factory,
         scope: BuildScope,
     ) -> impl Future<Output = Result<Erased>> + Send + 'static {
@@ -364,24 +320,12 @@ impl Services {
             dependent: Some(scope.clone()),
         };
         let (name, registered_by) = (slot.product.name().to_owned(), slot.registered_by());
-        let slot = Arc::downgrade(slot);
         let app = self.0.app.clone();
 
         async move {
-            let built = run_factory(&app, scope, async move { factory(container).await })
+            run_factory(&app, scope, async move { factory(container).await })
                 .await
-                .map_err(|error| error.context(format!("building `{name}`, registered by {registered_by}, failed")));
-
-            if let Some(slot) = slot.upgrade()
-                && let Kind::Singleton(_, state) = &slot.kind
-            {
-                *state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {
-                    Ok(service) => State::Built(Arc::clone(service)),
-                    Err(_) => State::Idle,
-                };
-            }
-
-            built
+                .map_err(|error| error.context(format!("building `{name}`, registered by {registered_by}, failed")))
         }
     }
 }
