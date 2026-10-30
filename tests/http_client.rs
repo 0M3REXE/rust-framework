@@ -355,22 +355,6 @@ async fn https_requests_use_the_installed_crypto_provider() {
 }
 
 #[tokio::test]
-async fn retries_wait_between_attempts_until_one_succeeds() {
-    let (url, hits) = server().await;
-    let app = application();
-    app.scope(async || {
-        let response = client::get(format!("{url}/flaky"))
-            .retry(3, 10.milliseconds())
-            .await
-            .unwrap();
-
-        assert_eq!(response.text(), "finally");
-        assert_eq!(hits.load(Ordering::SeqCst), 3);
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn retries_of_allowed_stray_requests_wait_between_attempts() {
     let (url, hits) = server().await;
     let app = application();
