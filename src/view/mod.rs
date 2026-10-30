@@ -63,6 +63,7 @@ use crate::config::Config;
 use crate::context::Context;
 use crate::error::{Error, Result};
 use crate::http::response_headers::PendingHeaders;
+use crate::session::Session;
 
 /// A view to render with some data.
 ///
@@ -226,84 +227,48 @@ impl View {
     /// Panics outside of the application, such as in a plain unit test.
     #[track_caller]
     pub fn render(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), true, Format::Html)
-    }
+        let context = Context::expect("laravel::view()");
+        let session = context.session();
+        let shared = context.view_data();
 
-    /// Render the view without the current request's shared data, session, and form errors, as
-    /// an email is rendered...
-    #[track_caller]
-    pub(crate) fn render_without_request(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), false, Format::Html)
-    }
-
-    /// Render the view as plain text without the current request, as an email's text body is
-    /// rendered, so values aren't escaped as HTML.
-    #[track_caller]
-    pub(crate) fn render_text_without_request(&self) -> Result<String> {
-        Ok(self
-            .render_in(&Context::expect("laravel::view()"), false, Format::PlainText)?
-            .into_string())
-    }
-
-    /// Render the view as the HTML an email's generated text body is made from: escaped, with
-    /// the mail components' simple markup, without the current request.
-    #[track_caller]
-    pub(crate) fn render_text_version_without_request(&self) -> Result<Html> {
-        self.render_in(&Context::expect("laravel::view()"), false, Format::TextVersion)
-    }
-
-    fn render_in(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
         // Point every failure at the `view()` call that made the view, not at the framework...
-        self.try_render(context, with_request, format)
+        request_data(&shared, session.as_ref())
+            .and_then(|request| self.render_with(&context, Format::Html, &request, session.as_ref()))
             .map_err(|error| error.at(self.location))
     }
 
-    fn try_render(&self, context: &Context, with_request: bool, format: Format) -> Result<Html> {
+    /// Render the view for an email, without the current request's shared data, session and form errors.
+    #[track_caller]
+    pub(crate) fn render_for_mail(&self, format: Format) -> Result<Html> {
+        let context = Context::expect("laravel::view()");
+
+        self.render_with(&context, format, &Map::new(), None)
+            .map_err(|error| error.at(self.location))
+    }
+
+    fn render_with(
+        &self,
+        context: &Context,
+        format: Format,
+        request: &Map<String, Value>,
+        session: Option<&Session>,
+    ) -> Result<Html> {
         let views = context.views();
-        let session = if with_request { context.session() } else { None };
-
         let data = self.data.values()?;
-        let shared_with_request = context.view_data();
-        let mut request = if with_request {
-            Cow::Borrowed(shared_with_request.values()?)
-        } else {
-            Cow::Owned(Map::new())
-        };
-        if !request.contains_key("form_errors")
-            && let Some(forms) = session.as_ref().and_then(|session| session.get::<Value>("errors"))
-        {
-            let request = request.to_mut();
-            if !request.contains_key("errors")
-                && let Some(errors) = forms.get("default")
-            {
-                request.insert("errors".to_owned(), errors.clone());
-            }
-            request.insert("form_errors".to_owned(), forms);
-        }
-
-        if views.finder.extensions().next().is_none() {
-            return Err(ViewError::NoEngines {
-                name: self.name.clone(),
-            }
-            .into());
-        }
-        let file = views.finder.find(&self.name)?;
-        let engine = views
-            .engine(&file.extension)
-            .expect("every extension the finder knows has an engine");
+        let (file, engine) = views.find(&self.name)?;
 
         let started = std::time::Instant::now();
         let html = engine.render(&Template {
             name: &self.name,
             file: &file,
             shared: &views.shared,
-            request: &request,
+            request,
             data,
             markup: &self.markup,
             block: self.block.as_deref(),
             format,
             finder: &views.finder,
-            session: session.as_ref(),
+            session,
             config: context.config(),
             #[cfg(feature = "minijinja")]
             minijinja: &views.minijinja,
@@ -317,6 +282,26 @@ impl View {
 
         Ok(html)
     }
+}
+
+/// The data shared with the request's views, with the form errors the session flashed unless a view
+/// was given its own.
+fn request_data<'a>(shared: &'a ViewData, session: Option<&Session>) -> Result<Cow<'a, Map<String, Value>>> {
+    let mut request = Cow::Borrowed(shared.values()?);
+
+    if !request.contains_key("form_errors")
+        && let Some(forms) = session.and_then(|session| session.get::<Value>("errors"))
+    {
+        let request = request.to_mut();
+        if !request.contains_key("errors")
+            && let Some(errors) = forms.get("default")
+        {
+            request.insert("errors".to_owned(), errors.clone());
+        }
+        request.insert("form_errors".to_owned(), forms);
+    }
+
+    Ok(request)
 }
 
 /// Renders the view, or the error that kept the view from rendering. The

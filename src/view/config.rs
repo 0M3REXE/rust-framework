@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::{Engine, ViewFinder, ViewSource};
+use super::{Engine, ViewError, ViewFile, ViewFinder, ViewSource};
 use crate::config::Config;
 
 /// Framework view defaults, installed before package and application hooks.
@@ -184,11 +184,20 @@ pub struct Views {
 }
 
 impl Views {
-    pub(super) fn engine(&self, extension: &str) -> Option<&dyn Engine> {
-        self.engines
+    /// A view's file, and the engine for its extension.
+    pub(super) fn find(&self, name: &str) -> Result<(Arc<ViewFile>, &dyn Engine), ViewError> {
+        if self.engines.is_empty() {
+            return Err(ViewError::NoEngines { name: name.to_owned() });
+        }
+
+        let file = self.finder.find(name)?;
+        let (_, engine) = self
+            .engines
             .iter()
-            .find(|(existing, _)| existing == extension)
-            .map(|(_, engine)| &**engine)
+            .find(|(extension, _)| *extension == file.extension)
+            .expect("the finder only finds files with an engine's extension");
+
+        Ok((file, &**engine))
     }
 }
 
