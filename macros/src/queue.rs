@@ -4,7 +4,7 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::spanned::Spanned;
-use syn::{FnArg, Ident, ImplItem, ImplItemFn, ItemImpl, Signature, Type};
+use syn::{FnArg, Ident, Signature, Type};
 
 use crate::syntax::{self, is_dependency, is_reference_to};
 
@@ -106,29 +106,4 @@ pub(crate) fn call(
         let __laravel_output = #callee(#first, #(#values),*).await;
         #result
     })
-}
-
-/// The impl's async method `name`, which must consume `self`.
-pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
-    let Some(method) = implementation.items.iter().find_map(|item| match item {
-        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
-        _ => None,
-    }) else {
-        return Ok(None);
-    };
-
-    let signature = &method.sig;
-    syntax::require_async(
-        signature,
-        format!("`{name}` must be a safe async method without generic parameters"),
-    )?;
-    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
-    {
-        return Err(syn::Error::new_spanned(
-            &signature.inputs,
-            format!("`{name}` must consume `self`"),
-        ));
-    }
-
-    Ok(Some(method))
 }

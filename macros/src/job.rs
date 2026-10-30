@@ -145,7 +145,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     let ty = &implementation.self_ty;
 
     let owner = quote!(<Self as ::laravel::queue::Job>::NAME);
-    let handler = queue::method(&implementation, "handle")?
+    let handler = syntax::consuming_method(&implementation, "handle")?
         .ok_or_else(|| syn::Error::new_spanned(&implementation.self_ty, "a job requires an async `handle` method"))?;
     let handle = queue::call(
         quote!(<#ty>::handle),
@@ -155,7 +155,7 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         owner.clone(),
         "`handle` takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: a job's data belongs in its fields",
     )?;
-    let failed = queue::method(&implementation, "failed")?
+    let failed = syntax::consuming_method(&implementation, "failed")?
         .map(|failed| {
             let call = queue::call(
                 quote!(<#ty>::failed),

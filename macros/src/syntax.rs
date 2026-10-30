@@ -4,7 +4,10 @@ use std::fmt::Display;
 
 use proc_macro2::Span;
 use syn::spanned::Spanned;
-use syn::{Expr, ExprLit, GenericArgument, Ident, ItemImpl, Lit, LitStr, PathArguments, ReturnType, Signature, Type};
+use syn::{
+    Expr, ExprLit, FnArg, GenericArgument, Ident, ImplItem, ImplItemFn, ItemImpl, Lit, LitStr, PathArguments,
+    ReturnType, Signature, Type,
+};
 
 /// Fail with `message` at the signature unless the function is async, safe, not `const`, and has
 /// no ABI, generic parameters or variadic arguments.
@@ -105,4 +108,29 @@ pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<LitStr> {
             format!("`{option}` is a string, such as `{option} = \"podcasts\"`"),
         )),
     }
+}
+
+/// The impl's async method `name`, which must consume `self`.
+pub(crate) fn consuming_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
+    let Some(method) = implementation.items.iter().find_map(|item| match item {
+        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
+        _ => None,
+    }) else {
+        return Ok(None);
+    };
+
+    let signature = &method.sig;
+    require_async(
+        signature,
+        format!("`{name}` must be a safe async method without generic parameters"),
+    )?;
+    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
+    {
+        return Err(syn::Error::new_spanned(
+            &signature.inputs,
+            format!("`{name}` must consume `self`"),
+        ));
+    }
+
+    Ok(Some(method))
 }

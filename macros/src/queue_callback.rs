@@ -158,9 +158,9 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     let ident = syntax::inherent_impl(&implementation, "callback")?;
     let ty = &implementation.self_ty;
 
-    let then = queue::method(&implementation, "then")?;
-    let catch = queue::method(&implementation, "catch")?;
-    let finally = queue::method(&implementation, "finally")?;
+    let then = syntax::consuming_method(&implementation, "then")?;
+    let catch = syntax::consuming_method(&implementation, "catch")?;
+    let finally = syntax::consuming_method(&implementation, "finally")?;
     let owner = quote!(<Self as ::laravel::queue::Callback>::NAME);
     if then.is_none() && catch.is_none() && finally.is_none() {
         return Err(syn::Error::new_spanned(

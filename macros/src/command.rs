@@ -3,7 +3,7 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, FnArg, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, Token, Type};
+use syn::{Attribute, FnArg, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, PatType, Token, Type};
 
 use crate::syntax::{self, is_dependency, is_mut_reference_to, is_reference_to};
 
@@ -25,11 +25,11 @@ pub(crate) fn expand(options: Options, item: Item) -> syn::Result<TokenStream> {
 fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
     syntax::inherent_impl(&implementation, "command")?;
 
-    let handler = handler(&implementation)?;
+    let handler = syntax::consuming_method(&implementation, "handle")?
+        .ok_or_else(|| syn::Error::new_spanned(&implementation, "a command requires an async `handle` method"))?;
     let signature = &handler.sig;
 
-    let mut console = false;
-    let mut application = false;
+    let mut passed = Vec::new();
     let mut resolve = Vec::new();
     let mut arguments = Vec::new();
     for (index, argument) in signature.inputs.iter().skip(1).enumerate() {
@@ -37,24 +37,8 @@ fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
             unreachable!("only the first argument can be a receiver")
         };
         let ty = &argument.ty;
-        if is_console(ty) {
-            if console {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "`handle` takes at most one `&mut Console`",
-                ));
-            }
-            console = true;
-            arguments.push(quote! { __laravel_console });
-        } else if is_application(ty) {
-            if application {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "`handle` takes at most one `&Application`",
-                ));
-            }
-            application = true;
-            arguments.push(quote! { __laravel_application });
+        if let Some(binding) = provided(argument, &mut passed)? {
+            arguments.push(binding);
         } else {
             let name = format_ident!("__laravel_dependency_{index}");
             resolve.push(quote! {
@@ -130,8 +114,7 @@ impl Options {
 }
 
 enum Parameter<'a> {
-    Console,
-    Application,
+    Provided(TokenStream),
     Dependency(&'a Type),
     Argument(&'a syn::Ident),
 }
@@ -161,8 +144,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         .map(|attribute| quote!(#attribute))
         .collect();
 
-    let mut console = false;
-    let mut application = false;
+    let mut passed = Vec::new();
     let mut fields = Vec::new();
     let mut parameters = Vec::new();
     for input in &mut function.sig.inputs {
@@ -187,22 +169,8 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         argument.attrs = parameter_attributes;
         let ty = &*argument.ty;
 
-        let parameter = if is_console(ty) {
-            if std::mem::replace(&mut console, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "a command takes at most one `&mut Console`",
-                ));
-            }
-            Parameter::Console
-        } else if is_application(ty) {
-            if std::mem::replace(&mut application, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "a command takes at most one `&Application`",
-                ));
-            }
-            Parameter::Application
+        let parameter = if let Some(binding) = provided(argument, &mut passed)? {
+            Parameter::Provided(binding)
         } else if is_dependency(ty) {
             Parameter::Dependency(ty)
         } else {
@@ -230,8 +198,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         .iter()
         .enumerate()
         .map(|(index, parameter)| match parameter {
-            Parameter::Console => quote!(__laravel_console),
-            Parameter::Application => quote!(__laravel_application),
+            Parameter::Provided(binding) => binding.clone(),
             Parameter::Dependency(ty) => {
                 let binding = format_ident!("__laravel_dependency_{index}");
                 resolve.push(quote_spanned! {ty.span()=>
@@ -299,39 +266,24 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
     })
 }
 
-fn handler(implementation: &ItemImpl) -> syn::Result<&ImplItemFn> {
-    let handler = implementation
-        .items
-        .iter()
-        .find_map(|item| match item {
-            ImplItem::Fn(method) if method.sig.ident == "handle" => Some(method),
-            _ => None,
-        })
-        .ok_or_else(|| syn::Error::new_spanned(implementation, "a command requires an async `handle` method"))?;
-
-    let signature = &handler.sig;
-    syntax::require_async(
-        signature,
-        "`handle` must be a safe async method without generic parameters",
-    )?;
-
-    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
-    {
+/// The binding for a `&mut Console` or `&Application` argument, each of which a command takes at most once.
+fn provided(argument: &PatType, passed: &mut Vec<&'static str>) -> syn::Result<Option<TokenStream>> {
+    let (name, binding) = if is_mut_reference_to(&argument.ty, "Console") {
+        ("&mut Console", quote!(__laravel_console))
+    } else if is_reference_to(&argument.ty, "Application") {
+        ("&Application", quote!(__laravel_application))
+    } else {
+        return Ok(None);
+    };
+    if passed.contains(&name) {
         return Err(syn::Error::new_spanned(
-            &signature.inputs,
-            "`handle` must consume `self`",
+            argument,
+            format!("a command takes at most one `{name}`"),
         ));
     }
+    passed.push(name);
 
-    Ok(handler)
-}
-
-fn is_console(ty: &Type) -> bool {
-    is_mut_reference_to(ty, "Console")
-}
-
-fn is_application(ty: &Type) -> bool {
-    is_reference_to(ty, "Application")
+    Ok(Some(binding))
 }
 
 #[cfg(test)]
