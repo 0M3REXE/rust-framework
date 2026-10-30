@@ -454,6 +454,12 @@ impl Definition {
         std::iter::once(declared).chain(self.aliases.iter().map(String::as_str))
     }
 
+    /// The first of the declared name and its aliases that `object` has, with its value.
+    fn submitted<'a, 'v>(&'a self, declared: &'a str, object: &'v Map<String, Value>) -> Option<(&'a str, &'v Value)> {
+        self.names(declared)
+            .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
+    }
+
     fn each(&self) -> Option<&Each> {
         match &self.children {
             Some(Children::Each(each)) => Some(each),
@@ -777,9 +783,8 @@ impl Rules {
             }
 
             let (name, value) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, Some(value))))
-                .unwrap_or((declared_name, None));
+                .submitted(declared_name, object)
+                .map_or((declared_name.as_str(), None), |(name, value)| (name, Some(value)));
             let path = child_path(prefix, name);
             if name != declared_name {
                 validation
@@ -876,10 +881,7 @@ impl Rules {
 
     fn collect_password_paths(&self, object: &Map<String, Value>, prefix: &str, paths: &mut Vec<String>) {
         for (declared_name, definition) in &self.0 {
-            let Some((name, value)) = definition
-                .names(declared_name)
-                .find_map(|name| crate::http::input::get(object, name).map(|value| (name, value)))
-            else {
+            let Some((name, value)) = definition.submitted(declared_name, object) else {
                 continue;
             };
             let path = child_path(prefix, name);
