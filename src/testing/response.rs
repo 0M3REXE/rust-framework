@@ -175,10 +175,11 @@ impl TestResponse {
     }
 
     fn plaintext(&self, cookie: &cookie::Cookie<'_>) -> String {
-        let decrypted = self.application.encrypter().ok().and_then(|encrypter| {
-            let decrypted = encrypter.decrypt_string(cookie.value()).ok()?;
-            crate::cookie::validate_prefix(cookie.name(), &decrypted, encrypter).map(str::to_owned)
-        });
+        let decrypted = self
+            .application
+            .encrypter()
+            .ok()
+            .and_then(|encrypter| crate::cookie::decrypt_value(cookie.name(), cookie.value(), encrypter));
 
         decrypted.unwrap_or_else(|| cookie.value().to_owned())
     }

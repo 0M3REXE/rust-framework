@@ -120,7 +120,7 @@ macro_rules! header_methods {
         /// let redirect = Redirect::to("/").with_cookie(("theme", "dark"));
         /// ```
         pub fn with_cookie(mut self, cookie: impl Into<$crate::cookie::Cookie>) -> Self {
-            $crate::cookie::attach(&mut self, cookie.into(), false);
+            $crate::cookie::attach(&mut self, cookie.into());
             self
         }
 
@@ -137,7 +137,7 @@ macro_rules! header_methods {
         ///     .without_cookie(Cookie::new("tour", "").path("/admin"));
         /// ```
         pub fn without_cookie(mut self, cookie: impl Into<$crate::cookie::Removal>) -> Self {
-            $crate::cookie::attach(&mut self, cookie.into().0, true);
+            $crate::cookie::attach(&mut self, cookie.into().0);
             self
         }
 

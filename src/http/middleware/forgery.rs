@@ -4,7 +4,7 @@ use http::{Method, header};
 use subtle::ConstantTimeEq;
 
 use super::{Middleware, Next};
-use crate::cookie::{to_header, validate_prefix};
+use crate::cookie::{decrypt_value, to_header};
 use crate::error::{Result, abort_with};
 use crate::http::{Request, Response, upload};
 use crate::session::{Session, session_cookie};
@@ -171,11 +171,5 @@ fn xsrf_token(request: &Request) -> Result<Option<String>> {
     };
 
     // Validate the encrypted cookie's name prefix so only the XSRF-TOKEN cookie's value is accepted...
-    let encrypter = request.encrypter()?;
-    let token = encrypter
-        .decrypt_string(encrypted)
-        .ok()
-        .and_then(|value| validate_prefix(XSRF_COOKIE, &value, encrypter).map(str::to_owned));
-
-    Ok(token)
+    Ok(decrypt_value(XSRF_COOKIE, encrypted, request.encrypter()?))
 }

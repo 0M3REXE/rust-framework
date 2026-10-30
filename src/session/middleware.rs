@@ -10,7 +10,7 @@ use crate::config::Config;
 use crate::config::app::Environment;
 use crate::config::session::Session as SessionConfig;
 use crate::context::Context;
-use crate::cookie::CookiesDecrypted;
+use crate::cookie::EncryptCookies;
 use crate::crypt::Encrypter;
 use crate::error::Result;
 use crate::http::middleware::{Middleware, Next};
@@ -203,12 +203,12 @@ impl Backend {
 }
 
 fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
-    match request.extension::<CookiesDecrypted>() {
+    match request.extension::<EncryptCookies>() {
         None => crate::abort!(
             500,
             "the `cookie` session driver requires the EncryptCookies middleware"
         ),
-        Some(cookies) if !cookies.decrypted(cookie) => crate::abort!(
+        Some(cookies) if !cookies.encrypts(cookie) => crate::abort!(
             500,
             "the `cookie` session driver requires the `{cookie}` cookie to be encrypted: remove it from `EncryptCookies::except`"
         ),
@@ -220,12 +220,10 @@ fn ensure_cookie_is_encrypted(request: &Request, cookie: &str) -> Result<()> {
 /// elsewhere, since the user's next request would silently start an empty session.
 fn ensure_browsers_keep(cookie: &cookie::Cookie<'_>, encrypter: &Encrypter, config: &Config) -> Result<()> {
     // EncryptCookies encrypts the value on the way out, so measure the value it will send...
-    let plaintext = format!(
-        "{}{}",
-        crate::cookie::prefix(cookie.name(), encrypter.key()),
-        cookie.value()
+    let sent = cookie::Cookie::new(
+        cookie.name(),
+        crate::cookie::encrypt_value(cookie.name(), cookie.value(), encrypter)?,
     );
-    let sent = cookie::Cookie::new(cookie.name(), encrypter.encrypt_string(&plaintext)?);
     let size = sent.encoded().to_string().len();
     if size <= BROWSER_COOKIE_LIMIT {
         return Ok(());

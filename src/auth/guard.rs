@@ -14,7 +14,7 @@ use super::{
     SESSION_KEY,
 };
 use crate::container::Services;
-use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
+use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::hash::{self, MAX_PASSWORD_BYTES, Password};
@@ -335,8 +335,8 @@ impl<U: Authenticatable> Auth<U> {
                 let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
-                    .get::<CookiesDecrypted>()
-                    .filter(|cookies| cookies.decrypted(COOKIE))
+                    .get::<EncryptCookies>()
+                    .filter(|cookies| cookies.encrypts(COOKIE))
                     .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == COOKIE))
                     .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
 
@@ -719,7 +719,7 @@ impl<U: Authenticatable> Auth<U> {
         if (state.remembered.is_some() || self.current().remember_token.is_some())
             && let Some(cookies) = &state.cookies
         {
-            cookies.forget(COOKIE);
+            cookies.queue(Removal::from(COOKIE).0);
         }
     }
 

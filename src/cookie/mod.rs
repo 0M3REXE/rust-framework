@@ -47,43 +47,22 @@ pub struct EncryptCookies {
     except: Arc<[String]>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct CookiesDecrypted {
-    except: Arc<[String]>,
-}
-
-impl CookiesDecrypted {
-    pub(crate) fn decrypted(&self, name: &str) -> bool {
-        !excepts(&self.except, name)
-    }
-}
-
 /// Cookies to attach to the response, from code that doesn't return it, such as
 /// [`Auth`](crate::auth::Auth)'s remember cookie. `EncryptCookies` attaches them
 /// before it encrypts the response's cookies.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct QueuedCookies(Arc<Mutex<Vec<(Cookie, bool)>>>);
+pub(crate) struct QueuedCookies(Arc<Mutex<Vec<Cookie>>>);
 
 impl QueuedCookies {
     pub(crate) fn queue(&self, cookie: Cookie) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((cookie, false));
-    }
-
-    pub(crate) fn forget(&self, name: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((Cookie::new(name.to_owned(), String::new()), true));
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push(cookie);
     }
 
     fn attach_to(&self, response: &mut Response) {
         let cookies = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
 
-        for (cookie, removal) in cookies {
-            attach(response, cookie, removal);
+        for cookie in cookies {
+            attach(response, cookie);
         }
     }
 }
@@ -99,10 +78,6 @@ impl PlaintextCookies {
     }
 }
 
-fn excepts(except: &[String], name: &str) -> bool {
-    except.iter().any(|except| except == name)
-}
-
 impl EncryptCookies {
     /// Encrypt every cookie except these.
     pub fn except<I, S>(names: I) -> Self
@@ -115,54 +90,36 @@ impl EncryptCookies {
         }
     }
 
-    fn is_excepted(&self, name: &str) -> bool {
-        excepts(&self.except, name)
+    /// Whether the middleware encrypts the cookie with this name.
+    pub(crate) fn encrypts(&self, name: &str) -> bool {
+        !self.except.iter().any(|except| except == name)
     }
 
     fn decrypt(&self, request: &mut Request, encrypter: &Encrypter) {
         let plaintext = request.extension::<PlaintextCookies>();
-        let cookies: Vec<(String, String)> = parse(request.headers())
+        // Encode again so a decrypted `;` can't split a value in two...
+        let cookies: Vec<String> = parse(request.headers())
             .filter_map(|cookie| {
                 let (name, value) = cookie.name_value();
-                let value = if plaintext.is_some_and(|plaintext| plaintext.contains(name, value)) {
-                    value.to_owned()
-                } else {
-                    self.decrypt_value(name, value, encrypter)?
-                };
+                let value =
+                    if !self.encrypts(name) || plaintext.is_some_and(|plaintext| plaintext.contains(name, value)) {
+                        value.to_owned()
+                    } else {
+                        decrypt_value(name, value, encrypter)?
+                    };
 
-                Some((name.to_owned(), value))
+                Some(::cookie::Cookie::new(name, value).encoded().to_string())
             })
             .collect();
-
-        // Encode again so a decrypted `;` can't split a value in two...
-        let header = cookies
-            .iter()
-            .map(|(name, value)| {
-                ::cookie::Cookie::new(name.as_str(), value.as_str())
-                    .encoded()
-                    .to_string()
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
 
         let headers = request.headers_mut();
         headers.remove(header::COOKIE);
 
         if !cookies.is_empty()
-            && let Ok(value) = HeaderValue::try_from(header)
+            && let Ok(value) = HeaderValue::try_from(cookies.join("; "))
         {
             headers.insert(header::COOKIE, value);
         }
-    }
-
-    fn decrypt_value(&self, name: &str, value: &str, encrypter: &Encrypter) -> Option<String> {
-        if self.is_excepted(name) {
-            return Some(value.to_owned());
-        }
-
-        let decrypted = encrypter.decrypt_string(value).ok()?;
-
-        validate_prefix(name, &decrypted, encrypter).map(str::to_owned)
     }
 
     fn encrypt(&self, headers: &mut HeaderMap, encrypter: &Encrypter) -> Result<()> {
@@ -180,13 +137,12 @@ impl EncryptCookies {
                 continue;
             };
 
-            if self.is_excepted(cookie.name()) {
+            if !self.encrypts(cookie.name()) {
                 headers.append(header::SET_COOKIE, value);
                 continue;
             }
 
-            let plaintext = format!("{}{}", prefix(cookie.name(), encrypter.key()), cookie.value());
-            cookie.set_value(encrypter.encrypt_string(&plaintext)?);
+            cookie.set_value(encrypt_value(cookie.name(), cookie.value(), encrypter)?);
 
             let encrypted = to_header(&cookie).ok_or_else(|| {
                 Error::msg(
@@ -207,9 +163,7 @@ impl Middleware for EncryptCookies {
         let encrypter = request.shared_encrypter()?;
 
         self.decrypt(&mut request, &encrypter);
-        request.extensions_mut().insert(CookiesDecrypted {
-            except: Arc::clone(&self.except),
-        });
+        request.extensions_mut().insert(self.clone());
 
         let queued = QueuedCookies::default();
         request.extensions_mut().insert(queued.clone());
@@ -222,7 +176,7 @@ impl Middleware for EncryptCookies {
     }
 }
 
-pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarget, cookie: Cookie, removal: bool) {
+pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarget, cookie: Cookie) {
     let mut cookie = ::cookie::Cookie::from(cookie);
     let context = crate::context::Context::current();
     let config = context.as_ref().map_or_else(
@@ -231,10 +185,6 @@ pub(crate) fn attach(target: &mut impl crate::http::response_headers::HeaderTarg
     );
 
     apply_defaults(&mut cookie, &config);
-
-    if removal {
-        cookie.make_removal();
-    }
 
     let Some(value) = to_header(&cookie) else {
         target.fail(format!("the `{}` cookie isn't a valid header", cookie.name()));
@@ -319,18 +269,27 @@ pub(crate) fn parse(headers: &HeaderMap) -> impl Iterator<Item = ::cookie::Cooki
         .map(::cookie::Cookie::into_owned)
 }
 
-pub(crate) fn prefix(name: &str, key: &[u8]) -> String {
+/// Encrypt a cookie's value, prefixed with a MAC of its name so it can't move to another cookie.
+pub(crate) fn encrypt_value(name: &str, value: &str, encrypter: &Encrypter) -> Result<String> {
+    Ok(encrypter.encrypt_string(&format!("{}{value}", prefix(name, encrypter.key())))?)
+}
+
+/// Decrypt a cookie's value, or `None` when it fails to decrypt or was encrypted for another cookie.
+pub(crate) fn decrypt_value(name: &str, value: &str, encrypter: &Encrypter) -> Option<String> {
+    let decrypted = encrypter.decrypt_string(value).ok()?;
+
+    encrypter
+        .keys()
+        .find_map(|key| decrypted.strip_prefix(prefix(name, key).as_str()))
+        .map(str::to_owned)
+}
+
+fn prefix(name: &str, key: &[u8]) -> String {
     let mut mac = <Hmac<Sha1> as KeyInit>::new_from_slice(key).expect("HMAC accepts keys of any size");
     mac.update(name.as_bytes());
     mac.update(b"v2");
 
     format!("{}|", hex::encode(mac.finalize().into_bytes()))
-}
-
-pub(crate) fn validate_prefix<'a>(name: &str, value: &'a str, encrypter: &Encrypter) -> Option<&'a str> {
-    encrypter
-        .keys()
-        .find_map(|key| value.strip_prefix(prefix(name, key).as_str()))
 }
 
 #[cfg(test)]
@@ -371,8 +330,10 @@ mod tests {
 
         let header = headers.get(header::SET_COOKIE).expect("the cookie is sent");
         let cookie = parse_set_cookie(header).expect("a cookie");
-        let decrypted = encrypter.decrypt_string(cookie.value()).unwrap();
-        assert_eq!(validate_prefix("name", &decrypted, &encrypter), Some("café"));
+        assert_eq!(
+            decrypt_value("name", cookie.value(), &encrypter).as_deref(),
+            Some("café")
+        );
     }
 
     #[test]
@@ -383,8 +344,9 @@ mod tests {
     #[test]
     fn values_moved_to_another_cookie_are_invalid() {
         let encrypter = encrypter();
-        let value = format!("{}hello", prefix("theme", encrypter.key()));
+        let value = encrypt_value("theme", "hello", &encrypter).unwrap();
 
-        assert_eq!(validate_prefix("other", &value, &encrypter), None);
+        assert_eq!(decrypt_value("theme", &value, &encrypter).as_deref(), Some("hello"));
+        assert_eq!(decrypt_value("other", &value, &encrypter), None);
     }
 }
