@@ -3,6 +3,8 @@ use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::{FnArg, Ident, ItemFn, Path, Token};
 
+use crate::syntax;
+
 pub(crate) struct Args {
     app: Option<Path>,
 }
@@ -30,16 +32,10 @@ impl Parse for Args {
 
 pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
     let signature = &function.sig;
-    if !signature.generics.params.is_empty() || signature.generics.where_clause.is_some() {
+    if !syntax::is_plain(signature) {
         return Err(syn::Error::new_spanned(
             signature,
-            "tests cannot have generic parameters",
-        ));
-    }
-    if signature.constness.is_some() || signature.unsafety.is_some() || signature.abi.is_some() {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "tests must be safe, non-const Rust functions",
+            "tests must be safe, non-const Rust functions without generic parameters",
         ));
     }
     if signature.inputs.len() > 1 || signature.inputs.iter().any(|arg| matches!(arg, FnArg::Receiver(_))) {

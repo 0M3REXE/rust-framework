@@ -203,29 +203,14 @@ impl syn::parse::Parse for ChannelOptions {
         }
 
         Ok(Self {
-            name: Some(crate::job::string(&option.value, "name")?),
+            name: Some(crate::syntax::string(&option.value, "name")?),
         })
     }
 }
 
 pub(crate) fn expand_channel(options: ChannelOptions, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "`channel` requires an inherent impl without generic parameters",
-        ));
-    }
+    let ident = crate::syntax::inherent_impl(&implementation, "channel")?;
     let ty = &implementation.self_ty;
-    let Type::Path(path) = &**ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`channel` goes on the impl of a named struct",
-        ));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
     let send = implementation
         .items
         .iter()

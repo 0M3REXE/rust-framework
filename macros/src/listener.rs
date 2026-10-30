@@ -1,14 +1,14 @@
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{
-    Expr, FnArg, GenericArgument, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, Meta, PathArguments, ReturnType,
-    Signature, Token, Type,
+    Expr, FnArg, GenericArgument, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, Meta, PathArguments, Signature, Token,
+    Type,
 };
 
-use crate::job::{self, string};
+use crate::job;
 use crate::syntax::{self, is_dependency, is_reference_to};
 
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
@@ -51,9 +51,9 @@ impl Parse for Args {
             let given = match option {
                 Meta::Path(_) if key == "after_commit" => after_commit.replace(span).is_some(),
                 Meta::Path(_) if key == "queued" => queued.replace(span).is_some(),
-                Meta::NameValue(option) if key == "connection" => {
-                    connection.replace(string(&option.value, "connection")?).is_some()
-                }
+                Meta::NameValue(option) if key == "connection" => connection
+                    .replace(syntax::string(&option.value, "connection")?)
+                    .is_some(),
                 Meta::NameValue(option) if key == "delay" => delay.replace(option.value).is_some(),
                 Meta::NameValue(_) if JOB_OPTIONS.contains(&key.as_str()) => {
                     job_options.push(option);
@@ -264,7 +264,7 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         });
     }
     if let Some(middleware) = function(&implementation, "middleware", false)? {
-        let group = quote_spanned! {output_span(&middleware.sig)=>
+        let group = quote_spanned! {syntax::output_span(&middleware.sig)=>
             ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)
         };
         methods.push(quote! {
@@ -290,7 +290,8 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         }
     }
     if let Some(debounce_id) = debounce_id {
-        let id = quote_spanned! {output_span(&debounce_id.sig)=> ::std::string::ToString::to_string(&__laravel_id)};
+        let id =
+            quote_spanned! {syntax::output_span(&debounce_id.sig)=> ::std::string::ToString::to_string(&__laravel_id)};
         methods.push(quote! {
             fn debounce_id(__laravel_event: &Self::Event) -> ::std::string::String {
                 let __laravel_id = <#ty>::debounce_id(__laravel_event);
@@ -494,14 +495,7 @@ fn resolve_arguments(signature: &Signature, failed: bool) -> syn::Result<(Vec<To
 }
 
 fn into_result(signature: &Signature) -> TokenStream {
-    quote_spanned! {output_span(signature)=> ::laravel::queue::JobResult::into_result(__laravel_output)}
-}
-
-fn output_span(signature: &Signature) -> Span {
-    match &signature.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => signature.ident.span(),
-    }
+    quote_spanned! {syntax::output_span(signature)=> ::laravel::queue::JobResult::into_result(__laravel_output)}
 }
 
 #[cfg(test)]

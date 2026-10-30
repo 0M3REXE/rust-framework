@@ -2,9 +2,9 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::spanned::Spanned;
-use syn::{FnArg, ImplItemFn, Item, ItemFn, ItemImpl, Meta, ReturnType, Type};
+use syn::{FnArg, ImplItemFn, Item, ItemFn, ItemImpl, Meta, Type};
 
-use crate::job::{method, string};
+use crate::job::method;
 use crate::syntax::{self, is_dependency, is_reference_to};
 
 #[derive(Default)]
@@ -19,7 +19,7 @@ impl Parse for Options {
         }
         match input.parse::<Meta>()? {
             Meta::NameValue(option) if option.path.is_ident("name") && input.is_empty() => Ok(Self {
-                name: Some(string(&option.value, "name")?),
+                name: Some(syntax::string(&option.value, "name")?),
             }),
             option => Err(syn::Error::new_spanned(
                 option,
@@ -173,23 +173,8 @@ impl Kind {
 }
 
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "`callback` requires an inherent impl without generic parameters",
-        ));
-    }
+    let ident = syntax::inherent_impl(&implementation, "callback")?;
     let ty = &implementation.self_ty;
-    let Type::Path(path) = &**ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`callback` goes on the impl of a named struct or enum",
-        ));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
     let then = method(&implementation, "then")?;
     let catch = method(&implementation, "catch")?;
@@ -333,10 +318,7 @@ fn call(ty: &Type, method: &ImplItemFn, kind: Kind) -> syn::Result<(TokenStream,
         }
     }
 
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let result = quote_spanned! {output=> ::laravel::queue::JobResult::into_result(__laravel_output)};
 
     Ok((

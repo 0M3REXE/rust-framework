@@ -3,7 +3,7 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Attribute, FnArg, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, ReturnType, Token, Type};
+use syn::{Attribute, FnArg, ImplItem, ImplItemFn, Item, ItemFn, ItemImpl, LitStr, Meta, Pat, Token, Type};
 
 use crate::syntax::{self, is_dependency, is_mut_reference_to, is_reference_to};
 
@@ -23,15 +23,7 @@ pub(crate) fn expand(options: Options, item: Item) -> syn::Result<TokenStream> {
 }
 
 fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "`command` requires an inherent impl without generic parameters",
-        ));
-    }
+    syntax::inherent_impl(&implementation, "command")?;
 
     let handler = handler(&implementation)?;
     let signature = &handler.sig;
@@ -78,10 +70,7 @@ fn expand_impl(implementation: ItemImpl) -> syn::Result<TokenStream> {
         .iter()
         .filter(|attribute| attribute.path().is_ident("cfg"));
 
-    let output = match &signature.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => signature.ident.span(),
-    };
+    let output = syntax::output_span(signature);
     let result = quote_spanned! {output=> ::laravel::console::CommandResult::into_result(__laravel_output)};
 
     Ok(quote! {
@@ -254,10 +243,7 @@ fn expand_function(options: Options, mut function: ItemFn) -> syn::Result<TokenS
         })
         .collect();
 
-    let output = match &function.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => function.sig.ident.span(),
-    };
+    let output = syntax::output_span(&function.sig);
     let result = quote_spanned! {output=> ::laravel::console::CommandResult::into_result(__laravel_output)};
 
     let command_name = options.name.iter().map(|name| quote!(name = #name));

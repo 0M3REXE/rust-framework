@@ -3,7 +3,7 @@ use quote::{format_ident, quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
-use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, ReturnType, Token, Type};
+use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Token, Type};
 
 use crate::syntax::{self, is_dependency, is_reference_to};
 
@@ -35,9 +35,9 @@ impl Parse for Options {
             }
             let value = &option.value;
             match key.as_str() {
-                "name" => options.name = Some(string(value, "name")?),
+                "name" => options.name = Some(syntax::string(value, "name")?),
                 "queue" => {
-                    let queue = string(value, "queue")?;
+                    let queue = syntax::string(value, "queue")?;
                     options.setters.push(quote!(.queue(#queue)));
                 }
                 "tries" => {
@@ -98,18 +98,6 @@ fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
     }
 }
 
-pub(crate) fn string(value: &Expr, option: &str) -> syn::Result<syn::LitStr> {
-    match value {
-        Expr::Lit(ExprLit {
-            lit: Lit::Str(value), ..
-        }) if !value.value().is_empty() => Ok(syn::LitStr::new(&value.value(), value.span())),
-        _ => Err(syn::Error::new_spanned(
-            value,
-            format!("`{option}` is a string, such as `{option} = \"podcasts\"`"),
-        )),
-    }
-}
-
 enum Parameter<'a> {
     Attempt,
     Error,
@@ -117,23 +105,8 @@ enum Parameter<'a> {
 }
 
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
-    if implementation.trait_.is_some()
-        || !implementation.generics.params.is_empty()
-        || implementation.generics.where_clause.is_some()
-    {
-        return Err(syn::Error::new_spanned(
-            &implementation,
-            "`job` requires an inherent impl without generic parameters",
-        ));
-    }
+    let ident = syntax::inherent_impl(&implementation, "job")?;
     let ty = &implementation.self_ty;
-    let Type::Path(path) = &**ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`job` goes on the impl of a named struct or enum",
-        ));
-    };
-    let ident = &path.path.segments.last().expect("a type path has a segment").ident;
 
     let handler = method(&implementation, "handle")?
         .ok_or_else(|| syn::Error::new_spanned(&implementation.self_ty, "a job requires an async `handle` method"))?;
@@ -262,10 +235,7 @@ fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream
         }
     }
 
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let result = quote_spanned! {output=> ::laravel::queue::JobResult::into_result(__laravel_output)};
 
     Ok(quote! {
@@ -279,10 +249,7 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
     let Some(method) = borrowing_method(implementation, "middleware")? else {
         return Ok(None);
     };
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let group = quote_spanned! {output=> ::laravel::queue::IntoMiddleware::into_group(__laravel_middleware)};
 
     Ok(Some(quote! {
@@ -312,10 +279,7 @@ fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::
     let Some(method) = method else {
         return Ok(None);
     };
-    let output = match &method.sig.output {
-        ReturnType::Type(_, output) => output.span(),
-        ReturnType::Default => method.sig.ident.span(),
-    };
+    let output = syntax::output_span(&method.sig);
     let id = quote_spanned! {output=> ::std::string::ToString::to_string(&__laravel_id)};
 
     Ok(Some(quote! {
