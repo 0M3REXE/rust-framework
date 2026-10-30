@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use http::{Method, StatusCode};
 
-use super::{AuthCache, ErasedGuard, INTENDED, Pages, Registry, RequestGuard, RequestUser};
+use super::{AuthCache, ErasedGuard, INTENDED, Registry, RequestGuard, RequestUser};
 use crate::error::{Error, Result};
 use crate::http::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
@@ -36,57 +36,55 @@ impl Middleware for Authenticate {
             return Ok(next.run(request).await);
         }
 
-        Err(reject_guest(&request, registry.pages)?)
+        Err(unauthenticated())
     }
 }
 
-/// A guest on a route for logged-in users. The exception handler renders it as a redirect to the
-/// login page, or as a `401` without one.
+/// A guest where a logged-in user is needed. The exception handler sends a browser to the login
+/// page, remembering a `GET` request's page for [`Redirect::intended`]. A request that expects
+/// JSON, or an application without a login page, gets a `401`.
 #[derive(Debug, thiserror::Error)]
 #[error("Unauthenticated.")]
-pub(crate) struct Unauthenticated {
-    /// The login page's URL, for a guest that a browser sent.
-    pub(crate) login: Option<String>,
-}
+struct Unauthenticated;
 
-/// The error that rejects a guest: a redirect to the login route, remembering the page they
-/// wanted, or a `401`. Fails when the page can't be remembered or the route has no URL.
-pub(super) fn reject_guest(request: &Request, pages: Pages) -> Result<Error> {
-    let login = pages.login.filter(|_| !request.expects_json());
-    let Some(login) = login else {
-        return Ok(Error::new(401, Unauthenticated { login: None }));
-    };
-
-    if *request.method() == Method::GET {
-        request.session()?.put(INTENDED, request.full_url());
-    }
-
-    let login = route_to(login.handler, ())?;
-
-    Ok(Error::new(401, Unauthenticated { login: Some(login) }))
+/// The error that rejects a guest.
+#[track_caller]
+pub(crate) fn unauthenticated() -> Error {
+    Error::new(401, Unauthenticated)
 }
 
 /// The built-in rendering of a rejected guest that a browser sent: a redirect to the login page.
 pub(crate) fn redirect_guest(
     error: &Error,
-    _request: &Request,
-    status: StatusCode,
+    request: &Request,
+    _status: StatusCode,
 ) -> Option<axum::response::Response> {
-    let Unauthenticated { login: Some(login) } = error.downcast_ref()? else {
-        return None;
-    };
-    if status != StatusCode::UNAUTHORIZED {
+    error.downcast_ref::<Unauthenticated>()?;
+    if request.expects_json() {
         return None;
     }
+    let login = super::services(&request.parts().extensions)
+        .ok()?
+        .built::<Registry>()?
+        .pages
+        .login?;
 
-    Some(crate::http::IntoResponse::into_response(Redirect::to(login.clone())).into_http())
+    let redirect = || -> Result<Redirect> {
+        if *request.method() == Method::GET {
+            request.session()?.put(INTENDED, request.full_url());
+        }
+
+        Ok(Redirect::to(route_to(login.handler, ())?))
+    };
+
+    Some(crate::http::IntoResponse::into_response(redirect()).into_http())
 }
 
 impl Authenticate {
     /// Lets through only requests that a [`RequestGuard`] authenticates, such as by an API key.
-    /// Others get a `401`. The middleware resolves the guard from the container, so register it
-    /// as a service, such as by deriving `Service`. On these routes, [`Auth`](super::Auth) returns the user the
-    /// guard found.
+    /// Others get what [`Authenticate`] gives a guest. The middleware resolves the guard from the
+    /// container, so register it as a service, such as by deriving `Service`. On these routes,
+    /// [`Auth`](super::Auth) returns the user the guard found.
     ///
     /// ```no_run
     /// # use laravel::auth::{Authenticatable, RequestGuard};
@@ -132,7 +130,7 @@ impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
         if request.extension::<RequestUser<G::User>>().is_none() {
             let guard = super::services(&request.parts().extensions)?.resolve::<G>().await?;
             let Some(user) = guard.user(&request).await? else {
-                return Err(crate::abort_with(401, "Unauthenticated."));
+                return Err(unauthenticated());
             };
 
             if let Some(cache) = request.extension::<AuthCache>() {
@@ -194,7 +192,7 @@ impl Middleware for EnsureEmailIsVerified {
 
         let notice = match registry.guard()?.email_verified(&request).await? {
             Some(true) => return Ok(next.run(request).await),
-            None => return Err(reject_guest(&request, registry.pages)?),
+            None => return Err(unauthenticated()),
             Some(false) => registry.pages.verification_notice.filter(|_| !request.expects_json()),
         };
         let Some(notice) = notice else {

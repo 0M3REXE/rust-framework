@@ -484,7 +484,7 @@ route.middleware(Authenticate::via::<ApiKeys>()).group(|route| {
 });
 ```
 
-If the guard returns `None`, the request gets a `401`. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` return the guard's user in your handlers and in later middleware:
+If the guard returns `None`, the request gets what `Authenticate` gives a guest: a redirect to the login page, or a `401` for a request that expects JSON. Otherwise, `Authenticated<User>`, `Auth<User>`, and `request.user()` return the guard's user in your handlers and in later middleware:
 
 ```rust
 use laravel::auth::Authenticated;
