@@ -37,6 +37,7 @@ use futures_util::FutureExt;
 use futures_util::future::{self, BoxFuture};
 use http::StatusCode;
 use http::request::Parts;
+use tracing::Instrument;
 
 use crate::config::Config;
 use crate::console::Commands;
@@ -764,8 +765,9 @@ struct Slot {
 
 enum State {
     Idle,
-    /// Every caller awaits the same build. The slot keeps the build instead of the first
-    /// caller owning it, so a caller that stops waiting doesn't cancel it for the others.
+    /// Every caller awaits the same build, which runs as a task of its own. A caller that stops
+    /// waiting doesn't cancel it for the others, and a build nobody awaits still finishes, which
+    /// lets go of the application its factory's context holds.
     Building(Build),
     Built(Shared),
 }
@@ -1007,7 +1009,10 @@ impl Services {
                 State::Building(build) => build.clone(),
                 State::Idle => {
                     let scope = BuildScope::new(Product::Service(slot.type_id), Lifetime::Singleton, None);
-                    let build = self.construct(slot, scope).boxed().shared();
+                    let build = tokio::spawn(self.construct(slot, scope).in_current_span());
+                    let build = async move { build.await.unwrap_or_else(|error| Err(error.into())) }
+                        .boxed()
+                        .shared();
                     *state = State::Building(build.clone());
 
                     build

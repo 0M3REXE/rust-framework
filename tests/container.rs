@@ -1937,3 +1937,53 @@ fn providers_routes_are_listed() {
     );
     assert!(app.providers().names().eq(["integration::container::DatabaseProvider"]));
 }
+
+#[tokio::test]
+async fn an_abandoned_build_lets_go_of_the_application() {
+    use std::sync::atomic::AtomicBool;
+
+    use tokio::sync::Notify;
+
+    struct Witness(Arc<AtomicBool>);
+
+    impl Drop for Witness {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let dropped = Arc::new(AtomicBool::new(false));
+    let (entered, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_services({
+            let (dropped, entered, release) = (Arc::clone(&dropped), Arc::clone(&entered), Arc::clone(&release));
+            move |services| {
+                services.instance(Witness(dropped));
+                services.singleton(move |_| {
+                    let (entered, release) = (Arc::clone(&entered), Arc::clone(&release));
+                    async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(Pool)
+                    }
+                });
+            }
+        })
+        .create();
+
+    tokio::select! {
+        _ = app.resolve::<Pool>() => panic!("the factory is still waiting"),
+        () = entered.notified() => {}
+    }
+    release.notify_one();
+    drop(app);
+
+    for _ in 0..100 {
+        if dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the application outlived the build nobody awaited");
+}
