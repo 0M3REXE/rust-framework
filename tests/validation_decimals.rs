@@ -6,7 +6,7 @@ use laravel::config::Env;
 use laravel::http::{Json, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Number, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, Number, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -55,6 +55,7 @@ async fn decimal_places_and_exact_multiples_match_classic_and_explicit_json_poli
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Product {
     #[serde(alias = "cost")]
     #[validate(bail, required, decimal(2), min_value = 0, label = "unit price")]
@@ -81,34 +82,18 @@ struct Product {
     increments: Vec<Option<f64>>,
 }
 
-impl ValidatesRequest for Product {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Catalog {
     #[validate]
     products: Vec<Product>,
 }
 
-impl ValidatesRequest for Catalog {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct FloatPrice {
     #[validate(required, decimal(2))]
     price: f64,
-}
-
-impl ValidatesRequest for FloatPrice {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -116,18 +101,13 @@ async fn decimal_fields_preserve_numeric_json_without_binary_float_conversion() 
     use laravel::numeric::Decimal;
 
     #[derive(Deserialize, Serialize, Validate)]
+    #[validate(public)]
     struct Payment {
         #[validate(required, decimal(2))]
         amount: Decimal,
         #[validate(decimal(2))]
         discount: Option<Decimal>,
         parts: Vec<Decimal>,
-    }
-
-    impl laravel::validation::ValidatesRequest for Payment {
-        async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-            Ok(true)
-        }
     }
 
     let app = Application::configure()

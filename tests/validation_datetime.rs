@@ -7,7 +7,7 @@ use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::Timestamp;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -57,6 +57,7 @@ async fn datetimes_match_classic_or_the_explicit_format_and_precision_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Appointment {
     #[serde(alias = "start")]
     #[validate(required, datetime, label = "start time")]
@@ -78,25 +79,14 @@ struct Appointment {
     slots: Vec<Option<Timestamp>>,
 }
 
-impl ValidatesRequest for Appointment {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Schedule {
     starts_at: Timestamp,
     #[validate]
     primary: Appointment,
     #[validate]
     appointments: Vec<Appointment>,
-}
-
-impl ValidatesRequest for Schedule {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -106,6 +96,7 @@ struct Deadline {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Offer {
     #[serde(alias = "policy")]
     #[validate]
@@ -114,22 +105,11 @@ struct Offer {
     ends_at: Timestamp,
 }
 
-impl ValidatesRequest for Offer {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Raw {
     #[validate(datetime)]
     at: String,
-}
-
-impl ValidatesRequest for Raw {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

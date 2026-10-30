@@ -5,7 +5,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use ulid::Ulid;
@@ -50,6 +50,7 @@ async fn uuid_versions_and_patterns_match_classic_with_explicit_syntax_differenc
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Endpoint {
     #[serde(alias = "account")]
     #[validate(required, uuid = 7, label = "account ID")]
@@ -68,13 +69,8 @@ struct Endpoint {
     ids: Vec<Option<Uuid>>,
 }
 
-impl ValidatesRequest for Endpoint {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct PatternInput {
     #[serde(alias = "product_code")]
     #[validate(bail, required, regex = r"\A[A-Z]{3}-[0-9]{4}\z", label = "product code")]
@@ -94,24 +90,13 @@ struct PatternInput {
     tags: Vec<Option<String>>,
 }
 
-impl ValidatesRequest for PatternInput {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Batch {
     #[validate]
     endpoints: Vec<Endpoint>,
     #[validate]
     products: Vec<PatternInput>,
-}
-
-impl ValidatesRequest for Batch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Validate)]
@@ -124,16 +109,11 @@ struct DecodedItem {
 }
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct DecodedBatch {
     #[serde(alias = "entries")]
     #[validate]
     items: Vec<DecodedItem>,
-}
-
-impl ValidatesRequest for DecodedBatch {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

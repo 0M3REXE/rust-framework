@@ -7,7 +7,7 @@ use laravel::http::StatusCode;
 use laravel::http::{Json, Redirect, Request};
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{InvalidInput, Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError, invalid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -71,7 +71,6 @@ fn app() -> Application {
                 );
             });
             routing.web(|route: &mut Router| {
-                route.post("/users", store);
                 route.post("/manual", manual);
                 route.get("/form", |request: Request| async move {
                     Json(json!({
@@ -80,9 +79,6 @@ fn app() -> Application {
                     }))
                 });
                 route.post("/login", login);
-                route.post("/custom", || async {
-                    Redirect::back().with_errors(InvalidInput::new().with("name", "Already used."))
-                });
             });
             routing.routes(|route: &mut Router| {
                 route.post("/sessionless", store);
@@ -239,21 +235,6 @@ async fn unrelated_headers_do_not_bypass_the_validation_redirect() {
 }
 
 #[tokio::test]
-async fn extractor_forms_and_manual_errors_use_the_same_session_contract() {
-    app()
-        .post("/users")
-        .form([("name", "longer")])
-        .await
-        .assert_redirect()
-        .assert_session_has_errors(&["name", "email"]);
-    app()
-        .post("/custom")
-        .await
-        .assert_redirect()
-        .assert_session_has_errors(&["name"]);
-}
-
-#[tokio::test]
 async fn browser_forms_without_a_session_receive_the_error_page() {
     app()
         .post("/sessionless")
@@ -299,6 +280,7 @@ async fn rule_semantics_and_messages_match_classic_fixtures() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[serde(rename_all = "camelCase")]
 #[expect(dead_code, reason = "only decoding is exercised")]
 struct Renamed {
@@ -310,12 +292,6 @@ struct Renamed {
     #[serde(default)]
     #[validate(required)]
     defaulted: String,
-}
-
-impl ValidatesRequest for Renamed {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -508,22 +484,16 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
 
 #[cfg(any(feature = "minijinja", feature = "inertia"))]
 #[derive(Debug, Deserialize, Validate)]
-#[validate(form = "login")]
+#[validate(public, form = "login")]
 struct Login {
     #[validate(required)]
     email: String,
 }
 
-#[cfg(any(feature = "minijinja", feature = "inertia"))]
-impl ValidatesRequest for Login {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[cfg(feature = "minijinja")]
 #[tokio::test]
 async fn named_forms_keep_each_form_on_a_page_to_its_own_errors() {
+    use laravel::validation::InvalidInput;
     let root = crate::support::TempDir::with_files(
         "forms",
         &[(

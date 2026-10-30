@@ -5,7 +5,7 @@ use laravel::hash::PasswordHash;
 use laravel::http::{Json, Request};
 use laravel::routing::Params;
 use laravel::testing::prelude::*;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
+use laravel::validation::{Rule, Rules, Valid, Validate, ValidationError};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -53,6 +53,7 @@ impl UserProvider for Users {
 }
 
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Registration {
     #[validate(required, email, unique("users"))]
     email: String,
@@ -68,58 +69,32 @@ struct Registration {
     team_slug: Option<String>,
 }
 
-impl ValidatesRequest for Registration {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Profile {
     #[validate(required, unique("users", ignore = user))]
     email: String,
 }
 
-impl ValidatesRequest for Profile {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct EditUser {
     #[validate(required, unique("users", "email", ignore = route("user")))]
     email: String,
 }
 
-impl ValidatesRequest for EditUser {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct EditTeam {
     #[validate(required, unique("teams", "name", ignore = route("team", "slug")))]
     name: String,
 }
 
-impl ValidatesRequest for EditTeam {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct RenameTeam {
     #[validate(required, max_length = 10)]
     name: String,
-}
-
-impl ValidatesRequest for RenameTeam {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 async fn register(Valid(registration): Valid<Registration>) -> Json<Value> {

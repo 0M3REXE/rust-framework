@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -51,6 +51,7 @@ async fn numeric_field_comparisons_and_complete_messages_match_classic() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct PriceRange {
     #[serde(alias = "low")]
     #[validate(required, label = "Minimum price")]
@@ -68,25 +69,14 @@ struct PriceRange {
     samples: Vec<Option<f64>>,
 }
 
-impl ValidatesRequest for PriceRange {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Catalog {
     minimum: u64,
     #[validate]
     price: PriceRange,
     #[validate]
     ranges: Vec<PriceRange>,
-}
-
-impl ValidatesRequest for Catalog {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -96,6 +86,7 @@ struct Limits {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Offer {
     #[serde(alias = "prices")]
     #[validate]
@@ -104,24 +95,13 @@ struct Offer {
     amount: u64,
 }
 
-impl ValidatesRequest for Offer {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct DefaultRange {
     #[serde(default)]
     minimum: u64,
     #[validate(gte("minimum"))]
     maximum: u64,
-}
-
-impl ValidatesRequest for DefaultRange {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
