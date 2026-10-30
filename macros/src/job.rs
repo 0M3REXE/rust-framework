@@ -104,6 +104,11 @@ impl Parse for Options {
 }
 
 impl Options {
+    /// The name `name = ".."` gives, if any.
+    pub(crate) const fn name(&self) -> Option<&syn::LitStr> {
+        self.name.as_ref()
+    }
+
     /// The `NAME` and `options` items of a job, or of a queued listener's job.
     pub(crate) fn items(&self, ident: &syn::Ident) -> TokenStream {
         let name = self.name.as_ref().map_or_else(

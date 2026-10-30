@@ -48,6 +48,7 @@ pub mod redis;
 pub(crate) mod section;
 pub mod server;
 pub mod session;
+pub mod slack;
 pub mod sms;
 mod unknown_value;
 
@@ -208,6 +209,8 @@ pub struct Config {
     pub redis: redis::Redis,
     /// Serving the application: its address, and how it shuts down.
     pub server: server::Server,
+    /// The Slack bot token and signing secret.
+    pub slack: slack::Slack,
     /// Named SMS senders and the default `from` number.
     pub sms: sms::Sms,
     /// The application's own sections, by type.
@@ -242,6 +245,7 @@ impl Config {
             queue: queue::Queue::from_env(env),
             redis: redis::Redis::from_env(env),
             server: server::Server::from_env(env),
+            slack: slack::Slack::from_env(env),
             sms: sms::Sms::from_env(env),
             sections: Sections::default(),
             section_problems: IndexMap::new(),

@@ -82,6 +82,7 @@ Examples also assume your own application's types, such as `User` and `Users`, a
 - [Lottery](lottery.md)
 - [Mail](mail.md)
 - [Notifications](notifications.md)
+- [Slack](slack.md)
 - [SMS](sms.md)
 - [Processes](processes.md)
 - [Queues](queues.md)

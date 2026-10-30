@@ -1266,7 +1266,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 <a name="differs-notifications"></a>
 ### Notifications
 
-[Notifications](notifications.md) send email, text messages, and messages on package channels. The compiler checks each notification's channels.
+[Notifications](notifications.md) send email, text messages, [Slack](slack.md) messages, and messages on package channels. The compiler checks each notification's channels.
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
@@ -1282,6 +1282,11 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `Notification::fake()` with `assertSentTo($user, InvoicePaid::class)` | `notification::fake()` with `assert_sent_to::<InvoicePaid>(&user)`. `assert_sent_to_where` predicates read the rendered `mail()` and `sms()` |
 | A custom channel class with `send($notifiable, $notification)`, which calls a `toSlack` method on the notification | A unit struct with `#[notification::channel]` on an `impl` that holds `async fn send(route, message)`. The notification marks the method that builds the message with `#[via(Slack)]`, and the compiler checks that the method exists |
 | `routeNotificationForSlack` on the notifiable | `impl Receives<Slack> for User`, whose `route` method returns the route, or `None` to skip the channel |
+| `laravel/slack-notification-channel`, whose `toSlack` builds a `SlackMessage` with closures, as in `sectionBlock(fn ($block) => ..)` | Built in. `slack` returns a `slack::Message` built from values, as in `.section(Section::new(..).field(..))`. Every string is escaped unless it's `slack::Markdown`, which `slack::markdown!`, `slack::mention`, and `slack::link` return |
+| `routeNotificationForSlack` returns a channel, a `SlackRoute` with a token, or a webhook URL | `impl ReceivesSlack for Team`, whose `slack_route` returns `Route::channel(id).token(..)` or `Route::webhook(url)` |
+| `services.slack.notifications.bot_user_oauth_token` and `services.slack.notifications.channel` | `SLACK_BOT_TOKEN`, or `SLACK_BOT_USER_OAUTH_TOKEN`. There's no default channel: each route names its channel |
+| Slack's interactive buttons and menus need your own controller | `Button::action` and menus run `#[slack::action]` structs, through `slack::interactions` with `SLACK_SIGNING_SECRET` |
+| `$message->dd()` opens the Block Kit Builder | `dbg!(message.builder_url())` |
 | The `database` and `broadcast` channels | Not built yet |
 
 <a name="differs-sms"></a>

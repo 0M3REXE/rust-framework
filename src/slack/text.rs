@@ -1,0 +1,193 @@
+use std::fmt;
+
+use serde_json::{Value, json};
+
+use crate::time::Timestamp;
+
+/// Text in Slack's markdown, `mrkdwn`, that Laravel Omega sends as it is.
+///
+/// Every other string a message takes is escaped, so a user named `<!channel>` can't ping a
+/// whole channel. [`markdown!`](super::markdown), [`mention`], [`link`], and [`date`] return
+/// `Markdown`, and so does [`Markdown::raw`] for markup you write yourself:
+///
+/// ```
+/// use laravel::slack::{self, Markdown};
+///
+/// let deployed = slack::markdown!("*{}* deployed {}", "Taylor", slack::link("https://forge.test/sites/1", "forge.test"));
+/// let alert = Markdown::raw("<!here> The deploy failed.");
+///
+/// assert_eq!(deployed.as_str(), "*Taylor* deployed <https://forge.test/sites/1|forge.test>");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Markdown(String);
+
+impl Markdown {
+    /// Markup to send as it is, such as `<!here>`. Never pass it text that users wrote.
+    pub fn raw(markup: impl Into<String>) -> Self {
+        Self(markup.into())
+    }
+
+    /// The markup.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn __formatted(markup: String) -> Self {
+        Self(markup)
+    }
+}
+
+/// A value that becomes Slack markdown: [`Markdown`] as it is, and anything else that
+/// implements [`Display`](fmt::Display) with `&`, `<`, and `>` escaped.
+pub trait IntoMarkdown {
+    /// The value as Slack markdown.
+    fn into_markdown(self) -> Markdown;
+}
+
+impl IntoMarkdown for Markdown {
+    fn into_markdown(self) -> Markdown {
+        self
+    }
+}
+
+impl IntoMarkdown for &Markdown {
+    fn into_markdown(self) -> Markdown {
+        self.clone()
+    }
+}
+
+impl<T: fmt::Display> IntoMarkdown for T {
+    fn into_markdown(self) -> Markdown {
+        Markdown(escape(&self.to_string()))
+    }
+}
+
+/// Escape the three characters Slack reads as markup, as its formatting guide asks...
+pub(super) fn escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            character => escaped.push(character),
+        }
+    }
+
+    escaped
+}
+
+/// A mention of a Slack user by their ID, as in `slack::mention("U0123ABC")`, which notifies them.
+#[must_use]
+pub fn mention(user_id: &str) -> Markdown {
+    Markdown(format!("<@{}>", link_part(user_id)))
+}
+
+/// A link with its own label: `slack::link(url, "View invoice")`. The label is escaped.
+#[must_use]
+pub fn link(url: &str, label: impl IntoMarkdown) -> Markdown {
+    Markdown(format!("<{}|{}>", link_part(url), label.into_markdown().0))
+}
+
+/// A date and time that each reader sees in their own time zone, such as "Oct 30th at 4:05 PM".
+/// Clients that can't show it read it in UTC instead.
+#[must_use]
+pub fn date(timestamp: impl Into<Timestamp>) -> Markdown {
+    let timestamp = timestamp.into();
+    let fallback = timestamp.strftime("%Y-%m-%d %H:%M UTC");
+
+    Markdown(format!(
+        "<!date^{}^{{date_short_pretty}} at {{time}}|{fallback}>",
+        timestamp.as_second()
+    ))
+}
+
+/// Keep a value from closing the `<..>` it sits in or starting a label...
+fn link_part(value: &str) -> String {
+    value.replace('|', "%7C").replace('<', "%3C").replace('>', "%3E")
+}
+
+/// A `markdown!` argument, which formats as markdown...
+#[doc(hidden)]
+pub struct __Fragment<'a, T: ?Sized>(pub &'a T);
+
+impl<'a, T: ?Sized> fmt::Debug for __Fragment<'a, T>
+where
+    &'a T: IntoMarkdown,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl<'a, T: ?Sized> fmt::Display for __Fragment<'a, T>
+where
+    &'a T: IntoMarkdown,
+{
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.into_markdown().as_str())
+    }
+}
+
+/// Text for a part of a message, in plain text or markdown.
+#[derive(Debug, Clone)]
+pub(super) enum Text {
+    Plain { text: String },
+    Markdown { text: String },
+}
+
+impl Text {
+    pub(super) fn plain(text: impl Into<String>) -> Self {
+        Self::Plain { text: text.into() }
+    }
+
+    pub(super) fn markdown(text: impl IntoMarkdown) -> Self {
+        Self::Markdown {
+            text: text.into_markdown().0,
+        }
+    }
+
+    pub(super) fn as_str(&self) -> &str {
+        match self {
+            Self::Plain { text } | Self::Markdown { text } => text,
+        }
+    }
+
+    pub(super) fn to_json(&self) -> Value {
+        match self {
+            Self::Plain { text } => json!({ "type": "plain_text", "text": text }),
+            Self::Markdown { text } => json!({ "type": "mrkdwn", "text": text }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_values_are_escaped_and_markdown_is_not() {
+        let name = "<!channel> & co";
+
+        assert_eq!(name.into_markdown().as_str(), "&lt;!channel&gt; &amp; co");
+        assert_eq!(Markdown::raw("<!here>").into_markdown().as_str(), "<!here>");
+        assert_eq!(
+            link("https://x.test/a|b>c", "<b>").as_str(),
+            "<https://x.test/a%7Cb%3Ec|&lt;b&gt;>"
+        );
+        assert_eq!(mention("U1>").as_str(), "<@U1%3E>");
+    }
+
+    #[test]
+    fn dates_fall_back_to_utc() {
+        let timestamp: Timestamp = "2026-10-30T16:05:00Z".parse().unwrap();
+
+        assert_eq!(
+            date(timestamp).as_str(),
+            "<!date^1793376300^{date_short_pretty} at {time}|2026-10-30 16:05 UTC>"
+        );
+    }
+}

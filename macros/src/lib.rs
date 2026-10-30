@@ -17,6 +17,7 @@
 //! - `#[laravel::queue::job]`, `#[laravel::queue::middleware]` and `#[laravel::queue::callback]`
 //! - `laravel::routing::{resource!, debug_handler}`
 //! - `#[laravel::schedule::tasks]`
+//! - `laravel::slack::markdown!` and `#[laravel::slack::action]`
 //! - `laravel::validation::Validate`
 
 mod auth_page;
@@ -47,6 +48,7 @@ mod resource;
 mod schedule;
 mod section;
 mod service;
+mod slack;
 mod status;
 mod syntax;
 mod testing;
@@ -205,6 +207,18 @@ pub fn notification(args: TokenStream, input: TokenStream) -> TokenStream {
 pub fn notification_channel(args: TokenStream, input: TokenStream) -> TokenStream {
     expand(input, |implementation| {
         notification::expand_channel(syn::parse(args)?, implementation)
+    })
+}
+
+#[proc_macro]
+pub fn slack_markdown(input: TokenStream) -> TokenStream {
+    expand(input, |markdown| Ok(slack::expand_markdown(markdown)))
+}
+
+#[proc_macro_attribute]
+pub fn slack_action(args: TokenStream, input: TokenStream) -> TokenStream {
+    expand(input, |implementation| {
+        slack::expand_action(syn::parse(args)?, implementation)
     })
 }
 
