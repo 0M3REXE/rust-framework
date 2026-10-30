@@ -510,6 +510,29 @@ async fn a_batch_that_cant_dispatch_a_job_is_cancelled_and_stops_its_chain_once(
 }
 
 #[tokio::test]
+async fn a_chain_that_cant_go_on_after_its_batch_fails_and_finishes_its_own_batch() {
+    let directory = crate::support::TempDir::new("queue-batches-stuck-continuation");
+    let app = sqlite(&directory, "database").await;
+
+    let id = dispatch(
+        &app,
+        queue::batch(
+            queue::chain(queue::batch([item("inner")]))
+                .then(item("never"))
+                .on_connection("missing")
+                .catch(Note("catch".into())),
+        )
+        .finally(Note("finally".into())),
+    )
+    .await;
+    work(&app, "").await.assert_successful();
+
+    assert_eq!(records(&app).await, ["inner", "catch", "finally"]);
+    let (_, pending, failed) = counts(&app, id).await;
+    assert_eq!((pending, failed), (1, 1), "the chain's steps settle as one failure");
+}
+
+#[tokio::test]
 async fn jobs_add_to_and_cancel_their_batch_and_a_retry_clears_a_failure() {
     let directory = crate::support::TempDir::new("queue-batches-running");
     let app = sqlite(&directory, "database").await;
