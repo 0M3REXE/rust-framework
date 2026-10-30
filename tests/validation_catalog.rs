@@ -1,4 +1,4 @@
-use laravel::validation::{Rule, Rules, ValidatesRequest};
+use laravel::validation::{Rule, Rules};
 use serde_json::{Value, json};
 
 fn fixture_rule(name: &str, args: &Value) -> Rule {
@@ -125,6 +125,7 @@ use serde::{Deserialize, Serialize};
 use crate::support::Invalid;
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Signup {
     #[validate(required, ascii, alpha_dash, lowercase, min_length = 3, max_length = 20)]
     username: String,
@@ -149,12 +150,6 @@ struct Signup {
     tags: Option<Vec<String>>,
     #[validate(missing)]
     admin: Option<Value>,
-}
-
-impl ValidatesRequest for Signup {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {
@@ -228,15 +223,10 @@ struct Shipment {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Shipments {
     #[validate]
     shipments: Vec<Shipment>,
-}
-
-impl ValidatesRequest for Shipments {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]

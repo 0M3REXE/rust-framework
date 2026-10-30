@@ -4,7 +4,7 @@ use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
 use laravel::time::civil::Date;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -55,6 +55,7 @@ async fn calendar_rules_match_classic_or_the_explicit_date_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Booking {
     #[serde(alias = "arrival")]
     #[validate(required, date, label = "arrival date")]
@@ -80,25 +81,14 @@ struct Booking {
     visits: Vec<Option<Date>>,
 }
 
-impl ValidatesRequest for Booking {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Itinerary {
     starts_on: Date,
     #[validate]
     primary: Booking,
     #[validate]
     bookings: Vec<Booking>,
-}
-
-impl ValidatesRequest for Itinerary {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Deserialize, Serialize, Validate)]
@@ -108,6 +98,7 @@ struct Limits {
 }
 
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Offer {
     #[serde(alias = "policy")]
     #[validate]
@@ -119,24 +110,13 @@ struct Offer {
     ends_on: Date,
 }
 
-impl ValidatesRequest for Offer {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct DefaultDates {
     #[serde(default)]
     starts_on: Date,
     #[validate(after_or_equal("starts_on"))]
     ends_on: Date,
-}
-
-impl ValidatesRequest for DefaultDates {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

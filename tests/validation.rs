@@ -299,6 +299,7 @@ async fn rule_semantics_and_messages_match_classic_fixtures() {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[serde(rename_all = "camelCase")]
 #[expect(dead_code, reason = "only decoding is exercised")]
 struct Renamed {
@@ -310,12 +311,6 @@ struct Renamed {
     #[serde(default)]
     #[validate(required)]
     defaulted: String,
-}
-
-impl ValidatesRequest for Renamed {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -508,17 +503,10 @@ async fn inertia_redirects_and_version_reload_preserve_errors() {
 
 #[cfg(any(feature = "minijinja", feature = "inertia"))]
 #[derive(Debug, Deserialize, Validate)]
-#[validate(form = "login")]
+#[validate(public, form = "login")]
 struct Login {
     #[validate(required)]
     email: String,
-}
-
-#[cfg(any(feature = "minijinja", feature = "inertia"))]
-impl ValidatesRequest for Login {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[cfg(feature = "minijinja")]

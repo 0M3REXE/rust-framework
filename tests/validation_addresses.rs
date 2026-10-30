@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Rule, Rules, Valid, Validate, ValidatesRequest};
+use laravel::validation::{Rule, Rules, Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -48,6 +48,7 @@ async fn address_rules_match_classic_or_the_documented_policy() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Contact {
     #[validate(required, email, label = "email address")]
     email: String,
@@ -66,12 +67,6 @@ struct Contact {
     #[serde(default)]
     #[validate(each(url("https", "wss"), messages(url = "Endpoint :position is invalid.")))]
     endpoints: Vec<Option<String>>,
-}
-
-impl ValidatesRequest for Contact {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

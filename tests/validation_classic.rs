@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Valid, Validate, ValidatesRequest};
+use laravel::validation::{Valid, Validate};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -24,15 +24,10 @@ struct Member {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Members {
     #[validate(each)]
     members: Option<Vec<Member>>,
-}
-
-impl ValidatesRequest for Members {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -43,16 +38,11 @@ struct Collection {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Collections {
     #[validate(each)]
     groups: Vec<Collection>,
-}
-
-impl ValidatesRequest for Collections {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

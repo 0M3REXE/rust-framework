@@ -3,7 +3,7 @@ use laravel::config::Env;
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Number, Rule, Rules, Valid, Validate, ValidatesRequest, ValidationError};
+use laravel::validation::{Number, Rule, Rules, Valid, Validate, ValidationError};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -57,6 +57,7 @@ async fn numeric_rules_and_messages_match_classic() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Order {
     #[validate(required, min_value = 1, max_value = 100, label = "order quantity")]
     quantity: u32,
@@ -71,24 +72,13 @@ struct Order {
     measurements: Vec<Option<f64>>,
 }
 
-impl ValidatesRequest for Order {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
-}
-
 #[derive(Deserialize, Validate)]
+#[validate(public)]
 struct Extremes {
     #[validate(between(-170141183460469231731687303715884105728, 170141183460469231731687303715884105727))]
     signed: i128,
     #[validate(min_value = 340282366920938463463374607431768211455)]
     unsigned: u128,
-}
-
-impl ValidatesRequest for Extremes {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 fn app() -> Application {

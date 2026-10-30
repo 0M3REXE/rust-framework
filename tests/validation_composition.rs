@@ -4,7 +4,7 @@ use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::Json;
 use laravel::routing::Router;
 use laravel::testing::MakesHttpRequests;
-use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidatesRequest, ValidationRule};
+use laravel::validation::{Field, Rule, RuleError, Rules, Valid, Validate, ValidationRule};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -33,6 +33,7 @@ struct Shipment {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct Checkout {
     #[validate(min_items = 1, max_items = 2, each)]
     shipments: Vec<Shipment>,
@@ -43,12 +44,6 @@ struct Checkout {
     contact_code: Option<String>,
     #[validate(confirmed)]
     password: Option<String>,
-}
-
-impl ValidatesRequest for Checkout {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 async fn store(Valid(input): Valid<Checkout>) -> Json<Checkout> {
@@ -219,6 +214,7 @@ async fn nested_generic_and_recursive_types_validate_only_submitted_objects() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct BareProfile {
     delivery: String,
     #[serde(alias = "location")]
@@ -229,12 +225,6 @@ struct BareProfile {
     #[validate]
     #[validate(max_items = 2)]
     previous_addresses: Option<Vec<Option<Address>>>,
-}
-
-impl ValidatesRequest for BareProfile {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -286,16 +276,11 @@ async fn bare_validation_combines_child_rules_with_parent_rules_aliases_and_null
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct RequiredNested {
     #[validate(required, nested)]
     address: Option<Address>,
-}
-
-impl ValidatesRequest for RequiredNested {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -320,6 +305,7 @@ async fn required_nested_empty_object_stops_child_rules() {
 }
 
 #[derive(Debug, Deserialize, Serialize, Validate)]
+#[validate(public)]
 struct ConditionalScalars {
     enabled: bool,
     count: u32,
@@ -329,12 +315,6 @@ struct ConditionalScalars {
     label: Option<String>,
     #[validate(required_if("count", 2))]
     explanation: Option<String>,
-}
-
-impl ValidatesRequest for ConditionalScalars {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
@@ -389,18 +369,13 @@ struct Siblings {
 }
 
 #[derive(Debug, Deserialize, Validate)]
+#[validate(public)]
 #[expect(dead_code, reason = "only validation is exercised")]
 struct Scoped {
     #[validate(nested)]
     object: Siblings,
     #[validate(each)]
     items: Vec<Siblings>,
-}
-
-impl ValidatesRequest for Scoped {
-    async fn authorize(_: &laravel::http::Request) -> laravel::Result<bool> {
-        Ok(true)
-    }
 }
 
 #[tokio::test]
