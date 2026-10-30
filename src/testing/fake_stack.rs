@@ -26,6 +26,11 @@ impl<R> FakeStack<R> {
         self.lock().last().cloned()
     }
 
+    /// Every active recording, oldest first.
+    pub(crate) fn recordings(&self) -> Vec<Arc<R>> {
+        self.lock().clone()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<Arc<R>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
