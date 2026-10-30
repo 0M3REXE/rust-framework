@@ -96,19 +96,6 @@ impl fmt::Debug for RedactedHeaders<'_> {
     }
 }
 
-fn value_at_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
-    let mut segments = path.split('.');
-    let mut value = input.get_mut(segments.next()?)?;
-    for segment in segments {
-        value = match value {
-            Value::Object(object) => object.get_mut(segment)?,
-            Value::Array(items) => items.get_mut(segment.parse::<usize>().ok()?)?,
-            _ => return None,
-        };
-    }
-    Some(value)
-}
-
 /// What a request's body holds, by its `Content-Type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BodyKind {
@@ -189,7 +176,7 @@ impl Request {
         let passwords = self.passwords.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut input = self.input.clone();
         for path in PASSWORD_FIELDS.into_iter().chain(passwords.iter().map(String::as_str)) {
-            if let Some(value) = value_at_mut(&mut input, path) {
+            if let Some(value) = input::get_mut(&mut input, path) {
                 *value = Value::from(REDACTED);
             }
         }

@@ -286,12 +286,7 @@ std::thread_local! {
 fn decoded(token: &str) -> Option<UploadedFile> {
     DECODING.with_borrow(|decoding| {
         let (prefix, files) = decoding.as_ref()?;
-        let path = token.strip_prefix(prefix.as_str())?;
-        files
-            .0
-            .iter()
-            .find(|(name, _)| name == path)
-            .map(|(_, file)| file.clone())
+        files.get(token.strip_prefix(prefix.as_str())?).cloned()
     })
 }
 
