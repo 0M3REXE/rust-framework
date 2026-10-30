@@ -32,7 +32,7 @@ impl Application {
     /// It also installs the application's [logger](Self::init_logging). When
     /// a log channel can't be written, such as a `daily` channel whose
     /// directory isn't writable, `run` stops with exit status `1` rather than
-    /// run without logs. If a logger was installed before `run`, `run` keeps it.
+    /// run without logs. If a `tracing` subscriber was installed before `run`, `run` keeps it.
     ///
     /// Once a command finishes, admitted [background work](crate::task::background)
     /// gets up to the `server` section's `shutdown_timeout` to finish before
