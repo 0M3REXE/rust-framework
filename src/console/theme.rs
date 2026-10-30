@@ -224,10 +224,6 @@ impl cliclack::Theme for ConsoleTheme {
         }
     }
 
-    fn info_symbol(&self) -> String {
-        Self::status(Status::Info)
-    }
-
     fn warning_symbol(&self) -> String {
         Self::status(Status::Warning)
     }
@@ -387,14 +383,6 @@ impl cliclack::Theme for ConsoleTheme {
             (false, true) => format!("{indent}{marker}{message}"),
             (false, false) => format!("{indent}{marker}{message}\n{footer}"),
         }
-    }
-
-    fn format_note_with_symbol(&self, _is_outro: bool, _symbol: &str, prompt: &str, message: &str) -> String {
-        let mut note = format!("{} {prompt}\n", self.info_symbol());
-        for line in message.lines() {
-            let _ = writeln!(note, "  {line}");
-        }
-        note
     }
 
     fn format_log_with_spacing(&self, text: &str, symbol: &str, _spacing: bool) -> String {

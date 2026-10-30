@@ -401,17 +401,7 @@ impl Console {
     /// # }
     /// ```
     pub fn note(&mut self, title: impl AsRef<str>, message: impl AsRef<str>) {
-        if self.is_quiet() || self.closed.contains(Stream::Stderr) {
-            return;
-        }
-
-        let result = if self.stderr_colors() != Colors::Plain {
-            self.space_after_prompt()
-                .and_then(|()| cliclack::note(title.as_ref(), message.as_ref()))
-        } else {
-            self.write_status(&format!("{}\n{}", title.as_ref(), message.as_ref()))
-        };
-        self.record(Stream::Stderr, result);
+        self.message(Status::Info, &format!("{}\n{}", title.as_ref(), message.as_ref()));
     }
 
     /// Fail with the error of the first write that failed, such as once
