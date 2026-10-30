@@ -532,7 +532,7 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_json(&self, expected: impl Serialize) -> &Self {
-        self.assert_json_matches(expected, Match::Contains, "contain")
+        self.assert_json_matches(expected, Match::Contains)
     }
 
     /// Assert that the JSON body is exactly the given JSON, with no other keys or
@@ -543,7 +543,7 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_exact_json(&self, expected: impl Serialize) -> &Self {
-        self.assert_json_matches(expected, Match::Exact, "be exactly")
+        self.assert_json_matches(expected, Match::Exact)
     }
 
     /// Assert that the JSON body is the given JSON, with lists in any order and
@@ -554,11 +554,11 @@ impl TestResponse {
     /// Panics when the assertion fails.
     #[track_caller]
     pub fn assert_similar_json(&self, expected: impl Serialize) -> &Self {
-        self.assert_json_matches(expected, Match::Similar, "be, with lists in any order,")
+        self.assert_json_matches(expected, Match::Similar)
     }
 
     #[track_caller]
-    fn assert_json_matches(&self, expected: impl Serialize, matching: Match, wanted: &str) -> &Self {
+    fn assert_json_matches(&self, expected: impl Serialize, matching: Match) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
         let (actual, expected) = match matching {
             Match::Similar => (sorted(&self.json()), sorted(&expected)),
@@ -567,7 +567,8 @@ impl TestResponse {
 
         if let Some(difference) = difference(&actual, &expected, "", matching) {
             panic!(
-                "expected the JSON response to {wanted}:\n{}\n\nbut {difference}, in:\n{}\n\n{}",
+                "expected the JSON response to {}:\n{}\n\nbut {difference}, in:\n{}\n\n{}",
+                matching.wanted(),
                 pretty(&expected),
                 pretty(&actual),
                 self.outline()
@@ -609,11 +610,7 @@ impl TestResponse {
     #[track_caller]
     pub fn assert_json_count_at(&self, path: &str, count: usize) -> &Self {
         let actual = self.json();
-        let value = if path.is_empty() {
-            Some(&actual)
-        } else {
-            descend(&actual, path.split('.'))
-        };
+        let value = descend(&actual, path);
         let length = value.and_then(|value| match value {
             Value::Array(items) => Some(items.len()),
             Value::Object(object) => Some(object.len()),
@@ -648,7 +645,7 @@ impl TestResponse {
     pub fn assert_json_path(&self, path: &str, expected: impl Serialize) -> &Self {
         let expected = serde_json::to_value(expected).expect("the expected JSON should serialize");
         let actual = self.json();
-        let value = descend(&actual, path.split('.'));
+        let value = descend(&actual, path);
 
         assert!(
             value == Some(&expected),
@@ -905,10 +902,9 @@ impl TestResponse {
     /// A session value, by dot-notation key, as the request left the session,
     /// including values it flashed for the next request.
     pub fn session(&self, key: &str) -> Option<&Value> {
-        let mut segments = key.split('.');
-        let first = self.session.as_ref()?.get(segments.next()?)?;
+        let (first, rest) = key.split_once('.').unwrap_or((key, ""));
 
-        descend(first, segments)
+        descend(self.session.as_ref()?.get(first)?, rest)
     }
 
     /// Assert a session value, by dot-notation key, as the request left the
@@ -962,10 +958,9 @@ impl TestResponse {
     /// A value of the view's own data, by dot-notation key, such as `ticket.subject` or
     /// `tickets.0.id`, if the response is a view that received the value.
     pub fn view_data(&self, name: &str) -> Option<&serde_json::Value> {
-        let mut segments = name.split('.');
-        let first = self.view.as_ref()?.data.get(segments.next()?)?;
+        let (first, rest) = name.split_once('.').unwrap_or((name, ""));
 
-        descend(first, segments)
+        descend(self.view.as_ref()?.data.get(first)?, rest)
     }
 
     /// The error the application handled while responding, if any. This is
