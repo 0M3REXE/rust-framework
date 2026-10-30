@@ -190,7 +190,7 @@ impl<'a> Input<'a, '_> {
 
     fn mismatch(&self, message: Message) {
         let message = match self.slot {
-            Slot::Value(Value::Null) => Message::new("required"),
+            Slot::Value(Value::Null) => Message::rule("required"),
             _ => message,
         };
         self.state.record(&self.path, &message);
@@ -242,14 +242,14 @@ macro_rules! integer {
                     Some(Ok(value)) => value,
                     Some(Err(_)) => {
                         self.mismatch(
-                            Message::new("between")
+                            Message::rule("between")
                                 .with("min", <$kind>::MIN.to_string())
                                 .with("max", <$kind>::MAX.to_string()),
                         );
                         0
                     }
                     None => {
-                        self.mismatch(Message::new("integer"));
+                        self.mismatch(Message::rule("integer"));
                         0
                     }
                 };
@@ -271,7 +271,7 @@ macro_rules! float {
                 };
 
                 let value = read.unwrap_or_else(|| {
-                    self.mismatch(Message::new("numeric"));
+                    self.mismatch(Message::rule("numeric"));
                     0.0
                 });
                 #[allow(clippy::cast_possible_truncation, trivial_numeric_casts, reason = "an `f32` asked for one")]
@@ -279,7 +279,7 @@ macro_rules! float {
                 let value = if value.is_finite() {
                     value
                 } else {
-                    self.mismatch(Message::new("finite"));
+                    self.mismatch(Message::rule("finite"));
                     0.0
                 };
                 self.at(visitor.$visit(value))
@@ -349,7 +349,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         };
 
         let value = read.unwrap_or_else(|| {
-            self.mismatch(Message::new("boolean"));
+            self.mismatch(Message::rule("boolean"));
             false
         });
         self.at(visitor.visit_bool(value))
@@ -385,7 +385,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
         };
 
         let value = read.unwrap_or_else(|| {
-            self.mismatch(Message::new("character"));
+            self.mismatch(Message::rule("character"));
             ' '
         });
         self.at(visitor.visit_char(value))
@@ -399,7 +399,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
                 self.at(visitor.visit_borrowed_str(PLACEHOLDER_TEXT[attempt.min(PLACEHOLDER_TEXT.len() - 1)]))
             }
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch(Message::new("string"));
+                self.mismatch(Message::rule("string"));
                 self.at(visitor.visit_borrowed_str(""))
             }
         }
@@ -456,7 +456,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             }
             Slot::Placeholder(_) => self.at(visitor.visit_seq(Items::new(&self, std::iter::empty()))),
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch(Message::new("array"));
+                self.mismatch(Message::rule("array"));
                 let placeholder = self.placeholder();
                 placeholder.at(visitor.visit_seq(Items::new(&placeholder, std::iter::empty())))
             }
@@ -468,7 +468,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             Slot::Placeholder(_) => self.at(visitor.visit_seq(Placeholders::new(&self, len))),
             Slot::Value(Value::Array(_) | Value::Object(_)) | Slot::Object(_) => self.deserialize_seq(visitor),
             Slot::Value(_) => {
-                self.mismatch(Message::new("array"));
+                self.mismatch(Message::rule("array"));
                 let placeholder = self.placeholder();
                 placeholder.at(visitor.visit_seq(Placeholders::new(&placeholder, len)))
             }
@@ -500,7 +500,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
             }
             Slot::Placeholder(_) => self.at(visitor.visit_map(Fields::placeholder(&self, fields))),
             Slot::Value(_) => {
-                self.mismatch(Message::new("array"));
+                self.mismatch(Message::rule("array"));
                 let placeholder = self.placeholder();
                 placeholder.at(visitor.visit_map(Fields::placeholder(&placeholder, fields)))
             }
@@ -524,7 +524,7 @@ impl<'a> de::Deserializer<'a> for Input<'a, '_> {
                 Some(Slot::Placeholder(0)),
             ),
             Slot::Value(_) | Slot::Object(_) => {
-                self.mismatch(Message::new("invalid"));
+                self.mismatch(Message::rule("invalid"));
                 (
                     variants.first().copied().unwrap_or_default(),
                     Some(Slot::Placeholder(0)),
@@ -827,14 +827,14 @@ impl Failure {
         let message = match self.kind {
             Kind::Missing(field) => {
                 path.push(field.to_owned());
-                Message::new("required")
+                Message::rule("required")
             }
             Kind::Unknown(field) => {
                 path.push(field);
-                Message::new("prohibited")
+                Message::rule("prohibited")
             }
-            Kind::Selected => Message::new("selected"),
-            Kind::Invalid => Message::new("invalid"),
+            Kind::Selected => Message::rule("selected"),
+            Kind::Invalid => Message::rule("invalid"),
         };
 
         (path, message)

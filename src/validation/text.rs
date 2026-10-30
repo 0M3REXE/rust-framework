@@ -18,20 +18,20 @@ static ALPHA_DASH: LazyLock<Regex> =
 
 pub(super) fn min_length(field: &Field<'_>, min: usize) -> Option<Message> {
     field.value.and_then(Value::as_str).map_or_else(
-        || Some(Message::new("string")),
-        |text| (text.chars().count() < min).then(|| Message::new("min_length").with("min", min.to_string())),
+        || Some(Message::rule("string")),
+        |text| (text.chars().count() < min).then(|| Message::rule("min_length").with("min", min.to_string())),
     )
 }
 
 pub(super) fn max_length(field: &Field<'_>, max: usize) -> Option<Message> {
     field.value.and_then(Value::as_str).map_or_else(
-        || Some(Message::new("string")),
-        |text| (text.chars().count() > max).then(|| Message::new("max_length").with("max", max.to_string())),
+        || Some(Message::rule("string")),
+        |text| (text.chars().count() > max).then(|| Message::rule("max_length").with("max", max.to_string())),
     )
 }
 
 pub(super) fn string(field: &Field<'_>, rule: &'static str, valid: impl FnOnce(&str) -> bool) -> Option<Message> {
-    (!field.value.and_then(Value::as_str).is_some_and(valid)).then(|| Message::new(rule))
+    (!field.value.and_then(Value::as_str).is_some_and(valid)).then(|| Message::rule(rule))
 }
 
 pub(super) fn string_or_number(
@@ -39,14 +39,14 @@ pub(super) fn string_or_number(
     rule: &'static str,
     valid: impl FnOnce(&str) -> bool,
 ) -> Option<Message> {
-    (!numeric_text(field).as_deref().is_some_and(valid)).then(|| Message::new(rule))
+    (!numeric_text(field).as_deref().is_some_and(valid)).then(|| Message::rule(rule))
 }
 
 pub(super) fn string_type(field: &Field<'_>) -> Option<Message> {
     field
         .value
         .is_some_and(|value| !value.is_null() && !value.is_string())
-        .then(|| Message::new("string"))
+        .then(|| Message::rule("string"))
 }
 
 pub(super) fn password(field: &Field<'_>) -> Option<Message> {
@@ -55,20 +55,20 @@ pub(super) fn password(field: &Field<'_>) -> Option<Message> {
         .value
         .and_then(Value::as_str)
         .is_some_and(|password| password.len() > max)
-        .then(|| Message::new("max_bytes").with("max", max.to_string()))
+        .then(|| Message::rule("max_bytes").with("max", max.to_string()))
 }
 
 pub(super) fn json(field: &Field<'_>) -> Option<Message> {
-    (!field.value.and_then(scalar_text).as_deref().is_some_and(valid_json)).then(|| Message::new("json"))
+    (!field.value.and_then(scalar_text).as_deref().is_some_and(valid_json)).then(|| Message::rule("json"))
 }
 
 pub(super) fn digits(field: &Field<'_>, count: usize) -> Option<Message> {
-    (digit_count(field) != Some(count)).then(|| Message::new("digits").with("digits", count.to_string()))
+    (digit_count(field) != Some(count)).then(|| Message::rule("digits").with("digits", count.to_string()))
 }
 
 pub(super) fn digits_between(field: &Field<'_>, min: usize, max: usize) -> Option<Message> {
     (!digit_count(field).is_some_and(|n| (min..=max).contains(&n))).then(|| {
-        Message::new("digits_between")
+        Message::rule("digits_between")
             .with("min", min.to_string())
             .with("max", max.to_string())
     })
@@ -77,21 +77,21 @@ pub(super) fn digits_between(field: &Field<'_>, min: usize, max: usize) -> Optio
 pub(super) fn min_digits(field: &Field<'_>, min: usize) -> Option<Message> {
     digit_count(field)
         .is_none_or(|n| n < min)
-        .then(|| Message::new("min_digits").with("min", min.to_string()))
+        .then(|| Message::rule("min_digits").with("min", min.to_string()))
 }
 
 pub(super) fn max_digits(field: &Field<'_>, max: usize) -> Option<Message> {
     digit_count(field)
         .is_none_or(|n| n > max)
-        .then(|| Message::new("max_digits").with("max", max.to_string()))
+        .then(|| Message::rule("max_digits").with("max", max.to_string()))
 }
 
 pub(super) fn one_of(field: &Field<'_>, values: &[String]) -> Option<Message> {
-    (!choice(field, values)).then(|| Message::new("one_of").with("values", values.join(", ")))
+    (!choice(field, values)).then(|| Message::rule("one_of").with("values", values.join(", ")))
 }
 
 pub(super) fn not_one_of(field: &Field<'_>, values: &[String]) -> Option<Message> {
-    choice(field, values).then(|| Message::new("not_one_of").with("values", values.join(", ")))
+    choice(field, values).then(|| Message::rule("not_one_of").with("values", values.join(", ")))
 }
 
 pub(super) fn prefix(field: &Field<'_>, rule: &'static str, values: &[String], expected: bool) -> Option<Message> {
@@ -112,16 +112,16 @@ fn affix(
     let valid = numeric_text(field)
         .as_deref()
         .is_some_and(|text| values.iter().filter(|v| !v.is_empty()).any(|v| matches(text, v)) == expected);
-    (!valid).then(|| Message::new(rule).with("values", values.join(", ")))
+    (!valid).then(|| Message::rule(rule).with("values", values.join(", ")))
 }
 
 pub(super) fn same(field: &Field<'_>, other: &str) -> Option<Message> {
-    (!same_as_other(field, other)).then(|| Message::new("same").with("other", field.other_label(other)))
+    (!same_as_other(field, other)).then(|| Message::rule("same").with("other", field.other_label(other)))
 }
 
 pub(super) fn different(field: &Field<'_>, other: &str) -> Option<Message> {
     (same_as_other(field, other) && field.get(other).is_some())
-        .then(|| Message::new("different").with("other", field.other_label(other)))
+        .then(|| Message::rule("different").with("other", field.other_label(other)))
 }
 
 fn same_as_other(field: &Field<'_>, other: &str) -> bool {
@@ -137,7 +137,7 @@ pub(super) fn confirmed(field: &Field<'_>) -> Option<Message> {
     field
         .value
         .is_none_or(|value| !strict_equal(value, confirmation))
-        .then(|| Message::new("confirmed"))
+        .then(|| Message::rule("confirmed"))
 }
 
 pub(super) fn hex_color(text: &str) -> bool {

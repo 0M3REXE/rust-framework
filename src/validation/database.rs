@@ -128,7 +128,7 @@ impl Unique {
             .find(value, ignored.map(|ignored| (self.ignore_column.as_str(), ignored)))
             .await?;
 
-        Ok(taken.then(|| Message::new("unique")))
+        Ok(taken.then(|| Message::rule("unique")))
     }
 }
 
@@ -149,7 +149,7 @@ impl Exists {
 
         let found = self.0.find(value, None).await?;
 
-        Ok((!found).then(|| Message::new("exists")))
+        Ok((!found).then(|| Message::rule("exists")))
     }
 }
 

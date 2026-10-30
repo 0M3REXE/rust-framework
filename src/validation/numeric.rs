@@ -167,7 +167,7 @@ pub(super) fn decimal(field: &Field<'_>, min: usize, max: Option<usize>) -> Opti
     });
     (!valid).then(|| {
         let places = max.map_or_else(|| min.to_string(), |max| format!("{min}-{max}"));
-        Message::new("decimal").with("decimal", places)
+        Message::rule("decimal").with("decimal", places)
     })
 }
 
@@ -175,25 +175,25 @@ pub(super) fn multiple_of(field: &Field<'_>, divisor: &Number) -> Option<Message
     let valid = Decimal::from_value(field.value)
         .zip(divisor.decimal.as_ref())
         .is_some_and(|(value, divisor)| value.multiple_of(divisor));
-    (!valid).then(|| Message::new("multiple_of").with("value", divisor.to_string()))
+    (!valid).then(|| Message::rule("multiple_of").with("value", divisor.to_string()))
 }
 
 pub(super) fn min_value(field: &Field<'_>, min: &Number) -> Option<Message> {
     numeric(field, |value| {
-        (!at_least(&value, min)).then(|| Message::new("min_value").with("min", min.to_string()))
+        (!at_least(&value, min)).then(|| Message::rule("min_value").with("min", min.to_string()))
     })
 }
 
 pub(super) fn max_value(field: &Field<'_>, max: &Number) -> Option<Message> {
     numeric(field, |value| {
-        (!at_most(&value, max)).then(|| Message::new("max_value").with("max", max.to_string()))
+        (!at_most(&value, max)).then(|| Message::rule("max_value").with("max", max.to_string()))
     })
 }
 
 pub(super) fn between(field: &Field<'_>, min: &Number, max: &Number) -> Option<Message> {
     numeric(field, |value| {
         (!(at_least(&value, min) && at_most(&value, max))).then(|| {
-            Message::new("between")
+            Message::rule("between")
                 .with("min", min.to_string())
                 .with("max", max.to_string())
         })
@@ -217,13 +217,13 @@ pub(super) fn compare(
                 (Some(_), Some(value @ Value::Number(_))) => display_value(value),
                 _ => label.clone(),
             };
-            Message::new(rule).with("value", display).with("other", label)
+            Message::rule(rule).with("value", display).with("other", label)
         })
     })
 }
 
 fn numeric(field: &Field<'_>, check: impl FnOnce(Decimal) -> Option<Message>) -> Option<Message> {
-    Decimal::from_value(field.value).map_or_else(|| Some(Message::new("numeric")), check)
+    Decimal::from_value(field.value).map_or_else(|| Some(Message::rule("numeric")), check)
 }
 
 fn at_least(value: &Decimal, bound: &Number) -> bool {

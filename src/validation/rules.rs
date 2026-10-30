@@ -1339,7 +1339,7 @@ impl Kind {
                 presence::with_others(field, "missing_with_all", others, all_present, missing)
             }
 
-            Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::new("string")),
+            Self::String => (!field.value.is_some_and(Value::is_string)).then(|| Message::rule("string")),
             Self::StringType => text::string_type(field),
             Self::Password => text::string_type(field).or_else(|| text::password(field)),
             Self::MinLength(min) => text::min_length(field, *min),
