@@ -1300,3 +1300,55 @@ async fn invalid_input_from_web_group_middleware_redirects_back_with_errors() {
         .assert_redirect_to("http://localhost/posts/create")
         .assert_session_has_errors(&["terms"]);
 }
+
+#[tokio::test]
+async fn application_renderers_replace_the_built_in_responses_for_invalid_input_and_rate_limits() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.app.key = Some(laravel::crypt::Encrypter::generate_key(
+                laravel::crypt::Cipher::Aes256Cbc,
+            ));
+            config.session.driver = laravel::config::session::Driver::Memory;
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route.post("/invite", invite);
+                route.get("/limited", || async {
+                    laravel::rate_limit::attempt("pin", laravel::rate_limit::Limit::per_minute(1)).await??;
+                    Ok::<_, laravel::Error>("allowed")
+                });
+            });
+        })
+        .with_exceptions(|exceptions, _| {
+            exceptions
+                .render(|_: &InvalidInput, _request, status| Some((status, "Please check the form")))
+                .render(|_: &laravel::rate_limit::TooManyAttempts, _request, status| {
+                    Some((status, "Please slow down"))
+                });
+        })
+        .create();
+
+    app.post("/invite")
+        .header("sec-fetch-site", "same-origin")
+        .header("referer", "http://localhost/invitations")
+        .form([("email", "taylor@example.com")])
+        .await
+        .assert_status(422)
+        .assert_see("Please check the form")
+        .assert_session_missing("errors");
+    app.post("/invite")
+        .header("accept", "application/json")
+        .await
+        .assert_status(422)
+        .assert_see("Please check the form");
+
+    app.get("/limited").await.assert_ok();
+    app.get("/limited")
+        .await
+        .assert_status(429)
+        .assert_see("Please slow down")
+        .assert_header("retry-after", "60")
+        .assert_header("x-ratelimit-limit", "1")
+        .assert_header("x-ratelimit-remaining", "0");
+}
