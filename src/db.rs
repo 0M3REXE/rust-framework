@@ -19,14 +19,11 @@ mod connection;
 pub(crate) mod defaults;
 mod diagnostics;
 mod literal;
-#[cfg(feature = "database")]
 pub(crate) mod migrations;
-#[cfg(feature = "database")]
 mod neutral;
 mod pools;
 mod query;
 pub(crate) mod routing;
-#[cfg(feature = "database")]
 pub(crate) mod template;
 mod transaction;
 
@@ -50,18 +47,13 @@ pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
 pub use self::literal::Literal;
-#[cfg(feature = "database")]
 pub use self::migrations::Migrations;
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::migrations::{Migration as __Migration, Step as __Step, StepFuture as __StepFuture};
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::neutral::Nullable as __Nullable;
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::neutral::{__DecodeSealed, __decode_enum};
-#[cfg(feature = "database")]
 pub use self::neutral::{
     AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, Decode, Driver,
     EncodedJson, FromRow, JsonElement, Value,
@@ -74,7 +66,6 @@ pub use self::transaction::Transaction;
 /// Use `db::Json` for enums with associated data or structured representations.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 /// #[derive(serde::Serialize, serde::Deserialize, db::Enum)]
@@ -100,7 +91,6 @@ pub use laravel_omega_macros::FromRow;
 /// Derive direct JSON binding for serializable application types.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 /// #[derive(serde::Serialize, db::Json)]
@@ -180,7 +170,6 @@ pub use laravel_omega_macros::migrations;
 /// ```
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// let email = "taylor@example.com";
 /// let user = laravel::db::query!("SELECT id FROM users WHERE email = {email}")
@@ -193,7 +182,6 @@ pub use laravel_omega_macros::migrations;
 ///
 /// ```no_run
 /// # struct NewUser { name: String, email: String }
-/// # #[cfg(feature = "database")]
 /// # async fn bulk(users: Vec<NewUser>) -> laravel::Result<()> {
 /// use laravel::db;
 /// let inserted = db::query!("INSERT INTO users (name, email) VALUES {...users(name, email)}")
@@ -596,7 +584,6 @@ pub fn manager() -> Inject<DatabaseManager> {
 /// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn default_connection() -> Result<AnyConnection> {
     manager().default_connection()
@@ -606,7 +593,6 @@ pub fn default_connection() -> Result<AnyConnection> {
 /// default connection can't be resolved, running the query returns the error, so the macro works
 /// in code that doesn't return a `Result`.
 #[doc(hidden)]
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn __query_default_connection() -> neutral::AnyQuery<'static> {
     match default_connection() {
@@ -621,7 +607,6 @@ pub fn __query_default_connection() -> neutral::AnyQuery<'static> {
 /// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn connection(name: &str) -> Result<AnyConnection> {
     manager().connection(name)
@@ -655,7 +640,6 @@ pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
 /// Fails on connection lookup, writer acquisition or transaction startup.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
     let connection = default_connection();
@@ -671,7 +655,6 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
 /// Panics outside an application context.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 ///
@@ -683,7 +666,6 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
 /// .await?;
 /// # Ok(()) }
 /// ```
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn transaction<T, F>(callback: F) -> impl Future<Output = Result<T>>
 where
@@ -700,7 +682,6 @@ where
 /// Returns connection lookup failures, invalid attempt counts, exhaustion or non-retryable errors.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn transaction_with_attempts<T, F>(attempts: u32, callback: F) -> impl Future<Output = Result<T>>
 where
