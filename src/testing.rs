@@ -23,6 +23,7 @@
 mod console;
 #[cfg(feature = "database")]
 mod database;
+mod fake_stack;
 mod json;
 pub mod prelude;
 mod queue;
@@ -32,6 +33,7 @@ mod response;
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
+pub(crate) use self::fake_stack::{FakeGuard, FakeStack};
 pub use self::queue::{RunsJobs, TestCallback, TestJob, TestJobResult};
 pub use self::request::{MakesHttpRequests, TestRequest};
 pub use self::response::TestResponse;
