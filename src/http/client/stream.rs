@@ -1,6 +1,5 @@
-use std::collections::VecDeque;
 use std::fmt;
-use std::future::Future;
+use std::future::{self, Future};
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
@@ -100,24 +99,17 @@ impl StreamedResponse {
     /// The stream ends with the body, or after an error, such as
     /// [`Error::Connection`] when no more arrives in time.
     pub fn chunks(self) -> impl Stream<Item = Result<Bytes, Error>> + Send + Unpin + 'static {
-        let url = self.url;
-        let chunks = match self.body {
-            Body::Read(body) => Chunks::Read(lines(&body)),
-            Body::Network(response, idle) => Chunks::Network(response, idle),
-        };
-
-        stream::unfold(Some(chunks), move |chunks| {
-            let url = url.clone();
-            async move {
-                let mut chunks = chunks?;
-                match chunks.next(&url).await {
-                    Ok(Some(chunk)) => Some((Ok(chunk), Some(chunks))),
-                    Ok(None) => None,
-                    Err(error) => Some((Err(error), None)),
+        match self.body {
+            Body::Read(body) => stream::iter(lines(&body).into_iter().map(Ok)).boxed(),
+            Body::Network(response, idle) => stream::try_unfold(response, move |mut response| {
+                let url = self.url.clone();
+                async move {
+                    let chunk = within(idle, &url, response.chunk()).await?;
+                    Ok(chunk.map(|chunk| (chunk, response)))
                 }
-            }
-        })
-        .boxed()
+            })
+            .boxed(),
+        }
     }
 
     /// The body as [server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html),
@@ -149,24 +141,16 @@ impl StreamedResponse {
     /// # Ok(()) }
     /// ```
     pub fn events(self) -> impl Stream<Item = Result<ServerSentEvent, Error>> + Send + Unpin + 'static {
-        let state = (self.chunks(), EventParser::default(), VecDeque::new(), false);
-
-        stream::unfold(state, |(mut chunks, mut parser, mut ready, mut ended)| async move {
-            loop {
-                if let Some(event) = ready.pop_front() {
-                    return Some((Ok(event), (chunks, parser, ready, ended)));
-                }
-                if ended {
-                    return None;
-                }
-                match chunks.next().await {
-                    Some(Ok(chunk)) => ready.extend(parser.feed(&chunk)),
-                    Some(Err(error)) => return Some((Err(error), (chunks, parser, ready, true))),
-                    None => ended = true,
-                }
-            }
-        })
-        .boxed()
+        self.chunks()
+            .scan(EventParser::default(), |parser, chunk| {
+                let events: Vec<_> = match chunk {
+                    Ok(chunk) => parser.feed(&chunk).into_iter().map(Ok).collect(),
+                    Err(error) => vec![Err(error)],
+                };
+                future::ready(Some(stream::iter(events)))
+            })
+            .flatten()
+            .boxed()
     }
 
     /// Read the rest of the body into an ordinary [`Response`].
@@ -221,20 +205,6 @@ impl fmt::Debug for StreamedResponse {
     }
 }
 
-enum Chunks {
-    Read(VecDeque<Bytes>),
-    Network(reqwest::Response, Duration),
-}
-
-impl Chunks {
-    async fn next(&mut self, url: &Url) -> Result<Option<Bytes>, Error> {
-        match self {
-            Self::Read(chunks) => Ok(chunks.pop_front()),
-            Self::Network(response, idle) => within(*idle, url, response.chunk()).await,
-        }
-    }
-}
-
 pub(super) async fn within<T>(
     limit: Duration,
     url: &Url,
@@ -251,17 +221,17 @@ pub(super) async fn within<T>(
     outcome.map_err(|error| Error::Connection(ConnectionError::new(url, error)))
 }
 
-fn lines(body: &Bytes) -> VecDeque<Bytes> {
-    let mut lines = VecDeque::new();
+fn lines(body: &Bytes) -> Vec<Bytes> {
+    let mut lines = Vec::new();
     let mut start = 0;
     for (index, byte) in body.iter().enumerate() {
         if *byte == b'\n' {
-            lines.push_back(body.slice(start..=index));
+            lines.push(body.slice(start..=index));
             start = index + 1;
         }
     }
     if start < body.len() {
-        lines.push_back(body.slice(start..));
+        lines.push(body.slice(start..));
     }
 
     lines
