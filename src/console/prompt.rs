@@ -407,9 +407,9 @@ impl<'a, T: Send + 'static> IntoFuture for Prompt<'a, T> {
 
             if let Err(error) = &answer
                 && !console.no_interaction
-                && let Interaction::Scripted { failures, .. } = &mut console.interaction
+                && let Some(script) = &mut console.script
             {
-                failures.push(error.to_string());
+                script.failures.push(error.to_string());
             }
 
             answer
@@ -428,19 +428,18 @@ async fn answer<T: Send + 'static>(
     options.configuration(question)?;
     input.validate(question, default.as_ref())?;
 
-    let answer = match &mut console.interaction {
-        _ if console.no_interaction => default,
-        Interaction::Scripted { expected, .. } => {
-            let answer = input.decode(question, next_expected(expected, question, kind)?)?;
-            Some(input.or_default(answer, default.as_ref()))
-        }
-        Interaction::Terminal if io::stdin().is_terminal() && io::stderr().is_terminal() => {
-            console.space_after_prompt()?;
-            let answer = ask_terminal(question.to_owned(), input, default, options).await;
-            console.answered = answer.is_ok();
-            return answer;
-        }
-        Interaction::Terminal | Interaction::Disabled => default,
+    let answer = if console.no_interaction {
+        default
+    } else if let Some(script) = &mut console.script {
+        let answer = input.decode(question, next_expected(&mut script.expected, question, kind)?)?;
+        Some(input.or_default(answer, default.as_ref()))
+    } else if !console.is_captured() && io::stdin().is_terminal() && io::stderr().is_terminal() {
+        console.space_after_prompt()?;
+        let answer = ask_terminal(question.to_owned(), input, default, options).await;
+        console.answered = answer.is_ok();
+        return answer;
+    } else {
+        default
     }
     .ok_or_else(|| PromptError::NonInteractive(question.to_owned()))?;
 
@@ -679,14 +678,11 @@ impl fmt::Debug for ExpectedPrompt {
     }
 }
 
+/// A test's expected prompts and their answers, and the prompts that went wrong.
 #[derive(Debug)]
-pub(super) enum Interaction {
-    Terminal,
-    Disabled,
-    Scripted {
-        expected: VecDeque<ExpectedPrompt>,
-        failures: Vec<String>,
-    },
+pub(super) struct Script {
+    expected: VecDeque<ExpectedPrompt>,
+    failures: Vec<String>,
 }
 
 fn next_expected(
@@ -786,15 +782,15 @@ impl Console {
 
     pub(crate) fn expect_prompts(&mut self, expected: Vec<ExpectedPrompt>) {
         if !expected.is_empty() {
-            self.interaction = Interaction::Scripted {
+            self.script = Some(Script {
                 expected: expected.into(),
                 failures: Vec::new(),
-            };
+            });
         }
     }
 
     pub(crate) fn unmet_prompts(&self) -> Vec<String> {
-        let Interaction::Scripted { expected, failures } = &self.interaction else {
+        let Some(Script { expected, failures }) = &self.script else {
             return Vec::new();
         };
 

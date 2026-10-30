@@ -7,7 +7,7 @@ use comfy_table::{
 
 use super::Verbosity;
 use super::markup::Colors;
-use super::prompt::Interaction;
+use super::prompt::Script;
 use super::theme::{Status, Tone};
 
 /// A command's output and interactive input.
@@ -18,7 +18,8 @@ use super::theme::{Status, Tone};
 #[derive(Debug)]
 pub struct Console {
     output: Output,
-    pub(super) interaction: Interaction,
+    /// A test's scripted prompt answers, on a captured console.
+    pub(super) script: Option<Script>,
     pub(crate) no_interaction: bool,
     verbosity: Verbosity,
     pub(crate) questions: Vec<String>,
@@ -95,7 +96,7 @@ impl Console {
         super::theme::install();
         Self {
             output: Output::Terminal,
-            interaction: Interaction::Terminal,
+            script: None,
             no_interaction: false,
             verbosity: Verbosity::Normal,
             questions: Vec::new(),
@@ -112,7 +113,7 @@ impl Console {
                 stdout: Vec::new(),
                 stderr: Vec::new(),
             },
-            interaction: Interaction::Disabled,
+            script: None,
             no_interaction: false,
             verbosity: Verbosity::Normal,
             questions: Vec::new(),
