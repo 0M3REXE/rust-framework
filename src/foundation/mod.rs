@@ -895,6 +895,7 @@ impl ApplicationBuilder {
             .register(config)
             .map_err(StartupError::Mail)?;
         crate::sms::validate(config).map_err(StartupError::Sms)?;
+        crate::hash::valid_rounds(config.hashing.rounds).map_err(StartupError::Hashing)?;
 
         for configure in std::mem::take(&mut self.middleware) {
             configure(&mut registrar.middleware, config);
@@ -1104,6 +1105,9 @@ pub enum StartupError {
     /// The default SMS sender isn't defined, or the SMS queue connection isn't defined.
     #[error("the application's SMS senders are invalid: {0}")]
     Sms(String),
+    /// Bcrypt's rounds are out of the range it accepts.
+    #[error("the application's password hashing is invalid: {0}")]
+    Hashing(String),
     /// Environment variables are set to values that are invalid for their settings.
     #[error(transparent)]
     Env(#[from] InvalidEnv),

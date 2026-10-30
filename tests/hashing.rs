@@ -73,19 +73,18 @@ fn rounds_default_to_12_and_must_be_ones_bcrypt_accepts() {
     }
 }
 
-#[tokio::test]
-async fn rounds_set_out_of_range_in_code_fail_to_hash() {
-    let app = Application::configure()
+#[test]
+fn rounds_set_out_of_range_in_code_stop_the_application_from_starting() {
+    let error = Application::configure()
         .replace_env(Env::default())
         .with_config(|config, _| config.hashing.rounds = 40)
-        .create();
-
-    let error = app
-        .scope(async || hash::make("secret-password").await)
-        .await
+        .try_create()
         .unwrap_err();
 
-    assert_eq!(error.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(
+        error.to_string(),
+        "the application's password hashing is invalid: bcrypt's rounds must be between 4 and 31, not 40"
+    );
 }
 
 #[test]

@@ -26,7 +26,20 @@ use crate::context::Context;
 use crate::error::Error;
 
 /// The rounds bcrypt accepts.
-pub(crate) const ROUNDS: RangeInclusive<u32> = 4..=31;
+const ROUNDS: RangeInclusive<u32> = 4..=31;
+
+/// The rounds, if bcrypt accepts them.
+pub(crate) fn valid_rounds(rounds: u32) -> Result<u32, String> {
+    if ROUNDS.contains(&rounds) {
+        Ok(rounds)
+    } else {
+        Err(format!(
+            "bcrypt's rounds must be between {} and {}, not {rounds}",
+            ROUNDS.start(),
+            ROUNDS.end()
+        ))
+    }
+}
 
 /// The most bytes of a password bcrypt uses.
 pub const MAX_PASSWORD_BYTES: usize = 72;
@@ -42,8 +55,7 @@ pub const MAX_PASSWORD_BYTES: usize = 72;
 /// # Errors
 ///
 /// Fails with a `422` [`PasswordTooLong`] for a password over [`MAX_PASSWORD_BYTES`], which
-/// bcrypt would otherwise cut short. Fails with a `500` when the configured rounds are out of
-/// bcrypt's range of 4 to 31, or when hashing can't run.
+/// bcrypt would otherwise cut short. Fails with a `500` when hashing can't run.
 ///
 /// # Panics
 ///
