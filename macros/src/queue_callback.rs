@@ -1,10 +1,9 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
-use syn::spanned::Spanned;
-use syn::{FnArg, ImplItemFn, Item, ItemFn, ItemImpl, Meta, Type};
+use syn::{FnArg, Item, ItemFn, ItemImpl, Meta, Type};
 
-use crate::job::method;
+use crate::queue::{self, Provided};
 use crate::syntax::{self, is_dependency, is_reference_to};
 
 #[derive(Default)]
@@ -155,30 +154,14 @@ fn contains_reference(ty: &Type) -> bool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Then,
-    Catch,
-    Finally,
-}
-
-impl Kind {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Then => "then",
-            Self::Catch => "catch",
-            Self::Finally => "finally",
-        }
-    }
-}
-
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
     let ident = syntax::inherent_impl(&implementation, "callback")?;
     let ty = &implementation.self_ty;
 
-    let then = method(&implementation, "then")?;
-    let catch = method(&implementation, "catch")?;
-    let finally = method(&implementation, "finally")?;
+    let then = queue::method(&implementation, "then")?;
+    let catch = queue::method(&implementation, "catch")?;
+    let finally = queue::method(&implementation, "finally")?;
+    let owner = quote!(<Self as ::laravel::queue::Callback>::NAME);
     if then.is_none() && catch.is_none() && finally.is_none() {
         return Err(syn::Error::new_spanned(
             &implementation.self_ty,
@@ -189,7 +172,14 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     let mut impls = Vec::new();
     let mut registrations = Vec::new();
     if let Some(then) = then {
-        let (call, _) = call(ty, then, Kind::Then)?;
+        let call = queue::call(
+            quote!(<#ty>::then),
+            quote!(self),
+            &then.sig,
+            &[Provided::Batch],
+            owner.clone(),
+            "`then` takes a `&Batch`, `Inject<T>` services and `Section<T>` config sections: a callback's data belongs in its fields",
+        )?;
         impls.push(quote! {
             impl ::laravel::queue::Then for #ty {
                 async fn then(self, __laravel_batch: &::laravel::queue::Batch) -> ::laravel::Result<()> {
@@ -200,7 +190,19 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         registrations.push(quote!(.then::<#ty>()));
     }
     if let Some(catch) = catch {
-        let (call, takes_batch) = call(ty, catch, Kind::Catch)?;
+        let call = queue::call(
+            quote!(<#ty>::catch),
+            quote!(self),
+            &catch.sig,
+            &[Provided::Batch, Provided::Error],
+            owner.clone(),
+            "`catch` takes an `&laravel::Error`, a `&Batch`, `Inject<T>` services and `Section<T>` config sections",
+        )?;
+        let takes_batch = catch
+            .sig
+            .inputs
+            .iter()
+            .any(|argument| matches!(argument, FnArg::Typed(argument) if is_reference_to(&argument.ty, "Batch")));
         let batch = takes_batch.then(|| {
             quote! {
                 let ::std::option::Option::Some(__laravel_batch) = __laravel_batch else {
@@ -236,7 +238,14 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
         registrations.push(quote!(.catch::<#ty>()));
     }
     if let Some(finally) = finally {
-        let (call, _) = call(ty, finally, Kind::Finally)?;
+        let call = queue::call(
+            quote!(<#ty>::finally),
+            quote!(self),
+            &finally.sig,
+            &[Provided::Batch],
+            owner,
+            "`finally` takes a `&Batch`, `Inject<T>` services and `Section<T>` config sections: a callback's data belongs in its fields",
+        )?;
         impls.push(quote! {
             impl ::laravel::queue::Finally for #ty {
                 async fn finally(self, __laravel_batch: &::laravel::queue::Batch) -> ::laravel::Result<()> {
@@ -265,70 +274,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
             ::laravel::queue::__CallbackRegistration::new::<#ty>() #(#registrations)*
         }
     })
-}
-
-fn call(ty: &Type, method: &ImplItemFn, kind: Kind) -> syn::Result<(TokenStream, bool)> {
-    let name = &method.sig.ident;
-    let mut batch = false;
-    let mut error = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, argument) in method.sig.inputs.iter().skip(1).enumerate() {
-        let FnArg::Typed(argument) = argument else {
-            unreachable!("only the first argument can be a receiver")
-        };
-        if is_reference_to(&argument.ty, "Batch") {
-            if std::mem::replace(&mut batch, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    format!("`{name}` takes at most one `&Batch`"),
-                ));
-            }
-            arguments.push(quote!(__laravel_batch));
-        } else if kind == Kind::Catch && is_reference_to(&argument.ty, "Error") {
-            if std::mem::replace(&mut error, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "`catch` takes at most one `&laravel::Error`",
-                ));
-            }
-            arguments.push(quote!(__laravel_error));
-        } else if is_dependency(&argument.ty) {
-            let dependency = &argument.ty;
-            let binding = format_ident!("__laravel_dependency_{index}");
-            resolve.push(quote_spanned! {dependency.span()=>
-                let #binding: #dependency =
-                    <#dependency as ::laravel::queue::__Dependency>::resolve(<Self as ::laravel::queue::Callback>::NAME).await?;
-            });
-            arguments.push(quote!(#binding));
-        } else {
-            let expected = match kind {
-                Kind::Catch => {
-                    "`catch` takes an `&laravel::Error`, a `&Batch`, `Inject<T>` services and `Section<T>` config sections"
-                }
-                Kind::Then | Kind::Finally => {
-                    "takes a `&Batch`, `Inject<T>` services and `Section<T>` config sections: a callback's data belongs in its fields"
-                }
-            };
-            let message = match kind {
-                Kind::Catch => expected.to_owned(),
-                Kind::Then | Kind::Finally => format!("`{}` {expected}", kind.name()),
-            };
-            return Err(syn::Error::new_spanned(&argument.ty, message));
-        }
-    }
-
-    let output = syntax::output_span(&method.sig);
-    let result = quote_spanned! {output=> ::laravel::queue::JobResult::into_result(__laravel_output)};
-
-    Ok((
-        quote! {
-            #(#resolve)*
-            let __laravel_output = <#ty>::#name(self, #(#arguments),*).await;
-            #result
-        },
-        batch,
-    ))
 }
 
 #[cfg(test)]

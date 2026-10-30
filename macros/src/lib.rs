@@ -35,6 +35,7 @@ mod notification;
 mod once;
 mod policy;
 mod query;
+mod queue;
 mod queue_callback;
 mod resource;
 mod section;

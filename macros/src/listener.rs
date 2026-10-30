@@ -1,5 +1,5 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
@@ -9,7 +9,8 @@ use syn::{
 };
 
 use crate::job;
-use crate::syntax::{self, is_dependency, is_reference_to};
+use crate::queue::{self, Provided};
+use crate::syntax::{self};
 
 const OPTIONS: &str = "`after_commit`, or `queued` with `connection`, `delay`, `name`, `queue`, `tries`, \
      `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
@@ -156,9 +157,15 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
             "`max_wait` limits how long a debounced listener waits: add `debounce_for`",
         ));
     }
-    let (resolve, arguments) = resolve_arguments(&function.sig, false)?;
     let name = function.sig.ident.clone();
-    let result = into_result(&function.sig);
+    let call = queue::call(
+        quote!(#name),
+        quote!(__laravel_event),
+        &function.sig,
+        &[Provided::Attempt],
+        quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+        "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+    )?;
 
     let visibility = std::mem::replace(&mut function.vis, syn::Visibility::Inherited);
     let (documentation, attributes): (Vec<_>, Vec<_>) = std::mem::take(&mut function.attrs)
@@ -177,9 +184,7 @@ fn expand_queued_function(queued: Queued, mut function: ItemFn) -> syn::Result<T
             ) -> ::laravel::Result<()> {
                 #function
 
-                #(#resolve)*
-                let __laravel_output = #name(__laravel_event, #(#arguments),*).await;
-                #result
+                #call
             }
         },
     );
@@ -222,16 +227,20 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
         )
     })?;
     let event = event_type(&handle.sig)?;
-    let (resolve, arguments) = resolve_arguments(&handle.sig, false)?;
-    let result = into_result(&handle.sig);
+    let call = queue::call(
+        quote!(<#ty>::handle),
+        quote!(__laravel_event),
+        &handle.sig,
+        &[Provided::Attempt],
+        quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+        "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+    )?;
     let mut methods = vec![quote! {
         async fn handle(
             __laravel_event: ::laravel::event::Event<Self::Event>,
             __laravel_attempt: &::laravel::queue::Attempt,
         ) -> ::laravel::Result<()> {
-            #(#resolve)*
-            let __laravel_output = <#ty>::handle(__laravel_event, #(#arguments),*).await;
-            #result
+            #call
         }
     }];
 
@@ -242,17 +251,21 @@ fn expand_queued_impl(queued: Queued, implementation: ItemImpl) -> syn::Result<T
                 "`failed` takes the `Event<T>` as its first argument",
             ));
         }
-        let (resolve, arguments) = resolve_arguments(&failed.sig, true)?;
-        let result = into_result(&failed.sig);
+        let call = queue::call(
+            quote!(<#ty>::failed),
+            quote!(__laravel_event),
+            &failed.sig,
+            &[Provided::Attempt, Provided::Error],
+            quote!(<Self as ::laravel::event::QueuedListener>::NAME),
+            "after the event, `failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+        )?;
         methods.push(quote! {
             async fn failed(
                 __laravel_event: ::laravel::event::Event<Self::Event>,
                 __laravel_error: &::laravel::Error,
                 __laravel_attempt: &::laravel::queue::Attempt,
             ) -> ::laravel::Result<()> {
-                #(#resolve)*
-                let __laravel_output = <#ty>::failed(__laravel_event, #(#arguments),*).await;
-                #result
+                #call
             }
         });
     }
@@ -442,60 +455,6 @@ fn event_type(signature: &Signature) -> syn::Result<&Type> {
         }
         _ => Err(error()),
     }
-}
-
-fn resolve_arguments(signature: &Signature, failed: bool) -> syn::Result<(Vec<TokenStream>, Vec<TokenStream>)> {
-    let name = &signature.ident;
-    let mut attempt = false;
-    let mut error = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, argument) in signature.inputs.iter().enumerate().skip(1) {
-        let FnArg::Typed(argument) = argument else {
-            unreachable!("only the first argument can be a receiver")
-        };
-        let ty = &*argument.ty;
-        if is_reference_to(ty, "Attempt") {
-            if std::mem::replace(&mut attempt, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    format!("`{name}` takes at most one `&Attempt`"),
-                ));
-            }
-            arguments.push(quote!(__laravel_attempt));
-        } else if failed && is_reference_to(ty, "Error") {
-            if std::mem::replace(&mut error, true) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "`failed` takes at most one `&laravel::Error`",
-                ));
-            }
-            arguments.push(quote!(__laravel_error));
-        } else if is_dependency(ty) {
-            let binding = format_ident!("__laravel_dependency_{index}");
-            resolve.push(quote_spanned! {ty.span()=>
-                let #binding: #ty = <#ty as ::laravel::queue::__Dependency>::resolve(
-                    <Self as ::laravel::event::QueuedListener>::NAME,
-                ).await?;
-            });
-            arguments.push(quote!(#binding));
-        } else {
-            let expected = if failed {
-                "after the event, `failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config \
-                 sections and an `&Attempt`"
-            } else {
-                "after the event, a queued listener takes `Inject<T>` services, `Section<T>` config sections and an \
-                 `&Attempt`"
-            };
-            return Err(syn::Error::new_spanned(ty, expected));
-        }
-    }
-
-    Ok((resolve, arguments))
-}
-
-fn into_result(signature: &Signature) -> TokenStream {
-    quote_spanned! {syntax::output_span(signature)=> ::laravel::queue::JobResult::into_result(__laravel_output)}
 }
 
 #[cfg(test)]

@@ -1,11 +1,12 @@
 use proc_macro2::TokenStream;
-use quote::{format_ident, quote, quote_spanned};
+use quote::{quote, quote_spanned};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Expr, ExprLit, FnArg, ImplItem, ImplItemFn, ItemImpl, Lit, Meta, Token, Type};
 
-use crate::syntax::{self, is_dependency, is_reference_to};
+use crate::queue::{self, Provided};
+use crate::syntax;
 
 #[derive(Default)]
 pub(crate) struct Options {
@@ -98,22 +99,31 @@ fn count<'a>(value: &'a Expr, example: &str) -> syn::Result<&'a syn::LitInt> {
     }
 }
 
-enum Parameter<'a> {
-    Attempt,
-    Error,
-    Dependency(&'a Type),
-}
-
 pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<TokenStream> {
     let ident = syntax::inherent_impl(&implementation, "job")?;
     let ty = &implementation.self_ty;
 
-    let handler = method(&implementation, "handle")?
+    let owner = quote!(<Self as ::laravel::queue::Job>::NAME);
+    let handler = queue::method(&implementation, "handle")?
         .ok_or_else(|| syn::Error::new_spanned(&implementation.self_ty, "a job requires an async `handle` method"))?;
-    let handle = call(ty, handler, false)?;
-    let failed = method(&implementation, "failed")?
+    let handle = queue::call(
+        quote!(<#ty>::handle),
+        quote!(self),
+        &handler.sig,
+        &[Provided::Attempt],
+        owner.clone(),
+        "`handle` takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: a job's data belongs in its fields",
+    )?;
+    let failed = queue::method(&implementation, "failed")?
         .map(|failed| {
-            let call = call(ty, failed, true)?;
+            let call = queue::call(
+                quote!(<#ty>::failed),
+                quote!(self),
+                &failed.sig,
+                &[Provided::Attempt, Provided::Error],
+                owner,
+                "`failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`",
+            )?;
             Ok::<_, syn::Error>(quote! {
                 async fn failed(
                     self,
@@ -180,71 +190,6 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     })
 }
 
-fn call(ty: &Type, method: &ImplItemFn, failed: bool) -> syn::Result<TokenStream> {
-    let name = &method.sig.ident;
-    let mut attempt = false;
-    let mut error = false;
-    let mut resolve = Vec::new();
-    let mut arguments = Vec::new();
-    for (index, argument) in method.sig.inputs.iter().skip(1).enumerate() {
-        let FnArg::Typed(argument) = argument else {
-            unreachable!("only the first argument can be a receiver")
-        };
-        let parameter = if is_reference_to(&argument.ty, "Attempt") {
-            Parameter::Attempt
-        } else if failed && is_reference_to(&argument.ty, "Error") {
-            Parameter::Error
-        } else if is_dependency(&argument.ty) {
-            Parameter::Dependency(&argument.ty)
-        } else {
-            let expected = if failed {
-                "`failed` takes an `&laravel::Error`, `Inject<T>` services, `Section<T>` config sections and an `&Attempt`"
-            } else {
-                "`handle` takes `Inject<T>` services, `Section<T>` config sections and an `&Attempt`: a job's data belongs in its fields"
-            };
-            return Err(syn::Error::new_spanned(&argument.ty, expected));
-        };
-
-        match parameter {
-            Parameter::Attempt => {
-                if std::mem::replace(&mut attempt, true) {
-                    return Err(syn::Error::new_spanned(
-                        argument,
-                        format!("`{name}` takes at most one `&Attempt`"),
-                    ));
-                }
-                arguments.push(quote!(__laravel_attempt));
-            }
-            Parameter::Error => {
-                if std::mem::replace(&mut error, true) {
-                    return Err(syn::Error::new_spanned(
-                        argument,
-                        "`failed` takes at most one `&laravel::Error`",
-                    ));
-                }
-                arguments.push(quote!(__laravel_error));
-            }
-            Parameter::Dependency(dependency) => {
-                let binding = format_ident!("__laravel_dependency_{index}");
-                resolve.push(quote_spanned! {dependency.span()=>
-                    let #binding: #dependency =
-                        <#dependency as ::laravel::queue::__Dependency>::resolve(<Self as ::laravel::queue::Job>::NAME).await?;
-                });
-                arguments.push(quote!(#binding));
-            }
-        }
-    }
-
-    let output = syntax::output_span(&method.sig);
-    let result = quote_spanned! {output=> ::laravel::queue::JobResult::into_result(__laravel_output)};
-
-    Ok(quote! {
-        #(#resolve)*
-        let __laravel_output = <#ty>::#name(self, #(#arguments),*).await;
-        #result
-    })
-}
-
 fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenStream>> {
     let Some(method) = borrowing_method(implementation, "middleware")? else {
         return Ok(None);
@@ -307,30 +252,6 @@ fn borrowing_method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result
         return Err(syn::Error::new_spanned(
             signature,
             format!("`{name}` must be a safe, non-async method without generic parameters, taking only `&self`"),
-        ));
-    }
-
-    Ok(Some(method))
-}
-
-pub(crate) fn method<'a>(implementation: &'a ItemImpl, name: &str) -> syn::Result<Option<&'a ImplItemFn>> {
-    let Some(method) = implementation.items.iter().find_map(|item| match item {
-        ImplItem::Fn(method) if method.sig.ident == name => Some(method),
-        _ => None,
-    }) else {
-        return Ok(None);
-    };
-
-    let signature = &method.sig;
-    syntax::require_async(
-        signature,
-        format!("`{name}` must be a safe async method without generic parameters"),
-    )?;
-    if !matches!(signature.inputs.first(), Some(FnArg::Receiver(receiver)) if receiver.reference.is_none() && receiver.colon_token.is_none())
-    {
-        return Err(syn::Error::new_spanned(
-            &signature.inputs,
-            format!("`{name}` must consume `self`"),
         ));
     }
 
