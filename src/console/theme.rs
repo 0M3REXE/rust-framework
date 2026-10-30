@@ -152,6 +152,12 @@ fn style(tone: Tone) -> console::Style {
     tone.style(Colors::stderr())
 }
 
+/// Uncolored text that keeps attributes such as dim and reverse while stderr shows colors.
+/// `console::Style::new()` follows stdout instead, which loses them when only stdout is redirected.
+fn plain() -> console::Style {
+    console::Style::new().force_styling(Colors::stderr() != Colors::Plain)
+}
+
 /// An `indicatif` template style suffix, such as `.#7dd3fc`, or nothing for plain output.
 fn template_style(tone: Tone) -> String {
     match Colors::stderr() {
@@ -260,6 +266,40 @@ impl cliclack::Theme for ConsoleTheme {
         }
         let arrow = |arrow, more| style(if more { Tone::Accent } else { Tone::Muted }).apply_to(arrow);
         format!("{}{}", arrow("↑", has_above), arrow("↓", has_below))
+    }
+
+    fn checkbox_style(&self, state: &cliclack::ThemeState, selected: bool, active: bool) -> console::Style {
+        match state {
+            cliclack::ThemeState::Cancel if selected => plain().dim().strikethrough(),
+            cliclack::ThemeState::Submit if selected => plain().dim(),
+            _ if !active => plain().dim(),
+            _ => plain(),
+        }
+    }
+
+    fn input_style(&self, state: &cliclack::ThemeState) -> console::Style {
+        match state {
+            cliclack::ThemeState::Cancel => plain().dim().strikethrough(),
+            cliclack::ThemeState::Submit => plain().dim(),
+            _ => plain(),
+        }
+    }
+
+    fn placeholder_style(&self, state: &cliclack::ThemeState) -> console::Style {
+        match state {
+            cliclack::ThemeState::Cancel => plain().hidden(),
+            _ => plain().dim(),
+        }
+    }
+
+    fn cursor_with_style(&self, cursor: &cliclack::StringCursor, style: &console::Style) -> String {
+        let (left, cursor, right) = cursor.split();
+        format!(
+            "{}{}{}",
+            style.apply_to(left),
+            plain().reverse().apply_to(cursor),
+            style.apply_to(right)
+        )
     }
 
     fn format_input(&self, state: &cliclack::ThemeState, cursor: &cliclack::StringCursor) -> String {
