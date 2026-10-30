@@ -16,7 +16,7 @@ use super::expression::Expression;
 use super::{Action, Call, Filter, FilterResult, Hook, TaskInfo, TaskResult, callback};
 use crate::config::Config;
 use crate::console::{Commands, Console};
-use crate::container::{Callback, CallbackResult};
+use crate::container::{Callback, CallbackResult, Requirement};
 use crate::context::Context;
 use crate::event::{Event, Listener};
 use crate::exceptions::panic;
@@ -45,6 +45,7 @@ pub struct Task {
     before: Vec<Call>,
     after: Vec<(HookOn, Hook)>,
     output: Option<(PathBuf, OutputMode)>,
+    pub(super) dependencies: Vec<Requirement>,
 }
 
 /// The executions a completion hook runs after.
@@ -107,6 +108,7 @@ impl Task {
             before: Vec::new(),
             after: Vec::new(),
             output: None,
+            dependencies: Vec::new(),
         }
     }
 
@@ -233,6 +235,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: FilterResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.filters.push(callback::boxed_filter(filter));
         self
     }
@@ -243,6 +246,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: FilterResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.skips.push(callback::boxed_filter(filter));
         self
     }
@@ -253,6 +257,7 @@ impl Task {
         H: Callback<Args>,
         H::Output: CallbackResult,
     {
+        self.dependencies.extend(H::dependencies());
         self.before.push(crate::container::boxed(callback));
         self
     }

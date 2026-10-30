@@ -53,6 +53,8 @@ async fn prune_recent_users(users: Inject<UserRepository>) -> laravel::Result<()
 
 Each task runs in its own fresh application context, so configuration, services, URLs, and error reporting all work as usual. A task has no HTTP request or session.
 
+If a callback, `before` hook, or `when` or `skip` predicate injects a service that isn't registered, the application doesn't start. The error names the service and the task, so a missing registration shows up when you deploy, not when the task first runs.
+
 `command` runs one of your registered commands in a new process of your application, with noninteractive input. Scheduling a command that isn't registered stops the application from starting. `exec` runs another program directly. In both cases, the scheduler passes `args` exactly as given, without a shell to interpret spaces, quotes, or `$`. For trusted shell scripts, use `shell`, which doesn't accept `args`:
 
 ```rust

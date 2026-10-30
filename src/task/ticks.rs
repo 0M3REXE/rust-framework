@@ -224,12 +224,8 @@ pub(crate) fn check_dependencies(app: &App) -> Result<(), String> {
         .expect("the application registers its ticks");
 
     for tick in &ticks.ticks {
-        for requirement in &tick.dependencies {
-            if !app.services.is_registered(requirement.type_id) {
-                let needed_by = format!(", which the tick `{}` needs", tick.label());
-                return Err(container::unregistered(requirement.name, &needed_by).to_string());
-            }
-        }
+        app.services
+            .require(&tick.dependencies, &format!("the tick `{}`", tick.label()))?;
     }
     Ok(())
 }
