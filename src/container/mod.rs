@@ -57,7 +57,8 @@ type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Shared>> + Sen
 
 enum Source {
     Instance(Shared),
-    Factory(Factory, Lifetime),
+    Singleton(Factory),
+    Transient(Factory),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -128,10 +129,8 @@ pub struct Registrar {
     pub(crate) migrations: crate::db::Migrations,
     /// The crates whose services have been discovered.
     discovered_crates: HashSet<String>,
-    /// The discovered registration running now, to attribute its bindings to.
-    discovering: Option<&'static __Registration>,
-    /// Which discovered registration bound each key, per crate, to catch two registrations binding the same key.
-    discovered: HashMap<(&'static str, TypeId), &'static str>,
+    /// While a crate is discovered, which of its registrations bound each key, to catch two binding the same one.
+    discovering: Option<HashMap<TypeId, &'static str>>,
     /// Keys bound by two discovered registrations in the same crate, as startup errors.
     pub(crate) conflicts: Vec<String>,
 }
@@ -160,7 +159,6 @@ impl Registrar {
             migrations: crate::db::Migrations::default(),
             discovered_crates: HashSet::new(),
             discovering: None,
-            discovered: HashMap::new(),
             conflicts: Vec::new(),
         }
     }
@@ -483,7 +481,10 @@ impl Registrar {
             Box::pin(async move { Ok(Arc::new(built.await?) as Shared) })
         });
 
-        self.register::<T>(Source::Factory(factory, lifetime))
+        self.register::<T>(match lifetime {
+            Lifetime::Singleton => Source::Singleton(factory),
+            Lifetime::Transient => Source::Transient(factory),
+        })
     }
 
     /// Register this crate's [`#[singleton]`](singleton) functions and [`#[derive(Service)]`](Service)
@@ -526,8 +527,8 @@ impl Registrar {
         services.sort_unstable_by_key(|service| (service.name)());
 
         let provider = self.provider;
+        self.discovering = Some(HashMap::new());
         for service in services {
-            self.discovering = Some(service);
             self.provider = Some((service.name)());
             (service.register)(self);
         }
@@ -565,17 +566,13 @@ impl Registrar {
             source,
         };
 
-        if let Some(service) = self.discovering {
-            let registered_by = (service.name)();
-            if let Some(previous) = self
-                .discovered
-                .insert((service.crate_name, binding.type_id), registered_by)
-            {
-                self.conflicts.push(format!(
-                    "`{}` is registered by both `{previous}` and `{registered_by}`",
-                    binding.name
-                ));
-            }
+        if let (Some(discovering), Some(registered_by)) = (&mut self.discovering, self.provider)
+            && let Some(previous) = discovering.insert(binding.type_id, registered_by)
+        {
+            self.conflicts.push(format!(
+                "`{}` is registered by both `{previous}` and `{registered_by}`",
+                binding.name
+            ));
         }
 
         match self
@@ -752,11 +749,15 @@ pub struct __Registration {
 inventory::collect!(__Registration);
 
 struct Slot {
-    type_id: TypeId,
-    name: &'static str,
+    product: Product,
     provider: Option<&'static str>,
-    source: Source,
-    state: Mutex<State>,
+    kind: Kind,
+}
+
+enum Kind {
+    Instance(Shared),
+    Singleton(Factory, Mutex<State>),
+    Transient(Factory),
 }
 
 enum State {
@@ -772,24 +773,28 @@ type Build = future::Shared<BoxFuture<'static, Result<Shared>>>;
 
 impl Slot {
     fn new(binding: Binding) -> Self {
-        let state = match &binding.source {
-            Source::Instance(service) => State::Built(Arc::clone(service)),
-            Source::Factory(_, _) => State::Idle,
-        };
-
         Self {
-            type_id: binding.type_id,
-            name: binding.name,
+            product: Product::Service {
+                type_id: binding.type_id,
+                name: binding.name,
+            },
             provider: binding.provider,
-            source: binding.source,
-            state: Mutex::new(state),
+            kind: match binding.source {
+                Source::Instance(service) => Kind::Instance(service),
+                Source::Singleton(factory) => Kind::Singleton(factory, Mutex::new(State::Idle)),
+                Source::Transient(factory) => Kind::Transient(factory),
+            },
         }
     }
 
     fn built(&self) -> Option<Shared> {
-        match &*self.state.lock().unwrap_or_else(PoisonError::into_inner) {
-            State::Built(service) => Some(Arc::clone(service)),
-            State::Idle | State::Building(_) => None,
+        match &self.kind {
+            Kind::Instance(service) => Some(Arc::clone(service)),
+            Kind::Singleton(_, state) => match &*state.lock().unwrap_or_else(PoisonError::into_inner) {
+                State::Built(service) => Some(Arc::clone(service)),
+                State::Idle | State::Building(_) => None,
+            },
+            Kind::Transient(_) => None,
         }
     }
 
@@ -817,9 +822,30 @@ struct Inner {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Product {
-    Service(TypeId),
+    Service {
+        type_id: TypeId,
+        name: &'static str,
+    },
     /// The work as errors name it, such as "the cache store `redis`".
     Work(Arc<str>),
+}
+
+impl Product {
+    fn name(&self) -> &str {
+        match self {
+            Self::Service { name, .. } => name,
+            Self::Work(work) => work,
+        }
+    }
+}
+
+impl fmt::Display for Product {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Service { name, .. } => write!(f, "`{name}`"),
+            Self::Work(work) => f.write_str(work),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -925,48 +951,40 @@ impl Services {
 
     async fn resolve_for<T: ?Sized + Send + Sync + 'static>(&self, scope: Option<&BuildScope>) -> Result<Arc<T>> {
         let scope = scope.filter(|scope| scope.active());
-        let dependent = scope.map(BuildScope::product);
         let Some(slot) = self.slot(TypeId::of::<T>()) else {
-            return Err(self.missing(type_name::<T>(), dependent));
+            return Err(missing(type_name::<T>(), scope.map(BuildScope::product)));
         };
 
         // Work spawned by a factory keeps its context after the build finishes, and a built service can't be part of a cycle...
         if let Some(service) = slot.built() {
-            return service
-                .downcast_ref::<Arc<T>>()
-                .cloned()
-                .ok_or_else(|| self.missing(type_name::<T>(), dependent));
+            return Ok(downcast(&service));
         }
 
-        let product = Product::Service(slot.type_id);
-        if matches!(slot.source, Source::Factory(_, Lifetime::Transient)) {
-            if let Some(cycle) = scope.and_then(|scope| scope.transient_cycle(&product)) {
-                return Err(self.depends_on_itself(cycle));
+        let service = match &slot.kind {
+            Kind::Instance(service) => Arc::clone(service),
+            Kind::Transient(factory) => {
+                if let Some(cycle) = scope.and_then(|scope| scope.transient_cycle(&slot.product)) {
+                    return Err(self.depends_on_itself(cycle));
+                }
+
+                let scope = BuildScope::new(slot.product.clone(), Lifetime::Transient, scope.cloned());
+                self.construct(&slot, factory, scope).await?
             }
+            Kind::Singleton(factory, state) => {
+                let _waiting = match scope.and_then(BuildScope::shared_owner) {
+                    Some(dependent) => Some(self.wait_for(dependent.clone(), slot.product.clone())?),
+                    None => None,
+                };
 
-            let scope = BuildScope::new(product, Lifetime::Transient, scope.cloned());
-            return self
-                .construct(&slot, scope)
-                .await?
-                .downcast_ref::<Arc<T>>()
-                .cloned()
-                .ok_or_else(|| self.missing(type_name::<T>(), dependent));
-        }
-
-        let _waiting = match scope.and_then(BuildScope::shared_owner) {
-            Some(dependent) => Some(self.wait_for(dependent.clone(), product)?),
-            None => None,
+                self.build(&slot, factory, state).await?
+            }
         };
 
-        self.build(&slot)
-            .await?
-            .downcast_ref::<Arc<T>>()
-            .cloned()
-            .ok_or_else(|| self.missing(type_name::<T>(), dependent))
+        Ok(downcast(&service))
     }
 
     pub(crate) fn built<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Arc<T>> {
-        self.slot(TypeId::of::<T>())?.built()?.downcast_ref::<Arc<T>>().cloned()
+        Some(downcast(&self.slot(TypeId::of::<T>())?.built()?))
     }
 
     pub(crate) fn container(&self) -> Container {
@@ -990,22 +1008,22 @@ impl Services {
             .slots
             .write()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(slot.type_id, Arc::new(slot));
+            .insert(TypeId::of::<T>(), Arc::new(slot));
 
         // Drop the replaced service after the lock, since its `Drop` can reenter the container...
         drop(replaced);
     }
 
-    async fn build(&self, slot: &Arc<Slot>) -> Result<Shared> {
+    async fn build(&self, slot: &Arc<Slot>, factory: &Factory, state: &Mutex<State>) -> Result<Shared> {
         let build = {
-            let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
 
             match &*state {
                 State::Built(service) => return Ok(Arc::clone(service)),
                 State::Building(build) => build.clone(),
                 State::Idle => {
-                    let scope = BuildScope::new(Product::Service(slot.type_id), Lifetime::Singleton, None);
-                    let build = tokio::spawn(self.construct(slot, scope).in_current_span());
+                    let scope = BuildScope::new(slot.product.clone(), Lifetime::Singleton, None);
+                    let build = tokio::spawn(self.construct(slot, factory, scope).in_current_span());
                     let build = async move { build.await.unwrap_or_else(|error| Err(error.into())) }
                         .boxed()
                         .shared();
@@ -1037,35 +1055,28 @@ impl Services {
     fn depends_on_itself(&self, mut cycle: Vec<Product>) -> Error {
         let first_service = cycle
             .iter()
-            .position(|product| matches!(product, Product::Service(_)))
+            .position(|product| matches!(product, Product::Service { .. }))
             .unwrap_or(0);
         cycle.rotate_left(first_service);
 
-        let names: Vec<String> = cycle
-            .iter()
-            .chain(cycle.first())
-            .map(|product| self.name(product))
-            .collect();
+        let names: Vec<&str> = cycle.iter().chain(cycle.first()).map(Product::name).collect();
 
-        boot_error(format!(
-            "{} depends on itself: {}",
-            self.describe(&cycle[0]),
-            names.join(" → ")
-        ))
+        boot_error(format!("{} depends on itself: {}", cycle[0], names.join(" → ")))
     }
 
-    fn construct(&self, slot: &Arc<Slot>, scope: BuildScope) -> impl Future<Output = Result<Shared>> + Send + 'static {
-        let Source::Factory(factory, lifetime) = &slot.source else {
-            unreachable!("instances are built when they're registered")
-        };
+    fn construct(
+        &self,
+        slot: &Arc<Slot>,
+        factory: &Factory,
+        scope: BuildScope,
+    ) -> impl Future<Output = Result<Shared>> + Send + 'static {
         let factory = Arc::clone(factory);
-        let lifetime = *lifetime;
         let container = Container {
             config: Arc::clone(&self.0.config),
             services: Arc::downgrade(&self.0),
             dependent: Some(scope.clone()),
         };
-        let (name, registered_by) = (slot.name, slot.registered_by());
+        let (name, registered_by) = (slot.product.name().to_owned(), slot.registered_by());
         let slot = Arc::downgrade(slot);
         let app = self.0.app.clone();
 
@@ -1074,8 +1085,10 @@ impl Services {
                 .await
                 .map_err(|error| error.context(format!("building `{name}`, registered by {registered_by}, failed")));
 
-            if let Some(slot) = slot.upgrade().filter(|_| matches!(lifetime, Lifetime::Singleton)) {
-                *slot.state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {
+            if let Some(slot) = slot.upgrade()
+                && let Kind::Singleton(_, state) = &slot.kind
+            {
+                *state.lock().unwrap_or_else(PoisonError::into_inner) = match &built {
                     Ok(service) => State::Built(Arc::clone(service)),
                     Err(_) => State::Idle,
                 };
@@ -1084,29 +1097,23 @@ impl Services {
             built
         }
     }
+}
 
-    fn missing(&self, name: &str, dependent: Option<&Product>) -> Error {
-        let needed_by = match dependent {
-            Some(dependent) => format!(", which {} needs", self.describe(dependent)),
-            None => String::new(),
-        };
+fn missing(name: &str, dependent: Option<&Product>) -> Error {
+    let needed_by = match dependent {
+        Some(dependent) => format!(", which {dependent} needs"),
+        None => String::new(),
+    };
 
-        unregistered(name, &needed_by)
-    }
+    unregistered(name, &needed_by)
+}
 
-    fn name(&self, product: &Product) -> String {
-        match product {
-            Product::Service(type_id) => self.slot(*type_id).map_or("unknown", |slot| slot.name).to_owned(),
-            Product::Work(work) => work.to_string(),
-        }
-    }
-
-    fn describe(&self, product: &Product) -> String {
-        match product {
-            Product::Service(_) => format!("`{}`", self.name(product)),
-            Product::Work(work) => work.to_string(),
-        }
-    }
+/// The service a slot holds, as the type it's registered under.
+fn downcast<T: ?Sized + 'static>(service: &Shared) -> Arc<T> {
+    service
+        .downcast_ref::<Arc<T>>()
+        .cloned()
+        .expect("a slot holds an `Arc` of the type it's registered under")
 }
 
 async fn run_factory<T>(
@@ -1140,7 +1147,7 @@ pub(crate) fn wait_for_work(context: &Context, work: &str) -> Result<Option<Wait
 impl fmt::Debug for Services {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let slots = self.0.slots.read().unwrap_or_else(PoisonError::into_inner);
-        let mut names: Vec<_> = slots.values().map(|slot| slot.name).collect();
+        let mut names: Vec<_> = slots.values().map(|slot| slot.product.name()).collect();
         names.sort_unstable();
 
         f.debug_list().entries(names).finish()
