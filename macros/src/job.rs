@@ -10,11 +10,23 @@ use crate::syntax;
 
 #[derive(Default)]
 pub(crate) struct Options {
-    pub(crate) name: Option<syn::LitStr>,
-    pub(crate) setters: Vec<TokenStream>,
+    name: Option<syn::LitStr>,
+    setters: Vec<TokenStream>,
     pub(crate) debounce_for: bool,
-    pub(crate) max_wait: Option<proc_macro2::Span>,
 }
+
+/// The options a job and a queued listener share.
+pub(crate) const NAMES: [&str; 9] = [
+    "name",
+    "queue",
+    "tries",
+    "max_errors",
+    "backoff",
+    "timeout",
+    "retry_for",
+    "debounce_for",
+    "max_wait",
+];
 
 const OPTIONS: &str =
     "`name`, `queue`, `tries`, `max_errors`, `backoff`, `timeout`, `retry_for`, `debounce_for` or `max_wait`";
@@ -23,6 +35,7 @@ impl Parse for Options {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut options = Self::default();
         let mut seen = Vec::new();
+        let mut max_wait = None;
         for option in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
             let Meta::NameValue(option) = option else {
                 return Err(syn::Error::new_spanned(
@@ -67,7 +80,7 @@ impl Parse for Options {
                         .push(quote_spanned!(value.span()=> .debounce_for(#value)));
                 }
                 "max_wait" => {
-                    options.max_wait = Some(option.path.span());
+                    max_wait = Some(option.path.span());
                     options.setters.push(quote_spanned!(value.span()=> .max_wait(#value)));
                 }
                 _ => {
@@ -79,8 +92,36 @@ impl Parse for Options {
             }
             seen.push(key);
         }
+        if let Some(max_wait) = max_wait.filter(|_| !options.debounce_for) {
+            return Err(syn::Error::new(
+                max_wait,
+                "`max_wait` limits how long a debounced dispatch waits: add `debounce_for`",
+            ));
+        }
 
         Ok(options)
+    }
+}
+
+impl Options {
+    /// The `NAME` and `options` items of a job, or of a queued listener's job.
+    pub(crate) fn items(&self, ident: &syn::Ident) -> TokenStream {
+        let name = self.name.as_ref().map_or_else(
+            || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
+            |name| quote!(#name),
+        );
+        let setters = &self.setters;
+
+        quote! {
+            const NAME: &'static str = #name;
+
+            fn options() -> ::laravel::queue::JobOptions {
+                #[allow(unused_imports)]
+                use ::laravel::time::ToSpan as _;
+
+                ::laravel::queue::JobOptions::new() #(#setters)*
+            }
+        }
     }
 }
 
@@ -138,24 +179,13 @@ pub(crate) fn expand(options: Options, implementation: ItemImpl) -> syn::Result<
     let middleware = middleware(ty, &implementation)?;
     let debounce_id = debounce_id(ty, &implementation, &options)?;
 
-    let name = options.name.map_or_else(
-        || quote!(::std::concat!(::std::module_path!(), "::", ::std::stringify!(#ident))),
-        |name| quote!(#name),
-    );
-    let setters = &options.setters;
+    let items = options.items(ident);
 
     Ok(quote! {
         #implementation
 
         impl ::laravel::queue::Job for #ty {
-            const NAME: &'static str = #name;
-
-            fn options() -> ::laravel::queue::JobOptions {
-                #[allow(unused_imports)]
-                use ::laravel::time::ToSpan as _;
-
-                ::laravel::queue::JobOptions::new() #(#setters)*
-            }
+            #items
 
             #middleware
 
@@ -207,19 +237,11 @@ fn middleware(ty: &Type, implementation: &ItemImpl) -> syn::Result<Option<TokenS
 
 fn debounce_id(ty: &Type, implementation: &ItemImpl, options: &Options) -> syn::Result<Option<TokenStream>> {
     let method = borrowing_method(implementation, "debounce_id")?;
-    if !options.debounce_for {
-        if let Some(max_wait) = options.max_wait {
-            return Err(syn::Error::new(
-                max_wait,
-                "`max_wait` limits how long a debounced job waits: add `debounce_for`",
-            ));
-        }
-        if let Some(method) = method {
-            return Err(syn::Error::new_spanned(
-                &method.sig.ident,
-                "`debounce_id` tells a debounced job's dispatches apart: add `debounce_for` to `#[job(..)]`",
-            ));
-        }
+    if let Some(method) = method.filter(|_| !options.debounce_for) {
+        return Err(syn::Error::new_spanned(
+            &method.sig.ident,
+            "`debounce_id` tells a debounced job's dispatches apart: add `debounce_for` to `#[job(..)]`",
+        ));
     }
     let Some(method) = method else {
         return Ok(None);
