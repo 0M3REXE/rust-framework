@@ -332,7 +332,7 @@ async fn started_processes_stream_chunks_without_waiting_for_line_endings() {
         let mut process = Process::new(["sh", "-c", "printf 'Password: '; sleep 0.5; echo done"])
             .start()
             .unwrap();
-        assert!(process.id() > 0);
+        assert!(process.id().is_some_and(|id| id > 0));
 
         assert!(process.wait_until(|output| output.text().contains("Password: ")).await);
         assert!(process.running());
@@ -641,7 +641,7 @@ async fn started_fakes_stream_their_output() {
         let processes = process::fake().with("node *", "booting\nListening on 13714\n");
 
         let mut server = Process::new(["node", "server.js"]).start().unwrap();
-        assert_eq!(server.id(), 0);
+        assert_eq!(server.id(), None);
         assert!(!server.running());
         server.signal(Signal::Terminate).unwrap();
         let chunks = chunks(&server.chunks().collect::<Vec<_>>().await);

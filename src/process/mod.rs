@@ -378,7 +378,7 @@ impl Process {
         tokio::runtime::Handle::try_current()
             .map_err(|error| crate::Error::msg(500, format!("starting a process requires a Tokio runtime: {error}")))?;
         let child = spawn(&invocation)?;
-        let id = child.id().unwrap_or_default();
+        let id = child.id();
 
         let command = invocation.command.clone();
         let (controls, control_receiver) = mpsc::unbounded_channel();

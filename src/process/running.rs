@@ -40,7 +40,7 @@ use crate::Result;
 #[must_use = "dropping a `RunningProcess` kills the process"]
 pub struct RunningProcess {
     command: String,
-    id: u32,
+    id: Option<u32>,
     chunks: Option<Chunks>,
     outcome: Outcome,
 }
@@ -64,7 +64,7 @@ impl Drop for Driver {
 impl RunningProcess {
     pub(super) fn started(
         command: String,
-        id: u32,
+        id: Option<u32>,
         task: JoinHandle<Result<ProcessResult>>,
         controls: mpsc::UnboundedSender<Control>,
         chunks: mpsc::UnboundedReceiver<Output>,
@@ -84,7 +84,7 @@ impl RunningProcess {
     ) -> Self {
         Self {
             command,
-            id: 0,
+            id: None,
             chunks: Some(Chunks(chunks)),
             outcome: Outcome::Faked(result),
         }
@@ -95,12 +95,8 @@ impl RunningProcess {
         &self.command
     }
 
-    /// The operating system's ID for the process, or `0` for a faked process.
-    ///
-    /// `0` isn't a real process ID. Passed to `kill` or another signal API, it targets the
-    /// caller's own process group. Send signals with `signal` instead, which does nothing for a
-    /// faked process.
-    pub fn id(&self) -> u32 {
+    /// The operating system's ID for the process, or `None` for a faked process.
+    pub fn id(&self) -> Option<u32> {
         self.id
     }
 
