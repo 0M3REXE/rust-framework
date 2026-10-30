@@ -2,6 +2,7 @@ use std::any::type_name;
 use std::fmt;
 use std::future::IntoFuture;
 use std::panic::Location;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
@@ -10,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::fake::{Delivery, Kind, QueuedEmail};
 use super::message::Envelope;
 use super::transport::Mailer;
-use super::{Address, Email, MailManager, Mailable, Recipients, SentMessage};
+use super::{Email, MailManager, Mailable, Recipients, SentMessage};
 use crate::context::Context;
 use crate::foundation::Background;
 use crate::foundation::logging::MAIL_TARGET;
@@ -135,10 +136,8 @@ impl PendingMail {
     #[track_caller]
     pub fn send_background<M: Mailable>(self, mailable: M) -> Result<()> {
         let context = Context::expect_for("laravel::mail::send_background()", Location::caller());
-        let manager = MailManager::of(&context);
-        let name = self.mailer.unwrap_or_else(|| manager.default.clone());
-        let mailer = manager.mailer(&name)?.clone();
-        let email = prepare(&context, mailable, self.envelope)?;
+        let rendered = self.render(&context, mailable)?;
+        let fakes = Arc::clone(&MailManager::of(&context).fakes);
 
         let start = move |admission: fn(&Context) -> Option<Background>| -> Result<()> {
             let runtime = tokio::runtime::Handle::try_current()
@@ -149,17 +148,18 @@ impl PendingMail {
                     "background mail can't start while the application is shutting down",
                 )
             })?;
-            if let Some(recording) = manager.fakes.active() {
-                recording.record(Kind::of::<M>(), name, Delivery::Sent(email));
+            if let Some(recording) = fakes.active() {
+                recording.record(
+                    rendered.kind,
+                    rendered.mailer.name.to_string(),
+                    Delivery::Sent(rendered.email),
+                );
                 return Ok(());
             }
 
-            crate::task::run_background(
-                context,
-                &runtime,
-                work,
-                async move { mailer.deliver(email).await.map(drop) },
-            );
+            crate::task::run_background(context, &runtime, work, async move {
+                rendered.mailer.deliver(rendered.email).await.map(drop)
+            });
             Ok(())
         };
 
@@ -168,6 +168,27 @@ impl PendingMail {
             return crate::db::callbacks::defer_sync(frame, move || start(Context::committed_work));
         }
         start(Context::background)
+    }
+}
+
+impl PendingMail {
+    /// Build and render the mailable for this envelope's recipients and mailer, which needs at
+    /// least one recipient.
+    pub(crate) fn render<M: Mailable>(self, context: &Context, mailable: M) -> Result<Rendered> {
+        let manager = MailManager::of(context);
+        let mailer = manager
+            .mailer(self.mailer.as_deref().unwrap_or(&manager.default))?
+            .clone();
+        let email = render(context, mailable, self.envelope)?;
+        if email.recipient_count() == 0 {
+            return Err(Error::msg(500, "the email has no recipients"));
+        }
+
+        Ok(Rendered {
+            mailer,
+            kind: Kind::of::<M>(),
+            email,
+        })
     }
 }
 
@@ -204,12 +225,8 @@ impl<M: Mailable> IntoFuture for PendingSend<M> {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::mail::send()", self.caller);
-            let manager = MailManager::of(&context);
-            let name = self.mail.mailer.unwrap_or_else(|| manager.default.clone());
-            let mailer = manager.mailer(&name)?;
-            let email = prepare(&context, self.mailable, self.mail.envelope)?;
 
-            send_rendered(&manager, &mailer, Kind::of::<M>(), email).await
+            self.mail.render(&context, self.mailable)?.send(&context).await
         })
     }
 }
@@ -260,73 +277,63 @@ impl<M: Mailable> IntoFuture for PendingQueue<M> {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::mail::queue()", self.caller);
-            let manager = MailManager::of(&context);
-            let mailer = self.mail.mailer.unwrap_or_else(|| manager.default.clone());
-            manager.mailer(&mailer)?;
-            let email = prepare(&context, self.mailable, self.mail.envelope)?;
-            let (connection, queue) = queue_placement(&context, &self.placement)?;
 
-            queue_rendered(
-                &manager,
-                mailer,
-                Kind::of::<M>(),
-                email,
-                connection,
-                queue,
-                self.placement.delay,
-            )
-            .await
+            self.mail
+                .render(&context, self.mailable)?
+                .queue(&context, &self.placement)
+                .await
         })
     }
 }
 
-/// An email rendered for one recipient, waiting to go through the default mailer. A
-/// notification's mail channel renders one for each notifiable.
+/// A rendered email and the mailer that sends it.
 #[derive(Debug)]
 pub struct Rendered {
-    pub(crate) email: Email,
+    mailer: Mailer,
     kind: Kind,
+    pub(crate) email: Email,
 }
 
 impl Rendered {
-    /// Render the mailable with this address added to its recipients.
-    pub(crate) fn new<M: Mailable>(context: &Context, mailable: M, to: Address) -> Result<Self> {
-        let envelope = Envelope {
-            to: vec![to],
-            ..Envelope::default()
-        };
+    /// Send the email through its mailer now, or record it in the active fake.
+    pub(crate) async fn send(self, context: &Context) -> Result<SentMessage> {
+        if let Some(recording) = MailManager::of(context).fakes.active() {
+            recording.record(self.kind, self.mailer.name.to_string(), Delivery::Sent(self.email));
+            return Ok(SentMessage::default());
+        }
 
-        Ok(Self {
-            email: prepare(context, mailable, envelope)?,
-            kind: Kind::of::<M>(),
-        })
+        self.mailer.deliver(self.email).await
     }
 
-    /// Send the email through the default mailer, now.
-    pub(crate) async fn send(self, context: &Context) -> Result<()> {
-        let manager = MailManager::of(context);
-        let mailer = manager.mailer(&manager.default)?;
-
-        send_rendered(&manager, &mailer, self.kind, self.email).await.map(drop)
-    }
-
-    /// Queue the email for the default mailer.
+    /// Dispatch a delivery job for the email, or record it in the active fake once the current
+    /// transaction commits.
     pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
-        let manager = MailManager::of(context);
-        manager.mailer(&manager.default)?;
         let (connection, queue) = queue_placement(context, placement)?;
-        let mailer = manager.default.clone();
+        let mailer = self.mailer.name.to_string();
 
-        queue_rendered(
-            &manager,
+        if let Some(recording) = MailManager::of(context).fakes.active() {
+            let delay = placement.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+            let record = move || async move {
+                let queued = QueuedEmail::new(self.email, connection, queue, delay);
+                recording.record(self.kind, mailer, Delivery::Queued(queued));
+                Ok(())
+            };
+            #[cfg(feature = "database")]
+            return crate::db::after_commit(record).await;
+            #[cfg(not(feature = "database"))]
+            return record().await;
+        }
+
+        let job = Deliver {
             mailer,
-            self.kind,
-            self.email,
-            connection,
-            queue,
-            placement.delay,
-        )
-        .await
+            email: self.email.encrypt()?,
+        };
+        let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
+        if let Some(delay) = placement.delay {
+            dispatch = dispatch.delay(delay);
+        }
+
+        dispatch.await.map(drop)
     }
 }
 
@@ -340,62 +347,6 @@ pub(crate) fn queue_placement(context: &Context, placement: &Placement) -> Resul
         config.queue_connection.as_deref(),
         config.queue.as_deref(),
     )
-}
-
-/// Send a rendered email through the mailer, or record it in the active fake.
-async fn send_rendered(manager: &MailManager, mailer: &Mailer, kind: Kind, email: Email) -> Result<SentMessage> {
-    if let Some(recording) = manager.fakes.active() {
-        recording.record(kind, mailer.name.to_string(), Delivery::Sent(email));
-        return Ok(SentMessage::default());
-    }
-
-    mailer.deliver(email).await
-}
-
-/// Dispatch a delivery job for a rendered email, or record it in the active fake once the current
-/// transaction commits.
-async fn queue_rendered(
-    manager: &MailManager,
-    mailer: String,
-    kind: Kind,
-    email: Email,
-    connection: String,
-    queue: String,
-    delay: Option<Delay>,
-) -> Result<()> {
-    if let Some(recording) = manager.fakes.active() {
-        let delay = delay.map_or(Duration::ZERO, |delay| delay.remaining());
-        let record = move || async move {
-            let queued = QueuedEmail::new(email, connection, queue, delay);
-            recording.record(kind, mailer, Delivery::Queued(queued));
-            Ok(())
-        };
-        #[cfg(feature = "database")]
-        return crate::db::after_commit(record).await;
-        #[cfg(not(feature = "database"))]
-        return record().await;
-    }
-
-    let job = Deliver {
-        mailer,
-        email: email.encrypt()?,
-    };
-    let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-    if let Some(delay) = delay {
-        dispatch = dispatch.delay(delay);
-    }
-
-    dispatch.await.map(drop)
-}
-
-/// Build and render a mailable for sending, which needs at least one recipient...
-fn prepare<M: Mailable>(context: &Context, mailable: M, envelope: Envelope) -> Result<Email> {
-    let email = render(context, mailable, envelope)?;
-    if email.recipient_count() == 0 {
-        return Err(Error::msg(500, "the email has no recipients"));
-    }
-
-    Ok(email)
 }
 
 /// Build and render a mailable in a `mail.render` span...

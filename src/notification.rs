@@ -633,7 +633,7 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
             }
             for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
                 match prepared {
-                    sealed::Prepared::Mail(email) => (*email).send(&context).await?,
+                    sealed::Prepared::Mail(email) => (*email).send(&context).await.map(drop)?,
                     sealed::Prepared::Sms(sms) => sms.send(&context).await?,
                     sealed::Prepared::Channel(message) => message.send().await?,
                 }
@@ -900,7 +900,9 @@ mod sealed {
             };
             let mailable = notification.mail(notifiable)?;
 
-            crate::mail::Rendered::new(context, mailable, address).map(|email| Some(Prepared::Mail(Box::new(email))))
+            crate::mail::to(address)
+                .render(context, mailable)
+                .map(|email| Some(Prepared::Mail(Box::new(email))))
         }
     }
 

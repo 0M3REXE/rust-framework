@@ -69,6 +69,15 @@ pub(super) struct Mailer {
     pub(super) transport: Arc<dyn ErasedTransport>,
 }
 
+impl std::fmt::Debug for Mailer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mailer")
+            .field("name", &self.name)
+            .field("driver", &self.driver)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Mailer {
     /// Read the email's storage and local attachments, then send it...
     pub(super) async fn deliver(&self, mut email: Email) -> Result<SentMessage> {
