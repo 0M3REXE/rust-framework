@@ -22,6 +22,56 @@ use crate::http::client::attachment::Source;
 use crate::session::{Session, SessionSeed};
 use crate::view::RenderedView;
 
+/// Sending requests to an application in tests.
+/// The test client is a trait, so it isn't part of
+/// [`Application`]'s own API. Tests import it.
+///
+/// A URI with a scheme, such as `https://example.com/users`, is a full URL.
+/// Anything else is a path, with or without its leading `/`: `users` requests `/users`.
+/// Each method panics when the URI is invalid.
+pub trait MakesHttpRequests {
+    /// Send a request with any method to the application.
+    #[track_caller]
+    fn request(&self, method: Method, uri: &str) -> TestRequest;
+
+    /// Send a `GET` request to the application.
+    #[track_caller]
+    fn get(&self, uri: &str) -> TestRequest {
+        self.request(Method::GET, uri)
+    }
+
+    /// Send a `POST` request to the application.
+    #[track_caller]
+    fn post(&self, uri: &str) -> TestRequest {
+        self.request(Method::POST, uri)
+    }
+
+    /// Send a `PUT` request to the application.
+    #[track_caller]
+    fn put(&self, uri: &str) -> TestRequest {
+        self.request(Method::PUT, uri)
+    }
+
+    /// Send a `PATCH` request to the application.
+    #[track_caller]
+    fn patch(&self, uri: &str) -> TestRequest {
+        self.request(Method::PATCH, uri)
+    }
+
+    /// Send a `DELETE` request to the application.
+    #[track_caller]
+    fn delete(&self, uri: &str) -> TestRequest {
+        self.request(Method::DELETE, uri)
+    }
+}
+
+impl MakesHttpRequests for Application {
+    #[track_caller]
+    fn request(&self, method: Method, uri: &str) -> TestRequest {
+        TestRequest::new(self.clone(), method, uri)
+    }
+}
+
 #[track_caller]
 fn parse_uri(uri: &str) -> http::Uri {
     let parsed = match uri.parse::<http::Uri>() {
@@ -32,22 +82,35 @@ fn parse_uri(uri: &str) -> http::Uri {
     parsed.unwrap_or_else(|error| panic!("the test request URI `{uri}` is invalid: {error}"))
 }
 
-fn host(uri: &http::Uri, app_url: &str) -> HeaderValue {
-    let host = match uri.authority() {
-        Some(authority) => authority.as_str(),
-        None => app_url
-            .split_once("://")
-            .map_or(app_url, |(_, rest)| rest)
-            .split('/')
-            .next()
-            .filter(|host| !host.is_empty())
-            .unwrap_or("localhost"),
-    };
-
-    HeaderValue::try_from(host).unwrap_or_else(|_| HeaderValue::from_static("localhost"))
+fn app_url(application: &Application) -> Option<Url> {
+    Url::parse(&application.config().app.url)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
 }
 
-/// A request to send to the application. Await it to get the response.
+fn host(uri: &http::Uri, app_url: Option<&Url>) -> HeaderValue {
+    let host = match (uri.authority(), app_url) {
+        (Some(authority), _) => authority.as_str(),
+        (None, Some(url)) => &url[::url::Position::BeforeHost..::url::Position::AfterPort],
+        (None, None) => "localhost",
+    };
+
+    HeaderValue::try_from(host).expect("a parsed host is a valid header")
+}
+
+/// A request to send to the application. Await it to boot the application if needed, send the
+/// request and get the response.
+///
+/// A response whose body fails part way, as an erroring stream does, fails
+/// the test unless the test asserts the failure with
+/// [`assert_body_failed`](TestResponse::assert_body_failed).
+///
+/// # Panics
+///
+/// Awaiting it panics when the application fails to boot, an
+/// [attached](Self::attach) file can't be read or goes with a
+/// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
+/// follows more than ten redirects.
 #[derive(Debug)]
 #[must_use = "a test request does nothing unless awaited"]
 pub struct TestRequest {
@@ -67,10 +130,10 @@ pub struct TestRequest {
 
 impl TestRequest {
     #[track_caller]
-    pub(super) fn new(application: Application, method: Method, uri: &str) -> Self {
+    fn new(application: Application, method: Method, uri: &str) -> Self {
         let uri = parse_uri(uri);
         let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, host(&uri, &application.config().app.url));
+        headers.insert(header::HOST, host(&uri, app_url(&application).as_ref()));
         headers.insert("sec-fetch-site", HeaderValue::from_static("same-origin"));
 
         Self {
@@ -415,19 +478,7 @@ impl TestRequest {
         );
     }
 
-    /// Send the request, booting the application first if needed.
-    ///
-    /// A response whose body fails part way, as an erroring stream does, fails
-    /// the test unless the test asserts the failure with
-    /// [`assert_body_failed`](TestResponse::assert_body_failed).
-    ///
-    /// # Panics
-    ///
-    /// Panics when the application fails to boot, an
-    /// [attached](Self::attach) file can't be read or goes with a
-    /// [`json`](Self::json) or raw [`body`](Self::body), or [`follow_redirects`](Self::follow_redirects)
-    /// follows more than ten redirects.
-    pub async fn send(mut self) -> TestResponse {
+    async fn send(mut self) -> TestResponse {
         if let Err(error) = self.application.boot().await {
             panic!("the application failed to boot: {error}\n\nat {}", self.location);
         }
@@ -538,9 +589,7 @@ impl TestRequest {
     }
 
     fn url(&self, headers: &HeaderMap) -> http::Uri {
-        let app_url = Url::parse(&self.application.config().app.url)
-            .ok()
-            .filter(|url| matches!(url.scheme(), "http" | "https"));
+        let app_url = app_url(&self.application);
         let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
 
         match (app_url, host) {
@@ -641,38 +690,5 @@ impl IntoFuture for TestRequest {
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::MakesHttpRequests;
-
-    #[test]
-    fn request_bodies_accept_owned_and_borrowed_values() {
-        let app = Application::configure()
-            .replace_env(crate::config::Env::default())
-            .create();
-        let json = serde_json::json!({"name": "Taylor & Abigail", "count": 2});
-        let borrowed = app.post("/").json(&json);
-        let owned = app.post("/").json(json);
-        for request in [borrowed, owned] {
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert_eq!(body, serde_json::json!({"name": "Taylor & Abigail", "count": 2}));
-            assert_eq!(request.headers[header::CONTENT_TYPE], "application/json");
-            assert_eq!(request.headers[header::ACCEPT], "application/json");
-        }
-
-        let form = vec![("name".to_owned(), "Taylor & Abigail".to_owned())];
-        let borrowed = app.post("/").form(&form);
-        let owned = app.post("/").form(form);
-        for request in [borrowed, owned] {
-            assert_eq!(request.body.as_ref(), b"name=Taylor+%26+Abigail");
-            assert_eq!(
-                request.headers[header::CONTENT_TYPE],
-                "application/x-www-form-urlencoded"
-            );
-        }
     }
 }

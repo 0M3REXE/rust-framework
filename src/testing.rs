@@ -32,14 +32,12 @@ mod response;
 pub use self::console::{MakesConsoleRequests, TestCommand, TestCommandResult};
 #[cfg(feature = "database")]
 pub use self::database::{DatabaseAssertion, InteractsWithDatabase};
-pub use self::queue::{RunsJobs, TestCallback, TestCallbackResult, TestJob, TestJobResult};
-pub use self::request::TestRequest;
+pub use self::queue::{RunsJobs, TestCallback, TestJob, TestJobResult};
+pub use self::request::{MakesHttpRequests, TestRequest};
 pub use self::response::TestResponse;
 
 use std::future::Future;
 use std::sync::Arc;
-
-use http::Method;
 
 use crate::event::{Event, Listener};
 use crate::foundation::Application;
@@ -52,56 +50,6 @@ pub fn __run<F: Future>(future: F) -> F::Output {
         .build()
         .expect("the test runtime couldn't be created")
         .block_on(future)
-}
-
-/// Sending requests to an application in tests.
-/// The test client is a trait, so it isn't part of
-/// [`Application`]'s own API. Tests import it.
-///
-/// A URI with a scheme, such as `https://example.com/users`, is a full URL.
-/// Anything else is a path, with or without its leading `/`: `users` requests `/users`.
-/// Each method panics when the URI is invalid.
-pub trait MakesHttpRequests {
-    /// Send a request with any method to the application.
-    #[track_caller]
-    fn request(&self, method: Method, uri: &str) -> TestRequest;
-
-    /// Send a `GET` request to the application.
-    #[track_caller]
-    fn get(&self, uri: &str) -> TestRequest {
-        self.request(Method::GET, uri)
-    }
-
-    /// Send a `POST` request to the application.
-    #[track_caller]
-    fn post(&self, uri: &str) -> TestRequest {
-        self.request(Method::POST, uri)
-    }
-
-    /// Send a `PUT` request to the application.
-    #[track_caller]
-    fn put(&self, uri: &str) -> TestRequest {
-        self.request(Method::PUT, uri)
-    }
-
-    /// Send a `PATCH` request to the application.
-    #[track_caller]
-    fn patch(&self, uri: &str) -> TestRequest {
-        self.request(Method::PATCH, uri)
-    }
-
-    /// Send a `DELETE` request to the application.
-    #[track_caller]
-    fn delete(&self, uri: &str) -> TestRequest {
-        self.request(Method::DELETE, uri)
-    }
-}
-
-impl MakesHttpRequests for Application {
-    #[track_caller]
-    fn request(&self, method: Method, uri: &str) -> TestRequest {
-        TestRequest::new(self.clone(), method, uri)
-    }
 }
 
 /// Time travel, for testing what happens later, such as a signed URL or a
@@ -133,7 +81,7 @@ impl Application {
     /// Panics when the time it arrives at is before 1970 or after 2554.
     #[track_caller]
     pub fn travel(&self, amount: impl Into<jiff::ZonedArithmetic>) -> &Self {
-        let Ok(time) = self.now().checked_add(amount) else {
+        let Ok(time) = crate::clock::utc(self.clock().now()).checked_add(amount) else {
             panic!("tests can only travel to times between 1970 and 2554");
         };
 
@@ -156,7 +104,7 @@ impl Application {
 
     /// Stop the application's time where it is.
     pub fn freeze_time(&self) -> &Self {
-        self.travel_to(self.now())
+        self.travel_to(crate::clock::utc(self.clock().now()))
     }
 
     /// Return to the present, so the application's time is the system's time again.
@@ -164,11 +112,6 @@ impl Application {
         self.clock().stop_at(None);
 
         self
-    }
-
-    fn now(&self) -> jiff::Zoned {
-        let now = jiff::Timestamp::try_from(self.clock().now()).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-        now.to_zoned(jiff::tz::TimeZone::UTC)
     }
 }
 

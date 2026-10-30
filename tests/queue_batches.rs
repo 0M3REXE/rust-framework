@@ -845,31 +845,34 @@ async fn the_fake_records_batches_without_running_them() {
 async fn test_callbacks_run_against_a_batch_shaped_for_their_point() {
     let app = fake_application();
 
-    app.callback(Note("then".into())).then().await.assert_succeeded();
+    app.callback(Note("then".into())).then().await.unwrap();
     app.callback(Note("catch".into()))
         .catch(laravel::Error::msg(500, "row 812 is invalid"))
         .await
-        .assert_succeeded();
+        .unwrap();
     app.callback(Note("finally".into()))
         .total_jobs(3)
         .failed_jobs(1)
         .cancelled()
         .finally()
         .await
-        .assert_succeeded();
+        .unwrap();
 
     assert_eq!(app.resolve::<Records>().await.all(), ["then", "catch", "finally"]);
     let notes = app.resolve::<Notes>().await;
     assert_eq!(*notes.errors.lock().unwrap(), ["row 812 is invalid"]);
     assert_eq!(notes.batches.lock().unwrap().len(), 2);
 
-    let result = app.callback(Picky).then().await;
-    result.assert_succeeded();
-    let result = app.callback(Picky).total_jobs(4).pending_jobs(1).then().await;
-    result.assert_failed();
-    assert_eq!(result.error().unwrap().to_string(), "3 of 4 jobs processed, unfinished");
-    let panicked = app.callback(Picky).cancelled().then().await;
-    panicked.assert_failed();
+    app.callback(Picky).then().await.unwrap();
+    let error = app
+        .callback(Picky)
+        .total_jobs(4)
+        .pending_jobs(1)
+        .then()
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), "3 of 4 jobs processed, unfinished");
+    assert!(app.callback(Picky).cancelled().then().await.is_err());
 }
 
 #[derive(Serialize, Deserialize)]

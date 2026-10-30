@@ -62,7 +62,7 @@ impl Ran {
         }
     }
 
-    fn failed(error: Error) -> Self {
+    pub(crate) fn failed(error: Error) -> Self {
         Self::ended(Outcome::Failed { error, retry: false })
     }
 }

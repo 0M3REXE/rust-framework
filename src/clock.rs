@@ -49,7 +49,7 @@ pub fn exact_duration(lifetime: impl Into<ZonedArithmetic>) -> Duration {
     Duration::try_from(later.timestamp().duration_since(now.timestamp())).unwrap_or(Duration::ZERO)
 }
 
-fn utc(time: SystemTime) -> Zoned {
+pub(crate) fn utc(time: SystemTime) -> Zoned {
     Timestamp::try_from(time)
         .unwrap_or(Timestamp::UNIX_EPOCH)
         .to_zoned(TimeZone::UTC)

@@ -8,6 +8,16 @@ pub(super) enum Match {
     Similar,
 }
 
+impl Match {
+    pub(super) const fn wanted(self) -> &'static str {
+        match self {
+            Self::Contains => "contain",
+            Self::Exact => "be exactly",
+            Self::Similar => "be, with lists in any order,",
+        }
+    }
+}
+
 pub(super) fn difference(actual: &Value, expected: &Value, path: &str, matching: Match) -> Option<String> {
     let at = |key: &dyn std::fmt::Display| {
         if path.is_empty() {
@@ -82,8 +92,13 @@ pub(super) fn sorted(value: &Value) -> Value {
     }
 }
 
-pub(super) fn descend<'a, 'k>(value: &'a Value, mut segments: impl Iterator<Item = &'k str>) -> Option<&'a Value> {
-    segments.try_fold(value, |value, segment| match value {
+/// The value at a dot-notation path, where an empty path is the value itself.
+pub(super) fn descend<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
+    if path.is_empty() {
+        return Some(value);
+    }
+
+    path.split('.').try_fold(value, |value, segment| match value {
         Value::Object(object) => object.get(segment),
         Value::Array(items) => segment.parse::<usize>().ok().and_then(|index| items.get(index)),
         _ => None,

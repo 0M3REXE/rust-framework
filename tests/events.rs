@@ -563,7 +563,7 @@ async fn background_dispatch_returns_before_listeners_and_keeps_request_context(
             });
         })
         .create();
-    tokio::time::timeout(Duration::from_secs(5), app.get("/background").send())
+    tokio::time::timeout(Duration::from_secs(5), app.get("/background"))
         .await
         .unwrap()
         .assert_ok()
