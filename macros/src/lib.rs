@@ -191,7 +191,7 @@ pub fn section(input: TokenStream) -> TokenStream {
 
 #[proc_macro_attribute]
 pub fn singleton(args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |function| service::expand_singleton(syn::parse(args)?, function))
+    expand(input, |function| service::expand_singleton(args.into(), function))
 }
 
 #[proc_macro_derive(Service, attributes(service))]
