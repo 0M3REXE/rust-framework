@@ -454,14 +454,21 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
         && let Some(frame) = crate::db::callbacks::current()
     {
         let context = context.without_database_transaction();
-        return crate::db::callbacks::defer_sync(frame, move || spawn(context, dispatcher, event));
+        return crate::db::callbacks::defer_sync(frame, move || {
+            spawn(context, dispatcher, event, Context::committed_work)
+        });
     }
 
-    spawn(context, dispatcher, event)
+    spawn(context, dispatcher, event, Context::background)
 }
 
-fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatcher>, event: E) -> Result<()> {
-    let (runtime, work) = admit(&context, Context::background)?;
+fn spawn<E: Send + Sync + 'static>(
+    context: Context,
+    dispatcher: Inject<Dispatcher>,
+    event: E,
+    admission: fn(&Context) -> Option<crate::foundation::Background>,
+) -> Result<()> {
+    let (runtime, work) = admit(&context, admission)?;
     let event: Payload = match dispatcher.fakes.intercept(event) {
         Ok(()) => return Ok(()),
         Err(event) => Arc::new(event),
@@ -780,6 +787,48 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), finished.notified())
             .await
             .unwrap();
+    }
+
+    #[cfg(feature = "database-sqlite")]
+    #[tokio::test]
+    async fn after_commit_background_events_run_when_their_transaction_commits_during_shutdown() {
+        struct Committed;
+        inventory::submit! { __AfterCommit { type_id: || TypeId::of::<Committed>() } }
+
+        let ran = Arc::new(Notify::new());
+        let app = crate::Application::configure()
+            .replace_env(crate::config::Env::default())
+            .with_config(|config, _| {
+                let mut connection = crate::config::database::ConnectionConfig::new("sqlite::memory:");
+                connection.max_connections = 1;
+                config.database.default = "primary".into();
+                config.database.connections.insert("primary".into(), connection);
+            })
+            .with_events({
+                let ran = Arc::clone(&ran);
+                move |events, _| {
+                    events.listen(move |_: Event<Committed>| {
+                        let ran = Arc::clone(&ran);
+                        async move { ran.notify_one() }
+                    });
+                }
+            })
+            .create();
+        app.scope(async || {
+            crate::db::default_connection_for::<crate::db::sqlx::Sqlite>()?
+                .transaction(async |tx| {
+                    tx.query("SELECT 1").statement().await?;
+                    dispatch_background(Committed)?;
+                    app.begin_shutdown();
+                    Ok(())
+                })
+                .await
+        })
+        .await
+        .expect("the commit succeeds while shutdown waits for requests in progress");
+        tokio::time::timeout(Duration::from_secs(5), ran.notified())
+            .await
+            .expect("the committed event's listener runs");
     }
 
     #[tokio::test]
