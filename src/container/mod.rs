@@ -16,6 +16,7 @@
 //! [`resolve`].
 
 mod callback;
+mod lazy;
 mod registrar;
 mod services;
 
@@ -23,6 +24,7 @@ pub(crate) use callback::{BoxedCall, boxed, describe};
 pub use callback::{Callback, CallbackResult};
 #[doc(hidden)]
 pub use callback::{Dependency, Requirement};
+pub(crate) use lazy::Lazy;
 pub use registrar::Registrar;
 #[doc(hidden)]
 pub use registrar::{__Registration, __Service};

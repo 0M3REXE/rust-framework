@@ -10,7 +10,7 @@ use serde::Serialize;
 use super::{ConnectionError, Error, InvalidRequest, Request, Response};
 use crate::context::Context;
 use crate::http::IntoStatusCode;
-use crate::str::resembles;
+use crate::str::Str;
 use crate::testing::{FakeGuard, FakeStack};
 
 /// Answer this application's outgoing requests with fakes, and record them for assertions.
@@ -511,7 +511,7 @@ impl Recording {
 fn matches(pattern: &str, url: &str) -> bool {
     let pattern = format!("*{}", pattern.trim_start_matches('*'));
 
-    resembles(&pattern, url) || url.strip_suffix('/').is_some_and(|url| resembles(&pattern, url))
+    url.resembles(&pattern) || url.strip_suffix('/').is_some_and(|url| url.resembles(&pattern))
 }
 
 #[cfg(test)]

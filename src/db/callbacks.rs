@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
@@ -7,6 +6,7 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 pub(super) type Callback = Box<dyn FnOnce() -> BoxFuture<'static, Result<()>> + Send>;
@@ -296,14 +296,12 @@ pub(super) fn run_committed(
     callbacks: Vec<Callback>,
     cut_off: Option<impl Future<Output = ()> + Send + 'static>,
 ) -> BoxFuture<'static, Result<()>> {
-    let run = AssertUnwindSafe(async move {
+    let run = panic::catch(async move {
         for callback in callbacks {
             callback().await?;
         }
         Ok::<_, Error>(())
-    })
-    .catch_unwind()
-    .map(|result| result.unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic))));
+    });
 
     Box::pin(async move {
         let result = match cut_off {

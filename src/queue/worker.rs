@@ -13,6 +13,7 @@ use super::job::__Registration;
 use super::payload::{ContextValues, Outcome, Payload, Place, Ran, unix_now};
 use super::{ErasedDriver, ErasedJob, Failed, HEARTBEAT, JobId, JobOptions, JobTimedOut, QueueManager, Reservation};
 use crate::context::Context;
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 const DEFAULT_TRIES: u32 = 1;
@@ -485,7 +486,7 @@ fn info(payload: &Payload, place: Place<'_>) -> JobInfo {
 }
 
 async fn emit<E: Send + Sync + 'static>(event: E) {
-    if let Err(error) = super::catch(crate::event::dispatch(event)).await {
+    if let Err(error) = panic::catch(crate::event::dispatch(event)).await {
         Context::expect("a queue event").report(error);
     }
 }

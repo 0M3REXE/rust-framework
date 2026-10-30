@@ -57,15 +57,11 @@ mod worker;
 use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
-use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, Shared};
-
 use crate::config::queue::{ConnectionConfig, FailedJobs, Queue as QueueConfig};
-use crate::container::{self, Container, Inject, Services};
+use crate::container::{self, Container, Inject, Lazy, Services};
 use crate::context::Context;
 use crate::{Error, Result};
 
@@ -293,11 +289,9 @@ pub struct QueueManager {
     config: QueueConfig,
     fakes: Arc<fake::Fakes>,
     drivers: Factories,
-    created: Mutex<HashMap<String, Creation>>,
+    created: Mutex<HashMap<String, Lazy<Arc<dyn ErasedDriver>>>>,
     services: Container,
 }
-
-type Creation = Shared<BoxFuture<'static, Result<Arc<dyn ErasedDriver>>>>;
 
 impl QueueManager {
     pub(crate) fn new(config: &QueueConfig, drivers: Factories, services: Container) -> Self {
@@ -413,8 +407,8 @@ impl QueueManager {
                 ),
             ));
         }
-        if let Some(Ok(driver)) = self.created().get(name).and_then(Shared::peek) {
-            return Ok(Arc::clone(driver));
+        if let Some(driver) = self.created().get(name).and_then(Lazy::get) {
+            return Ok(driver);
         }
 
         let work = format!("the queue connection `{name}`");
@@ -422,23 +416,16 @@ impl QueueManager {
             Some(context) => container::wait_for_work(&context, &work)?,
             None => None,
         };
-        let (creation, failed) = {
-            let mut created = self.created();
-            match created.get(name) {
-                Some(creation) if !matches!(creation.peek(), Some(Err(_))) => (creation.clone(), None),
-                _ => {
-                    let creation = self.create(name, config, &work);
-                    (creation.clone(), created.insert(name.to_owned(), creation))
-                }
-            }
-        };
-        // Drop a failed attempt after the lock, since its error can wrap an application error...
-        drop(failed);
-
-        creation.await
+        let driver = self.created().entry(name.to_owned()).or_default().clone();
+        driver.get_or_try_init(|| self.create(name, config, &work)).await
     }
 
-    fn create(&self, name: &str, config: &ConnectionConfig, work: &str) -> Creation {
+    fn create(
+        &self,
+        name: &str,
+        config: &ConnectionConfig,
+        work: &str,
+    ) -> impl Future<Output = Result<Arc<dyn ErasedDriver>>> + Send + 'static {
         let factory = self
             .drivers
             .0
@@ -456,8 +443,6 @@ impl QueueManager {
                 .await
                 .map_err(|error| error.context(format!("failed to create queue connection `{name}`")))
         }
-        .boxed()
-        .shared()
     }
 
     #[cfg(all(feature = "sqs", feature = "database"))]
@@ -471,7 +456,7 @@ impl QueueManager {
             })
     }
 
-    fn created(&self) -> MutexGuard<'_, HashMap<String, Creation>> {
+    fn created(&self) -> MutexGuard<'_, HashMap<String, Lazy<Arc<dyn ErasedDriver>>>> {
         self.created.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -728,13 +713,6 @@ pub fn batch<Kind>(jobs: impl IntoBatchJobs<Kind>) -> PendingBatch {
 #[track_caller]
 pub fn dispatch_sync<J: Job>(job: J) -> impl Future<Output = Result<()>> + Send {
     dispatch::run_now(job, std::panic::Location::caller())
-}
-
-pub(crate) async fn catch<F: Future<Output = Result<()>>>(future: F) -> Result<()> {
-    AssertUnwindSafe(future)
-        .catch_unwind()
-        .await
-        .unwrap_or_else(|panic| Err(crate::exceptions::panic::into_error(&*panic)))
 }
 
 #[doc(hidden)]

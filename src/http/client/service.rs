@@ -421,7 +421,6 @@ impl Client {
             return transport.as_ref().map_err(Clone::clone);
         }
 
-        crate::tls::install_crypto_provider();
         let mut builder = reqwest::Client::builder();
         if !self.connect_timeout.is_zero() {
             builder = builder.connect_timeout(self.connect_timeout);

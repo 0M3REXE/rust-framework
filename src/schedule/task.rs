@@ -19,6 +19,7 @@ use crate::console::{Commands, Console};
 use crate::container::{Callback, CallbackResult};
 use crate::context::Context;
 use crate::event::{Event, Listener};
+use crate::exceptions::panic;
 use crate::{Application, Result};
 
 /// One scheduled callback, application command, or external process.
@@ -477,7 +478,7 @@ impl Task {
 
     pub(super) async fn execute(&self, app: &Application, captured: bool) -> TaskResult {
         let started = Instant::now();
-        let outcome = super::commands::catch(async {
+        let outcome = panic::catch(async {
             for before in &self.before {
                 before().await?;
             }
@@ -518,7 +519,7 @@ impl Task {
         let completion = Event(Arc::new(result.clone()));
         for (on, hook) in &self.after {
             if on.admits(succeeded)
-                && let Err(error) = super::commands::catch(hook(completion.clone())).await
+                && let Err(error) = panic::catch(hook(completion.clone())).await
             {
                 result.error.get_or_insert_with(|| error.clone());
                 Context::expect("scheduled hook failure").report(error);

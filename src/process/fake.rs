@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use super::Invocation;
 use crate::Result;
 use crate::context::Context;
-use crate::str::resembles;
+use crate::str::Str;
 use crate::testing::{FakeGuard, FakeStack};
 
 /// Fake this application's processes. No process runs, and the fake records each one for assertions.
@@ -410,7 +410,7 @@ impl Fakes {
             let handler = state
                 .handlers
                 .iter()
-                .find(|handler| resembles(&handler.pattern, &process.command))
+                .find(|handler| process.command.resembles(&handler.pattern))
                 .map(|handler| (handler.pattern.clone(), handler.fake.clone()));
             (handler, state.prevent_stray_processes)
         };

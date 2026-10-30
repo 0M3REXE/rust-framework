@@ -11,6 +11,7 @@ use super::chain::{Chain, EncodedJob};
 use super::job::__Registration;
 use super::{Attempt, JobId};
 use crate::context::{Context, Values};
+use crate::exceptions::panic;
 use crate::{Error, Result};
 
 const VERSION: u32 = 1;
@@ -137,7 +138,7 @@ impl Payload {
             }
             let attempt = Arc::new(Attempt::new(self, registered.name(), place));
             let result = match registered.run(self.data.clone(), Arc::clone(&attempt)) {
-                Ok(handle) => super::catch(handle).await,
+                Ok(handle) => panic::catch(handle).await,
                 Err(error) => return Ran::failed(error),
             };
             let Effects {
@@ -286,7 +287,7 @@ impl Payload {
         self.in_context_with(values, async {
             let attempt = Attempt::new(self, registered.name(), place);
             let failed = match registered.failed(self.data.clone(), error, &attempt) {
-                Ok(failed) => super::catch(failed).await,
+                Ok(failed) => panic::catch(failed).await,
                 Err(_) => Ok(()),
             };
             if let Err(error) = failed {
