@@ -236,16 +236,12 @@ async fn faked_events_queue_no_listeners() {
 }
 
 #[cfg(feature = "database-sqlite")]
-#[tokio::test]
-async fn workers_run_queued_listeners_with_their_hooks() {
+async fn database_application(directory: &crate::support::TempDir) -> Application {
     use laravel::config::database::ConnectionConfig;
     use laravel::db;
-    use laravel::testing::MakesConsoleRequests;
-    use laravel::time::ToSpan;
 
     use crate::queue::database::{create_failed_table, create_table};
 
-    let directory = crate::support::TempDir::new("queued-listeners");
     let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
     let app = configure()
         .with_config(move |config, _| {
@@ -263,7 +259,23 @@ async fn workers_run_queued_listeners_with_their_hooks() {
         connection
             .query(create_failed_table(connection.driver()))
             .statement()
-            .await?;
+            .await
+    })
+    .await
+    .unwrap();
+
+    app
+}
+
+#[cfg(feature = "database-sqlite")]
+#[tokio::test]
+async fn workers_run_queued_listeners_with_their_hooks() {
+    use laravel::testing::MakesConsoleRequests;
+    use laravel::time::ToSpan;
+
+    let directory = crate::support::TempDir::new("queued-listeners");
+    let app = database_application(&directory).await;
+    app.scope(async || {
         OrderPlaced {
             order_id: 9,
             total: 6000,
@@ -320,32 +332,12 @@ impl ReindexProduct {
 #[cfg(feature = "database-sqlite")]
 #[tokio::test]
 async fn debounced_listeners_run_only_the_latest_event_per_id() {
-    use laravel::config::database::ConnectionConfig;
-    use laravel::db;
     use laravel::testing::MakesConsoleRequests;
     use laravel::time::ToSpan;
 
-    use crate::queue::database::{create_failed_table, create_table};
-
     let directory = crate::support::TempDir::new("debounced-listeners");
-    let url = format!("sqlite://{}?mode=rwc", directory.join("queue.sqlite").display());
-    let app = configure()
-        .with_config(move |config, _| {
-            config.queue.default = "database".into();
-            config.database.default = "primary".into();
-            config
-                .database
-                .connections
-                .insert("primary".into(), ConnectionConfig::new(url));
-        })
-        .create();
+    let app = database_application(&directory).await;
     app.scope(async || {
-        let connection = db::default_connection()?;
-        connection.query(create_table(connection.driver())).statement().await?;
-        connection
-            .query(create_failed_table(connection.driver()))
-            .statement()
-            .await?;
         for (product_id, version) in [(1, 1), (1, 2), (2, 1), (1, 3)] {
             ProductUpdated { product_id, version }.dispatch().await?;
         }

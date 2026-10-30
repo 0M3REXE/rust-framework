@@ -10,16 +10,8 @@ use laravel::foundation::ServiceProvider;
 use laravel::testing::MakesHttpRequests;
 use tokio::sync::{Barrier, Notify};
 
-#[derive(Default)]
-struct Records(Mutex<Vec<String>>);
-impl Records {
-    fn push(&self, value: impl Into<String>) {
-        self.0.lock().unwrap().push(value.into());
-    }
-    fn all(&self) -> Vec<String> {
-        self.0.lock().unwrap().clone()
-    }
-}
+use crate::queue::Records;
+
 #[derive(Event)]
 struct OrderPlaced {
     id: u64,
