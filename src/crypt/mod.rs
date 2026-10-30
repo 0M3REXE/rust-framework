@@ -298,10 +298,10 @@ impl Encrypter {
         let iv = random_bytes(self.cipher.iv_size())?;
 
         let (ciphertext, tag) = match self.cipher {
-            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(self.key(), &iv, plaintext)?, Vec::new()),
-            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(self.key(), &iv, plaintext)?, Vec::new()),
-            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(self.key(), &iv, plaintext)?,
-            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(self.key(), &iv, plaintext)?,
+            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(self.key(), &iv, plaintext), Vec::new()),
+            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(self.key(), &iv, plaintext), Vec::new()),
+            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(self.key(), &iv, plaintext),
+            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(self.key(), &iv, plaintext),
         };
 
         let iv = BASE64.encode(iv);
@@ -313,13 +313,13 @@ impl Encrypter {
             mac(self.key(), &iv, &value)
         };
 
-        Payload {
+        Ok(Payload {
             iv,
             value,
             mac,
             tag: BASE64.encode(tag),
         }
-        .encode()
+        .encode())
     }
 
     fn decrypt_bytes(&self, payload: &str) -> Result<Vec<u8>, DecryptError> {
@@ -414,10 +414,10 @@ struct Payload {
 }
 
 impl Payload {
-    fn encode(&self) -> Result<String, EncryptError> {
-        let json = serde_json::to_vec(self)?;
+    fn encode(&self) -> String {
+        let json = serde_json::to_vec(self).expect("a payload of strings serializes");
 
-        Ok(BASE64.encode(json))
+        BASE64.encode(json)
     }
 
     fn decode(payload: &str) -> Result<Self, DecryptError> {
@@ -462,14 +462,14 @@ fn verify_mac(key: &[u8], iv: &str, value: &str, expected: &[u8]) -> bool {
     mac.verify_slice(expected).is_ok()
 }
 
-fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, EncryptError>
+fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Vec<u8>
 where
     C: BlockCipherEncrypt,
     cbc::Encryptor<C>: KeyIvInit + BlockModeEncrypt,
 {
-    let encryptor = cbc::Encryptor::<C>::new_from_slices(key, iv).map_err(|_| EncryptError::Failed)?;
-
-    Ok(encryptor.encrypt_padded_vec::<Pkcs7>(plaintext))
+    cbc::Encryptor::<C>::new_from_slices(key, iv)
+        .expect("the key and IV fit the cipher")
+        .encrypt_padded_vec::<Pkcs7>(plaintext)
 }
 
 fn cbc_decrypt<C>(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>>
@@ -483,20 +483,16 @@ where
         .ok()
 }
 
-fn gcm_encrypt<C: KeyInit + AeadInOut>(
-    key: &[u8],
-    iv: &[u8],
-    plaintext: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>), EncryptError> {
-    let cipher = C::new_from_slice(key).map_err(|_| EncryptError::Failed)?;
-    let nonce = Nonce::<C>::try_from(iv).map_err(|_| EncryptError::Failed)?;
+fn gcm_encrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let cipher = C::new_from_slice(key).expect("the key fits the cipher");
+    let nonce = Nonce::<C>::try_from(iv).expect("the IV fits the cipher");
 
     let mut buffer = plaintext.to_vec();
     let tag = cipher
         .encrypt_inout_detached(&nonce, b"", buffer.as_mut_slice().into())
-        .map_err(|_| EncryptError::Failed)?;
+        .expect("GCM encrypts up to 64 GiB");
 
-    Ok((buffer, tag.to_vec()))
+    (buffer, tag.to_vec())
 }
 
 fn gcm_decrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], ciphertext: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
@@ -560,9 +556,6 @@ pub enum EncryptError {
     /// The operating system couldn't provide random bytes for the IV.
     #[error("couldn't encrypt the data: the operating system couldn't provide random bytes ({0})")]
     Random(getrandom::Error),
-    /// The cipher failed.
-    #[error("couldn't encrypt the data")]
-    Failed,
 }
 
 /// A payload couldn't be decrypted.
