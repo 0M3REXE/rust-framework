@@ -196,7 +196,7 @@ The queue stores the job under the listener's path, such as `app::listeners::sen
 <a name="listener-structs"></a>
 ### Listener structs
 
-When a queued listener needs more than `handle`, put `#[listener(queued)]` on the impl of a unit struct. The impl has an async `handle` function and may add these associated functions, none of which take `self`:
+When a queued listener needs more than `handle`, put `#[listener(queued)]` on the impl of a struct. The impl has an async `handle` function and may add these associated functions, none of which take `self`:
 
 | Function | Takes | Purpose |
 | --- | --- | --- |

@@ -180,19 +180,23 @@ pub enum __Queued {}
 impl<L: QueuedListener> Listener<L::Event, __Queued> for L {
     const AFTER_COMMIT: bool = true;
 
-    async fn call(&self, event: Event<L::Event>) -> Result<()> {
-        if !L::should_queue(&event) {
-            return Ok(());
-        }
-
-        let mut dispatch = crate::queue::dispatch(Queued::<L> { event });
-        if let Some(connection) = L::connection() {
-            dispatch = dispatch.on_connection(connection);
-        }
-        if let Some(delay) = L::delay() {
-            dispatch = dispatch.delay(delay);
-        }
-
-        dispatch.await.map(drop)
+    fn call(&self, event: Event<L::Event>) -> impl Future<Output = Result<()>> + Send {
+        push::<L>(event)
     }
+}
+
+pub(super) async fn push<L: QueuedListener>(event: Event<L::Event>) -> Result<()> {
+    if !L::should_queue(&event) {
+        return Ok(());
+    }
+
+    let mut dispatch = crate::queue::dispatch(Queued::<L> { event });
+    if let Some(connection) = L::connection() {
+        dispatch = dispatch.on_connection(connection);
+    }
+    if let Some(delay) = L::delay() {
+        dispatch = dispatch.delay(delay);
+    }
+
+    dispatch.await.map(drop)
 }

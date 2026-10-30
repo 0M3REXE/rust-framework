@@ -93,7 +93,7 @@ use crate::context::Context;
 /// }
 /// ```
 ///
-/// On the impl of a unit struct, `#[listener(queued)]` takes an async `handle` function, and
+/// On the impl of a struct, `#[listener(queued)]` takes an async `handle` function, and
 /// optional `failed`, `should_queue`, `middleware` and `debounce_id` functions. None of them take
 /// `self`: `handle` and `failed` take the `Event<T>` first, and the others take `&T`.
 ///
@@ -261,6 +261,13 @@ impl Dispatcher {
         H: Listener<E, Args>,
     {
         self.register(listener, true)
+    }
+
+    /// Append a queued listener by its type, as `#[listener(queued)]` discovery does, since a
+    /// listener struct may have fields its registration can't fill.
+    #[doc(hidden)]
+    pub fn __listen_queued<L: QueuedListener>(&mut self) -> &mut Self {
+        self.listen_after_commit(queued::push::<L>)
     }
 
     fn register<E, Args, H>(&mut self, listener: H, after_commit: bool) -> &mut Self
