@@ -176,7 +176,31 @@ pub fn is_unique_violation(error: &crate::Error) -> bool {
     matches!(error.downcast_ref::<sqlx::Error>(), Some(sqlx::Error::Database(error)) if error.is_unique_violation())
 }
 
-/// Whether native error codes indicate a broken connection. Authentication and SQL errors do not qualify.
+/// Server messages that mean the connection should be replaced. A failed-over primary keeps answering, but
+/// as a read-only replica, and PlanetScale's proxies report a shard or branch they can't reach as an
+/// ordinary error with only its message to go on.
+const LOST_CONNECTION_MESSAGES: [&str; 14] = [
+    // A MySQL replica, such as a primary demoted by a failover, and a server going away...
+    "read-only option so it cannot execute this statement",
+    "server is shutting down",
+    // PlanetScale MySQL, through Vitess...
+    "vtgate connection error: no healthy endpoints",
+    "primary is not serving, there may be a reparent operation in progress",
+    "current keyspace is being resharded",
+    "no healthy tablet available",
+    "transaction pool connection limit exceeded",
+    // PlanetScale PostgreSQL and its PgBouncer...
+    "no primary available for branch",
+    "no replica available for branch",
+    "no running members available for branch",
+    "failed to connect to upstream",
+    "failed to send startup message",
+    "failed to read startup message",
+    "canceling statement due to conflict with recovery",
+];
+
+/// Whether an error means the connection is broken or points at a server that can't serve it, such as a
+/// demoted primary. Authentication and SQL errors do not qualify.
 #[must_use]
 pub fn is_lost_connection(error: &crate::Error) -> bool {
     match error.downcast_ref::<sqlx::Error>() {
@@ -190,9 +214,12 @@ pub fn is_lost_connection(error: &crate::Error) -> bool {
         ),
         Some(sqlx::Error::Database(error)) => {
             is_lost_mysql_connection(error.as_ref())
-                || error
-                    .code()
-                    .is_some_and(|code| code.starts_with("08") || matches!(code.as_ref(), "57P01" | "57P02" | "57P03"))
+                || error.code().is_some_and(|code| {
+                    code.starts_with("08") || matches!(code.as_ref(), "25006" | "57P01" | "57P02" | "57P03")
+                })
+                || LOST_CONNECTION_MESSAGES
+                    .iter()
+                    .any(|message| error.message().contains(message))
         }
         _ => false,
     }

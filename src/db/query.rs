@@ -609,11 +609,11 @@ where
         let read = matches!(access, Access::Read);
         let (mut info, entry, arguments) = self.start(read)?;
         let sql = self.sql;
-        let reconnect = match &self.source {
-            Source::Connection(connection) if self.replay => Some(connection.clone()),
-            _ => None,
+        let pooled = match &self.source {
+            Source::Connection(connection) => Some(connection.clone()),
+            Source::Transaction { .. } => None,
         };
-        let retry_arguments = reconnect.as_ref().map(|_| arguments.clone());
+        let retry_arguments = self.replay.then(|| arguments.clone());
 
         let (mut session, state) = self
             .source
@@ -634,15 +634,19 @@ where
         drop(session);
 
         let result = match result {
-            Err(error) if reconnect.is_some() && super::is_lost_connection(&error) => {
-                let connection = reconnect.expect("only replayable connection queries enter this branch");
+            // Fresh connections let the next query reach the new primary after a failover, even without a replay...
+            Err(error) if pooled.is_some() && super::is_lost_connection(&error) => {
+                let connection = pooled.expect("only pooled queries enter this branch");
                 connection.disconnect();
+                let Some(retry_arguments) = retry_arguments else {
+                    return Err(error);
+                };
                 let (mut session, _) = Source::Connection(connection)
                     .acquire(read, self.force_write)
                     .await
                     .map_err(|error| info.locate(error))?;
                 let started = Instant::now();
-                let retry = sqlx::query_with(sql, retry_arguments.expect("replay arguments were saved"));
+                let retry = sqlx::query_with(sql, retry_arguments);
                 let result = session.run(&info, retry, &execute).await;
                 info.elapsed += started.elapsed();
                 result
