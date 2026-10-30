@@ -10,7 +10,7 @@ use subtle::ConstantTimeEq;
 
 use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
 use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
-use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
 use crate::http::Request;
@@ -324,11 +324,7 @@ impl<U: Authenticatable> Auth<U> {
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions
-                    .get::<AppEncrypter>()
-                    .ok_or(KeyError::Missing)?
-                    .get()?
-                    .clone();
+                let encrypter = crate::crypt::of_request(extensions)?.clone();
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<EncryptCookies>()

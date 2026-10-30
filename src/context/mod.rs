@@ -35,7 +35,7 @@ use crate::clock::Clock;
 use crate::config::Config;
 use crate::console::{Commands, clap};
 use crate::container::{BuildScope, Services};
-use crate::crypt::{AppEncrypter, Encrypter};
+use crate::crypt::{Encrypter, KeyError};
 use crate::error::Result;
 use crate::exceptions::{ExceptionHandler, RecordReports};
 use crate::foundation::{Background, Boot, Shutdown};
@@ -101,7 +101,7 @@ pub(crate) struct App {
     pub(crate) commands: Commands,
     pub(crate) routes: Arc<RouteTable>,
     pub(crate) config: Arc<Config>,
-    pub(crate) encrypter: AppEncrypter,
+    pub(crate) encrypter: Result<Encrypter, KeyError>,
     pub(crate) services: Services,
     pub(crate) boot: Arc<Boot>,
     pub(crate) views: Views,
@@ -449,7 +449,7 @@ impl Context {
     }
 
     pub(crate) fn encrypter(&self) -> Result<&Encrypter> {
-        Ok(self.state.app.encrypter.get()?)
+        Ok(self.state.app.encrypter.as_ref().map_err(Clone::clone)?)
     }
 
     pub(crate) fn services(&self) -> &Services {
@@ -484,7 +484,7 @@ impl App {
         Arc::new_cyclic(|shared| Self {
             commands: Commands::default(),
             routes: Arc::default(),
-            encrypter: AppEncrypter::new(Err(crate::crypt::KeyError::Missing)),
+            encrypter: Err(KeyError::Missing),
             services: Services::new(std::sync::Weak::clone(shared), Arc::clone(&config), Vec::new()),
             boot: Arc::new(Boot::new(
                 std::sync::Weak::clone(shared),

@@ -17,7 +17,7 @@ use sync_wrapper::SyncWrapper;
 use super::input::{self, Transforms};
 use super::upload::{self, Files, UploadedFile};
 use crate::config::Config;
-use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::http::middleware::TrustedClient;
 use crate::routing::{CurrentRoute, Group, RouteHandler, signed};
@@ -574,9 +574,7 @@ impl Request {
     ///
     /// Fails when the application has no valid encryption key.
     pub fn encrypter(&self) -> Result<&Encrypter> {
-        let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
-
-        Ok(encrypter.get()?)
+        Ok(crate::crypt::of_request(&self.parts.extensions)?)
     }
 
     /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.

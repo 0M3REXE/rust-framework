@@ -33,7 +33,7 @@ use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
 use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
 use crate::context::{App, Context};
-use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
+use crate::crypt::{Cipher, Encrypter, KeyError};
 use crate::error::Result;
 use crate::event::Dispatcher;
 use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
@@ -260,7 +260,7 @@ impl Application {
     ///
     /// Fails when the application has no encryption key.
     pub fn encrypter(&self) -> Result<&Encrypter, KeyError> {
-        self.shared.encrypter.get()
+        self.shared.encrypter.as_ref().map_err(Clone::clone)
     }
 
     /// The underlying Axum router, to serve the application yourself.
@@ -920,7 +920,7 @@ fn assemble(
         routes: Arc::new(table),
         services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
         boot: Arc::new(Boot::new(Weak::clone(shared), providers, booted)),
-        encrypter: AppEncrypter::new(encrypter),
+        encrypter,
         config,
         views,
         assets,
