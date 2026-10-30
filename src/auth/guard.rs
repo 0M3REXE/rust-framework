@@ -9,10 +9,7 @@ use http::request::Parts;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use super::{
-    Ability, Authenticatable, ErasedGuard, PendingAttempt, PendingLogin, Provider, Registry, ResolveProvider,
-    SESSION_KEY,
-};
+use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
 use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
@@ -604,7 +601,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
+    async fn log_in(&self, user: &U, remember: bool) -> Result<()> {
         let state = self.stateful("login")?;
         self.start_session(state, user)?;
 
@@ -626,7 +623,7 @@ impl<U: Authenticatable> Auth<U> {
         Ok(())
     }
 
-    pub(super) async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
+    async fn attempt_login(&self, login: &str, password: &Password, remember: bool) -> Result<U> {
         let Some(user) = self.validate(login, password).await? else {
             return Err(InvalidInput::new().with("email", FAILED).into());
         };
@@ -753,6 +750,74 @@ impl<U: Authenticatable> Auth<U> {
         let replaced = std::mem::replace(&mut self.current().user, user);
         // Drop the replaced user after the lock, since the user type's `Drop` is application code...
         drop(replaced);
+    }
+}
+
+/// A login, from [`Auth::login`]. Await it to log the user in.
+#[must_use = "a login does nothing unless awaited"]
+pub struct PendingLogin<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    user: &'a U,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingLogin")
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingLogin<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
+    type Output = Result<()>;
+    type IntoFuture = BoxFuture<'a, Result<()>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.log_in(self.user, self.remember))
+    }
+}
+
+/// A login attempt, from [`Auth::attempt`]. Await it to check the credentials and log the user in.
+#[must_use = "a login attempt does nothing unless awaited"]
+pub struct PendingAttempt<'a, U: Authenticatable> {
+    auth: &'a Auth<U>,
+    login: &'a str,
+    password: &'a crate::hash::Password,
+    remember: bool,
+}
+
+impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingAttempt")
+            .field("login", &self.login)
+            .field("remember", &self.remember)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<U: Authenticatable> PendingAttempt<'_, U> {
+    /// Also remember the user with a cookie, so they stay logged in after the session ends.
+    pub fn remember(mut self, remember: bool) -> Self {
+        self.remember = remember;
+        self
+    }
+}
+
+impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
+    type Output = Result<U>;
+    type IntoFuture = BoxFuture<'a, Result<U>>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
     }
 }
 

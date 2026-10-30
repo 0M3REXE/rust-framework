@@ -50,7 +50,7 @@ mod verification;
 
 use std::any::{Any, type_name};
 use std::fmt;
-use std::future::{Future, IntoFuture};
+use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -61,7 +61,7 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
 use self::guard::ErasedRequestUser;
-pub use self::guard::{Auth, Authenticated};
+pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
 pub(crate) use self::guard::{AuthCache, RequestUser};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
@@ -765,74 +765,6 @@ impl<P: UserProvider> Provider<P::User> for P {
 
     fn mark_email_as_verified<'a>(&'a self, user: &'a P::User) -> BoxFuture<'a, Result<()>> {
         Box::pin(UserProvider::mark_email_as_verified(self, user))
-    }
-}
-
-/// A login, from [`Auth::login`]. Await it to log the user in.
-#[must_use = "a login does nothing unless awaited"]
-pub struct PendingLogin<'a, U: Authenticatable> {
-    auth: &'a Auth<U>,
-    user: &'a U,
-    remember: bool,
-}
-
-impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PendingLogin")
-            .field("remember", &self.remember)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<U: Authenticatable> PendingLogin<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
-    pub fn remember(mut self, remember: bool) -> Self {
-        self.remember = remember;
-        self
-    }
-}
-
-impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
-    type Output = Result<()>;
-    type IntoFuture = BoxFuture<'a, Result<()>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.auth.log_in(self.user, self.remember))
-    }
-}
-
-/// A login attempt, from [`Auth::attempt`]. Await it to check the credentials and log the user in.
-#[must_use = "a login attempt does nothing unless awaited"]
-pub struct PendingAttempt<'a, U: Authenticatable> {
-    auth: &'a Auth<U>,
-    login: &'a str,
-    password: &'a crate::hash::Password,
-    remember: bool,
-}
-
-impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PendingAttempt")
-            .field("login", &self.login)
-            .field("remember", &self.remember)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<U: Authenticatable> PendingAttempt<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
-    pub fn remember(mut self, remember: bool) -> Self {
-        self.remember = remember;
-        self
-    }
-}
-
-impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
-    type Output = Result<U>;
-    type IntoFuture = BoxFuture<'a, Result<U>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
     }
 }
 
