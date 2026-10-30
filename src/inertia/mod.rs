@@ -521,29 +521,20 @@ impl ::inertia::Session for crate::session::Session {
             return stored;
         }
 
-        let Some(flashed) = Self::pull::<serde_json::Map<String, serde_json::Value>>(self, "errors") else {
+        // Validation flashes its error bags under `errors`, so merge them into Inertia's, by form...
+        type Bags = indexmap::IndexMap<String, ValidationErrors>;
+        let Some(flashed) = Self::pull::<Bags>(self, "errors") else {
             return stored;
         };
 
-        let mut bags = stored.and_then(|value| value.as_object().cloned()).unwrap_or_default();
+        let mut bags: Bags = stored
+            .and_then(|value| serde_json::from_value(value).ok())
+            .unwrap_or_default();
         for (form, errors) in flashed {
-            let (Some(stored), Some(errors)) = (
-                bags.entry(form)
-                    .or_insert_with(|| serde_json::json!({}))
-                    .as_object_mut(),
-                errors.as_object(),
-            ) else {
-                continue;
-            };
-            for (field, messages) in errors {
-                let stored = stored.entry(field).or_insert_with(|| serde_json::json!([]));
-                if let (Some(stored), Some(messages)) = (stored.as_array_mut(), messages.as_array()) {
-                    stored.extend(messages.iter().cloned());
-                }
-            }
+            bags.entry(form).or_default().merge(errors);
         }
 
-        Some(serde_json::Value::Object(bags))
+        serde_json::to_value(bags).ok()
     }
 }
 
