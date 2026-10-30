@@ -1,5 +1,6 @@
 use super::{ByteStream, EntryStream, Metadata, ReadFile, error};
 use crate::Result;
+use crate::config::filesystems::LocalDisk;
 use bytes::Bytes;
 use cap_std::{
     ambient_authority,
@@ -14,30 +15,59 @@ use std::{
 use tokio::io::AsyncReadExt;
 
 pub(crate) struct Local {
-    root: PathBuf,
+    pub root: PathBuf,
     dir: tokio::sync::OnceCell<Arc<Dir>>,
-    pub config: crate::config::filesystems::LocalDisk,
-    /// The faked disk's name, when this disk is a fake.
-    pub fake: Option<String>,
-    pub _lifetime: Option<Arc<tempfile::TempDir>>,
+    pub mount: Option<String>,
+    pub public: bool,
+    pub fake: Option<Fake>,
+}
+
+/// A fake disk's name and the temporary directory that every handle and pending write keeps alive.
+#[derive(Debug)]
+pub(crate) struct Fake {
+    pub name: String,
+    directory: Arc<tempfile::TempDir>,
+}
+
+impl Fake {
+    pub fn new(name: &str) -> Result<Self> {
+        Ok(Self {
+            name: name.into(),
+            directory: Arc::new(tempfile::tempdir()?),
+        })
+    }
 }
 
 impl Local {
-    pub fn new(root: PathBuf, config: crate::config::filesystems::LocalDisk) -> Self {
+    pub fn new(root: PathBuf, config: &LocalDisk) -> Self {
         Self {
             root,
             dir: tokio::sync::OnceCell::new(),
-            config,
+            mount: config.mount.clone(),
+            public: config.public,
             fake: None,
-            _lifetime: None,
         }
+    }
+
+    pub fn fake(fake: Fake, config: Option<&LocalDisk>) -> Self {
+        Self {
+            root: fake.directory.path().into(),
+            dir: tokio::sync::OnceCell::new(),
+            mount: config.and_then(|config| config.mount.clone()),
+            public: config.is_some_and(|config| config.public),
+            fake: Some(fake),
+        }
+    }
+
+    fn lifetime(&self) -> Option<Arc<tempfile::TempDir>> {
+        self.fake.as_ref().map(|fake| fake.directory.clone())
     }
 
     async fn dir(&self) -> Result<Arc<Dir>> {
         self.dir
             .get_or_try_init(|| async {
                 let root = self.root.clone();
-                let lifetime = self._lifetime.clone();
+                let lifetime = self.lifetime();
                 crate::task::spawn_blocking(move || {
                     let _lifetime = lifetime;
                     std::fs::create_dir_all(&root)?;
@@ -86,7 +116,7 @@ impl Local {
     pub async fn write(&self, path: &str, mut stream: ByteStream) -> Result<()> {
         let dir = self.dir().await?;
         let path = PathBuf::from(path);
-        let lifetime = self._lifetime.clone();
+        let lifetime = self.lifetime();
         let mut temporary = crate::task::spawn_blocking(move || -> Result<_> {
             let parent = path
                 .parent()
@@ -133,7 +163,7 @@ impl Local {
 
         // Once started, commit may outlive its caller, so it owns both the file and its cleanup guard...
         #[cfg(unix)]
-        let public = self.config.public;
+        let public = self.public;
         crate::task::spawn_blocking(move || -> Result<()> {
             // Staging stays owner-only until complete, then public files become readable by web servers...
             #[cfg(unix)]

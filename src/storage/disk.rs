@@ -61,8 +61,8 @@ impl fmt::Debug for Backend {
         match self {
             Self::Local(local) => f
                 .debug_struct("Local")
-                .field("root", &local.config.root)
-                .field("fake", &local.fake)
+                .field("root", &local.root)
+                .field("fake", &local.fake.as_ref().map(|fake| &fake.name))
                 .finish_non_exhaustive(),
             #[cfg(feature = "s3")]
             Self::S3(s3) => f.debug_struct("S3").field("config", &s3.config).finish_non_exhaustive(),
@@ -476,7 +476,7 @@ impl Disk {
     }
     pub(crate) fn local_mount(&self) -> Option<&str> {
         match &*self.0 {
-            Backend::Local(local) => local.config.mount.as_deref(),
+            Backend::Local(local) => local.mount.as_deref(),
             Backend::ReadThrough { primary, .. } => primary.local_mount(),
             #[cfg(feature = "s3")]
             Backend::S3(_) => None,
@@ -484,13 +484,13 @@ impl Disk {
     }
     pub(crate) fn fake_without_mount(&self) -> Option<&str> {
         match &*self.0 {
-            Backend::Local(local) if local.config.mount.is_none() => local.fake.as_deref(),
+            Backend::Local(local) if local.mount.is_none() => local.fake.as_ref().map(|fake| fake.name.as_str()),
             _ => None,
         }
     }
     pub(crate) fn public_url(&self) -> Result<Option<String>> {
         match &*self.0 {
-            Backend::Local(local) if local.config.public => Ok(local.config.mount.clone()),
+            Backend::Local(local) if local.public => Ok(local.mount.clone()),
             #[cfg(feature = "s3")]
             Backend::S3(s3) => s3.public_url().map(Some),
             Backend::ReadThrough { primary, .. } => primary.public_url(),

@@ -21,6 +21,7 @@ pub(crate) mod web;
 use self::disk::Backend;
 pub use self::disk::{ByteStream, Contents, Disk, EntryStream, Metadata, ReadFile, Transfer};
 pub use self::error::{InvalidPath, NotFound, TooLarge};
+use self::local::{Fake, Local};
 pub use self::testing::{FakeDisk, fake};
 pub use self::web::{FileResponse, SignedRequest};
 use crate::{
@@ -72,31 +73,17 @@ impl StorageManager {
         if let Some(disk) = disks.get(name) {
             return Ok(disk.clone());
         }
-        if name.is_empty() || name.chars().any(char::is_control) {
-            return Err(error::unknown_disk(name));
-        }
         if visiting.iter().any(|n| n == name) {
             return Err(error::config(format!(
                 "read-through disk `{name}` reads through itself"
             )));
         }
         let config = self.config.disks.get(name).ok_or_else(|| error::unknown_disk(name))?;
+
         visiting.push(name.into());
-        let backend = match config {
-            DiskConfig::ReadThrough(config) => Backend::ReadThrough {
-                primary: self.resolve(&config.primary, disks, visiting)?,
-                fallback: self.resolve(&config.fallback, disks, visiting)?,
-                promotion: config.promotion,
-            },
-            _ => {
-                let disk = self.build_backend(config)?;
-                disks.insert(name.into(), disk.clone());
-                visiting.pop();
-                return Ok(disk);
-            }
-        };
+        let disk = self.open(config, |name| self.resolve(name, disks, visiting))?;
         visiting.pop();
-        let disk = Disk(Arc::new(backend));
+
         disks.insert(name.into(), disk.clone());
         Ok(disk)
     }
@@ -125,36 +112,16 @@ impl StorageManager {
     /// # Errors
     /// Returns invalid configuration or missing referenced disks.
     pub fn build(&self, config: impl Into<DiskConfig>) -> Result<Disk> {
-        let config = config.into();
-        if let DiskConfig::ReadThrough(config) = &config {
-            return Ok(Disk(Arc::new(Backend::ReadThrough {
-                primary: self.disk(&config.primary)?,
-                fallback: self.disk(&config.fallback)?,
-                promotion: config.promotion,
-            })));
-        }
-        self.build_backend(&config)
+        self.open(&config.into(), |name| self.disk(name))
     }
 
-    fn build_backend(&self, config: &DiskConfig) -> Result<Disk> {
+    fn open(&self, config: &DiskConfig, mut named: impl FnMut(&str) -> Result<Disk>) -> Result<Disk> {
         let backend = match config {
             DiskConfig::Local(config) => {
                 if config.root.as_os_str().is_empty() {
                     return Err(error::config("the local disk's root is empty"));
                 }
-                if let Some(mount) = &config.mount
-                    && (!mount.starts_with('/')
-                        || mount.contains(['?', '#', '\\'])
-                        || mount.split('/').any(|p| matches!(p, "." | "..")))
-                {
-                    return Err(error::config(format!(
-                        "the local mount `{mount}` isn't an absolute URL path"
-                    )));
-                }
-                Backend::Local(Arc::new(local::Local::new(
-                    self.base_path.join(&config.root),
-                    config.clone(),
-                )))
+                Backend::Local(Arc::new(Local::new(self.base_path.join(&config.root), config)))
             }
             DiskConfig::S3(config) => {
                 if config.bucket.is_empty() || config.region.is_empty() {
@@ -176,7 +143,11 @@ impl StorageManager {
                     return Err(error::unsupported("enable the `s3` feature to use S3 disks"));
                 }
             }
-            DiskConfig::ReadThrough(_) => unreachable!(),
+            DiskConfig::ReadThrough(config) => Backend::ReadThrough {
+                primary: named(&config.primary)?,
+                fallback: named(&config.fallback)?,
+                promotion: config.promotion,
+            },
         };
         Ok(Disk(Arc::new(backend)))
     }
@@ -195,15 +166,11 @@ impl StorageManager {
         if !self.config.disks.contains_key(name) {
             return Err(error::unknown_disk(name));
         }
-        let directory = Arc::new(tempfile::tempdir()?);
-        let mut config = match self.config.disks.get(name) {
-            Some(DiskConfig::Local(config)) => config.clone(),
-            _ => crate::config::filesystems::LocalDisk::new(directory.path()),
+        let config = match self.config.disks.get(name) {
+            Some(DiskConfig::Local(config)) => Some(config),
+            _ => None,
         };
-        config.root = directory.path().into();
-        let mut local = local::Local::new(directory.path().into(), config);
-        local.fake = Some(name.into());
-        local._lifetime = Some(directory);
+        let local = Local::fake(Fake::new(name)?, config);
         let disk = Disk(Arc::new(Backend::Local(Arc::new(local))));
         registry.disks.insert(name.into(), disk.clone());
         Ok(FakeDisk(disk))
