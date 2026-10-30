@@ -1,11 +1,12 @@
 use std::any::{TypeId, type_name};
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::Value;
 
 use super::Broadcast;
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 
 /// A recorded broadcast's public payload and delivery metadata.
 #[derive(Debug, Clone)]
@@ -36,21 +37,15 @@ pub struct Broadcasted {
 /// Panics outside an application context.
 #[track_caller]
 pub fn fake() -> BroadcastFake {
-    let fakes = Arc::clone(Context::expect("laravel::broadcast::fake()").broadcast_fakes());
-    let recording = Arc::new(Recording::default());
-    fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
-    BroadcastFake { fakes, recording }
+    BroadcastFake {
+        recording: Context::expect("laravel::broadcast::fake()").broadcast_fakes().push(),
+    }
 }
 
 /// An active broadcast recording with assertions by event type or exact wire name.
 #[must_use = "bind the broadcast fake to a name, as in `let broadcasts = broadcast::fake();`, because dropping it restores broadcasting, and `let _ = ..` drops it straight away"]
 pub struct BroadcastFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl BroadcastFake {
@@ -163,27 +158,10 @@ impl fmt::Debug for BroadcastFake {
     }
 }
 
-impl Drop for BroadcastFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
+pub(crate) type Fakes = FakeStack<Recording>;
 
 #[derive(Debug, Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
-
-impl Fakes {
-    pub(super) fn active(&self) -> Option<Arc<Recording>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
-    }
-}
-
-#[derive(Debug, Default)]
-pub(super) struct Recording(Mutex<Vec<(Option<TypeId>, Broadcasted)>>);
+pub(crate) struct Recording(Mutex<Vec<(Option<TypeId>, Broadcasted)>>);
 
 impl Recording {
     pub(super) fn record(&self, event_type: Option<TypeId>, record: Broadcasted) {
