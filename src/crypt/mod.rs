@@ -6,7 +6,7 @@
 //! ```
 //! use laravel::crypt::{Cipher, Encrypter};
 //!
-//! let encrypter = Encrypter::new(&[7; 32], Cipher::Aes256Cbc)?;
+//! let encrypter = Encrypter::new([7; 32], Cipher::Aes256Cbc)?;
 //! let payload = encrypter.encrypt_string("secret")?;
 //!
 //! assert_eq!(encrypter.decrypt_string(&payload)?, "secret");
@@ -181,16 +181,26 @@ pub struct Encrypter {
 }
 
 impl Encrypter {
-    /// An encrypter with a raw key of the cipher's size.
+    /// An encrypter with a key in either of the forms `APP_KEY` takes: the raw key bytes, or
+    /// `base64:` and the encoded key, as [`generate_key`](Self::generate_key) returns.
+    ///
+    /// ```
+    /// use laravel::crypt::{Cipher, Encrypter};
+    ///
+    /// let key = Encrypter::generate_key(Cipher::Aes256Gcm);
+    /// let encrypter = Encrypter::new(&key, Cipher::Aes256Gcm)?;
+    /// # Ok::<(), laravel::crypt::KeyError>(())
+    /// ```
     ///
     /// # Errors
     ///
-    /// Fails when the key isn't the cipher's key size.
-    pub fn new(key: &[u8], cipher: Cipher) -> Result<Self, KeyError> {
-        cipher.validate_key(key)?;
+    /// Fails when a `base64:` key isn't valid base64, or the key isn't the cipher's key size.
+    pub fn new(key: impl AsRef<[u8]>, cipher: Cipher) -> Result<Self, KeyError> {
+        let key = parse_key(key.as_ref())?;
+        cipher.validate_key(&key)?;
 
         Ok(Self {
-            keys: Arc::from([key.to_vec()]),
+            keys: Arc::from([key]),
             cipher,
         })
     }
@@ -201,11 +211,11 @@ impl Encrypter {
     ///
     /// Fails when there's no key, or a key is invalid for the cipher.
     pub fn from_config(app: &App) -> Result<Self, KeyError> {
-        let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?)?;
+        let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?.as_bytes())?;
         app.cipher.validate_key(&key)?;
 
         let previous = app.previous_keys.iter().enumerate().map(|(index, previous)| {
-            parse_key(previous)
+            parse_key(previous.as_bytes())
                 .ok()
                 .filter(|previous| app.cipher.validate_key(previous).is_ok())
                 .ok_or(KeyError::InvalidPreviousKey {
@@ -429,9 +439,9 @@ impl Payload {
     }
 }
 
-fn parse_key(key: &str) -> Result<Vec<u8>, KeyError> {
-    key.strip_prefix("base64:").map_or_else(
-        || Ok(key.as_bytes().to_vec()),
+fn parse_key(key: &[u8]) -> Result<Vec<u8>, KeyError> {
+    key.strip_prefix(b"base64:").map_or_else(
+        || Ok(key.to_vec()),
         |encoded| BASE64.decode(encoded).map_err(|_| KeyError::InvalidEncoding),
     )
 }

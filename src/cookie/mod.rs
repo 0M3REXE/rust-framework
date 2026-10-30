@@ -298,7 +298,7 @@ mod tests {
     use crate::crypt::Cipher;
 
     fn encrypter() -> Encrypter {
-        Encrypter::new(&[1; 32], Cipher::Aes256Cbc).unwrap()
+        Encrypter::new([1; 32], Cipher::Aes256Cbc).unwrap()
     }
 
     #[test]

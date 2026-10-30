@@ -89,7 +89,7 @@ let settings: Settings = laravel::crypt::decrypt(&payload)?;
 <a name="an-encrypter-of-your-own"></a>
 ### An encrypter of your own
 
-To encrypt with a key other than your application's, create an `Encrypter` from the raw key bytes. AES-128 needs a 16-byte key, and AES-256 a 32-byte key:
+To encrypt with a key other than your application's, create an `Encrypter` from the key and its cipher. The key takes either form `APP_KEY` does: the raw bytes, or `base64:` and the encoded key. AES-128 needs a 16-byte key, and AES-256 a 32-byte key:
 
 ```rust
 use laravel::crypt::{Cipher, Encrypter};
@@ -98,4 +98,4 @@ let encrypter = Encrypter::new(&key, Cipher::Aes256Gcm)?;
 let payload = encrypter.encrypt_string("my secret")?;
 ```
 
-`Encrypter::generate_key(cipher)` generates a random key in the `base64:...` format `APP_KEY` uses. That string isn't raw bytes, so don't pass it to `new`. To build an encrypter from an encoded key and its cipher, use `Encrypter::from_config(&app_config)` with an `App` configuration section.
+`Encrypter::generate_key(cipher)` generates a random key in the `base64:...` form, which you can store and pass to `new`.
