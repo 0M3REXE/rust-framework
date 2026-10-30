@@ -608,7 +608,7 @@ pub(crate) fn duration_ms(elapsed: std::time::Duration) -> f64 {
     (elapsed.as_secs_f64() * 1_000_000.0).round() / 1000.0
 }
 
-const REQUEST_TARGET: &str = "laravel::request";
+pub(crate) const REQUEST_TARGET: &str = "laravel::request";
 
 pub(crate) const TICK_TARGET: &str = "laravel::tick";
 
