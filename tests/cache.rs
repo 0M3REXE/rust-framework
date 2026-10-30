@@ -293,6 +293,15 @@ async fn the_discard_store_keeps_nothing() -> laravel::Result<()> {
             assert!(!discard.forget("key").await?);
             assert_eq!(discard.remember("key", MINUTE, || async { Ok(7) }).await?, 7);
 
+            let lock = discard.lock("reports", MINUTE);
+            assert!(lock.acquire().await?);
+            assert!(
+                discard.lock("reports", MINUTE).acquire().await?,
+                "locks exclude nothing"
+            );
+            assert!(!lock.is_locked().await?);
+            assert!(lock.release().await?);
+
             Ok(())
         })
         .await
@@ -386,8 +395,8 @@ async fn cache_clear_fails_for_an_unknown_or_unreachable_store() {
         .assert_error_output_contains("the cache server is down");
 }
 
-#[tokio::test]
-async fn concurrent_counters_and_claims_are_atomic() -> laravel::Result<()> {
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_counters_claims_and_locks_are_atomic() -> laravel::Result<()> {
     app()
         .scope(async || {
             cache::put("counter", 0, MINUTE).await?;
@@ -395,18 +404,33 @@ async fn concurrent_counters_and_claims_are_atomic() -> laravel::Result<()> {
             let tasks: Vec<_> = (0..50)
                 .map(|_| {
                     laravel::task::spawn(async {
-                        cache::increment("counter", 1).await?;
-                        cache::add("claim", "mine", MINUTE).await
+                        let (incremented, hit, claimed, locked) = tokio::join!(
+                            cache::increment("counter", 1),
+                            cache::increment_or_add("hits", 1, MINUTE),
+                            cache::add("claim", "mine", MINUTE),
+                            async { cache::lock("reports", MINUTE)?.acquire().await },
+                        );
+                        incremented?;
+                        hit?;
+                        Ok::<_, laravel::Error>((claimed?, locked?))
                     })
                 })
                 .collect();
-            let mut claimed = 0;
+            let (mut claimed, mut acquired) = (0, 0);
             for task in tasks {
-                claimed += usize::from(task.await.expect("the task doesn't panic")?);
+                let (claim, lock) = task.await.expect("the task doesn't panic")?;
+                claimed += usize::from(claim);
+                acquired += usize::from(lock);
             }
 
             assert_eq!(cache::get::<i64>("counter").await?, Some(50));
+            assert_eq!(
+                cache::get::<i64>("hits").await?,
+                Some(50),
+                "concurrent first hits are all counted"
+            );
             assert_eq!(claimed, 1);
+            assert_eq!(acquired, 1);
             Ok(())
         })
         .await
@@ -745,22 +769,6 @@ async fn restored_locks_are_released_by_their_owner_token() -> laravel::Result<(
 }
 
 #[tokio::test]
-async fn discard_store_locks_exclude_nothing() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            let discard = cache::store("discard")?;
-            let lock = discard.lock("reports", MINUTE);
-
-            assert!(lock.acquire().await?);
-            assert!(discard.lock("reports", MINUTE).acquire().await?);
-            assert!(!lock.is_locked().await?);
-            assert!(lock.release().await?);
-            Ok(())
-        })
-        .await
-}
-
-#[tokio::test]
 async fn lock_names_carry_the_prefix_and_stores_without_locks_fail() -> laravel::Result<()> {
     struct Plain(MemoryStore);
 
@@ -828,27 +836,6 @@ async fn locks_need_a_duration() {
         .unwrap_err();
 
     assert!(error.to_string().contains("needs a duration longer than zero"));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn only_one_concurrent_caller_takes_a_lock() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            let tasks: Vec<_> = (0..50)
-                .map(|_| {
-                    let lock = cache::lock("reports", MINUTE)?;
-                    Ok(laravel::task::spawn(async move { lock.acquire().await }))
-                })
-                .collect::<laravel::Result<_>>()?;
-            let mut acquired = 0;
-            for task in tasks {
-                acquired += usize::from(task.await.expect("the task doesn't panic")?);
-            }
-
-            assert_eq!(acquired, 1);
-            Ok(())
-        })
-        .await
 }
 
 #[tokio::test]
@@ -969,23 +956,6 @@ async fn increment_or_add_creates_missing_counters() -> laravel::Result<()> {
         "the counter kept its first lifetime, then started again"
     );
     Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_first_hits_are_all_counted() -> laravel::Result<()> {
-    app()
-        .scope(async || {
-            let tasks: Vec<_> = (0..50)
-                .map(|_| laravel::task::spawn(cache::increment_or_add("hits", 1, MINUTE)))
-                .collect();
-            for task in tasks {
-                task.await.expect("the task doesn't panic")?;
-            }
-
-            assert_eq!(cache::get::<i64>("hits").await?, Some(50));
-            Ok(())
-        })
-        .await
 }
 
 #[tokio::test]
