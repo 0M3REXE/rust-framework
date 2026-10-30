@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{Authenticatable, Provider, Registry};
 use crate::cache::{CacheManager, Repository};
-use crate::crypt::{AppEncrypter, Encrypter, KeyError};
+use crate::crypt::Encrypter;
 use crate::error::{Error, Result};
 use crate::hash::{self, Password};
 use crate::mail::{self, Address, Mailable, Message};
@@ -101,12 +101,7 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
         let definition = registry.definition::<U>()?;
         let provider = (definition.provider)(services.clone()).await?;
         let cache = services.resolve::<CacheManager>().await?.default_store()?;
-        let encrypter = parts
-            .extensions
-            .get::<AppEncrypter>()
-            .ok_or(KeyError::Missing)?
-            .get()?
-            .clone();
+        let encrypter = crate::crypt::of_request(&parts.extensions)?.clone();
 
         Ok(Self {
             provider,

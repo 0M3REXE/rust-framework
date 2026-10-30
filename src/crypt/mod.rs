@@ -401,17 +401,13 @@ impl fmt::Debug for Encrypter {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct AppEncrypter(Result<Encrypter, KeyError>);
-
-impl AppEncrypter {
-    pub(crate) const fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
-        Self(encrypter)
-    }
-
-    pub(crate) fn get(&self) -> Result<&Encrypter, KeyError> {
-        self.0.as_ref().map_err(Clone::clone)
-    }
+/// The application's encrypter, which the kernel puts in each request's extensions.
+pub(crate) fn of_request(extensions: &http::Extensions) -> Result<&Encrypter, KeyError> {
+    extensions
+        .get::<Result<Encrypter, KeyError>>()
+        .ok_or(KeyError::Missing)?
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 #[derive(Serialize, Deserialize)]
