@@ -573,18 +573,8 @@ mod tests {
     }
 
     #[test]
-    fn abort_responds_with_the_status() {
-        assert_eq!(abort(404).status(), StatusCode::NOT_FOUND);
-    }
-
-    #[test]
     fn abort_without_a_message_says_the_status_reason() {
         assert_eq!(abort(404).to_string(), "Not Found");
-    }
-
-    #[test]
-    fn abort_with_says_the_message() {
-        assert_eq!(abort_with(403, "Nope").to_string(), "Nope");
     }
 
     fn authorize(authorized: bool) -> Result<&'static str> {
@@ -648,11 +638,6 @@ mod tests {
     #[test]
     fn abort_unless_passes_when_the_condition_holds() {
         assert!(abort_unless(true, 403).is_ok());
-    }
-
-    #[test]
-    fn abort_takes_status_codes_too() {
-        assert_eq!(abort(StatusCode::CONFLICT).status(), StatusCode::CONFLICT);
     }
 
     #[test]

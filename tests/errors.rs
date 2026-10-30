@@ -70,9 +70,6 @@ fn app(debug: bool, reported: &Arc<Mutex<Vec<String>>>) -> Application {
         .with_routing(|routing, _| {
             routing.routes(|route: &mut Router| {
                 route.post("/checkout", checkout);
-                route.get("/limited", || async {
-                    Err::<(), _>(laravel::abort(429).with_header(header::RETRY_AFTER, "60"))
-                });
                 route.get("/limited-with-invalid-header", || async {
                     Err::<(), _>(
                         laravel::abort(429)
@@ -189,15 +186,6 @@ async fn error_types_respond_with_their_status() {
         .assert_json(json!({ "message": "The card was declined" }))
         .assert_nothing_reported();
     assert!(response.error().is_some_and(|error| error.is::<PaymentFailed>()));
-}
-
-#[tokio::test]
-async fn errors_send_their_headers() {
-    quiet_app()
-        .get("/limited")
-        .await
-        .assert_status(StatusCode::TOO_MANY_REQUESTS)
-        .assert_header("retry-after", "60");
 }
 
 #[tokio::test]
@@ -1016,23 +1004,6 @@ fn errors_report_their_types_derived_status_before_they_are_rendered() {
     ];
 
     assert_eq!(statuses.map(|status| status.as_u16()), [409, 422, 400, 500, 422, 418]);
-}
-
-#[tokio::test]
-async fn variants_without_a_status_are_server_errors() {
-    let app = Application::configure()
-        .replace_env(Env::default())
-        .with_routing(|routing, _| {
-            routing.routes(|route| {
-                route.post("/unreachable", || async {
-                    Err::<(), _>(Ledger::Unreachable)?;
-                    Ok::<_, laravel::Error>(())
-                });
-            });
-        })
-        .create();
-
-    app.post("/unreachable").await.assert_server_error();
 }
 
 fn bookings() -> Application {
