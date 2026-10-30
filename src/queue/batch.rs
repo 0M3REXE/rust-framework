@@ -131,8 +131,15 @@ impl BatchSpec {
             let store = Store::open(&manager)?;
             match store.create(&self).await? {
                 Created::Already => return Ok(id),
-                Created::Empty(reached) => {
-                    fire(id, *reached, None, &context).await;
+                Created::Empty => {
+                    let reached = Reached {
+                        then: true,
+                        catch: false,
+                        finally: true,
+                        cancelled: false,
+                        options: self.options,
+                    };
+                    fire(id, reached, None, &context).await;
                     return Ok(id);
                 }
                 Created::Pending => {}
@@ -298,7 +305,7 @@ impl Bulk {
 )]
 pub(crate) enum Created {
     Already,
-    Empty(Box<Reached>),
+    Empty,
     Pending,
 }
 

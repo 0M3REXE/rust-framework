@@ -92,13 +92,7 @@ impl Store {
             return Ok(Created::Pending);
         }
 
-        Ok(Created::Empty(Box::new(Reached {
-            then: true,
-            catch: false,
-            finally: true,
-            cancelled: false,
-            options: batch.options.clone(),
-        })))
+        Ok(Created::Empty)
     }
 
     pub(crate) async fn add(&self, id: BatchId, members: &[Uuid]) -> Result<Options> {
