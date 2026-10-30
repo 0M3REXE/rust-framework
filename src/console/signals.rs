@@ -142,7 +142,7 @@ struct Registration {
 
 /// Send registrations to the runner without retaining callbacks in the context.
 #[derive(Clone)]
-pub struct Callbacks {
+pub(crate) struct Callbacks {
     sender: mpsc::UnboundedSender<Registration>,
     captured: bool,
 }
@@ -194,7 +194,7 @@ fn finished() -> io::Error {
 type Received = io::Result<(Signal, Listener)>;
 
 #[derive(Clone, Debug, Default)]
-pub struct ScriptedSignals(Arc<Mutex<VecDeque<Signal>>>);
+pub(crate) struct ScriptedSignals(Arc<Mutex<VecDeque<Signal>>>);
 
 impl ScriptedSignals {
     pub(crate) fn expect(&self, signals: Vec<Signal>) {
@@ -216,7 +216,7 @@ impl ScriptedSignals {
     }
 }
 
-pub struct SignalScope {
+pub(crate) struct SignalScope {
     receiver: mpsc::UnboundedReceiver<Registration>,
     callbacks: Vec<Registration>,
     listening: HashSet<Signal>,
@@ -304,7 +304,7 @@ impl SignalScope {
 }
 
 /// A Tokio receiver whose lifetime also controls the untrapped signal fallback.
-pub struct Listener {
+pub(crate) struct Listener {
     signal: Signal,
     #[cfg(unix)]
     receiver: tokio::signal::unix::Signal,
@@ -316,7 +316,6 @@ pub struct Listener {
 
 impl Listener {
     pub(crate) fn new(signal: Signal) -> io::Result<Self> {
-        signal.validate()?;
         #[cfg(unix)]
         {
             let lease = unix::Lease::acquire(signal.number())?;

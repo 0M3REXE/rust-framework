@@ -10,7 +10,7 @@ use super::Console;
 
 mod menu;
 
-pub use menu::ChoiceAnswer;
+pub(crate) use menu::ChoiceAnswer;
 pub use menu::{Choice, ChoicePrompt, MultiselectPrompt};
 
 /// A prompt could not obtain an answer.
@@ -624,7 +624,7 @@ impl Input<bool> for Confirmation {
     }
 }
 
-pub enum Answer {
+pub(crate) enum Answer {
     Text(String),
     Secret(String),
     Confirmation(bool),
@@ -657,7 +657,7 @@ impl Answer {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExpectedKind {
+pub(crate) enum ExpectedKind {
     Text,
     Password,
     Confirmation,
@@ -665,9 +665,9 @@ pub enum ExpectedKind {
     Multiselect,
 }
 
-pub struct ExpectedPrompt {
-    pub question: String,
-    pub answer: Answer,
+pub(crate) struct ExpectedPrompt {
+    pub(crate) question: String,
+    pub(crate) answer: Answer,
 }
 
 impl fmt::Debug for ExpectedPrompt {
