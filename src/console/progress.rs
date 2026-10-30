@@ -2,7 +2,6 @@ use std::io;
 use std::sync::{Mutex, PoisonError};
 
 use super::Console;
-use super::output::color_allowed;
 use super::theme::Tone;
 
 mod update;
@@ -211,7 +210,7 @@ impl Console {
 
 impl<'a> Progress<'a> {
     fn new(console: &'a mut Console, length: Option<u64>, message: String) -> io::Result<Self> {
-        let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+        let display = if console.animates_progress() {
             console.space_after_prompt()?;
             let display = length.map_or_else(cliclack::spinner, cliclack::progress_bar);
             display.start(&message);
@@ -403,7 +402,7 @@ impl std::fmt::Debug for ProgressGroup<'_> {
 
 impl<'a> ProgressGroup<'a> {
     fn new(console: &'a mut Console, message: String) -> io::Result<Self> {
-        let display = if !console.is_quiet() && console.can_animate() && color_allowed() {
+        let display = if console.animates_progress() {
             console.space_after_prompt()?;
             Some(cliclack::multi_progress(&message))
         } else {
@@ -500,7 +499,7 @@ impl<'a> ProgressGroup<'a> {
                     ("■", Tone::Error)
                 }
             };
-            let marker = tone.paint(marker, super::theme::stderr_colors(false));
+            let marker = tone.paint(marker, super::markup::Colors::stderr());
             console::Term::stderr().write_line(&format!("{marker} {message}"))
         } else {
             self.write(message)

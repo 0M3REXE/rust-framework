@@ -105,20 +105,6 @@ pub(crate) fn elapsed(duration: std::time::Duration) -> String {
     }
 }
 
-/// The colors stdout supports, for help and listings.
-pub(crate) fn stdout_colors(captured: bool) -> Colors {
-    use std::io::IsTerminal;
-
-    Colors::detect(&console::Term::stdout(), !captured && std::io::stdout().is_terminal())
-}
-
-/// The colors stderr supports, for messages, prompts, and progress.
-pub(crate) fn stderr_colors(captured: bool) -> Colors {
-    use std::io::IsTerminal;
-
-    Colors::detect(&console::Term::stderr(), !captured && std::io::stderr().is_terminal())
-}
-
 /// The prompt and progress presentation, installed once for terminal consoles.
 ///
 /// Questions start with `›`: sky while active, zinc once answered, amber while invalid, and rose
@@ -131,17 +117,13 @@ pub(crate) fn install() {
     INSTALLED.call_once(|| cliclack::set_theme(ConsoleTheme));
 }
 
-fn colors() -> Colors {
-    Colors::detect(&console::Term::stderr(), true)
-}
-
 fn style(tone: Tone) -> console::Style {
-    tone.style(colors())
+    tone.style(Colors::stderr())
 }
 
 /// An `indicatif` template style suffix, such as `.#7dd3fc`, or nothing for plain output.
 fn template_style(tone: Tone) -> String {
-    match colors() {
+    match Colors::stderr() {
         Colors::Plain => String::new(),
         colors => match tone.code(colors) {
             Code::Rgb([red, green, blue]) => format!(".#{red:02x}{green:02x}{blue:02x}"),

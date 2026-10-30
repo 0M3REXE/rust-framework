@@ -1,4 +1,5 @@
 use std::fmt::Write;
+use std::io::IsTerminal;
 
 mod palette;
 
@@ -25,7 +26,7 @@ pub fn escape_markup(text: impl AsRef<str>) -> String {
     escaped
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Colors {
     Plain,
     Ansi,
@@ -256,9 +257,21 @@ pub(crate) fn shade(name: &str, colors: Colors) -> Code {
 }
 
 impl Colors {
+    /// The colors the process's stdout supports.
+    pub(crate) fn stdout() -> Self {
+        Self::detect(&console::Term::stdout(), std::io::stdout().is_terminal())
+    }
+
+    /// The colors the process's stderr supports.
+    pub(crate) fn stderr() -> Self {
+        Self::detect(&console::Term::stderr(), std::io::stderr().is_terminal())
+    }
+
     /// The colors a stream supports. Captured, redirected, `NO_COLOR`, and `TERM=dumb` output is plain.
     pub(crate) fn detect(terminal: &console::Term, styled: bool) -> Self {
-        if !styled || !super::output::color_allowed() {
+        let allowed = std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+            && std::env::var_os("TERM").is_none_or(|value| value != "dumb");
+        if !styled || !allowed {
             Self::Plain
         } else if terminal.features().true_colors_supported() {
             Self::Rgb

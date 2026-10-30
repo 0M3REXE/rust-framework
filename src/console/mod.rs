@@ -57,6 +57,7 @@ pub(crate) mod signals;
 pub(crate) mod theme;
 mod verbosity;
 
+use markup::Colors;
 pub use markup::escape_markup;
 pub use output::Console;
 pub(crate) use output::OutputClosed;
@@ -432,7 +433,7 @@ impl Commands {
     }
 
     pub(crate) fn definition(&self) -> clap::Command {
-        let colors = theme::stdout_colors(false);
+        let colors = Colors::stdout();
         let heading = clap::builder::styling::Style::new().bold();
         let styles = clap::builder::Styles::styled()
             .header(heading)
@@ -495,7 +496,7 @@ impl Commands {
             // Line descriptions up with the global options above, whose widest is `-n, --no-interaction`...
             .max("-n, --no-interaction".len());
         let heading = clap::builder::styling::Style::new().bold();
-        let literal = Tone::Accent.clap(theme::stdout_colors(false));
+        let literal = Tone::Accent.clap(Colors::stdout());
         let mut listing = format!("{heading}Commands:{heading:#}\n");
         let mut previous_namespace = "";
 

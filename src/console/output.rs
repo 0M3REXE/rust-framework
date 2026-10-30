@@ -6,6 +6,7 @@ use comfy_table::{
 };
 
 use super::Verbosity;
+use super::markup::Colors;
 use super::prompt::{Choice, ChoicePrompt, Interaction, MultiselectPrompt, PasswordPrompt, Prompt};
 use super::theme::Tone;
 
@@ -213,10 +214,6 @@ impl Console {
         !self.is_captured() && !self.no_interaction && io::stdin().is_terminal() && io::stderr().is_terminal()
     }
 
-    pub(super) fn can_animate(&self) -> bool {
-        !self.is_captured() && !self.no_interaction && io::stderr().is_terminal()
-    }
-
     /// The exact output level selected by the global quiet and verbose flags.
     ///
     /// ```no_run
@@ -312,22 +309,11 @@ impl Console {
     /// # }
     /// ```
     pub fn markup(&mut self, message: impl AsRef<str>) {
-        use super::markup::Colors;
-
-        if self.is_quiet() || self.closed.contains(Stream::Stdout) {
-            return;
-        }
-
-        let colors = Colors::detect(
-            &console::Term::stdout(),
-            !self.is_captured() && io::stdout().is_terminal(),
-        );
-
-        self.line(super::markup::render(message.as_ref(), colors));
+        self.line(super::markup::render(message.as_ref(), self.stdout_colors()));
     }
 
     pub(crate) fn help(&mut self, help: &super::clap::builder::StyledStr) {
-        let message = if !self.is_captured() && io::stdout().is_terminal() && color_allowed() {
+        let message = if self.stdout_colors() != Colors::Plain {
             help.ansi().to_string()
         } else {
             help.to_string()
@@ -419,7 +405,7 @@ impl Console {
             return;
         }
 
-        let result = if self.styles_stderr() {
+        let result = if self.stderr_colors() != Colors::Plain {
             self.space_after_prompt()
                 .and_then(|()| cliclack::note(title.as_ref(), message.as_ref()))
         } else {
@@ -478,26 +464,35 @@ impl Console {
         !self.is_captured() && io::stderr().is_terminal() && std::env::var_os("TERM").is_none_or(|term| term != "dumb")
     }
 
-    pub(super) fn styles_stderr(&self) -> bool {
-        self.marks_stderr() && color_allowed()
+    fn stdout_is_terminal(&self) -> bool {
+        !self.is_captured() && io::stdout().is_terminal()
     }
 
-    /// The colors stdout supports, for listings.
-    pub(crate) fn stdout_colors(&self) -> super::markup::Colors {
-        super::theme::stdout_colors(self.is_captured())
+    /// The colors stdout supports, for help and listings.
+    pub(crate) fn stdout_colors(&self) -> Colors {
+        if self.is_captured() {
+            Colors::Plain
+        } else {
+            Colors::stdout()
+        }
+    }
+
+    fn stderr_colors(&self) -> Colors {
+        if self.is_captured() {
+            Colors::Plain
+        } else {
+            Colors::stderr()
+        }
+    }
+
+    /// Whether progress animates on stderr, rather than writing plain start and finish lines.
+    pub(super) fn animates_progress(&self) -> bool {
+        !self.is_quiet() && !self.no_interaction && self.stderr_colors() != Colors::Plain
     }
 
     /// `text` muted for a styled stderr, such as a duration after a message.
     pub(crate) fn muted(&self, text: &str) -> String {
-        if self.styles_stderr() {
-            Tone::Muted.paint(text, self.stderr_colors())
-        } else {
-            text.to_owned()
-        }
-    }
-
-    pub(super) fn stderr_colors(&self) -> super::markup::Colors {
-        super::theme::stderr_colors(self.is_captured())
+        Tone::Muted.paint(text, self.stderr_colors())
     }
 
     pub(super) fn write_status(&mut self, message: &str) -> io::Result<()> {
@@ -588,7 +583,7 @@ impl Console {
             .load_preset(UTF8_FULL_CONDENSED)
             .set_header(headers.map(|cell| cell.as_ref().to_owned()));
 
-        if !self.is_captured() && io::stdout().is_terminal() {
+        if self.stdout_is_terminal() {
             table
                 .set_content_arrangement(ContentArrangement::Dynamic)
                 .set_width(console::Term::stdout().size().1);
@@ -609,13 +604,13 @@ impl Console {
             .force_no_tty()
             .set_header(headers.into_iter().map(|header| Cell::new(header).fg(muted)));
 
-        if !self.is_captured() && io::stdout().is_terminal() {
+        if self.stdout_is_terminal() {
             table
                 .set_content_arrangement(ContentArrangement::Dynamic)
                 .set_width(console::Term::stdout().size().1);
-            if color_allowed() {
-                table.enforce_styling();
-            }
+        }
+        if self.stdout_colors() != Colors::Plain {
+            table.enforce_styling();
         }
 
         for row in rows {
@@ -859,11 +854,6 @@ fn marked(marker: &str, message: &str) -> String {
         }
     }
     marked
-}
-
-pub(super) fn color_allowed() -> bool {
-    std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
-        && std::env::var_os("TERM").is_none_or(|value| value != "dumb")
 }
 
 #[cfg(test)]
