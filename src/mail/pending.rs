@@ -137,7 +137,7 @@ impl PendingMail {
         let context = Context::expect_for("laravel::mail::send_background()", Location::caller());
         let manager = MailManager::of(&context);
         let name = self.mailer.unwrap_or_else(|| manager.default.clone());
-        let mailer = manager.mailer(&name)?;
+        let mailer = manager.mailer(&name)?.clone();
         let email = prepare(&context, mailable, self.envelope)?;
 
         let start = move |admission: fn(&Context) -> Option<Background>| -> Result<()> {

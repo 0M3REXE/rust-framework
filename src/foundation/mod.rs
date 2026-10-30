@@ -1013,7 +1013,7 @@ impl ApplicationBuilder {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
+        let mail = crate::mail::MailManager::new(&shared.config.mail, &drivers.mail, &shared.services.container());
         shared.services.insert(Arc::new(mail));
         shared
             .services
