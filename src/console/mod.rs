@@ -61,7 +61,7 @@ pub use markup::escape_markup;
 pub use output::Console;
 pub(crate) use output::OutputClosed;
 pub use progress::{Progress, ProgressGroup, ProgressUpdate};
-pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedKind, ExpectedPrompt};
+pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedPrompt};
 pub use prompt::{Choice, ChoicePrompt, MultiselectPrompt, PasswordPrompt, Prompt, PromptError, Suggest};
 pub use signals::{Signal, Signals};
 use theme::Tone;

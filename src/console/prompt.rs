@@ -644,6 +644,18 @@ impl fmt::Debug for Answer {
     }
 }
 
+impl Answer {
+    const fn kind(&self) -> ExpectedKind {
+        match self {
+            Self::Text(_) => ExpectedKind::Text,
+            Self::Secret(_) => ExpectedKind::Password,
+            Self::Confirmation(_) => ExpectedKind::Confirmation,
+            Self::Choice(_) => ExpectedKind::Choice,
+            Self::Multiple(_) => ExpectedKind::Multiselect,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpectedKind {
     Text,
@@ -655,7 +667,6 @@ pub enum ExpectedKind {
 
 pub struct ExpectedPrompt {
     pub question: String,
-    pub kind: ExpectedKind,
     pub answer: Answer,
 }
 
@@ -663,7 +674,7 @@ impl fmt::Debug for ExpectedPrompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExpectedPrompt")
             .field("question", &self.question)
-            .field("kind", &self.kind)
+            .field("kind", &self.answer.kind())
             .finish_non_exhaustive()
     }
 }
@@ -685,7 +696,7 @@ fn next_expected(
 ) -> Result<Answer, PromptError> {
     let next = expected.front();
 
-    if !next.is_some_and(|next| next.question == question && next.kind == kind) {
+    if !next.is_some_and(|next| next.question == question && next.answer.kind() == kind) {
         return Err(PromptError::Io(io::Error::other(format!(
             "unexpected prompt {question:?} ({kind:?}); next expectation: {next:?}"
         ))));
