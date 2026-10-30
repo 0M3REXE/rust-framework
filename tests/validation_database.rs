@@ -278,6 +278,11 @@ async fn check_database_rules(app: Application) -> laravel::Result<()> {
         .await
         .assert_status(422)
         .assert_invalid(&["name"]);
+    app.put("/teams/omega%00")
+        .json(json!({ "name": "Omega" }))
+        .await
+        .assert_status(422)
+        .assert_invalid(&["name"]);
 
     app.put("/teams/2/name")
         .json(json!({ "name": "Omega" }))

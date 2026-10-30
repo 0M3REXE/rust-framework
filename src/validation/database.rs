@@ -186,20 +186,22 @@ impl Lookup {
             return Ok(false);
         }
         let mut template = String::from("SELECT 1 FROM {table} WHERE {column} = ?");
-        let ignored = ignored.map(|(_, ignored)| {
-            let (key, id) = match (ignored, connection.driver()) {
+        let ignored = ignored
+            .map(|(_, ignored)| match (ignored, connection.driver()) {
                 (Ignored::Text(id), Driver::MySql) => ("CAST({ignore} AS CHAR)", db::Value::Text(Some(id.into()))),
                 (Ignored::Text(id), _) => ("CAST({ignore} AS TEXT)", db::Value::Text(Some(id.into()))),
                 (Ignored::Value(id), _) => ("{ignore}", id),
-            };
-            let (before, after) = match connection.driver() {
-                Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
-                Driver::Sqlite => (" AND ", " IS NOT ?"),
-                Driver::MySql => (" AND NOT (", " <=> ?)"),
-            };
-            template.extend([before, key, after]);
-            id
-        });
+            })
+            .filter(|(_, id)| holds(connection.driver(), id))
+            .map(|(key, id)| {
+                let (before, after) = match connection.driver() {
+                    Driver::Postgres => (" AND ", " IS DISTINCT FROM ?"),
+                    Driver::Sqlite => (" AND ", " IS NOT ?"),
+                    Driver::MySql => (" AND NOT (", " <=> ?)"),
+                };
+                template.extend([before, key, after]);
+                id
+            });
         template.push_str(" LIMIT 1");
 
         let identifiers = [
@@ -217,7 +219,8 @@ impl Lookup {
 }
 
 /// Whether the driver can bind the value. One it can't, such as an unsigned integer above
-/// `i64::MAX` on PostgreSQL, isn't in any column, so the lookup skips the query instead of failing.
+/// `i64::MAX` on PostgreSQL, isn't in any column, so the lookup skips the query instead of failing,
+/// and an ignored ID it can't bind skips no row.
 fn holds(driver: Driver, value: &db::Value<'_>) -> bool {
     match (value, driver) {
         (db::Value::UnsignedInteger(Some(value)), Driver::Postgres | Driver::Sqlite) => i64::try_from(*value).is_ok(),
