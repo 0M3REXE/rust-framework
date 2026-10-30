@@ -1,4 +1,4 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::{FnArg, Ident, ItemFn, Path, Token};
@@ -70,9 +70,10 @@ pub(crate) fn expand(args: Args, function: ItemFn) -> syn::Result<TokenStream> {
         let factory = args
             .app
             .map_or_else(|| quote! { ::app::testing::create }, |path| quote! { #path });
+        let application = Ident::new("application", Span::mixed_site());
         quote! {
-            let application: ::laravel::Application = #factory();
-            application.scope(async || #name(application.clone()) #await_test).await
+            let #application: ::laravel::Application = #factory();
+            #application.scope(async || #name(#application.clone()) #await_test).await
         }
     } else {
         quote! { #name().await }
