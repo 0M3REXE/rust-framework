@@ -806,7 +806,7 @@ Application::configure().booted(async |app| {
 });
 ```
 
-Providers can do the same in `boot`, and requests and commands can use `db::manager().add_connection(...)` or inject `DatabaseManager`. For a one-off connection that doesn't need a name, use `manager.connect_for::<Sqlite>(ConnectionConfig::new(...))` and keep the handle to reuse its pools. The manager also controls connection lifecycles:
+Providers can do the same in `boot`, and requests and commands can use `db::manager().add_connection(...)` or inject `DatabaseManager`. For a one-off connection that doesn't need a name, use `manager.connect(ConnectionConfig::new(...))?.typed::<Sqlite>()` and keep the handle to reuse its pools. The manager also controls connection lifecycles:
 
 | Method | Effect |
 | --- | --- |

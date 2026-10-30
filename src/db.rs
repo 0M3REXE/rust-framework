@@ -217,24 +217,18 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(
-        name: String,
-        config: ConnectionConfig,
-        base_path: PathBuf,
-        global_diagnostics: Arc<Diagnostics>,
-        lifecycle: Arc<Lifecycle>,
-    ) -> Arc<Self> {
+    fn new(name: String, config: ConnectionConfig, manager: &DatabaseManager) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
         Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             name,
             config,
-            base_path,
+            base_path: manager.base_path.clone(),
             pools: Mutex::new(Arc::new(Pools::default())),
             diagnostics: Arc::default(),
-            global_diagnostics,
-            lifecycle,
+            global_diagnostics: Arc::clone(&manager.diagnostics),
+            lifecycle: Arc::clone(&manager.lifecycle),
         })
     }
 
@@ -303,13 +297,7 @@ impl DatabaseManager {
     /// Call it safely in provider boot hooks, in `booted` callbacks, and during requests.
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
-        let entry = Entry::new(
-            name.clone(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-        );
+        let entry = Entry::new(name.clone(), config, self);
         let old = self
             .registry
             .lock()
@@ -391,37 +379,23 @@ impl DatabaseManager {
         defaults::using(self.id, name.into(), future).await
     }
 
-    /// Get the default connection without opening it.
+    /// Resolve the effective default without opening any physical connection.
     ///
     /// # Errors
-    /// Fails when the default name is undefined or its source uses another backend.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     #[track_caller]
-    pub fn default_connection_for<DB: Backend>(&self) -> Result<Connection<DB>> {
-        Connection::new(self.default_entry()?)
+    pub fn default_connection(&self) -> Result<AnyConnection> {
+        self.connection(&self.default_connection_name())
     }
 
-    /// Get a named logical connection without opening it. Clones share lazy reader and writer pools.
+    /// Resolve a named connection without opening it. Clones share lazy reader and writer pools.
+    /// Use [`AnyConnection::typed`] for a connection of one backend.
     ///
     /// # Errors
-    /// Fails when the name is undefined or its source uses another backend.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     #[track_caller]
-    pub fn connection_for<DB: Backend>(&self, name: &str) -> Result<Connection<DB>> {
-        Connection::new(self.entry(name)?)
-    }
-
-    #[track_caller]
-    fn default_entry(&self) -> Result<Arc<Entry>> {
-        let scoped = defaults::name(self.id);
-        let (name, entry) = {
-            let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            let name = scoped.as_deref().unwrap_or(&registry.default);
-            (name.to_owned(), registry.connections.get(name).cloned())
-        };
-
-        match entry {
-            Some(entry) => Ok(entry),
-            None => Err(Error::msg(500, format!("database connection `{name}` isn't defined"))),
-        }
+    pub fn connection(&self, name: &str) -> Result<AnyConnection> {
+        AnyConnection::new(self.entry(name)?)
     }
 
     #[track_caller]
@@ -445,15 +419,9 @@ impl DatabaseManager {
     /// own last clone instead.
     ///
     /// # Errors
-    /// Fails when the source uses another backend.
-    pub fn connect_for<DB: Backend>(&self, config: ConnectionConfig) -> Result<Connection<DB>> {
-        Connection::new(Entry::new(
-            "on-demand".into(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-        ))
+    /// Fails if the definition uses an unsupported or disabled driver.
+    pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
+        AnyConnection::new(Entry::new("on-demand".into(), config, self))
     }
 
     /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
@@ -471,13 +439,7 @@ impl DatabaseManager {
         let old = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.connections.get_mut(name).map(|entry| {
-                let fresh = Entry::new(
-                    entry.name.clone(),
-                    entry.config.clone(),
-                    entry.base_path.clone(),
-                    Arc::clone(&self.diagnostics),
-                    Arc::clone(&self.lifecycle),
-                );
+                let fresh = Entry::new(entry.name.clone(), entry.config.clone(), self);
                 std::mem::replace(entry, fresh)
             })
         };
@@ -582,7 +544,7 @@ pub fn connection(name: &str) -> Result<AnyConnection> {
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
-    manager().default_connection_for()
+    default_connection()?.typed()
 }
 
 /// Get a named connection from the application context, without opening it.
@@ -593,7 +555,7 @@ pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
 /// Panics outside an application context.
 #[track_caller]
 pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
-    manager().connection_for(name)
+    connection(name)?.typed()
 }
 
 /// Begin a writer transaction on the default connection.

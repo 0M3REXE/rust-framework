@@ -36,7 +36,7 @@ fn application() -> Application {
 async fn raw_queries_bind_values_and_return_rows_counts_and_insert_ids() -> laravel::Result<()> {
     let app = application();
     let manager = app.resolve::<DatabaseManager>().await;
-    let connection = manager.default_connection_for::<Sqlite>()?;
+    let connection = manager.default_connection()?.typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, active BOOLEAN)")
         .statement()
@@ -113,7 +113,7 @@ async fn connection_failures_name_the_connection() -> laravel::Result<()> {
         "archive",
         ConnectionConfig::new("sqlite://missing/dir/archive.sqlite?mode=ro"),
     );
-    let connection = manager.connection_for::<Sqlite>("archive")?;
+    let connection = manager.connection("archive")?.typed::<Sqlite>()?;
 
     let query = connection.query("SELECT 1").select().await.unwrap_err();
     let begin = connection.begin().await.err().unwrap();
@@ -130,8 +130,8 @@ async fn connection_failures_name_the_connection() -> laravel::Result<()> {
 async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() -> laravel::Result<()> {
     let app = application();
     let manager = app.resolve::<DatabaseManager>().await;
-    let primary = manager.default_connection_for::<Sqlite>()?;
-    let another = manager.connection_for::<Sqlite>("primary")?;
+    let primary = manager.default_connection()?.typed::<Sqlite>()?;
+    let another = manager.connection("primary")?.typed::<Sqlite>()?;
     let (first, second) = tokio::join!(primary.pool(), another.pool());
     let physical = first?.acquire().await?;
     assert!(second?.try_acquire().is_none());
@@ -141,18 +141,18 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
         .statement()
         .await?;
     primary.query("INSERT INTO records VALUES (17)").insert().await?;
-    let reporting = manager.connection_for::<Sqlite>("reporting")?;
+    let reporting = manager.connection("reporting")?.typed::<Sqlite>()?;
     assert!(reporting.query("SELECT * FROM records").select().await.is_err());
     let row = another.query("SELECT value FROM records").select_one().await?.unwrap();
     assert_eq!(row.try_get::<i64, _>("value")?, 17);
     let missing_line = line!() + 1;
-    let missing = manager.connection_for::<Sqlite>("missing").unwrap_err();
+    let missing = manager.connection("missing").unwrap_err();
     assert_eq!(missing.to_string(), "database connection `missing` isn't defined");
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), missing_line);
     manager.set_default_connection("missing-default");
     let default_line = line!() + 1;
-    let missing = manager.default_connection_for::<Sqlite>().unwrap_err();
+    let missing = manager.default_connection().unwrap_err();
     assert_eq!(
         missing.to_string(),
         "database connection `missing-default` isn't defined"
@@ -160,7 +160,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
     assert_eq!(missing.location().unwrap().file(), file!());
     assert_eq!(missing.location().unwrap().line(), default_line);
     manager.set_default_connection("reporting");
-    assert_eq!(manager.default_connection_for::<Sqlite>()?.name(), "reporting");
+    assert_eq!(manager.default_connection()?.typed::<Sqlite>()?.name(), "reporting");
     Ok(())
 }
 
@@ -170,7 +170,8 @@ async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> la
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -229,19 +230,20 @@ async fn definitions_can_be_added_at_boot_and_runtime_without_reconfiguring_the_
         .create();
     app.get("/database").await.assert_ok().assert_see("73");
     let manager = app.resolve::<DatabaseManager>().await;
-    let boot = manager.connection_for::<Sqlite>("boot")?;
+    let boot = manager.connection("boot")?.typed::<Sqlite>()?;
     boot.query("CREATE TABLE records (value INTEGER)").statement().await?;
     manager.add_connection("boot", memory());
     assert!(
         manager
-            .connection_for::<Sqlite>("boot")?
+            .connection("boot")?
+            .typed::<Sqlite>()?
             .query("SELECT * FROM records")
             .select()
             .await
             .is_err()
     );
     assert!(boot.query("SELECT * FROM records").select().await.is_ok());
-    let replacement = manager.connection_for::<Sqlite>("boot")?;
+    let replacement = manager.connection("boot")?.typed::<Sqlite>()?;
     replacement
         .query("CREATE TABLE replacement (value INTEGER)")
         .statement()
@@ -249,7 +251,8 @@ async fn definitions_can_be_added_at_boot_and_runtime_without_reconfiguring_the_
     manager.purge("boot");
     assert!(
         manager
-            .connection_for::<Sqlite>("boot")?
+            .connection("boot")?
+            .typed::<Sqlite>()?
             .query("SELECT * FROM replacement")
             .select()
             .await
@@ -285,8 +288,8 @@ async fn cli_boot_and_pool_lookup_do_not_touch_the_database_and_sqlite_uses_the_
     assert!(!path.exists());
     app.command("route:list --json").await.assert_successful();
     let manager = app.resolve::<DatabaseManager>().await;
-    let connection = manager.default_connection_for::<Sqlite>()?;
-    manager.connection_for::<Sqlite>("unused")?.close().await;
+    let connection = manager.default_connection()?.typed::<Sqlite>()?;
+    manager.connection("unused")?.typed::<Sqlite>()?.close().await;
     assert_eq!(connection.pool().await?.size(), 0);
     tokio::time::sleep(std::time::Duration::from_millis(30)).await;
     assert!(!path.exists());
@@ -295,7 +298,14 @@ async fn cli_boot_and_pool_lookup_do_not_touch_the_database_and_sqlite_uses_the_
         .statement()
         .await?;
     assert!(path.exists());
-    assert!(manager.connection_for::<Sqlite>("unused")?.acquire().await.is_err());
+    assert!(
+        manager
+            .connection("unused")?
+            .typed::<Sqlite>()?
+            .acquire()
+            .await
+            .is_err()
+    );
     connection.close().await;
     Ok(())
 }
@@ -352,7 +362,8 @@ async fn read_write_application(sticky: bool) -> laravel::Result<(Application, t
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     sqlx::raw_sql("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO records VALUES (1, 41)")
         .execute(&connection.pool().await?)
         .await?;
@@ -383,7 +394,8 @@ async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantic
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     let prepared_before_scope = connection.query("SELECT value FROM records WHERE id = 1");
     assert_eq!(value(&connection).await?, 41);
     app.scope(async || {
@@ -765,7 +777,7 @@ async fn disconnect_refreshes_both_pools_without_invalidating_active_transaction
         manager.remove_connection("primary");
         assert!(db::default_connection_for::<Sqlite>().is_err());
         assert_eq!(value(&fresh).await?, 7);
-        let on_demand = manager.connect_for::<Sqlite>(memory())?;
+        let on_demand = manager.connect(memory())?.typed::<Sqlite>()?;
         assert_eq!(on_demand.pool().await?.size(), 0);
         assert_eq!(
             on_demand
@@ -866,12 +878,14 @@ async fn unreachable_postgres_does_not_prevent_boot_or_cli_commands() -> laravel
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Postgres>()?;
+        .default_connection()?
+        .typed::<Postgres>()?;
     assert_eq!(connection.pool().await?.size(), 0);
     assert!(
         app.resolve::<DatabaseManager>()
             .await
-            .default_connection_for::<Sqlite>()
+            .default_connection()?
+            .typed::<Sqlite>()
             .is_err()
     );
     connection.close().await;
@@ -892,7 +906,8 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     let records = Arc::new(Mutex::new(Vec::new()));
     connection
         .transaction({
@@ -1043,14 +1058,14 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     let url = std::env::var("OMEGA_TEST_POSTGRES_URL")?;
     let proxy = postgres_proxy::PostgresProxy::new(&url).await?;
     let manager = application().resolve::<DatabaseManager>().await;
-    let observer = manager.connect_for::<Postgres>(ConnectionConfig::new(url))?;
+    let observer = manager.connect(ConnectionConfig::new(url))?.typed::<Postgres>()?;
     observer
         .query("CREATE TABLE omega_canceled_records (value INTEGER)")
         .statement()
         .await?;
     let mut config = ConnectionConfig::new(&proxy.url);
     config.max_connections = 1;
-    let connection = manager.connect_for::<Postgres>(config)?;
+    let connection = manager.connect(config)?.typed::<Postgres>()?;
     connection.query("SELECT 1").select().await?;
     proxy.pause_next.store(true, Ordering::Release);
     let mut begin = Box::pin(connection.begin());
@@ -1126,8 +1141,9 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
 async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection =
-        manager.connect_for::<Postgres>(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .typed::<Postgres>()?;
     connection
         .query("CREATE TABLE omega_aborted_records (value INTEGER PRIMARY KEY)")
         .unprepared()
@@ -1202,8 +1218,9 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
 async fn postgres_commit_failure_retries_without_retaining_failed_attempt_callbacks() -> laravel::Result<()> {
     use laravel::db::sqlx::Postgres;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection =
-        manager.connect_for::<Postgres>(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_POSTGRES_URL")?))?
+        .typed::<Postgres>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_retry_records; DROP SEQUENCE IF EXISTS omega_retry_attempt;
@@ -1456,7 +1473,8 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     let tx = connection.begin().await?;
     tx.after_commit(|| {
         assert!(laravel::context::Context::current().is_none());
@@ -1476,7 +1494,9 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
 async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transaction() -> laravel::Result<()> {
     use laravel::db::sqlx::MySql;
     let manager = application().resolve::<DatabaseManager>().await;
-    let connection = manager.connect_for::<MySql>(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?;
+    let connection = manager
+        .connect(ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?))?
+        .typed::<MySql>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_retry_records;
@@ -1572,7 +1592,8 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -1631,7 +1652,8 @@ async fn failed_commit_cancellation_and_panic_discard_callbacks_and_roll_back() 
     let connection = app
         .resolve::<DatabaseManager>()
         .await
-        .default_connection_for::<Sqlite>()?;
+        .default_connection()?
+        .typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
         .statement()
@@ -1693,8 +1715,8 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
         directory.path().join("retry.sqlite").display()
     ));
     config.max_connections = 1;
-    let connection = manager.connect_for::<Sqlite>(config.clone())?;
-    let blocker = manager.connect_for::<Sqlite>(config)?;
+    let connection = manager.connect(config.clone())?.typed::<Sqlite>()?;
+    let blocker = manager.connect(config)?.typed::<Sqlite>()?;
     connection
         .query("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER)")
         .statement()

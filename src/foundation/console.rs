@@ -739,7 +739,7 @@ mod tests {
                 })
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
-            let connection = manager.default_connection_for::<Sqlite>()?;
+            let connection = manager.default_connection()?.typed::<Sqlite>()?;
             let pool = connection.pool().await?;
             let lease = if held_lease { Some(pool.acquire().await?) } else { None };
             let entered = Arc::new(Notify::new());
@@ -818,7 +818,8 @@ mod tests {
             async move {
                 let connection = crate::resolve::<DatabaseManager>()
                     .await?
-                    .default_connection_for::<Sqlite>()?;
+                    .default_connection()?
+                    .typed::<Sqlite>()?;
                 let mut tx = connection.begin().await?;
                 entered.notify_one();
                 release.notified().await;
@@ -840,7 +841,8 @@ mod tests {
         let pool = app
             .resolve::<DatabaseManager>()
             .await
-            .default_connection_for::<Sqlite>()?
+            .default_connection()?
+            .typed::<Sqlite>()?
             .pool()
             .await?;
 

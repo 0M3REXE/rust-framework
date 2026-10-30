@@ -118,7 +118,8 @@ async fn charge() -> laravel::Result<String> {
         use laravel::db::{self, DatabaseManager};
 
         let connection = DatabaseManager::new(&Database::default(), "/tmp")
-            .connect_for::<db::sqlx::Sqlite>(ConnectionConfig::new("sqlite::memory:"))?;
+            .connect(ConnectionConfig::new("sqlite::memory:"))?
+            .typed::<db::sqlx::Sqlite>()?;
         db::query!(connection, "select 1").select().await?;
     }
     laravel::mail::to("taylor@laravel.com")

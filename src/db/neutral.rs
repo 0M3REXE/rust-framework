@@ -53,7 +53,7 @@ use std::sync::Arc;
 use crate::config::database::ConnectionConfig;
 use crate::{Error, Result};
 
-use super::{Backend, Connection, DatabaseManager, Entry, Literal, QueryInfo, sqlx};
+use super::{Backend, Connection, Entry, Literal, QueryInfo, sqlx};
 
 pub use json::JsonElement;
 pub use query::{AnyQuery, AnyQueryResult, AnyResultSet};
@@ -300,39 +300,5 @@ impl AnyConnection {
     /// Guard transaction startup and savepoint creation before they execute.
     pub fn before_starting_transaction(&self, callback: impl Fn(&str, usize) -> Result<()> + Send + Sync + 'static) {
         dispatch!(self, AnyConnection, connection => connection.before_starting_transaction(callback));
-    }
-}
-
-impl DatabaseManager {
-    /// Resolve the effective default without opening any physical connection.
-    ///
-    /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
-    #[track_caller]
-    pub fn default_connection(&self) -> Result<AnyConnection> {
-        AnyConnection::new(self.default_entry()?)
-    }
-
-    /// Resolve a named connection from one registry snapshot, without opening it.
-    ///
-    /// # Errors
-    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
-    #[track_caller]
-    pub fn connection(&self, name: &str) -> Result<AnyConnection> {
-        AnyConnection::new(self.entry(name)?)
-    }
-
-    /// Create an unregistered lazy connection. Keep its handle to reuse its pools.
-    ///
-    /// # Errors
-    /// Fails if the definition uses an unsupported or disabled driver.
-    pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
-        AnyConnection::new(Entry::new(
-            "on-demand".into(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-        ))
     }
 }
