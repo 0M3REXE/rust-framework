@@ -58,11 +58,10 @@ pub(crate) fn expand(implementation: ItemImpl) -> syn::Result<TokenStream> {
     }
 
     let ty = &implementation.self_ty;
-    let conditions = implementation
+    let conditions = handler
         .attrs
         .iter()
-        .chain(&handler.attrs)
-        .filter(|attribute| attribute.path().is_ident("cfg") || attribute.path().is_ident("cfg_attr"));
+        .filter(|attribute| attribute.path().is_ident("cfg"));
 
     let output = match &signature.output {
         ReturnType::Type(_, output) => output.span(),
