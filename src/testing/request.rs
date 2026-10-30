@@ -19,7 +19,7 @@ use crate::exceptions::{Handled, RecordReports};
 use crate::foundation::{Application, RecordRoot};
 use crate::http::client::Attachment;
 use crate::http::client::attachment::Source;
-use crate::session::{RecordSession, SavedSession, SessionSeed};
+use crate::session::{Session, SessionSeed};
 use crate::view::RenderedView;
 
 #[track_caller]
@@ -486,7 +486,6 @@ impl TestRequest {
         request
             .extensions_mut()
             .insert(axum::extract::ConnectInfo(SocketAddr::new(self.ip, 0)));
-        request.extensions_mut().insert(RecordSession);
         let reports = RecordReports::default();
         request.extensions_mut().insert(reports.clone());
         let root = RecordRoot::default();
@@ -510,6 +509,8 @@ impl TestRequest {
             .await
             .unwrap_or_else(|never| match never {});
         let (parts, body) = response.into_parts();
+        // Snapshot the session before the body streams, so it's the session as it was saved...
+        let session = parts.extensions.get::<Session>().map(Session::all);
         let (body, failed_body) = read_body(body).await;
 
         TestResponse {
@@ -523,7 +524,7 @@ impl TestRequest {
             // Read reports after reading the body because streaming may report errors...
             reports: std::mem::take(&mut *reports.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner)),
             view: parts.extensions.get::<RenderedView>().cloned(),
-            session: parts.extensions.get::<SavedSession>().map(|saved| saved.0.clone()),
+            session,
             status: parts.status,
             headers: parts.headers,
             body,

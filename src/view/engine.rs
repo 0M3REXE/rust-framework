@@ -86,7 +86,7 @@ pub(crate) enum Format {
 pub struct Template<'a> {
     pub(super) name: &'a str,
     pub(super) file: &'a ViewFile,
-    pub(super) shared: &'a Arc<Map<String, Value>>,
+    pub(super) shared: &'a Map<String, Value>,
     pub(super) request: &'a Map<String, Value>,
     pub(super) data: &'a Map<String, Value>,
     pub(super) markup: &'a [(String, Html)],
@@ -96,7 +96,7 @@ pub struct Template<'a> {
     pub(super) session: Option<&'a Session>,
     pub(super) config: &'a Config,
     #[cfg(feature = "minijinja")]
-    pub(super) minijinja: &'a super::jinja::Configures,
+    pub(super) minijinja: &'a [super::jinja::Configure],
 }
 
 impl Template<'_> {
@@ -133,11 +133,12 @@ impl Template<'_> {
     /// is a copy, built for engines that take one map. Engines that can
     /// layer maps should use [`data_layers`](Self::data_layers) instead.
     ///
-    /// The map also holds [markup](Self::markup) as strings. An engine that
+    /// The map also holds the markup given with
+    /// [`View::with_html`](super::View::with_html) as strings. An engine that
     /// escapes values must display those strings as they are.
     #[must_use]
     pub fn data(&self) -> Map<String, Value> {
-        let mut data = (**self.shared).clone();
+        let mut data = self.shared.clone();
         for layer in [self.request, self.data] {
             data.extend(layer.iter().map(|(key, value)| (key.clone(), value.clone())));
         }
@@ -147,18 +148,8 @@ impl Template<'_> {
         data
     }
 
-    /// Markup to display as it is, without escaping, by name, as given with
-    /// [`View::with_html`](super::View::with_html). Markup replaces data
-    /// with the same names.
-    #[must_use]
-    pub const fn markup(&self) -> &[(String, Html)] {
-        self.markup
-    }
-
     /// The view's data in its three layers, plus its markup. Each layer
-    /// replaces the ones before it where names collide. The application's
-    /// layer is the same map on every render, so an engine may convert it
-    /// once and keep the result.
+    /// replaces the ones before it where names collide.
     #[must_use]
     pub const fn data_layers(&self) -> DataLayers<'_> {
         DataLayers {
@@ -233,7 +224,7 @@ impl fmt::Debug for Template<'_> {
 #[non_exhaustive]
 pub struct DataLayers<'a> {
     /// The data the application shares with every view.
-    pub shared: &'a Arc<Map<String, Value>>,
+    pub shared: &'a Map<String, Value>,
     /// The data shared with the views of this request.
     pub request: &'a Map<String, Value>,
     /// The view's own data.
@@ -287,12 +278,6 @@ impl TemplateError {
     pub fn caused_by(mut self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
         self.source = Some(source.into());
         self
-    }
-
-    /// The message, without the location.
-    #[must_use]
-    pub fn message(&self) -> &str {
-        &self.message
     }
 
     /// The template's file.

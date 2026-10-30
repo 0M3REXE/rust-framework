@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use super::{Ability, Authenticatable, ErasedGuard, Provider, Registry, ResolveProvider, SESSION_KEY};
-use crate::cookie::{Cookie, CookiesDecrypted, QueuedCookies};
+use crate::cookie::{Cookie, EncryptCookies, QueuedCookies, Removal};
 use crate::crypt::{AppEncrypter, Encrypter, KeyError};
 use crate::error::{Error, Result};
 use crate::hash::{self, MAX_PASSWORD_BYTES, Password, PasswordHash};
@@ -341,8 +341,8 @@ impl<U: Authenticatable> Auth<U> {
                     .clone();
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
-                    .get::<CookiesDecrypted>()
-                    .filter(|cookies| cookies.decrypted(COOKIE))
+                    .get::<EncryptCookies>()
+                    .filter(|cookies| cookies.encrypts(COOKIE))
                     .and_then(|_| crate::cookie::parse(headers).find(|cookie| cookie.name() == COOKIE))
                     .and_then(|cookie| serde_json::from_str(cookie.value()).ok());
 
@@ -725,7 +725,7 @@ impl<U: Authenticatable> Auth<U> {
         if (state.remembered.is_some() || self.current().remember_token.is_some())
             && let Some(cookies) = &state.cookies
         {
-            cookies.forget(COOKIE);
+            cookies.queue(Removal::from(COOKIE).0);
         }
     }
 

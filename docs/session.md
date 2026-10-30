@@ -212,7 +212,7 @@ Regenerate the session ID when a user logs in to prevent session fixation:
 session.regenerate()?;
 ```
 
-The session keeps its data under the new ID. When the response is sent, Laravel Omega destroys the data stored under the old ID, so a cookie that holds the old ID starts an empty session. When a user logs out, use `invalidate`, which removes all of the session's data and gives it a new ID:
+The session keeps its data under the new ID. When the response is sent, Laravel Omega destroys the data stored under the old ID, so a cookie that holds the old ID starts an empty session. The `cookie` driver keeps the data in the cookie itself, so there's nothing on the server to destroy. A copy of an earlier cookie still works until it expires. Use a store driver, such as `database`, when logging out must revoke a session. When a user logs out, use `invalidate`, which removes all of the session's data and gives it a new ID:
 
 ```rust
 session.invalidate()?;

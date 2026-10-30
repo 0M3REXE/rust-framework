@@ -4,7 +4,7 @@ use std::fmt;
 use serde_json::Value;
 
 use super::{Address, Attachment, Email, Recipients, TransportOption};
-use crate::view::{Html, View};
+use crate::view::{Format, Html, View};
 use crate::{Error, Result};
 
 /// An email the application sends: a struct that builds a [`Message`].
@@ -316,17 +316,17 @@ impl Body {
 
     fn render(self) -> Result<String> {
         match self.0 {
-            BodyKind::View(view) | BodyKind::TextVersion(view) => Ok(view.render_without_request()?.into_string()),
+            BodyKind::View(view) | BodyKind::TextVersion(view) => Ok(view.render_for_mail(Format::Html)?.into_string()),
             BodyKind::Text(text) => Ok(text),
         }
     }
 
     fn render_text(self) -> Result<String> {
         match self.0 {
-            BodyKind::View(view) => view.render_text_without_request(),
+            BodyKind::View(view) => view.render_for_mail(Format::PlainText).map(Html::into_string),
             BodyKind::Text(text) => Ok(text),
             BodyKind::TextVersion(view) => Ok(super::text::from_html(
-                view.render_text_version_without_request()?.as_str(),
+                view.render_for_mail(Format::TextVersion)?.as_str(),
             )),
         }
     }

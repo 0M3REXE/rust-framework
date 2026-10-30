@@ -13,8 +13,7 @@ use crate::http::Request;
 
 /// Keeps session payloads by session ID.
 ///
-/// Laravel Omega has [`FileStore`] and [`MemoryStore`], and database and Redis
-/// drivers. A package adds another, such as Memcached, by implementing this
+/// Laravel Omega has file, [memory](MemoryStore), database and Redis drivers. A package adds another, such as Memcached, by implementing this
 /// trait and registering a named factory
 /// with [`Drivers::extend`](super::Drivers::extend):
 ///
@@ -207,13 +206,13 @@ impl Identity {
 
 /// Keeps each session in a file named by its ID. This store is the `file` driver.
 #[derive(Debug, Clone)]
-pub struct FileStore {
+pub(super) struct FileStore {
     directory: PathBuf,
 }
 
 impl FileStore {
     /// Keep sessions in the directory, creating it when needed.
-    pub fn new(directory: impl Into<PathBuf>) -> Self {
+    pub(super) fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
         }
