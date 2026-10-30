@@ -401,7 +401,7 @@ impl<'a> ResourceRoutes<'a> {
         let mut unknown_segments: Vec<&str> = self
             .parameters
             .keys()
-            .filter(|key| !self.name.split('.').any(|segment| segment == key.as_str()))
+            .filter(|key| !self.name.split('.').any(|segment| segment.replace('_', "-") == **key))
             .map(String::as_str)
             .collect();
         unknown_segments.sort_unstable();
@@ -459,7 +459,7 @@ impl<'a> ResourceRoutes<'a> {
 
     fn parameter(&self, segment: &str) -> String {
         self.parameters
-            .get(segment)
+            .get(&segment.replace('_', "-"))
             .cloned()
             .unwrap_or_else(|| segment.singular().replace('-', "_"))
     }
