@@ -172,11 +172,11 @@ impl fmt::Display for Cipher {
     }
 }
 
-/// Encrypts and decrypts values with the application key.
+/// Encrypts and decrypts values with the application key. Clones share the keys.
 #[derive(Clone)]
 pub struct Encrypter {
-    key: Vec<u8>,
-    previous_keys: Vec<Vec<u8>>,
+    /// The current key, then the previous keys.
+    keys: Arc<[Vec<u8>]>,
     cipher: Cipher,
 }
 
@@ -190,8 +190,7 @@ impl Encrypter {
         cipher.validate_key(key)?;
 
         Ok(Self {
-            key: key.to_vec(),
-            previous_keys: Vec::new(),
+            keys: Arc::from([key.to_vec()]),
             cipher,
         })
     }
@@ -202,25 +201,23 @@ impl Encrypter {
     ///
     /// Fails when there's no key, or a key is invalid for the cipher.
     pub fn from_config(app: &App) -> Result<Self, KeyError> {
-        let key = app.key.as_deref().ok_or(KeyError::Missing)?;
-        let mut encrypter = Self::new(&parse_key(key)?, app.cipher)?;
+        let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?)?;
+        app.cipher.validate_key(&key)?;
 
-        encrypter.previous_keys = app
-            .previous_keys
-            .iter()
-            .enumerate()
-            .map(|(index, previous)| {
-                parse_key(previous)
-                    .ok()
-                    .filter(|previous| previous.len() == app.cipher.key_size())
-                    .ok_or(KeyError::InvalidPreviousKey {
-                        cipher: app.cipher,
-                        position: index + 1,
-                    })
-            })
-            .collect::<Result<_, _>>()?;
+        let previous = app.previous_keys.iter().enumerate().map(|(index, previous)| {
+            parse_key(previous)
+                .ok()
+                .filter(|previous| app.cipher.validate_key(previous).is_ok())
+                .ok_or(KeyError::InvalidPreviousKey {
+                    cipher: app.cipher,
+                    position: index + 1,
+                })
+        });
 
-        Ok(encrypter)
+        Ok(Self {
+            keys: std::iter::once(Ok(key)).chain(previous).collect::<Result<_, _>>()?,
+            cipher: app.cipher,
+        })
     }
 
     /// A new random key for the cipher, as `base64:...` for `APP_KEY`.
@@ -241,12 +238,12 @@ impl Encrypter {
     /// The current key.
     #[must_use]
     pub fn key(&self) -> &[u8] {
-        &self.key
+        &self.keys[0]
     }
 
     /// The current key, then the previous keys.
     pub fn keys(&self) -> impl Iterator<Item = &[u8]> {
-        std::iter::once(self.key.as_slice()).chain(self.previous_keys.iter().map(Vec::as_slice))
+        self.keys.iter().map(Vec::as_slice)
     }
 
     /// The cipher.
@@ -301,10 +298,10 @@ impl Encrypter {
         let iv = random_bytes(self.cipher.iv_size())?;
 
         let (ciphertext, tag) = match self.cipher {
-            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(&self.key, &iv, plaintext)?, Vec::new()),
-            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(&self.key, &iv, plaintext)?, Vec::new()),
-            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(&self.key, &iv, plaintext)?,
-            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(&self.key, &iv, plaintext)?,
+            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(self.key(), &iv, plaintext)?, Vec::new()),
+            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(self.key(), &iv, plaintext)?, Vec::new()),
+            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(self.key(), &iv, plaintext)?,
+            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(self.key(), &iv, plaintext)?,
         };
 
         let iv = BASE64.encode(iv);
@@ -313,7 +310,7 @@ impl Encrypter {
         let mac = if self.cipher.is_aead() {
             String::new()
         } else {
-            mac(&self.key, &iv, &value)
+            mac(self.key(), &iv, &value)
         };
 
         Payload {
@@ -395,20 +392,15 @@ impl fmt::Debug for Encrypter {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AppEncrypter(Result<Arc<Encrypter>, KeyError>);
+pub(crate) struct AppEncrypter(Result<Encrypter, KeyError>);
 
 impl AppEncrypter {
-    pub(crate) fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
-        Self(encrypter.map(Arc::new))
+    pub(crate) const fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
+        Self(encrypter)
     }
 
     pub(crate) fn get(&self) -> Result<&Encrypter, KeyError> {
-        self.0.as_deref().map_err(Clone::clone)
-    }
-
-    /// The encrypter for keeping past a borrow, sharing its keys rather than copying them.
-    pub(crate) fn shared(&self) -> Result<Arc<Encrypter>, KeyError> {
-        self.0.clone()
+        self.0.as_ref().map_err(Clone::clone)
     }
 }
 

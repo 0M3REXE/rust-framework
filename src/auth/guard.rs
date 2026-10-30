@@ -170,7 +170,7 @@ struct State<U: Authenticatable> {
 struct Stateful<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     session: Session,
-    encrypter: Arc<Encrypter>,
+    encrypter: Encrypter,
     cookies: Option<QueuedCookies>,
     remembered: Option<Remembered<U::Id>>,
 }
@@ -340,7 +340,11 @@ impl<U: Authenticatable> Auth<U> {
                          `Authenticate::via::<G>()` to the route, or move it to the `web` group",
                     )
                 })?;
-                let encrypter = extensions.get::<AppEncrypter>().ok_or(KeyError::Missing)?.shared()?;
+                let encrypter = extensions
+                    .get::<AppEncrypter>()
+                    .ok_or(KeyError::Missing)?
+                    .get()?
+                    .clone();
                 let provider = (definition.provider)(services).await?;
                 let remembered = extensions
                     .get::<CookiesDecrypted>()

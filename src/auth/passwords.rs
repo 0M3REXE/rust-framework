@@ -72,7 +72,7 @@ const INVALID: &str = "This password reset token is invalid.";
 pub struct Passwords<U: Authenticatable> {
     provider: Arc<dyn Provider<U>>,
     cache: Repository,
-    encrypter: Arc<Encrypter>,
+    encrypter: Encrypter,
     session: Option<Session>,
     /// The handler marked `#[auth::page(reset_password)]`, which reset links open.
     reset_page: Option<HandlerId>,
@@ -110,7 +110,8 @@ impl<U: Authenticatable, S: Send + Sync> FromRequestParts<S> for Passwords<U> {
             .extensions
             .get::<AppEncrypter>()
             .ok_or(KeyError::Missing)?
-            .shared()?;
+            .get()?
+            .clone();
 
         Ok(Self {
             provider,
