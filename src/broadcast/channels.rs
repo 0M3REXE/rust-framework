@@ -6,10 +6,8 @@ use axum::extract::{FromRequest, FromRequestParts};
 use axum::handler::Handler;
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
-use hmac::{Hmac, KeyInit, Mac};
 use serde::Serialize;
 use serde_json::{Value, json};
-use sha2::Sha256;
 
 use crate::config::broadcast::ConnectionConfig;
 use crate::http::Request;
@@ -237,17 +235,14 @@ impl Channels {
             .ok_or_else(|| crate::abort(403))?;
         let config = crate::config();
         let connection = self.connection.as_ref().unwrap_or(&config.broadcast.default);
-        let settings = match config.broadcast.connections.get(connection) {
-            Some(ConnectionConfig::Reverb(settings)) => settings,
-            Some(ConnectionConfig::Log | ConnectionConfig::Discard) => return Err(crate::abort(403)),
-            None => {
-                return Err(Error::msg(
-                    500,
-                    format!("broadcast connection `{connection}` isn't configured"),
-                ));
-            }
+        let settings = match config
+            .broadcast
+            .connection(connection)
+            .map_err(|error| Error::msg(500, error))?
+        {
+            ConnectionConfig::Reverb(settings) => settings,
+            ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),
         };
-        crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         let socket = socket.to_owned();
         let wire = wire.to_owned();
         let mut raw = request.into_http();
@@ -267,18 +262,7 @@ impl Channels {
                 }))
             })
             .transpose()?;
-        let mut signed = format!("{socket}:{wire}");
-        if let Some(data) = &channel_data {
-            signed.push(':');
-            signed.push_str(data);
-        }
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(settings.secret.as_bytes()).expect("HMAC accepts keys of any length");
-        mac.update(signed.as_bytes());
-        let mut response = json!({"auth": format!("{}:{}", settings.key, hex::encode(mac.finalize().into_bytes()))});
-        if let Some(data) = channel_data {
-            response["channel_data"] = Value::String(data);
-        }
+        let response = super::reverb::grant(settings, &socket, &wire, channel_data);
         Ok(axum::Json(response).into_response())
     }
 }

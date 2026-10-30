@@ -1073,7 +1073,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `ShouldQueue` on a mailable, or `Mail::to(...)->queue(...)` | `mail::to(...).queue(...).await?`. Whether to queue is the caller's choice, not the mailable's |
 | A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key. A delayed email shows data as it was when queued. The worker doesn't reload models |
 | Sending after the response uses a queued or after-response job | `send_background` renders the email, then sends it as managed background work, without retries |
-| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage(path).disk(..)`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
+| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage_disk`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
 | `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
 | `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
 | `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |

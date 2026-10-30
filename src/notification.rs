@@ -628,15 +628,11 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingSend<'a, N, T> 
             let deliveries = prepare(&context, &self.notification, &self.notifiables)?;
 
             if let Some(recording) = Fakes::of(&context).active() {
-                recording.record::<T>(deliveries, false);
+                recording.record::<T>(with_routes::<N, T>(deliveries), false);
                 return Ok(());
             }
-            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
-                match prepared {
-                    sealed::Prepared::Mail(email) => (*email).send(&context).await?,
-                    sealed::Prepared::Sms(sms) => sms.send(&context).await?,
-                    sealed::Prepared::Channel(message) => message.send().await?,
-                }
+            for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
+                message.send(&context).await?;
             }
 
             Ok(())
@@ -695,6 +691,12 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
             let deliveries = prepare(&context, &self.notification, &self.notifiables)?;
 
             if let Some(recording) = Fakes::of(&context).active() {
+                for (_, messages) in &deliveries {
+                    for message in messages {
+                        message.queue_placement(&context, &self.placement)?;
+                    }
+                }
+                let deliveries = with_routes::<N, T>(deliveries);
                 let record = move || async move {
                     recording.record::<T>(deliveries, true);
                     Ok(())
@@ -704,15 +706,8 @@ impl<'a, N: Sync, T: Notification<N> + 'a> IntoFuture for PendingQueue<'a, N, T>
                 #[cfg(not(feature = "database"))]
                 return record().await;
             }
-            for prepared in deliveries.into_iter().flat_map(|delivery| delivery.messages) {
-                match prepared {
-                    sealed::Prepared::Mail(email) => (*email).queue(&context, &self.placement).await?,
-                    sealed::Prepared::Sms(sms) => sms.queue(&context, &self.placement).await?,
-                    sealed::Prepared::Channel(message) => {
-                        let (connection, queue) = self.placement.resolve(context.services(), None, None)?;
-                        message.queue(connection, queue, self.placement.delay).await?;
-                    }
-                }
+            for message in deliveries.into_iter().flat_map(|(_, messages)| messages) {
+                message.queue(&context, &self.placement).await?;
             }
 
             Ok(())
@@ -732,11 +727,11 @@ impl<N, T> fmt::Debug for PendingQueue<'_, N, T> {
 
 /// Pick each notifiable's channels and build their messages, leaving out notifiables that
 /// receive none...
-fn prepare<N, T: Notification<N>>(
+fn prepare<'n, N, T: Notification<N>>(
     context: &Context,
     notification: &T,
-    notifiables: &[&N],
-) -> Result<Vec<sealed::Delivery>> {
+    notifiables: &[&'n N],
+) -> Result<Vec<(&'n N, Vec<sealed::Prepared>)>> {
     let mut deliveries = Vec::new();
     for notifiable in notifiables {
         let mut selected = Selected::new();
@@ -747,12 +742,22 @@ fn prepare<N, T: Notification<N>>(
             messages.extend(prepare(notification, notifiable, context)?);
         }
         if !messages.is_empty() {
-            let routes = <T::Channels as sealed::Channels<T, N>>::routes(notifiable);
-            deliveries.push(sealed::Delivery { routes, messages });
+            deliveries.push((*notifiable, messages));
         }
     }
 
     Ok(deliveries)
+}
+
+/// Each notifiable's messages, with where each listed channel reaches the notifiable, for the fake.
+fn with_routes<N, T: Notification<N>>(deliveries: Vec<(&N, Vec<sealed::Prepared>)>) -> Vec<sealed::Delivery> {
+    deliveries
+        .into_iter()
+        .map(|(notifiable, messages)| sealed::Delivery {
+            routes: <T::Channels as sealed::Channels<T, N>>::routes(notifiable),
+            messages,
+        })
+        .collect()
 }
 
 /// What a channel does: `Mail` and `Sms` implement it directly, and package channels through
@@ -768,14 +773,44 @@ mod sealed {
     use super::{Mail, Receives, ReceivesMail, ReceivesSms, Selected, Sms, ToChannel, ToMail, ToSms};
     use crate::Result;
     use crate::context::Context;
-    use crate::queue::Delay;
+    use crate::queue::{Delay, Placement};
 
     /// A message one channel built for one notifiable.
     #[derive(Debug)]
     pub enum Prepared {
         Mail(Box<crate::mail::Rendered>),
-        Sms(crate::sms::Sms),
+        Sms(crate::sms::Rendered),
         Channel(Box<dyn Outgoing>),
+    }
+
+    impl Prepared {
+        pub(crate) async fn send(self, context: &Context) -> Result<()> {
+            match self {
+                Self::Mail(email) => email.send(context).await.map(drop),
+                Self::Sms(sms) => sms.send(context).await.map(drop),
+                Self::Channel(message) => message.send().await,
+            }
+        }
+
+        pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
+            match self {
+                Self::Mail(email) => email.queue(context, placement).await,
+                Self::Sms(sms) => sms.queue(context, placement).await,
+                Self::Channel(message) => {
+                    let (connection, queue) = placement.resolve(context.services(), None, None)?;
+                    message.queue(connection, queue, placement.delay).await
+                }
+            }
+        }
+
+        /// The connection and queue the message's channel queues it on.
+        pub(crate) fn queue_placement(&self, context: &Context, placement: &Placement) -> Result<(String, String)> {
+            match self {
+                Self::Mail(_) => crate::mail::queue_placement(context, placement),
+                Self::Sms(_) => crate::sms::queue_placement(context, placement),
+                Self::Channel(_) => placement.resolve(context.services(), None, None),
+            }
+        }
     }
 
     /// A package channel's message with its route, which hides the channel's types...
@@ -886,7 +921,9 @@ mod sealed {
             };
             let mailable = notification.mail(notifiable)?;
 
-            crate::mail::Rendered::new(context, mailable, address).map(|email| Some(Prepared::Mail(Box::new(email))))
+            crate::mail::to(address)
+                .render(context, mailable)
+                .map(|email| Some(Prepared::Mail(Box::new(email))))
         }
     }
 
@@ -902,9 +939,10 @@ mod sealed {
                 return Ok(None);
             };
             let message = notification.sms(notifiable)?;
-            let sms = message.render(Some(number), context.config().sms.from.as_deref())?;
 
-            Ok(Some(Prepared::Sms(sms)))
+            crate::sms::to(number)
+                .render(context, message)
+                .map(|sms| Some(Prepared::Sms(sms)))
         }
     }
 

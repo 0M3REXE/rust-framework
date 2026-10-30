@@ -45,12 +45,6 @@ pub trait Transport: Send + Sync + 'static {
     fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send;
 }
 
-impl<T: Transport> Transport for Arc<T> {
-    fn send(&self, email: &Email) -> impl Future<Output = Result<SentMessage>> + Send {
-        T::send(self, email)
-    }
-}
-
 pub(super) trait ErasedTransport: Send + Sync + 'static {
     fn send<'a>(&'a self, email: &'a Email) -> BoxFuture<'a, Result<SentMessage>>;
 }
@@ -67,6 +61,15 @@ pub(super) struct Mailer {
     pub(super) name: Arc<str>,
     pub(super) driver: Arc<str>,
     pub(super) transport: Arc<dyn ErasedTransport>,
+}
+
+impl std::fmt::Debug for Mailer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Mailer")
+            .field("name", &self.name)
+            .field("driver", &self.driver)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Mailer {
@@ -161,6 +164,21 @@ impl Transport for LogTransport {
         );
 
         Ok(SentMessage::default())
+    }
+}
+
+/// Refuses each email, for an SES mailer in a build without the `ses` feature, so a failover
+/// mailer moves on to its next mailer.
+#[cfg(not(feature = "ses"))]
+pub(super) struct SesUnavailable(pub(super) String);
+
+#[cfg(not(feature = "ses"))]
+impl Transport for SesUnavailable {
+    async fn send(&self, _: &Email) -> Result<SentMessage> {
+        Err(crate::Error::new(
+            500,
+            super::Rejected(format!("mailer `{}` needs the `ses` feature", self.0)),
+        ))
     }
 }
 

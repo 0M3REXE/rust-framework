@@ -415,6 +415,27 @@ async fn the_notification_fake_records_queued_notifications_instead_of_the_mail_
 }
 
 #[tokio::test]
+async fn the_notification_fake_rejects_a_queue_connection_that_queueing_rejects() {
+    let root = views();
+    app(&root)
+        .scope(async || {
+            let user = User::new("Taylor", Some("taylor@laravel.com"), None);
+            let unfaked = notification::to(&user).queue(Deployed).on_connection("missing").await;
+            let notifications = notification::fake();
+
+            let faked = notification::to(&user).queue(Deployed).on_connection("missing").await;
+
+            assert!(unfaked.is_err(), "queueing accepted an unknown connection");
+            assert_eq!(
+                faked.map_err(|error| error.to_string()),
+                unfaked.map_err(|error| error.to_string())
+            );
+            notifications.assert_nothing_sent();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn package_channels_send_to_each_notifiable_route() {
     let root = views();
     app(&root)

@@ -5,33 +5,35 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 
-use super::fake::{Delivery, QueuedSms};
-use super::{Message, PhoneNumber, Sender, SentSms, Sms, SmsManager};
+use super::fake::{Delivery, Fakes, QueuedSms};
+use super::{Message, PhoneNumber, SentSms, Sms};
 use crate::context::Context;
 use crate::queue::{Attempt, Delay, Job, JobOptions, Placement};
 use crate::{Error, Result};
 
 /// A text message's recipient and sender, waiting for a message to send. Start one with
-/// [`sms::to`](super::to) or [`sms::sender`](super::sender).
+/// [`sms::to`](super::to).
 #[must_use = "a text message is sent only by `send` or `queue`"]
 #[derive(Debug)]
 pub struct PendingSms {
+    to: PhoneNumber,
     sender: Option<String>,
-    to: Option<PhoneNumber>,
 }
 
 impl PendingSms {
-    pub(super) const fn new() -> Self {
-        Self { sender: None, to: None }
-    }
-
-    /// Send to this number. A message has one recipient, so this replaces any number set before.
-    pub fn to(mut self, number: impl Into<PhoneNumber>) -> Self {
-        self.to = Some(number.into());
-        self
+    pub(super) const fn new(to: PhoneNumber) -> Self {
+        Self { to, sender: None }
     }
 
     /// Send through this named sender, rather than the default one.
+    ///
+    /// ```no_run
+    /// use laravel::sms;
+    ///
+    /// # async fn example() -> laravel::Result<()> {
+    /// sms::to("+15555550123").sender("alerts").send("The deploy finished.").await?;
+    /// # Ok(()) }
+    /// ```
     pub fn sender(mut self, name: impl Into<String>) -> Self {
         self.sender = Some(name.into());
         self
@@ -105,12 +107,8 @@ impl IntoFuture for PendingSend {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::sms::send()", self.caller);
-            let manager = SmsManager::of(&context);
-            let name = self.sms.sender.unwrap_or_else(|| manager.default.clone());
-            let sender = manager.sender(&name)?;
-            let sms = self.message.render(self.sms.to, context.config().sms.from.as_deref())?;
 
-            send_checked(&manager, &sender, sms).await
+            self.sms.render(&context, self.message)?.send(&context).await
         })
     }
 }
@@ -152,84 +150,89 @@ impl IntoFuture for PendingQueue {
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::sms::queue()", self.caller);
-            let manager = SmsManager::of(&context);
-            let sender = self.sms.sender.unwrap_or_else(|| manager.default.clone());
-            manager.sender(&sender)?;
-            let config = &context.config().sms;
-            let sms = self.message.render(self.sms.to, config.from.as_deref())?;
 
-            queue_checked(&context, &manager, sender, sms, &self.placement).await
+            self.sms
+                .render(&context, self.message)?
+                .queue(&context, &self.placement)
+                .await
         })
     }
 }
 
-impl Sms {
-    /// Send the message through the default sender, now.
-    pub(crate) async fn send(self, context: &Context) -> Result<()> {
-        let manager = SmsManager::of(context);
-        let sender = manager.sender(&manager.default)?;
+impl PendingSms {
+    /// Check the message for this recipient and sender.
+    pub(crate) fn render(self, context: &Context, message: Message) -> Result<Rendered> {
+        let config = &context.config().sms;
+        let sender = self.sender.unwrap_or_else(|| config.default.clone());
+        config.sender(&sender)?;
 
-        send_checked(&manager, &sender, self).await.map(drop)
-    }
-
-    /// Queue the message for the default sender.
-    pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
-        let manager = SmsManager::of(context);
-        manager.sender(&manager.default)?;
-        let sender = manager.default.clone();
-
-        queue_checked(context, &manager, sender, self, placement).await
+        Ok(Rendered {
+            sms: message.render(&self.to, config.from.as_deref())?,
+            sender,
+        })
     }
 }
 
-/// Send a checked message through the sender, or record it in the active fake.
-async fn send_checked(manager: &SmsManager, sender: &Sender, sms: Sms) -> Result<SentSms> {
-    if let Some(recording) = manager.fakes.active() {
-        recording.record(sender.name.to_string(), Delivery::Sent(sms));
-        return Ok(SentSms::default());
-    }
-
-    sender.deliver(&sms).await
-}
-
-/// Dispatch a delivery job for a checked message, or record it in the active fake once the
-/// current transaction commits.
-async fn queue_checked(
-    context: &Context,
-    manager: &SmsManager,
+/// A checked text message and the name of the sender that sends it.
+#[derive(Debug)]
+pub struct Rendered {
     sender: String,
-    sms: Sms,
-    placement: &Placement,
-) -> Result<()> {
+    pub(crate) sms: Sms,
+}
+
+impl Rendered {
+    /// Send the message through its sender now, or record it in the active fake.
+    pub(crate) async fn send(self, context: &Context) -> Result<SentSms> {
+        if let Some(recording) = Fakes::of(context).active() {
+            recording.record(self.sender, Delivery::Sent(self.sms));
+            return Ok(SentSms::default());
+        }
+        let sender = context.config().sms.sender(&self.sender)?;
+
+        super::deliver(&self.sender, sender, &self.sms).await
+    }
+
+    /// Dispatch a delivery job for the message, or record it in the active fake once the current
+    /// transaction commits.
+    pub(crate) async fn queue(self, context: &Context, placement: &Placement) -> Result<()> {
+        let (connection, queue) = queue_placement(context, placement)?;
+
+        if let Some(recording) = Fakes::of(context).active() {
+            let delay = placement.delay.map_or(Duration::ZERO, |delay| delay.remaining());
+            let record = move || async move {
+                let queued = QueuedSms::new(self.sms, connection, queue, delay);
+                recording.record(self.sender, Delivery::Queued(queued));
+                Ok(())
+            };
+            #[cfg(feature = "database")]
+            return crate::db::after_commit(record).await;
+            #[cfg(not(feature = "database"))]
+            return record().await;
+        }
+
+        let job = Deliver {
+            sender: self.sender,
+            sms: self.sms.encrypt()?,
+        };
+        let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
+        if let Some(delay) = placement.delay {
+            dispatch = dispatch.delay(delay);
+        }
+
+        dispatch.await.map(drop)
+    }
+}
+
+/// The connection and queue, after `SMS_QUEUE_CONNECTION`, `SMS_QUEUE`, and the queue defaults
+/// apply.
+pub(crate) fn queue_placement(context: &Context, placement: &Placement) -> Result<(String, String)> {
     let config = &context.config().sms;
-    let (connection, queue) = placement.resolve(
+
+    placement.resolve(
         context.services(),
         config.queue_connection.as_deref(),
         config.queue.as_deref(),
-    )?;
-
-    if let Some(recording) = manager.fakes.active() {
-        let delay = placement.delay.map_or(Duration::ZERO, |delay| delay.remaining());
-        let record = move || async move {
-            recording.record(sender, Delivery::Queued(QueuedSms::new(sms, connection, queue, delay)));
-            Ok(())
-        };
-        #[cfg(feature = "database")]
-        return crate::db::after_commit(record).await;
-        #[cfg(not(feature = "database"))]
-        return record().await;
-    }
-
-    let job = Deliver {
-        sender,
-        sms: sms.encrypt()?,
-    };
-    let mut dispatch = crate::queue::dispatch(job).on_connection(connection).on_queue(queue);
-    if let Some(delay) = placement.delay {
-        dispatch = dispatch.delay(delay);
-    }
-
-    dispatch.await.map(drop)
+    )
 }
 
 /// The queued job that sends an encrypted text message through a named sender.
@@ -250,9 +253,10 @@ impl Job for Deliver {
 
     async fn handle(self, attempt: &Attempt) -> Result<()> {
         let sms = Sms::decrypt(&self.sms)?;
-        let manager = SmsManager::of(&Context::expect("laravel::sms delivery"));
+        let config = crate::config();
+        let sender = config.sms.sender(&self.sender)?;
 
-        match manager.sender(&self.sender)?.deliver(&sms).await {
+        match super::deliver(&self.sender, sender, &sms).await {
             Ok(_) => Ok(()),
             Err(error) if rejected(&error) => {
                 attempt.fail(error);

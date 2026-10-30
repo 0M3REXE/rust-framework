@@ -1014,11 +1014,9 @@ impl ApplicationBuilder {
             let manager = CacheManager::new(&shared.config.cache, factories, shared.services.container());
             shared.services.insert(Arc::new(manager));
         }
-        let mail = crate::mail::MailManager::new(&shared.config.mail, drivers.mail, shared.services.container());
+        let mail = crate::mail::MailManager::new(&shared.config.mail, &drivers.mail, &shared.services.container());
         shared.services.insert(Arc::new(mail));
-        shared
-            .services
-            .insert(Arc::new(crate::sms::SmsManager::new(&shared.config.sms)));
+        shared.services.insert(Arc::new(crate::sms::Fakes::default()));
         shared.services.insert(Arc::new(crate::notification::Fakes::default()));
         if !queue_bound {
             let manager =
