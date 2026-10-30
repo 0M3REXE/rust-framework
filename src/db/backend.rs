@@ -7,13 +7,13 @@ use crate::config::database::Source;
 use crate::{Error, Result};
 
 /// The supported `SQLx` backends. Database features enable the driver implementations.
-pub trait Backend: Database<Connection: Sync> + sqlx::database::HasStatementCache + Sync + private::Sealed {
+pub trait Backend:
+    Database<Connection: Sync, Arguments: Clone> + sqlx::database::HasStatementCache + Sync + private::Sealed
+{
     #[doc(hidden)]
     const DRIVER: Driver;
     #[doc(hidden)]
     const INSERT_ID_FROM_RESULT: bool = false;
-    #[doc(hidden)]
-    fn clone_arguments(arguments: &Self::Arguments) -> Self::Arguments;
     #[doc(hidden)]
     fn initialize<'c>(
         connection: &'c mut Self::Connection,
@@ -71,10 +71,6 @@ fn connect_options<DB: Backend>(source: &Source) -> Result<<DB::Connection as sq
 
 macro_rules! connection_methods {
     () => {
-        fn clone_arguments(arguments: &Self::Arguments) -> Self::Arguments {
-            arguments.clone()
-        }
-
         fn initialize<'c>(
             connection: &'c mut Self::Connection,
             statements: &'c [sqlx::SqlStr],
