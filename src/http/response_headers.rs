@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use http::{HeaderMap, HeaderName, HeaderValue, header};
 
-use super::HttpResponse;
+use axum::response::Response as HttpResponse;
+
 use crate::error::Error;
 
 /// Send a header in `target`, replacing any of the same name, or fail the
@@ -49,10 +50,6 @@ impl PendingHeaders {
         &self.map
     }
 
-    pub(crate) const fn map_mut(&mut self) -> &mut HeaderMap {
-        &mut self.map
-    }
-
     pub(crate) fn content_type(&mut self, content_type: &str) {
         match HeaderValue::from_str(content_type) {
             Ok(value) => {
@@ -60,10 +57,6 @@ impl PendingHeaders {
             }
             Err(_) => self.fail(format!("the content type `{content_type}` isn't a valid header")),
         }
-    }
-
-    pub(crate) fn fail(&mut self, failure: String) {
-        self.failure.get_or_insert_with(|| failure.into());
     }
 
     pub(crate) fn failure(&self) -> Option<Error> {
@@ -91,24 +84,20 @@ pub trait HeaderTarget {
     fn fail(&mut self, failure: String);
 }
 
-macro_rules! pending_headers {
-    ($type:ty) => {
-        impl $crate::http::response_headers::HeaderTarget for $type {
-            fn header_map(&mut self) -> &mut ::http::HeaderMap {
-                self.headers.map_mut()
-            }
+impl HeaderTarget for PendingHeaders {
+    fn header_map(&mut self) -> &mut HeaderMap {
+        &mut self.map
+    }
 
-            fn fail(&mut self, failure: String) {
-                self.headers.fail(failure);
-            }
-        }
-    };
+    fn fail(&mut self, failure: String) {
+        self.failure.get_or_insert_with(|| failure.into());
+    }
 }
 
-pub(crate) use pending_headers;
-
+/// The cookie and header methods of a response type: [`Response`](super::Response) itself, or a
+/// type whose [`PendingHeaders`] field is named.
 macro_rules! header_methods {
-    () => {
+    ($($field:ident)?) => {
         /// Send a cookie with this response. A `(name, value)` pair uses
         /// the default attributes. A [`Cookie`](crate::cookie::Cookie) sets its own.
         /// Replaces a cookie with the same name, path and domain.
@@ -120,7 +109,7 @@ macro_rules! header_methods {
         /// let redirect = Redirect::to("/").with_cookie(("theme", "dark"));
         /// ```
         pub fn with_cookie(mut self, cookie: impl Into<$crate::cookie::Cookie>) -> Self {
-            $crate::cookie::attach(&mut self, cookie.into(), false);
+            $crate::cookie::attach(&mut self$(.$field)?, cookie.into(), false);
             self
         }
 
@@ -137,7 +126,7 @@ macro_rules! header_methods {
         ///     .without_cookie(Cookie::new("tour", "").path("/admin"));
         /// ```
         pub fn without_cookie(mut self, cookie: impl Into<$crate::cookie::Removal>) -> Self {
-            $crate::cookie::attach(&mut self, cookie.into().0, true);
+            $crate::cookie::attach(&mut self$(.$field)?, cookie.into().0, true);
             self
         }
 
@@ -162,7 +151,7 @@ macro_rules! header_methods {
             V: TryInto<::http::HeaderValue>,
             V::Error: ::std::fmt::Debug,
         {
-            $crate::http::response_headers::insert(&mut self, name, value);
+            $crate::http::response_headers::insert(&mut self$(.$field)?, name, value);
             self
         }
 
@@ -180,7 +169,7 @@ macro_rules! header_methods {
             V::Error: ::std::fmt::Debug,
         {
             for (name, value) in headers {
-                $crate::http::response_headers::insert(&mut self, name, value);
+                $crate::http::response_headers::insert(&mut self$(.$field)?, name, value);
             }
             self
         }

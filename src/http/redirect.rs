@@ -33,7 +33,7 @@ pub struct Redirect {
 }
 
 impl Redirect {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Redirect to a path or URL.
     pub fn to(uri: impl Into<String>) -> Self {
@@ -180,12 +180,6 @@ impl Redirect {
     pub fn permanent(self) -> Self {
         self.status(StatusCode::MOVED_PERMANENTLY)
     }
-
-    /// The URL being redirected to, or `None` when a route's URL couldn't be built.
-    #[must_use]
-    pub fn target(&self) -> Option<&str> {
-        self.target.as_deref().ok()
-    }
 }
 
 impl IntoResponse for Redirect {
@@ -212,5 +206,3 @@ impl IntoResponse for Redirect {
         }
     }
 }
-
-crate::http::response_headers::pending_headers!(Redirect);

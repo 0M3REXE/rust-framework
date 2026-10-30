@@ -36,7 +36,7 @@ pub struct Download {
 }
 
 impl Download {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// A download of content the application has: bytes, a string, or any
     /// body, such as `Body::from_stream` of a stream that may fail part way.
@@ -76,9 +76,10 @@ impl IntoResponse for Download {
         if let Ok(value) = HeaderValue::try_from(content_type) {
             headers.insert(header::CONTENT_TYPE, value);
         }
-        if let Ok(value) = HeaderValue::try_from(content_disposition("attachment", &self.name)) {
-            headers.insert(header::CONTENT_DISPOSITION, value);
-        }
+        headers.insert(
+            header::CONTENT_DISPOSITION,
+            content_disposition("attachment", &self.name),
+        );
         self.headers.finish(response)
     }
 }
@@ -90,5 +91,3 @@ impl std::fmt::Debug for Download {
             .finish_non_exhaustive()
     }
 }
-
-crate::http::response_headers::pending_headers!(Download);

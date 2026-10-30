@@ -44,7 +44,7 @@ pub struct Streamed {
 }
 
 impl Streamed {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send a stream's chunks as they come.
     pub fn new<S>(chunks: S) -> Self
@@ -191,7 +191,7 @@ pub struct JsonStream {
 }
 
 impl JsonStream {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send the items as a JSON array.
     pub fn new<S>(items: S) -> Self
@@ -265,7 +265,3 @@ impl fmt::Debug for JsonStream {
             .finish_non_exhaustive()
     }
 }
-
-crate::http::response_headers::pending_headers!(Streamed);
-
-crate::http::response_headers::pending_headers!(JsonStream);

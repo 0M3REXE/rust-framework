@@ -62,7 +62,7 @@ pub struct EventStream {
 }
 
 impl EventStream {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send the stream's events: [`Event`]s, or data for `update` events.
     pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
@@ -305,5 +305,3 @@ mod tests {
         assert_eq!(response.text(), "event: first\ndata: 1\n\n");
     }
 }
-
-crate::http::response_headers::pending_headers!(EventStream);

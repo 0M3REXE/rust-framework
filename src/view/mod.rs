@@ -125,7 +125,7 @@ pub struct View {
 }
 
 impl View {
-    crate::http::response_headers::header_methods!();
+    crate::http::response_headers::header_methods!(headers);
 
     /// Give the view markup to display without escaping, such as HTML
     /// rendered from trusted Markdown. The markup replaces any data with
@@ -656,5 +656,3 @@ impl IntoResponse for Html {
         axum::response::Html(self.0).into_response()
     }
 }
-
-crate::http::response_headers::pending_headers!(View);
