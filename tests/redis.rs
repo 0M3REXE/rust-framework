@@ -167,6 +167,38 @@ async fn a_demoted_primary_reconnects_and_repeats_safe_commands() {
 }
 
 #[tokio::test]
+async fn a_connection_that_stops_answering_is_replaced_after_a_timeout() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Ok((socket, _)) = listener.accept().await {
+            if std::mem::take(&mut first) {
+                tokio::spawn(async move {
+                    let (reader, mut writer) = socket.into_split();
+                    let mut reader = tokio::io::BufReader::new(reader);
+                    while let Some(command) = read_command(&mut reader).await {
+                        if command != "INCRBY" {
+                            writer.write_all(b"+OK\r\n").await.unwrap();
+                        }
+                    }
+                });
+            } else {
+                tokio::spawn(answer(socket, false));
+            }
+        }
+    });
+    let mut config = ConnectionConfig::new(url);
+    config.response_timeout = Some(Duration::from_millis(100).into());
+    let mut connection = manager([("default", config)]).default_connection().unwrap();
+
+    let timed_out = connection.incr("visits", 1).await.unwrap_err();
+
+    assert!(timed_out.is_timeout(), "{timed_out:?}");
+    assert_eq!(connection.incr("visits", 1).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn commands_are_logged_once_without_their_arguments() {
     let (lines, _guard) = crate::logging::Lines::capture();
     let (url, _connections) = demoted_primary().await;

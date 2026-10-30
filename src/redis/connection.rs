@@ -5,8 +5,8 @@ use ::redis::aio::{ConnectionLike, ConnectionManager, ConnectionManagerConfig, M
 use ::redis::cluster::ClusterClient;
 use ::redis::cluster_async::ClusterConnection;
 use ::redis::{
-    Arg, AsyncConnectionConfig, Client, Cmd, FromRedisValue, Pipeline, RedisFuture, RedisResult, ServerErrorKind,
-    ToRedisArgs, Value,
+    Arg, AsyncConnectionConfig, Client, Cmd, FromRedisValue, Pipeline, RedisError, RedisFuture, RedisResult,
+    ServerErrorKind, ToRedisArgs, Value,
 };
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -22,9 +22,10 @@ use crate::{Error, Result};
 /// A named Redis connection: one server, or a cluster.
 ///
 /// Clones share one multiplexed connection, which opens on the first command. A connection is lost when its socket
-/// closes, or when the server answers `READONLY`, as a primary does after a failover demotes it. The command that
-/// was running fails, and the next command opens a new connection. Commands that are safe to repeat, such as `GET`
-/// and `HGETALL`, run once more on the new connection instead of failing.
+/// closes, when a command gets no response in time, or when the server answers `READONLY`, as a primary does after a
+/// failover demotes it. The command that was running fails, and the next command opens a new connection. After a
+/// closed socket or `READONLY`, commands that are safe to repeat, such as `GET` and `HGETALL`, run once more on the
+/// new connection instead of failing.
 ///
 /// Every command of the [`client`](crate::redis::client) crate runs on a connection: the typed
 /// [`Commands`](crate::redis::Commands), [pipelines](crate::redis::client::Pipeline) and
@@ -322,7 +323,7 @@ impl ConnectionLike for Connection {
                     let replies = (*shared).clone().req_packed_commands(pipeline, offset, count).await;
                     let lost = match &replies {
                         Ok(replies) => replies.iter().any(is_read_only),
-                        Err(error) => error.is_connection_dropped(),
+                        Err(error) => error.is_connection_dropped() || error.is_timeout(),
                     };
                     if lost {
                         server.forget(&shared);
@@ -442,7 +443,7 @@ impl Target {
             Self::Server(server) => {
                 let shared = server.shared();
                 let reply = (*shared).clone().req_packed_command(cmd).await;
-                if is_lost_connection(&reply) {
+                if is_lost_connection(&reply) || reply.as_ref().is_err_and(RedisError::is_timeout) {
                     server.forget(&shared);
                 }
 
@@ -496,6 +497,7 @@ impl Server {
     }
 
     /// After a lost connection, give the next command a fresh connection, which looks the host up again...
+    /// A socket that stops answering never closes, so a timed-out command loses it too.
     /// A demoted primary keeps its socket open but answers writes with `READONLY`, so reconnecting in place
     /// would stay on it. Only the connection that failed is forgotten, not one another command already replaced...
     fn forget(&self, used: &Arc<ConnectionManager>) {
