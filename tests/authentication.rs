@@ -1560,7 +1560,7 @@ async fn serving_problems(app: Application) -> String {
 #[tokio::test]
 async fn verification_pages_and_the_derive_need_each_other_to_serve_requests() {
     let routes = |verify_route: &'static str| {
-        move |routing: &mut laravel::foundation::Routing, _: &laravel::config::Config| {
+        move |routing: &mut laravel::routing::Routing, _: &laravel::config::Config| {
             routing.web(|route| {
                 route.get("/login", show_login);
                 route.get("/dashboard", dashboard);

@@ -329,7 +329,7 @@ fn billing_app() -> Application {
     })
 }
 
-fn app_with(routes: impl FnOnce(&mut laravel::foundation::Routing) + 'static) -> Application {
+fn app_with(routes: impl FnOnce(&mut laravel::routing::Routing) + 'static) -> Application {
     Application::configure()
         .replace_env(Env::default())
         .with_config(|config, _| {

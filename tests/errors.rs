@@ -811,7 +811,7 @@ async fn context_is_reported_with_its_causes() {
     assert_eq!(reported.lock().unwrap()[0], "the disk is full");
 }
 
-fn checkout_routes(routing: &mut laravel::foundation::Routing, _: &Config) {
+fn checkout_routes(routing: &mut laravel::routing::Routing, _: &Config) {
     routing.api(|route: &mut Router| {
         route.post("/checkout", checkout);
     });
