@@ -50,8 +50,7 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 ///
 /// Middleware receive one too. There, body input is read only once
 /// something needs it: [`Request::load_input`], or changing input with
-/// [`Request::input_mut`], [`merge`](Request::merge) or
-/// [`replace`](Request::replace). Changes made in a middleware are what
+/// [`merge`](Request::merge) or [`replace`](Request::replace). Changes made in a middleware are what
 /// later middleware and the handler see.
 ///
 /// To change input whenever it's read, without reading the body to do it,
@@ -179,21 +178,26 @@ impl Request {
             .flat_map(|path| [format!("{path}_confirmation"), path])
             .collect();
 
-        // Global middleware may read a form before the session starts, leaving the context without form input...
-        // A redirect then flashes the request's input, so start from it...
-        if let Some(context) = crate::context::Context::current() {
-            let mut form_input = context
-                .form_input()
-                .map_or_else(|| self.input.clone(), |form_input| (*form_input).clone());
-            for path in &paths {
-                input::forget(&mut form_input, path);
-            }
-            context.set_form_input(form_input);
-        }
         self.passwords
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(paths);
+        self.publish_form_input();
+    }
+
+    /// Publish the input, without its passwords, for a validation redirect to flash as old input.
+    fn publish_form_input(&self) {
+        if self.expects_json() || self.session().is_err() {
+            return;
+        }
+        let Some(context) = crate::context::Context::current() else {
+            return;
+        };
+        let mut input = self.input.clone();
+        for path in self.passwords.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            input::forget(&mut input, path);
+        }
+        context.set_form_input(input);
     }
 
     /// Turn back into an HTTP request, keeping any body input already read.
@@ -300,13 +304,7 @@ impl Request {
         }
 
         self.input.extend(body);
-
-        if !self.expects_json()
-            && self.session().is_ok()
-            && let Some(context) = crate::context::Context::current()
-        {
-            context.set_form_input(self.input.clone());
-        }
+        self.publish_form_input();
     }
 
     /// Transform existing input and any body input read later, without
@@ -335,22 +333,12 @@ impl Request {
     /// first transform first.
     pub fn transform_input(&mut self, transform: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static) {
         transform(&mut self.input);
+        self.publish_form_input();
 
         self.parts
             .extensions
             .get_or_insert_default::<Transforms>()
             .push(Arc::new(transform));
-    }
-
-    /// All input, to change for the rest of the request. Reads the body
-    /// first, if it hasn't been read.
-    ///
-    /// # Errors
-    ///
-    /// Fails as [`Request::load_input`] does.
-    pub async fn input_mut(&mut self) -> Result<&mut Map<String, Value>> {
-        self.load_input().await?;
-        Ok(&mut self.input)
     }
 
     /// Add input, replacing matching top-level keys. Loads the body first.
@@ -368,7 +356,9 @@ impl Request {
     /// the value doesn't serialize to a JSON object.
     pub async fn merge(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
-        self.input_mut().await?.extend(input);
+        self.load_input().await?;
+        self.input.extend(input);
+        self.publish_form_input();
         Ok(())
     }
 
@@ -381,7 +371,9 @@ impl Request {
     /// the value doesn't serialize to a JSON object.
     pub async fn replace(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
-        *self.input_mut().await? = input;
+        self.load_input().await?;
+        self.input = input;
+        self.publish_form_input();
         Ok(())
     }
 

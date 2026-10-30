@@ -371,9 +371,6 @@ Middleware can change the input the rest of your application sees. These methods
 ```rust
 request.merge(json!({ "source": "import" })).await?;     // add input, replacing the same keys
 request.replace(json!({ "only": "this" })).await?;       // replace all input
-
-let input = request.input_mut().await?;                   // &mut Map<String, Value>
-input.remove("internal");
 ```
 
 <a name="transforming-input"></a>
