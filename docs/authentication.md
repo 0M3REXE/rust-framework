@@ -791,11 +791,12 @@ Verification needs three routes, for logged-in users. Laravel Omega fills the li
 ```rust
 use laravel::auth::Authenticate;
 use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
 
 route.middleware(Authenticate).group(|route| {
     route.get("/verify-email", verification::notice);
-    route.post("/verify-email", verification::resend).middleware(Throttle::per_minute(6).bucket("verification-resend"));
-    route.get("/verify-email/{id}/{hash}", verification::verify).middleware(Throttle::per_minute(6).bucket("verification-verify"));
+    route.post("/verify-email", verification::resend).middleware(Throttle::new(Limit::per_minute(6)).bucket("verification-resend"));
+    route.get("/verify-email/{id}/{hash}", verification::verify).middleware(Throttle::new(Limit::per_minute(6)).bucket("verification-verify"));
 });
 ```
 

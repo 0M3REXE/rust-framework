@@ -38,16 +38,19 @@ route_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15)
 route_handler!(A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, A13, A14, A15, A16);
 
 /// A handler's identity: its type, and its path for messages.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct HandlerId {
-    pub(crate) type_id: TypeId,
+    type_id: TypeId,
     pub(crate) name: &'static str,
 }
 
 impl HandlerId {
     pub(crate) fn of<H: RouteHandler<T>, T>(handler: H) -> Self {
         drop(handler);
+        Self::of_type::<H>()
+    }
 
+    pub(super) fn of_type<H: 'static>() -> Self {
         Self {
             type_id: TypeId::of::<H>(),
             name: type_name::<H>(),

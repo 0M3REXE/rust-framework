@@ -40,7 +40,7 @@ use crate::event::Dispatcher;
 use crate::exceptions::{ExceptionHandler, Exceptions, ResponseBoundary};
 use crate::http::MiddlewareConfig;
 use crate::routing::assets::Assets;
-use crate::routing::{Group, RouteFiles, RouteTable, Router, join, table};
+use crate::routing::{Group, Route, RouteFiles, RouteTable, Router, join, table};
 use crate::schedule::Schedule;
 use crate::session::Drivers;
 use crate::task::Ticks;
@@ -1156,10 +1156,12 @@ impl Routing {
             }
 
             let (routes, fallbacks) = router.into_parts();
-            files.routes.extend(routes.into_iter().map(|route| (group, route)));
+            files
+                .routes
+                .extend(routes.into_iter().map(|route| Route { group, ..route }));
             files
                 .fallbacks
-                .extend(fallbacks.into_iter().map(|fallback| (group, fallback)));
+                .extend(fallbacks.into_iter().map(|fallback| Route { group, ..fallback }));
         }
 
         files

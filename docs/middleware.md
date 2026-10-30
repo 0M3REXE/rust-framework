@@ -371,8 +371,9 @@ To limit how many requests each client can make to a route, add a `Throttle`. It
 
 ```rust
 use laravel::http::middleware::Throttle;
+use laravel::rate_limit::Limit;
 
-route.post("/messages", messages::store).middleware(Throttle::per_minute(60));
+route.post("/messages", messages::store).middleware(Throttle::new(Limit::per_minute(60)));
 ```
 
 [Rate limiting](rate-limiting.md) covers several limits, limits for every client, limits chosen for each request, and the response headers.

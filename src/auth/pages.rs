@@ -97,7 +97,7 @@ impl Pages {
     pub(crate) fn check_routes(&self, routes: &RouteTable) -> Vec<String> {
         let mut problems = Vec::new();
         for (kind, page) in self.marked() {
-            let uris: Vec<&str> = routes.uris_of(page.handler.type_id).collect();
+            let uris: Vec<&str> = routes.uris_of(page.handler).collect();
             let (parameters, example) = kind.parameters();
             let missing = parameters
                 .iter()

@@ -812,11 +812,11 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 
 | Laravel Classic | Laravel Omega |
 | --- | --- |
-| `throttle:60,1` | `.middleware(Throttle::per_minute(60))` |
+| `throttle:60,1` | `.middleware(Throttle::new(Limit::per_minute(60)))` |
 | `RateLimiter::for('api', fn ($request) => ..)` and `throttle:api` | A `#[middleware]` function that builds a `Throttle` and calls its `handle` method |
-| `throttle:60,1,uploads`, with a prefix | `Throttle::per_minute(60).bucket("uploads")` |
-| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::per_minute(60).bucket(format!("team:{}", user.team_id)).global()` in a `#[middleware]` function |
-| `GlobalLimit` | `Throttle::per_minute(1_000).bucket("signups").global()` |
+| `throttle:60,1,uploads`, with a prefix | `Throttle::new(Limit::per_minute(60)).bucket("uploads")` |
+| `Limit::perMinute(60)->by($request->user()->team_id)` | `Throttle::new(Limit::per_minute(60)).bucket(format!("team:{}", user.team_id)).global()` in a `#[middleware]` function |
+| `GlobalLimit` | `Throttle::new(Limit::per_minute(1_000)).bucket("signups").global()` |
 | `Limit::none()` | Call `next.run(request)` in a `#[middleware]` function |
 | `Limit::response(..)` | A renderer for `TooManyAttempts` in `with_exceptions` |
 | `Limit::after(..)`, which counts only some responses | `rate_limit::check` before your code, then `rate_limit::hit` for the outcomes that count |

@@ -1,3 +1,4 @@
+use super::pattern::Placeholder;
 use super::url::encode_segment;
 
 pub(super) fn destination(destination: &str, params: &[(String, String)]) -> String {
@@ -69,12 +70,6 @@ enum Part<'a> {
     Placeholder(Placeholder<'a>),
 }
 
-struct Placeholder<'a> {
-    name: &'a str,
-    wildcard: bool,
-    optional: bool,
-}
-
 impl<'a> Template<'a> {
     fn parse(destination: &'a str) -> Result<Self, String> {
         let (origin, rest) = destination.split_at(path_start(destination));
@@ -101,7 +96,7 @@ impl<'a> Template<'a> {
                         .map(|end| index + end)
                         .ok_or("a `{` is never closed (write `{{` for a literal brace)")?;
                     while characters.next_if(|(next, _)| *next <= end).is_some() {}
-                    Part::Placeholder(Placeholder::parse(&rest[index + 1..end])?)
+                    Part::Placeholder(placeholder(&rest[index + 1..end])?)
                 }
                 '}' => return Err("a `}` closes no placeholder (write `}}` for a literal brace)".to_owned()),
                 '/' if !in_suffix => {
@@ -190,25 +185,15 @@ impl<'a> Template<'a> {
     }
 }
 
-impl<'a> Placeholder<'a> {
-    fn parse(placeholder: &'a str) -> Result<Self, String> {
-        let (name, optional) = placeholder
-            .strip_suffix('?')
-            .map_or((placeholder, false), |name| (name, true));
-        let (name, wildcard) = name.strip_prefix('*').map_or((name, false), |name| (name, true));
-
-        if name.is_empty() || name.contains(['{', '*', '?', '/']) {
-            return Err(format!(
-                "`{{{placeholder}}}` isn't a placeholder: write `{{name}}`, `{{*name}}` or `{{name?}}`"
-            ));
-        }
-
-        Ok(Self {
-            name,
-            wildcard,
-            optional,
-        })
+fn placeholder(placeholder: &str) -> Result<Placeholder<'_>, String> {
+    let parsed = Placeholder::parse(placeholder);
+    if parsed.name.is_empty() || parsed.name.contains(['{', '*', '?', '/']) {
+        return Err(format!(
+            "`{{{placeholder}}}` isn't a placeholder: write `{{name}}`, `{{*name}}` or `{{name?}}`"
+        ));
     }
+
+    Ok(parsed)
 }
 
 fn placeholders<'p, 'a>(parts: &'p [Part<'a>]) -> impl Iterator<Item = &'p Placeholder<'a>> {
