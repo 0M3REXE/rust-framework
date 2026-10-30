@@ -199,6 +199,35 @@ async fn a_connection_that_stops_answering_is_replaced_after_a_timeout() {
 }
 
 #[tokio::test]
+async fn opening_a_subscription_times_out_when_the_server_never_answers() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("redis://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let (reader, mut writer) = socket.into_split();
+                let mut reader = tokio::io::BufReader::new(reader);
+                while let Some(command) = read_command(&mut reader).await {
+                    if command != "SUBSCRIBE" {
+                        writer.write_all(b"+OK\r\n").await.unwrap();
+                    }
+                }
+            });
+        }
+    });
+    let mut config = ConnectionConfig::new(url);
+    config.connect_timeout = Duration::from_millis(200).into();
+    let connection = manager([("default", config)]).default_connection().unwrap();
+
+    let opened = tokio::time::timeout(Duration::from_secs(5), connection.subscribe("orders")).await;
+
+    let Ok(Err(error)) = opened else {
+        panic!("the subscription didn't time out");
+    };
+    assert_eq!(error.to_string(), "opening a Redis subscription timed out");
+}
+
+#[tokio::test]
 async fn commands_are_logged_once_without_their_arguments() {
     let (lines, _guard) = crate::logging::Lines::capture();
     let (url, _connections) = demoted_primary().await;
