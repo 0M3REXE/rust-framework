@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::{Application, LoggingError};
 use crate::config::dotenv;
 use crate::console::Console;
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
 use crate::exceptions::panic;
 use futures_util::{FutureExt, future::FusedFuture};
 
@@ -265,7 +265,7 @@ impl Application {
     }
 }
 
-fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
+fn close_database(shared: &App) -> impl Future<Output = ()> + Send + use<> {
     #[cfg(feature = "database")]
     let closing = shared
         .services
@@ -281,7 +281,7 @@ fn close_database(shared: &Shared) -> impl Future<Output = ()> + Send + use<> {
     }
 }
 
-async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
+async fn finish(shared: &App, interrupted: impl Future<Output = ()>) {
     if shared.shutdown.is_stopping() {
         return;
     }

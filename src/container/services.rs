@@ -67,7 +67,7 @@ pub(crate) struct Services(Arc<Inner>);
 struct Inner {
     config: Arc<Config>,
     /// The application, held weakly since it holds its services. Factories run in its context.
-    app: Weak<context::Shared>,
+    app: Weak<context::App>,
     slots: RwLock<HashMap<TypeId, Arc<Slot>>>,
     /// Which factories are waiting for which others, as `(dependent, dependency)`. A cycle
     /// here is a service that depends on itself, whether through one chain of factories or
@@ -173,7 +173,7 @@ impl Drop for FinishBuild {
 }
 
 impl Services {
-    pub(crate) fn new(app: Weak<context::Shared>, config: Arc<Config>, bindings: Vec<Binding>) -> Self {
+    pub(crate) fn new(app: Weak<context::App>, config: Arc<Config>, bindings: Vec<Binding>) -> Self {
         let slots = bindings
             .into_iter()
             .map(|binding| (binding.type_id, Arc::new(Slot::new(binding))))
@@ -345,7 +345,7 @@ fn downcast<T: ?Sized + 'static>(service: &Erased) -> Arc<T> {
 }
 
 async fn run_factory<T>(
-    app: &Weak<context::Shared>,
+    app: &Weak<context::App>,
     scope: BuildScope,
     factory: impl Future<Output = Result<T>>,
 ) -> Result<T> {

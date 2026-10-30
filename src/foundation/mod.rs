@@ -32,7 +32,7 @@ use crate::clock::Clock;
 use crate::config::{Config, Env, InvalidEnv};
 use crate::console::Commands;
 use crate::container::{CallbackResult, Container, Inject, Registrar, Services};
-use crate::context::{Context, Shared};
+use crate::context::{App, Context};
 use crate::crypt::{AppEncrypter, Cipher, Encrypter, KeyError};
 use crate::error::Result;
 use crate::event::Dispatcher;
@@ -73,7 +73,7 @@ use crate::view::ViewConfig;
 #[derive(Debug, Clone)]
 pub struct Application {
     router: axum::Router,
-    shared: Arc<Shared>,
+    shared: Arc<App>,
     providers: Providers,
     log_layers: Arc<logging::PendingLayers>,
     dotenv: DotEnv,
@@ -915,7 +915,7 @@ fn assemble(
     .map_err(StartupError::Routes)?;
     auth_problems.extend(auth_pages.check_routes(&table));
 
-    let shared = Arc::new_cyclic(|shared| Shared {
+    let shared = Arc::new_cyclic(|shared| App {
         commands,
         routes: Arc::new(table),
         services: Services::new(Weak::clone(shared), Arc::clone(&config), bindings),
