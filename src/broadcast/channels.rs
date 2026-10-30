@@ -237,17 +237,14 @@ impl Channels {
             .ok_or_else(|| crate::abort(403))?;
         let config = crate::config();
         let connection = self.connection.as_ref().unwrap_or(&config.broadcast.default);
-        let settings = match config.broadcast.connections.get(connection) {
-            Some(ConnectionConfig::Reverb(settings)) => settings,
-            Some(ConnectionConfig::Log | ConnectionConfig::Discard) => return Err(crate::abort(403)),
-            None => {
-                return Err(Error::msg(
-                    500,
-                    format!("broadcast connection `{connection}` isn't configured"),
-                ));
-            }
+        let settings = match config
+            .broadcast
+            .connection(connection)
+            .map_err(|error| Error::msg(500, error))?
+        {
+            ConnectionConfig::Reverb(settings) => settings,
+            ConnectionConfig::Log | ConnectionConfig::Discard => return Err(crate::abort(403)),
         };
-        crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
         let socket = socket.to_owned();
         let wire = wire.to_owned();
         let mut raw = request.into_http();
