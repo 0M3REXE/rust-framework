@@ -6,7 +6,8 @@ use subtle::ConstantTimeEq;
 use super::{Middleware, Next};
 use crate::cookie::{to_header, validate_prefix};
 use crate::error::{Result, abort_with};
-use crate::http::{Request, Response, upload};
+use crate::http::request::BodyKind;
+use crate::http::{Request, Response};
 use crate::session::{Session, session_cookie};
 
 const XSRF_COOKIE: &str = "XSRF-TOKEN";
@@ -83,16 +84,12 @@ impl PreventRequestForgery {
 
     async fn token(request: &mut Request) -> Result<Option<String>> {
         let may_read_body = request.max_body().is_some();
-        let is_unread_multipart =
-            request.media_type().eq_ignore_ascii_case("multipart/form-data") && !request.is_loaded();
+        let is_unread_multipart = request.has_unread_multipart();
 
         let field = if is_unread_multipart {
-            let content_type = request.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
-            let (token, body) = upload::peek_field(request.take_body(), &content_type, "_token").await;
-            request.set_body(body);
-            token
+            request.peek_field("_token").await
         } else {
-            if may_read_body && has_input_body(request) {
+            if may_read_body && request.body_kind() != BodyKind::Other {
                 request.load_input().await?;
             }
             request.string("_token").map(str::to_owned)
@@ -154,15 +151,6 @@ impl Middleware for PreventRequestForgery {
 
         Ok(response)
     }
-}
-
-fn has_input_body(request: &Request) -> bool {
-    let media_type = request.media_type().to_ascii_lowercase();
-
-    matches!(
-        media_type.as_str(),
-        "application/x-www-form-urlencoded" | "multipart/form-data" | "application/json"
-    ) || media_type.ends_with("+json")
 }
 
 fn xsrf_token(request: &Request) -> Result<Option<String>> {

@@ -12,12 +12,13 @@ use axum::body::Body;
 use axum::extract::Request as HttpRequest;
 use axum::middleware::Next as HttpNext;
 use axum::response::{IntoResponse, Response as HttpResponse};
-use http::{HeaderMap, header};
+use http::HeaderMap;
 use http_body_util::Limited;
 use jiff::ZonedArithmetic;
 
 use super::{Middleware, Next};
 use crate::error::{Error, Result};
+use crate::http::request::BodyKind;
 use crate::http::{Request, Response};
 use crate::time::ExactDuration;
 
@@ -166,7 +167,7 @@ impl Limits {
 /// The most bytes a request's body may have: its route's limit for its kind
 /// of body, or else the closest middleware's, or else the default.
 pub fn max_body(extensions: &http::Extensions, headers: &HeaderMap) -> Option<usize> {
-    if is_multipart(headers) {
+    if BodyKind::of(headers) == BodyKind::Multipart {
         max_upload(extensions)
     } else {
         max_in_memory(extensions)
@@ -191,14 +192,6 @@ pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
         .or_else(|| extensions.get().copied())
         .unwrap_or(LimitBody::DEFAULT)
         .max()
-}
-
-fn is_multipart(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("multipart/form-data"))
 }
 
 /// The body limits closest to a request's route, known once it's routed.

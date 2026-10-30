@@ -60,8 +60,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Json<T> {
 
     async fn from_request(request: http::Request<Body>, _state: &S) -> Result<Self> {
         let mut request = Request::from_http(request);
-        let media_type = request.media_type().to_ascii_lowercase();
-        if media_type != "application/json" && !media_type.ends_with("+json") {
+        if request.body_kind() != super::request::BodyKind::Json {
             return Err(crate::abort_with(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "The request body must be JSON, with a `Content-Type` of `application/json`.",

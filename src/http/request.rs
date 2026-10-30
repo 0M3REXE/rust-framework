@@ -109,6 +109,35 @@ fn value_at_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a
     Some(value)
 }
 
+/// What a request's body holds, by its `Content-Type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyKind {
+    Json,
+    Form,
+    Multipart,
+    Other,
+}
+
+impl BodyKind {
+    pub(crate) fn of(headers: &HeaderMap) -> Self {
+        let media_type = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+
+        match media_type.as_str() {
+            "application/json" => Self::Json,
+            "application/x-www-form-urlencoded" => Self::Form,
+            "multipart/form-data" => Self::Multipart,
+            json if json.ends_with("+json") => Self::Json,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Loaded {
     Bytes(Bytes),
@@ -221,10 +250,6 @@ impl Request {
         http::Request::from_parts(self.parts, body)
     }
 
-    pub(crate) const fn is_loaded(&self) -> bool {
-        self.loaded.is_some()
-    }
-
     pub(crate) const fn parts(&self) -> &Parts {
         &self.parts
     }
@@ -233,12 +258,25 @@ impl Request {
         &mut self.parts
     }
 
-    pub(crate) fn take_body(&mut self) -> Body {
-        std::mem::take(self.body.get_mut())
+    pub(crate) fn body_kind(&self) -> BodyKind {
+        BodyKind::of(&self.parts.headers)
     }
 
-    pub(crate) fn set_body(&mut self, body: Body) {
+    pub(crate) fn has_unread_multipart(&self) -> bool {
+        self.loaded.is_none() && self.body_kind() == BodyKind::Multipart
+    }
+
+    /// A text field of an unread multipart body, read without consuming the body, so files
+    /// aren't written. `None` when the body isn't unread multipart, or has no such field.
+    pub(crate) async fn peek_field(&mut self, name: &str) -> Option<String> {
+        if !self.has_unread_multipart() {
+            return None;
+        }
+        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
+        let body = std::mem::take(self.body.get_mut());
+        let (value, body) = upload::peek_field(body, &content_type, name).await;
         self.body = SyncWrapper::new(body);
+        value
     }
 
     pub(crate) fn max_body(&self) -> Option<usize> {
@@ -268,9 +306,9 @@ impl Request {
         }
 
         let body = std::mem::take(self.body.get_mut());
-        let media_type = self.media_type().to_ascii_lowercase();
+        let kind = self.body_kind();
 
-        if media_type == "multipart/form-data" {
+        if kind == BodyKind::Multipart {
             let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
             let server = &config_of(&self.parts.extensions).server;
             let text_limit =
@@ -291,7 +329,7 @@ impl Request {
         })?;
 
         let max_fields = config_of(&self.parts.extensions).server.max_input_vars;
-        let body = body_input(&media_type, &bytes, max_fields)?;
+        let body = body_input(kind, &bytes, max_fields)?;
 
         self.merge_body_input(body);
         self.loaded = Some(Loaded::Bytes(bytes));
@@ -500,15 +538,6 @@ impl Request {
     /// A request header.
     pub fn header(&self, name: impl header::AsHeaderName) -> Option<&str> {
         self.parts.headers.get(name).and_then(|value| value.to_str().ok())
-    }
-
-    pub(crate) fn media_type(&self) -> &str {
-        self.header(header::CONTENT_TYPE)
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
     }
 
     /// All request headers.
@@ -1278,24 +1307,19 @@ impl<S: Send + Sync> FromRequest<S> for Request {
     }
 }
 
-fn body_input(media_type: &str, bytes: &[u8], max_fields: usize) -> Result<Map<String, Value>> {
-    let is_json = media_type == "application/json" || media_type.ends_with("+json");
-
-    if is_json && !bytes.is_empty() {
-        return match serde_json::from_slice(bytes) {
+fn body_input(kind: BodyKind, bytes: &[u8], max_fields: usize) -> Result<Map<String, Value>> {
+    match kind {
+        BodyKind::Json if !bytes.is_empty() => match serde_json::from_slice(bytes) {
             Ok(Value::Object(object)) => Ok(object),
             Ok(_) => Ok(Map::new()),
             Err(error) => Err(Error::msg(
                 StatusCode::BAD_REQUEST,
                 format!("Invalid JSON body: {error}"),
             )),
-        };
+        },
+        BodyKind::Form => input::parse_form_body(bytes, max_fields),
+        _ => Ok(Map::new()),
     }
-    if media_type == "application/x-www-form-urlencoded" {
-        return input::parse_form_body(bytes, max_fields);
-    }
-
-    Ok(Map::new())
 }
 
 pub(crate) fn is_over_limit(error: &(dyn StdError + 'static)) -> bool {
