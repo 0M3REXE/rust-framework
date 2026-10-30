@@ -19,14 +19,11 @@ mod connection;
 pub(crate) mod defaults;
 mod diagnostics;
 mod literal;
-#[cfg(feature = "database")]
 pub(crate) mod migrations;
-#[cfg(feature = "database")]
 mod neutral;
 mod pools;
 mod query;
 pub(crate) mod routing;
-#[cfg(feature = "database")]
 pub(crate) mod template;
 mod transaction;
 
@@ -50,18 +47,13 @@ pub use self::callbacks::{AfterCommitError, after_commit};
 pub use self::connection::Connection;
 pub use self::diagnostics::{Binding, QueryInfo, is_lost_connection, is_unique_violation};
 pub use self::literal::Literal;
-#[cfg(feature = "database")]
 pub use self::migrations::Migrations;
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::migrations::{Migration as __Migration, Step as __Step, StepFuture as __StepFuture};
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::neutral::Nullable as __Nullable;
 #[doc(hidden)]
-#[cfg(feature = "database")]
 pub use self::neutral::{__DecodeSealed, __decode_enum};
-#[cfg(feature = "database")]
 pub use self::neutral::{
     AnyConnection, AnyQuery, AnyQueryResult, AnyResultSet, AnyRow, AnyTransaction, ColumnIndex, Decode, Driver,
     EncodedJson, FromRow, JsonElement, Value,
@@ -74,7 +66,6 @@ pub use self::transaction::Transaction;
 /// Use `db::Json` for enums with associated data or structured representations.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 /// #[derive(serde::Serialize, serde::Deserialize, db::Enum)]
@@ -100,7 +91,6 @@ pub use laravel_omega_macros::FromRow;
 /// Derive direct JSON binding for serializable application types.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 /// #[derive(serde::Serialize, db::Json)]
@@ -155,7 +145,8 @@ pub use laravel_omega_macros::migrations;
 /// stays mutably borrowed until the returned query is executed or dropped.
 /// Without a receiver, the macro resolves the effective default connection at construction. If
 /// that fails, running the query returns the error, so the caller doesn't need to return a
-/// `Result`. The query never implicitly joins an active transaction.
+/// `Result`. Inside a transaction on the same connection, the query joins it. Use
+/// `outside_transaction()` on a connection to run beside the transaction instead.
 /// The database checks the SQL at execution. Nothing checks it against a schema at compilation.
 /// The macro rejects manual `?` and `$1` parameters. Use ordinary `query().bind()` for SQL
 /// containing `?` operators or dialect syntax outside the template lexer.
@@ -180,7 +171,6 @@ pub use laravel_omega_macros::migrations;
 /// ```
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// let email = "taylor@example.com";
 /// let user = laravel::db::query!("SELECT id FROM users WHERE email = {email}")
@@ -193,7 +183,6 @@ pub use laravel_omega_macros::migrations;
 ///
 /// ```no_run
 /// # struct NewUser { name: String, email: String }
-/// # #[cfg(feature = "database")]
 /// # async fn bulk(users: Vec<NewUser>) -> laravel::Result<()> {
 /// use laravel::db;
 /// let inserted = db::query!("INSERT INTO users (name, email) VALUES {...users(name, email)}")
@@ -229,24 +218,18 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(
-        name: String,
-        config: ConnectionConfig,
-        base_path: PathBuf,
-        global_diagnostics: Arc<Diagnostics>,
-        lifecycle: Arc<Lifecycle>,
-    ) -> Arc<Self> {
+    fn new(name: String, config: ConnectionConfig, manager: &DatabaseManager) -> Arc<Self> {
         static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
         Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             name,
             config,
-            base_path,
+            base_path: manager.base_path.clone(),
             pools: Mutex::new(Arc::new(Pools::default())),
             diagnostics: Arc::default(),
-            global_diagnostics,
-            lifecycle,
+            global_diagnostics: Arc::clone(&manager.diagnostics),
+            lifecycle: Arc::clone(&manager.lifecycle),
         })
     }
 
@@ -315,13 +298,7 @@ impl DatabaseManager {
     /// Call it safely in provider boot hooks, in `booted` callbacks, and during requests.
     pub fn add_connection(&self, name: impl Into<String>, config: ConnectionConfig) {
         let name = name.into();
-        let entry = Entry::new(
-            name.clone(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-        );
+        let entry = Entry::new(name.clone(), config, self);
         let old = self
             .registry
             .lock()
@@ -386,35 +363,6 @@ impl DatabaseManager {
         Ok(self.entry(name)?.config.clone())
     }
 
-    /// Return the drivers supported by the framework, independently of Cargo features.
-    ///
-    /// ```no_run
-    /// # async fn example() {
-    /// assert_eq!(laravel::db::manager().supported_drivers(), ["sqlite", "mysql", "postgres"]);
-    /// # }
-    /// ```
-    pub fn supported_drivers(&self) -> Vec<&'static str> {
-        vec!["sqlite", "mysql", "postgres"]
-    }
-
-    /// Return supported drivers enabled by this build's Cargo features.
-    ///
-    /// ```no_run
-    /// # async fn example() {
-    /// let drivers = laravel::db::manager().available_drivers();
-    /// # }
-    /// ```
-    pub fn available_drivers(&self) -> Vec<&'static str> {
-        vec![
-            #[cfg(feature = "database-sqlite")]
-            "sqlite",
-            #[cfg(feature = "database-mysql")]
-            "mysql",
-            #[cfg(feature = "database-postgres")]
-            "postgres",
-        ]
-    }
-
     /// Run a future with a task-local default for this manager, without changing its shared default.
     /// Nested scopes restore the previous name even on panic or cancellation. Concurrent futures
     /// are isolated. Captured contexts and framework-spawned tasks inherit the override. Raw Tokio
@@ -432,37 +380,23 @@ impl DatabaseManager {
         defaults::using(self.id, name.into(), future).await
     }
 
-    /// Get the default connection without opening it.
+    /// Resolve the effective default without opening any physical connection.
     ///
     /// # Errors
-    /// Fails when the default name is undefined or its source uses another backend.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     #[track_caller]
-    pub fn default_connection_for<DB: Backend>(&self) -> Result<Connection<DB>> {
-        Connection::new(self.default_entry()?)
+    pub fn default_connection(&self) -> Result<AnyConnection> {
+        self.connection(&self.default_connection_name())
     }
 
-    /// Get a named logical connection without opening it. Clones share lazy reader and writer pools.
+    /// Resolve a named connection without opening it. Clones share lazy reader and writer pools.
+    /// Use [`AnyConnection::typed`] for a connection of one backend.
     ///
     /// # Errors
-    /// Fails when the name is undefined or its source uses another backend.
+    /// Fails for missing definitions, or for drivers that are unsupported or disabled.
     #[track_caller]
-    pub fn connection_for<DB: Backend>(&self, name: &str) -> Result<Connection<DB>> {
-        Connection::new(self.entry(name)?)
-    }
-
-    #[track_caller]
-    fn default_entry(&self) -> Result<Arc<Entry>> {
-        let scoped = defaults::name(self.id);
-        let (name, entry) = {
-            let registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
-            let name = scoped.as_deref().unwrap_or(&registry.default);
-            (name.to_owned(), registry.connections.get(name).cloned())
-        };
-
-        match entry {
-            Some(entry) => Ok(entry),
-            None => Err(Error::msg(500, format!("database connection `{name}` isn't defined"))),
-        }
+    pub fn connection(&self, name: &str) -> Result<AnyConnection> {
+        AnyConnection::new(self.entry(name)?)
     }
 
     #[track_caller]
@@ -486,15 +420,9 @@ impl DatabaseManager {
     /// own last clone instead.
     ///
     /// # Errors
-    /// Fails when the source uses another backend.
-    pub fn connect_for<DB: Backend>(&self, config: ConnectionConfig) -> Result<Connection<DB>> {
-        Connection::new(Entry::new(
-            "on-demand".into(),
-            config,
-            self.base_path.clone(),
-            Arc::clone(&self.diagnostics),
-            Arc::clone(&self.lifecycle),
-        ))
+    /// Fails if the definition uses an unsupported or disabled driver.
+    pub fn connect(&self, config: ConnectionConfig) -> Result<AnyConnection> {
+        AnyConnection::new(Entry::new("on-demand".into(), config, self))
     }
 
     /// Retire both pools. Existing logical handles reconnect lazily, and checked-out transactions may finish.
@@ -505,15 +433,6 @@ impl DatabaseManager {
         }
     }
 
-    /// Refresh both pools without connecting eagerly. Existing logical handles use the fresh pools.
-    ///
-    /// # Errors
-    /// Fails when the name is undefined.
-    pub fn reconnect(&self, name: &str) -> Result<()> {
-        self.entry(name)?.disconnect();
-        Ok(())
-    }
-
     /// Forget the logical identity, retaining its definition for future lookups.
     /// Existing handles and transactions remain valid, and the old identity's pools close once they are
     /// released. Call `disconnect` first to retire them immediately. Unknown names are ignored.
@@ -521,13 +440,7 @@ impl DatabaseManager {
         let old = {
             let mut registry = self.registry.lock().unwrap_or_else(PoisonError::into_inner);
             registry.connections.get_mut(name).map(|entry| {
-                let fresh = Entry::new(
-                    entry.name.clone(),
-                    entry.config.clone(),
-                    entry.base_path.clone(),
-                    Arc::clone(&self.diagnostics),
-                    Arc::clone(&self.lifecycle),
-                );
+                let fresh = Entry::new(entry.name.clone(), entry.config.clone(), self);
                 std::mem::replace(entry, fresh)
             })
         };
@@ -596,7 +509,6 @@ pub fn manager() -> Inject<DatabaseManager> {
 /// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn default_connection() -> Result<AnyConnection> {
     manager().default_connection()
@@ -606,7 +518,6 @@ pub fn default_connection() -> Result<AnyConnection> {
 /// default connection can't be resolved, running the query returns the error, so the macro works
 /// in code that doesn't return a `Result`.
 #[doc(hidden)]
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn __query_default_connection() -> neutral::AnyQuery<'static> {
     match default_connection() {
@@ -621,7 +532,6 @@ pub fn __query_default_connection() -> neutral::AnyQuery<'static> {
 /// Fails for missing definitions, or for drivers that are unsupported or disabled.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn connection(name: &str) -> Result<AnyConnection> {
     manager().connection(name)
@@ -635,7 +545,7 @@ pub fn connection(name: &str) -> Result<AnyConnection> {
 /// Panics outside an application context.
 #[track_caller]
 pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
-    manager().default_connection_for()
+    default_connection()?.typed()
 }
 
 /// Get a named connection from the application context, without opening it.
@@ -646,7 +556,7 @@ pub fn default_connection_for<DB: Backend>() -> Result<Connection<DB>> {
 /// Panics outside an application context.
 #[track_caller]
 pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
-    manager().connection_for(name)
+    connection(name)?.typed()
 }
 
 /// Begin a writer transaction on the default connection.
@@ -655,7 +565,6 @@ pub fn connection_for<DB: Backend>(name: &str) -> Result<Connection<DB>> {
 /// Fails on connection lookup, writer acquisition or transaction startup.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
     let connection = default_connection();
@@ -671,7 +580,6 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
 /// Panics outside an application context.
 ///
 /// ```no_run
-/// # #[cfg(feature = "database")]
 /// # async fn example() -> laravel::Result<()> {
 /// use laravel::db;
 ///
@@ -683,7 +591,6 @@ pub fn begin() -> impl Future<Output = Result<AnyTransaction<'static>>> {
 /// .await?;
 /// # Ok(()) }
 /// ```
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn transaction<T, F>(callback: F) -> impl Future<Output = Result<T>>
 where
@@ -700,7 +607,6 @@ where
 /// Returns connection lookup failures, invalid attempt counts, exhaustion or non-retryable errors.
 /// # Panics
 /// Panics outside an application context.
-#[cfg(feature = "database")]
 #[track_caller]
 pub fn transaction_with_attempts<T, F>(attempts: u32, callback: F) -> impl Future<Output = Result<T>>
 where

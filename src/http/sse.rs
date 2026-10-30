@@ -4,8 +4,8 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
+use crate::http::{IntoResponse, Response};
 use axum::response::sse::{self, KeepAlive, Sse};
-use axum::response::{IntoResponse, Response};
 use futures_util::stream::{BoxStream, Stream, StreamExt};
 use http::HeaderValue;
 use jiff::ZonedArithmetic;
@@ -62,7 +62,7 @@ pub struct EventStream {
 }
 
 impl EventStream {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     /// Send the stream's events: [`Event`]s, or data for `update` events.
     pub fn new<E>(events: impl Stream<Item = E> + Send + 'static) -> Self
@@ -298,12 +298,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
             app.begin_shutdown();
         };
-        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever").send());
+        let streamed = tokio::time::timeout(Duration::from_secs(5), app.get("/api/forever"));
         let (response, ()) = tokio::join!(streamed, stop);
 
         let response = response.expect("the stream ends once the server begins to stop");
         assert_eq!(response.text(), "event: first\ndata: 1\n\n");
     }
 }
-
-crate::http::response_headers::pending_headers!(EventStream);

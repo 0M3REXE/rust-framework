@@ -240,7 +240,7 @@ fn panic_message(panic: &(dyn Any + Send)) -> Arc<str> {
         .into()
 }
 
-/// A 128-bit hash identifies each key, as in topcoat's `#[memoize]`. The
+/// A 128-bit hash identifies each key. The
 /// memos store the hash rather than the key, so keys needn't be `'static`,
 /// `Eq` or `Clone`. The seeds are random, so request input can't be
 /// crafted to collide.

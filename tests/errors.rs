@@ -1120,12 +1120,8 @@ async fn a_renderer_that_fails_is_rendered_and_reported_in_its_place() {
 
 struct PanicsBeforeRouting;
 
-impl laravel::http::middleware::Middleware for PanicsBeforeRouting {
-    async fn handle(
-        &self,
-        _request: Request,
-        _next: laravel::http::middleware::Next,
-    ) -> laravel::Result<laravel::http::Response> {
+impl laravel::http::Middleware for PanicsBeforeRouting {
+    async fn handle(&self, _request: Request, _next: laravel::http::Next) -> laravel::Result<laravel::http::Response> {
         panic!("the middleware failed");
     }
 }

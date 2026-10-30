@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::future::Future;
 
 use http::StatusCode;
@@ -29,9 +30,11 @@ const UNAUTHORIZED: &str = "This action is unauthorized.";
 pub struct Access(Option<Denial>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Denial {
-    status: Option<StatusCode>,
-    message: Option<String>,
+enum Denial {
+    /// A `403` with this message.
+    Forbidden(Cow<'static, str>),
+    /// This status, with its own message.
+    Status(StatusCode),
 }
 
 impl Access {
@@ -42,7 +45,7 @@ impl Access {
 
     /// Deny the action with a `403` and this message.
     pub fn deny(message: impl Into<String>) -> Self {
-        Self::denial(None, Some(message.into()))
+        Self(Some(Denial::Forbidden(Cow::Owned(message.into()))))
     }
 
     /// Deny the action with this status, such as `401`, and the status's own message.
@@ -51,16 +54,12 @@ impl Access {
     ///
     /// Panics when the number isn't a status code.
     pub fn deny_with_status(status: impl IntoStatusCode) -> Self {
-        Self::denial(Some(status.into_status_code()), None)
+        Self(Some(Denial::Status(status.into_status_code())))
     }
 
     /// Deny the action with a `404`, as if the record didn't exist.
     pub fn deny_as_not_found() -> Self {
         Self::deny_with_status(StatusCode::NOT_FOUND)
-    }
-
-    fn denial(status: Option<StatusCode>, message: Option<String>) -> Self {
-        Self(Some(Denial { status, message }))
     }
 
     /// Whether the action is allowed.
@@ -76,18 +75,11 @@ impl Access {
     /// The denial's HTTP error, when the action is denied.
     #[track_caller]
     pub fn authorize(self) -> Result<()> {
-        let Some(Denial { status, message }) = self.0 else {
-            return Ok(());
-        };
-
-        Err(match (status, message) {
-            (Some(status), Some(message)) => abort_with(status, message),
-            (Some(status), None) => abort(status),
-            (None, message) => abort_with(
-                StatusCode::FORBIDDEN,
-                message.unwrap_or_else(|| UNAUTHORIZED.to_owned()),
-            ),
-        })
+        match self.0 {
+            None => Ok(()),
+            Some(Denial::Forbidden(message)) => Err(abort_with(StatusCode::FORBIDDEN, message)),
+            Some(Denial::Status(status)) => Err(abort(status)),
+        }
     }
 }
 
@@ -96,7 +88,7 @@ impl From<bool> for Access {
         if allowed {
             Self::allow()
         } else {
-            Self::denial(None, None)
+            Self(Some(Denial::Forbidden(Cow::Borrowed(UNAUTHORIZED))))
         }
     }
 }

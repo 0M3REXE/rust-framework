@@ -7,9 +7,9 @@ use http::{Method, header};
 use tower::{Layer as _, ServiceExt};
 use tower_http::cors::{AllowHeaders, AllowMethods, AllowOrigin, CorsLayer, ExposeHeaders};
 
-use super::{Middleware, Next};
 use crate::config::cors::{Allowed, Cors, OriginPattern};
 use crate::error::Result;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Answers cross-origin requests to the paths in the `cors` [config

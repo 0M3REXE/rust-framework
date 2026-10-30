@@ -168,6 +168,7 @@ pub trait __Event: Send + Sync + 'static {
 pub fn event<E: Broadcast>(event: E) -> PendingBroadcast<E> {
     PendingBroadcast {
         event,
+        exclude: Exclude::None,
         options: Options::default(),
         caller: Location::caller(),
     }
@@ -177,6 +178,7 @@ pub fn event<E: Broadcast>(event: E) -> PendingBroadcast<E> {
 #[must_use = "a broadcast event is dispatched only when awaited"]
 pub struct PendingBroadcast<E> {
     event: E,
+    exclude: Exclude,
     options: Options,
     caller: &'static Location<'static>,
 }
@@ -185,6 +187,7 @@ impl<E> fmt::Debug for PendingBroadcast<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("PendingBroadcast")
             .field("event", &std::any::type_name::<E>())
+            .field("exclude", &self.exclude)
             .field("options", &self.options)
             .finish_non_exhaustive()
     }
@@ -194,14 +197,14 @@ impl<E: Broadcast> PendingBroadcast<E> {
     /// Exclude the request's `X-Socket-ID` connection. Without a header, nobody is excluded.
     /// A malformed header fails dispatch when awaited. This does not exclude the user's other sockets.
     pub fn to_others(mut self) -> Self {
-        self.options.exclude = Exclude::Others;
+        self.exclude = Exclude::Others;
         self
     }
 
     /// Exclude one explicit socket, including when dispatching outside HTTP.
     /// An ID without the form `digits.digits` fails dispatch when awaited.
     pub fn except_socket(mut self, socket: impl Into<String>) -> Self {
-        self.options.exclude = Exclude::Socket(socket.into());
+        self.exclude = Exclude::Socket(socket.into());
         self
     }
 
@@ -231,7 +234,7 @@ impl<E: Broadcast> IntoFuture for PendingBroadcast<E> {
     fn into_future(mut self) -> Self::IntoFuture {
         Box::pin(async move {
             let context = Context::expect_for("laravel::broadcast::event()", self.caller);
-            self.options.resolve_socket(&context)?;
+            self.options.socket = self.exclude.resolve(&context)?;
             crate::event::dispatch_with(self.event, self.options).await
         })
     }
@@ -257,41 +260,71 @@ fn validate_socket(socket: &str) -> Result<()> {
 #[derive(Debug, Default)]
 pub(crate) struct Options {
     connection: Option<String>,
-    exclude: Exclude,
+    socket: Option<String>,
     queue_connection: Option<String>,
     queue: Option<String>,
 }
 
 /// The connection a broadcast leaves out.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 enum Exclude {
-    #[default]
     None,
-    /// The current request's `X-Socket-ID` connection, resolved when the broadcast is awaited.
+    /// The current request's `X-Socket-ID` connection.
     Others,
     Socket(String),
 }
 
-impl Options {
-    fn resolve_socket(&mut self, context: &Context) -> Result<()> {
-        if let Exclude::Others = self.exclude {
-            self.exclude = context
-                .broadcast_socket()
-                .map_or(Exclude::None, |socket| Exclude::Socket(socket.to_owned()));
+impl Exclude {
+    /// The checked socket ID to leave out, reading the request's header for [`Exclude::Others`].
+    fn resolve(self, context: &Context) -> Result<Option<String>> {
+        let socket = match self {
+            Self::None => None,
+            Self::Others => context.broadcast_socket().map(str::to_owned),
+            Self::Socket(socket) => Some(socket),
+        };
+        if let Some(socket) = &socket {
+            validate_socket(socket)?;
         }
-        match &self.exclude {
-            Exclude::Socket(socket) => validate_socket(socket),
-            Exclude::None | Exclude::Others => Ok(()),
-        }
+
+        Ok(socket)
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Message {
     pub(crate) name: String,
     pub(crate) channels: Vec<String>,
     pub(crate) data: String,
     pub(crate) socket: Option<String>,
+}
+
+impl Message {
+    /// A message with a checked event name and an object payload, before a socket is excluded.
+    fn new(name: String, channels: Vec<String>, payload: impl Serialize) -> Result<Self> {
+        if name.is_empty() || name.len() > 200 || name.starts_with("pusher:") || name.chars().any(char::is_control) {
+            return Err(Error::msg(
+                500,
+                format!(
+                    "the broadcast event name `{}` must contain 1–200 bytes, no control characters, and can't start with `pusher:`",
+                    name.escape_debug()
+                ),
+            ));
+        }
+        let payload = serde_json::to_value(payload)?;
+        if !payload.is_object() {
+            return Err(Error::msg(
+                500,
+                format!("a broadcast payload must be a JSON object, not `{payload}`"),
+            ));
+        }
+
+        Ok(Self {
+            name,
+            channels,
+            data: serde_json::to_string(&payload)?,
+            socket: None,
+        })
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -310,20 +343,22 @@ impl Job for Delivery {
     }
 
     async fn handle(self, _: &Attempt) -> Result<()> {
-        publish(&self.connection, &self.message).await
+        let config = crate::config();
+        let connection = config
+            .broadcast
+            .connection(&self.connection)
+            .map_err(|error| Error::msg(500, error))?;
+
+        publish(connection, &self.message).await
     }
 }
 
 inventory::submit! { crate::queue::__Registration::new::<Delivery>() }
 
-async fn publish(connection: &str, message: &Message) -> Result<()> {
-    let config = crate::config();
-    match config.broadcast.connections.get(connection) {
-        Some(ConnectionConfig::Reverb(settings)) => {
-            crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
-            reverb::publish(settings, message).await
-        }
-        Some(ConnectionConfig::Log) => {
+async fn publish(connection: &ConnectionConfig, message: &Message) -> Result<()> {
+    match connection {
+        ConnectionConfig::Reverb(settings) => reverb::publish(settings, message).await,
+        ConnectionConfig::Log => {
             tracing::info!(
                 event = %message.name,
                 channels = %message.channels.join(", "),
@@ -333,21 +368,12 @@ async fn publish(connection: &str, message: &Message) -> Result<()> {
             );
             Ok(())
         }
-        Some(ConnectionConfig::Discard) => Ok(()),
-        None => Err(Error::msg(
-            500,
-            format!("broadcast connection `{connection}` isn't configured"),
-        )),
+        ConnectionConfig::Discard => Ok(()),
     }
 }
 
 pub(crate) fn validate(config: &crate::config::Config) -> std::result::Result<(), String> {
-    let connection = &config.broadcast.default;
-    match config.broadcast.connections.get(connection) {
-        Some(ConnectionConfig::Reverb(settings)) => crate::config::broadcast::validate(settings)?,
-        Some(ConnectionConfig::Log | ConnectionConfig::Discard) => {}
-        None => return Err(format!("broadcast connection `{connection}` isn't configured")),
-    }
+    config.broadcast.connection(&config.broadcast.default)?;
     if let Some(connection) = &config.broadcast.queue_connection
         && !config.queue.connections.contains_key(connection)
     {
@@ -388,38 +414,9 @@ fn prepare<E: Broadcast>(event: &(dyn Any + Send + Sync)) -> Result<Option<Messa
     if channels.is_empty() {
         return Ok(None);
     }
-    let name = event.broadcast_as();
-    validate_name(name)?;
-    Ok(Some(Message {
-        name: name.to_owned(),
-        channels: channels.into_iter().map(|channel| channel.0).collect(),
-        data: encode_payload(event.broadcast_with()?)?,
-        socket: None,
-    }))
-}
+    let channels = channels.into_iter().map(|channel| channel.0).collect();
 
-fn validate_name(name: &str) -> Result<()> {
-    if name.is_empty() || name.len() > 200 || name.starts_with("pusher:") || name.chars().any(char::is_control) {
-        return Err(Error::msg(
-            500,
-            format!(
-                "the broadcast event name `{}` must contain 1–200 bytes, no control characters, and can't start with `pusher:`",
-                name.escape_debug()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn encode_payload(payload: impl Serialize) -> Result<String> {
-    let payload = serde_json::to_value(payload)?;
-    if !payload.is_object() {
-        return Err(Error::msg(
-            500,
-            format!("a broadcast payload must be a JSON object, not `{payload}`"),
-        ));
-    }
-    Ok(serde_json::to_string(&payload)?)
+    Message::new(event.broadcast_as().to_owned(), channels, event.broadcast_with()?).map(Some)
 }
 
 fn registration<E: 'static>() -> Option<&'static __Registration> {
@@ -449,64 +446,51 @@ pub(crate) async fn dispatch<E: 'static>(event: &(dyn Any + Send + Sync), option
 
 // Erased so broadcasting's HTTP and Redis client types stay out of every dispatching future's type...
 fn deliver(
-    message: Message,
+    mut message: Message,
     options: Options,
     now: bool,
     event_type: Option<TypeId>,
 ) -> BoxFuture<'static, Result<()>> {
-    Box::pin(deliver_message(message, options, now, event_type))
-}
-
-async fn deliver_message(mut message: Message, options: Options, now: bool, event_type: Option<TypeId>) -> Result<()> {
-    message.socket = match options.exclude {
-        Exclude::Socket(socket) => Some(socket),
-        Exclude::None | Exclude::Others => None,
-    };
-    let context = Context::expect("broadcast dispatch");
-    let config = &context.config().broadcast;
-    let connection = options.connection.unwrap_or_else(|| config.default.clone());
-    if let Some(recording) = context.broadcast_fakes().active() {
-        let record = Broadcasted {
-            name: message.name,
-            channels: message.channels,
-            payload: serde_json::from_str(&message.data)?,
-            socket: message.socket,
-            connection,
-            queued: !now,
-        };
-        let record = move || async move {
-            recording.record(event_type, record);
-            Ok(())
-        };
-        if now {
+    Box::pin(async move {
+        message.socket = options.socket;
+        let context = Context::expect("broadcast dispatch");
+        let config = &context.config().broadcast;
+        let name = options.connection.unwrap_or_else(|| config.default.clone());
+        if let Some(recording) = context.broadcast_fakes().active() {
+            let record = Broadcasted {
+                name: message.name,
+                channels: message.channels,
+                payload: serde_json::from_str(&message.data)?,
+                socket: message.socket,
+                connection: name,
+                queued: !now,
+            };
+            let record = move || async move {
+                recording.record(event_type, record);
+                Ok(())
+            };
+            if now {
+                return record().await;
+            }
+            #[cfg(feature = "database")]
+            return crate::db::after_commit(record).await;
+            #[cfg(not(feature = "database"))]
             return record().await;
         }
-        #[cfg(feature = "database")]
-        return crate::db::after_commit(record).await;
-        #[cfg(not(feature = "database"))]
-        return record().await;
-    }
-    if now {
-        return publish(&connection, &message).await;
-    }
-    match config.connections.get(&connection) {
-        Some(ConnectionConfig::Reverb(settings)) => {
-            crate::config::broadcast::validate(settings).map_err(|error| Error::msg(500, error))?;
+        let connection = config.connection(&name).map_err(|error| Error::msg(500, error))?;
+        if now {
+            return publish(connection, &message).await;
         }
-        Some(ConnectionConfig::Log | ConnectionConfig::Discard) => {}
-        None => {
-            return Err(Error::msg(
-                500,
-                format!("broadcast connection `{connection}` isn't configured"),
-            ));
+        let mut dispatch = crate::queue::dispatch(Delivery {
+            connection: name,
+            message,
+        });
+        if let Some(connection) = options.queue_connection.or_else(|| config.queue_connection.clone()) {
+            dispatch = dispatch.on_connection(connection);
         }
-    }
-    let mut dispatch = crate::queue::dispatch(Delivery { connection, message });
-    if let Some(connection) = options.queue_connection.or_else(|| config.queue_connection.clone()) {
-        dispatch = dispatch.on_connection(connection);
-    }
-    if let Some(queue) = options.queue.or_else(|| config.queue.clone()) {
-        dispatch = dispatch.on_queue(queue);
-    }
-    dispatch.await.map(drop)
+        if let Some(queue) = options.queue.or_else(|| config.queue.clone()) {
+            dispatch = dispatch.on_queue(queue);
+        }
+        dispatch.await.map(drop)
+    })
 }

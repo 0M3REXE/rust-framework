@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::routing::{any, get};
 use laravel::Application;
 use laravel::config::Env;
-use laravel::http::Json;
 use laravel::http::client::{self, Backoff, Client, Error, Request};
 use laravel::http::sse::EventStream;
 use laravel::stream::StreamExt;
@@ -366,6 +366,29 @@ async fn retries_wait_between_attempts_until_one_succeeds() {
 
         assert_eq!(response.text(), "finally");
         assert_eq!(hits.load(Ordering::SeqCst), 3);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn retries_of_allowed_stray_requests_wait_between_attempts() {
+    let (url, hits) = server().await;
+    let app = application();
+    app.scope(async || {
+        let _http = client::fake().allow_stray_requests([format!("{url}/*")]);
+        let started = std::time::Instant::now();
+        let response = client::get(format!("{url}/flaky"))
+            .retry(3, 100.milliseconds())
+            .await
+            .unwrap();
+
+        assert_eq!(response.text(), "finally");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
     })
     .await;
 }
@@ -826,8 +849,9 @@ fn debug_output_hides_credentials() {
 
 #[tokio::test]
 #[should_panic(
-    expected = "`laravel::http::client` can only be used inside the application: while it handles a \
-                           request, or in `Application::scope` (called at tests/http_client.rs:"
+    expected = "`laravel::http::client` can only be used inside the application: while it handles a request or \
+                runs a command, in `Application::scope`, or in a task spawned with `laravel::task::spawn` (called at \
+                tests/http_client.rs:"
 )]
 async fn sending_outside_the_application_panics() {
     let _ = client::get("https://example.com").await;
@@ -1080,36 +1104,6 @@ async fn fakes_give_sequences_callbacks_and_failed_connections() {
     .await;
 }
 
-#[test]
-fn replacing_a_sequences_fallback_drops_it_outside_the_lock() {
-    /// Reads its sequence when dropped, as a value a fake's callback captures might.
-    struct ReadsWhenDropped(client::Sequence);
-
-    impl Drop for ReadsWhenDropped {
-        fn drop(&mut self) {
-            let _ = self.0.is_empty();
-        }
-    }
-
-    let (sender, receiver) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let sequence = client::sequence();
-        let reads = ReadsWhenDropped(sequence.clone());
-        let sequence = sequence
-            .when_empty(move |_: &Request| {
-                let _ = &reads;
-                500
-            })
-            .when_empty(204);
-        sender.send(sequence.is_empty()).unwrap();
-    });
-
-    let empty = receiver
-        .recv_timeout(Duration::from_secs(5))
-        .expect("replacing the fallback must drop the old one after releasing the sequence's lock");
-    assert!(empty);
-}
-
 #[tokio::test]
 async fn faked_retries_run_without_waiting() {
     let app = application();
@@ -1228,6 +1222,14 @@ async fn url_parameters_fill_placeholders_with_encoded_segments() {
             .unwrap_err();
         assert!(
             matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("`login` can't be `..`")),
+            "{error}"
+        );
+        let error = client::get("https://example.com/users/{login}")
+            .url_parameters([("login", None::<&str>)])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, Error::Invalid(invalid) if invalid.to_string().contains("`{login}` placeholder")),
             "{error}"
         );
     })

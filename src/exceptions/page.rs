@@ -21,17 +21,18 @@ pub(super) fn simple(status: StatusCode, message: &str) -> String {
 
 pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> String {
     let location = error.location().map(ToString::to_string).unwrap_or_default();
+    let message = escape(&error.to_string());
 
     format!(
         include_str!("renderer/page.html"),
-        title = escape(&error.to_string()),
+        title = message,
         upstream_style = include_str!("renderer/dist/styles.css"),
         style = STYLE,
         script = include_str!("renderer/dist/scripts.js"),
         status_title = status.canonical_reason().unwrap_or("Error"),
         error_type = escape(error.type_name()),
         location = escape(&location),
-        message = escape(&error.to_string()),
+        message = message,
         version = env!("CARGO_PKG_VERSION"),
         status = status.as_u16(),
         method = escape(request.method().as_str()),
@@ -44,24 +45,22 @@ pub(super) fn debug(error: &Error, status: StatusCode, request: &Request) -> Str
 fn diagnostics(error: &Error, base_path: &Path) -> String {
     let mut diagnostics = String::new();
 
-    if let Some((path, line)) = application_frame(error, base_path) {
-        diagnostics.push_str(&source_panel(
-            "Application frame",
-            read(&base_path.join(&path)).as_deref(),
-            &path.display().to_string(),
-            Some(line as usize),
-            "rust",
-        ));
-    } else if let Some((file, line)) = super::origin(error) {
-        let title = if error.is::<Panic>() {
-            "Panic location"
-        } else {
-            "Caller location"
-        };
+    let frame = application_frame(error, base_path)
+        .map(|(path, line, source)| ("Application frame", path.display().to_string(), line, Some(source)))
+        .or_else(|| {
+            let (file, line) = super::origin(error)?;
+            let title = if error.is::<Panic>() {
+                "Panic location"
+            } else {
+                "Caller location"
+            };
+            Some((title, file.to_owned(), line, read(&base_path.join(file))))
+        });
+    if let Some((title, path, line, source)) = frame {
         diagnostics.push_str(&source_panel(
             title,
-            read(&base_path.join(file)).as_deref(),
-            file,
+            source.as_deref(),
+            &path,
             Some(line as usize),
             "rust",
         ));
@@ -120,7 +119,8 @@ fn request_context(request: &Request) -> String {
     context
 }
 
-fn application_frame(error: &Error, base_path: &Path) -> Option<(PathBuf, u32)> {
+/// The first frame of the backtrace in the application's own code, with the file's source.
+fn application_frame(error: &Error, base_path: &Path) -> Option<(PathBuf, u32, String)> {
     let base = base_path.canonicalize().ok()?;
     let framework = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").canonicalize().ok();
     let mut trace = error.trace.as_deref()?.clone();
@@ -142,8 +142,8 @@ fn application_frame(error: &Error, base_path: &Path) -> Option<(PathBuf, u32)> 
         {
             continue;
         }
-        if std::fs::read_to_string(&path).is_ok_and(|source| line > 0 && line as usize <= source.lines().count()) {
-            return Some((relative.to_path_buf(), line));
+        if let Some(source) = read(&path).filter(|source| line > 0 && line as usize <= source.lines().count()) {
+            return Some((relative.to_path_buf(), line, source));
         }
     }
 

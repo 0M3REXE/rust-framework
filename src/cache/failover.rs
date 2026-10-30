@@ -1,28 +1,40 @@
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use futures_util::future::BoxFuture;
 
-use super::store::{ErasedStore, LockStore, Store, UnusableValue};
-use crate::error::{Error, Result};
+use super::store::{ErasedStore, Store, UnusableValue};
+use crate::error::Result;
 
 /// How long a store that failed is skipped before an operation tries it again.
 const COOLDOWN: Duration = Duration::from_secs(10);
 
 pub(super) struct FailoverStore {
     name: String,
-    stores: Vec<(String, Arc<dyn ErasedStore>)>,
-    /// The stores that failed, and when an operation may try each again.
-    failing: Mutex<HashMap<String, SystemTime>>,
+    members: Vec<Member>,
+}
+
+struct Member {
+    name: String,
+    store: Arc<dyn ErasedStore>,
+    /// When an operation may try the store again, after it failed.
+    retry_at: Mutex<Option<SystemTime>>,
 }
 
 impl FailoverStore {
     pub(super) fn new(name: &str, stores: Vec<(String, Arc<dyn ErasedStore>)>) -> Self {
+        let members = stores
+            .into_iter()
+            .map(|(name, store)| Member {
+                name,
+                store,
+                retry_at: Mutex::default(),
+            })
+            .collect();
+
         Self {
             name: name.to_owned(),
-            stores,
-            failing: Mutex::default(),
+            members,
         }
     }
 
@@ -31,25 +43,33 @@ impl FailoverStore {
         operation: impl Fn(&'a dyn ErasedStore) -> BoxFuture<'a, Result<T>>,
     ) -> Result<T> {
         let mut last_error = None;
-        let last = self.stores.len() - 1;
+        let last = self.members.len() - 1;
 
-        for (index, (name, store)) in self.stores.iter().enumerate() {
+        for (index, member) in self.members.iter().enumerate() {
             // The last store is always tried, so an operation has an answer even during a full outage...
-            if index < last && self.is_cooling_down(name) {
+            if index < last && member.should_skip() {
                 continue;
             }
 
-            match operation(store.as_ref()).await {
+            match operation(member.store.as_ref()).await {
                 Ok(value) => {
-                    self.recovered(name);
+                    member.recovered();
                     return Ok(value);
                 }
                 Err(error) if error.is::<UnusableValue>() => {
-                    self.recovered(name);
+                    member.recovered();
                     return Err(error);
                 }
                 Err(error) => {
-                    self.started_failing(name, &error);
+                    if member.started_failing() {
+                        tracing::warn!(
+                            target: "laravel::cache",
+                            store = %self.name,
+                            failed_store = %member.name,
+                            %error,
+                            "The cache failed over to its next store",
+                        );
+                    }
                     last_error = Some(error);
                 }
             }
@@ -63,47 +83,38 @@ impl FailoverStore {
     /// Locks don't fail over. A lock taken in a later store during an outage would let a second
     /// owner take the same lock in the first store once it recovers.
     fn lock_store(&self) -> &dyn ErasedStore {
-        self.stores[0].1.as_ref()
+        self.members[0].store.as_ref()
     }
+}
 
-    /// Whether a store failed less than [`COOLDOWN`] ago. Once the cooldown passes, the first
-    /// operation to ask tries the store again, and the others skip it for another cooldown...
-    fn is_cooling_down(&self, store: &str) -> bool {
+impl Member {
+    /// Whether to skip the store, because it failed less than [`COOLDOWN`] ago. Once the cooldown
+    /// passes, the first operation to ask tries the store again, and the others skip it for another
+    /// cooldown...
+    fn should_skip(&self) -> bool {
         let now = crate::clock::system_now();
-        let mut failing = self.failing();
-        let Some(retry_at) = failing.get_mut(store) else {
-            return false;
-        };
-        if now < *retry_at {
-            return true;
+        let mut retry_at = self.retry_at();
+        match *retry_at {
+            Some(at) if now < at => true,
+            Some(_) => {
+                *retry_at = Some(now + COOLDOWN);
+                false
+            }
+            None => false,
         }
-
-        *retry_at = now + COOLDOWN;
-        false
     }
 
-    fn started_failing(&self, failed_store: &str, error: &Error) {
-        let retry_at = crate::clock::system_now() + COOLDOWN;
-        let started_failing = self.failing().insert(failed_store.to_owned(), retry_at).is_none();
-        if !started_failing {
-            return;
-        }
-
-        tracing::warn!(
-            target: "laravel::cache",
-            store = %self.name,
-            failed_store,
-            %error,
-            "The cache failed over to its next store",
-        );
+    /// Skip the store for a cooldown, and say whether it was working until now.
+    fn started_failing(&self) -> bool {
+        self.retry_at().replace(crate::clock::system_now() + COOLDOWN).is_none()
     }
 
-    fn recovered(&self, store: &str) {
-        self.failing().remove(store);
+    fn recovered(&self) {
+        *self.retry_at() = None;
     }
 
-    fn failing(&self) -> MutexGuard<'_, HashMap<String, SystemTime>> {
-        self.failing.lock().unwrap_or_else(PoisonError::into_inner)
+    fn retry_at(&self) -> MutexGuard<'_, Option<SystemTime>> {
+        self.retry_at.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -157,12 +168,6 @@ impl Store for FailoverStore {
         self.attempt(|store| store.prune()).await
     }
 
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for FailoverStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> Result<bool> {
         self.lock_store().acquire_lock(name, owner, ttl).await
     }

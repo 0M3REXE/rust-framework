@@ -30,10 +30,8 @@ impl Embedded {
         Self { directory, files }
     }
 
-    /// The directory the files were embedded from, on the machine that
-    /// built the binary.
-    #[must_use]
-    pub fn directory(&self) -> &Path {
+    /// The directory the files were embedded from, on the machine that built the binary.
+    pub(crate) fn directory(&self) -> &Path {
         Path::new(self.directory)
     }
 
@@ -46,8 +44,7 @@ impl Embedded {
             .map(|index| self.files[index].1)
     }
 
-    /// Every embedded file, by its path in the directory.
-    pub fn files(&self) -> impl ExactSizeIterator<Item = (&'static str, &'static [u8])> {
+    pub(crate) fn files(&self) -> impl ExactSizeIterator<Item = (&'static str, &'static [u8])> {
         self.files.iter().copied()
     }
 

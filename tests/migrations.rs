@@ -380,7 +380,8 @@ async fn postgres_migrate_offers_to_create_a_missing_database_and_fresh_drops_it
     let observer = app
         .resolve::<DatabaseManager>()
         .await
-        .connect_for::<Postgres>(ConnectionConfig::new(url))?;
+        .connect(ConnectionConfig::new(url))?
+        .typed::<Postgres>()?;
     let exists = async || {
         observer
             .query("SELECT COUNT(*) FROM pg_database WHERE datname = $1")
@@ -459,7 +460,8 @@ async fn mysql_migrate_force_creates_a_missing_database_and_fresh_drops_its_tabl
     let observer = app
         .resolve::<DatabaseManager>()
         .await
-        .connect_for::<MySql>(ConnectionConfig::new(url))?;
+        .connect(ConnectionConfig::new(url))?
+        .typed::<MySql>()?;
     observer
         .query(laravel::db::sqlx::AssertSqlSafe(format!(
             "DROP DATABASE IF EXISTS `{name}`"

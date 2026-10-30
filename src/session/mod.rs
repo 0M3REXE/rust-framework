@@ -39,7 +39,8 @@ use serde_json::{Map, Value};
 
 pub use self::drivers::Drivers;
 pub use self::middleware::StartSession;
-pub use self::store::{FileStore, Identity, MemoryStore, SessionStore, Write};
+use self::store::FileStore;
+pub use self::store::{Identity, MemoryStore, SessionStore, Write};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
@@ -49,12 +50,6 @@ pub(crate) struct Flash(pub(crate) Vec<(String, Value)>);
 
 #[derive(Debug, Clone)]
 pub(crate) struct SessionSeed(pub(crate) Map<String, Value>);
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct RecordSession;
-
-#[derive(Debug, Clone)]
-pub(crate) struct SavedSession(pub(crate) Map<String, Value>);
 
 const ID_LENGTH: usize = 40;
 
@@ -90,22 +85,22 @@ pub(crate) fn missing() -> Error {
 struct Store {
     id: String,
     attributes: Map<String, Value>,
-    /// The ID the session started with. Regenerating or invalidating the
-    /// session destroys this ID's stored data, however many new IDs the
-    /// session has had since, because the new IDs were never stored.
-    started_as: String,
-    migrated: bool,
+    /// Whether the store held the session when the request started.
+    origin: Write,
+    /// The ID the session started with, once it has a new one. Its stored data is destroyed, however many
+    /// new IDs the session has had since, because the new IDs were never stored...
+    replaced: Option<String>,
     /// The ID of the user whose other sessions to destroy once this one is saved.
     destroy_others: Option<Value>,
 }
 
 impl Session {
-    pub(crate) fn start(id: String, attributes: Map<String, Value>) -> Result<Self> {
+    pub(crate) fn start(id: String, attributes: Map<String, Value>, origin: Write) -> Result<Self> {
         let mut store = Store {
-            started_as: id.clone(),
             id,
             attributes,
-            migrated: false,
+            origin,
+            replaced: None,
             destroy_others: None,
         };
 
@@ -268,6 +263,8 @@ impl Session {
     /// when a user logs in, to prevent session fixation. `StartSession`
     /// destroys the old ID's stored data, so a cookie holding the old ID
     /// starts an empty session.
+    /// The `cookie` driver stores nothing on the server, so a copy of an
+    /// earlier cookie still works until it expires.
     ///
     /// # Errors
     ///
@@ -280,7 +277,8 @@ impl Session {
     }
 
     /// Remove all data and give the session a new ID, as when a user logs
-    /// out. `StartSession` destroys the old ID's stored data.
+    /// out. `StartSession` destroys the old ID's stored data, except with the
+    /// `cookie` driver, which stores nothing on the server.
     ///
     /// # Errors
     ///
@@ -319,30 +317,37 @@ impl Session {
         store.update_flash("old", |old| *old = new);
         store.update_flash("new", Vec::clear);
 
+        let destroy = store.replaced.take();
         Saved {
             id: store.id.clone(),
             attributes: store.attributes.clone(),
-            destroy: std::mem::take(&mut store.migrated).then(|| store.started_as.clone()),
+            write: if destroy.is_some() { Write::New } else { store.origin },
+            destroy,
             destroy_others: store.destroy_others.take(),
         }
     }
 }
 
+/// A session as `StartSession` stores it once the request is handled.
 pub(crate) struct Saved {
     pub(crate) id: String,
     pub(crate) attributes: Map<String, Value>,
+    /// [`Write::New`] after a new ID, which the store has never seen.
+    pub(crate) write: Write,
+    /// The stored ID to destroy, because the session has a new one.
     pub(crate) destroy: Option<String>,
+    /// The user whose other sessions to destroy.
     pub(crate) destroy_others: Option<Value>,
 }
 
 impl Store {
     fn get(&self, key: &str) -> Option<&Value> {
-        lookup(&self.attributes, key)
+        crate::http::input::get(&self.attributes, key)
     }
 
     fn migrate(&mut self, id: String, token: String) {
-        self.id = id;
-        self.migrated = true;
+        let old = std::mem::replace(&mut self.id, id);
+        self.replaced.get_or_insert(old);
         self.put("_token", Value::String(token));
     }
 
@@ -405,17 +410,6 @@ fn push_unique(keys: &mut Vec<String>, key: &str) {
     if !keys.iter().any(|existing| existing == key) {
         keys.push(key.to_owned());
     }
-}
-
-fn lookup<'a>(attributes: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
-    let mut segments = key.split('.');
-    let mut value = attributes.get(segments.next()?)?;
-
-    for segment in segments {
-        value = value.as_object()?.get(segment)?;
-    }
-
-    Some(value)
 }
 
 fn insert(attributes: &mut Map<String, Value>, key: &str, value: Value) {
@@ -498,12 +492,12 @@ mod tests {
     use super::*;
 
     fn session() -> Session {
-        Session::start("a".repeat(ID_LENGTH), Map::new()).unwrap()
+        Session::start("a".repeat(ID_LENGTH), Map::new(), Write::New).unwrap()
     }
 
     fn next_request(session: &Session) -> Session {
         let saved = session.save();
-        Session::start(saved.id, saved.attributes).unwrap()
+        Session::start(saved.id, saved.attributes, Write::Existing).unwrap()
     }
 
     #[test]
@@ -512,6 +506,15 @@ mod tests {
         session.put("user.name", "Taylor");
 
         assert_eq!(session.get::<String>("user.name").as_deref(), Some("Taylor"));
+    }
+
+    #[test]
+    fn dot_notation_reaches_list_items() {
+        let session = session();
+        session.put("cart.items", [1, 2]);
+
+        assert_eq!(session.get::<u64>("cart.items.1"), Some(2));
+        assert!(session.has("cart.items.0"));
     }
 
     #[test]

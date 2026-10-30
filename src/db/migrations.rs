@@ -127,10 +127,6 @@ struct Migrator<'m> {
 }
 
 impl<'m> Migrator<'m> {
-    const fn new(connection: AnyConnection, migrations: &'m Migrations) -> Self {
-        Self { connection, migrations }
-    }
-
     /// Create the `migrations` table unless it exists. PostgreSQL logs a notice for `IF NOT EXISTS` on
     /// an existing table, so check first.
     async fn create_table(&self) -> Result<()> {

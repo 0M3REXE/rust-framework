@@ -2,8 +2,8 @@ use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::http::{IntoResponse, Response};
 use axum::body::Body;
-use axum::response::{IntoResponse, Response};
 use http::{HeaderMap, HeaderValue, Method, header};
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
@@ -16,7 +16,7 @@ use super::response_headers::PendingHeaders;
 /// can cache it and resume downloads.
 ///
 /// Relative paths, such as `storage/invoices/1234.pdf`, resolve against the
-/// application's [base path](crate::config::App::base_path). Absolute paths are used as they are.
+/// application's [base path](crate::config::app::App::base_path). Absolute paths are used as they are.
 ///
 /// ```no_run
 /// use laravel::http::File;
@@ -43,7 +43,7 @@ pub struct File {
 }
 
 impl File {
-    super::response_headers::header_methods!();
+    super::response_headers::header_methods!(headers);
 
     pub(crate) const fn headers(&self) -> &HeaderMap {
         self.headers.map()
@@ -129,7 +129,7 @@ impl File {
             response = response.map(|body| Body::new(DeleteAfterSend { body, path }));
         }
 
-        Some(response)
+        Some(Response::from_http(response))
     }
 
     fn disposition(&self) -> Option<HeaderValue> {
@@ -140,7 +140,7 @@ impl File {
             None => return None,
         };
 
-        HeaderValue::try_from(content_disposition(kind, &name)).ok()
+        Some(content_disposition(kind, &name))
     }
 }
 
@@ -200,7 +200,7 @@ impl IntoResponse for File {
 ///
 /// The ASCII name is transliterated, so "Résumé" becomes "Resume". It has no
 /// `%`, which some browsers decode. Control characters, quotes and path separators become `_`.
-pub fn content_disposition(kind: &str, name: &str) -> String {
+pub fn content_disposition(kind: &str, name: &str) -> HeaderValue {
     let fallback: String = deunicode::deunicode(name)
         .chars()
         .filter(|&c| c != '%')
@@ -226,7 +226,7 @@ pub fn content_disposition(kind: &str, name: &str) -> String {
         }
     }
 
-    value
+    HeaderValue::try_from(value).expect("the disposition is visible ASCII")
 }
 
 #[cfg(test)]
@@ -256,5 +256,3 @@ mod tests {
         assert_eq!(file.disposition().unwrap(), r#"attachment; filename="q3.pdf""#);
     }
 }
-
-crate::http::response_headers::pending_headers!(File);

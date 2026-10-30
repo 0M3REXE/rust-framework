@@ -14,7 +14,9 @@ use laravel::db::{
 fn connection() -> laravel::Result<Connection<Sqlite>> {
     let mut config = ConnectionConfig::new("sqlite::memory:").initialize("PRAGMA foreign_keys = ON");
     config.max_connections = 1;
-    DatabaseManager::new(&Database::default(), "/tmp").connect_for(config)
+    DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed()
 }
 
 #[tokio::test]
@@ -127,7 +129,8 @@ async fn captured_queries_expose_driver_placeholders_and_redacted_bindings_to_gu
     macro_rules! check_driver {
         ($driver:ty, $url:literal, $sql:literal) => {{
             let connection = DatabaseManager::new(&Database::default(), "/tmp")
-                .connect_for::<$driver>(ConnectionConfig::new($url))?;
+                .connect(ConnectionConfig::new($url))?
+                .typed::<$driver>()?;
             let observed = Arc::new(AtomicUsize::new(0));
             connection.before_executing({
                 let observed = Arc::clone(&observed);
@@ -569,7 +572,9 @@ async fn canceled_savepoint_finish_invalidates_the_parent_and_never_drains_callb
     let proxy = postgres_proxy::PostgresProxy::new(&url).await?;
     let mut config = ConnectionConfig::new(proxy.url.clone());
     config.max_connections = 1;
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<sqlx::Postgres>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<sqlx::Postgres>()?;
     connection
         .query(
             "DROP TABLE IF EXISTS omega_canceled_finish;
@@ -660,7 +665,9 @@ async fn postgres_replays_only_opted_in_queries_and_literals_ignore_string_escap
         .initialize("SET standard_conforming_strings = off")
         .initialize("SET TIME ZONE 'Asia/Tokyo'");
     config.max_connections = 1;
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<Postgres>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<Postgres>()?;
     connection
         .query(
             "DROP SEQUENCE IF EXISTS omega_disconnect_sequence CASCADE;
@@ -782,7 +789,9 @@ async fn mysql_stored_procedures_preserve_all_groups_and_literals_ignore_sql_mod
     let config = ConnectionConfig::new(std::env::var("OMEGA_TEST_MYSQL_URL")?)
         .initialize("SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES'")
         .initialize("SET time_zone = '+09:00'");
-    let connection = DatabaseManager::new(&Database::default(), "/tmp").connect_for::<MySql>(config)?;
+    let connection = DatabaseManager::new(&Database::default(), "/tmp")
+        .connect(config)?
+        .typed::<MySql>()?;
     connection
         .query(
             "DROP PROCEDURE IF EXISTS omega_result_groups;

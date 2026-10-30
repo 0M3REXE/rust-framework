@@ -17,35 +17,33 @@ pub fn assigns(line: &str, key: &str) -> bool {
     matches!(parse(line).as_deref(), Ok([(name, _)]) if name == key)
 }
 
-pub struct DotEnv {
-    pub(crate) contents: String,
-    pub(crate) vars: Vec<(String, String)>,
-}
-
-pub fn read(path: &Path) -> Result<Option<DotEnv>, String> {
+pub fn read(path: &Path) -> Result<Option<Vec<(String, String)>>, String> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(format!("`{}` can't be read: {error}", path.display())),
     };
 
-    let vars = parse(&contents).map_err(|error| format!("`{}` is invalid: {error}", path.display()))?;
-    Ok(Some(DotEnv { contents, vars }))
+    parse(&contents)
+        .map(Some)
+        .map_err(|error| format!("`{}` is invalid: {error}", path.display()))
 }
 
-/// Load a `.env` file's contents, already [read](read) without a mistake,
-/// into the process's environment, without replacing variables that are
-/// already set.
+/// Load a `.env` file's variables into the process's environment, without replacing variables that are
+/// already set. The first of a variable's assignments wins, as it does when `.env` is read.
 ///
 /// # Safety
 ///
-/// dotenvy loads the variables with `set_var`, which Rust 2024 marks `unsafe`
-/// because C code may read the environment unlocked from another thread. Call
-/// this only while no other thread can read or write the environment, such as
-/// before the async runtime and logging threads start.
-pub(crate) unsafe fn export(contents: &str) {
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
-    let _ = dotenvy::from_read(contents.as_bytes());
+/// `set_var` is `unsafe` in Rust 2024 because C code may read the environment unlocked from another thread.
+/// Call this only while no other thread can read or write the environment, such as before the async runtime
+/// and logging threads start.
+pub(crate) unsafe fn export(vars: &[(String, String)]) {
+    for (key, value) in vars {
+        if std::env::var_os(key).is_none() {
+            // SAFETY: the caller guarantees no other thread reads or writes the environment.
+            unsafe { std::env::set_var(key, value) };
+        }
+    }
 }
 
 #[cfg(test)]

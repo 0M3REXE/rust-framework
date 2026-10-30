@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 use http::HeaderValue;
 use jiff::ZonedArithmetic;
 
-use super::{Middleware, Next};
 use crate::error::Result;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 use crate::rate_limit::{Bucket, Limit, Quota};
 

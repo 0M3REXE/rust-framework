@@ -74,26 +74,16 @@ impl MissingDatabase {
 
     /// Create the database on its server.
     pub(super) async fn create(self, manager: &DatabaseManager) -> Result<()> {
-        match self.driver {
-            #[cfg(feature = "database-postgres")]
-            Driver::Postgres => {
-                let sql = format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\""));
-                create(manager.connect_for::<sqlx::Postgres>(self.server)?.into(), sql).await
-            }
-            #[cfg(feature = "database-mysql")]
-            Driver::MySql => {
-                let sql = format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``"));
-                create(manager.connect_for::<sqlx::MySql>(self.server)?.into(), sql).await
-            }
-            _ => unreachable!("only PostgreSQL and MySQL databases are created"),
-        }
+        let sql = match self.driver {
+            Driver::Postgres => format!("CREATE DATABASE \"{}\"", self.name.replace('"', "\"\"")),
+            Driver::MySql => format!("CREATE DATABASE IF NOT EXISTS `{}`", self.name.replace('`', "``")),
+            Driver::Sqlite => unreachable!("only PostgreSQL and MySQL databases are created"),
+        };
+        let server = manager.connect(self.server)?;
+        let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);
+        server.close().await;
+        created
     }
-}
-
-async fn create(server: AnyConnection, sql: String) -> Result<()> {
-    let created = server.query(AssertSqlSafe(sql)).statement().await.map(drop);
-    server.close().await;
-    created
 }
 
 fn database_name(name: Option<&str>) -> Result<String> {

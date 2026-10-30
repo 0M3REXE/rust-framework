@@ -865,7 +865,7 @@ Laravel Omega's encrypted payloads match Laravel Classic's `Crypt`. When both ap
 | `unique` and `exists` take a connection-prefixed table, extra `where` clauses, and `ignore($id, $column)` | `unique` and `exists` take a table and a column on the default connection. They bind the value as the field's Rust type. The `unique` attribute can skip the logged-in user's row or a route parameter's row, by `id` or another column. For any other ID, add `Rule::unique::<T>(..).ignore(id)` in the type's [`rules` function](validation.md#adding-rules-from-the-request) or with [`request.validate_with`](validation.md#adding-rules-in-the-handler). For other conditions, write an [async rule](validation.md#async-rules) |
 | `unique` and `exists` without a column use the input key, such as `emailAddress` | They use the field's Rust name, such as `email_address`, even when serde renames the input |
 | A `FormRequest` without `authorize()` allows every request, and `rules()` is synchronous | Every validated type implements `ValidatesRequest`, whose `authorize` is required, or is marked `#[validate(public)]` or `#[validate(authorize(..))]`. A handler that validates a type without any of them doesn't compile. Both functions are async and return a `laravel::Result` |
-| `current_password` can name a guard | `current_password` checks the application's one session guard |
+| `current_password` can name a guard | `current_password` checks the request's user: the one a request guard authenticated, or else the session guard's |
 | A large rule catalog and translations | Built-in shape, text, format, collection, presence, conditional, and file rules, plus your own and packages' `ValidationRule`s. There are no translation catalogs or application-wide message overrides yet |
 
 <a name="differs-views"></a>
@@ -1073,7 +1073,7 @@ The [scheduler](scheduling.md) keeps the one-minute `schedule:run` cron entry, r
 | `ShouldQueue` on a mailable, or `Mail::to(...)->queue(...)` | `mail::to(...).queue(...).await?`. Whether to queue is the caller's choice, not the mailable's |
 | A queued mailable serializes itself, and the worker renders it | `queue` renders the email in the caller. The job holds the rendered email, encrypted with the application key. A delayed email shows data as it was when queued. The worker doesn't reload models |
 | Sending after the response uses a queued or after-response job | `send_background` renders the email, then sends it as managed background work, without retries |
-| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage(path).disk(..)`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
+| `Attachment::fromStorageDisk`, `fromData`, `fromPath` | `Attachment::from_storage_disk`, `from_bytes`, `from_path`, `from_upload`, and `from_url` |
 | `$message->embed($path)` returns a generated content ID | `embed("logo", attachment)` takes the content ID, and the view uses `cid:logo` |
 | `Mail::alwaysTo` | Not supported. Use the `log` mailer in development |
 | `MessageSending` and `MessageSent` events | No mail events. `mail.render` and `mail.send` spans trace each email |

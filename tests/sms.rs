@@ -61,7 +61,7 @@ async fn telnyx_messaging_profiles_send_without_a_from_number() {
         .scope(async || {
             let http = client::fake().with("api.telnyx.com/v2/messages", telnyx_accepts("msg"));
 
-            sms::sender("pool").to("+15555550123").send("Hi").await.unwrap();
+            sms::to("+15555550123").sender("pool").send("Hi").await.unwrap();
             let error = sms::to("+15555550123").send("Hi").await.unwrap_err();
 
             assert_eq!(
@@ -130,7 +130,7 @@ async fn invalid_messages_fail_before_any_sender_runs() {
 
             let national = sms::to("555-0123").send("Hi").await.unwrap_err();
             let empty = sms::to("+15555550123").queue("").await.unwrap_err();
-            let undefined = sms::sender("missing").to("+15555550123").send("Hi").await.unwrap_err();
+            let undefined = sms::to("+15555550123").sender("missing").send("Hi").await.unwrap_err();
             let bad_from = sms::to("+15555550123")
                 .send(Message::new("Hi").from("+1555\r\nBcc"))
                 .await

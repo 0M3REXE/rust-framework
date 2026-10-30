@@ -11,23 +11,13 @@ use ipnet::IpNet;
 ///
 /// Behind a load balancer, the client's IP address, scheme and host arrive
 /// in `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`. Any
-/// client can send those headers, so the middleware trusts them only from
+/// client can send those headers, so the kernel trusts them only from
 /// the configured proxies, and removes them from every other request.
 ///
 /// Configure it with [`MiddlewareConfig::trust_proxies`](super::MiddlewareConfig::trust_proxies).
-/// It runs first, before any other middleware.
-///
-/// An application that doesn't say which proxies to
-/// trust trusts every one on [Laravel Cloud](crate::config::App::laravel_cloud),
-/// whose load balancers' addresses it can't know.
+/// The kernel applies it first, before any middleware.
 #[derive(Debug, Clone, Default)]
-pub struct TrustProxies {
-    proxies: Proxies,
-    laravel_cloud: bool,
-}
-
-#[derive(Debug, Clone, Default)]
-enum Proxies {
+pub(crate) enum TrustProxies {
     #[default]
     Unset,
     All,
@@ -77,10 +67,7 @@ impl TrustProxies {
             let proxy = proxy.as_ref().trim();
 
             if proxy == "*" {
-                return Ok(Self {
-                    proxies: Proxies::All,
-                    laravel_cloud: false,
-                });
+                return Ok(Self::All);
             }
 
             let network = IpNet::from_str(proxy)
@@ -89,29 +76,25 @@ impl TrustProxies {
             networks.push(network);
         }
 
-        Ok(Self {
-            proxies: Proxies::Networks(networks),
-            laravel_cloud: false,
-        })
+        Ok(Self::Networks(networks))
     }
 
-    pub(crate) const fn on_laravel_cloud(mut self, laravel_cloud: bool) -> Self {
-        self.laravel_cloud = laravel_cloud;
-        self
+    /// An application that doesn't say which proxies to trust trusts every one on Laravel
+    /// Cloud, whose load balancers' addresses it can't know.
+    pub(crate) fn on_laravel_cloud(self, laravel_cloud: bool) -> Self {
+        match self {
+            Self::Unset if laravel_cloud => Self::All,
+            proxies => proxies,
+        }
     }
 
     pub(crate) fn apply<B>(&self, request: &mut http::Request<B>) {
-        let proxies = match &self.proxies {
-            Proxies::Unset if self.laravel_cloud => &Proxies::All,
-            proxies => proxies,
-        };
-
         let peer = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
             .map(|info| info.0.ip().to_canonical());
 
-        if !peer.is_some_and(|peer| proxies.trust(peer)) {
+        if !peer.is_some_and(|peer| self.trust(peer)) {
             for header in FORWARDED_HEADERS {
                 request.headers_mut().remove(HeaderName::from_static(header));
             }
@@ -130,7 +113,7 @@ impl TrustProxies {
         let client = forwarded
             .iter()
             .rev()
-            .find(|address| !proxies.trust(**address))
+            .find(|address| !self.trust(**address))
             .or_else(|| forwarded.first())
             .copied();
 
@@ -161,7 +144,7 @@ fn forwarded_address(entry: &str) -> Option<IpAddr> {
     Some(address.to_canonical())
 }
 
-impl Proxies {
+impl TrustProxies {
     fn trust(&self, ip: IpAddr) -> bool {
         match self {
             Self::Unset => false,

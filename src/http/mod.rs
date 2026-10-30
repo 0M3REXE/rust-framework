@@ -19,16 +19,17 @@ mod success;
 pub(crate) mod typed;
 pub(crate) mod upload;
 
-/// The `http` crate's response, as Axum and tower use it. Laravel Omega's
-/// own response type is [`Response`], and `into_http` returns this.
-pub use axum::response::Response as HttpResponse;
 pub use http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 
 pub use self::download::Download;
 pub use self::file::File;
 pub use self::into_response::IntoResponse;
 pub use self::json::Json;
-pub use self::middleware::{IntoMiddleware, Layer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, layer};
+#[doc(hidden)]
+pub use self::middleware::pipeline::{__MiddlewareResult, __extract};
+pub use self::middleware::pipeline::{
+    IntoMiddleware, Layer, Middleware, MiddlewareConfig, MiddlewareGroup, Next, layer,
+};
 pub use self::redirect::Redirect;
 pub use self::request::Request;
 pub use self::request_id::RequestId;

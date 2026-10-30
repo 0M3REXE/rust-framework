@@ -275,7 +275,7 @@ fn migrator<'m>(manager: &DatabaseManager, database: Option<&str>, migrations: &
         Some(name) => manager.connection(name)?,
         None => manager.default_connection()?,
     };
-    Ok(Migrator::new(connection, migrations))
+    Ok(Migrator { connection, migrations })
 }
 
 /// Make `--database` the default connection while migrations run, so a connection-free

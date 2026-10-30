@@ -4,7 +4,7 @@ use std::panic::Location;
 use std::pin::Pin;
 
 use crate::Application;
-use crate::console::{Answer, ChoiceAnswer, Console, ExpectedKind, ExpectedPrompt, Signal};
+use crate::console::{Answer, ChoiceAnswer, Console, ExpectedPrompt, Signal};
 
 /// Invoke registered commands in-process, without installing logging, handling
 /// process signals or exporting `.env` into the process environment.
@@ -99,7 +99,6 @@ impl TestCommand {
     pub fn expects_question(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Text,
             answer: Answer::Text(answer.into()),
         });
         self
@@ -111,7 +110,6 @@ impl TestCommand {
     pub fn expects_confirmation(mut self, question: impl Into<String>, answer: bool) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Confirmation,
             answer: Answer::Confirmation(answer),
         });
         self
@@ -135,7 +133,6 @@ impl TestCommand {
     pub fn expects_choice<T: Send + 'static>(mut self, question: impl Into<String>, answer: T) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Choice,
             answer: Answer::Choice(ChoiceAnswer::new(answer)),
         });
         self
@@ -161,7 +158,6 @@ impl TestCommand {
     {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Multiselect,
             answer: Answer::Multiple(ChoiceAnswer::new(answers.into_iter().collect::<Vec<S>>())),
         });
         self
@@ -180,7 +176,6 @@ impl TestCommand {
     pub fn expects_password(mut self, question: impl Into<String>, answer: impl Into<String>) -> Self {
         self.prompts.push(ExpectedPrompt {
             question: question.into(),
-            kind: ExpectedKind::Password,
             answer: Answer::Secret(answer.into()),
         });
         self

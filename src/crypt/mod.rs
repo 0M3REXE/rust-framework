@@ -6,7 +6,7 @@
 //! ```
 //! use laravel::crypt::{Cipher, Encrypter};
 //!
-//! let encrypter = Encrypter::new(&[7; 32], Cipher::Aes256Cbc)?;
+//! let encrypter = Encrypter::new([7; 32], Cipher::Aes256Cbc)?;
 //! let payload = encrypter.encrypt_string("secret")?;
 //!
 //! assert_eq!(encrypter.decrypt_string(&payload)?, "secret");
@@ -29,7 +29,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use crate::config::App;
+use crate::config::app::App;
 use crate::context::Context;
 
 /// Encrypt a string with the application's key.
@@ -172,26 +172,35 @@ impl fmt::Display for Cipher {
     }
 }
 
-/// Encrypts and decrypts values with the application key.
+/// Encrypts and decrypts values with the application key. Clones share the keys.
 #[derive(Clone)]
 pub struct Encrypter {
-    key: Vec<u8>,
-    previous_keys: Vec<Vec<u8>>,
+    /// The current key, then the previous keys.
+    keys: Arc<[Vec<u8>]>,
     cipher: Cipher,
 }
 
 impl Encrypter {
-    /// An encrypter with a raw key of the cipher's size.
+    /// An encrypter with a key in either of the forms `APP_KEY` takes: the raw key bytes, or
+    /// `base64:` and the encoded key, as [`generate_key`](Self::generate_key) returns.
+    ///
+    /// ```
+    /// use laravel::crypt::{Cipher, Encrypter};
+    ///
+    /// let key = Encrypter::generate_key(Cipher::Aes256Gcm);
+    /// let encrypter = Encrypter::new(&key, Cipher::Aes256Gcm)?;
+    /// # Ok::<(), laravel::crypt::KeyError>(())
+    /// ```
     ///
     /// # Errors
     ///
-    /// Fails when the key isn't the cipher's key size.
-    pub fn new(key: &[u8], cipher: Cipher) -> Result<Self, KeyError> {
-        cipher.validate_key(key)?;
+    /// Fails when a `base64:` key isn't valid base64, or the key isn't the cipher's key size.
+    pub fn new(key: impl AsRef<[u8]>, cipher: Cipher) -> Result<Self, KeyError> {
+        let key = parse_key(key.as_ref())?;
+        cipher.validate_key(&key)?;
 
         Ok(Self {
-            key: key.to_vec(),
-            previous_keys: Vec::new(),
+            keys: Arc::from([key]),
             cipher,
         })
     }
@@ -202,25 +211,23 @@ impl Encrypter {
     ///
     /// Fails when there's no key, or a key is invalid for the cipher.
     pub fn from_config(app: &App) -> Result<Self, KeyError> {
-        let key = app.key.as_deref().ok_or(KeyError::Missing)?;
-        let mut encrypter = Self::new(&parse_key(key)?, app.cipher)?;
+        let key = parse_key(app.key.as_deref().ok_or(KeyError::Missing)?.as_bytes())?;
+        app.cipher.validate_key(&key)?;
 
-        encrypter.previous_keys = app
-            .previous_keys
-            .iter()
-            .enumerate()
-            .map(|(index, previous)| {
-                parse_key(previous)
-                    .ok()
-                    .filter(|previous| previous.len() == app.cipher.key_size())
-                    .ok_or(KeyError::InvalidPreviousKey {
-                        cipher: app.cipher,
-                        position: index + 1,
-                    })
-            })
-            .collect::<Result<_, _>>()?;
+        let previous = app.previous_keys.iter().enumerate().map(|(index, previous)| {
+            parse_key(previous.as_bytes())
+                .ok()
+                .filter(|previous| app.cipher.validate_key(previous).is_ok())
+                .ok_or(KeyError::InvalidPreviousKey {
+                    cipher: app.cipher,
+                    position: index + 1,
+                })
+        });
 
-        Ok(encrypter)
+        Ok(Self {
+            keys: std::iter::once(Ok(key)).chain(previous).collect::<Result<_, _>>()?,
+            cipher: app.cipher,
+        })
     }
 
     /// A new random key for the cipher, as `base64:...` for `APP_KEY`.
@@ -241,12 +248,12 @@ impl Encrypter {
     /// The current key.
     #[must_use]
     pub fn key(&self) -> &[u8] {
-        &self.key
+        &self.keys[0]
     }
 
     /// The current key, then the previous keys.
     pub fn keys(&self) -> impl Iterator<Item = &[u8]> {
-        std::iter::once(self.key.as_slice()).chain(self.previous_keys.iter().map(Vec::as_slice))
+        self.keys.iter().map(Vec::as_slice)
     }
 
     /// The cipher.
@@ -301,10 +308,10 @@ impl Encrypter {
         let iv = random_bytes(self.cipher.iv_size())?;
 
         let (ciphertext, tag) = match self.cipher {
-            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(&self.key, &iv, plaintext)?, Vec::new()),
-            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(&self.key, &iv, plaintext)?, Vec::new()),
-            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(&self.key, &iv, plaintext)?,
-            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(&self.key, &iv, plaintext)?,
+            Cipher::Aes128Cbc => (cbc_encrypt::<Aes128>(self.key(), &iv, plaintext), Vec::new()),
+            Cipher::Aes256Cbc => (cbc_encrypt::<Aes256>(self.key(), &iv, plaintext), Vec::new()),
+            Cipher::Aes128Gcm => gcm_encrypt::<Aes128Gcm>(self.key(), &iv, plaintext),
+            Cipher::Aes256Gcm => gcm_encrypt::<Aes256Gcm>(self.key(), &iv, plaintext),
         };
 
         let iv = BASE64.encode(iv);
@@ -313,16 +320,16 @@ impl Encrypter {
         let mac = if self.cipher.is_aead() {
             String::new()
         } else {
-            mac(&self.key, &iv, &value)
+            mac(self.key(), &iv, &value)
         };
 
-        Payload {
+        Ok(Payload {
             iv,
             value,
             mac,
             tag: BASE64.encode(tag),
         }
-        .encode()
+        .encode())
     }
 
     fn decrypt_bytes(&self, payload: &str) -> Result<Vec<u8>, DecryptError> {
@@ -395,20 +402,15 @@ impl fmt::Debug for Encrypter {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct AppEncrypter(Result<Arc<Encrypter>, KeyError>);
+pub(crate) struct AppEncrypter(Result<Encrypter, KeyError>);
 
 impl AppEncrypter {
-    pub(crate) fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
-        Self(encrypter.map(Arc::new))
+    pub(crate) const fn new(encrypter: Result<Encrypter, KeyError>) -> Self {
+        Self(encrypter)
     }
 
     pub(crate) fn get(&self) -> Result<&Encrypter, KeyError> {
-        self.0.as_deref().map_err(Clone::clone)
-    }
-
-    /// The encrypter for keeping past a borrow, sharing its keys rather than copying them.
-    pub(crate) fn shared(&self) -> Result<Arc<Encrypter>, KeyError> {
-        self.0.clone()
+        self.0.as_ref().map_err(Clone::clone)
     }
 }
 
@@ -422,10 +424,10 @@ struct Payload {
 }
 
 impl Payload {
-    fn encode(&self) -> Result<String, EncryptError> {
-        let json = serde_json::to_vec(self)?;
+    fn encode(&self) -> String {
+        let json = serde_json::to_vec(self).expect("a payload of strings serializes");
 
-        Ok(BASE64.encode(json))
+        BASE64.encode(json)
     }
 
     fn decode(payload: &str) -> Result<Self, DecryptError> {
@@ -437,9 +439,9 @@ impl Payload {
     }
 }
 
-fn parse_key(key: &str) -> Result<Vec<u8>, KeyError> {
-    key.strip_prefix("base64:").map_or_else(
-        || Ok(key.as_bytes().to_vec()),
+fn parse_key(key: &[u8]) -> Result<Vec<u8>, KeyError> {
+    key.strip_prefix(b"base64:").map_or_else(
+        || Ok(key.to_vec()),
         |encoded| BASE64.decode(encoded).map_err(|_| KeyError::InvalidEncoding),
     )
 }
@@ -470,14 +472,14 @@ fn verify_mac(key: &[u8], iv: &str, value: &str, expected: &[u8]) -> bool {
     mac.verify_slice(expected).is_ok()
 }
 
-fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, EncryptError>
+fn cbc_encrypt<C>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> Vec<u8>
 where
     C: BlockCipherEncrypt,
     cbc::Encryptor<C>: KeyIvInit + BlockModeEncrypt,
 {
-    let encryptor = cbc::Encryptor::<C>::new_from_slices(key, iv).map_err(|_| EncryptError::Failed)?;
-
-    Ok(encryptor.encrypt_padded_vec::<Pkcs7>(plaintext))
+    cbc::Encryptor::<C>::new_from_slices(key, iv)
+        .expect("the key and IV fit the cipher")
+        .encrypt_padded_vec::<Pkcs7>(plaintext)
 }
 
 fn cbc_decrypt<C>(key: &[u8], iv: &[u8], ciphertext: &[u8]) -> Option<Vec<u8>>
@@ -491,20 +493,16 @@ where
         .ok()
 }
 
-fn gcm_encrypt<C: KeyInit + AeadInOut>(
-    key: &[u8],
-    iv: &[u8],
-    plaintext: &[u8],
-) -> Result<(Vec<u8>, Vec<u8>), EncryptError> {
-    let cipher = C::new_from_slice(key).map_err(|_| EncryptError::Failed)?;
-    let nonce = Nonce::<C>::try_from(iv).map_err(|_| EncryptError::Failed)?;
+fn gcm_encrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], plaintext: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let cipher = C::new_from_slice(key).expect("the key fits the cipher");
+    let nonce = Nonce::<C>::try_from(iv).expect("the IV fits the cipher");
 
     let mut buffer = plaintext.to_vec();
     let tag = cipher
         .encrypt_inout_detached(&nonce, b"", buffer.as_mut_slice().into())
-        .map_err(|_| EncryptError::Failed)?;
+        .expect("GCM encrypts up to 64 GiB");
 
-    Ok((buffer, tag.to_vec()))
+    (buffer, tag.to_vec())
 }
 
 fn gcm_decrypt<C: KeyInit + AeadInOut>(key: &[u8], iv: &[u8], ciphertext: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
@@ -568,9 +566,6 @@ pub enum EncryptError {
     /// The operating system couldn't provide random bytes for the IV.
     #[error("couldn't encrypt the data: the operating system couldn't provide random bytes ({0})")]
     Random(getrandom::Error),
-    /// The cipher failed.
-    #[error("couldn't encrypt the data")]
-    Failed,
 }
 
 /// A payload couldn't be decrypted.

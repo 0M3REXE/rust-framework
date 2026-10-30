@@ -55,8 +55,8 @@ impl Message {
     }
 }
 
-impl From<Msg> for Message {
-    fn from(message: Msg) -> Self {
+impl Message {
+    pub(super) fn from_msg(message: &Msg) -> Self {
         Self {
             channel: message.get_channel_name().to_owned(),
             pattern: message.from_pattern().then(|| message.get_pattern().ok()).flatten(),

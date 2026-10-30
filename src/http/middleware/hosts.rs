@@ -1,8 +1,8 @@
 //! Host validation.
 
-use super::{Middleware, Next};
 use crate::config::app::Environment;
 use crate::error::Result;
+use crate::http::{Middleware, Next};
 use crate::http::{Request, Response};
 
 /// Rejects requests for hosts the application isn't served at, with a
@@ -17,7 +17,7 @@ use crate::http::{Request, Response};
 /// environments, so the application can be reached however is convenient.
 ///
 /// ```
-/// use laravel::http::middleware::MiddlewareConfig;
+/// use laravel::http::MiddlewareConfig;
 ///
 /// fn configure(middleware: &mut MiddlewareConfig) {
 ///     middleware.trust_hosts(["example.com", "*.example.com"]);

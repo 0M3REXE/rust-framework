@@ -141,8 +141,8 @@ impl<'a, T: Clone + Eq + Send + 'static> ChoicePrompt<'a, T> {
     }
 }
 
-impl ChoicePrompt<'_, String> {
-    /// Require a nonblank value. Typed menus have no blank values, so they don't offer this.
+impl<T: AsRef<str>> ChoicePrompt<'_, T> {
+    /// Require a nonblank value. Only string menus can have blank values, so other menus don't offer this.
     ///
     /// ```compile_fail
     /// # fn example(console: &mut laravel::console::Console) {
@@ -150,15 +150,6 @@ impl ChoicePrompt<'_, String> {
     /// console.choice("Records?", [Choice::new(10u64, "Taylor")]).required(true);
     /// # }
     /// ```
-    #[must_use = "use the returned builder"]
-    pub const fn required(mut self, required: bool) -> Self {
-        self.0.options.required = required;
-        self
-    }
-}
-
-impl ChoicePrompt<'_, &'static str> {
-    /// Require a nonblank value.
     #[must_use = "use the returned builder"]
     pub const fn required(mut self, required: bool) -> Self {
         self.0.options.required = required;
@@ -228,7 +219,7 @@ impl<'a, T: Clone + Eq + Send + 'static> IntoFuture for MultiselectPrompt<'a, T>
     }
 }
 
-pub struct ChoiceAnswer {
+pub(crate) struct ChoiceAnswer {
     value: Box<dyn Any + Send>,
     name: &'static str,
 }

@@ -174,23 +174,6 @@ impl ViewFinder {
         }
     }
 
-    /// The application's views directory, `resources/views`.
-    pub fn directory(&self) -> &Path {
-        &self.directory
-    }
-
-    /// The registered namespaces, and where their views are.
-    pub fn namespaces(&self) -> impl Iterator<Item = (&str, &ViewSource)> {
-        self.namespaces
-            .iter()
-            .map(|(namespace, source)| (namespace.as_str(), source))
-    }
-
-    /// The extensions the finder tries for views, in order.
-    pub fn extensions(&self) -> impl Iterator<Item = &str> {
-        self.extensions.iter().map(String::as_str)
-    }
-
     /// Find a view's file, with any registered extension. Outside debug mode,
     /// the finder finds each file once and then shares it, rather than copying it.
     ///

@@ -541,11 +541,7 @@ async fn resend_receives_every_field_with_the_email_id_as_its_idempotency_key() 
                     .text("Thanks!")
                     .header("List-Unsubscribe", "<https://acme.test/unsubscribe>")
                     .tag("category", "invoice")
-                    .attach(
-                        Attachment::from_storage("invoices/42.pdf")
-                            .disk("local")
-                            .name("Invoice.pdf"),
-                    )
+                    .attach(Attachment::from_storage_disk("local", "invoices/42.pdf").name("Invoice.pdf"))
                     .attach(Attachment::from_url("https://cdn.acme.test/terms.pdf"))
                     .embed("logo", Attachment::from_path("resources/logo.png")),
             )
@@ -886,6 +882,32 @@ fn startup_rejects_invalid_mailers() {
         };
         assert!(error.contains(message), "{error:?} doesn't contain {message:?}");
     }
+}
+
+#[cfg(not(feature = "ses"))]
+#[tokio::test]
+async fn failover_skips_ses_mailers_without_the_ses_feature() {
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.mail.add_mailer("backup", MailerConfig::failover(["ses", "log"]));
+            config.mail.default = "backup".into();
+        })
+        .create();
+
+    app.scope(async || {
+        mail::to("taylor@laravel.com")
+            .send(Message::new().text("Hi"))
+            .await
+            .expect("the log mailer sends after SES fails");
+        let error = mail::mailer("ses")
+            .to("taylor@laravel.com")
+            .send(Message::new().text("Hi"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("needs the `ses` feature"), "{error}");
+    })
+    .await;
 }
 
 #[tokio::test]

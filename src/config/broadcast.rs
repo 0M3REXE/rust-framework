@@ -65,6 +65,19 @@ impl Broadcasting {
 
         self
     }
+
+    /// The named connection, failing when it isn't defined or its Reverb settings are invalid.
+    pub(crate) fn connection(&self, name: &str) -> Result<&ConnectionConfig, String> {
+        let connection = self
+            .connections
+            .get(name)
+            .ok_or_else(|| format!("broadcast connection `{name}` isn't configured"))?;
+        if let ConnectionConfig::Reverb(settings) = connection {
+            validate(settings)?;
+        }
+
+        Ok(connection)
+    }
 }
 
 /// The transport settings for a named broadcasting connection.
@@ -163,7 +176,7 @@ impl Reverb {
     }
 }
 
-pub(crate) fn validate(settings: &Reverb) -> Result<(), String> {
+fn validate(settings: &Reverb) -> Result<(), String> {
     if settings.app_id.is_empty()
         || !settings
             .app_id

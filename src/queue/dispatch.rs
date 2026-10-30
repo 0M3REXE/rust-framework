@@ -5,8 +5,9 @@ use std::time::Duration;
 use futures_util::future::BoxFuture;
 use jiff::{SignedDuration, Span, Timestamp, Zoned};
 
-use super::chain::{Chain, EncodedJob, IntoJobs, Link};
+use super::chain::{EncodedJob, IntoJobs, Link};
 use super::debounce;
+use super::job::__Registration;
 use super::payload::Payload;
 use super::{Job, JobId, QueueManager};
 use crate::config::queue::ConnectionConfig;
@@ -100,13 +101,8 @@ impl<J: Job> PendingDispatch<J> {
     async fn send(self) -> Result<JobId> {
         let context = Context::expect_for("laravel::queue::dispatch()", self.caller);
         let manager = QueueManager::of(context.services());
-        let connection = self
-            .connection
-            .unwrap_or_else(|| manager.default_connection().to_owned());
-        let queue = match self.queue {
-            Some(queue) => queue,
-            None => manager.default_queue(J::options().queue, &connection)?,
-        };
+        let (connection, queue) =
+            manager.route(self.connection.as_deref(), self.queue.as_deref().or(J::options().queue))?;
         let delay = self.delay.map(|delay| delay.remaining());
         let mut payload = Payload::new(EncodedJob::new(self.job)?, &context.values());
         payload.group = self.group;
@@ -118,15 +114,14 @@ impl<J: Job> PendingDispatch<J> {
     }
 }
 
-pub(super) fn send(
+pub(super) async fn send(
     manager: Inject<QueueManager>,
-    payload: Payload,
+    mut payload: Payload,
     connection: String,
     queue: String,
     delay: Option<Duration>,
-) -> BoxFuture<'static, Result<()>> {
+) -> Result<()> {
     let push = move || async move {
-        let mut payload = payload;
         let (delay, claim) = debounce::claim(&mut payload, delay).await?;
         if manager.fakes.record(&payload, &connection, &queue, delay) {
             return Ok(());
@@ -141,9 +136,9 @@ pub(super) fn send(
         pushed
     };
     #[cfg(feature = "database")]
-    return Box::pin(crate::db::after_commit(push));
+    return crate::db::after_commit(push).await;
     #[cfg(not(feature = "database"))]
-    Box::pin(push())
+    push().await
 }
 
 impl<J: Job> IntoFuture for PendingDispatch<J> {
@@ -217,16 +212,12 @@ impl PendingBulk {
             .collect::<Result<Vec<_>>>()?;
         let context = Context::expect_for("laravel::queue::bulk()", self.caller);
         let manager = QueueManager::of(context.services());
-        let route = Chain {
-            connection: self.connection,
-            queue: self.queue,
-            ..Chain::default()
-        };
         let values = context.values();
         let mut ids = Vec::with_capacity(jobs.len());
         let mut payloads = Vec::with_capacity(jobs.len());
         for job in jobs {
-            let (connection, queue) = route.route(&manager, &job.job)?;
+            let queue = self.queue.as_deref().or_else(|| own_queue(&job.job));
+            let (connection, queue) = manager.route(self.connection.as_deref(), queue)?;
             let payload = Payload::new(job, &values);
             ids.push(payload.id);
             payloads.push((payload, connection, queue));
@@ -281,6 +272,11 @@ async fn flush(manager: &QueueManager, target: Option<(String, String)>, group: 
         Some((connection, queue)) if !payloads.is_empty() => manager.bulk(&connection, &queue, &payloads).await,
         _ => Ok(()),
     }
+}
+
+/// The queue a job's options choose, found by the job's registered name.
+pub(super) fn own_queue(job: &str) -> Option<&'static str> {
+    __Registration::find(job).ok()?.options().queue
 }
 
 pub(super) async fn run_now<J: Job>(job: J, caller: &'static Location<'static>) -> Result<()> {
@@ -376,14 +372,9 @@ impl Placement {
         connection: Option<&str>,
         queue: Option<&str>,
     ) -> crate::Result<(String, String)> {
-        let queues = super::QueueManager::of(services);
-        let connection = self
-            .connection
-            .as_deref()
-            .or(connection)
-            .map_or_else(|| queues.default_connection().to_owned(), str::to_owned);
-        let queue = queues.default_queue(self.queue.as_deref().or(queue), &connection)?;
-
-        Ok((connection, queue))
+        super::QueueManager::of(services).route(
+            self.connection.as_deref().or(connection),
+            self.queue.as_deref().or(queue),
+        )
     }
 }

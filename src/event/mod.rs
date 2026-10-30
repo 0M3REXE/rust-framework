@@ -315,7 +315,7 @@ impl Dispatcher {
     }
 
     fn of(services: &Services) -> Inject<Self> {
-        Inject::new(
+        Inject::from(
             services
                 .built()
                 .expect("the application registers its dispatcher as an instance"),
@@ -454,14 +454,21 @@ pub fn dispatch_background<E: Send + Sync + 'static>(event: E) -> Result<()> {
         && let Some(frame) = crate::db::callbacks::current()
     {
         let context = context.without_database_transaction();
-        return crate::db::callbacks::defer_sync(frame, move || spawn(context, dispatcher, event));
+        return crate::db::callbacks::defer_sync(frame, move || {
+            spawn(context, dispatcher, event, Context::committed_work)
+        });
     }
 
-    spawn(context, dispatcher, event)
+    spawn(context, dispatcher, event, Context::background)
 }
 
-fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatcher>, event: E) -> Result<()> {
-    let (runtime, work) = admit(&context, Context::background)?;
+fn spawn<E: Send + Sync + 'static>(
+    context: Context,
+    dispatcher: Inject<Dispatcher>,
+    event: E,
+    admission: fn(&Context) -> Option<crate::foundation::Background>,
+) -> Result<()> {
+    let (runtime, work) = crate::task::admit(&context, admission, "background event dispatch")?;
     let event: Payload = match dispatcher.fakes.intercept(event) {
         Ok(()) => return Ok(()),
         Err(event) => Arc::new(event),
@@ -476,7 +483,8 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
             let dispatcher = dispatcher.clone();
             let event = Arc::clone(&event);
             move || {
-                let (runtime, work) = admit(&context, Context::committed_work)?;
+                let (runtime, work) =
+                    crate::task::admit(&context, Context::committed_work, "background event dispatch")?;
                 crate::task::run_background(context, &runtime, work, async move {
                     if crate::broadcast::queued::<E>() {
                         crate::broadcast::dispatch::<E>(event.as_ref(), crate::broadcast::Options::default()).await?;
@@ -508,28 +516,6 @@ fn spawn<E: Send + Sync + 'static>(context: Context, dispatcher: Inject<Dispatch
     Ok(())
 }
 
-/// Admit background dispatch, with `background` for work that starts now, or
-/// `committed_work` for work held until its transaction commits.
-fn admit(
-    context: &Context,
-    admission: fn(&Context) -> Option<crate::foundation::Background>,
-) -> Result<(tokio::runtime::Handle, crate::foundation::Background)> {
-    let runtime = tokio::runtime::Handle::try_current().map_err(|error| {
-        crate::Error::msg(
-            500,
-            format!("background event dispatch requires a Tokio runtime: {error}"),
-        )
-    })?;
-    let work = admission(context).ok_or_else(|| {
-        crate::Error::msg(
-            503,
-            "background event dispatch can't start while the application is shutting down",
-        )
-    })?;
-
-    Ok((runtime, work))
-}
-
 /// An async function or closure accepting an event and injected services.
 ///
 /// The framework implements this trait for supported signatures. `Args` lets Rust
@@ -558,7 +544,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
         let context = Context::expect("event listener injection");
 
         async move {
-            container::inject_in(&context)
+            container::inject(&context)
                 .await
                 .map_err(|error| error.context(format!("injecting event listener `{listener}` failed")))
         }
@@ -780,6 +766,48 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), finished.notified())
             .await
             .unwrap();
+    }
+
+    #[cfg(feature = "database-sqlite")]
+    #[tokio::test]
+    async fn after_commit_background_events_run_when_their_transaction_commits_during_shutdown() {
+        struct Committed;
+        inventory::submit! { __AfterCommit { type_id: || TypeId::of::<Committed>() } }
+
+        let ran = Arc::new(Notify::new());
+        let app = crate::Application::configure()
+            .replace_env(crate::config::Env::default())
+            .with_config(|config, _| {
+                let mut connection = crate::config::database::ConnectionConfig::new("sqlite::memory:");
+                connection.max_connections = 1;
+                config.database.default = "primary".into();
+                config.database.connections.insert("primary".into(), connection);
+            })
+            .with_events({
+                let ran = Arc::clone(&ran);
+                move |events, _| {
+                    events.listen(move |_: Event<Committed>| {
+                        let ran = Arc::clone(&ran);
+                        async move { ran.notify_one() }
+                    });
+                }
+            })
+            .create();
+        app.scope(async || {
+            crate::db::default_connection_for::<crate::db::sqlx::Sqlite>()?
+                .transaction(async |tx| {
+                    tx.query("SELECT 1").statement().await?;
+                    dispatch_background(Committed)?;
+                    app.begin_shutdown();
+                    Ok(())
+                })
+                .await
+        })
+        .await
+        .expect("the commit succeeds while shutdown waits for requests in progress");
+        tokio::time::timeout(Duration::from_secs(5), ran.notified())
+            .await
+            .expect("the committed event's listener runs");
     }
 
     #[tokio::test]

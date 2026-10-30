@@ -290,7 +290,7 @@ impl Middleware for ReadsInput {
     }
 }
 
-fn limited_app(configure: impl FnOnce(&mut laravel::http::middleware::MiddlewareConfig) + 'static) -> Application {
+fn limited_app(configure: impl FnOnce(&mut laravel::http::MiddlewareConfig) + 'static) -> Application {
     let echo = |request: Request| async move { request.all().len().to_string() };
 
     Application::configure()

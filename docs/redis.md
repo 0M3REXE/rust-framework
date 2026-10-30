@@ -264,9 +264,9 @@ If a subscription loses its connection, it reconnects and subscribes to the same
 <a name="lost-connections"></a>
 ## Lost connections
 
-A connection is lost when its socket closes, such as when Redis restarts, or when the server answers `READONLY` after a failover demotes it to a replica. The command that was running fails. The next command opens a new connection, which looks up the host again and selects the same database, so it reaches the new primary. If Redis is unreachable, opening the connection tries three more times, waiting up to a second between attempts, before the command fails.
+A connection is lost when its socket closes, such as when Redis restarts, when a command gets no response within the response timeout, or when the server answers `READONLY` after a failover demotes it to a replica. The command that was running fails. The next command opens a new connection, which looks up the host again and selects the same database, so it reaches the new primary. If Redis is unreachable, opening the connection tries three more times, waiting up to a second between attempts, before the command fails.
 
-Reads, such as `GET`, `HGETALL`, and `LRANGE`, run once more on the new connection instead of failing. So do the writes that store the same values again: `SET` without options, `MSET`, and `HMSET`. Laravel Omega never repeats any other write, pipeline, transaction, or script, because the first attempt may already have run.
+After a closed socket or a `READONLY` answer, reads such as `GET`, `HGETALL`, and `LRANGE` run once more on the new connection instead of failing. So do the writes that store the same values again: `SET` without options, `MSET`, and `HMSET`. Laravel Omega never repeats any other write, pipeline, transaction, or script, because the first attempt may already have run.
 
 <a name="managing-connections-at-runtime"></a>
 ## Managing connections at runtime

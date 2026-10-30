@@ -782,7 +782,7 @@ mod s3_protocol {
                         let disk = disk.clone();
                         route.get(&format!("/{path}"), move || {
                             let disk = disk.clone();
-                            async move { disk.response(path).await }
+                            async move { disk.response(path) }
                         });
                     }
                 });

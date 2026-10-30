@@ -49,7 +49,9 @@ use crate::container::{self, Inject};
 use crate::context::Context;
 use crate::error::Result;
 
-pub(crate) mod markup;
+mod arguments;
+pub(crate) mod color;
+mod markup;
 mod output;
 mod progress;
 mod prompt;
@@ -57,12 +59,15 @@ pub(crate) mod signals;
 pub(crate) mod theme;
 mod verbosity;
 
+pub(crate) use arguments::is_global_option;
+use color::Colors;
 pub use markup::escape_markup;
 pub use output::Console;
 pub(crate) use output::OutputClosed;
 pub use progress::{Progress, ProgressGroup, ProgressUpdate};
-pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedKind, ExpectedPrompt};
+pub(crate) use prompt::{Answer, ChoiceAnswer, ExpectedPrompt};
 pub use prompt::{Choice, ChoicePrompt, MultiselectPrompt, PasswordPrompt, Prompt, PromptError, Suggest};
+pub(crate) use signals::trap_stop;
 pub use signals::{Signal, Signals};
 use theme::Tone;
 pub use verbosity::Verbosity;
@@ -302,7 +307,7 @@ impl<T: ?Sized + Send + Sync + 'static> __Dependency for Inject<T> {
     fn resolve() -> impl Future<Output = Result<Self>> + Send {
         let context = Context::expect("console command injection");
 
-        async move { container::inject(context.services()).await }
+        async move { container::inject(&context).await }
     }
 }
 
@@ -312,18 +317,6 @@ impl<T: Send + Sync + 'static> __Dependency for Section<T> {
 
         async move { Section::of(context.config()) }
     }
-}
-
-pub(crate) fn trap_stop(command: &impl Command) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
-    let mut signals = vec![Signal::Interrupt];
-    #[cfg(unix)]
-    signals.push(Signal::Terminate);
-
-    let (stop, stopping) = tokio::sync::watch::channel(false);
-    command.trap(signals, move |_| {
-        stop.send_replace(true);
-    })?;
-    Ok(stopping)
 }
 
 mod sealed {
@@ -432,7 +425,7 @@ impl Commands {
     }
 
     pub(crate) fn definition(&self) -> clap::Command {
-        let colors = theme::stdout_colors(false);
+        let colors = Colors::stdout();
         let heading = clap::builder::styling::Style::new().bold();
         let styles = clap::builder::Styles::styled()
             .header(heading)
@@ -452,26 +445,7 @@ impl Commands {
             .after_help(self.listing())
             .disable_help_subcommand(true)
             .subcommand_required(true)
-            .arg(
-                clap::Arg::new("no-interaction")
-                    .long("no-interaction")
-                    .short('n')
-                    .global(true)
-                    .display_order(usize::MAX - 3)
-                    .help("Use prompt defaults without asking questions")
-                    .action(clap::ArgAction::SetTrue),
-            )
-            .arg(
-                clap::Arg::new("quiet")
-                    .long("quiet")
-                    .short('q')
-                    .global(true)
-                    .display_order(usize::MAX - 2)
-                    .conflicts_with("verbose")
-                    .help("Show errors only")
-                    .action(clap::ArgAction::SetTrue),
-            )
-            .arg(verbose_option())
+            .args(arguments::global_options())
             .subcommands(self.registered.values().map(|command| command.definition.clone()))
     }
 
@@ -495,7 +469,7 @@ impl Commands {
             // Line descriptions up with the global options above, whose widest is `-n, --no-interaction`...
             .max("-n, --no-interaction".len());
         let heading = clap::builder::styling::Style::new().bold();
-        let literal = Tone::Accent.clap(theme::stdout_colors(false));
+        let literal = Tone::Accent.clap(Colors::stdout());
         let mut listing = format!("{heading}Commands:{heading:#}\n");
         let mut previous_namespace = "";
 
@@ -529,7 +503,7 @@ impl Commands {
         let mut names = HashMap::new();
 
         for command in self.registered.values() {
-            validate_global_options(&command.definition)?;
+            arguments::validate_global_options(&command.definition)?;
             let owner = command.definition.get_name();
 
             for name in std::iter::once(owner).chain(command.definition.get_all_aliases()) {
@@ -553,11 +527,11 @@ impl Commands {
         console: &mut Console,
     ) -> Result<u8> {
         let definition = self.definition();
-        let mut root = with_local_verbosity(definition.clone());
+        let mut root = arguments::with_local_verbosity(definition.clone());
         let input = || std::iter::once(program.clone()).chain(arguments.iter().cloned());
         let mut matches = match root.try_get_matches_from_mut(input()) {
             Ok(matches) => matches,
-            Err(error) => return Ok(render_parse_error(&error, &definition, input(), console)),
+            Err(error) => return Ok(arguments::render_parse_error(&error, &definition, input(), console)),
         };
 
         if matches.get_flag("quiet") && verbosity::verbose_count(&matches) > 0 {
@@ -608,176 +582,6 @@ impl Commands {
 }
 
 const LONG_RUNNING: [&str; 3] = ["serve", "schedule:work", "queue:work"];
-
-fn render_parse_error(
-    error: &clap::Error,
-    definition: &clap::Command,
-    arguments: impl IntoIterator<Item = OsString>,
-    console: &mut Console,
-) -> u8 {
-    let code = error.exit_code() as u8;
-
-    if error.use_stderr() {
-        console.argument_error(error);
-
-        return code;
-    }
-
-    let mut parser = without_display_actions(with_local_verbosity(definition.clone())).ignore_errors(true);
-    if let Ok(matches) = parser.try_get_matches_from_mut(arguments) {
-        console.set_verbosity(Verbosity::from_matches(&matches));
-
-        if error.kind() == clap::error::ErrorKind::DisplayHelp {
-            let mut definition = definition.clone().bin_name(parser.get_bin_name().unwrap_or("app"));
-            definition.build();
-            let mut command = &mut definition;
-            let mut current = &matches;
-            while let Some((name, child)) = current.subcommand() {
-                command = command
-                    .find_subcommand_mut(name)
-                    .expect("a parsed subcommand is registered");
-                current = child;
-            }
-            let help = if matches.subcommand().is_some() {
-                command.render_long_help()
-            } else {
-                command.render_help()
-            };
-            console.help(&help);
-
-            return code;
-        }
-    }
-
-    console.help(&error.render());
-
-    code
-}
-
-fn validate_global_options(command: &clap::Command) -> Result<(), String> {
-    for argument in command.get_arguments() {
-        if is_reserved_option(argument) {
-            return Err(format!(
-                "command `{}` defines argument `{}`, which conflicts with the console's reserved quiet, verbose or no-interaction options; remove it and use `Console::verbosity()` or `Console::is_interactive()` instead",
-                command.get_name(),
-                argument.get_id(),
-            ));
-        }
-    }
-
-    for child in command.get_subcommands() {
-        validate_global_options(child)?;
-    }
-
-    Ok(())
-}
-
-fn is_reserved_option(argument: &clap::Arg) -> bool {
-    let reserved_long = |long: &str| matches!(long, "quiet" | "verbose" | "no-interaction");
-    let reserved_short = |short: char| matches!(short, 'q' | 'v' | 'n');
-
-    reserved_long(argument.get_id().as_str())
-        || argument.get_long().is_some_and(reserved_long)
-        || argument.get_short().is_some_and(reserved_short)
-        || argument.get_all_aliases().into_iter().flatten().any(reserved_long)
-        || argument
-            .get_all_short_aliases()
-            .into_iter()
-            .flatten()
-            .any(reserved_short)
-}
-
-fn with_local_verbosity(mut command: clap::Command) -> clap::Command {
-    // Local counters sum `-v` across subcommands, where a global counter would keep only the last count...
-    command = if command.get_arguments().any(|arg| arg.get_id() == "verbose") {
-        command.mut_arg("verbose", |arg| arg.global(false))
-    } else {
-        command.arg(verbose_option().global(false))
-    };
-
-    let children: Vec<_> = command
-        .get_subcommands()
-        .map(|child| child.get_name().to_owned())
-        .collect();
-    for name in children {
-        command = command.mut_subcommand(name, with_local_verbosity);
-    }
-
-    command
-}
-
-fn without_display_actions(mut command: clap::Command) -> clap::Command {
-    if !command.is_disable_help_flag_set() && !command.get_arguments().any(|arg| arg.get_id() == "help") {
-        command = command.arg(
-            clap::Arg::new("help")
-                .long("help")
-                .short('h')
-                .action(clap::ArgAction::SetTrue),
-        );
-    }
-
-    if !command.is_disable_version_flag_set()
-        && (command.get_version().is_some() || command.get_long_version().is_some())
-        && !command.get_arguments().any(|arg| arg.get_id() == "version")
-    {
-        command = command.arg(
-            clap::Arg::new("version")
-                .long("version")
-                .short('V')
-                .action(clap::ArgAction::SetTrue),
-        );
-    }
-
-    command = command.disable_help_flag(true).disable_version_flag(true);
-
-    let display: Vec<_> = command
-        .get_arguments()
-        .filter(|arg| {
-            matches!(
-                arg.get_action(),
-                clap::ArgAction::Help
-                    | clap::ArgAction::HelpShort
-                    | clap::ArgAction::HelpLong
-                    | clap::ArgAction::Version
-            )
-        })
-        .map(|arg| arg.get_id().clone())
-        .collect();
-    for id in display {
-        command = command.mut_arg(id, |arg| arg.action(clap::ArgAction::SetTrue));
-    }
-
-    let children: Vec<_> = command
-        .get_subcommands()
-        .map(|child| child.get_name().to_owned())
-        .collect();
-    for name in children {
-        command = command.mut_subcommand(name, without_display_actions);
-    }
-
-    command
-}
-
-fn verbose_option() -> clap::Arg {
-    clap::Arg::new("verbose")
-        .long("verbose")
-        .short('v')
-        .global(true)
-        .display_order(usize::MAX - 1)
-        .help("Increase output detail (-v, -vv, -vvv)")
-        .action(clap::ArgAction::Count)
-}
-
-pub(crate) fn is_global_option(argument: &std::ffi::OsStr) -> bool {
-    let Some(argument) = argument.to_str() else {
-        return false;
-    };
-
-    matches!(argument, "--no-interaction" | "--quiet" | "--verbose")
-        || argument
-            .strip_prefix('-')
-            .is_some_and(|flags| !flags.is_empty() && flags.chars().all(|flag| matches!(flag, 'n' | 'q' | 'v')))
-}
 
 #[cfg(test)]
 mod tests {

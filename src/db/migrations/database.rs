@@ -6,12 +6,12 @@ use crate::db::sqlx;
 use crate::db::sqlx::AssertSqlSafe;
 use crate::db::{AnyConnection, Driver};
 
-/// Drop every table in the connection's database, including tables no migration created, and
-/// return how many there were. Foreign keys between the tables don't stop the drop.
-pub(super) async fn drop_all_tables(connection: &AnyConnection) -> Result<usize> {
+/// Drop every table in the connection's database, including tables no migration created. Foreign
+/// keys between the tables don't stop the drop.
+pub(super) async fn drop_all_tables(connection: &AnyConnection) -> Result<()> {
     let tables = tables(connection).await?;
     if tables.is_empty() {
-        return Ok(0);
+        return Ok(());
     }
 
     match connection.driver() {
@@ -65,7 +65,7 @@ pub(super) async fn drop_all_tables(connection: &AnyConnection) -> Result<usize>
         _ => unreachable!("a connection's driver is always an enabled one"),
     }
 
-    Ok(tables.len())
+    Ok(())
 }
 
 /// The connection's tables, as quoted identifiers. On PostgreSQL, the tables in every schema on the

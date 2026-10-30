@@ -50,8 +50,7 @@ pub fn config_of(extensions: &http::Extensions) -> &Arc<Config> {
 ///
 /// Middleware receive one too. There, body input is read only once
 /// something needs it: [`Request::load_input`], or changing input with
-/// [`Request::input_mut`], [`merge`](Request::merge) or
-/// [`replace`](Request::replace). Changes made in a middleware are what
+/// [`merge`](Request::merge) or [`replace`](Request::replace). Changes made in a middleware are what
 /// later middleware and the handler see.
 ///
 /// To change input whenever it's read, without reading the body to do it,
@@ -97,17 +96,33 @@ impl fmt::Debug for RedactedHeaders<'_> {
     }
 }
 
-fn value_at_mut<'a>(input: &'a mut Map<String, Value>, path: &str) -> Option<&'a mut Value> {
-    let mut segments = path.split('.');
-    let mut value = input.get_mut(segments.next()?)?;
-    for segment in segments {
-        value = match value {
-            Value::Object(object) => object.get_mut(segment)?,
-            Value::Array(items) => items.get_mut(segment.parse::<usize>().ok()?)?,
-            _ => return None,
-        };
+/// What a request's body holds, by its `Content-Type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyKind {
+    Json,
+    Form,
+    Multipart,
+    Other,
+}
+
+impl BodyKind {
+    pub(crate) fn of(headers: &HeaderMap) -> Self {
+        let media_type = headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .unwrap_or_default()
+            .trim()
+            .to_ascii_lowercase();
+
+        match media_type.as_str() {
+            "application/json" => Self::Json,
+            "application/x-www-form-urlencoded" => Self::Form,
+            "multipart/form-data" => Self::Multipart,
+            json if json.ends_with("+json") => Self::Json,
+            _ => Self::Other,
+        }
     }
-    Some(value)
 }
 
 #[derive(Debug, Clone)]
@@ -161,7 +176,7 @@ impl Request {
         let passwords = self.passwords.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut input = self.input.clone();
         for path in PASSWORD_FIELDS.into_iter().chain(passwords.iter().map(String::as_str)) {
-            if let Some(value) = value_at_mut(&mut input, path) {
+            if let Some(value) = input::get_mut(&mut input, path) {
                 *value = Value::from(REDACTED);
             }
         }
@@ -179,21 +194,26 @@ impl Request {
             .flat_map(|path| [format!("{path}_confirmation"), path])
             .collect();
 
-        // Global middleware may read a form before the session starts, leaving the context without form input...
-        // A redirect then flashes the request's input, so start from it...
-        if let Some(context) = crate::context::Context::current() {
-            let mut form_input = context
-                .form_input()
-                .map_or_else(|| self.input.clone(), |form_input| (*form_input).clone());
-            for path in &paths {
-                input::forget(&mut form_input, path);
-            }
-            context.set_form_input(form_input);
-        }
         self.passwords
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(paths);
+        self.publish_form_input();
+    }
+
+    /// Publish the input, without its passwords, for a validation redirect to flash as old input.
+    fn publish_form_input(&self) {
+        if self.expects_json() || self.session().is_err() {
+            return;
+        }
+        let Some(context) = crate::context::Context::current() else {
+            return;
+        };
+        let mut input = self.input.clone();
+        for path in self.passwords.lock().unwrap_or_else(PoisonError::into_inner).iter() {
+            input::forget(&mut input, path);
+        }
+        context.set_form_input(input);
     }
 
     /// Turn back into an HTTP request, keeping any body input already read.
@@ -217,10 +237,6 @@ impl Request {
         http::Request::from_parts(self.parts, body)
     }
 
-    pub(crate) const fn is_loaded(&self) -> bool {
-        self.loaded.is_some()
-    }
-
     pub(crate) const fn parts(&self) -> &Parts {
         &self.parts
     }
@@ -229,12 +245,25 @@ impl Request {
         &mut self.parts
     }
 
-    pub(crate) fn take_body(&mut self) -> Body {
-        std::mem::take(self.body.get_mut())
+    pub(crate) fn body_kind(&self) -> BodyKind {
+        BodyKind::of(&self.parts.headers)
     }
 
-    pub(crate) fn set_body(&mut self, body: Body) {
+    pub(crate) fn has_unread_multipart(&self) -> bool {
+        self.loaded.is_none() && self.body_kind() == BodyKind::Multipart
+    }
+
+    /// A text field of an unread multipart body, read without consuming the body, so files
+    /// aren't written. `None` when the body isn't unread multipart, or has no such field.
+    pub(crate) async fn peek_field(&mut self, name: &str) -> Option<String> {
+        if !self.has_unread_multipart() {
+            return None;
+        }
+        let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
+        let body = std::mem::take(self.body.get_mut());
+        let (value, body) = upload::peek_field(body, &content_type, name).await;
         self.body = SyncWrapper::new(body);
+        value
     }
 
     pub(crate) fn max_body(&self) -> Option<usize> {
@@ -264,9 +293,9 @@ impl Request {
         }
 
         let body = std::mem::take(self.body.get_mut());
-        let media_type = self.media_type().to_ascii_lowercase();
+        let kind = self.body_kind();
 
-        if media_type == "multipart/form-data" {
+        if kind == BodyKind::Multipart {
             let content_type = self.header(header::CONTENT_TYPE).unwrap_or_default().to_owned();
             let server = &config_of(&self.parts.extensions).server;
             let text_limit =
@@ -287,7 +316,7 @@ impl Request {
         })?;
 
         let max_fields = config_of(&self.parts.extensions).server.max_input_vars;
-        let body = body_input(&media_type, &bytes, max_fields)?;
+        let body = body_input(kind, &bytes, max_fields)?;
 
         self.merge_body_input(body);
         self.loaded = Some(Loaded::Bytes(bytes));
@@ -300,13 +329,7 @@ impl Request {
         }
 
         self.input.extend(body);
-
-        if !self.expects_json()
-            && self.session().is_ok()
-            && let Some(context) = crate::context::Context::current()
-        {
-            context.set_form_input(self.input.clone());
-        }
+        self.publish_form_input();
     }
 
     /// Transform existing input and any body input read later, without
@@ -335,22 +358,12 @@ impl Request {
     /// first transform first.
     pub fn transform_input(&mut self, transform: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static) {
         transform(&mut self.input);
+        self.publish_form_input();
 
         self.parts
             .extensions
             .get_or_insert_default::<Transforms>()
             .push(Arc::new(transform));
-    }
-
-    /// All input, to change for the rest of the request. Reads the body
-    /// first, if it hasn't been read.
-    ///
-    /// # Errors
-    ///
-    /// Fails as [`Request::load_input`] does.
-    pub async fn input_mut(&mut self) -> Result<&mut Map<String, Value>> {
-        self.load_input().await?;
-        Ok(&mut self.input)
     }
 
     /// Add input, replacing matching top-level keys. Loads the body first.
@@ -368,7 +381,9 @@ impl Request {
     /// the value doesn't serialize to a JSON object.
     pub async fn merge(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
-        self.input_mut().await?.extend(input);
+        self.load_input().await?;
+        self.input.extend(input);
+        self.publish_form_input();
         Ok(())
     }
 
@@ -381,7 +396,9 @@ impl Request {
     /// the value doesn't serialize to a JSON object.
     pub async fn replace(&mut self, input: impl Serialize) -> Result<()> {
         let input = object(input)?;
-        *self.input_mut().await? = input;
+        self.load_input().await?;
+        self.input = input;
+        self.publish_form_input();
         Ok(())
     }
 
@@ -510,15 +527,6 @@ impl Request {
         self.parts.headers.get(name).and_then(|value| value.to_str().ok())
     }
 
-    pub(crate) fn media_type(&self) -> &str {
-        self.header(header::CONTENT_TYPE)
-            .unwrap_or_default()
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-    }
-
     /// All request headers.
     pub const fn headers(&self) -> &HeaderMap {
         &self.parts.headers
@@ -538,7 +546,7 @@ impl Request {
         (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
     }
 
-    /// The client's IP address: as reported by a [trusted proxy](crate::http::middleware::TrustProxies),
+    /// The client's IP address: as reported by a [trusted proxy](crate::http::MiddlewareConfig::trust_proxies),
     /// or the peer the server is talking to. An IPv4 address is IPv4, even
     /// when a server listening on `::` sees it as IPv6, such as `::ffff:203.0.113.5`.
     pub fn ip(&self) -> Option<std::net::IpAddr> {
@@ -566,13 +574,6 @@ impl Request {
         let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
 
         Ok(encrypter.get()?)
-    }
-
-    /// The application's encrypter, as a handle that outlives the request's borrow.
-    pub(crate) fn shared_encrypter(&self) -> Result<Arc<Encrypter>> {
-        let encrypter = self.extension::<AppEncrypter>().ok_or(KeyError::Missing)?;
-
-        Ok(encrypter.shared()?)
     }
 
     /// Whether this is an `XMLHttpRequest`, by its `X-Requested-With` header.
@@ -1223,7 +1224,7 @@ impl Request {
                     .map_err(ValidationError::Failed)?,
             );
             self.hide_passwords(rules.password_paths(input));
-            let mut validation = rules
+            let validation = rules
                 .validate_input(input, Some(self))
                 .await
                 .map_err(ValidationError::Failed)?;
@@ -1233,31 +1234,9 @@ impl Request {
                 })
             });
 
-            let mut errors = std::mem::take(&mut validation.errors);
-            if let Err(invalid) = &decoded {
-                for (field, messages) in invalid.errors() {
-                    let field = validation.submitted_path(field);
-                    let has_rule_errors = errors.errors().contains_key(&field);
-                    let has_stopped_parent = validation
-                        .stopped
-                        .iter()
-                        .any(|parent| field.strip_prefix(parent).is_some_and(|rest| rest.starts_with('.')));
-
-                    if has_rule_errors || has_stopped_parent {
-                        continue;
-                    }
-                    for message in messages {
-                        errors.add(&field, message);
-                    }
-                }
-            }
-
-            let errors = match decoded {
-                Ok(input) if errors.is_empty() => return Ok(input),
-                Err(invalid) if errors.is_empty() => invalid,
-                _ => errors,
-            };
-            Err(ValidationError::Invalid(errors.for_form(T::form())))
+            validation
+                .finish(decoded)
+                .map_err(|errors| ValidationError::Invalid(errors.for_form(T::form())))
         }
     }
 
@@ -1286,24 +1265,19 @@ impl<S: Send + Sync> FromRequest<S> for Request {
     }
 }
 
-fn body_input(media_type: &str, bytes: &[u8], max_fields: usize) -> Result<Map<String, Value>> {
-    let is_json = media_type == "application/json" || media_type.ends_with("+json");
-
-    if is_json && !bytes.is_empty() {
-        return match serde_json::from_slice(bytes) {
+fn body_input(kind: BodyKind, bytes: &[u8], max_fields: usize) -> Result<Map<String, Value>> {
+    match kind {
+        BodyKind::Json if !bytes.is_empty() => match serde_json::from_slice(bytes) {
             Ok(Value::Object(object)) => Ok(object),
             Ok(_) => Ok(Map::new()),
             Err(error) => Err(Error::msg(
                 StatusCode::BAD_REQUEST,
                 format!("Invalid JSON body: {error}"),
             )),
-        };
+        },
+        BodyKind::Form => input::parse_form_body(bytes, max_fields),
+        _ => Ok(Map::new()),
     }
-    if media_type == "application/x-www-form-urlencoded" {
-        return input::parse_form_body(bytes, max_fields);
-    }
-
-    Ok(Map::new())
 }
 
 pub(crate) fn is_over_limit(error: &(dyn StdError + 'static)) -> bool {
@@ -1347,7 +1321,7 @@ fn object(value: impl Serialize) -> Result<Map<String, Value>> {
 ///
 /// Behind a chain of proxies, `X-Forwarded-*` headers list a value per hop.
 /// The first is the one the client used.
-/// [`TrustProxies`](crate::http::middleware::TrustProxies) already removed untrusted proxies' headers.
+/// The kernel already removed untrusted proxies' headers.
 ///
 /// Malformed hosts are skipped, falling back to the next header or URI authority. A host
 /// such as `example.com:@evil.com` would otherwise pass for `example.com` in
@@ -1427,7 +1401,7 @@ mod tests {
         let mut request = Request::from_http(http::Request::get("/?name=Current").body(Body::empty()).unwrap());
         assert_eq!(request.old("name"), None);
 
-        let session = Session::start("old-input-test".to_owned(), Map::new()).unwrap();
+        let session = Session::start("old-input-test".to_owned(), Map::new(), crate::session::Write::New).unwrap();
         request.extensions_mut().insert(session.clone());
         assert_eq!(request.old("name"), None);
         session.flash(
@@ -1519,13 +1493,7 @@ mod tests {
     async fn bodies_over_the_limit_are_too_large() {
         let request = http::Request::post("/")
             .header("content-type", "application/json")
-            .body(Body::from(vec![
-                b' ';
-                crate::http::middleware::LimitBody::DEFAULT
-                    .max()
-                    .unwrap()
-                    + 1
-            ]))
+            .body(Body::from(vec![b' '; 2 * 1024 * 1024 + 1]))
             .unwrap();
 
         let error = Request::from_request(request, &()).await.unwrap_err();

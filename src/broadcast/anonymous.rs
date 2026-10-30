@@ -6,7 +6,7 @@ use std::panic::Location;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
 
-use super::{Channel, Exclude, Message, Options, deliver, encode_payload, validate_name};
+use super::{Channel, Exclude, Message, Options, deliver};
 use crate::Result;
 use crate::context::Context;
 
@@ -78,6 +78,7 @@ impl PendingChannel {
             name: name.into(),
             payload,
             now: false,
+            exclude: Exclude::None,
             options: Options::default(),
             lifetime: PhantomData,
         }
@@ -110,6 +111,7 @@ pub struct PendingSend<'a, P> {
     name: String,
     payload: P,
     now: bool,
+    exclude: Exclude,
     options: Options,
     lifetime: PhantomData<&'a ()>,
 }
@@ -120,6 +122,7 @@ impl<P> fmt::Debug for PendingSend<'_, P> {
             .field("channel", &self.channel)
             .field("name", &self.name)
             .field("now", &self.now)
+            .field("exclude", &self.exclude)
             .field("options", &self.options)
             .finish_non_exhaustive()
     }
@@ -130,7 +133,7 @@ impl<P> PendingSend<'_, P> {
     /// Without a header, nobody is excluded. A malformed header fails the send.
     /// Overrides a previous call to `except_socket`.
     pub fn to_others(mut self) -> Self {
-        self.options.exclude = Exclude::Others;
+        self.exclude = Exclude::Others;
         self
     }
 
@@ -138,7 +141,7 @@ impl<P> PendingSend<'_, P> {
     /// Overrides a previous call to `to_others`. An ID without the form
     /// `digits.digits` fails the send when awaited.
     pub fn except_socket(mut self, socket: impl Into<String>) -> Self {
-        self.options.exclude = Exclude::Socket(socket.into());
+        self.exclude = Exclude::Socket(socket.into());
         self
     }
 
@@ -169,14 +172,8 @@ impl<'a, P: Serialize + Send + 'a> IntoFuture for PendingSend<'a, P> {
         Box::pin(async move {
             let context = Context::expect_for("laravel::broadcast::send()", self.caller);
             let channel = self.channel?;
-            self.options.resolve_socket(&context)?;
-            validate_name(&self.name)?;
-            let message = Message {
-                name: self.name,
-                channels: vec![channel.0],
-                data: encode_payload(self.payload)?,
-                socket: None,
-            };
+            self.options.socket = self.exclude.resolve(&context)?;
+            let message = Message::new(self.name, vec![channel.0], self.payload)?;
             deliver(message, self.options, self.now, None).await
         })
     }

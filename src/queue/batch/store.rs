@@ -28,7 +28,7 @@ pub(crate) struct Store {
 impl Store {
     pub(crate) fn open(manager: &QueueManager) -> Result<Self> {
         let database = manager.database()?;
-        let config = &manager.batches;
+        let config = &manager.config.batches;
 
         Ok(Self {
             connection: match &config.connection {
@@ -92,13 +92,7 @@ impl Store {
             return Ok(Created::Pending);
         }
 
-        Ok(Created::Empty(Box::new(Reached {
-            then: true,
-            catch: false,
-            finally: true,
-            cancelled: false,
-            options: batch.options.clone(),
-        })))
+        Ok(Created::Empty)
     }
 
     pub(crate) async fn add(&self, id: BatchId, members: &[Uuid]) -> Result<Options> {

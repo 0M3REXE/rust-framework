@@ -5,9 +5,8 @@ use std::sync::Arc;
 use http::Method;
 
 use super::{AuthCache, ErasedGuard, INTENDED, Pages, Registry, RequestGuard, RequestUser};
-use crate::container::Services;
 use crate::error::{Error, Result};
-use crate::http::middleware::{Middleware, Next};
+use crate::http::{Middleware, Next};
 use crate::http::{Redirect, Request, Response};
 use crate::routing::url::route_to;
 
@@ -115,7 +114,7 @@ impl<G> fmt::Debug for AuthenticateVia<G> {
 impl<G: RequestGuard> Middleware for AuthenticateVia<G> {
     async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
         if request.extension::<RequestUser<G::User>>().is_none() {
-            let guard = services(&request)?.resolve::<G>().await?;
+            let guard = super::services(&request.parts().extensions)?.resolve::<G>().await?;
             let Some(user) = guard.user(&request).await? else {
                 return Err(crate::abort_with(401, "Unauthenticated."));
             };
@@ -199,11 +198,7 @@ pub(super) async fn session_guard(request: &Request) -> Result<Arc<dyn ErasedGua
 }
 
 async fn registry(request: &Request) -> Result<Arc<Registry>> {
-    services(request)?.resolve::<Registry>().await
-}
-
-pub(super) fn services(request: &Request) -> Result<&Services> {
-    request
-        .extension::<Services>()
-        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
+    super::services(&request.parts().extensions)?
+        .resolve::<Registry>()
+        .await
 }

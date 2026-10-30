@@ -40,10 +40,9 @@ fn decrypts_laravel_payloads(#[case] cipher: Cipher, #[case] payload: &str) {
 #[test]
 fn decrypts_laravel_cookies() {
     let encrypter = encrypter(Cipher::Aes256Cbc);
-    let value = encrypter.decrypt_string(LARAVEL_COOKIE).unwrap();
 
     assert_eq!(
-        value.strip_prefix(&crate::cookie::prefix("theme", encrypter.key())),
+        crate::cookie::decrypt_value("theme", LARAVEL_COOKIE, &encrypter).as_deref(),
         Some("dark")
     );
 }
@@ -180,7 +179,11 @@ fn generated_keys_are_valid_for_their_cipher() {
         ..App::default()
     };
 
-    assert!(Encrypter::from_config(&app).is_ok());
+    let from_config = Encrypter::from_config(&app).unwrap();
+    let from_key = Encrypter::new(app.key.as_deref().unwrap(), Cipher::Aes256Gcm).unwrap();
+
+    let payload = from_key.encrypt_string("secret").unwrap();
+    assert_eq!(from_config.decrypt_string(&payload).unwrap(), "secret");
 }
 
 #[test]

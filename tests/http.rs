@@ -770,6 +770,34 @@ async fn into_response_returns_a_laravel_response() {
         .assert_see("Queued");
 }
 
+#[tokio::test]
+async fn tuples_wrap_an_application_response_type() {
+    struct Report(&'static str);
+
+    impl IntoResponse for Report {
+        fn into_response(self) -> Response {
+            Json(json!({ "report": self.0 })).into_response()
+        }
+    }
+
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(|routing, _| {
+            routing.routes(|route| {
+                route.post("/reports", || async {
+                    (StatusCode::ACCEPTED, [("x-report", "monthly")], Report("monthly"))
+                });
+            });
+        })
+        .create();
+
+    app.post("/reports")
+        .await
+        .assert_status(202)
+        .assert_header("x-report", "monthly")
+        .assert_json(json!({ "report": "monthly" }));
+}
+
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
 struct NewPost {
     title: String,
@@ -855,4 +883,46 @@ async fn json_that_cant_be_serialized_is_a_reported_failure() {
         .assert_server_error()
         .assert_reported::<serde_json::Error>()
         .assert_json(json!({ "message": "Server Error" }));
+}
+
+#[tokio::test]
+async fn the_timeout_closest_to_the_route_wins() {
+    use laravel::http::middleware::{TimedOut, Timeout};
+    use std::time::Duration;
+
+    let slow = || async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        "done"
+    };
+    let app = Application::configure()
+        .replace_env(Env::default())
+        .with_routing(move |routing, _| {
+            routing.routes(move |route: &mut Router| {
+                route.get("/global", slow);
+                route
+                    .get("/route", slow)
+                    .middleware(Timeout::after(Duration::from_secs(5)));
+            });
+            routing.api(move |route: &mut Router| {
+                route.get("/group", slow);
+                route
+                    .get("/group-route", slow)
+                    .middleware(Timeout::after(Duration::from_millis(50)));
+            });
+        })
+        .with_middleware(|middleware, _| {
+            middleware.append(Timeout::after(Duration::from_millis(50)));
+            middleware.api(|group| {
+                group.append(Timeout::after(Duration::from_secs(5)));
+            });
+        })
+        .create();
+
+    app.get("/global")
+        .await
+        .assert_status(503)
+        .assert_reported::<TimedOut>();
+    app.get("/route").await.assert_ok().assert_see("done");
+    app.get("/api/group").await.assert_ok().assert_see("done");
+    app.get("/api/group-route").await.assert_status(503);
 }

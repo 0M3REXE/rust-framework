@@ -884,7 +884,7 @@ pub async fn update(Valid(profile): Valid<UpdateProfile>) -> laravel::Result<Red
 }
 ```
 
-An uploaded file counts as a value for `required`, so `required` fails when the file input is left empty. Use `Option<UploadedFile>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<UploadedFile>`, and the file rules check every file in the list.
+An uploaded file counts as a value for `required` and the other presence rules, such as `required_without` and `prohibited`, so `required` fails when the file input is left empty. Use `Option<UploadedFile>` for an optional file. For a `multiple` input named `photos[]`, use `Vec<UploadedFile>`, and the file rules check every file in the list.
 
 | Attribute | Builder rule | Behavior |
 | --- | --- | --- |
@@ -1020,6 +1020,7 @@ You may also customize errors that come from the field's type. For example, `mes
 
 - `integer`, `numeric`, `boolean`, `character`, and `array` for the matching types, and `between` for integer bounds.
 - `finite` when a number overflows `f32`.
+- `max_bytes` when a `Password` is longer than the 72 bytes a password hash can use.
 - `required` for missing or null input on a non-optional field.
 - `selected` for rejected enum choices, `prohibited` for unknown fields rejected by serde, and `invalid` for other deserialization failures.
 

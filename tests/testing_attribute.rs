@@ -138,3 +138,10 @@ async fn boot_failures_fail_before_the_test_body(_app: Application) {
 async fn ignored_tests_do_not_run() {
     panic!("ignored test ran");
 }
+
+mod named_application {
+    #[laravel::test]
+    async fn application(_app: laravel::Application) {
+        assert_eq!(laravel::config().app.name, "Attribute tests");
+    }
+}

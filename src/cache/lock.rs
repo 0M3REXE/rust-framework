@@ -2,8 +2,7 @@ use std::fmt;
 use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use jiff::ZonedArithmetic;
 
@@ -425,16 +424,5 @@ impl fmt::Display for LockTimeout {
 impl std::error::Error for LockTimeout {}
 
 pub(super) fn owner_token() -> String {
-    let mut bytes = [0_u8; 16];
-    if getrandom::fill(&mut bytes).is_err() {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let unique = (nanos << 32) ^ u128::from(std::process::id()) ^ u128::from(NEXT.fetch_add(1, Ordering::Relaxed));
-        bytes = unique.to_le_bytes();
-    }
-
-    hex::encode(bytes)
+    crate::str::random(32)
 }

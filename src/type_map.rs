@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
-pub type Shared = Arc<dyn Any + Send + Sync>;
+/// A value of any type, shared.
+pub type Erased = Arc<dyn Any + Send + Sync>;
 
 #[derive(Clone, Default)]
-pub struct TypeMap(HashMap<TypeId, (&'static str, Shared)>);
+pub struct TypeMap(HashMap<TypeId, (&'static str, Erased)>);
 
 impl TypeMap {
     pub(crate) fn get<T: 'static>(&self) -> Option<&T> {
@@ -24,7 +25,7 @@ impl TypeMap {
         self.0.insert(TypeId::of::<T>(), (type_name::<T>(), Arc::new(value)));
     }
 
-    pub(crate) fn remove<T: 'static>(&mut self) -> Option<Shared> {
+    pub(crate) fn remove<T: 'static>(&mut self) -> Option<Erased> {
         Some(self.0.remove(&TypeId::of::<T>())?.1)
     }
 

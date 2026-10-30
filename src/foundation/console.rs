@@ -32,7 +32,7 @@ impl Application {
     /// It also installs the application's [logger](Self::init_logging). When
     /// a log channel can't be written, such as a `daily` channel whose
     /// directory isn't writable, `run` stops with exit status `1` rather than
-    /// run without logs. If a logger was installed before `run`, `run` keeps it.
+    /// run without logs. If a `tracing` subscriber was installed before `run`, `run` keeps it.
     ///
     /// Once a command finishes, admitted [background work](crate::task::background)
     /// gets up to the `server` section's `shutdown_timeout` to finish before
@@ -58,25 +58,15 @@ impl Application {
         }
 
         // Export `.env` for external libraries before the runtime and logging threads can read it...
-        if let Some(contents) = &self.dotenv {
-            // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
-            unsafe { dotenv::export(contents) };
-        }
+        // SAFETY: the check above returned inside a runtime; the runtime and logging threads start later...
+        unsafe { dotenv::export(&self.dotenv) };
 
         let _logs = match self.init_logging() {
             Ok(logs) => Some(logs),
             Err(LoggingError::AlreadyInstalled) => None,
             Err(error) => {
-                let causes = std::iter::successors(std::error::Error::source(&error), |cause| cause.source());
-                let mut message = error.to_string();
-                for cause in causes.map(|cause| cause.to_string()) {
-                    // Some causes repeat their source's message, such as an I/O error wrapped with context...
-                    if !message.contains(&cause) {
-                        message.push_str(": ");
-                        message.push_str(&cause);
-                    }
-                }
-                Console::terminal().error(message);
+                let error: &(dyn std::error::Error + 'static) = &error;
+                Console::terminal().error(chain(std::iter::successors(Some(error), |cause| cause.source())));
                 return ExitCode::FAILURE;
             }
         };
@@ -174,7 +164,7 @@ impl Application {
         }
 
         self.shared.exceptions.report_for_console(error);
-        console.error(chain(error));
+        console.error(chain(error.chain()));
         1
     }
 
@@ -304,11 +294,11 @@ async fn finish(shared: &Shared, interrupted: impl Future<Output = ()>) {
         biased;
         () = shared.shutdown.background_finished() => true,
         () = tokio::time::sleep_until(deadline) => {
-            tracing::warn!(target: "laravel::console", "Cutting off background work still in progress after {grace:?}");
+            tracing::warn!(target: super::logging::COMMAND_TARGET, "Cutting off background work still in progress after {grace:?}");
             false
         }
         () = interrupted => {
-            tracing::warn!(target: "laravel::console", "Interrupted: cutting off background work still in progress");
+            tracing::warn!(target: super::logging::COMMAND_TARGET, "Interrupted: cutting off background work still in progress");
             false
         }
     };
@@ -375,9 +365,9 @@ pub async fn shutdown_signal() {
 
 /// The error and its causes, joined with `: `. A cause that ends the message already, as a
 /// wrapper that repeats its source's text does, is printed once.
-fn chain(error: &crate::Error) -> String {
+fn chain<'a>(causes: impl Iterator<Item = &'a (dyn std::error::Error + 'static)>) -> String {
     let mut message = String::new();
-    for cause in error.chain() {
+    for cause in causes {
         let cause = cause.to_string();
         if message.ends_with(&cause) {
             continue;
@@ -739,7 +729,7 @@ mod tests {
                 })
                 .create();
             let manager = app.resolve::<DatabaseManager>().await;
-            let connection = manager.default_connection_for::<Sqlite>()?;
+            let connection = manager.default_connection()?.typed::<Sqlite>()?;
             let pool = connection.pool().await?;
             let lease = if held_lease { Some(pool.acquire().await?) } else { None };
             let entered = Arc::new(Notify::new());
@@ -818,7 +808,8 @@ mod tests {
             async move {
                 let connection = crate::resolve::<DatabaseManager>()
                     .await?
-                    .default_connection_for::<Sqlite>()?;
+                    .default_connection()?
+                    .typed::<Sqlite>()?;
                 let mut tx = connection.begin().await?;
                 entered.notify_one();
                 release.notified().await;
@@ -840,7 +831,8 @@ mod tests {
         let pool = app
             .resolve::<DatabaseManager>()
             .await
-            .default_connection_for::<Sqlite>()?
+            .default_connection()?
+            .typed::<Sqlite>()?
             .pool()
             .await?;
 

@@ -10,7 +10,7 @@ use super::Console;
 
 mod menu;
 
-pub use menu::ChoiceAnswer;
+pub(crate) use menu::ChoiceAnswer;
 pub use menu::{Choice, ChoicePrompt, MultiselectPrompt};
 
 /// A prompt could not obtain an answer.
@@ -407,9 +407,9 @@ impl<'a, T: Send + 'static> IntoFuture for Prompt<'a, T> {
 
             if let Err(error) = &answer
                 && !console.no_interaction
-                && let Interaction::Scripted { failures, .. } = &mut console.interaction
+                && let Some(script) = &mut console.script
             {
-                failures.push(error.to_string());
+                script.failures.push(error.to_string());
             }
 
             answer
@@ -428,19 +428,18 @@ async fn answer<T: Send + 'static>(
     options.configuration(question)?;
     input.validate(question, default.as_ref())?;
 
-    let answer = match &mut console.interaction {
-        _ if console.no_interaction => default,
-        Interaction::Scripted { expected, .. } => {
-            let answer = input.decode(question, next_expected(expected, question, kind)?)?;
-            Some(input.or_default(answer, default.as_ref()))
-        }
-        Interaction::Terminal if io::stdin().is_terminal() && io::stderr().is_terminal() => {
-            console.space_after_prompt()?;
-            let answer = ask_terminal(question.to_owned(), input, default, options).await;
-            console.answered = answer.is_ok();
-            return answer;
-        }
-        Interaction::Terminal | Interaction::Disabled => default,
+    let answer = if console.no_interaction {
+        default
+    } else if let Some(script) = &mut console.script {
+        let answer = input.decode(question, next_expected(&mut script.expected, question, kind)?)?;
+        Some(input.or_default(answer, default.as_ref()))
+    } else if !console.is_captured() && io::stdin().is_terminal() && io::stderr().is_terminal() {
+        console.space_after_prompt()?;
+        let answer = ask_terminal(question.to_owned(), input, default, options).await;
+        console.answered = answer.is_ok();
+        return answer;
+    } else {
+        default
     }
     .ok_or_else(|| PromptError::NonInteractive(question.to_owned()))?;
 
@@ -624,7 +623,7 @@ impl Input<bool> for Confirmation {
     }
 }
 
-pub enum Answer {
+pub(crate) enum Answer {
     Text(String),
     Secret(String),
     Confirmation(bool),
@@ -644,8 +643,20 @@ impl fmt::Debug for Answer {
     }
 }
 
+impl Answer {
+    const fn kind(&self) -> ExpectedKind {
+        match self {
+            Self::Text(_) => ExpectedKind::Text,
+            Self::Secret(_) => ExpectedKind::Password,
+            Self::Confirmation(_) => ExpectedKind::Confirmation,
+            Self::Choice(_) => ExpectedKind::Choice,
+            Self::Multiple(_) => ExpectedKind::Multiselect,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExpectedKind {
+pub(crate) enum ExpectedKind {
     Text,
     Password,
     Confirmation,
@@ -653,29 +664,25 @@ pub enum ExpectedKind {
     Multiselect,
 }
 
-pub struct ExpectedPrompt {
-    pub question: String,
-    pub kind: ExpectedKind,
-    pub answer: Answer,
+pub(crate) struct ExpectedPrompt {
+    pub(crate) question: String,
+    pub(crate) answer: Answer,
 }
 
 impl fmt::Debug for ExpectedPrompt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExpectedPrompt")
             .field("question", &self.question)
-            .field("kind", &self.kind)
+            .field("kind", &self.answer.kind())
             .finish_non_exhaustive()
     }
 }
 
+/// A test's expected prompts and their answers, and the prompts that went wrong.
 #[derive(Debug)]
-pub(super) enum Interaction {
-    Terminal,
-    Disabled,
-    Scripted {
-        expected: VecDeque<ExpectedPrompt>,
-        failures: Vec<String>,
-    },
+pub(super) struct Script {
+    expected: VecDeque<ExpectedPrompt>,
+    failures: Vec<String>,
 }
 
 fn next_expected(
@@ -685,7 +692,7 @@ fn next_expected(
 ) -> Result<Answer, PromptError> {
     let next = expected.front();
 
-    if !next.is_some_and(|next| next.question == question && next.kind == kind) {
+    if !next.is_some_and(|next| next.question == question && next.answer.kind() == kind) {
         return Err(PromptError::Io(io::Error::other(format!(
             "unexpected prompt {question:?} ({kind:?}); next expectation: {next:?}"
         ))));
@@ -695,17 +702,95 @@ fn next_expected(
 }
 
 impl Console {
+    /// Ask for editable text. Await the prompt, optionally providing a default.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let name = console.ask("What is your name?").default("Taylor").await?;
+    /// console.info(format!("Hello, {name}!"));
+    /// # Ok(()) }
+    /// ```
+    pub fn ask(&mut self, question: impl Into<String>) -> Prompt<'_, String> {
+        Prompt::text(self, question.into())
+    }
+
+    /// Ask for masked text. Empty input is accepted unless `required(true)` is set.
+    /// Password defaults and scripted answers are redacted from debug output.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let password = console.password("Password?").required(true).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn password(&mut self, question: impl Into<String>) -> PasswordPrompt<'_> {
+        PasswordPrompt::new(self, question.into())
+    }
+
+    /// Ask for a yes or no answer. Without interaction, the prompt requires an explicit default.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// if console.confirm("Send the emails?").default(false).await? {
+    ///     console.info("Sending...");
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub fn confirm(&mut self, question: impl Into<String>) -> Prompt<'_, bool> {
+        Prompt::confirmation(self, question.into())
+    }
+
+    /// Choose one of the provided values using an arrow-key menu.
+    ///
+    /// Plain strings return an owned `String`. Pass [`Choice<T>`](Choice) options
+    /// for typed values with separate labels and hints. Defaults and validators
+    /// use the stored value, rather than its index or label.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let queue = console.choice("Which queue?", ["default", "high"]).default("default").await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn choice<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> ChoicePrompt<'_, T>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
+    {
+        let choices = choices.into_iter().map(Into::into).collect();
+        ChoicePrompt::new(self, question.into(), choices)
+    }
+
+    /// Choose multiple values. Space toggles an option, and Enter submits.
+    /// Empty selections are accepted unless `required(true)` is set.
+    /// The prompt returns values in menu order, including in tests and with defaults.
+    ///
+    /// ```no_run
+    /// # async fn example(console: &mut laravel::console::Console) -> laravel::Result<()> {
+    /// let roles = console.multiselect("Roles?", ["admin", "editor"])
+    ///     .searchable().default(["editor"]).await?;
+    /// # Ok(()) }
+    /// ```
+    pub fn multiselect<T, I, S>(&mut self, question: impl Into<String>, choices: I) -> MultiselectPrompt<'_, T>
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<Choice<T>>,
+        T: Clone + Eq + Send + 'static,
+    {
+        let choices = choices.into_iter().map(Into::into).collect();
+        MultiselectPrompt::new(self, question.into(), choices)
+    }
+
     pub(crate) fn expect_prompts(&mut self, expected: Vec<ExpectedPrompt>) {
         if !expected.is_empty() {
-            self.interaction = Interaction::Scripted {
+            self.script = Some(Script {
                 expected: expected.into(),
                 failures: Vec::new(),
-            };
+            });
         }
     }
 
     pub(crate) fn unmet_prompts(&self) -> Vec<String> {
-        let Interaction::Scripted { expected, failures } = &self.interaction else {
+        let Some(Script { expected, failures }) = &self.script else {
             return Vec::new();
         };
 

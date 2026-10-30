@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use laravel::Application;
-use laravel::cache::{self, LockStore, MemoryStore, Store};
+use laravel::cache::{self, MemoryStore, Store};
 use laravel::config::Env;
 use laravel::config::cache::StoreConfig;
 use laravel::foundation::{ApplicationBuilder, StartupError};
@@ -62,12 +62,6 @@ impl Store for FlakyStore {
         self.check()?;
         self.values.flush().await
     }
-    fn locks(&self) -> Option<&impl LockStore> {
-        Some(self)
-    }
-}
-
-impl LockStore for FlakyStore {
     async fn acquire_lock(&self, name: &str, owner: &str, ttl: Duration) -> laravel::Result<bool> {
         self.check()?;
         self.values.acquire_lock(name, owner, ttl).await

@@ -2,8 +2,9 @@
 //! limit for a form's uploads, and how long it may take.
 //!
 //! Each is a middleware value that can go anywhere middleware go: on every
-//! request, a group, or a single route. The one closest to the route wins,
-//! and is enforced around the route's handler.
+//! request, a group, or a single route. They don't run as middleware: routing
+//! reads them, and the one closest to the route wins, enforced around the
+//! route's handler.
 
 use std::fmt;
 use std::time::Duration;
@@ -12,13 +13,13 @@ use axum::body::Body;
 use axum::extract::Request as HttpRequest;
 use axum::middleware::Next as HttpNext;
 use axum::response::{IntoResponse, Response as HttpResponse};
-use http::{HeaderMap, header};
+use http::HeaderMap;
 use http_body_util::Limited;
 use jiff::ZonedArithmetic;
 
-use super::{Middleware, Next};
-use crate::error::{Error, Result};
-use crate::http::{Request, Response};
+use crate::error::Error;
+use crate::http::request::BodyKind;
+use crate::http::{IntoMiddleware, MiddlewareGroup};
 use crate::time::ExactDuration;
 
 /// How large a body read into memory may be: JSON, a URL-encoded form, or
@@ -61,18 +62,14 @@ impl LimitBody {
     pub const fn none() -> Self {
         Self(None)
     }
-
-    /// The limit, in bytes.
-    #[must_use]
-    pub const fn max(&self) -> Option<usize> {
-        self.0
-    }
 }
 
-impl Middleware for LimitBody {
-    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        request.extensions_mut().insert(*self);
-        Ok(next.run(request).await)
+impl IntoMiddleware for LimitBody {
+    fn into_group(self) -> MiddlewareGroup {
+        MiddlewareGroup::of_limits::<Self>(Limits {
+            body: Some(self),
+            ..Limits::default()
+        })
     }
 }
 
@@ -112,45 +109,36 @@ impl LimitUploads {
     pub const fn none() -> Self {
         Self(None)
     }
+}
 
-    /// The limit, in bytes.
-    #[must_use]
-    pub const fn max(&self) -> Option<usize> {
-        self.0
+impl IntoMiddleware for LimitUploads {
+    fn into_group(self) -> MiddlewareGroup {
+        MiddlewareGroup::of_limits::<Self>(Limits {
+            upload: Some(self),
+            ..Limits::default()
+        })
     }
 }
 
-impl Middleware for LimitUploads {
-    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        request.extensions_mut().insert(*self);
-        Ok(next.run(request).await)
-    }
-}
-
-/// The body limits a group of middleware sets, if any.
+/// The limits a group of middleware sets, if any.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Limits {
-    pub(crate) body: Option<LimitBody>,
-    pub(crate) upload: Option<LimitUploads>,
+    body: Option<LimitBody>,
+    upload: Option<LimitUploads>,
+    timeout: Option<Timeout>,
 }
 
 impl Limits {
-    pub(crate) fn of(middleware: &dyn std::any::Any) -> Self {
-        Self {
-            body: middleware.downcast_ref().copied(),
-            upload: middleware.downcast_ref().copied(),
-        }
-    }
-
     pub(crate) fn or(self, outer: Self) -> Self {
         Self {
             body: self.body.or(outer.body),
             upload: self.upload.or(outer.upload),
+            timeout: self.timeout.or(outer.timeout),
         }
     }
 
     pub(crate) const fn is_empty(&self) -> bool {
-        self.body.is_none() && self.upload.is_none()
+        self.body.is_none() && self.upload.is_none() && self.timeout.is_none()
     }
 
     pub(crate) fn publish(self, extensions: &mut http::Extensions) {
@@ -160,13 +148,25 @@ impl Limits {
         if let Some(upload) = self.upload {
             extensions.insert(upload);
         }
+        if let Some(timeout) = self.timeout {
+            extensions.insert(timeout);
+        }
     }
+}
+
+/// The limit closest to a request's route: its route's, or else the one the global middleware
+/// published.
+fn closest<T: Copy + Send + Sync + 'static>(extensions: &http::Extensions, of: fn(Limits) -> Option<T>) -> Option<T> {
+    extensions
+        .get::<RouteLimits>()
+        .and_then(|route| of(route.0))
+        .or_else(|| extensions.get().copied())
 }
 
 /// The most bytes a request's body may have: its route's limit for its kind
 /// of body, or else the closest middleware's, or else the default.
 pub fn max_body(extensions: &http::Extensions, headers: &HeaderMap) -> Option<usize> {
-    if is_multipart(headers) {
+    if BodyKind::of(headers) == BodyKind::Multipart {
         max_upload(extensions)
     } else {
         max_in_memory(extensions)
@@ -174,34 +174,18 @@ pub fn max_body(extensions: &http::Extensions, headers: &HeaderMap) -> Option<us
 }
 
 pub(crate) fn max_upload(extensions: &http::Extensions) -> Option<usize> {
-    let route = extensions.get::<RouteLimits>().map(|route| route.0).unwrap_or_default();
-
-    route
-        .upload
-        .or_else(|| extensions.get().copied())
+    closest(extensions, |limits| limits.upload)
         .unwrap_or(LimitUploads::DEFAULT)
-        .max()
+        .0
 }
 
 pub(crate) fn max_in_memory(extensions: &http::Extensions) -> Option<usize> {
-    let route = extensions.get::<RouteLimits>().map(|route| route.0).unwrap_or_default();
-
-    route
-        .body
-        .or_else(|| extensions.get().copied())
+    closest(extensions, |limits| limits.body)
         .unwrap_or(LimitBody::DEFAULT)
-        .max()
+        .0
 }
 
-fn is_multipart(headers: &HeaderMap) -> bool {
-    headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').next())
-        .is_some_and(|media_type| media_type.trim().eq_ignore_ascii_case("multipart/form-data"))
-}
-
-/// The body limits closest to a request's route, known once it's routed.
+/// The limits closest to a request's route, known once it's routed.
 /// They're kept apart from the limits that middleware record as the request
 /// passes them. So a group's limit can't replace the route's own limit
 /// before the group's middleware read the body.
@@ -247,18 +231,14 @@ impl Timeout {
     pub const fn none() -> Self {
         Self(None)
     }
-
-    /// The timeout.
-    #[must_use]
-    pub fn duration(&self) -> Option<ExactDuration> {
-        self.0.map(ExactDuration::from)
-    }
 }
 
-impl Middleware for Timeout {
-    async fn handle(&self, mut request: Request, next: Next) -> Result<Response> {
-        request.extensions_mut().insert(*self);
-        Ok(next.run(request).await)
+impl IntoMiddleware for Timeout {
+    fn into_group(self) -> MiddlewareGroup {
+        MiddlewareGroup::of_limits::<Self>(Limits {
+            timeout: Some(self),
+            ..Limits::default()
+        })
     }
 }
 
@@ -289,7 +269,7 @@ pub async fn enforce(request: HttpRequest, next: HttpNext) -> HttpResponse {
         None => request,
     };
 
-    let timeout = request.extensions().get().copied().unwrap_or(Timeout::DEFAULT);
+    let timeout = closest(request.extensions(), |limits| limits.timeout).unwrap_or(Timeout::DEFAULT);
 
     match timeout.0 {
         Some(after) => tokio::time::timeout(after, next.run(request))

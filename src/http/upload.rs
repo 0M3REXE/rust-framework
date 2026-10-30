@@ -286,12 +286,7 @@ std::thread_local! {
 fn decoded(token: &str) -> Option<UploadedFile> {
     DECODING.with_borrow(|decoding| {
         let (prefix, files) = decoding.as_ref()?;
-        let path = token.strip_prefix(prefix.as_str())?;
-        files
-            .0
-            .iter()
-            .find(|(name, _)| name == path)
-            .map(|(_, file)| file.clone())
+        files.get(token.strip_prefix(prefix.as_str())?).cloned()
     })
 }
 
@@ -304,7 +299,7 @@ pub async fn read(
     content_type: &str,
     limit: usize,
     text_limit: usize,
-    server: &crate::config::Server,
+    server: &crate::config::server::Server,
 ) -> Result<(Map<String, Value>, Files, usize)> {
     let boundary = multer::parse_boundary(content_type)
         .map_err(|error| Error::msg(StatusCode::BAD_REQUEST, format!("Invalid multipart body: {error}")))?;

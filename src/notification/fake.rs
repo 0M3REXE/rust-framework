@@ -353,7 +353,7 @@ impl Recording {
             for message in delivery.messages {
                 match message {
                     Prepared::Mail(rendered) => sent.mail = Some(rendered.email),
-                    Prepared::Sms(sms) => sent.sms = Some(sms),
+                    Prepared::Sms(sms) => sent.sms = Some(sms.sms),
                     Prepared::Channel(outgoing) => {
                         let channel = outgoing.channel();
                         let (message, summary) = outgoing.into_recorded();

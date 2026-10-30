@@ -85,7 +85,7 @@ impl AnyTransaction<'_> {
     where
         F: AsyncFnOnce(&mut AnyTransaction<'_>) -> Result<T>,
     {
-        callbacks::scope(Some(self.frame()), async move { callback(self).await }).await
+        callbacks::scope(self.frame(), async move { callback(self).await }).await
     }
 
     /// Register deferred work owned by this transaction. The work waits for the outermost commit.

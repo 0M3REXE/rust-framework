@@ -26,22 +26,20 @@ pub(super) fn list(field: &Field<'_>) -> Option<Message> {
 }
 
 pub(super) fn allowed_keys(field: &Field<'_>, keys: &[String]) -> Option<Message> {
-    let submitted = collection_keys(field.value);
-    let unexpected: Vec<_> = submitted
-        .as_ref()
-        .map(|submitted| {
-            submitted
-                .iter()
-                .filter(|key| !keys.iter().any(|allowed| allowed == key.as_ref()))
-                .map(AsRef::as_ref)
-                .collect()
-        })
-        .unwrap_or_default();
-    (submitted.is_none() || !unexpected.is_empty()).then(|| {
+    let failure = |unexpected: &[&str]| {
         Message::new("allowed_keys")
             .with("values", keys.join(", "))
             .with("unexpected", unexpected.join(", "))
-    })
+    };
+    let Some(submitted) = collection_keys(field.value) else {
+        return Some(failure(&[]));
+    };
+    let unexpected: Vec<_> = submitted
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|key| !keys.iter().any(|allowed| allowed == key))
+        .collect();
+    (!unexpected.is_empty()).then(|| failure(&unexpected))
 }
 
 pub(super) fn required_keys(field: &Field<'_>, keys: &[String]) -> Option<Message> {

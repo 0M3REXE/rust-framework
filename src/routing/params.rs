@@ -38,9 +38,6 @@ use crate::error::{Error, abort};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct Params<T>(pub T);
 
-#[derive(Clone)]
-pub(crate) struct CapturedParams(pub Vec<(String, String)>);
-
 impl<T, S> FromRequestParts<S> for Params<T>
 where
     T: DeserializeOwned + Send,
@@ -59,12 +56,7 @@ where
     }
 }
 
-/// The parameters that handlers read: a broadcast channel's captures, or else the matched route's.
 pub(crate) fn params_of(parts: &Parts) -> Option<&[(String, String)]> {
-    if let Some(captures) = parts.extensions.get::<CapturedParams>() {
-        return Some(captures.0.as_slice());
-    }
-
     parts.extensions.get::<CurrentRoute>().map(CurrentRoute::params)
 }
 

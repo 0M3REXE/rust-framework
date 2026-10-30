@@ -50,7 +50,7 @@ mod verification;
 
 use std::any::{Any, type_name};
 use std::fmt;
-use std::future::{Future, IntoFuture};
+use std::future::Future;
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -60,8 +60,9 @@ use serde::de::DeserializeOwned;
 use sha2::Sha256;
 use subtle::ConstantTimeEq;
 
-pub use self::guard::{Auth, Authenticated};
-pub(crate) use self::guard::{AuthCache, RequestUser, RequestUserId};
+use self::guard::ErasedRequestUser;
+pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
+pub(crate) use self::guard::{AuthCache, RequestUser};
 pub(crate) use self::middleware::Unauthenticated;
 pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
 pub(crate) use self::pages::Pages;
@@ -516,19 +517,12 @@ pub trait RequestGuard: Send + Sync + 'static {
 /// some other way, such as by an API key, implement a [`RequestGuard`] instead.
 #[derive(Default)]
 pub struct AuthConfig {
-    guard: Option<Entry>,
+    guard: Option<Arc<dyn ErasedGuard>>,
     marks: pages::Marks,
 }
 
 /// Resolves a guard's provider from the container.
 pub(crate) type ResolveProvider<U> = fn(Services) -> BoxFuture<'static, Result<Arc<dyn Provider<U>>>>;
-
-struct Entry {
-    user_type: &'static str,
-    build: fn() -> Arc<dyn ErasedGuard>,
-    /// Whether the user type derives [`MustVerifyEmail`].
-    verifies_emails: bool,
-}
 
 impl AuthConfig {
     /// Log users in with the session, and remember them with a cookie, for the users a provider
@@ -540,19 +534,18 @@ impl AuthConfig {
     /// Panics when the application already has a session guard.
     #[track_caller]
     pub fn session<P: UserProvider>(&mut self) -> &mut Self {
-        if let Some(entry) = &self.guard {
+        if let Some(guard) = &self.guard {
             panic!(
                 "the session guard already logs in `{}`: an application has one session guard, so \
                  authenticate other users with a `RequestGuard`",
-                entry.user_type
+                guard.user_type()
             );
         }
 
-        self.guard = Some(Entry {
-            user_type: type_name::<P::User>(),
-            build: build::<P>,
-            verifies_emails: verification::verified_of::<P::User>().is_some(),
-        });
+        self.guard = Some(Arc::new(guard::Definition::<P::User>::new(
+            provider::<P>,
+            verification::verified_of::<P::User>(),
+        )));
         self
     }
 
@@ -583,11 +576,11 @@ impl AuthConfig {
         if !self.marks.conflicts.is_empty() {
             return Err(self.marks.conflicts);
         }
-        let verifies_emails = self.guard.as_ref().is_some_and(|entry| entry.verifies_emails);
+        let verifies_emails = self.guard.as_ref().is_some_and(|guard| guard.verifies_emails());
         let problems = self.marks.pages.check_verification(verifies_emails);
 
         let registry = Registry {
-            guard: self.guard.map(|entry| (entry.build)()),
+            guard: self.guard,
             pages: self.marks.pages,
         };
 
@@ -598,7 +591,7 @@ impl AuthConfig {
 impl fmt::Debug for AuthConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthConfig")
-            .field("session", &self.guard.as_ref().map(|entry| entry.user_type))
+            .field("session", &self.guard.as_ref().map(|guard| guard.user_type()))
             .field("pages", &self.marks.pages)
             .finish()
     }
@@ -653,6 +646,9 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     /// The name of the guard's user type.
     fn user_type(&self) -> &'static str;
 
+    /// Whether the user type derives [`MustVerifyEmail`].
+    fn verifies_emails(&self) -> bool;
+
     /// The ID of the request's user, as JSON, or `None` for a guest.
     fn user_id<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<serde_json::Value>>>;
 
@@ -668,10 +664,15 @@ pub(crate) trait ErasedGuard: Any + Send + Sync {
     fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>>;
 }
 
-/// The ID of the session guard's logged-in user, as JSON, for code that doesn't know the user type,
-/// such as the `unique` validation rule.
+/// The ID of the request's user, as JSON, for code that doesn't know the user type, such as the
+/// `unique` validation rule. The user is the one a request guard authenticated, or else the session
+/// guard's.
 #[cfg(feature = "database")]
 pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Value>> {
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(Some(user.id.clone()));
+    }
+
     middleware::session_guard(request).await?.user_id(request).await
 }
 
@@ -680,13 +681,13 @@ pub(crate) async fn user_id(request: &Request) -> Result<Option<serde_json::Valu
 /// The user is the one a request guard authenticated, or else the session guard's. A request
 /// without either, such as one to an API route without a guard, is a guest's.
 pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>> {
-    if let Some(RequestUserId(id)) = request.extension() {
-        return Ok(Some(id.clone()));
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(Some(format!("{}:{}", user.user_type, user.id)));
     }
     if request.extension::<crate::session::Session>().is_none() {
         return Ok(None);
     }
-    let Some(guard) = middleware::services(request)?
+    let Some(guard) = services(&request.parts().extensions)?
         .resolve::<Registry>()
         .await?
         .guard
@@ -700,20 +701,28 @@ pub(crate) async fn request_user_id(request: &Request) -> Result<Option<String>>
     Ok(id.map(|id| format!("{}:{id}", guard.user_type())))
 }
 
-/// Whether the password matches the session guard's logged-in user's, for code that doesn't know
-/// the user type, such as the `current_password` validation rule.
+/// Whether the password matches the request's user's, for code that doesn't know the user type,
+/// such as the `current_password` validation rule. The user is the one a request guard
+/// authenticated, or else the session guard's.
 pub(crate) async fn check_password(request: &Request, password: &crate::hash::Password) -> Result<bool> {
+    if let Some(user) = request.extension::<ErasedRequestUser>() {
+        return Ok(match &user.password {
+            Some(hash) => crate::hash::check(password, hash).await,
+            None => false,
+        });
+    }
+
     middleware::session_guard(request)
         .await?
         .check_password(request, password)
         .await
 }
 
-fn build<P: UserProvider>() -> Arc<dyn ErasedGuard> {
-    Arc::new(guard::Definition::<P::User>::new(
-        provider::<P>,
-        verification::verified_of::<P::User>(),
-    ))
+/// The application's services, which authentication resolves its guard and provider from.
+fn services(extensions: &http::Extensions) -> Result<&Services> {
+    extensions
+        .get::<Services>()
+        .ok_or_else(|| crate::abort_with(500, "authentication needs the application's services"))
 }
 
 /// A user's ID as a string, as cache keys and links hold it.
@@ -756,74 +765,6 @@ impl<P: UserProvider> Provider<P::User> for P {
 
     fn mark_email_as_verified<'a>(&'a self, user: &'a P::User) -> BoxFuture<'a, Result<()>> {
         Box::pin(UserProvider::mark_email_as_verified(self, user))
-    }
-}
-
-/// A login, from [`Auth::login`]. Await it to log the user in.
-#[must_use = "a login does nothing unless awaited"]
-pub struct PendingLogin<'a, U: Authenticatable> {
-    auth: &'a Auth<U>,
-    user: &'a U,
-    remember: bool,
-}
-
-impl<U: Authenticatable> fmt::Debug for PendingLogin<'_, U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PendingLogin")
-            .field("remember", &self.remember)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<U: Authenticatable> PendingLogin<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
-    pub fn remember(mut self, remember: bool) -> Self {
-        self.remember = remember;
-        self
-    }
-}
-
-impl<'a, U: Authenticatable> IntoFuture for PendingLogin<'a, U> {
-    type Output = Result<()>;
-    type IntoFuture = BoxFuture<'a, Result<()>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.auth.log_in(self.user, self.remember))
-    }
-}
-
-/// A login attempt, from [`Auth::attempt`]. Await it to check the credentials and log the user in.
-#[must_use = "a login attempt does nothing unless awaited"]
-pub struct PendingAttempt<'a, U: Authenticatable> {
-    auth: &'a Auth<U>,
-    login: &'a str,
-    password: &'a crate::hash::Password,
-    remember: bool,
-}
-
-impl<U: Authenticatable> fmt::Debug for PendingAttempt<'_, U> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PendingAttempt")
-            .field("login", &self.login)
-            .field("remember", &self.remember)
-            .finish_non_exhaustive()
-    }
-}
-
-impl<U: Authenticatable> PendingAttempt<'_, U> {
-    /// Also remember the user with a cookie, so they stay logged in after the session ends.
-    pub fn remember(mut self, remember: bool) -> Self {
-        self.remember = remember;
-        self
-    }
-}
-
-impl<'a, U: Authenticatable> IntoFuture for PendingAttempt<'a, U> {
-    type Output = Result<U>;
-    type IntoFuture = BoxFuture<'a, Result<U>>;
-
-    fn into_future(self) -> Self::IntoFuture {
-        Box::pin(self.auth.attempt_login(self.login, self.password, self.remember))
     }
 }
 

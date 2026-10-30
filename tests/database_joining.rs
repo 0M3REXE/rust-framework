@@ -348,6 +348,29 @@ async fn nested_transactions_are_savepoints_and_concurrent_ones_fail_without_han
 }
 
 #[tokio::test]
+async fn queries_join_a_savepoint_begun_inside_another_connections_transaction() -> laravel::Result<()> {
+    let app = application(sqlite());
+
+    app.scope(async || {
+        create_tables().await?;
+        db::transaction(async |_| {
+            db::connection("reporting")?
+                .transaction(async |_| {
+                    let savepoint = db::begin().await?;
+                    assert_eq!(savepoint.level(), 2);
+                    db::query!("INSERT INTO sources (id) VALUES (1)").insert().await?;
+                    savepoint.rollback().await
+                })
+                .await?;
+            assert_eq!(count("sources").await?, 0, "the insert rolled back with its savepoint");
+            Ok(())
+        })
+        .await
+    })
+    .await
+}
+
+#[tokio::test]
 async fn work_beside_a_nested_transactions_closure_fails_instead_of_rolling_back_with_it() -> laravel::Result<()> {
     let app = application(sqlite());
     let committed = Arc::new(Mutex::new(false));
@@ -508,6 +531,9 @@ async fn native_access_and_the_outside_transaction_opt_out() -> laravel::Result<
                     Some(0),
                     "the opt-out doesn't see the transaction's uncommitted row"
                 );
+                let typed = outside.typed::<db::sqlx::Sqlite>()?;
+                let rows = typed.query("SELECT COUNT(*) FROM sources").scalar::<i64>().await?;
+                assert_eq!(rows, Some(0), "a typed handle keeps the opt-out");
                 assert_eq!(count("sources").await?, 1);
 
                 // SQLite allows one writer, so a write beside the transaction waits for it, and the

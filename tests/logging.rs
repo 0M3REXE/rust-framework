@@ -693,3 +693,46 @@ fn a_log_check_every_channel_rejects_keeps_the_next_line() {
     assert!(stderr.contains("the line after the check"), "{stderr}");
     assert!(stderr.contains("dependency: a log record"), "{stderr}");
 }
+
+/// An application that installs its own `log` logger in `main` still gets the framework's tracing logs.
+#[test]
+fn a_log_logger_installed_first_keeps_the_application_logs() {
+    struct Silent;
+
+    impl log::Log for Silent {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, _: &log::Record<'_>) {}
+
+        fn flush(&self) {}
+    }
+
+    if std::env::var_os("OMEGA_TEST_LOG_LOGGER_FIRST").is_some() {
+        log::set_logger(&Silent).unwrap();
+        let app = Application::configure()
+            .replace_env(Env::default())
+            .with_config(|config, _| config.logging.channels = vec![LogChannel::stderr()])
+            .create();
+        let guard = app
+            .init_logging()
+            .expect("installs the tracing logger beside the `log` logger");
+        tracing::warn!("a line after the `log` logger");
+        drop(guard);
+        return;
+    }
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "logging::a_log_logger_installed_first_keeps_the_application_logs",
+            "--nocapture",
+        ])
+        .env("OMEGA_TEST_LOG_LOGGER_FIRST", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("a line after the `log` logger"), "{stderr}");
+}

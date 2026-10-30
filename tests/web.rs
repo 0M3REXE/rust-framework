@@ -9,8 +9,9 @@ use laravel::config::session::Driver;
 use laravel::config::{Config, Env};
 use laravel::crypt::{Cipher, Encrypter};
 use laravel::http::client::Attachment;
-use laravel::http::middleware::{LimitBody, Middleware, Next, PreventRequestForgery, TrimStrings};
+use laravel::http::middleware::{LimitBody, PreventRequestForgery, TrimStrings};
 use laravel::http::{HeaderValue, Json, Redirect, Request, Response, header};
+use laravel::http::{Middleware, Next};
 use laravel::routing::Router;
 use laravel::session::{Identity, MemoryStore, Session, SessionStore, Write};
 use laravel::testing::MakesHttpRequests;
@@ -124,6 +125,11 @@ fn routes(route: &mut Router) {
     });
     route.get("/forget", || async { Response::new("deleted").without_cookie("theme") });
     route.post("/echo", echo);
+    route.post("/merge-then-validate", |mut request: Request| async move {
+        request.merge(json!({ "nickname": "merged" })).await?;
+        let _: Remember = request.validate().await?;
+        Ok::<_, laravel::Error>("valid")
+    });
     route.get("/query", |request: Request| async move {
         Json(json!({ "name": request.query("name") }))
     });
@@ -527,6 +533,19 @@ async fn redirects_flash_data_to_the_next_request(#[case] driver: Driver) {
         .with_cookies_from(&next)
         .await
         .assert_json(json!({ "status": null }));
+}
+
+#[tokio::test]
+async fn input_a_handler_merges_is_flashed_when_validation_fails() {
+    app(Driver::Memory)
+        .post("/merge-then-validate")
+        .header("referer", "/form")
+        .form([("email", "taylor@laravel.com"), ("password", "secret")])
+        .await
+        .assert_redirect_to("/form")
+        .assert_session_has("_old_input.email", "taylor@laravel.com")
+        .assert_session_has("_old_input.nickname", "merged")
+        .assert_session_missing("_old_input.password");
 }
 
 #[tokio::test]

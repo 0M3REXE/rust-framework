@@ -2,7 +2,7 @@ use laravel::Application;
 use laravel::config::Env;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::{HeaderValue, Method, Next, Request, Response, middleware};
-use laravel::routing::{Action, Router, resource};
+use laravel::routing::{Action, Resource, Router, resource};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 
 mod photos {
@@ -309,6 +309,22 @@ async fn parameters_can_be_renamed_by_the_modules_spelling() {
 
     let uris: Vec<&str> = app.routes().iter().map(|route| route.uri.as_str()).collect();
     assert_eq!(uris, ["/blog-posts/{post}"]);
+}
+
+#[tokio::test]
+async fn parameters_of_underscored_names_can_be_renamed_by_either_spelling() {
+    let app = configure(|route| {
+        route
+            .resource("blog_posts", Resource::new().show(http::handlers::blog_posts::show))
+            .parameters([("blog_posts", "post")]);
+        route
+            .resource("draft_posts", Resource::new().show(photos::show))
+            .parameters([("draft-posts", "draft")]);
+    })
+    .create();
+
+    let uris: Vec<&str> = app.routes().iter().map(|route| route.uri.as_str()).collect();
+    assert_eq!(uris, ["/blog_posts/{post}", "/draft_posts/{draft}"]);
 }
 
 #[test]

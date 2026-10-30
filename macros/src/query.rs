@@ -32,8 +32,8 @@ impl Parse for Input {
 enum Part {
     Sql(String),
     Value(Expr),
-    List(Expr),
-    Rows(Expr, Vec<Expr>),
+    /// Each item of a collection, or each item's fields in parentheses, separated by commas.
+    Spread(Expr, Option<Vec<Expr>>),
 }
 
 enum State {
@@ -60,25 +60,24 @@ pub fn expand(input: Input) -> syn::Result<TokenStream> {
         Part::Value(name) => quote! {
             #query = #query.__bind_template(&mut #sql, &#name);
         },
-        Part::List(name) => quote! {
-            let mut #first = true;
-            for #value in (#name).iter() {
-                if !#first {
-                    #sql.push_str(", ");
+        Part::Spread(name, fields) => {
+            let item = match fields {
+                None => quote! { #query = #query.__bind_template(&mut #sql, #value); },
+                Some(fields) => {
+                    let bindings = fields.iter().enumerate().map(|(index, field)| {
+                        let separator = (index > 0).then(|| quote! { #sql.push_str(", "); });
+                        quote! {
+                            #separator
+                            #query = #query.__bind_template(&mut #sql, &#value.#field);
+                        }
+                    });
+                    quote! {
+                        #sql.push('(');
+                        #(#bindings)*
+                        #sql.push(')');
+                    }
                 }
-                #first = false;
-                #query = #query.__bind_template(&mut #sql, #value);
-            }
-            #empty |= #first;
-        },
-        Part::Rows(name, fields) => {
-            let bindings = fields.iter().enumerate().map(|(index, field)| {
-                let separator = (index > 0).then(|| quote! { #sql.push_str(", "); });
-                quote! {
-                    #separator
-                    #query = #query.__bind_template(&mut #sql, &#value.#field);
-                }
-            });
+            };
             quote! {
                 let mut #first = true;
                 for #value in (#name).iter() {
@@ -86,9 +85,7 @@ pub fn expand(input: Input) -> syn::Result<TokenStream> {
                         #sql.push_str(", ");
                     }
                     #first = false;
-                    #sql.push('(');
-                    #(#bindings)*
-                    #sql.push(')');
+                    #item
                 }
                 #empty |= #first;
             }
@@ -248,14 +245,14 @@ fn parse_binding(hole: &str, span: Span) -> syn::Result<Part> {
             let field = call.method;
             (syn::parse2(quote! { #receiver.#field })?, call.args)
         }
-        name if is_field_path(&name) => return Ok(Part::List(name)),
+        name if is_field_path(&name) => return Ok(Part::Spread(name, None)),
         _ => return Err(binding_error(span)),
     };
     if !is_field_path(&name) || fields.is_empty() || !fields.iter().all(is_row_field) {
         return Err(binding_error(span));
     }
 
-    Ok(Part::Rows(name, fields.into_iter().collect()))
+    Ok(Part::Spread(name, Some(fields.into_iter().collect())))
 }
 
 fn binding_error(span: Span) -> syn::Error {

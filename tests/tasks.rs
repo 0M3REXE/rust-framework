@@ -159,7 +159,7 @@ async fn background_outlives_the_handler_and_reports_failures_with_context() {
                 }
             })
             .create();
-        tokio::time::timeout(Duration::from_secs(5), app.get("/background").send())
+        tokio::time::timeout(Duration::from_secs(5), app.get("/background"))
             .await
             .unwrap()
             .assert_see("scheduled");

@@ -878,6 +878,8 @@ The chain continues after a batch that wasn't cancelled, including a batch that 
 - When the queue can't dispatch the batch's jobs, it cancels the batch, calls the chain's `catch` callbacks with that error, and sends the error to your [exception reporting](errors.md#reporting-errors). The job before the batch still succeeds.
 - A batch cancelled with `cancel_batch` stops the chain without calling them.
 
+If the queue can't dispatch the step after a finished batch, the chain stops there. It isn't retried as a failed job's chain is, because the batch has already finished. The worker calls the chain's `catch` callbacks with the error and reports it. When the chain is one of another batch's jobs, it counts as a failed job of that batch.
+
 Chains and batches can be nested to any depth. When a batch is a step of a chain that's inside another batch, the inner batch counts as one job of the outer batch.
 
 <a name="adding-jobs-and-cancelling-batches"></a>
@@ -1607,13 +1609,12 @@ use laravel::testing::RunsJobs;
 
 app.callback(ImportFinished { import_id: 7 })
     .catch(InvalidRow { row: 812 })
-    .await
-    .assert_succeeded();
+    .await?;
 
-app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await.assert_succeeded();
+app.callback(ImportFinished { import_id: 7 }).total_jobs(3).then().await?;
 ```
 
-`then()`, `catch(error)`, and `finally()` call the method of that name. The method receives a `&Batch` that the test doesn't store. By default, the batch has one job and looks as it would at that point: finished for `then` and `finally`, and with a failed job for `catch`. `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, and `cancelled` change it. The result has `assert_succeeded()`, `assert_failed()`, and `error()`. A panic in the callback counts as a failure.
+`then()`, `catch(error)`, and `finally()` call the method of that name. The method receives a `&Batch` that the test doesn't store. By default, the batch has one job and looks as it would at that point: finished for `then` and `finally`, and with a failed job for `catch`. Failed jobs count as pending, so a batch whose only pending jobs failed is finished. `name`, `total_jobs`, `pending_jobs`, `failed_jobs`, and `cancelled` change it. Awaiting the method returns the callback's `laravel::Result<()>`. A panic in the callback is an error.
 
 To test a job that adds jobs to its batch or cancels it, run the job [`in_batch`](#testing-a-job). The job gets a batch ID, but no batch is stored, and the jobs it adds don't run:
 
