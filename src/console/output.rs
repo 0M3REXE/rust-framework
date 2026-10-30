@@ -371,11 +371,7 @@ impl Console {
     /// Fails when a write failed. It returns the error once. The command then
     /// ends with that error, unless the command handles it.
     pub fn ensure_written(&mut self) -> io::Result<()> {
-        self.take_failure().map_or(Ok(()), Err)
-    }
-
-    pub(crate) const fn take_failure(&mut self) -> Option<io::Error> {
-        self.failure.take()
+        self.failure.take().map_or(Ok(()), Err)
     }
 
     fn message(&mut self, status: Status, message: &str) {

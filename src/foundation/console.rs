@@ -117,7 +117,8 @@ impl Application {
                         Ok(mut arguments) => {
                             default_to_serve(&mut arguments);
                             let code = self.shared.commands.run(self, program, arguments, console).await?;
-                            console.take_failure().map_or(Ok(code), |error| Err(error.into()))
+                            console.ensure_written()?;
+                            Ok(code)
                         }
                         Err(error) => {
                             console.error(error);
