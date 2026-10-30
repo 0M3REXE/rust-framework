@@ -37,6 +37,11 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let names_field = names(&field.attrs)?;
         let (nullable, ty) = optional(&field.ty);
         let item = list_item(ty).map(optional);
+        let target = Target {
+            scope: Scope::Field,
+            field,
+            ty,
+        };
         let mut parsed = ParsedRules::default();
         for attr in field.attrs.iter().filter(|attr| attr.path().is_ident("validate")) {
             if matches!(&attr.meta, syn::Meta::Path(_)) {
@@ -47,8 +52,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 };
                 parsed.extend([Entry::Children(attr.path().span(), children)])?;
             } else {
-                parsed
-                    .extend(attr.parse_args_with(syn::punctuated::Punctuated::<Entry, Token![,]>::parse_terminated)?)?;
+                parsed.extend(attr.parse_args_with(|input: ParseStream<'_>| Entry::parse_list(input, target))?)?;
             }
         }
         parsed.check_messages()?;
@@ -90,7 +94,6 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 format!("`{lookup}` checks one value; check each item of a list with `each({lookup}(..))`"),
             ));
         }
-        parsed.bind_field(ty, &original, ident)?;
         parsed.infer_string(ty);
         let presentation = parsed.presentation(&field_name, false);
         let rules = rule_list(&parsed.rules);
@@ -103,10 +106,9 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
         let nullable_items = item
             .is_some_and(|(nullable_item, _)| nullable_item)
             .then(|| quote!(.nullable_items(#field_name)));
-        let items = || item.ok_or_else(|| syn::Error::new_spanned(field, "`each` requires a `Vec` field"));
-        declarations.push(match parsed.children {
+        declarations.push(match (parsed.children, item) {
             // Without `nested` or `each`, the field's type supplies its rules when it implements `Validate`.
-            None => {
+            (None, item) => {
                 detects_children = true;
                 let children = quote!(::laravel::validation::__private::Children);
                 let detect = match item {
@@ -117,26 +119,17 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                 };
                 quote!(let rules = #field_rules #presentation; let rules = #detect;)
             }
-            Some(Children::Nested) => {
+            (Some(Children::Nested), _) => {
                 add_bound(ty, &input.ident, &mut input.generics);
                 quote!(let rules = #field_rules .nested::<#ty>(#field_name) #presentation;)
             }
-            Some(Children::Each) => {
-                let (_, item) = items()?;
+            (Some(Children::Each), Some((_, item))) => {
                 add_bound(item, &input.ident, &mut input.generics);
                 quote!(let rules = #field_rules .each::<#item>(#field_name) #nullable_items #presentation;)
             }
-            Some(Children::Values(entries)) => {
-                let (_, item) = items()?;
+            (Some(Children::Values(entries)), Some((_, item))) => {
                 let mut entries = ParsedRules::default().with_entries(entries)?;
                 entries.check_messages()?;
-                if entries.children.is_some() {
-                    return Err(syn::Error::new_spanned(
-                        field,
-                        "use a validated item struct for nested `each` rules",
-                    ));
-                }
-                entries.bind_field(item, &original, ident)?;
                 entries.infer_string(item);
                 let item_presentation = entries.presentation(&field_name, true);
                 let item_rules = rule_list(&entries.rules);
@@ -145,6 +138,7 @@ pub(crate) fn expand(mut input: DeriveInput) -> syn::Result<TokenStream> {
                         #presentation;
                 }
             }
+            (Some(Children::Each | Children::Values(_)), None) => unreachable!("`each` parses only on a list"),
         });
     }
     // A current password field is often only validated, so validating it counts as reading it.
@@ -307,6 +301,37 @@ fn settings(attrs: &[Attribute]) -> syn::Result<Settings> {
     Ok(Settings { form, authorize })
 }
 
+/// Whether rules check a field or each item of a list field.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    Field,
+    Item,
+}
+
+/// The value that rules check.
+#[derive(Clone, Copy)]
+struct Target<'a> {
+    scope: Scope,
+    field: &'a syn::Field,
+    /// The checked value's type, without `Option`.
+    ty: &'a Type,
+}
+
+impl Target<'_> {
+    /// The column a database rule checks unless it names one: the field's Rust name.
+    fn column(self) -> syn::Result<String> {
+        let ident = self.field.ident.as_ref().expect("named field");
+        let column = ident.to_string().trim_start_matches("r#").to_owned();
+        check_identifier(&LitStr::new(&column, ident.span())).map_err(|_| {
+            syn::Error::new(
+                ident.span(),
+                format!("`{column}` isn't a column name; name the column, as in `unique(\"table\", \"column\")`"),
+            )
+        })?;
+        Ok(column)
+    }
+}
+
 /// What validates a field's children.
 enum Children {
     /// `nested`: the field's type validates it as an object.
@@ -326,8 +351,21 @@ enum Entry {
     Messages(Vec<MessageEntry>),
 }
 
-impl Parse for Entry {
-    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+impl Entry {
+    /// Parse comma-separated entries whose rules check `target`.
+    fn parse_list(input: ParseStream<'_>, target: Target<'_>) -> syn::Result<Vec<Self>> {
+        let mut entries = Vec::new();
+        while !input.is_empty() {
+            entries.push(Self::parse(input, target)?);
+            if input.is_empty() {
+                break;
+            }
+            input.parse::<Token![,]>()?;
+        }
+        Ok(entries)
+    }
+
+    fn parse(input: ParseStream<'_>, target: Target<'_>) -> syn::Result<Self> {
         let lookahead = input.fork();
         if let Ok(ident) = lookahead.call(syn::Ident::parse_any)
             && !lookahead.peek(Token![::])
@@ -336,10 +374,10 @@ impl Parse for Entry {
             let name = ident.to_string();
             if let Some((kind, implicit)) = builtin(&name) {
                 input.call(syn::Ident::parse_any)?;
-                let tokens = kind.parse(&ident, input)?;
+                let tokens = kind.parse(&ident, input, target)?;
                 return Ok(Self::Builtin(ident, tokens, implicit));
             }
-            if let Some(entry) = Self::parse_setting(&ident, input)? {
+            if let Some(entry) = Self::parse_setting(&ident, input, target)? {
                 return Ok(entry);
             }
             if lookahead.peek(Token![=]) && !lookahead.peek(Token![==]) {
@@ -379,13 +417,17 @@ impl Parse for Entry {
         }
         Ok(Self::Custom(expression))
     }
-}
 
-impl Entry {
-    fn parse_setting(ident: &syn::Ident, input: ParseStream<'_>) -> syn::Result<Option<Self>> {
+    fn parse_setting(ident: &syn::Ident, input: ParseStream<'_>, target: Target<'_>) -> syn::Result<Option<Self>> {
         let usage = |message: &str| syn::Error::new(ident.span(), message);
         let bare = |input: ParseStream<'_>| input.is_empty() || input.peek(Token![,]);
         let entry = match ident.to_string().as_str() {
+            "nested" | "each" if target.scope == Scope::Item => {
+                return Err(syn::Error::new_spanned(
+                    target.field,
+                    "use a validated item struct for nested `each` rules",
+                ));
+            }
             "nested" => {
                 input.call(syn::Ident::parse_any)?;
                 if !bare(input) {
@@ -395,16 +437,22 @@ impl Entry {
             }
             "each" => {
                 input.call(syn::Ident::parse_any)?;
+                if !bare(input) && !input.peek(syn::token::Paren) {
+                    return Err(usage("expected `each` or `each(rule, ...)`"));
+                }
+                let item = list_item(target.ty)
+                    .ok_or_else(|| syn::Error::new_spanned(target.field, "`each` requires a `Vec` field"))?;
                 if bare(input) {
                     return Ok(Some(Self::Children(ident.span(), Children::Each)));
                 }
-                if !input.peek(syn::token::Paren) {
-                    return Err(usage("expected `each` or `each(rule, ...)`"));
-                }
                 let content;
                 syn::parenthesized!(content in input);
-                let entries = content.parse_terminated(Entry::parse, Token![,])?;
-                Self::Children(ident.span(), Children::Values(entries.into_iter().collect()))
+                let items = Target {
+                    scope: Scope::Item,
+                    ty: optional(item).1,
+                    ..target
+                };
+                Self::Children(ident.span(), Children::Values(Self::parse_list(&content, items)?))
             }
             "label" => {
                 input.call(syn::Ident::parse_any)?;
@@ -557,7 +605,7 @@ impl Arguments {
         }
     }
 
-    fn parse(self, ident: &syn::Ident, input: ParseStream<'_>) -> syn::Result<TokenStream> {
+    fn parse(self, ident: &syn::Ident, input: ParseStream<'_>, target: Target<'_>) -> syn::Result<TokenStream> {
         let rule = quote!(::laravel::validation::Rule);
         let usage = |span| syn::Error::new(span, self.usage(&ident.to_string()));
         let fix = |error: syn::Error| usage(error.span());
@@ -696,8 +744,14 @@ impl Arguments {
                 if !content.is_empty() {
                     return Err(usage(span));
                 }
-                let column = column.unwrap_or_else(|| quote!(__laravel_field_column));
-                let ty = quote!(__laravel_field_type);
+                let column = match column {
+                    Some(column) => column,
+                    None => {
+                        let column = target.column()?;
+                        quote!(#column)
+                    }
+                };
+                let ty = target.ty;
                 // The constructors record their caller, so spanning them with the rule's name points
                 // database errors at the field's attribute rather than the derive.
                 let at = ident.span();
@@ -799,23 +853,6 @@ fn check_identifier(name: &LitStr) -> syn::Result<()> {
         ));
     }
     Ok(())
-}
-
-/// Replace the field placeholders in database rules with the field's type and default column.
-fn bind_field(tokens: TokenStream, ty: &Type, column: &str) -> TokenStream {
-    tokens
-        .into_iter()
-        .map(|token| match token {
-            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_type" => quote!(#ty),
-            proc_macro2::TokenTree::Ident(ident) if ident == "__laravel_field_column" => quote!(#column),
-            proc_macro2::TokenTree::Group(group) => {
-                let mut bound = proc_macro2::Group::new(group.delimiter(), bind_field(group.stream(), ty, column));
-                bound.set_span(group.span());
-                quote!(#bound)
-            }
-            token => quote!(#token),
-        })
-        .collect()
 }
 
 fn check_scheme(scheme: &LitStr) -> syn::Result<()> {
@@ -1080,26 +1117,6 @@ impl ParsedRules {
                     self.children = Some(children);
                 }
             }
-        }
-        Ok(())
-    }
-
-    /// Bind database rules to the field's type, and default their column to the field's Rust name.
-    fn bind_field(&mut self, ty: &Type, column: &str, field: &syn::Ident) -> syn::Result<()> {
-        if self
-            .rules
-            .iter()
-            .any(|rule| rule.to_string().contains("__laravel_field_column"))
-        {
-            check_identifier(&LitStr::new(column, field.span())).map_err(|_| {
-                syn::Error::new(
-                    field.span(),
-                    format!("`{column}` isn't a column name; name the column, as in `unique(\"table\", \"column\")`"),
-                )
-            })?;
-        }
-        for rule in &mut self.rules {
-            *rule = bind_field(std::mem::take(rule), ty, column);
         }
         Ok(())
     }
