@@ -1,7 +1,14 @@
+use std::borrow::Cow;
 use std::fmt;
 
+use axum::response::{IntoResponse, Response};
+use http::StatusCode;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::error::Error;
+use crate::http::{Redirect, Request};
 
 /// Input validation failures, with messages by field, such as `user.email`.
 /// For HTTP requests, the JSON response has a `422 Unprocessable Content`
@@ -122,6 +129,33 @@ impl fmt::Display for InvalidInput {
 }
 
 impl std::error::Error for InvalidInput {}
+
+/// The built-in rendering of invalid input: JSON with the field messages, or a redirect back with
+/// the errors and old input for a browser form that has a session.
+pub(crate) fn render(error: &Error, request: &Request, status: StatusCode) -> Option<Response> {
+    let invalid = error.downcast_ref::<InvalidInput>()?;
+    if status.is_server_error() {
+        return None;
+    }
+
+    if request.expects_json() {
+        let body = json!({ "message": error.to_string(), "errors": invalid });
+        return Some((status, axum::Json(body)).into_response());
+    }
+    if status != StatusCode::UNPROCESSABLE_ENTITY || request.session().is_err() {
+        return None;
+    }
+
+    let input = crate::context::Context::current().and_then(|context| context.form_input());
+    let input = input.as_deref().unwrap_or_else(|| request.all());
+    let errors = match input.get("_form").and_then(Value::as_str) {
+        Some(form) if !form.is_empty() => Cow::Owned(invalid.clone().for_form(form)),
+        _ => Cow::Borrowed(invalid),
+    };
+
+    let redirect = Redirect::back().with_errors(errors).with_input(input);
+    Some(crate::http::IntoResponse::into_response(redirect).into_http())
+}
 
 /// Fail with an [`InvalidInput`] built from `field => message` pairs, by
 /// returning it from the current function, as `return Err(..)` would.

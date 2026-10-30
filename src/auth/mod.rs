@@ -63,7 +63,7 @@ use subtle::ConstantTimeEq;
 use self::guard::ErasedRequestUser;
 pub use self::guard::{Auth, Authenticated, PendingAttempt, PendingLogin};
 pub(crate) use self::guard::{AuthCache, RequestUser};
-pub(crate) use self::middleware::Unauthenticated;
+pub(crate) use self::middleware::redirect_guest;
 pub use self::middleware::{Authenticate, AuthenticateVia, EnsureEmailIsVerified, RedirectIfAuthenticated};
 pub(crate) use self::pages::Pages;
 #[doc(hidden)]

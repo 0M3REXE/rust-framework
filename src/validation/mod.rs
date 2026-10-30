@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 
 use crate::http::Request;
 
-mod invalid_input;
+pub(crate) mod invalid_input;
 #[doc(inline)]
 pub use crate::__invalid as invalid;
 pub use invalid_input::InvalidInput;

@@ -2,7 +2,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use http::Method;
+use http::{Method, StatusCode};
 
 use super::{AuthCache, ErasedGuard, INTENDED, Pages, Registry, RequestGuard, RequestUser};
 use crate::error::{Error, Result};
@@ -64,6 +64,22 @@ pub(super) fn reject_guest(request: &Request, pages: Pages) -> Result<Error> {
     let login = route_to(login.handler, ())?;
 
     Ok(Error::new(401, Unauthenticated { login: Some(login) }))
+}
+
+/// The built-in rendering of a rejected guest that a browser sent: a redirect to the login page.
+pub(crate) fn redirect_guest(
+    error: &Error,
+    _request: &Request,
+    status: StatusCode,
+) -> Option<axum::response::Response> {
+    let Unauthenticated { login: Some(login) } = error.downcast_ref()? else {
+        return None;
+    };
+    if status != StatusCode::UNAUTHORIZED {
+        return None;
+    }
+
+    Some(crate::http::IntoResponse::into_response(Redirect::to(login.clone())).into_http())
 }
 
 impl Authenticate {
