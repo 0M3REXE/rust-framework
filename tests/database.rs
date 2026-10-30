@@ -32,6 +32,10 @@ fn application() -> Application {
         .create()
 }
 
+async fn default_connection(app: &Application) -> laravel::Result<db::Connection<Sqlite>> {
+    app.resolve::<DatabaseManager>().await.default_connection()?.typed()
+}
+
 #[tokio::test]
 async fn raw_queries_bind_values_and_return_rows_counts_and_insert_ids() -> laravel::Result<()> {
     let app = application();
@@ -167,11 +171,7 @@ async fn named_connections_are_isolated_and_concurrent_lookups_share_a_pool() ->
 #[tokio::test]
 async fn transactions_commit_rollback_and_release_the_connection_on_drop() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -359,11 +359,7 @@ async fn read_write_application(sticky: bool) -> laravel::Result<(Application, t
             });
         })
         .create();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     sqlx::raw_sql("CREATE TABLE records (id INTEGER PRIMARY KEY, value INTEGER); INSERT INTO records VALUES (1, 41)")
         .execute(&connection.pool().await?)
         .await?;
@@ -391,11 +387,7 @@ async fn value(connection: &db::Connection<Sqlite>) -> laravel::Result<i64> {
 #[tokio::test]
 async fn read_write_routing_sticky_and_writer_overrides_match_operation_semantics() -> laravel::Result<()> {
     let (app, _directory) = read_write_application(true).await?;
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     let prepared_before_scope = connection.query("SELECT value FROM records WHERE id = 1");
     assert_eq!(value(&connection).await?, 41);
     app.scope(async || {
@@ -864,22 +856,26 @@ fn environment_defines_only_the_named_default_and_debug_redacts_credentials() {
     assert!(Config::default().database.connections.is_empty());
 }
 
-async fn record_after_commit(records: Arc<Mutex<Vec<i64>>>, value: i64) -> laravel::Result<()> {
-    db::after_commit(move || async move {
+/// An after-commit callback that appends `value` to `records`.
+fn push(
+    records: &Arc<Mutex<Vec<i64>>>,
+    value: i64,
+) -> impl FnOnce() -> std::future::Ready<laravel::Result<()>> + Send + 'static {
+    let records = Arc::clone(records);
+    move || {
         records.lock().unwrap().push(value);
-        Ok(())
-    })
-    .await
+        std::future::ready(Ok(()))
+    }
+}
+
+async fn record_after_commit(records: Arc<Mutex<Vec<i64>>>, value: i64) -> laravel::Result<()> {
+    db::after_commit(push(&records, value)).await
 }
 
 #[tokio::test]
 async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendants() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     let records = Arc::new(Mutex::new(Vec::new()));
     connection
         .transaction({
@@ -899,39 +895,15 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
                 child.commit().await?;
 
                 let mut failed = tx.begin().await?;
-                failed
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(30);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                failed.after_commit(push(&records, 30)).await?;
                 let grandchild = failed.begin().await?;
-                grandchild
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(40);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                grandchild.after_commit(push(&records, 40)).await?;
                 grandchild.commit().await?;
                 record_after_commit(Arc::clone(&records), 31).await?;
                 failed.rollback().await?;
 
                 let sibling = tx.begin().await?;
-                sibling
-                    .after_commit({
-                        let records = Arc::clone(&records);
-                        move || async move {
-                            records.lock().unwrap().push(50);
-                            Ok(())
-                        }
-                    })
-                    .await?;
+                sibling.after_commit(push(&records, 50)).await?;
                 record_after_commit(Arc::clone(&records), 51).await?;
                 sibling.commit().await?;
                 record_after_commit(Arc::clone(&records), 11).await?;
@@ -947,12 +919,7 @@ async fn after_commit_preserves_nested_order_and_discards_rolled_back_descendant
             let records = Arc::clone(&records);
             async move |tx| {
                 let child = tx.begin().await?;
-                child
-                    .after_commit(move || async move {
-                        records.lock().unwrap().push(60);
-                        Ok(())
-                    })
-                    .await?;
+                child.after_commit(push(&records, 60)).await?;
                 child.commit().await?;
                 Err(laravel::abort_with(400, "Rollback outer transaction"))
             }
@@ -1066,12 +1033,7 @@ async fn postgres_canceled_begin_discards_the_lease_and_canceled_savepoint_inval
     tx.query("INSERT INTO omega_canceled_records VALUES (2)")
         .insert()
         .await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(2);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 2)).await?;
     proxy.pause_next.store(true, Ordering::Release);
     let mut begin = Box::pin(tx.begin());
     tokio::time::timeout(Duration::from_secs(5), async {
@@ -1125,12 +1087,7 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
     tx.query("INSERT INTO omega_aborted_records VALUES (1)")
         .insert()
         .await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(1);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 1)).await?;
     assert!(
         tx.query("INSERT INTO omega_aborted_records VALUES (1)")
             .insert()
@@ -1160,12 +1117,7 @@ async fn postgres_caught_statement_error_cannot_commit_or_dispatch_callbacks() -
             .is_err()
     );
     child.rollback().await?;
-    let callbacks = Arc::clone(&records);
-    tx.after_commit(move || async move {
-        callbacks.lock().unwrap().push(2);
-        Ok(())
-    })
-    .await?;
+    tx.after_commit(push(&records, 2)).await?;
     tx.commit().await?;
     assert_eq!(*records.lock().unwrap(), [2]);
     assert_eq!(
@@ -1265,12 +1217,7 @@ async fn released_savepoint_contexts_forward_to_the_parent_and_other_connections
                     savepoint.commit().await?;
                     context.scope(record_after_commit(Arc::clone(&records), 3)).await?;
                     let child = db::connection_for::<Sqlite>("reporting")?.begin().await?;
-                    child
-                        .after_commit(move || async move {
-                            records.lock().unwrap().push(4);
-                            Ok(())
-                        })
-                        .await?;
+                    child.after_commit(push(&records, 4)).await?;
                     Ok(child)
                 }
             })
@@ -1442,11 +1389,7 @@ async fn callback_factory_restores_its_captured_application_context_even_for_man
     tx.commit().await?;
     assert_eq!(*records.lock().unwrap(), [1]);
 
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     let tx = connection.begin().await?;
     tx.after_commit(|| {
         assert!(laravel::context::Context::current().is_none());
@@ -1494,7 +1437,6 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
             } else {
                 None
             };
-            let records = Arc::clone(&records);
             record_after_commit(Arc::clone(&records), attempt).await?;
             tx.query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 1")
                 .update()
@@ -1522,12 +1464,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
                 waiting.await?;
             }
             let mut child = tx.begin().await?;
-            child
-                .after_commit(move || async move {
-                    records.lock().unwrap().push(100 + attempt);
-                    Ok(())
-                })
-                .await?;
+            child.after_commit(push(&records, 100 + attempt)).await?;
             child
                 .query("UPDATE omega_retry_records SET value = value + 1 WHERE id = 2")
                 .update()
@@ -1561,11 +1498,7 @@ async fn mysql_nested_deadlock_discards_the_lease_and_retries_the_root_transacti
 #[tokio::test]
 async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() -> laravel::Result<()> {
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE records (value INTEGER)")
         .statement()
@@ -1621,11 +1554,7 @@ async fn after_commit_failure_keeps_committed_data_and_never_retries_the_body() 
 async fn failed_commit_cancellation_and_panic_discard_callbacks_and_roll_back() -> laravel::Result<()> {
     use futures_util::FutureExt;
     let app = application();
-    let connection = app
-        .resolve::<DatabaseManager>()
-        .await
-        .default_connection()?
-        .typed::<Sqlite>()?;
+    let connection = default_connection(&app).await?;
     connection
         .query("CREATE TABLE parents (id INTEGER PRIMARY KEY)")
         .statement()
@@ -1710,16 +1639,10 @@ async fn retries_roll_back_busy_attempts_and_only_dispatch_successful_attempt_ca
             async move |tx| {
                 let attempt = attempts.fetch_add(1, Ordering::SeqCst) as i64 + 1;
                 let lock = Arc::clone(&lock);
-                let records = Arc::clone(&records);
                 tx.query("PRAGMA busy_timeout = 0").statement().await?;
                 record_after_commit(Arc::clone(&records), attempt).await?;
                 let child = tx.begin().await?;
-                child
-                    .after_commit(move || async move {
-                        records.lock().unwrap().push(100 + attempt);
-                        Ok(())
-                    })
-                    .await?;
+                child.after_commit(push(&records, 100 + attempt)).await?;
                 child.commit().await?;
                 let result = tx
                     .query("UPDATE records SET value = value + 1 WHERE id = 1")
