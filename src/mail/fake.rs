@@ -1,11 +1,12 @@
 use std::any::{TypeId, type_name};
 use std::fmt;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use super::{Email, MailManager, Mailable};
 use crate::context::Context;
+use crate::testing::{FakeGuard, FakeStack};
 use crate::time::ExactDuration;
 
 /// Record email instead of sending it, for tests.
@@ -34,25 +35,16 @@ use crate::time::ExactDuration;
 #[track_caller]
 pub fn fake() -> MailFake {
     let manager = MailManager::of(&Context::expect("laravel::mail::fake()"));
-    let recording = Arc::new(Recording::default());
-    manager
-        .fakes
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::clone(&recording));
 
     MailFake {
-        fakes: Arc::clone(&manager.fakes),
-        recording,
+        recording: manager.fakes.push(),
     }
 }
 
 /// Recorded email, with assertions by mailable type. [`fake`] returns one.
 #[must_use = "bind the mail fake to a name, as in `let mail = mail::fake();`, because dropping it restores sending, and `let _ = ..` drops it straight away"]
 pub struct MailFake {
-    fakes: Arc<Fakes>,
-    recording: Arc<Recording>,
+    recording: FakeGuard<Recording>,
 }
 
 impl MailFake {
@@ -225,16 +217,6 @@ impl fmt::Debug for MailFake {
     }
 }
 
-impl Drop for MailFake {
-    fn drop(&mut self) {
-        self.fakes
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(|recording| !Arc::ptr_eq(recording, &self.recording));
-    }
-}
-
 /// A queued email that [`MailFake`] recorded, with the queue connection, queue, and delay its
 /// delivery job would have used. It dereferences to the [`Email`].
 #[derive(Debug, Clone)]
@@ -290,17 +272,10 @@ pub(super) enum Delivery {
     Queued(QueuedEmail),
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct Fakes(Mutex<Vec<Arc<Recording>>>);
-
-impl Fakes {
-    pub(super) fn active(&self) -> Option<Arc<Recording>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).last().cloned()
-    }
-}
+pub(crate) type Fakes = FakeStack<Recording>;
 
 #[derive(Debug, Default)]
-pub(super) struct Recording(Mutex<Vec<Record>>);
+pub(crate) struct Recording(Mutex<Vec<Record>>);
 
 #[derive(Debug)]
 struct Record {
