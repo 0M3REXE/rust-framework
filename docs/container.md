@@ -71,7 +71,7 @@ async fn stripe(config: Section<StripeConfig>, http: Inject<HttpClient>) -> lara
 
 There's nothing to add to `src/app.rs`, and handlers can now take an `Inject<Stripe>`. The function runs the first time something resolves `Stripe`, like any [singleton](#singletons). If it fails, Laravel Omega reports the error and tries again on the next resolution. The container resolves the arguments in order.
 
-Put service functions anywhere in your application, such as `src/services/`, as long as their module is declared with `mod`. Laravel Omega finds them in your application's library, the crate that the skeleton's `Cargo.toml` names `app`. They're plain functions too, so you can call one yourself, such as in a test.
+Put service functions anywhere in your application, such as `src/services/`, as long as their module is declared with `mod`. Laravel Omega finds them in your application's library, the crate that the skeleton's `Cargo.toml` names `app`. They're plain functions too, so you can call one yourself, such as in a test. Pass an `Inject<T>` argument as `Arc::new(service).into()`.
 
 An argument can also be an `Arc<T>` for another service, or the `Container` itself for decisions made while building, such as a dependency that only some configurations need:
 
@@ -312,8 +312,10 @@ app.instance_as(Arc::new(MemoryCache::new()) as Arc<dyn CacheStore>);
 | --- | --- | --- |
 | `instance` | `T` | `T` |
 | `singleton` | `Result<T>` | `T` |
+| `bind` | `Result<T>` | `T` |
 | `instance_as` | `Arc<T>` | `T` |
 | `singleton_as` | `Result<Arc<T>>` | `T` |
+| `bind_as` | `Result<Arc<T>>` | `T` |
 
 `instance(arc)` registers the value under its own type, `Arc<T>`. Use the `_as` methods when `T` itself should be the key.
 
