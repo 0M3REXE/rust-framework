@@ -19,7 +19,7 @@ use crate::config::Config;
 use crate::context::{self, Context};
 use crate::error::{Error, Result};
 use crate::exceptions::panic;
-use crate::type_map::Shared;
+use crate::type_map::Erased;
 
 struct Slot {
     product: Product,
@@ -28,7 +28,7 @@ struct Slot {
 }
 
 enum Kind {
-    Instance(Shared),
+    Instance(Erased),
     Singleton(Factory, Mutex<State>),
     Transient(Factory),
 }
@@ -39,10 +39,10 @@ enum State {
     /// waiting doesn't cancel it for the others, and a build nobody awaits still finishes, which
     /// lets go of the application its factory's context holds.
     Building(Build),
-    Built(Shared),
+    Built(Erased),
 }
 
-type Build = future::Shared<BoxFuture<'static, Result<Shared>>>;
+type Build = future::Shared<BoxFuture<'static, Result<Erased>>>;
 
 impl Slot {
     fn new(binding: Binding) -> Self {
@@ -60,7 +60,7 @@ impl Slot {
         }
     }
 
-    fn built(&self) -> Option<Shared> {
+    fn built(&self) -> Option<Erased> {
         match &self.kind {
             Kind::Instance(service) => Some(Arc::clone(service)),
             Kind::Singleton(_, state) => match &*state.lock().unwrap_or_else(PoisonError::into_inner) {
@@ -290,7 +290,7 @@ impl Services {
         drop(replaced);
     }
 
-    async fn build(&self, slot: &Arc<Slot>, factory: &Factory, state: &Mutex<State>) -> Result<Shared> {
+    async fn build(&self, slot: &Arc<Slot>, factory: &Factory, state: &Mutex<State>) -> Result<Erased> {
         let build = {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
 
@@ -345,7 +345,7 @@ impl Services {
         slot: &Arc<Slot>,
         factory: &Factory,
         scope: BuildScope,
-    ) -> impl Future<Output = Result<Shared>> + Send + 'static {
+    ) -> impl Future<Output = Result<Erased>> + Send + 'static {
         let factory = Arc::clone(factory);
         let container = Container {
             config: Arc::clone(&self.0.config),
@@ -385,7 +385,7 @@ fn missing(name: &str, dependent: Option<&Product>) -> Error {
 }
 
 /// The service a slot holds, as the type it's registered under.
-fn downcast<T: ?Sized + 'static>(service: &Shared) -> Arc<T> {
+fn downcast<T: ?Sized + 'static>(service: &Erased) -> Arc<T> {
     service
         .downcast_ref::<Arc<T>>()
         .cloned()

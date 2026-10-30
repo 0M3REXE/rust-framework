@@ -21,13 +21,13 @@ use crate::http::MiddlewareConfig;
 use crate::schedule::Schedule;
 use crate::session::Drivers;
 use crate::task::Ticks;
-use crate::type_map::Shared;
+use crate::type_map::Erased;
 use crate::view::ViewConfig;
 
-pub(super) type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Shared>> + Send + Sync>;
+pub(super) type Factory = Arc<dyn Fn(Container) -> BoxFuture<'static, Result<Erased>> + Send + Sync>;
 
 pub(super) enum Source {
-    Instance(Shared),
+    Instance(Erased),
     Singleton(Factory),
     Transient(Factory),
 }
@@ -449,7 +449,7 @@ impl Registrar {
     {
         let factory: Factory = Arc::new(move |container| {
             let built = factory(container);
-            Box::pin(async move { Ok(Arc::new(built.await?) as Shared) })
+            Box::pin(async move { Ok(Arc::new(built.await?) as Erased) })
         });
 
         self.register::<T>(match lifetime {
