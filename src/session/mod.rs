@@ -39,7 +39,8 @@ use serde_json::{Map, Value};
 
 pub use self::drivers::Drivers;
 pub use self::middleware::StartSession;
-pub use self::store::{FileStore, Identity, MemoryStore, SessionStore, Write};
+use self::store::FileStore;
+pub use self::store::{Identity, MemoryStore, SessionStore, Write};
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::str::try_random;
