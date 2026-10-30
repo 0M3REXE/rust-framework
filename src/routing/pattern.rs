@@ -1,4 +1,4 @@
-use super::table::Segment;
+use std::fmt::{self, Write};
 
 pub(super) fn paths(uri: &str) -> Result<Vec<String>, String> {
     if let Some(segment) = uri.split('/').find(|segment| segment.starts_with([':', '*'])) {
@@ -16,12 +16,19 @@ pub(super) fn paths(uri: &str) -> Result<Vec<String>, String> {
     let mut first_optional = None;
     for segment in uri.trim_start_matches('/').split('/') {
         if segment.contains('?') {
-            let Some(name) = segment
-                .strip_prefix('{')
-                .and_then(|name| name.strip_suffix("?}"))
-                .filter(|name| !name.is_empty() && !name.contains(['{', '}', '*', '?']))
-            else {
-                return Err("optional parameters must occupy a whole trailing segment: `{name?}`".to_owned());
+            let name = match Segment::parse(segment) {
+                Segment {
+                    text,
+                    placeholder: Some(placeholder),
+                } if text.is_empty()
+                    && placeholder.optional
+                    && !placeholder.wildcard
+                    && !placeholder.name.is_empty()
+                    && !placeholder.name.contains(['{', '}', '*', '?']) =>
+                {
+                    placeholder.name
+                }
+                _ => return Err("optional parameters must occupy a whole trailing segment: `{name?}`".to_owned()),
             };
             first_optional.get_or_insert(segments.len());
             segments.push(format!("{{{name}}}"));
@@ -85,4 +92,90 @@ pub(super) fn fallback_paths(uri: &str) -> Result<Vec<String>, String> {
         let prefix = encode(prefix);
         Ok(vec![prefix.clone(), format!("{prefix}/{{*fallback}}")])
     }
+}
+
+/// A segment of a route's URI: static text, then perhaps a placeholder, as in `post-{id}`.
+pub(super) struct Segment<'a> {
+    pub(super) text: String,
+    pub(super) placeholder: Option<Placeholder<'a>>,
+}
+
+impl<'a> Segment<'a> {
+    pub(super) fn parse(segment: &'a str) -> Self {
+        let mut text = String::new();
+        let mut characters = segment.char_indices().peekable();
+
+        while let Some((index, character)) = characters.next() {
+            match character {
+                '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => text.push(character),
+                '{' => {
+                    let placeholder = segment[index + 1..].strip_suffix('}').map(Placeholder::parse);
+                    return Self { text, placeholder };
+                }
+                _ => text.push(character),
+            }
+        }
+
+        Self {
+            text,
+            placeholder: None,
+        }
+    }
+
+    fn encoded(&self) -> String {
+        let mut encoded = encode_text(&self.text);
+        if let Some(placeholder) = &self.placeholder {
+            let _ = write!(encoded, "{placeholder}");
+        }
+        encoded
+    }
+}
+
+/// A placeholder between braces: `{name}`, the wildcard `{*name}` that spans
+/// segments, or the optional `{name?}`.
+pub(super) struct Placeholder<'a> {
+    pub(super) name: &'a str,
+    pub(super) wildcard: bool,
+    pub(super) optional: bool,
+}
+
+impl<'a> Placeholder<'a> {
+    /// The placeholder written between braces. Whether its name is valid is up to the caller.
+    pub(super) fn parse(placeholder: &'a str) -> Self {
+        let (name, optional) = placeholder
+            .strip_suffix('?')
+            .map_or((placeholder, false), |name| (name, true));
+        let (name, wildcard) = name.strip_prefix('*').map_or((name, false), |name| (name, true));
+
+        Self {
+            name,
+            wildcard,
+            optional,
+        }
+    }
+}
+
+impl fmt::Display for Placeholder<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let wildcard = if self.wildcard { "*" } else { "" };
+        let optional = if self.optional { "?" } else { "" };
+        write!(f, "{{{wildcard}{}{optional}}}", self.name)
+    }
+}
+
+/// Percent-encode a route's static text as browsers do in a path, with
+/// uppercase hex. Other characters, including `%`, stay as written.
+pub(super) fn encode_text(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+
+    for byte in text.bytes() {
+        if byte <= b' ' || byte >= 0x7F || matches!(byte, b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}')
+        {
+            let _ = write!(encoded, "%{byte:02X}");
+        } else {
+            encoded.push(byte as char);
+        }
+    }
+
+    encoded
 }

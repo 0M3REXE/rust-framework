@@ -1,6 +1,5 @@
 use std::any::TypeId;
 use std::collections::HashMap;
-use std::fmt::Write;
 use std::panic::Location;
 use std::path::Path;
 use std::sync::Arc;
@@ -20,6 +19,7 @@ use super::assets::{Assets, ServeAssets};
 use super::dispatch::DomainParams;
 use super::domain::Domain;
 use super::handler::{HandlerId, RouteHandler};
+use super::pattern::{Placeholder, Segment, encode_text};
 use super::router::{ANY, Route, Target, method_filter};
 use super::url::{Params, encode_segment};
 use crate::error::{Error, Result, abort};
@@ -345,18 +345,17 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
     let mut omitted = None;
 
     for segment in uri.split('/').filter(|segment| !segment.is_empty()) {
-        let Segment { text, parameter } = Segment::parse(segment);
-        let Some(parameter) = parameter else {
+        let Segment { text, placeholder } = Segment::parse(segment);
+        let Some(Placeholder {
+            name,
+            wildcard,
+            optional,
+        }) = placeholder
+        else {
             path.push('/');
             path.push_str(&encode_text(&text));
             continue;
         };
-        let (parameter, optional) = parameter
-            .strip_suffix('?')
-            .map_or((parameter, false), |name| (name, true));
-        let (name, wildcard) = parameter
-            .strip_prefix('*')
-            .map_or((parameter, false), |name| (name, true));
         let value = params.take(name).filter(|value| !value.is_empty());
         if optional && value.is_none() {
             omitted.get_or_insert(name);
@@ -386,61 +385,6 @@ fn fill<'a>(uri: &'a str, params: &mut Params) -> std::result::Result<String, Un
     }
 
     Ok(path)
-}
-
-pub(super) struct Segment<'a> {
-    text: String,
-    pub(super) parameter: Option<&'a str>,
-}
-
-impl<'a> Segment<'a> {
-    pub(super) fn parse(segment: &'a str) -> Self {
-        let mut text = String::new();
-        let mut characters = segment.char_indices().peekable();
-
-        while let Some((index, character)) = characters.next() {
-            match character {
-                '{' | '}' if characters.next_if(|(_, next)| *next == character).is_some() => text.push(character),
-                '{' => {
-                    let parameter = segment[index + 1..].strip_suffix('}');
-                    return Self { text, parameter };
-                }
-                _ => text.push(character),
-            }
-        }
-
-        Self { text, parameter: None }
-    }
-
-    pub(super) fn name(&self) -> Option<&'a str> {
-        self.parameter
-            .map(|parameter| parameter.trim_start_matches('*').trim_end_matches('?'))
-    }
-
-    pub(super) fn encoded(&self) -> String {
-        let mut encoded = encode_text(&self.text);
-        if let Some(parameter) = self.parameter {
-            let _ = write!(encoded, "{{{parameter}}}");
-        }
-        encoded
-    }
-}
-
-/// Percent-encode a route's static text as browsers do in a path, with
-/// uppercase hex. Other characters, including `%`, stay as written.
-fn encode_text(text: &str) -> String {
-    let mut encoded = String::with_capacity(text.len());
-
-    for byte in text.bytes() {
-        if byte <= b' ' || byte >= 0x7F || matches!(byte, b'"' | b'#' | b'<' | b'>' | b'?' | b'^' | b'`' | b'{' | b'}')
-        {
-            let _ = write!(encoded, "%{byte:02X}");
-        } else {
-            encoded.push(byte as char);
-        }
-    }
-
-    encoded
 }
 
 #[derive(Default)]
@@ -747,7 +691,10 @@ fn validate(routes: &[(Option<Group>, Route)], domain: Option<&Domain>, problems
         let path_parameters: Vec<_> = route
             .uri
             .split('/')
-            .filter_map(|segment| Some((Segment::parse(segment).name()?, segment.ends_with("?}"))))
+            .filter_map(|segment| {
+                let placeholder = Segment::parse(segment).placeholder?;
+                Some((placeholder.name, placeholder.optional))
+            })
             .collect();
         if let Some(domain) = domain {
             for name in domain
