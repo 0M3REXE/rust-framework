@@ -371,6 +371,29 @@ async fn retries_wait_between_attempts_until_one_succeeds() {
 }
 
 #[tokio::test]
+async fn retries_of_allowed_stray_requests_wait_between_attempts() {
+    let (url, hits) = server().await;
+    let app = application();
+    app.scope(async || {
+        let _http = client::fake().allow_stray_requests([format!("{url}/*")]);
+        let started = std::time::Instant::now();
+        let response = client::get(format!("{url}/flaky"))
+            .retry(3, 100.milliseconds())
+            .await
+            .unwrap();
+
+        assert_eq!(response.text(), "finally");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn exhausted_retries_return_the_last_error() {
     for times in [0, 1, 2] {
         let (url, hits) = server().await;

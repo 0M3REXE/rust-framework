@@ -319,14 +319,13 @@ impl Client {
     async fn attempts(&self, request: &Prepared, fakes: &Fakes) -> Result<StreamedResponse, Error> {
         let mut attempt = 1;
         loop {
-            let fake = fakes.active();
-            let outcome = self.attempt(request, fake.as_deref()).await;
+            let (outcome, faked) = self.attempt(request, fakes.active().as_deref()).await;
 
             if let (Some(retry), Err(error @ (Error::Connection(_) | Error::Status(_)))) = (request.retry, &outcome)
                 && attempt < retry.times
                 && request.retry_when.as_ref().is_none_or(|when| when(error, attempt))
             {
-                if fake.is_none() {
+                if !faked {
                     tokio::time::sleep(retry.backoff.delay(attempt)).await;
                 }
                 attempt += 1;
@@ -337,18 +336,22 @@ impl Client {
         }
     }
 
-    async fn attempt(&self, request: &Prepared, fake: Option<&Recording>) -> Result<StreamedResponse, Error> {
+    /// Send one attempt, and say whether a fake answered it rather than the network.
+    async fn attempt(&self, request: &Prepared, fake: Option<&Recording>) -> (Result<StreamedResponse, Error>, bool) {
         let started = Instant::now();
-        let (outcome, sent) = match fake {
-            None => (self.dispatch(request).await, None),
+        let (outcome, faked, sent) = match fake {
+            None => (self.dispatch(request).await, false, None),
             Some(recording) => {
-                let sent = request.body.snapshot(request.head.clone()).await?;
-                let outcome = match recording.answer(&sent) {
-                    Answer::Faked(outcome) => outcome.map(StreamedResponse::from),
-                    Answer::Allowed => self.dispatch(request).await,
-                    Answer::Stray(error) => return Err(error),
+                let sent = match request.body.snapshot(request.head.clone()).await {
+                    Ok(sent) => sent,
+                    Err(error) => return (Err(error), true),
                 };
-                (outcome, Some((recording, sent)))
+                let (outcome, faked) = match recording.answer(&sent) {
+                    Answer::Faked(outcome) => (outcome.map(StreamedResponse::from), true),
+                    Answer::Allowed => (self.dispatch(request).await, false),
+                    Answer::Stray(error) => return (Err(error), true),
+                };
+                (outcome, faked, Some((recording, sent)))
             }
         };
         let outcome = match outcome {
@@ -369,10 +372,12 @@ impl Client {
             }
         }
 
-        match outcome {
+        let outcome = match outcome {
             Ok(response) if request.rejects(&response) => Err(Error::Status(Box::new(response.so_far()))),
             outcome => outcome,
-        }
+        };
+
+        (outcome, faked)
     }
 
     async fn dispatch(&self, request: &Prepared) -> Result<StreamedResponse, Error> {
