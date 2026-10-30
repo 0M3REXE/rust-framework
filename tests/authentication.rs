@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use laravel::OrAbort;
 use laravel::auth::{
-    self, Auth, Authenticatable, Authenticate, Authenticated, Passwords, RedirectIfAuthenticated, RequestGuard,
-    ResetPasswordEmail, UserProvider,
+    self, Auth, Authenticatable, Authenticate, Authenticated, EmailVerification, EnsureEmailIsVerified,
+    MustVerifyEmail, Passwords, RedirectIfAuthenticated, RequestGuard, ResetPasswordEmail, UserProvider,
+    VerificationEmail,
 };
 use laravel::axum::extract::FromRequestParts;
 use laravel::axum::http::request::Parts;
@@ -16,14 +17,16 @@ use laravel::http::NoContent;
 use laravel::mail::{self, Address};
 use laravel::testing::TestResponse;
 use laravel::testing::prelude::*;
+use laravel::time::Timestamp;
 use laravel::validation::{Rule, Rules, Valid, ValidRequest, Validate, ValidatesRequest};
 use serde::Deserialize;
 use serde_json::json;
 
-#[derive(Clone, Debug, Authenticatable)]
+#[derive(Clone, Debug, Authenticatable, MustVerifyEmail)]
 struct User {
     id: u64,
     email: String,
+    email_verified_at: Option<Timestamp>,
     password: Option<PasswordHash>,
     remember_token: Option<String>,
 }
@@ -47,6 +50,7 @@ impl Users {
         users.push(User {
             id,
             email: email.to_owned(),
+            email_verified_at: None,
             password,
             remember_token: None,
         });
@@ -89,6 +93,13 @@ impl UserProvider for Users {
 
     async fn update_remember_token(&self, user: &User, token: &str) -> laravel::Result<()> {
         self.update(user.id, |user| user.remember_token = Some(token.to_owned()));
+        Ok(())
+    }
+
+    async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
+        self.update(user.id, |user| {
+            user.email_verified_at = Some(laravel::now().timestamp())
+        });
         Ok(())
     }
 }
@@ -213,6 +224,31 @@ async fn dashboard(user: Authenticated<User>) -> String {
 
 async fn billing(user: Authenticated<User>) -> String {
     format!("Billing for {}", user.email)
+}
+
+async fn settings(user: Authenticated<User>) -> String {
+    format!("Settings for {}", user.email)
+}
+
+#[auth::page(verification_notice)]
+async fn verification_notice(user: Authenticated<User>) -> String {
+    format!("Check {} for a verification link", user.email)
+}
+
+async fn resend_verification(
+    user: Authenticated<User>,
+    verification: EmailVerification<User>,
+) -> laravel::Result<Redirect> {
+    verification.send_link(&user).await?;
+
+    Ok(Redirect::back())
+}
+
+#[auth::page(verify_email)]
+async fn verify_email(verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+    verification.verify().await?;
+
+    Ok(Redirect::intended(dashboard, ()))
 }
 
 async fn me(user: Authenticated<User>) -> String {
@@ -389,6 +425,15 @@ fn configure(users: &Arc<Users>) -> ApplicationBuilder {
                 route.post("/login", login);
                 route.get("/dashboard", dashboard).middleware(Authenticate);
                 route.get("/billing", billing);
+                route
+                    .get("/settings", settings)
+                    .middleware(Authenticate)
+                    .middleware(EnsureEmailIsVerified);
+                route.middleware(Authenticate).group(|route| {
+                    route.get("/verify-email", verification_notice);
+                    route.post("/verify-email", resend_verification);
+                });
+                route.get("/verify-email/{id}/{hash}", verify_email);
                 route.get("/whoami", whoami);
                 route.post("/logout-and-ask", logout_and_ask);
                 route
@@ -928,7 +973,7 @@ async fn reset_link(app: &Application, email: &str) -> Option<(String, String)> 
         .assert_redirect()
         .assert_session_missing("errors");
 
-    let link = link_in(mail.queued::<ResetPasswordEmail>().first()?.text()?);
+    let link = link_in(mail.queued::<ResetPasswordEmail>().first()?.text()?, "/reset-password/");
     let path = link
         .strip_prefix("http://localhost")
         .expect("the link is the application's");
@@ -938,11 +983,11 @@ async fn reset_link(app: &Application, email: &str) -> Option<(String, String)> 
     Some((token.to_owned(), email.to_owned()))
 }
 
-/// The reset link in a reset email's text.
-fn link_in(text: &str) -> String {
+/// The link to a path starting with `prefix` in an email's text.
+fn link_in(text: &str, prefix: &str) -> String {
     let start = text
-        .find("http://localhost/reset-password/")
-        .expect("the email has a reset link");
+        .find(&format!("http://localhost{prefix}"))
+        .expect("the email has the link");
 
     text[start..].split_whitespace().next().unwrap().to_owned()
 }
@@ -1116,19 +1161,19 @@ async fn reset_emails_go_to_the_user_with_a_link_that_expires_in_an_hour() {
 
 #[tokio::test]
 async fn reset_emails_need_a_reset_page() {
-    let users = Arc::new(Users::default());
-    users.add("taylor@example.com", None);
     let app = Application::configure()
         .for_testing(env!("CARGO_MANIFEST_DIR"))
-        .with_services(move |app| {
-            app.instance_as(users);
+        .with_services(|app| {
+            app.instance(Members);
         })
         .with_auth(|auth, _| {
-            auth.session::<Users>();
+            auth.session::<Members>();
         })
         .with_routing(|routing, _| {
             routing.web(|route| {
-                route.post("/forgot-password", send_reset_link);
+                route.post("/forgot-password", async |passwords: Passwords<Member>| {
+                    passwords.send_reset_link("nobody@example.com").await
+                });
             });
         })
         .create();
@@ -1254,4 +1299,289 @@ fn derived_users_read_the_fields_marked_with_auth() {
     assert_eq!(member.auth_password().map(PasswordHash::as_str), Some("$2y$04$hash"));
     assert_eq!(member.remember_token(), Some("token"));
     let _ = (member.id, member.password);
+}
+
+/// Ask for a verification link in the session that `session` holds, and return the link's path.
+async fn verification_link(app: &Application, session: &TestResponse) -> String {
+    let mail = app.scope(async || mail::fake()).await;
+
+    app.post("/verify-email")
+        .with_cookies_from(session)
+        .await
+        .assert_redirect();
+
+    let email = mail.queued::<VerificationEmail>();
+    let email = email.first().expect("a link is sent");
+    assert!(email.has_to("taylor@example.com"));
+    assert_eq!(email.subject(), "Verify your email address");
+    let text = email.text().expect("the email has text");
+    assert!(text.contains("This link expires in 60 minutes."), "{text}");
+
+    link_in(text, "/verify-email/")
+        .strip_prefix("http://localhost")
+        .expect("the link is the application's")
+        .to_owned()
+}
+
+#[tokio::test]
+async fn unverified_users_verify_their_email_and_arrive_at_the_page_they_wanted() {
+    let (app, users) = with_taylor().await;
+    let session = log_in(&app, "secret-password", false).await;
+
+    app.get("/settings?tab=profile")
+        .with_cookies_from(&session)
+        .await
+        .assert_redirect_to("http://localhost/verify-email");
+    app.get("/settings")
+        .with_cookies_from(&session)
+        .header("accept", "application/json")
+        .await
+        .assert_forbidden()
+        .assert_see("Your email address is not verified.");
+
+    let link = verification_link(&app, &session).await;
+    assert!(link.starts_with("/verify-email/1/"), "{link}");
+    app.get(&link)
+        .with_cookies_from(&session)
+        .await
+        .assert_redirect_to("http://localhost/settings?tab=profile");
+    assert!(users.get("taylor@example.com").email_verified_at.is_some());
+
+    app.get("/settings")
+        .with_cookies_from(&session)
+        .await
+        .assert_ok()
+        .assert_see("Settings for taylor@example.com");
+
+    let mail = app.scope(async || mail::fake()).await;
+    app.post("/verify-email")
+        .with_cookies_from(&session)
+        .await
+        .assert_redirect();
+    mail.assert_nothing_sent();
+    app.get(&link)
+        .with_cookies_from(&session)
+        .await
+        .assert_redirect_to("http://localhost/dashboard");
+}
+
+#[tokio::test]
+async fn guests_who_open_a_verification_link_log_in_and_come_back_to_it() {
+    let (app, users) = with_taylor().await;
+    let link = verification_link(&app, &log_in(&app, "secret-password", false).await).await;
+
+    let guest = app.get(&link).await;
+    guest.assert_redirect_to("http://localhost/login");
+    assert!(users.get("taylor@example.com").email_verified_at.is_none());
+
+    let response = app
+        .post("/login")
+        .with_cookies_from(&guest)
+        .form(json!({ "email": "taylor@example.com", "password": "secret-password" }))
+        .await;
+    response.assert_redirect_to(&format!("http://localhost{link}"));
+
+    app.get(&link)
+        .with_cookies_from(&response)
+        .await
+        .assert_redirect_to("http://localhost/dashboard");
+    assert!(users.get("taylor@example.com").email_verified_at.is_some());
+}
+
+#[tokio::test]
+async fn verification_links_fail_when_changed_expired_or_not_for_this_user_and_address() {
+    let (app, users) = with_taylor().await;
+    users.add("jess@example.com", None);
+    let link = verification_link(&app, &log_in(&app, "secret-password", false).await).await;
+
+    let changed = link.replacen("/verify-email/1/", "/verify-email/2/", 1);
+    app.get(&changed)
+        .acting_as(&users.get("jess@example.com"))
+        .await
+        .assert_forbidden()
+        .assert_see("Invalid signature.");
+
+    app.get(&link)
+        .acting_as(&users.get("jess@example.com"))
+        .await
+        .assert_forbidden()
+        .assert_see("This verification link is invalid.");
+
+    users.update(1, |user| user.email = "otwell@example.com".to_owned());
+    app.get(&link)
+        .acting_as(&users.get("otwell@example.com"))
+        .await
+        .assert_forbidden()
+        .assert_see("This verification link is invalid.");
+
+    users.update(1, |user| user.email = "taylor@example.com".to_owned());
+    app.travel(61.minutes());
+    app.get(&link)
+        .acting_as(&users.get("taylor@example.com"))
+        .await
+        .assert_forbidden()
+        .assert_see("This link has expired.");
+
+    assert!(users.get("taylor@example.com").email_verified_at.is_none());
+    assert!(users.get("jess@example.com").email_verified_at.is_none());
+}
+
+/// A user type that doesn't derive `MustVerifyEmail`.
+#[derive(Clone, Authenticatable)]
+struct Member {
+    id: u64,
+    password: Option<PasswordHash>,
+    remember_token: Option<String>,
+}
+
+struct Members;
+
+impl From<&Member> for Address {
+    fn from(member: &Member) -> Self {
+        Self::new(format!("member-{}@example.com", member.id))
+    }
+}
+
+impl UserProvider for Members {
+    type User = Member;
+
+    async fn find(&self, id: &u64) -> laravel::Result<Option<Member>> {
+        Ok(Some(Member {
+            id: *id,
+            password: None,
+            remember_token: None,
+        }))
+    }
+
+    async fn find_for_login(&self, _: &str) -> laravel::Result<Option<Member>> {
+        Ok(None)
+    }
+
+    async fn update_password(&self, _: &Member, _: &PasswordHash) -> laravel::Result<()> {
+        Ok(())
+    }
+
+    async fn update_remember_token(&self, _: &Member, _: &str) -> laravel::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn users_whose_type_doesnt_verify_emails_pass_ensure_email_is_verified() {
+    let app = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>();
+        })
+        .with_routing(|routing, _| {
+            routing.web(|route| {
+                route
+                    .get("/settings", async |member: Authenticated<Member>| {
+                        format!("Settings for {}", member.id)
+                    })
+                    .middleware(Authenticate)
+                    .middleware(EnsureEmailIsVerified);
+            });
+        })
+        .create();
+    let member = Member {
+        id: 7,
+        password: None,
+        remember_token: None,
+    };
+
+    app.get("/settings")
+        .acting_as(&member)
+        .await
+        .assert_ok()
+        .assert_see("Settings for 7");
+}
+
+/// The panic a test request gets from an application whose auth pages are invalid, or an empty
+/// string when the request is served.
+async fn serving_problems(app: Application) -> String {
+    let served = tokio::spawn(async move {
+        app.get("/login").await;
+    })
+    .await;
+
+    match served {
+        Ok(()) => String::new(),
+        Err(error) => *error.into_panic().downcast::<String>().expect("the panic is a message"),
+    }
+}
+
+#[tokio::test]
+async fn verification_pages_and_the_derive_need_each_other_to_serve_requests() {
+    let routes = |verify_route: &'static str| {
+        move |routing: &mut laravel::foundation::Routing, _: &laravel::config::Config| {
+            routing.web(|route| {
+                route.get("/login", show_login);
+                route.get("/dashboard", dashboard);
+                route.get("/reset-password/{token}", show_reset_password);
+                route.get("/verify-email", verification_notice);
+                route.get(verify_route, verify_email);
+            });
+        }
+    };
+
+    let members = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(|app| {
+            app.instance(Members);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Members>().discover(env!("CARGO_CRATE_NAME"));
+        })
+        .with_routing(routes("/verify-email/{id}/{hash}"))
+        .create();
+    let members = serving_problems(members).await;
+    assert!(
+        members.contains("::verify_email` is marked `#[auth::page(verify_email)]`")
+            && members.contains("::verification_notice` is marked `#[auth::page(verification_notice)]`")
+            && members.contains("derive `MustVerifyEmail` for the user type"),
+        "{members}"
+    );
+
+    let users = |verify_route| {
+        let users = Arc::new(Users::default());
+        Application::configure()
+            .for_testing(env!("CARGO_MANIFEST_DIR"))
+            .with_services(move |app| {
+                app.instance_as(users);
+            })
+            .with_auth(|auth, _| {
+                auth.session::<Users>().discover(env!("CARGO_CRATE_NAME"));
+            })
+            .with_routing(routes(verify_route))
+            .create()
+    };
+    let missing_hash = serving_problems(users("/verify-email/{id}")).await;
+    assert!(
+        missing_hash.contains("so its route needs the `{hash}` parameter, as in `/verify-email/{id}/{hash}`"),
+        "{missing_hash}"
+    );
+    assert_eq!(serving_problems(users("/verify-email/{id}/{hash}")).await, "");
+
+    let without_pages = Arc::new(Users::default());
+    let without_pages = Application::configure()
+        .for_testing(env!("CARGO_MANIFEST_DIR"))
+        .with_services(move |app| {
+            app.instance_as(without_pages);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .create();
+    without_pages.command("route:list").await.assert_successful();
+    let problems = serving_problems(without_pages).await;
+    assert!(
+        problems.contains(
+            "derives `MustVerifyEmail`, so verification links need a page to open: mark the handler of a route such as"
+        ),
+        "{problems}"
+    );
 }

@@ -33,14 +33,16 @@ const FAILED: &str = "These credentials do not match our records.";
 /// The session guard's remember cookie.
 const COOKIE: &str = "remember_web";
 
-/// The session guard's provider, for its user type.
+/// The session guard's provider, for its user type, and whether a user has verified their email,
+/// when the type derives `MustVerifyEmail`.
 pub(crate) struct Definition<U: Authenticatable> {
     pub(super) provider: ResolveProvider<U>,
+    verified: Option<fn(&dyn std::any::Any) -> bool>,
 }
 
 impl<U: Authenticatable> Definition<U> {
-    pub(crate) fn new(provider: ResolveProvider<U>) -> Self {
-        Self { provider }
+    pub(crate) fn new(provider: ResolveProvider<U>, verified: Option<fn(&dyn std::any::Any) -> bool>) -> Self {
+        Self { provider, verified }
     }
 }
 
@@ -63,6 +65,14 @@ impl<U: Authenticatable> ErasedGuard for Definition<U> {
 
     fn check_password<'a>(&'a self, request: &'a Request, password: &'a Password) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move { Auth::<U>::of(request.parts()).await?.check_password(password).await })
+    }
+
+    fn email_verified<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<Option<bool>>> {
+        Box::pin(async move {
+            let user = Auth::<U>::of(request.parts()).await?.user().await?;
+
+            Ok(user.map(|user| self.verified.is_none_or(|verified| verified(&user))))
+        })
     }
 }
 

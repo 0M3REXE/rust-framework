@@ -201,6 +201,7 @@ impl Application {
     ) -> std::io::Result<()> {
         let shared = Arc::clone(&self.shared);
         let result = async {
+            self.check_auth_pages().map_err(std::io::Error::other)?;
             self.boot()
                 .await
                 .map_err(|error| std::io::Error::other(error.for_boot("the application failed to boot".to_owned())))?;

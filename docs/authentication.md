@@ -5,7 +5,7 @@
     - [Your user type](#your-user-type)
     - [Your user provider](#your-user-provider)
     - [Registering the session guard](#registering-a-guard)
-    - [Marking the login, home, and reset pages](#marking-pages)
+    - [Marking pages](#marking-pages)
 - [Logging users in](#logging-users-in)
     - [Attempting a login](#attempting-a-login)
     - [Handling a failed login yourself](#handling-a-failed-login-yourself)
@@ -30,12 +30,19 @@
     - [Logging the user in after a reset](#logging-in-after-a-reset)
     - [Checking a link before showing the form](#checking-a-link)
     - [Where tokens are stored](#where-tokens-are-stored)
+- [Verifying email addresses](#verifying-email-addresses)
+    - [Setting up verification](#setting-up-verification)
+    - [Sending verification links](#sending-verification-links)
+    - [Verifying the email](#verifying-the-email)
+    - [Changing a user's email](#changing-the-email)
+    - [Requiring a verified email](#requiring-a-verified-email)
+    - [Customizing the verification email](#customizing-the-verification-email)
 - [Testing](#testing)
 
 <a name="introduction"></a>
 ## Introduction
 
-Laravel Omega handles logins, sessions, remember cookies, and password resets for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
+Laravel Omega handles logins, sessions, remember cookies, password resets, and email verification for you, so you can focus on your users. Once a user logs in, the [session](session.md) remembers them on every later request, and a remember cookie can keep them logged in after the session ends.
 
 You decide where users live and implement two traits that tell Laravel Omega how to find them. The `Auth` extractor then logs users in and out, and the `Authenticate` middleware protects routes:
 
@@ -131,7 +138,7 @@ impl UserProvider for Users {
 }
 ```
 
-`find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie.
+`find_for_login` finds the user for a login form. `find` loads the logged-in user on every later request, from the ID in the session or the remember cookie. If your users [verify their email](#setting-up-verification), the provider also implements `mark_email_as_verified`.
 
 To keep some users from logging in, leave them out of `find_for_login`'s query. To also log out users who are already logged in, such as when you suspend an account, leave them out of `find` too. A session or remember cookie whose user `find` doesn't return logs nobody in, and Laravel Omega removes it. With a nullable `suspended_at` column, both queries leave suspended users out:
 
@@ -164,9 +171,9 @@ An application has one session guard, for one user type. `Auth<User>`, `Authenti
 For roles such as administrators, store the role on your `User` and check it in a [policy](authorization.md). A [request guard](#request-guards) can authenticate requests without a session, such as from an API client.
 
 <a name="marking-pages"></a>
-### Marking the login, home, and reset pages
+### Marking pages
 
-Authentication sends users to three of your pages. Mark the handler of each page with `#[auth::page(..)]`:
+Authentication sends users to some of your pages. Mark the handler of each page with `#[auth::page(..)]`:
 
 ```rust
 use laravel::auth;
@@ -182,16 +189,18 @@ pub async fn show_login() -> laravel::Result<Response> {
 | `#[auth::page(login)]` | The login page | [`Authenticate`](#redirecting-guests), for guests |
 | `#[auth::page(home)]` | The logged-in user's home, such as a dashboard | [`RedirectIfAuthenticated`](#pages-for-guests-only), for logged-in users |
 | `#[auth::page(reset_password)]` | The form that sets a new password | The link in [password reset emails](#sending-reset-links) |
+| `#[auth::page(verification_notice)]` | The page that asks the user to verify their email | [`EnsureEmailIsVerified`](#requiring-a-verified-email), for users who haven't |
+| `#[auth::page(verify_email)]` | The handler that verifies the email | The link in [verification emails](#sending-verification-links) |
 
 The attribute doesn't change the handler, so route it and link to it as usual. Laravel Omega finds marked handlers anywhere in your application's `app` library. A package, or an application whose library has another name, adds its marked handlers with `auth.discover(env!("CARGO_CRATE_NAME"))` in `with_auth`.
 
-The application fails to start in these cases:
+The application fails to start when you mark two handlers as the same page. It also refuses to serve requests, from `serve` or from a test request, in these cases:
 
-- You mark two handlers as the same page.
 - No route uses a marked handler.
-- The route of the `reset_password` page has no `{token}` parameter.
+- The route of the `reset_password` page has no `{token}` parameter, or the route of the `verify_email` page lacks `{id}` or `{hash}`.
+- You mark a verification page, but your user type doesn't [derive `MustVerifyEmail`](#setting-up-verification), or your user type derives it and no handler is marked `#[auth::page(verify_email)]`.
 
-The error names the file and line of each attribute.
+The error names the file and line of each attribute. Console commands such as `migrate` and `route:list` still run, so you can set up your database before the pages exist.
 
 <a name="logging-users-in"></a>
 ## Logging users in
@@ -724,6 +733,197 @@ Every server that handles requests must share the store, so behind a load balanc
 
 The request log records each request's path. For the reset page, the path includes the token, which works until the user resets their password or 60 minutes pass.
 
+<a name="verifying-email-addresses"></a>
+## Verifying email addresses
+
+To make sure users own the address they signed up with, Laravel Omega can email them a link that verifies it. Routes behind `EnsureEmailIsVerified` then wait until they've opened the link.
+
+<a name="setting-up-verification"></a>
+### Setting up verification
+
+Derive `MustVerifyEmail` for your user type. That turns verification on: the derive reads the user's address from the `email` field, and whether they've verified it from the `email_verified_at` field:
+
+```rust
+use laravel::auth::{Authenticatable, MustVerifyEmail};
+use laravel::db;
+use laravel::hash::PasswordHash;
+use laravel::time::Timestamp;
+
+#[derive(Clone, db::FromRow, Authenticatable, MustVerifyEmail)]
+pub struct User {
+    pub id: i64,
+    pub name: String,
+    pub email: String,
+    pub email_verified_at: Option<Timestamp>,
+    pub password: Option<PasswordHash>,
+    pub remember_token: Option<String>,
+}
+```
+
+The `email_verified_at` field can be an `Option` of a `Timestamp`, a `civil::DateTime`, or a `Zoned`, or a `bool`. Mark fields with other names with `#[auth(email)]` and `#[auth(email_verified_at)]`. The derive is the only way to implement `MustVerifyEmail`, and it doesn't work on generic structs.
+
+Add a nullable `email_verified_at` column to your `users` table, of the type that [decodes](database.md#dates-timestamps-and-decimals) to your field. For an `Option<Timestamp>` on PostgreSQL, that's `TIMESTAMPTZ`:
+
+```sql
+ALTER TABLE users ADD COLUMN email_verified_at TIMESTAMPTZ NULL;
+```
+
+An `Option<civil::DateTime>` needs a `TIMESTAMP` column instead, and a `bool` needs a `BOOLEAN` column.
+
+Then add `mark_email_as_verified` to your [provider](#your-user-provider), so it can store the verification:
+
+```rust
+impl UserProvider for Users {
+    // ...
+
+    async fn mark_email_as_verified(&self, user: &User) -> laravel::Result<()> {
+        let id = user.id;
+        db::query!("UPDATE users SET email_verified_at = CURRENT_TIMESTAMP WHERE id = {id}").update().await?;
+        Ok(())
+    }
+}
+```
+
+Until you add it, opening a verification link fails with a server error that names your provider and says to add it.
+
+Verification needs three routes, for logged-in users. Laravel Omega fills the link route's `{id}` and `{hash}` parameters. Give each throttle its own [bucket](rate-limiting.md), so that asking for links doesn't use up the counts for opening them:
+
+```rust
+use laravel::auth::Authenticate;
+use laravel::http::middleware::Throttle;
+
+route.middleware(Authenticate).group(|route| {
+    route.get("/verify-email", verification::notice);
+    route.post("/verify-email", verification::resend).middleware(Throttle::per_minute(6).bucket("verification-resend"));
+    route.get("/verify-email/{id}/{hash}", verification::verify).middleware(Throttle::per_minute(6).bucket("verification-verify"));
+});
+```
+
+<a name="sending-verification-links"></a>
+### Sending verification links
+
+Take `EmailVerification<User>` as a handler argument and pass the user to `send_link`. Send a link when the user signs up:
+
+```rust
+use laravel::auth::{Auth, EmailVerification};
+
+pub async fn sign_up(
+    auth: Auth<User>,
+    verification: EmailVerification<User>,
+    users: Inject<Users>,
+    Valid(form): Valid<SignUp>,
+) -> laravel::Result<Redirect> {
+    let password = hash::make(&form.password).await?;
+    let user = users.create(&form.name, &form.email, password).await?;
+
+    auth.login(&user).await?;
+    verification.send_link(&user).await?;
+
+    Ok(Redirect::route(dashboard::show, ()))
+}
+```
+
+The notice page asks the user to open the link, and its form asks for a new one. Both send a user who has already verified their email on to the page they wanted:
+
+```rust
+use laravel::auth::{self, Authenticated, EmailVerification, MustVerifyEmail};
+use laravel::http::Response;
+
+#[auth::page(verification_notice)]
+pub async fn notice(user: Authenticated<User>) -> laravel::Result<Response> {
+    if user.has_verified_email() {
+        return Ok(Response::new(Redirect::intended(dashboard::show, ())));
+    }
+
+    Ok(Response::new(inertia::render("auth/VerifyEmail", props! { "email" => &user.email })?))
+}
+
+pub async fn resend(user: Authenticated<User>, verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+    if user.has_verified_email() {
+        return Ok(Redirect::intended(dashboard::show, ()));
+    }
+
+    verification.send_link(&user).await?;
+
+    Ok(Redirect::back().with("status", "We've sent you a new verification link."))
+}
+```
+
+The notice returns a [`Response`](responses.md) because its two branches return different kinds of responses. `send_link` [queues](mail.md#queueing-mail) an email to `mail::to(&user)`, so it needs `From<&User> for Address`, as [Recipients](mail.md#recipients) shows. It sends nothing to a user who has already verified their email.
+
+A link is a [temporary signed URL](urls.md#signed-urls) to the page marked `#[auth::page(verify_email)]`, such as `https://acme.test/verify-email/1/8d0c…?expires=…&signature=…`. It holds the user's ID and a hash of their address, and works for 60 minutes. It stops working when the user changes their address. Links need no storage, so a new link leaves earlier ones working until they expire.
+
+<a name="verifying-the-email"></a>
+### Verifying the email
+
+The link opens the handler marked `#[auth::page(verify_email)]`. Call `verify` there:
+
+```rust
+#[auth::page(verify_email)]
+pub async fn verify(verification: EmailVerification<User>) -> laravel::Result<Redirect> {
+    verification.verify().await?;
+
+    Ok(Redirect::intended(dashboard::show, ()).with("status", "Your email is verified."))
+}
+```
+
+`verify` checks that the link's signature is valid and hasn't expired, and that the link was sent to the logged-in user at their current address. Then it stores the verification with your provider's `mark_email_as_verified` and returns the user. A user who already verified their email gets the same result, so opening a link twice works.
+
+When the link doesn't check out, `verify` fails:
+
+- A guest goes to the login page, as [`Authenticate`](#redirecting-guests) sends them. Once they log in, `Redirect::intended` brings them back to the link.
+- A changed or expired link gets a `403` with an [`InvalidSignature`](urls.md#responding-to-invalid-signed-routes) error. Render it to offer a new link.
+- A link for another user, or for an address the user no longer has, gets a `403` with an `InvalidVerificationLink` error. Render it the same way to offer a new link.
+
+<a name="changing-the-email"></a>
+### Changing a user's email
+
+A new address needs verifying too. When a user changes their email, clear `email_verified_at` in the same update, then send a link to the new address:
+
+```rust
+let (id, email) = (user.id, &form.email);
+let user = db::query!("UPDATE users SET email = {email}, email_verified_at = NULL WHERE id = {id} RETURNING *")
+    .update_returning_as::<User>()
+    .await?
+    .or_abort(404)?;
+
+verification.send_link(&user).await?;
+```
+
+Links sent to the old address stop working, because each link holds a hash of the address it was sent to.
+
+<a name="requiring-a-verified-email"></a>
+### Requiring a verified email
+
+The `EnsureEmailIsVerified` middleware lets only users who have verified their email through:
+
+```rust
+use laravel::auth::{Authenticate, EnsureEmailIsVerified};
+
+route.middleware(Authenticate).middleware(EnsureEmailIsVerified).group(|route| {
+    route.get("/billing", billing::show);
+});
+```
+
+It sends a user who hasn't verified their email to the page marked `#[auth::page(verification_notice)]`. If they were visiting a page with `GET`, the session remembers it, so `Redirect::intended` in your `verify` handler sends them there. A request that expects JSON, or an application without a notice page, gets a `403` instead. A guest gets what `Authenticate` gives them. If your user type doesn't derive `MustVerifyEmail`, every user gets through.
+
+To check a user yourself, call `user.has_verified_email()`.
+
+<a name="customizing-the-verification-email"></a>
+### Customizing the verification email
+
+The email is `laravel::auth::VerificationEmail`, with the subject "Verify your email address". To change the wording or the layout, copy the framework's `resources/views/auth/verify-email.html` to `resources/views/vendor/laravel/auth/verify-email.html` and edit your copy. The view receives `url`, which is the link, and `minutes`, which is how long the link works.
+
+To send a mailable of your own, build the link with `url` and queue your mailable:
+
+```rust
+if !user.has_verified_email() {
+    let url = verification.url(&user)?;
+
+    mail::to(&user).queue(Welcome { name: user.name.clone(), url }).await?;
+}
+```
+
 <a name="testing"></a>
 ## Testing
 
@@ -749,3 +949,24 @@ async fn the_dashboard_greets_the_user(app: Application) -> laravel::Result<()> 
 ```
 
 The request acts as the user for the guard that authenticates the user's type, without the session. To test logging in itself, post to your login route, then send the response's cookies with `with_cookies_from` on the next request.
+
+To test email verification, [fake mail](mail.md#testing), take the link from the queued `VerificationEmail`, and open it as the user:
+
+```rust
+use laravel::auth::VerificationEmail;
+use laravel::mail;
+
+let mail = mail::fake();
+
+app.post("/verify-email").acting_as(&user).await.assert_redirect();
+
+let emails = mail.queued::<VerificationEmail>();
+let link = emails[0].text().unwrap().split_whitespace().find(|word| word.starts_with("http://localhost/verify-email/")).unwrap();
+
+app.get(link.trim_start_matches("http://localhost"))
+    .acting_as(&user)
+    .await
+    .assert_redirect_to_route(dashboard::show, ());
+```
+
+To test a page for verified users, act as a user whose `email_verified_at` is already set.
